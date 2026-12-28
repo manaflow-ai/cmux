@@ -33,13 +33,17 @@ public nonisolated struct AcpmuxMailboxPage: Sendable, Equatable {
 /// socket. The daemon keeps the alias separate from attached ACP sessions, so
 /// this path never marks an agent seen or injects a model turn.
 public nonisolated struct AcpmuxMailboxClient: Sendable {
-    public init() {}
+    private let pool: AcpmuxStatusPool
+
+    public init() { self.pool = AcpmuxStatusPool() }
+
+    init(pool: AcpmuxStatusPool) { self.pool = pool }
 
     @concurrent
     public func wait(socketPath: String, recipient: String, after: UInt64, limit: UInt64 = 100,
                      timeoutMs: UInt64 = 30_000) async throws -> AcpmuxMailboxPage {
         let boundedTimeoutMs = min(timeoutMs, 30_000)
-        let result = try await AcpmuxStatusClient.call(
+        let result = try await pool.call(
             socketPath: socketPath,
             method: "_acpmux/mail/wait",
             params: [

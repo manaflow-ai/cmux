@@ -8,7 +8,9 @@ use crate::cli::command_daemon::DaemonRunArgs;
 use crate::cli::entry_collate::collate_shim_call;
 #[cfg(test)]
 use crate::cli::one_shot::ONE_SHOT_WORKERS;
-use crate::cli::one_shot::{one_shot_kind, workers_for};
+#[cfg(test)]
+use crate::cli::one_shot::{MCP_WORKERS, TOOLS_MCP_WORKERS, daemon_max_blocking_threads};
+use crate::cli::one_shot::{max_blocking_threads, one_shot_kind, runtime_workers, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use crate::errors;
@@ -293,31 +295,6 @@ fn exit_as_command(code: i32) -> ! {
     std::process::exit(code)
 }
 
-/// The stdio MCP servers acpmux gives each agent session (`agent_tools.rs`).
-/// A harness starts a set of them for every thread it loads (a codex
-/// subagent gets its own set, kept until the app-server exits), so a tokio
-/// worker per core in each one adds up: about 100 tasks a set on a 32-core
-/// machine, which filled the sessions slice's task cap on a fleet host.
-const STDIO_MCP_SERVERS: [&str; 9] = [
-    "acpmux-mcp",
-    "subsession-mcp",
-    "forum-mcp",
-    "offer-mcp",
-    "secret-mcp",
-    "computer-use-mcp",
-    "repo-mcp",
-    "hosted-mcp",
-    "github-mcp",
-];
-
-/// Worker threads of a stdio MCP server: it answers one client's requests
-/// on one pipe. Still a multi-thread runtime, so `block_in_place` works.
-const MCP_WORKERS: usize = 2;
-/// Worker threads of `tools-mcp` (`tools_mcp.rs`), acpmux's own servers in one process per chat:
-/// each call is a daemon request it waits on, so one worker serves them, and the process is a
-/// main thread, this worker and the parent watch. Still a multi-thread runtime, so
-/// `block_in_place` works.
-const TOOLS_MCP_WORKERS: usize = 1;
 /// The longest a stopping daemon waits for its queued log lines to be written: a log output
 /// that takes no bytes must not keep a stopped daemon from exiting.
 // timeout: a hang breaker on a local log write at exit, not a wait for a slow path; lines not written in time are dropped
@@ -325,19 +302,6 @@ const LOG_FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 /// The final flush's least wait: the lines are in memory, so this is one write, not a disk sync.
 // timeout: a log writer stuck on a full or hung disk; the process exits regardless.
 const LOG_FLUSH_FLOOR: std::time::Duration = std::time::Duration::from_millis(50);
-
-/// The worker count `args` (without the program name) runs with: None is
-/// tokio's default, one per core.
-fn runtime_workers(args: &[OsString]) -> Option<usize> {
-    let mut words = args.iter().filter(|a| *a != "--json" && *a != "--suppress-reads");
-    let command = words.next()?;
-    // `bridge mcp` is the desktop apps' stdio server (`cli/bridge.rs`).
-    let bridge_mcp = command == "bridge" && words.next().is_some_and(|a| a == "mcp");
-    if command == crate::tools_mcp::ARG {
-        return Some(TOOLS_MCP_WORKERS);
-    }
-    (bridge_mcp || STDIO_MCP_SERVERS.iter().any(|name| command == name)).then_some(MCP_WORKERS)
-}
 
 /// Each runtime worker's stack: the main thread's default on Linux and macOS, not tokio's 2 MiB.
 /// The daemon's request futures (`server/requests.rs` `dispatch_request` above all) are large in a
@@ -355,6 +319,7 @@ fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
 fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::runtime::Runtime> {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.thread_stack_size(WORKER_STACK_BYTES);
+    builder.max_blocking_threads(max_blocking_threads(daemon, workers));
     // The daemon outranks the work it supervises (`daemon_priority.rs`): its nice before any
     // runtime thread starts (they inherit it), and each runtime thread's QoS on macOS.
     if daemon {

@@ -292,10 +292,16 @@ impl EventFilter {
     }
 
     pub fn is_all(&self) -> bool {
-        match &self.kinds {
-            None => true,
-            Some(k) => k.iter().any(|k| k == "all"),
-        }
+        self.kinds.as_ref().is_none_or(|k| k.iter().any(|k| k == "all"))
+    }
+    fn skips_agy_child_tools(&self) -> bool {
+        self.subagent.is_none()
+            && self.kinds.as_ref().is_some_and(|k| {
+                k.iter().any(|k| k == "transcript")
+                    && !k.iter().any(|k| {
+                        matches!(k.as_str(), "all" | "wire" | "tool_call" | "tool_call_update")
+                    })
+            })
     }
 
     /// True when no record with this `dir` and `kind` can match, so a store can
@@ -368,28 +374,22 @@ fn is_agent_update(rec: &EventRecord) -> bool {
 /// A record a chat transcript renders: an agent `session/update` that is
 /// not a load replay, bookkeeping or a raw harness line, or a mux record in
 /// `TRANSCRIPT_MUX_KINDS`.
+fn is_in_request_kind(kind: &[u8]) -> bool {
+    kind.contains(&b'/') && kind != b"session/update"
+}
 pub fn is_transcript(rec: &EventRecord) -> bool {
     if is_agent_update(rec) {
         return !rec.kind.ends_with(".replay")
             && !is_raw_harness_kind(rec.kind.as_bytes())
+            && !is_in_request_kind(rec.kind.as_bytes())
             && !NON_TRANSCRIPT_UPDATES.contains(&rec.kind.as_str());
     }
     rec.dir == "mux" && TRANSCRIPT_MUX_KINDS.contains(&rec.kind.as_str())
 }
 
-/// Whether `kind` has the shape of a raw harness line: a line a harness adapter logged as its
-/// own protocol's, `<harness>.<method>` (`codex_app_server.rs` `tap_kind`: `codex.response`,
-/// `codex.turn/diff/updated`; `claude_stdio` `logged_kind`: `claude.assistant`,
-/// `claude.system.init`), whatever the harness: a run of lowercase ASCII letters and digits, a
-/// dot, then the method. Such a line is never a transcript record, and a long chat's are most of
-/// its bytes (a Codex chat's `codex.response` lines, about 1.5 MB each, were half of one 4.7 GB
-/// log), so a page passes them unparsed.
-///
-/// Safe because no transcript record has the shape. A live agent update's kind is its
-/// `sessionUpdate` (`hub/tap.rs`), which ACP and the agents acpmux runs name in snake_case
-/// without a dot (`agent_message_chunk`, `tool_call_update`, `plan`, `subagent_progress`, ...);
-/// `is_transcript` leaves out one that has it all the same, so a page skips only what it would
-/// drop. The mux kinds in `TRANSCRIPT_MUX_KINDS` hold no dot, and only an `in` kind is asked.
+/// Whether `kind` is a raw harness line (`<harness>.<method>`, e.g. `codex.response`,
+/// `claude.assistant`): never a transcript record, so scans skip it unparsed (`is_transcript`
+/// rejects it identically; ACP `sessionUpdate` kinds and `TRANSCRIPT_MUX_KINDS` contain no dot).
 fn is_raw_harness_kind(kind: &[u8]) -> bool {
     let Some(dot) = kind.iter().position(|b| *b == b'.') else { return false };
     dot > 0
@@ -410,6 +410,7 @@ fn transcript_may_match(dir: &[u8], kind: &[u8]) -> bool {
         b"in" => {
             !kind.ends_with(b".replay")
                 && !is_raw_harness_kind(kind)
+                && !is_in_request_kind(kind)
                 && kind != b"response"
                 && !NON_TRANSCRIPT_UPDATES.iter().any(|k| k.as_bytes() == kind)
         }
@@ -780,11 +781,16 @@ impl Hub {
             // (`skip` below): a kinds page read forward from the start parsed the chat's every
             // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
             // on Leo's Mac, 2026-11-29). A line at or past `before` is parsed, so the read stops.
+            let skip_agy = filter.skips_agy_child_tools();
             let may_match = |line: &[u8]| {
-                let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
-                    seq >= before || !filter.surely_skips(dir, kind)
-                });
-                wanted && needle.as_ref().is_none_or(|needle| needle.in_line(line))
+                crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
+                    seq >= before
+                        || !(filter.surely_skips(dir, kind)
+                            || (skip_agy
+                                && dir == b"in"
+                                && matches!(kind, b"tool_call" | b"tool_call_update")
+                                && crate::subagents::antigravity::is_ignored_child_tool_line(line)))
+                }) && needle.as_ref().is_none_or(|n| n.in_line(line))
             };
             let mut visit = |rec: EventRecord| {
                 if rec.seq >= before {
@@ -808,12 +814,7 @@ impl Hub {
                 page.events.push(rec);
                 true
             };
-            // A page of kinds the log keeps copies of reads the copies (`store/kind_index.rs`),
-            // as the newest-first page below does: read forward, it still looked at every line's
-            // head. A peer's outbox checks whether a chat holds its message by paging that chat's
-            // `_acpmux/message` records from seq 0, once a minute per held message, and with 8
-            // held against 1-3 GB chats the reads took 38% of a core of the NIGHTLY daemon on a
-            // person's Mac (227 s busy in 10 min, 2,514 pages, 2026-12-03).
+            // Indexed kinds read per-segment copies (`store/kind_index.rs`) instead of scanning all lines.
             match filter.indexed_kinds() {
                 Some(kinds) => self.store.scan_kinds_after(id, after, &kinds, &mut visit)?,
                 None => self.store.scan_matching(id, after, &may_match, &mut visit)?,
@@ -836,24 +837,23 @@ impl Hub {
         let mut superseded = omit.then(crate::store::Superseded::default);
         // A lean page's records a newer one in it replaces whole (`hub/lean.rs`).
         let mut newest = super::lean::Newest::default();
-        // A page of prompts, the queue or turn results reads the log's copies of those kinds
-        // where they are good, segment by segment, newest first: read back from the end, a page
-        // of a chat's last 16 prompts walked its whole log when it had fewer, and every open asks
-        // for one (`turn_opener.rs`), 4 s for a 1 GB chat. The superseded fold below touches tool
-        // calls only, so it changes nothing on such a page.
+        // Indexed kinds read per-segment copies newest first (`store/kind_index.rs`).
         let indexed = filter.reads_indexed_kinds();
-        // A subagent's page passes the chat's other lines on a byte search, unparsed, as its
-        // forward page does; a line that starts a prompt is still read for the superseded fold.
+        let skip_agy = filter.skips_agy_child_tools();
         let needle = filter.line_needle().map(|n| crate::store::Needle::new(&n));
         let may_match = |line: &[u8], dir: &[u8], kind: &[u8]| {
-            needle.as_ref().is_none_or(|needle| needle.in_line(line))
-                || (omit && crate::store::starts_prompt(dir, kind))
+            !(skip_agy
+                && dir == b"in"
+                && matches!(kind, b"tool_call" | b"tool_call_update")
+                && crate::subagents::antigravity::is_ignored_child_tool_line(line))
+                && (needle.as_ref().is_none_or(|n| n.in_line(line))
+                    || (omit && crate::store::starts_prompt(dir, kind)))
         };
         let back = |skip: &dyn Fn(&[u8], &[u8]) -> bool,
                     visit: &mut dyn FnMut(EventRecord) -> bool| {
             if indexed {
                 self.store.scan_back_indexed(id, after, before, skip, visit)
-            } else if needle.is_some() {
+            } else if needle.is_some() || skip_agy {
                 self.store.scan_back_matching(id, after, before, skip, &may_match, visit)
             } else {
                 self.store.scan_back(id, after, before, skip, visit)

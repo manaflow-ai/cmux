@@ -120,6 +120,44 @@ export function isAuthPreflightPending(
   return authPending || (routeAuthPending && routeChanging !== undefined && routeChanging === sessionId);
 }
 
+async function runRouteAuthSwitch({
+  apply,
+  onEpoch,
+  sessionId,
+  routeId,
+  request,
+  serial,
+  setRouteChanging,
+  setRouteAuthPending,
+  setRouteAuthStarted,
+}: {
+  apply: (sessionId: string, routeId: string | null) => Promise<string | void>;
+  onEpoch: () => void;
+  sessionId: string;
+  routeId: string | null;
+  request: number;
+  serial: { current: number };
+  setRouteChanging: (next: string | undefined) => void;
+  setRouteAuthPending: (next: boolean) => void;
+  setRouteAuthStarted: (next: boolean) => void;
+}) {
+  try {
+    const nextSessionId = await apply(sessionId, routeId);
+    if (request !== serial.current) return;
+    if (typeof nextSessionId === "string" && nextSessionId && nextSessionId !== sessionId) {
+      setRouteChanging(nextSessionId);
+    }
+    onEpoch();
+    setRouteAuthStarted(true);
+  } catch (error) {
+    if (request === serial.current) {
+      setRouteAuthPending(false);
+      setRouteChanging(undefined);
+    }
+    throw error;
+  }
+}
+
 export function useRouteAuthSwitch(
   apply: (sessionId: string, routeId: string | null) => Promise<string | void>,
   onEpoch: () => void,
@@ -143,21 +181,17 @@ export function useRouteAuthSwitch(
       setRouteChanging(sessionId);
       setRouteAuthPending(true);
       setRouteAuthStarted(false);
-      try {
-        const nextSessionId = await apply(sessionId, routeId);
-        if (request !== serial.current) return;
-        if (typeof nextSessionId === "string" && nextSessionId && nextSessionId !== sessionId) {
-          setRouteChanging(nextSessionId);
-        }
-        onEpoch();
-        setRouteAuthStarted(true);
-      } catch (error) {
-        if (request === serial.current) {
-          setRouteAuthPending(false);
-          setRouteChanging(undefined);
-        }
-        throw error;
-      }
+      await runRouteAuthSwitch({
+        apply,
+        onEpoch,
+        sessionId,
+        routeId,
+        request,
+        serial,
+        setRouteChanging,
+        setRouteAuthPending,
+        setRouteAuthStarted,
+      });
     },
     [apply, onEpoch],
   );
@@ -355,6 +389,55 @@ const ANSWERS_KEPT = 32;
 /// only one that may hold a send. `drawn` is what the page shows: the same, or while a check of another
 /// folder runs, the last verdict for this harness, machine and route (`lastVerdicts`).
 
+function createSessionAuthCache(initialRead: ReadSessionAuth | undefined) {
+  let state: {
+    read: ReadSessionAuth | undefined;
+    byKey: Map<string, SessionAuth>;
+    latestByQuery: Map<string, SessionAuth>;
+  } = { read: initialRead, byKey: new Map(), latestByQuery: new Map() };
+  const ensureRead = (read: ReadSessionAuth | undefined) => {
+    if (state.read !== read) state = { read, byKey: new Map(), latestByQuery: new Map() };
+    return state;
+  };
+  return {
+    known(read: ReadSessionAuth | undefined, answerKey: string, _result: unknown): SessionAuth | undefined {
+      return ensureRead(read).byKey.get(answerKey);
+    },
+    stale(
+      read: ReadSessionAuth | undefined,
+      key: string | undefined,
+      _selection: unknown,
+      _result: unknown,
+      _version: string,
+    ): SessionAuth | undefined {
+      return key ? ensureRead(read).latestByQuery.get(key) : undefined;
+    },
+    markMismatch(read: ReadSessionAuth | undefined, key: string | undefined) {
+      if (key) ensureRead(read).latestByQuery.set(key, UNKNOWN_AUTH);
+    },
+    record(
+      read: ReadSessionAuth | undefined,
+      answerKey: string,
+      key: string | undefined,
+      auth: SessionAuth,
+    ): SessionAuth | undefined {
+      const current = ensureRead(read);
+      const kept = current.byKey;
+      const before = kept.get(answerKey);
+      kept.delete(answerKey);
+      kept.set(answerKey, auth);
+      if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
+      if (key) {
+        const latest = current.latestByQuery;
+        latest.delete(key);
+        latest.set(key, auth);
+        if (latest.size > ANSWERS_KEPT) latest.delete(latest.keys().next().value as string);
+      }
+      return before;
+    },
+  };
+}
+
 export function useSessionAuth(
   query: SessionAuthQuery | undefined,
   read: ReadSessionAuth | undefined,
@@ -378,14 +461,9 @@ export function useSessionAuth(
   /// chat switch rendered the whole pane once more for it before its first frame painted).
   /// `latestByQuery` keeps the last verdict for `key` across background/focus epoch bumps
   /// (stale-while-revalidate) so Cmd-Tab rechecks never wipe to `pending: true` and flicker the UI.
-  const answered = useRef<{
-    read: typeof read;
-    byKey: Map<string, SessionAuth>;
-    latestByQuery: Map<string, SessionAuth>;
-  }>({ read, byKey: new Map(), latestByQuery: new Map() });
-  if (answered.current.read !== read) answered.current = { read, byKey: new Map(), latestByQuery: new Map() };
-  const answerKey = JSON.stringify([key, epoch]);
-  const known = answered.current.byKey.get(answerKey);
+  const [answered] = useState(() => createSessionAuthCache(read));
+  const answerKey = `${key === undefined ? "-" : `${key.length}:${key}`}|${epoch}`;
+  const known = answered.known(read, answerKey, result);
   useEffect(() => {
     if (!read || !selected) return;
     let live = true;
@@ -409,7 +487,7 @@ export function useSessionAuth(
                 (auth.host ?? undefined) !== selected.target.host ||
                 (selected.target.routeId !== undefined && auth.routeId !== selected.target.routeId)));
           if (scopeMismatch) {
-            if (key) answered.current.latestByQuery.set(key, UNKNOWN_AUTH);
+            answered.markMismatch(read, key);
             setResult((previous) => (previous?.selection === selection ? previous : { selection, auth: UNKNOWN_AUTH }));
             return;
           }
@@ -420,17 +498,7 @@ export function useSessionAuth(
             if (auth.state === "unknown") verdicts.delete(verdict);
             else verdicts.set(verdict, auth);
           }
-          const kept = answered.current.byKey;
-          const before = kept.get(answerKey);
-          kept.delete(answerKey);
-          kept.set(answerKey, auth);
-          if (kept.size > ANSWERS_KEPT) kept.delete(kept.keys().next().value as string);
-          if (key) {
-            const latest = answered.current.latestByQuery;
-            latest.delete(key);
-            latest.set(key, auth);
-            if (latest.size > ANSWERS_KEPT) latest.delete(latest.keys().next().value as string);
-          }
+          const before = answered.record(read, answerKey, key, auth);
           // The chat drawn from its last answer, and this one says the same: nothing changes on screen.
           setResult((previous) =>
             previous?.selection !== selection && before && sameSessionAuth(before, auth)
@@ -453,7 +521,7 @@ export function useSessionAuth(
   }, [read, selected, selection, refresh, refreshEpoch, version]);
   const recheck = useCallback(() => setRefresh((n) => n + 1), []);
   const exact = result?.selection === selection ? result.auth : known;
-  const stale = exact ?? (key ? answered.current.latestByQuery.get(key) : undefined);
+  const stale = exact ?? answered.stale(read, key, selection, result, version);
   const current = exact ?? stale;
   const revalidating = Boolean(read && selected) && exact === undefined;
   const fallback = current ? undefined : verdictKey(selected, epoch);

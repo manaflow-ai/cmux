@@ -3,8 +3,8 @@ import CmuxMobileAgentChat
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
+import Foundation
 import OSLog
-import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 private let linkLog = Logger(subsystem: "dev.cmux.mobile", category: "links")

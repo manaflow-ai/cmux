@@ -1,8 +1,7 @@
+public import CmuxNextCompat
 import Foundation
 
-public enum BrowserEngine: String, Sendable, Hashable, Codable {
-    case webkit, cef
-}
+public typealias BrowserEngine = CmuxNextCompat.DaemonBrowserEngine
 
 /// Browser tab the app renders itself (`frontend-browser-tabs-v1`). The
 /// daemon persists and restores it but never attaches or renders it.

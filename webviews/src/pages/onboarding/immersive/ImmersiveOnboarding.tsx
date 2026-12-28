@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, lazy, Suspense } from "react";
 import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
 import { setAppLanguage } from "../../shared/appLanguage";
@@ -1389,7 +1390,18 @@ function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; s
     const w = window as { __cmuxPersonalizeToggle?: () => void };
     w.__cmuxPersonalizeToggle = () => handleToggleRef.current();
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.repeat ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey ||
+        e.key !== "Escape"
+      )
+        return;
       e.preventDefault();
       e.stopPropagation();
       handleToggleRef.current();
@@ -1909,7 +1921,7 @@ function WelcomeCardStage({
     onLaunchingChange?.(false);
     cancelAnimationFrame(eatRafRef.current);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     const lockupEl = lockupRef.current;
     const chevEl = chevRef.current;
     const measuredShift =
@@ -1956,7 +1968,7 @@ function WelcomeCardStage({
     timersRef.current.forEach((id) => window.clearTimeout(id));
     cancelAnimationFrame(eatRafRef.current);
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     if (reduced) {
       sendRef.current("finish", { completed: true });
       return;
@@ -2074,7 +2086,7 @@ function WelcomeCardStage({
       timers.push(window.setTimeout(fn, ms));
     };
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion(window);
     if (reduced) {
       schedule(() => {
         handleLaunchRef.current();
@@ -2128,7 +2140,17 @@ function WelcomeCardStage({
     const trigger = () => handleLaunchRef.current();
     win.__cmuxFinaleLaunch = trigger;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (
+        !e.defaultPrevented &&
+        !e.isComposing &&
+        e.keyCode !== 229 &&
+        !e.repeat &&
+        e.key === "Enter" &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey
+      ) {
         e.preventDefault();
         handleLaunchRef.current();
       }

@@ -115,6 +115,7 @@ pub(super) fn refusal_code(e: &anyhow::Error) -> Option<&'static str> {
     let message = e.downcast_ref::<crate::client::DaemonError>()?.0.message.as_str();
     [
         "transfer.auth",
+        "transfer.signed_out",
         "transfer.harness",
         "transfer.exists",
         "transfer.stale_epoch",

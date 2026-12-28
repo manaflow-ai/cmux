@@ -1,6 +1,6 @@
 public import CmuxNextAgentGit
-public import CmuxNextBrowserCore
-public import CmuxNextSettings
+public import CmuxNextCompat
+public import CmuxNextPageContract
 import CmuxNextWakeups
 public import Foundation
 
@@ -104,17 +104,7 @@ public nonisolated struct BrowserKeptThread: Sendable, Equatable {
     /// The browser comments of a `diff.comments.list` answer's `comments` on page `url` that were
     /// sent (`sentIn`) and have a selector, oldest first, one per selector (the newest).
     public static func kept(in comments: JSONValue?, url: String) -> [Self] {
-        var out: [Self] = []
-        for record in comments?.arrayValue ?? [] {
-            guard record["surface"]?.stringValue == "browser", record["url"]?.stringValue == url,
-                  let id = record["id"]?.stringValue, let selector = record["selector"]?.stringValue, !selector.isEmpty,
-                  record["sentIn"]?.stringValue != nil else { continue }
-            let reply = CommentThread.agentReply(of: record)
-            let thread = BrowserCommentThread(commentID: id, state: reply == nil ? .sent : .answered, reply: reply)
-            out.removeAll { $0.selector == selector }
-            out.append(Self(selector: selector, message: record["message"]?.stringValue ?? "", thread: thread))
-        }
-        return out
+        DiffCommentFormatter().keptBrowserThreads(in: comments, url: url)
     }
 }
 
@@ -297,17 +287,18 @@ public final class BrowserCommentThreads {
     /// One `diff.comments.list` per store and root with a waiting thread: one the agent answered
     /// takes its reply; one the host no longer lists is gone.
     public func refresh() async {
-        var asked: [String: JSONValue] = [:]
+        let formatter = DiffCommentFormatter()
+        var asked: [DiffCommentFormatter.StorePlace: [String: JSONValue]] = [:]
         for (key, thread) in threads where thread.state == .sent {
             guard let id = thread.commentID, let home = homes[key] else { continue }
-            let place = "\(ObjectIdentifier(home.store).hashValue)|\(home.root)"
+            let place = DiffCommentFormatter.StorePlace(storeID: ObjectIdentifier(home.store), root: home.root)
             if asked[place] == nil {
                 guard let listed = try? await home.store.listComments(root: home.root) else { continue }
-                asked[place] = listed["comments"] ?? .array([])
+                asked[place] = formatter.indexCommentsByID(listed["comments"])
             }
             // The thread may have been resolved while the list was read.
             guard threads[key]?.commentID == id else { continue }
-            guard let record = asked[place]?.arrayValue?.first(where: { $0["id"]?.stringValue == id }) else {
+            guard let record = asked[place]?[id] else {
                 drop(key)
                 continue
             }

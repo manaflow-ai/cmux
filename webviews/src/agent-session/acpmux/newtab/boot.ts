@@ -274,22 +274,66 @@ function resolveKnownAgent(
   return { harness, label: harness };
 }
 
-function svgIcon(doc: Document, paths: string[], size = 14): SVGSVGElement {
+const MACBOOK_GLYPH_PATH =
+  "M7.9118 3.68825 L8.08467 3.68825 C8.18838 3.68825 8.2437 3.73665 8.2437 3.85419 L8.2437 3.93026 C8.2437 4.22067 8.43731 4.41427 8.72772 4.41427 L11.28611 4.41427 C11.56961 4.41427 11.74939 4.22067 11.74939 3.93026 L11.74939 3.85419 C11.74939 3.73665 11.8047 3.68825 11.92225 3.68825 L12.09511 3.68825 L12.09511 3.11434 L7.9118 3.11434 Z M0.02919 13.03674 C0.02919 13.47236 0.38184 13.825 0.81054 13.825 L19.18946 13.825 C19.61816 13.825 19.97081 13.47236 19.97081 13.03674 C19.97081 12.60112 19.61816 12.24848 19.18946 12.24848 L17.67517 12.24848 L17.67517 4.04089 C17.67517 3.07285 17.15658 2.575 16.19545 2.575 L3.80455 2.575 C2.89183 2.575 2.32483 3.07285 2.32483 4.04089 L2.32483 12.24848 L0.81054 12.24848 C0.38184 12.24848 0.02919 12.60112 0.02919 13.03674 Z M3.43808 12.24848 L3.43808 4.35204 C3.43808 3.90951 3.65934 3.68825 4.10187 3.68825 L15.89813 3.68825 C16.34066 3.68825 16.56192 3.90951 16.56192 4.35204 L16.56192 12.24848 Z";
+
+function svgIcon(
+  doc: Document,
+  paths: string[],
+  size = 14,
+  opts?: { className?: string; strokeWidth?: string; viewBox?: string },
+): SVGSVGElement {
   const svg = doc.createElementNS(SVG_NS, "svg");
+  if (opts?.className) svg.setAttribute("class", opts.className);
   svg.setAttribute("width", String(size));
   svg.setAttribute("height", String(size));
-  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("viewBox", opts?.viewBox ?? "0 0 16 16");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
   for (const d of paths) {
     const path = doc.createElementNS(SVG_NS, "path");
     path.setAttribute("d", d);
     path.setAttribute("stroke", "currentColor");
-    path.setAttribute("stroke-width", "1.4");
+    path.setAttribute("stroke-width", opts?.strokeWidth ?? "1.4");
     path.setAttribute("stroke-linecap", "round");
     path.setAttribute("stroke-linejoin", "round");
     svg.appendChild(path);
   }
+  return svg;
+}
+
+function macBookSvg(doc: Document): SVGSVGElement {
+  const svg = doc.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("class", "acpmux-icon acpmux-location-icon ui-ghost-icon acpmux-macbook-icon acpmux-device-icon");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 20 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = doc.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", MACBOOK_GLYPH_PATH);
+  path.setAttribute("transform", "translate(1.75 1.435) scale(0.825)");
+  path.setAttribute("fill", "currentColor");
+  path.setAttribute("stroke", "none");
+  svg.appendChild(path);
+  return svg;
+}
+
+function chevronSvg(doc: Document, className = "acpmux-chevron"): SVGSVGElement {
+  return svgIcon(doc, ["M4.5 6.25 8 9.75l3.5-3.5"], 12, { className, strokeWidth: "1.5" });
+}
+
+function micSvg(doc: Document): SVGSVGElement {
+  const svg = svgIcon(doc, ["M3.5 7.4a4.5 4.5 0 0 0 9 0M8 11.9v2.2"], 14, { strokeWidth: "1.5" });
+  const rect = doc.createElementNS(SVG_NS, "rect");
+  rect.setAttribute("x", "5.7");
+  rect.setAttribute("y", "1.9");
+  rect.setAttribute("width", "4.6");
+  rect.setAttribute("height", "7.6");
+  rect.setAttribute("rx", "2.3");
+  rect.setAttribute("stroke", "currentColor");
+  rect.setAttribute("stroke-width", "1.5");
+  svg.insertBefore(rect, svg.firstChild);
   return svg;
 }
 
@@ -325,15 +369,17 @@ function populateBootChrome(
       svgIcon(
         doc,
         [
-          "M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.4h5a1.3 1.3 0 0 1 1.3 1.3v5.6a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3V4.5Z",
+          "M1.9 4.6c0-.8.6-1.4 1.4-1.4h2.6l1.5 1.6h5.3c.8 0 1.4.6 1.4 1.4v5.6c0 .8-.6 1.4-1.4 1.4H3.3c-.8 0-1.4-.6-1.4-1.4Z",
         ],
-        13,
+        14,
+        { className: "acpmux-icon acpmux-location-icon ui-ghost-icon", strokeWidth: "1.25" },
       ),
     );
     const folderText = doc.createElement("span");
     folderText.className = "acpmux-location-label";
     folderText.textContent = folderLabel;
     folderChip.appendChild(folderText);
+    folderChip.appendChild(chevronSvg(doc, "acpmux-icon ui-ghost-icon"));
     folderPicker.appendChild(folderChip);
     leading.appendChild(folderPicker);
 
@@ -349,16 +395,20 @@ function populateBootChrome(
     const machineChip = doc.createElement("span");
     machineChip.className = "acpmux-location-button nt-boot-chip";
     machineChip.appendChild(
-      svgIcon(
-        doc,
-        ["M3.2 4h9.6a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z", "M1.8 12.8h12.4"],
-        13,
-      ),
+      onCloud
+        ? svgIcon(
+            doc,
+            ["M3.2 4h9.6a1 1 0 0 1 1 1v5.6a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z", "M1.8 12.8h12.4"],
+            14,
+            { className: "acpmux-icon acpmux-location-icon ui-ghost-icon", strokeWidth: "1.25" },
+          )
+        : macBookSvg(doc),
     );
     const machineText = doc.createElement("span");
     machineText.className = "acpmux-location-label";
     machineText.textContent = machineLabel;
     machineChip.appendChild(machineText);
+    machineChip.appendChild(chevronSvg(doc, "acpmux-icon ui-ghost-icon"));
     machinePicker.appendChild(machineChip);
     leading.appendChild(machinePicker);
 
@@ -396,12 +446,15 @@ function populateBootChrome(
         const trigger = doc.createElement("span");
         trigger.className = "acpmux-picker-button acpmux-access-trigger nt-boot-chip";
         trigger.appendChild(
-          svgIcon(doc, ["M8 2.2 3.2 4.1v3.7c0 3 2 5.4 4.8 6.1 2.8-.7 4.8-3.1 4.8-6.1V4.1L8 2.2Z"], 14),
+          svgIcon(doc, ["M8 2.2 3.2 4.1v3.7c0 3 2 5.4 4.8 6.1 2.8-.7 4.8-3.1 4.8-6.1V4.1L8 2.2Z"], 14, {
+            strokeWidth: "1.25",
+          }),
         );
         const modeText = doc.createElement("span");
         modeText.className = "acpmux-mode-text";
         modeText.textContent = accessLabel;
         trigger.appendChild(modeText);
+        trigger.appendChild(chevronSvg(doc));
         accessWrap.appendChild(trigger);
         footInner.appendChild(accessWrap);
       }
@@ -410,6 +463,10 @@ function populateBootChrome(
         modelWrap.className = "acpmux-model";
         const chip = doc.createElement("span");
         chip.className = "acpmux-picker-button nt-boot-chip";
+        const markSlot = doc.createElement("span");
+        markSlot.className = "agent-mark nt-boot-mark";
+        markSlot.setAttribute("aria-hidden", "true");
+        chip.appendChild(markSlot);
         const name = doc.createElement("span");
         name.className = "acpmux-model-name";
         name.textContent = knownAgent.label;
@@ -420,6 +477,7 @@ function populateBootChrome(
           detail.textContent = effortLabel;
           chip.appendChild(detail);
         }
+        chip.appendChild(chevronSvg(doc));
         modelWrap.appendChild(chip);
         footInner.appendChild(modelWrap);
       }
@@ -434,13 +492,22 @@ function populateBootChrome(
       pickers.className = "nt-pickers";
       const actions = doc.createElement("span");
       actions.className = "acpmux-composer-actions";
+      if (cache.showDictation !== false) {
+        const micBtn = doc.createElement("button");
+        micBtn.type = "button";
+        micBtn.className = "acpmux-mic nt-boot-mic";
+        micBtn.tabIndex = -1;
+        micBtn.setAttribute("aria-hidden", "true");
+        micBtn.appendChild(micSvg(doc));
+        actions.appendChild(micBtn);
+      }
       sendBtn = doc.createElement("button");
       sendBtn.type = "button";
       sendBtn.className = "acpmux-send nt-send nt-boot-send";
       sendBtn.setAttribute("data-nt-boot-send", "");
       sendBtn.setAttribute("aria-label", "Send");
       sendBtn.disabled = true;
-      sendBtn.appendChild(svgIcon(doc, ["M8 12.5V3.8", "M4.5 7.2 8 3.7l3.5 3.5"], 14));
+      sendBtn.appendChild(svgIcon(doc, ["M8 12.5V3.8", "M4.5 7.2 8 3.7l3.5 3.5"], 14, { strokeWidth: "1.5" }));
       actions.appendChild(sendBtn);
       pickers.appendChild(actions);
       area.appendChild(pickers);

@@ -1059,7 +1059,7 @@ impl World {
         }
         let c = &self.store.copies[&key()];
         (c.head.generation == Some(self.machine.generation))
-            .then(|| (c.head.since, c.records.clone().unwrap_or_default()))
+            .then(|| (c.head.since, disk::values_of(&c.records)))
     }
 
     /// The owner reads a page of the machine's journal on the current link and writes it.

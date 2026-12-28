@@ -5,7 +5,7 @@
 // the first output (`firstModelMs`). Turns sit on one session axis, so idle time between them stays
 // visible. Only recorded values show: a missing stamp says unknown, a measured zero stays zero, and
 // no client clock runs for an open turn. It reads once when the tab opens (Refresh reads again).
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, useLayoutEffect } from "react";
 import { useT } from "./i18n";
 import { clockTime } from "./inspectorModel";
 import { spanTime } from "./conversation/turnWaterfallModel";
@@ -58,7 +58,9 @@ export function InspectorTiming({ sessionId, read }: { sessionId: string; read: 
   const [reads, setReads] = useState(0);
   // The reader may be a new function each render; the read follows the session and Refresh only.
   const readRef = useRef(read);
-  readRef.current = read;
+  useLayoutEffect(() => {
+    readRef.current = read;
+  }, [read]);
   useEffect(() => {
     let active = true;
     setError(undefined);
@@ -112,14 +114,16 @@ export function SessionTiming({
     );
   }
   // Geometry only; the daemon owns every duration.
-  const start = Math.min(...turns.map((turn) => turn.startedAt));
-  const end = Math.max(
-    ...turns.map((turn) => {
-      const phases = turnPhases(turn);
-      const last = phases[phases.length - 1];
-      return Math.max(turn.endedAt ?? turn.startedAt, last ? last.at + last.ms : turn.startedAt);
-    }),
-  );
+  let start = Infinity;
+  let end = -Infinity;
+  for (let i = 0; i < turns.length; i += 1) {
+    const turn = turns[i]!;
+    if (turn.startedAt < start) start = turn.startedAt;
+    const phases = turnPhases(turn);
+    const last = phases[phases.length - 1];
+    const turnEnd = Math.max(turn.endedAt ?? turn.startedAt, last ? last.at + last.ms : turn.startedAt);
+    if (turnEnd > end) end = turnEnd;
+  }
   const total = Math.max(1, end - start);
   const place = (at: number, ms: number): CSSProperties =>
     ({

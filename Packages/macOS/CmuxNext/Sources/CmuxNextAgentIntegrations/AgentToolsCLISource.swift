@@ -1,5 +1,4 @@
-import CmuxNextDaemon
-public import CmuxNextSettings
+import CmuxNextProcessEnvironment
 public import Foundation
 import os
 
@@ -11,24 +10,28 @@ import os
 @MainActor
 public final class AgentToolsCLISource: AgentToolsSource {
     private let cli: @MainActor () async -> URL?
-    private let settings: @MainActor () -> SettingsController?
+    private let readSetting: @MainActor ([String]) -> String?
+    private let writeSetting: @MainActor ([String], String) async throws -> Bool
+    private let rememberedPath: @Sendable () -> String?
 
-    /// `settings` is the app's settings owner (nil before it started).
-    public init(cli: @escaping @MainActor () async -> URL?, settings: @escaping @MainActor () -> SettingsController?) {
+    public init(cli: @escaping @MainActor () async -> URL?,
+                readSetting: @escaping @MainActor ([String]) -> String?,
+                writeSetting: @escaping @MainActor ([String], String) async throws -> Bool,
+                rememberedPath: @escaping @Sendable () -> String? = { nil }) {
         self.cli = cli
-        self.settings = settings
+        self.readSetting = readSetting
+        self.writeSetting = writeSetting
+        self.rememberedPath = rememberedPath
     }
 
     /// Read inside observation, so a view of it follows an answer given anywhere.
     public func agentToolsChoice() -> AgentToolsChoice {
-        AgentToolsChoice(settingsValue: settings()?.snapshot.root.value(at: AgentToolsChoice.path)?.stringValue)
+        AgentToolsChoice(settingsValue: readSetting(AgentToolsChoice.path))
     }
 
     public func setAgentToolsChoice(_ choice: AgentToolsChoice) async -> Bool {
-        guard let settings = settings() else { return false }
         do {
-            try await settings.setSetting(at: AgentToolsChoice.path, to: .string(choice.rawValue), by: .user)
-            return true
+            return try await writeSetting(AgentToolsChoice.path, choice.rawValue)
         } catch {
             Logger(subsystem: "com.cmuxterm.app.next", category: "onboarding")
                 .error("agents.cmuxMcp write refused: \(String(describing: error), privacy: .public)")
@@ -41,7 +44,7 @@ public final class AgentToolsCLISource: AgentToolsSource {
     }
 
     public func agentToolsReport() async -> AgentToolsReport? {
-        guard let cli = await cli(), let report = await Self.setupMCP(cli, []) else { return nil }
+        guard let cli = await cli(), let report = await Self.setupMCP(cli, [], rememberedPath: rememberedPath) else { return nil }
         return await Self.parseReport(report)
     }
 
@@ -58,16 +61,17 @@ public final class AgentToolsCLISource: AgentToolsSource {
 
     public func removeLeftoverEntry(_ id: String) async -> AgentToolsRemoval {
         guard ["claude", "codex"].contains(id), let cli = await cli(),
-              let data = await Self.setupMCP(cli, ["--remove", id, "--confirm"]) else { return .failed }
+              let data = await Self.setupMCP(cli, ["--remove", id, "--confirm"], rememberedPath: rememberedPath) else { return .failed }
         return await Self.parseRemoval(data)
     }
 
     /// `cmux --json setup mcp <arguments>` off the main thread; its stdout (a failed run prints its
     /// report there too), or nil when it did not run.
-    @concurrent nonisolated static func setupMCP(_ cli: URL, _ arguments: [String]) async -> Data? {
+    @concurrent nonisolated static func setupMCP(_ cli: URL, _ arguments: [String],
+                                                 rememberedPath: @Sendable () -> String? = { nil }) async -> Data? {
         var environment = ProcessInfo.processInfo.environment
-        if let path = LoginEnvironment.shared.rememberedPath() { environment["PATH"] = path }
-        let result = try? await ProcessRunner.run(executable: cli, arguments: ["--json", "setup", "mcp"] + arguments,
+        if let path = rememberedPath() { environment["PATH"] = path }
+        let result = try? await ChildProcessRunner.run(executable: cli, arguments: ["--json", "setup", "mcp"] + arguments,
                                                   environment: environment, timeout: .seconds(90), clock: ContinuousClock())
         return result?.stdout
     }

@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "The cmux NEXT window handlers' rules (pure; the macOS app asks them over the app FFI): what a close asks, the workspace verbs, target resolution"
+autotests = false
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
@@ -18,3 +19,7 @@ uuid = { version = "1", default-features = false }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

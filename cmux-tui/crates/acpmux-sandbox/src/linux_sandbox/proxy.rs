@@ -216,9 +216,9 @@ async fn tunnel(client: TcpStream, upstream: TcpStream) -> io::Result<()> {
 /// cancellation. Bytes already read after the terminator are preserved unchanged.
 async fn read_header(client: &mut TcpStream) -> Result<(Vec<u8>, usize), &'static str> {
     let mut bytes = Vec::new();
+    let mut chunk = [0u8; 4096];
     loop {
-        let mut chunk = [0; 4096];
-        let limit = chunk.len().min(HEADER_LIMIT - bytes.len());
+        let limit = chunk.len().min(HEADER_LIMIT.saturating_sub(bytes.len()));
         if limit == 0 {
             return Err("431 Request Header Fields Too Large");
         }
@@ -234,7 +234,7 @@ async fn read_header(client: &mut TcpStream) -> Result<(Vec<u8>, usize), &'stati
         if let Some(at) =
             bytes.get(scan_from..).unwrap_or_default().windows(4).position(|w| w == b"\r\n\r\n")
         {
-            return Ok((bytes, scan_from + at + 4));
+            return Ok((bytes, scan_from.saturating_add(at).saturating_add(4)));
         }
     }
 }
@@ -341,12 +341,20 @@ where
         else {
             continue;
         };
+        let _ = client.set_nodelay(true);
+        let _ = upstream.set_nodelay(true);
         if let Some(line) = rewritten {
-            upstream.write_all(line.as_bytes()).await?;
-            upstream.write_all(bytes.get(line_end + 2..).unwrap_or_default()).await?;
+            let rest = bytes.get(line_end.saturating_add(2)..).unwrap_or_default();
+            let mut packet = Vec::with_capacity(line.len().saturating_add(rest.len()));
+            packet.extend_from_slice(line.as_bytes());
+            packet.extend_from_slice(rest);
+            upstream.write_all(&packet).await?;
         } else {
             client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?;
-            upstream.write_all(bytes.get(end..).unwrap_or_default()).await?;
+            let trailing = bytes.get(end..).unwrap_or_default();
+            if !trailing.is_empty() {
+                upstream.write_all(trailing).await?;
+            }
         }
         return tunnel(client, upstream).await;
     }

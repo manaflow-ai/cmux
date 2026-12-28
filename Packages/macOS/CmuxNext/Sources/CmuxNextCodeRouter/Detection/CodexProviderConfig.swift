@@ -27,7 +27,7 @@ struct CodexProviderConfig {
     }
 
     /// Codex's own providers that run on this machine and need no key.
-    let localBuiltins: Set<String> = ["oss", "ollama", "lmstudio"]
+    static let localBuiltins: Set<String> = ["oss", "ollama", "lmstudio"]
     private let toml: MiniTOML
 
     init(text: String) {
@@ -41,13 +41,13 @@ struct CodexProviderConfig {
         let id = profile ?? toml.string(["model_provider"]) ?? "openai"
         // Codex's own providers win over a same-named table.
         if id == "openai" { return .openAILogin }
-        if localBuiltins.contains(id) { return .configured(name: id, envKey: nil) }
+        if Self.localBuiltins.contains(id) { return .configured(name: id, envKey: nil) }
         let table = ["model_providers", id]
         guard toml.hasTable(table) else { return .missing(name: id) }
         if toml.bool(table + ["requires_openai_auth"]) == true { return .openAILogin }
         let name = toml.string(table + ["name"]).flatMap { $0.isEmpty ? nil : $0 } ?? id
         if let token = toml.string(table + ["experimental_bearer_token"]),
-           !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+           CodeRouterUTF8Scanner().hasNonWhitespace(token) {
             return .configured(name: name, envKey: nil)
         }
         if toml.has(table + ["auth", "command"]) { return .configured(name: name, envKey: nil) }

@@ -9,24 +9,178 @@
 //! record of chats from before v0.4. Qwen Code v0.1-v0.3 wrote the same
 //! layout under `~/.qwen` (message type `qwen`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 use super::{PathRole, argv, file_stem, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
+use crate::json_scan::{OptCowStr, OptObj, PromptField, ignore_json_variants};
 use crate::lines::{fold_lines, read_whole_json};
 use crate::stamp::FileStamp;
-use crate::text::{prompt_text, title_field};
+use crate::text::{prompt_text, title_field, title_line};
 use crate::time::parse_rfc3339_ms;
 
 /// JSONL sessions above this size are listed from their header only.
 const JSONL_MAX: u64 = 64 * 1024 * 1024;
 /// Project dirs whose `logs.json` is read per scan.
 const LOGGED_PROJECTS_MAX: usize = 256;
+
+#[derive(Default)]
+struct GeminiMeta<'a> {
+    session_id: Option<Cow<'a, str>>,
+    kind: Option<Cow<'a, str>>,
+    summary: Option<String>,
+    start_time: Option<Cow<'a, str>>,
+    last_updated: Option<Cow<'a, str>>,
+}
+
+impl<'de> de::Deserialize<'de> for GeminiMeta<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            SessionId,
+            Kind,
+            Summary,
+            StartTime,
+            LastUpdated,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("gemini meta key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "sessionId" => Field::SessionId,
+                            "kind" => Field::Kind,
+                            "summary" => Field::Summary,
+                            "startTime" => Field::StartTime,
+                            "lastUpdated" => Field::LastUpdated,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = GeminiMeta<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("gemini metadata record")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = GeminiMeta::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::SessionId => out.session_id = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Kind => out.kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Summary => {
+                            out.summary = map
+                                .next_value::<OptCowStr<'de>>()?
+                                .0
+                                .as_deref()
+                                .and_then(title_line);
+                        }
+                        Field::StartTime => out.start_time = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::LastUpdated => {
+                            out.last_updated = map.next_value::<OptCowStr<'de>>()?.0;
+                        }
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ignore_json_variants!(non_map => GeminiMeta::default());
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct GeminiRecord<'a> {
+    has_set: bool,
+    set: Option<GeminiMeta<'a>>,
+    rewind_to: Option<Cow<'a, str>>,
+    id: Option<Cow<'a, str>>,
+    kind: Option<Cow<'a, str>>,
+    content: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for GeminiRecord<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Set,
+            RewindTo,
+            Id,
+            Type,
+            Content,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("gemini record key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "$set" => Field::Set,
+                            "$rewindTo" => Field::RewindTo,
+                            "id" => Field::Id,
+                            "type" => Field::Type,
+                            "content" => Field::Content,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = GeminiRecord<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("gemini jsonl record")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = GeminiRecord::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Set => {
+                            out.has_set = true;
+                            out.set = map.next_value::<OptObj<GeminiMeta<'de>>>()?.0;
+                        }
+                        Field::RewindTo => out.rewind_to = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Id => out.id = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Type => out.kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Content => out.content = map.next_value::<PromptField>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ignore_json_variants!(non_map => GeminiRecord::default());
+        }
+        deserializer.deserialize_any(V)
+    }
+}
 
 pub(super) fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = list_chats(root);
@@ -111,16 +265,7 @@ pub(super) fn read_as(
     } else {
         let mut first = true;
         fold_lines(path, 0, |line| {
-            let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
-            if std::mem::take(&mut first) {
-                chat.meta(&record);
-            } else if let Some(patch) = record.get("$set") {
-                chat.meta(patch);
-            } else if let Some(target) = record.get("$rewindTo").and_then(Value::as_str) {
-                chat.rewind(target);
-            } else {
-                chat.message(&record);
-            }
+            chat.fold_jsonl_line(&mut first, line);
         })?;
     }
     if chat.subagent {
@@ -170,6 +315,63 @@ struct Chat {
 }
 
 impl Chat {
+    fn fold_jsonl_line(&mut self, first: &mut bool, line: &[u8]) {
+        if *first {
+            let Ok(meta) = serde_json::from_slice::<GeminiMeta<'_>>(line) else { return };
+            *first = false;
+            self.apply_meta(meta);
+            return;
+        }
+        let Ok(record) = serde_json::from_slice::<GeminiRecord<'_>>(line) else { return };
+        if record.has_set {
+            if let Some(patch) = record.set {
+                self.apply_meta(patch);
+            }
+        } else if let Some(target) = record.rewind_to.as_deref() {
+            self.rewind(target);
+        } else if let (Some(id), Some(kind)) = (record.id.as_deref(), record.kind.as_deref()) {
+            self.apply_message(id, kind, record.content);
+        }
+    }
+
+    fn apply_meta(&mut self, meta: GeminiMeta<'_>) {
+        if let Some(id) = meta.session_id {
+            self.session_id = Some(id.into_owned());
+        }
+        if let Some(kind) = meta.kind {
+            self.subagent = kind == "subagent";
+        }
+        if let Some(summary) = meta.summary {
+            self.summary = Some(summary);
+        }
+        self.created_ms = meta.start_time.as_deref().and_then(parse_rfc3339_ms).or(self.created_ms);
+        self.updated_ms =
+            meta.last_updated.as_deref().and_then(parse_rfc3339_ms).or(self.updated_ms);
+    }
+
+    fn apply_message(&mut self, id: &str, kind: &str, content: Option<String>) {
+        if !matches!(kind, "user" | "gemini" | "qwen") {
+            return;
+        }
+        let prompt = if kind == "user" {
+            content.filter(|text| !text.starts_with('/') && !text.starts_with('?'))
+        } else {
+            None
+        };
+        match self.at.get(id) {
+            Some(&index) => {
+                if let Some(slot) = self.messages.get_mut(index) {
+                    slot.1 = prompt;
+                }
+            }
+            None => {
+                let owned_id = id.to_owned();
+                self.at.insert(owned_id.clone(), self.messages.len());
+                self.messages.push((owned_id, prompt));
+            }
+        }
+    }
+
     fn meta(&mut self, record: &Value) {
         let text = |key: &str| record.get(key).and_then(Value::as_str);
         if let Some(id) = text("sessionId") {
@@ -251,7 +453,8 @@ fn read_checkpoint(path: &Path, stamp: FileStamp) -> io::Result<Option<ChatEntry
     let project = path.parent();
     let project_name =
         project.and_then(Path::file_name).and_then(|name| name.to_str()).unwrap_or_default();
-    let title = crate::text::title_line(&percent_decode(tag));
+    let decoded = percent_decode(tag);
+    let title = title_line(decoded.as_ref());
     Ok(Some(ChatEntry {
         harness: AdapterKind::Gemini,
         session_id: format!("checkpoint:{project_name}/{tag}"),
@@ -276,25 +479,37 @@ fn read_checkpoint(path: &Path, stamp: FileStamp) -> io::Result<Option<ChatEntry
     }))
 }
 
+#[inline]
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// `%XX` escapes (tags are `encodeURIComponent`-encoded since v0.1.22).
-fn percent_decode(text: &str) -> String {
+fn percent_decode(text: &str) -> Cow<'_, str> {
     let bytes = text.as_bytes();
+    if memchr::memchr(b'%', bytes).is_none() {
+        return Cow::Borrowed(text);
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
-    while at < bytes.len() {
-        let hex = bytes.get(at + 1..at + 3).and_then(|pair| std::str::from_utf8(pair).ok());
-        match (bytes[at], hex.and_then(|hex| u8::from_str_radix(hex, 16).ok())) {
-            (b'%', Some(byte)) => {
-                out.push(byte);
-                at += 3;
-            }
-            (byte, _) => {
-                out.push(byte);
-                at += 1;
-            }
+    while let Some(&byte) = bytes.get(at) {
+        if byte == b'%'
+            && let (Some(&hi), Some(&lo)) = (bytes.get(at + 1), bytes.get(at + 2))
+            && let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo))
+        {
+            out.push((h << 4) | l);
+            at += 3;
+        } else {
+            out.push(byte);
+            at += 1;
         }
     }
-    String::from_utf8_lossy(&out).into_owned()
+    Cow::Owned(String::from_utf8_lossy(&out).into_owned())
 }
 
 /// Chats only `tmp/<project>/logs.json` remembers (before chat recording,
@@ -358,4 +573,42 @@ struct Logged {
     first_ms: Option<i64>,
     last_ms: Option<i64>,
     title: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_dom_jsonl_matches_value_semantics() {
+        let lines: &[&[u8]] = &[
+            br#"{"sessionId":"s1","startTime":"2026-10-01T10:00:00Z","lastUpdated":"2026-10-01T10:01:00Z","extra":{"nested":[1,2,3]}}"#,
+            br#"{"id":"m1","type":"user","content":"/help"}"#,
+            br#"{"id":"m2","type":"user","content":[{"type":"text","text":"fix parser"}],"thoughts":[{"subject":"a","description":"b"}]}"#,
+            br#"{"id":"m3","type":"gemini","content":"done","toolCalls":[{"name":"read","args":{"x":1}}]}"#,
+            br#"{"$set":{"summary":"AI Title","lastUpdated":"2026-10-01T10:05:00Z"}}"#,
+            br#"{"$set":null,"id":"ignored","type":"user","content":"should not apply"}"#,
+            br#"{"id":"m2","type":"user","content":"updated prompt"}"#,
+            br#"{"$rewindTo":"m3"}"#,
+        ];
+        let mut fast = Chat::default();
+        let mut first = true;
+        for line in lines {
+            fast.fold_jsonl_line(&mut first, line);
+        }
+        assert_eq!(fast.session_id.as_deref(), Some("s1"));
+        assert_eq!(fast.summary.as_deref(), Some("AI Title"));
+        assert_eq!(fast.created_ms, parse_rfc3339_ms("2026-10-01T10:00:00Z"));
+        assert_eq!(fast.updated_ms, parse_rfc3339_ms("2026-10-01T10:05:00Z"));
+        assert_eq!(fast.messages.len(), 2);
+        assert_eq!(fast.messages.first().map(|(_, p)| p.as_deref()), Some(None));
+        assert_eq!(fast.messages.get(1).map(|(_, p)| p.as_deref()), Some(Some("updated prompt")));
+    }
+
+    #[test]
+    fn percent_decode_handles_plain_and_escaped_tags() {
+        assert!(matches!(percent_decode("plain-tag"), Cow::Borrowed("plain-tag")));
+        assert_eq!(percent_decode("hello%20world%2F%ZZ%2"), "hello world/%ZZ%2");
+        assert_eq!(percent_decode("caf%C3%A9"), "café");
+    }
 }

@@ -193,6 +193,13 @@ final class ProfileBadgeView: NSView {
     private var color: GroupColor?
     /// The profile shown now.
     private(set) var badge: BrowserProfileBadge?
+    private static let maxCachedSymbols = 32
+    private var cachedSymbols: [String: NSImage] = [:]
+    private var cachedIncognitoImage: (size: CGFloat, image: NSImage)?
+    var resolveSymbol: @MainActor (String) -> NSImage? = ProfileBadgeView.symbolImage
+    var resolveIncognito: @MainActor (CGFloat) -> NSImage = { size in
+        NSImage.icon(.browserIncognito, size: size) // chrome-icons: allow the window's incognito mark, as above
+    }
 
     init(side: CGFloat) {
         self.side = side
@@ -239,27 +246,48 @@ final class ProfileBadgeView: NSView {
         color = badge.color
         if badge.isIncognito {
             shownSymbol = IconName.browserIncognito.rawValue
-            symbol.image = NSImage.icon(.browserIncognito, size: TypeScale.caption + 2) // chrome-icons: allow the window's incognito mark, as above
-            label.stringValue = ""
-        } else if let image = Self.symbolImage(badge.monogram) {
+            let image = cachedIncognito(size: TypeScale.caption + 2)
+            if symbol.image !== image { symbol.image = image }
+            if !label.stringValue.isEmpty { label.stringValue = "" }
+        } else if let image = cachedSymbol(named: badge.monogram) {
             // A profile icon is an emoji, a letter, or an SF Symbol name.
             shownSymbol = badge.monogram
-            symbol.image = image
-            label.stringValue = ""
+            if symbol.image !== image { symbol.image = image }
+            if !label.stringValue.isEmpty { label.stringValue = "" }
         } else {
             shownSymbol = nil
-            symbol.image = nil
-            label.stringValue = badge.monogram
+            if symbol.image != nil { symbol.image = nil }
+            if label.stringValue != badge.monogram { label.stringValue = badge.monogram }
         }
         symbol.isHidden = shownSymbol == nil
         needsDisplay = true
         updateLayer()
     }
 
+    private func cachedIncognito(size: CGFloat) -> NSImage {
+        if let cached = cachedIncognitoImage, cached.size == size { return cached.image }
+        let image = resolveIncognito(size)
+        cachedIncognitoImage = (size, image)
+        return image
+    }
+
+    private func cachedSymbol(named name: String) -> NSImage? {
+        guard Self.isSymbolName(name) else { return nil }
+        if let cached = cachedSymbols[name] { return cached }
+        guard let image = resolveSymbol(name) else { return nil }
+        if cachedSymbols.count >= Self.maxCachedSymbols { cachedSymbols.removeAll(keepingCapacity: true) }
+        cachedSymbols[name] = image
+        return image
+    }
+
+    static func isSymbolName(_ name: String) -> Bool {
+        name.count > 1 && name.allSatisfy { ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "." }
+    }
+
     /// The symbol for `name` when it is an SF Symbol name (lowercase
     /// letters, digits and dots, more than one character).
     static func symbolImage(_ name: String) -> NSImage? {
-        guard name.count > 1, name.allSatisfy({ ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "." }) else { return nil }
+        guard isSymbolName(name) else { return nil }
         // chrome-icons: allow the profile's own symbol, chosen by the user
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }

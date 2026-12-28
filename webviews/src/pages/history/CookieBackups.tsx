@@ -60,13 +60,25 @@ export function CookieBackupsPanel({
   const menuSession = useRef(0);
   const dir = useUiDirection();
   const popupHost = usePopupHost();
+  const suppressCancel = useRef(false);
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
-    const opener = element.ownerDocument.activeElement;
+    const doc = element.ownerDocument;
+    const opener = doc.activeElement;
     if (!element.open) element.showModal();
     done.current?.focus();
+    // Track whether the most recent Escape keydown was prevented, composing, or modified so a
+    // browser's native modal <dialog> `cancel` event never closes the dialog for an ignored Escape.
+    const onDocKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const isIme = event.isComposing || event.keyCode === 229;
+      const isModified = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+      suppressCancel.current = event.defaultPrevented || isIme || isModified;
+    };
+    doc.addEventListener("keydown", onDocKeyDown);
     return () => {
+      doc.removeEventListener("keydown", onDocKeyDown);
       if (element.open) element.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
@@ -74,9 +86,9 @@ export function CookieBackupsPanel({
   const date = intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   const keys = (event: KeyboardEvent) => {
     // An open row menu owns its keys (its Escape closes the menu, not the dialog).
-    if (menu || event.defaultPrevented) return;
+    if (menu || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (dialog.current) wrapTab(dialog.current, event);
-    if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
     store.hideCookieBackups();
   };
@@ -109,6 +121,10 @@ export function CookieBackupsPanel({
         onCancel={(event) => {
           // Escape the dialog saw itself (focus on no control): close through the store, as Done does.
           event.preventDefault();
+          if (suppressCancel.current) {
+            suppressCancel.current = false;
+            return;
+          }
           if (!menu) store.hideCookieBackups();
         }}
       >

@@ -359,6 +359,8 @@ fn every_test_file_in_tests_is_registered() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml = std::fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
     let main_rs = std::fs::read_to_string(manifest_dir.join("tests/it/main.rs")).unwrap();
+    let eval_main_rs =
+        std::fs::read_to_string(manifest_dir.join("tests/eval_suite/main.rs")).unwrap();
     let mut missing = Vec::new();
     for entry in std::fs::read_dir(manifest_dir.join("tests")).unwrap() {
         let path = entry.unwrap().path();
@@ -366,7 +368,8 @@ fn every_test_file_in_tests_is_registered() {
             continue;
         }
         let file = path.file_name().unwrap().to_str().unwrap();
-        let in_it = main_rs.contains(&format!("../{file}"));
+        let in_it =
+            main_rs.contains(&format!("../{file}")) || eval_main_rs.contains(&format!("../{file}"));
         let in_toml = cargo_toml.contains(&format!("tests/{file}"));
         if !in_it && !in_toml {
             missing.push(file.to_string());

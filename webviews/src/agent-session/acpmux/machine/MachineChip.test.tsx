@@ -306,7 +306,8 @@ test("zero, one and many devices: a line that says there is none, this Mac alone
   await act(async () => chip().click());
   await settle();
   await openDevices();
-  expect(row("machine-move-local")!.textContent).toBe("Studio");
+  expect(row("machine-move-local")!.querySelector(".acpmux-machine-menu-row-name")?.textContent).toBe("Move to Local");
+  expect(row("machine-move-local")!.textContent).toContain("Studio");
   await act(async () => chip().click());
   await settle();
   // Thirty machines: each is a row of the one scrolling submenu, this Mac first.
@@ -318,7 +319,10 @@ test("zero, one and many devices: a line that says there is none, this Mac alone
   await draw({ machine: ATLAS, place: CLOUD, offloads: ["bringBack"], localName: "Studio", targets: many });
   await openDevices();
   const devices = [...document.querySelectorAll<HTMLElement>('[data-value^="machine-move-"]')];
-  expect(devices.map((item) => item.textContent)).toEqual(["Studio", ...many.map((target) => target.label)]);
+  expect(devices.map((item) => item.querySelector(".acpmux-machine-menu-row-name")?.textContent)).toEqual([
+    "Move to Local",
+    ...many.map((target) => target.label),
+  ]);
 });
 
 test("a move the app would refuse is greyed with why, and a click on it starts nothing", async () => {

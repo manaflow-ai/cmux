@@ -89,55 +89,20 @@ path = "tests/dm_daemon.rs"
 name = "engine_offer"
 path = "tests/engine_offer.rs"
 
-# chief-evals.yml / evals/run.sh --test eval_*
+# chief-evals.yml / evals/run.sh deterministic eval suite (8 consolidated eval_*.rs modules)
 [[test]]
-name = "eval_acp"
-path = "tests/eval_acp.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*
-[[test]]
-name = "eval_assistant_memory"
-path = "tests/eval_assistant_memory.rs"
+name = "eval_suite"
+path = "tests/eval_suite/main.rs"
 
 # chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
 [[test]]
 name = "eval_assistant_remember_e2e"
 path = "tests/eval_assistant_remember_e2e.rs"
 
-# chief-evals.yml / evals/run.sh --test eval_*
-[[test]]
-name = "eval_automations"
-path = "tests/eval_automations.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*
-[[test]]
-name = "eval_links"
-path = "tests/eval_links.rs"
-
 # chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute; owns submodule(s): citations
 [[test]]
 name = "eval_memory_files"
 path = "tests/eval_memory_files.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*; referenced by --test in CI/scripts
-[[test]]
-name = "eval_memory_follows_move"
-path = "tests/eval_memory_follows_move.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*
-[[test]]
-name = "eval_replies"
-path = "tests/eval_replies.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*; crate-level inner attribute
-[[test]]
-name = "eval_tenacity_followup"
-path = "tests/eval_tenacity_followup.rs"
-
-# chief-evals.yml / evals/run.sh --test eval_*
-[[test]]
-name = "eval_upsell"
-path = "tests/eval_upsell.rs"
 
 # referenced by --test in CI/scripts
 [[test]]

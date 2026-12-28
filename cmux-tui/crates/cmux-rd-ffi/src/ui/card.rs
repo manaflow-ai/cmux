@@ -20,12 +20,10 @@
 //! - `card.isTransient` `{card}`, `card.quiet` `{card, look}` → bool.
 //! - `card.setupApplies` `{card}` → bool (Start cmux only on a hub tab whose Mac is offline).
 
+use super::{Answer, RawArgs, answer, args};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use super::{Answer, answer, args};
-
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
         "content" => args::<ContentArgs>(a).and_then(|c| answer(&content(&c))),
         "refusedTitle" => {
@@ -451,6 +449,14 @@ struct QuietArgs {
     card: Card,
     #[serde(default)]
     look: String,
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

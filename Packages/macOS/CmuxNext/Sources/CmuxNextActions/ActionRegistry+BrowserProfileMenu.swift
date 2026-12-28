@@ -17,15 +17,7 @@ extension ActionRegistry {
     /// Profiles created for internal agent automation, lab sandboxes, or test probes are tucked under
     /// **Other Profiles** so the top-level switcher stays focused on the user's real profiles.
     public nonisolated static func isInternalBrowserProfile(id: String, name: String) -> Bool {
-        if id.lowercased() == agentBrowserProfileID { return true }
-        let lowered = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lowered.isEmpty else { return false }
-        let prefixes = ["lab-", "lab_", "e2e-", "e2e_", "test-", "test_", "probe-", "probe_", "smoke-", "smoke_"]
-        if prefixes.contains(where: { lowered.hasPrefix($0) }) { return true }
-        let markers = ["-lab-", "_lab_"]
-        if markers.contains(where: { lowered.contains($0) }) { return true }
-        let suffixes = ["-lab", "_lab", "-probe", "_probe"]
-        return suffixes.contains(where: { lowered.hasSuffix($0) })
+        BrowserProfileClassifier.standard.isInternal(id: id, name: name)
     }
 
     /// Combines persisted frecency scores with open browser tab profile IDs (+0.5 per open tab).
@@ -188,5 +180,93 @@ extension ActionRegistry {
     static var browserProfileOtherProfiles: String {
         String(localized: "menu.browserProfile.otherProfiles", defaultValue: "Other Profiles",
                table: "BrowserProfileActions", bundle: .localizedModule)
+    }
+}
+
+/// Constructable UTF-8 fast-path classifier for internal/automation browser profiles.
+nonisolated struct BrowserProfileClassifier: Sendable {
+    static let standard = BrowserProfileClassifier(agentProfileID: ActionRegistry.agentBrowserProfileID)
+
+    let agentProfileID: String
+    private let agentProfileIDBytes: [UInt8]
+    private let prefixes = ["lab-", "lab_", "e2e-", "e2e_", "test-", "test_", "probe-", "probe_", "smoke-", "smoke_"]
+    private let markers = ["-lab-", "_lab_"]
+    private let suffixes = ["-lab", "_lab", "-probe", "_probe"]
+
+    init(agentProfileID: String) {
+        self.agentProfileID = agentProfileID
+        self.agentProfileIDBytes = Array(agentProfileID.utf8)
+    }
+
+    func isInternal(id: String, name: String) -> Bool {
+        if matchesAgentProfileID(id) { return true }
+        var nameCopy = name
+        let asciiResult: Bool? = nameCopy.withUTF8 { bytes in
+            for byte in bytes where byte >= 0x80 { return nil }
+            return isInternalASCII(bytes)
+        }
+        if let asciiResult { return asciiResult }
+        let lowered = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.isEmpty else { return false }
+        if prefixes.contains(where: { lowered.hasPrefix($0) }) { return true }
+        if markers.contains(where: { lowered.contains($0) }) { return true }
+        return suffixes.contains(where: { lowered.hasSuffix($0) })
+    }
+
+    private func matchesAgentProfileID(_ id: String) -> Bool {
+        var copy = id
+        let asciiMatch: Bool? = copy.withUTF8 { bytes in
+            guard bytes.count == agentProfileIDBytes.count else {
+                for b in bytes where b >= 0x80 { return nil }
+                return false
+            }
+            for i in 0..<agentProfileIDBytes.count {
+                let b = bytes[i]
+                if b >= 0x80 { return nil }
+                let lower = (b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b
+                if lower != agentProfileIDBytes[i] { return false }
+            }
+            return true
+        }
+        return asciiMatch ?? (id.lowercased() == agentProfileID)
+    }
+
+    private func isInternalASCII(_ bytes: UnsafeBufferPointer<UInt8>) -> Bool {
+        @inline(__always) func isSpace(_ b: UInt8) -> Bool { b == 0x20 || (b >= 0x09 && b <= 0x0D) }
+        @inline(__always) func fold(_ b: UInt8) -> UInt8 { (b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b }
+        @inline(__always) func isSep(_ b: UInt8) -> Bool { b == 0x2D || b == 0x5F }
+        var start = 0
+        var end = bytes.count
+        while start < end && isSpace(bytes[start]) { start += 1 }
+        while end > start && isSpace(bytes[end - 1]) { end -= 1 }
+        let len = end - start
+        guard len >= 4 else { return false }
+        let b0 = fold(bytes[start]), b1 = fold(bytes[start + 1]), b2 = fold(bytes[start + 2]), b3 = fold(bytes[start + 3])
+        if isSep(b3) {
+            if (b0 == 0x6C && b1 == 0x61 && b2 == 0x62) || (b0 == 0x65 && b1 == 0x32 && b2 == 0x65) { return true }
+        } else if len >= 5 && isSep(bytes[start + 4]) {
+            if b0 == 0x74 && b1 == 0x65 && b2 == 0x73 && b3 == 0x74 { return true }
+        } else if len >= 6 && isSep(bytes[start + 5]) {
+            let b4 = fold(bytes[start + 4])
+            if (b0 == 0x70 && b1 == 0x72 && b2 == 0x6F && b3 == 0x62 && b4 == 0x65)
+                || (b0 == 0x73 && b1 == 0x6D && b2 == 0x6F && b3 == 0x6B && b4 == 0x65) { return true }
+        }
+        if isSep(bytes[end - 4]) && fold(bytes[end - 3]) == 0x6C && fold(bytes[end - 2]) == 0x61 && fold(bytes[end - 1]) == 0x62 {
+            return true
+        }
+        if len >= 6 && isSep(bytes[end - 6]) && fold(bytes[end - 5]) == 0x70 && fold(bytes[end - 4]) == 0x72
+            && fold(bytes[end - 3]) == 0x6F && fold(bytes[end - 2]) == 0x62 && fold(bytes[end - 1]) == 0x65 {
+            return true
+        }
+        if len >= 5 {
+            for i in start...(end - 5) {
+                let sep = bytes[i]
+                if isSep(sep) && bytes[i + 4] == sep
+                    && fold(bytes[i + 1]) == 0x6C && fold(bytes[i + 2]) == 0x61 && fold(bytes[i + 3]) == 0x62 {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }

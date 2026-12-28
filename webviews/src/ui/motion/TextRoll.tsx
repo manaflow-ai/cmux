@@ -23,6 +23,7 @@ import { entranceAllowed } from "../../agent-session/shared/pageReveal";
 import { experimentArm } from "../../experiments/experiment";
 import { onAnimationDone } from "./animationDone";
 import { motionMode } from "./motionMode";
+import { motionToken, motionTokens } from "./motionTokens";
 import { textRollLook } from "./textRoll.experiment";
 import "./motion.css";
 
@@ -137,10 +138,14 @@ export function TextRoll({
     const words = range.getBoundingClientRect?.().width;
     const to = words ? Math.ceil(words) : incoming.scrollWidth;
     if (Math.abs(to - from) < 1) return undefined;
-    const style = node.ownerDocument.defaultView?.getComputedStyle(node);
-    const duration = msOf(style?.getPropertyValue("--ui-text-roll-ms") ?? "") ?? 180;
+    const [durationRaw, easingRaw] = motionTokens(
+      node,
+      ["--ui-text-roll-ms", "--ui-text-roll-ease"],
+      node.ownerDocument,
+    );
+    const duration = msOf(durationRaw) ?? 180;
     if (duration <= 0) return undefined;
-    const easing = style?.getPropertyValue("--ui-text-roll-ease").trim() || "ease-out";
+    const easing = easingRaw || "ease-out";
     const width = node.animate([{ width: `${from}px` }, { width: `${to}px` }], { duration, easing });
     width.id = TEXT_ROLL_WIDTH;
     return () => width.cancel();
@@ -151,8 +156,8 @@ export function TextRoll({
   useLayoutEffect(() => {
     const node = cell.current;
     if (!node || shown.entering === undefined || typeof node.getAnimations !== "function") return;
-    const clock = node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--ui-text-roll-ms");
-    if (!clock?.trim()) return;
+    const clock = motionToken(node, "--ui-text-roll-ms", node.ownerDocument);
+    if (!clock) return;
     if (node.getAnimations({ subtree: true }).some((animation) => animation.id !== TEXT_ROLL_WIDTH)) return;
     setState((now) => (now.n === n ? { ...now, previous: undefined, entering: undefined } : now));
   }, [n]);

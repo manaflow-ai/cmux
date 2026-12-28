@@ -215,8 +215,8 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
   page.addEventListener("pointerup", up, true);
   page.addEventListener("pointercancel", up, true);
   page.addEventListener("lostpointercapture", up, true);
-  page.addEventListener("touchend", up, true);
-  page.addEventListener("touchcancel", up, true);
+  page.addEventListener("touchend", up, { capture: true, passive: true });
+  page.addEventListener("touchcancel", up, { capture: true, passive: true });
   page.defaultView?.addEventListener("blur", blur, true);
   page.addEventListener("keydown", key, true);
   return () => {

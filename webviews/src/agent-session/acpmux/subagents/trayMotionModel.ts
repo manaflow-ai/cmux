@@ -1,4 +1,5 @@
-import { useCallback, useRef } from "react";
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { useCallback, useInsertionEffect, useRef } from "react";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs, FOLD_DROP_MS, foldMotion } from "../conversation/fold";
 
@@ -21,7 +22,17 @@ export function motionAllowed(node: Element): boolean {
 function animationMs(node: HTMLElement): number {
   const style = node.ownerDocument.defaultView?.getComputedStyle(node);
   if (!style || !style.animationName || style.animationName === "none") return 0;
-  return Math.max(0, ...style.animationDuration.split(",").map((part) => cssTimeMs(part) ?? 0));
+  const raw = style.animationDuration;
+  let longest = 0;
+  let start = 0;
+  while (start <= raw.length) {
+    const comma = raw.indexOf(",", start);
+    const ms = cssTimeMs(comma === -1 ? raw.slice(start) : raw.slice(start, comma)) ?? 0;
+    if (ms > longest) longest = ms;
+    if (comma === -1) break;
+    start = comma + 1;
+  }
+  return longest;
 }
 
 /// The copies still playing (each lives one exit, the settle, or until settled), so a card that
@@ -187,8 +198,15 @@ function startOnFirstFrames(
     if (moved) restarted();
   };
   /// How far the copy's fold has played, in ms (0 while it is still pending).
-  const played = () =>
-    Math.max(0, ...ghost.getAnimations().map((animation) => Number(animation.currentTime ?? 0) || 0));
+  const played = () => {
+    let max = 0;
+    const animations = ghost.getAnimations();
+    for (let i = 0; i < animations.length; i += 1) {
+      const t = Number(animations[i]!.currentTime ?? 0) || 0;
+      if (t > max) max = t;
+    }
+    return max;
+  };
   let last: number | undefined;
   /// The clock of the last frame the page painted (0 before the first: the copy at its full height).
   let painted = 0;
@@ -212,7 +230,7 @@ const RESTARTS = 2;
 
 /// Calls `reduced` when the system's Reduce Motion turns on; returns the stop (none without matchMedia).
 function watchReducedMotion(node: Element, reduced: () => void): () => void {
-  const query = node.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const query = getMediaQuery(REDUCED_MOTION_QUERY, node.ownerDocument.defaultView);
   if (!query || typeof query.addEventListener !== "function") return () => {};
   const changed = (event: MediaQueryListEvent) => {
     if (event.matches) reduced();
@@ -251,9 +269,11 @@ export function useTrayMotion(
   // Read at attach and detach, so a change of either never makes a new ref (which would detach and
   // reattach the card, playing its exit while it stays).
   const entersRef = useRef(enters);
-  entersRef.current = enters;
   const exitsRef = useRef(exits);
-  exitsRef.current = exits;
+  useInsertionEffect(() => {
+    entersRef.current = enters;
+    exitsRef.current = exits;
+  }, [enters, exits]);
   return useCallback(
     (node: HTMLElement | null) => {
       if (!node || !shown) return undefined;

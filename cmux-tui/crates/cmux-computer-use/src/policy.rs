@@ -329,6 +329,25 @@ impl AppMatcher {
             }
         }
     }
+
+    fn matches_pattern(pattern: &str, app: &TargetApp) -> bool {
+        let text = pattern.trim();
+        if text.is_empty() {
+            return false;
+        }
+        if let Some(name) = text.strip_prefix("name:") {
+            let trimmed = name.trim();
+            return if app.name.is_ascii() && trimmed.is_ascii() {
+                app.name.eq_ignore_ascii_case(trimmed)
+            } else {
+                app.name.to_lowercase() == trimmed.to_lowercase()
+            };
+        }
+        if let Some(prefix) = text.strip_suffix('*') {
+            return starts_with_ascii_ci(&app.id, prefix);
+        }
+        app.id.eq_ignore_ascii_case(text)
+    }
 }
 
 /// The app a call touches.
@@ -473,7 +492,7 @@ pub fn decide(config: &PolicyConfig, saved: &SavedApprovals, request: &Request<'
         if protected(&app.id) {
             return Decision::Refuse(Refusal::Protected);
         }
-        if config.denied_apps.iter().filter_map(|m| AppMatcher::parse(m)).any(|m| m.matches(app)) {
+        if config.denied_apps.iter().any(|m| AppMatcher::matches_pattern(m, app)) {
             return Decision::Refuse(Refusal::Denied);
         }
     }
@@ -526,8 +545,7 @@ pub fn is_blocked(config: &PolicyConfig, app: &TargetApp) -> Option<Refusal> {
     config
         .denied_apps
         .iter()
-        .filter_map(|m| AppMatcher::parse(m))
-        .any(|m| m.matches(app))
+        .any(|m| AppMatcher::matches_pattern(m, app))
         .then_some(Refusal::Denied)
 }
 

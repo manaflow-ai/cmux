@@ -1,5 +1,8 @@
 // The fade a chat read cold opens with, for both transcript lists (VirtualTranscript.tsx, list/AnchoredList.tsx).
+import { useCallback, useLayoutEffect, useState } from "react";
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { DATE, LIVE_THINKING, THINKING, WORKED, WORKING } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
@@ -12,16 +15,15 @@ const CHAT_OPEN_FADE_MS = 150; // motion-allow: ceiling on the host's fade-in to
 /// is off or the token is 0 (Reduce Motion, ui.animationSpeed off), or the page is away (entranceAllowed).
 export function fadeInOpenedChat(node: HTMLElement | null): Animation | undefined {
   if (!node || typeof node.animate !== "function" || !entranceAllowed()) return undefined;
-  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return undefined;
-  const style = getComputedStyle(document.documentElement);
-  const token = style.getPropertyValue("--agent-motion-in").trim();
+  if (prefersReducedMotion(window)) return undefined;
+  const token = motionToken(document.documentElement, "--agent-motion-in", document);
   const value = Number.parseFloat(token);
   const asked = !token || !Number.isFinite(value) ? MOTION_MS.micro : token.endsWith("ms") ? value : value * 1000;
   const duration = Math.min(asked, CHAT_OPEN_FADE_MS);
   if (!(duration > 0)) return undefined;
   return node.animate([{ opacity: 0 }, { opacity: 1 }], {
     duration,
-    easing: style.getPropertyValue("--agent-ease-out").trim() || "ease-out",
+    easing: motionToken(document.documentElement, "--agent-ease-out", document) || "ease-out",
   });
 }
 
@@ -92,4 +94,68 @@ export function nextOpenedState(
     return { ...current, forkSwitching };
   }
   return current;
+}
+
+class OpenedStateHolder {
+  value: OpenedState;
+
+  constructor(initial: OpenedState) {
+    this.value = initial;
+  }
+
+  commit(next: OpenedState): void {
+    this.value = next;
+  }
+
+  clearCold(open: number): void {
+    if (this.value.open === open && this.value.cold) {
+      this.value = { ...this.value, cold: false };
+    }
+  }
+}
+
+/// Commit-only hook wrapper around `nextOpenedState` so switching chats computes the next cold-open
+/// fade state on the first render pass with zero render-phase `setState` retries.
+export function useOpenedState(input: {
+  shownSessionId: string | undefined;
+  drewKeptTail: boolean;
+  chatRead: boolean;
+  freshView: boolean;
+  rows: readonly AcpmuxRow[];
+  forkSwitching: boolean;
+}): { opened: OpenedState; coldOpenShown: (open: number) => void } {
+  const { shownSessionId, drewKeptTail, chatRead, freshView, rows, forkSwitching } = input;
+  const [holder] = useState(
+    () =>
+      new OpenedStateHolder({
+        shown: shownSessionId,
+        open: 0,
+        cold: false,
+        forkSwitching,
+      }),
+  );
+  const [coldClearedOpen, setColdClearedOpen] = useState<number | undefined>(undefined);
+  const base =
+    coldClearedOpen !== undefined && holder.value.open === coldClearedOpen && holder.value.cold
+      ? { ...holder.value, cold: false }
+      : holder.value;
+  const opened = nextOpenedState(base, {
+    shownSessionId,
+    drewKeptTail,
+    chatRead,
+    freshView,
+    rows,
+    forkSwitching,
+  });
+  useLayoutEffect(() => {
+    holder.commit(opened);
+  }, [holder, opened]);
+  const coldOpenShown = useCallback(
+    (open: number) => {
+      holder.clearCold(open);
+      setColdClearedOpen((current) => (current === open ? current : open));
+    },
+    [holder],
+  );
+  return { opened, coldOpenShown };
 }

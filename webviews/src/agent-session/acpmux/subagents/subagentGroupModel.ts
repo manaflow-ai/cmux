@@ -71,13 +71,26 @@ export const ticking = (agent: Subagent) => running(agent) || awaitsOwnWork(agen
 /// The group's time: from its first start to its last end, or to `now` while one runs. Only
 /// subagents whose start is known count (`knownElapsed`); none known, no time.
 export function groupElapsed(all: readonly Subagent[], now: number): number | undefined {
-  const agents = all.filter((agent) => !agent.startUnknown);
-  if (agents.length === 0) return undefined;
-  const start = Math.min(...agents.map((agent) => agent.startedAt));
+  let hasKnown = false;
+  let start = Infinity;
+  let maxEnd = -Infinity;
+  let anyTicking = false;
+  for (let i = 0; i < all.length; i += 1) {
+    const agent = all[i]!;
+    if (agent.startUnknown) continue;
+    hasKnown = true;
+    if (agent.startedAt < start) start = agent.startedAt;
+    if (ticking(agent)) {
+      anyTicking = true;
+    } else if (!anyTicking) {
+      const ended = agent.endedAt ?? agent.startedAt;
+      if (ended > maxEnd) maxEnd = ended;
+    }
+  }
+  if (!hasKnown) return undefined;
   // One waiting on background work of its own still counts: its time keeps going (`elapsed`).
-  const end = agents.some(ticking) ? now : Math.max(...agents.map((agent) => agent.endedAt ?? agent.startedAt));
-  const ms = Math.max(0, end - start);
-  return ms < 1000 && !agents.some(ticking) ? undefined : ms;
+  const ms = Math.max(0, (anyTicking ? now : maxEnd) - start);
+  return ms < 1000 && !anyTicking ? undefined : ms;
 }
 
 /// The session's clock against this computer's (the snapshot's `clockOffsetMs`: this computer's

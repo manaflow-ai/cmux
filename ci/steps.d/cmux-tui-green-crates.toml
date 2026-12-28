@@ -28,7 +28,7 @@ run = '''
 set -euo pipefail
 cd cmux-tui
 all=(
-  -p acpmux-team-space -p cmux-acpmux-remote-wire -p cmux-agent-customize -p cmux-api-compat
+-p acpmux-team-space -p cmux-acpmux-remote-wire -p cmux-agent-customize -p cmux-api-compat
   -p cmux-app-closed-tabs -p cmux-app-feed -p cmux-app-host -p cmux-app-manifest -p cmux-app-workspace-creation
   -p cmux-apps -p cmux-auth-coordinator -p cmux-bookmarks-core -p cmux-bookmarks-ops -p cmux-bounded
   -p cmux-browser-import -p cmux-browser-sync -p cmux-build-identity -p cmux-chat-index -p cmux-chat-markdown
@@ -48,29 +48,18 @@ all=(
   -p cmux-tasks-core -p cmux-team-messaging -p cmux-terminal-prediction -p cmux-theme-pack -p cmux-theme-tokens
   -p cmux-transport -p cmux-tui-cdp -p cmux-update-prewarm-core -p cmux-vault-egress -p cmux-vnc
   -p cmux-window-rules -p cmux-worktree-care
-  --test accept_partial_record --test account_build_space --test acpmux_build_id_git_watch
-  --test api_compat --test api_registry --test bookmarks --test build_space_dev --test build_space_refused
-  --test care_bounds --test catalog --test cli --test client_vectors --test close_on_exec
-  --test convergence --test corpus --test cost --test customize --test decode --test driver --test drop
-  --test editors_schema --test egress --test encode_workers --test end_to_end
-  --test engine_links_no_gui_framework --test exact_version_gates --test fake_cdp --test fault_signin
+  --test accept_partial_record --test account_build_space --test bookmarks --test build_space_dev
+  --test build_space_refused --test care_bounds --test cli --test close_on_exec --test convergence
+  --test cost --test encode_workers --test end_to_end --test fake_cdp --test fault_signin
   --test feed_push --test feed_stress --test ffi --test fixture --test fixture_home --test flight
-  --test flight_torn --test git_watch_lint --test golden --test handlers_agentmisc --test hold
-  --test home_table --test hook --test hostile_repository --test hub_scoreboard --test hub_vectors
-  --test it --test key_files_only_in_key_holder --test key_holder_processes --test linux_agent --test load
-  --test logs --test mcp_connect_rules --test memory --test ml_dsa_87_kat
-  --test move_keeps_open_connections --test native_hook --test no_fresh_timeout --test no_srgb_resize
-  --test no_wildcard_wait --test off --test own_work_tree --test owned --test packed_str --test parity
-  --test parse --test plain_preview --test planner --test prediction_break_delete
-  --test prediction_break_engine --test prediction_break_render_race --test profiles_sync
-  --test query_list_alloc --test query_list_order --test receiver_elapsed --test receiver_root
-  --test recipes --test recording_parity --test records --test remote --test rewrite --test rules
-  --test s3_push --test schedule --test scheme --test screenshots --test sdk --test search_index_scale
-  --test seeded_engine --test seeded_secret --test send --test server --test server_bootstrap
-  --test session --test simulation --test spawn --test speaks_v3 --test stamp_decoupling_lint
-  --test sync_barrier --test table --test tabs_envelope --test traced --test traces --test two_way
-  --test units_golden --test unreadable_source --test vectors --test version_skew --test video_damage
-  --test wallpaper_memory --test within
+  --test flight_torn --test hook --test hostile_repository --test it --test load --test logs
+  --test mcp_connect_rules --test memory --test ml_dsa_87_kat --test move_keeps_open_connections
+  --test no_fresh_timeout --test no_srgb_resize --test off --test own_work_tree --test owned
+  --test packed_str --test parity --test query_list_alloc --test receiver_root --test recipes
+  --test records --test remote --test rewrite --test scheme --test screenshots
+  --test search_index_scale --test seeded_secret --test server --test session --test speaks_v3
+  --test traced --test two_way --test units_golden --test unreadable_source --test vectors
+  --test wallpaper_memory
 )
 members=("${all[@]}")
 state="$(mktemp /tmp/cmux-green-crates.XXXXXX)"

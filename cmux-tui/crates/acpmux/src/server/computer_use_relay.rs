@@ -404,7 +404,7 @@ pub(super) async fn machines(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcEr
         match (connected, hub.peer_by_name(&name)) {
             (true, Some(peer)) => {
                 asks.spawn(async move {
-                    let state = tokio::time::timeout(
+                    let state = crate::timeout(
                         STATE_WAIT,
                         peer.request(method::MUX_COMPUTER_USE_STATE, json!({})),
                     )

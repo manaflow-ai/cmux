@@ -50,6 +50,7 @@
 //! (`_acpmux/remote.circuit`, which holds nothing), waiting a restart out within
 //! [`RESUME_GRACE`], and resumes the pipe. The client sees one connection that never broke.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -326,7 +327,7 @@ pub fn main(args: &[std::ffi::OsString]) -> anyhow::Result<()> {
         .map(PathBuf::from)
         .ok_or_else(|| anyhow::anyhow!("usage: acpmux {PIPE_HOST_ARG} SOCKET"))?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async move {
+    runtime.block_on_erased(async move {
         let Some(listener) = bind(&socket)? else {
             // Another host serves this socket.
             return Ok(());

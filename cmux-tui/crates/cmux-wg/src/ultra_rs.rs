@@ -13,8 +13,6 @@
 //! The length part of each parity shard is 2 bytes and rides in the parity
 //! header, so a parity datagram is no longer than its longest member.
 
-use std::sync::OnceLock;
-
 /// Members in one group, at most (the `y` values are `0..MAX_MEMBERS`).
 pub(crate) const MAX_MEMBERS: usize = 32;
 /// Parities for one group, at most (the `x` values are `32..32 + 16`).
@@ -38,7 +36,7 @@ const fn mul_slow(mut a: u8, mut b: u8) -> u8 {
 }
 
 /// `1 / a` (`a^254`); 0 for 0, which no caller passes.
-const fn inv(a: u8) -> u8 {
+const fn inv_slow(a: u8) -> u8 {
     let mut result = 1u8;
     let mut base = a;
     let mut exponent = 254u8;
@@ -52,32 +50,204 @@ const fn inv(a: u8) -> u8 {
     result
 }
 
-/// The multiplication table, one row per left operand: 64 KiB, built once.
-fn table() -> &'static [[u8; 256]] {
-    static TABLE: OnceLock<Vec<[u8; 256]>> = OnceLock::new();
-    TABLE.get_or_init(|| {
-        (0..=255u8)
-            .map(|a| {
-                let mut row = [0u8; 256];
-                for (b, slot) in (0..=255u8).zip(row.iter_mut()) {
-                    *slot = mul_slow(a, b);
-                }
-                row
-            })
-            .collect()
-    })
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table fill bounded by while i < 256"
+)]
+const fn build_inv_table() -> [u8; 256] {
+    let mut table = [0u8; 256];
+    let mut i = 1usize;
+    while i < 256 {
+        table[i] = inv_slow(i as u8);
+        i = i.saturating_add(1);
+    }
+    table
+}
+
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const table fill bounded by while c < 256 and n < 16"
+)]
+const fn build_nibble_tables(high: bool) -> [[u8; 16]; 256] {
+    let mut tables = [[0u8; 16]; 256];
+    let mut c = 0usize;
+    while c < 256 {
+        let mut n = 0usize;
+        while n < 16 {
+            let operand = if high { (n as u8) << 4 } else { n as u8 };
+            tables[c][n] = mul_slow(c as u8, operand);
+            n = n.saturating_add(1);
+        }
+        c = c.saturating_add(1);
+    }
+    tables
+}
+
+/// Compile-time multiplicative inverse table (256 B).
+static INV_TABLE: [u8; 256] = build_inv_table();
+/// Split-nibble GF(2^8) multiplication tables (4 KiB each = 8 KiB total vs 64 KiB full table),
+/// directly consumable by SSSE3/AVX2 `pshufb` and NEON `vqtbl1q_u8`.
+static NIBBLE_LO: [[u8; 16]; 256] = build_nibble_tables(false);
+static NIBBLE_HI: [[u8; 16]; 256] = build_nibble_tables(true);
+
+fn inv(a: u8) -> u8 {
+    INV_TABLE.get(usize::from(a)).copied().unwrap_or(0)
 }
 
 fn mul(a: u8, b: u8) -> u8 {
-    table().get(usize::from(a)).and_then(|row| row.get(usize::from(b))).copied().unwrap_or(0)
+    let lo = NIBBLE_LO
+        .get(usize::from(a))
+        .and_then(|row| row.get(usize::from(b & 0x0F)))
+        .copied()
+        .unwrap_or(0);
+    let hi = NIBBLE_HI
+        .get(usize::from(a))
+        .and_then(|row| row.get(usize::from(b >> 4)))
+        .copied()
+        .unwrap_or(0);
+    lo ^ hi
 }
 
-/// `out += c * src`, byte by byte over the shorter of the two.
-fn mul_add(out: &mut [u8], c: u8, src: &[u8]) {
-    let Some(row) = table().get(usize::from(c)).filter(|_| c != 0) else { return };
-    for (slot, byte) in out.iter_mut().zip(src) {
-        *slot ^= row.get(usize::from(*byte)).copied().unwrap_or(0);
+/// `out ^= src`, word-wide over the shorter of the two slices.
+pub(crate) fn xor_into(out: &mut [u8], src: &[u8]) {
+    let len = out.len().min(src.len());
+    let (Some(dst), Some(src)) = (out.get_mut(..len), src.get(..len)) else { return };
+    let (dst_chunks, dst_rem) = dst.as_chunks_mut::<8>();
+    let (src_chunks, src_rem) = src.as_chunks::<8>();
+    for (d, s) in dst_chunks.iter_mut().zip(src_chunks) {
+        let xored = u64::from_ne_bytes(*d) ^ u64::from_ne_bytes(*s);
+        *d = xored.to_ne_bytes();
     }
+    for (d, s) in dst_rem.iter_mut().zip(src_rem) {
+        *d ^= *s;
+    }
+}
+
+fn mul_add_scalar(dst: &mut [u8], lo: &[u8; 16], hi: &[u8; 16], src: &[u8]) {
+    for (slot, &byte) in dst.iter_mut().zip(src) {
+        let l = lo.get(usize::from(byte & 0x0F)).copied().unwrap_or(0);
+        let h = hi.get(usize::from(byte >> 4)).copied().unwrap_or(0);
+        *slot ^= l ^ h;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn mul_add_ssse3(dst: &mut [u8], lo: &[u8; 16], hi: &[u8; 16], src: &[u8]) {
+    use std::arch::x86_64::{
+        _mm_and_si128, _mm_loadu_si128, _mm_set1_epi8, _mm_shuffle_epi8, _mm_srli_epi16,
+        _mm_storeu_si128, _mm_xor_si128,
+    };
+    let mask = _mm_set1_epi8(0x0F);
+    // SAFETY: `lo` and `hi` are 16-byte arrays.
+    let lo_v = unsafe { _mm_loadu_si128(lo.as_ptr().cast()) };
+    let hi_v = unsafe { _mm_loadu_si128(hi.as_ptr().cast()) };
+    let (dst_chunks, dst_rem) = dst.as_chunks_mut::<16>();
+    let (src_chunks, src_rem) = src.as_chunks::<16>();
+    for (d, s) in dst_chunks.iter_mut().zip(src_chunks) {
+        // SAFETY: `d` and `s` are valid 16-byte arrays from `as_chunks`.
+        unsafe {
+            let v = _mm_loadu_si128(s.as_ptr().cast());
+            let v_lo = _mm_and_si128(v, mask);
+            let v_hi = _mm_and_si128(_mm_srli_epi16(v, 4), mask);
+            let prod = _mm_xor_si128(_mm_shuffle_epi8(lo_v, v_lo), _mm_shuffle_epi8(hi_v, v_hi));
+            let acc = _mm_loadu_si128(d.as_ptr().cast());
+            _mm_storeu_si128(d.as_mut_ptr().cast(), _mm_xor_si128(acc, prod));
+        }
+    }
+    mul_add_scalar(dst_rem, lo, hi, src_rem);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn mul_add_avx2(dst: &mut [u8], lo: &[u8; 16], hi: &[u8; 16], src: &[u8]) {
+    use std::arch::x86_64::{
+        _mm_loadu_si128, _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_loadu_si256,
+        _mm256_set1_epi8, _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_storeu_si256,
+        _mm256_xor_si256,
+    };
+    let mask = _mm256_set1_epi8(0x0F);
+    // SAFETY: `lo` and `hi` are 16-byte arrays.
+    let lo_v = unsafe { _mm256_broadcastsi128_si256(_mm_loadu_si128(lo.as_ptr().cast())) };
+    let hi_v = unsafe { _mm256_broadcastsi128_si256(_mm_loadu_si128(hi.as_ptr().cast())) };
+    let (dst_chunks, dst_rem) = dst.as_chunks_mut::<32>();
+    let (src_chunks, src_rem) = src.as_chunks::<32>();
+    for (d, s) in dst_chunks.iter_mut().zip(src_chunks) {
+        // SAFETY: `d` and `s` are valid 32-byte arrays from `as_chunks`.
+        unsafe {
+            let v = _mm256_loadu_si256(s.as_ptr().cast());
+            let v_lo = _mm256_and_si256(v, mask);
+            let v_hi = _mm256_and_si256(_mm256_srli_epi16(v, 4), mask);
+            let prod =
+                _mm256_xor_si256(_mm256_shuffle_epi8(lo_v, v_lo), _mm256_shuffle_epi8(hi_v, v_hi));
+            let acc = _mm256_loadu_si256(d.as_ptr().cast());
+            _mm256_storeu_si256(d.as_mut_ptr().cast(), _mm256_xor_si256(acc, prod));
+        }
+    }
+    // SAFETY: AVX2 implies SSSE3.
+    unsafe { mul_add_ssse3(dst_rem, lo, hi, src_rem) };
+}
+
+#[cfg(target_arch = "aarch64")]
+fn mul_add_neon(dst: &mut [u8], lo: &[u8; 16], hi: &[u8; 16], src: &[u8]) {
+    use std::arch::aarch64::{
+        vandq_u8, vdupq_n_u8, veorq_u8, vld1q_u8, vqtbl1q_u8, vshrq_n_u8, vst1q_u8,
+    };
+    // SAFETY: NEON is mandatory on aarch64; `lo`, `hi`, `d`, `s` are 16-byte arrays.
+    unsafe {
+        let mask = vdupq_n_u8(0x0F);
+        let lo_v = vld1q_u8(lo.as_ptr());
+        let hi_v = vld1q_u8(hi.as_ptr());
+        let (dst_chunks, dst_rem) = dst.as_chunks_mut::<16>();
+        let (src_chunks, src_rem) = src.as_chunks::<16>();
+        for (d, s) in dst_chunks.iter_mut().zip(src_chunks) {
+            let v = vld1q_u8(s.as_ptr());
+            let v_lo = vandq_u8(v, mask);
+            let v_hi = vshrq_n_u8(v, 4);
+            let prod = veorq_u8(vqtbl1q_u8(lo_v, v_lo), vqtbl1q_u8(hi_v, v_hi));
+            let acc = vld1q_u8(d.as_ptr());
+            vst1q_u8(d.as_mut_ptr(), veorq_u8(acc, prod));
+        }
+        mul_add_scalar(dst_rem, lo, hi, src_rem);
+    }
+}
+
+/// `out += c * src`, over the shorter of the two slices.
+pub(crate) fn mul_add(out: &mut [u8], c: u8, src: &[u8]) {
+    if c == 0 {
+        return;
+    }
+    if c == 1 {
+        xor_into(out, src);
+        return;
+    }
+    let len = out.len().min(src.len());
+    let (Some(dst), Some(src)) = (out.get_mut(..len), src.get(..len)) else { return };
+    let (Some(lo), Some(hi)) = (NIBBLE_LO.get(usize::from(c)), NIBBLE_HI.get(usize::from(c)))
+    else {
+        return;
+    };
+    #[cfg(target_arch = "x86_64")]
+    {
+        if dst.len() >= 32 && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 support verified above.
+            unsafe { mul_add_avx2(dst, lo, hi, src) };
+            return;
+        }
+        if dst.len() >= 16 && std::arch::is_x86_feature_detected!("ssse3") {
+            // SAFETY: SSSE3 support verified above.
+            unsafe { mul_add_ssse3(dst, lo, hi, src) };
+            return;
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        if dst.len() >= 16 {
+            mul_add_neon(dst, lo, hi, src);
+            return;
+        }
+    }
+    mul_add_scalar(dst, lo, hi, src);
 }
 
 fn x(parity: usize) -> u8 {
@@ -97,20 +267,32 @@ fn length_bytes(ciphertext: &[u8]) -> [u8; 2] {
     u16::try_from(ciphertext.len()).unwrap_or(u16::MAX).to_be_bytes()
 }
 
-/// Parity `parity` of `members`: its 2-byte length code and its body, as
-/// long as the longest member. `None` when the group is out of range.
-pub(crate) fn encode(parity: usize, members: &[Vec<u8>]) -> Option<([u8; 2], Vec<u8>)> {
+/// Encodes parity `parity` of `members` directly into zero-initialized `body_out`,
+/// returning its 2-byte length code. `None` when the group or buffer is out of range.
+pub(crate) fn encode_into(
+    parity: usize,
+    members: &[Vec<u8>],
+    body_out: &mut [u8],
+) -> Option<[u8; 2]> {
     if parity >= MAX_PARITIES || members.len() > MAX_MEMBERS {
         return None;
     }
-    let longest = members.iter().map(Vec::len).max().unwrap_or(0);
     let mut code = [0u8; 2];
-    let mut body = vec![0u8; longest];
     for (member, ciphertext) in members.iter().enumerate() {
         let c = coefficient(parity, member);
         mul_add(&mut code, c, &length_bytes(ciphertext));
-        mul_add(&mut body, c, ciphertext);
+        mul_add(body_out, c, ciphertext);
     }
+    Some(code)
+}
+
+/// Parity `parity` of `members`: its 2-byte length code and its body, as
+/// long as the longest member. `None` when the group is out of range.
+#[cfg(test)]
+pub(crate) fn encode(parity: usize, members: &[Vec<u8>]) -> Option<([u8; 2], Vec<u8>)> {
+    let longest = members.iter().map(Vec::len).max().unwrap_or(0);
+    let mut body = vec![0u8; longest];
+    let code = encode_into(parity, members, &mut body)?;
     Some((code, body))
 }
 
@@ -131,60 +313,77 @@ pub(crate) fn decode(
     received: &[(usize, &[u8])],
     missing: &[usize],
 ) -> Option<Vec<Vec<u8>>> {
-    if parities.len() != missing.len()
-        || missing.is_empty()
-        || parities.iter().any(|shard| shard.parity >= MAX_PARITIES)
-        || missing
-            .iter()
-            .chain(received.iter().map(|(member, _)| member))
-            .any(|m| *m >= MAX_MEMBERS)
-    {
+    let n = missing.len();
+    if parities.len() != n || n == 0 || n > MAX_PARITIES {
         return None;
     }
-    // Two equal positions would make the matrix singular.
-    let distinct = |mut values: Vec<usize>| {
-        let len = values.len();
-        values.sort_unstable();
-        values.dedup();
-        values.len() == len
-    };
-    if !distinct(parities.iter().map(|shard| shard.parity).collect())
-        || !distinct(
-            missing.iter().chain(received.iter().map(|(member, _)| member)).copied().collect(),
-        )
-    {
-        return None;
+    // Check bounds and distinctness via bitmasks (zero heap allocations).
+    let mut seen_parities = 0u32;
+    let mut xs = [0u8; MAX_PARITIES];
+    for (slot, shard) in xs.iter_mut().zip(parities) {
+        if shard.parity >= MAX_PARITIES {
+            return None;
+        }
+        let bit = 1u32 << shard.parity;
+        if seen_parities & bit != 0 {
+            return None;
+        }
+        seen_parities |= bit;
+        *slot = x(shard.parity);
+    }
+    let mut seen_members = 0u32;
+    let mut ys = [0u8; MAX_PARITIES];
+    for (slot, &member) in ys.iter_mut().zip(missing) {
+        if member >= MAX_MEMBERS {
+            return None;
+        }
+        let bit = 1u32 << member;
+        if seen_members & bit != 0 {
+            return None;
+        }
+        seen_members |= bit;
+        *slot = y(member);
+    }
+    for &(member, _) in received {
+        if member >= MAX_MEMBERS {
+            return None;
+        }
+        let bit = 1u32 << member;
+        if seen_members & bit != 0 {
+            return None;
+        }
+        seen_members |= bit;
     }
     let longest = parities.iter().map(|shard| shard.body.len()).min()?;
     if received.iter().any(|(_, ciphertext)| ciphertext.len() > longest) {
         return None;
     }
-    // What each parity holds of the missing members alone: the parity minus
-    // the received members' share.
-    let residuals: Vec<Vec<u8>> = parities
-        .iter()
-        .map(|shard| {
-            let mut residual = Vec::with_capacity(2 + longest);
-            residual.extend_from_slice(&shard.code);
-            residual.extend_from_slice(shard.body.get(..longest).unwrap_or_default());
-            for (member, ciphertext) in received {
-                let c = coefficient(shard.parity, *member);
-                mul_add(&mut residual, c, &length_bytes(ciphertext));
-                mul_add(residual.get_mut(2..).unwrap_or_default(), c, ciphertext);
-            }
-            residual
-        })
-        .collect();
-    let xs: Vec<u8> = parities.iter().map(|shard| x(shard.parity)).collect();
-    let ys: Vec<u8> = missing.iter().map(|member| y(*member)).collect();
-    let mut rebuilt = Vec::with_capacity(missing.len());
-    for (a, y_a) in ys.iter().enumerate() {
-        let mut shard = vec![0u8; 2 + longest];
-        for (b, (x_b, residual)) in xs.iter().zip(&residuals).enumerate() {
-            mul_add(&mut shard, inverse_entry(&xs, &ys, a, b, *x_b, *y_a), residual);
+    let stride = 2usize.saturating_add(longest);
+    let total_residuals = n.checked_mul(stride)?;
+    // What each parity holds of the missing members alone: flat buffer of `n * stride` bytes.
+    let mut residuals = vec![0u8; total_residuals];
+    for (shard, residual) in parities.iter().zip(residuals.chunks_exact_mut(stride)) {
+        let (code_dst, body_dst) = residual.split_at_mut_checked(2)?;
+        code_dst.copy_from_slice(&shard.code);
+        body_dst.copy_from_slice(shard.body.get(..longest).unwrap_or_default());
+        for (member, ciphertext) in received {
+            let c = coefficient(shard.parity, *member);
+            mul_add(code_dst, c, &length_bytes(ciphertext));
+            mul_add(body_dst, c, ciphertext);
+        }
+    }
+    let xs_slice = xs.get(..n)?;
+    let ys_slice = ys.get(..n)?;
+    let mut shard = vec![0u8; stride];
+    let mut rebuilt = Vec::with_capacity(n);
+    for (a, &y_a) in ys_slice.iter().enumerate() {
+        shard.fill(0);
+        for (b, (&x_b, residual)) in xs_slice.iter().zip(residuals.chunks_exact(stride)).enumerate()
+        {
+            mul_add(&mut shard, inverse_entry(xs_slice, ys_slice, a, b, x_b, y_a), residual);
         }
         let length = usize::from(u16::from_be_bytes([*shard.first()?, *shard.get(1)?]));
-        rebuilt.push(shard.get(2..2 + length)?.to_vec());
+        rebuilt.push(shard.get(2..2usize.saturating_add(length))?.to_vec());
     }
     Some(rebuilt)
 }

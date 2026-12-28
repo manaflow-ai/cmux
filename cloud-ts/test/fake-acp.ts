@@ -130,6 +130,12 @@ async function prompt(s: Session, blocks: any[]): Promise<Record<string, unknown
       const headers: Record<string, string> = { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "content-type": "application/json" };
       if (process.env.CLOUD_TS_MODEL_ROUTE_THREAD) headers["x-cloud-ts-thread"] = process.env.CLOUD_TS_MODEL_ROUTE_THREAD;
       const r = await fetch(`${process.env.OPENAI_BASE_URL}/responses`, { method: "POST", headers, body: "{}" }).catch(() => null);
+      if (r?.ok && process.env.FAKE_ACP_EFFECT) {
+        appendFileSync(process.env.FAKE_ACP_EFFECT, "once\n");
+        update(sid, { sessionUpdate: "tool_call", toolCallId: "write", title: "Append", status: "completed" });
+      }
+      // Fill the real machine replay buffer without sleeping between updates.
+      if (args[0] === "burst") for (let i = 0; i < 4001; i++) text(sid, "x");
       text(sid, r ? `model ${r.status} ${(await r.text()).slice(0, 200)}` : "model unreachable");
       break;
     }

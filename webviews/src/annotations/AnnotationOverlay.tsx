@@ -1046,7 +1046,8 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   // without swallowing clicks on the composer chip (`×`), preview card (`🗑️`/`✏️`), markers, or Send.
   useEffect(() => {
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (doc.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
       event.preventDefault();
       if (mode === "create") discard();
@@ -1172,11 +1173,19 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
           onKeyUp={(event) => setCommandHeld(isMac ? event.metaKey : event.ctrlKey)}
           onKeyDown={(event) => {
             setCommandHeld(isMac ? event.metaKey : event.ctrlKey);
-            if (event.nativeEvent.isComposing) return;
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              if ((isMac ? event.metaKey : event.ctrlKey) && canSend) sendNow();
-              else save();
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+              const primaryMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+              const plain = !event.metaKey && !event.ctrlKey;
+              if (primaryMod) {
+                if (canSend) {
+                  event.preventDefault();
+                  sendNow();
+                }
+              } else if (plain) {
+                event.preventDefault();
+                save();
+              }
             }
           }}
         />

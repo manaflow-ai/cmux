@@ -113,7 +113,14 @@ export function managerDrivingUntil(
   const row = rows[newest]!;
   if (!sentByManager(row, manager)) return undefined;
   // The dispatching brief alone is not driving: some prompt must come before it.
-  if (!rows.slice(0, newest).some(isPrompt)) return undefined;
+  let hasPriorPrompt = false;
+  for (let index = newest - 1; index >= 0; index--) {
+    if (isPrompt(rows[index]!)) {
+      hasPriorPrompt = true;
+      break;
+    }
+  }
+  if (!hasPriorPrompt) return undefined;
   return row.at + DRIVING_WINDOW_MS;
 }
 
@@ -121,12 +128,23 @@ const TAKEN_OVER_KEY = "cmux.acpmux.takenOver";
 /** At most this many chats are remembered as taken over; the oldest go first. */
 const TAKEN_OVER_MAX = 200;
 
-function takenOverList(storage: Pick<Storage, "getItem"> | undefined): string[] {
+type TakenOverEntry = { raw: string | null; list: readonly string[]; set: ReadonlySet<string> };
+const EMPTY_TAKEN_OVER: TakenOverEntry = { raw: null, list: [], set: new Set() };
+const takenOverCache = new WeakMap<object, TakenOverEntry>();
+
+function takenOverEntry(storage: Pick<Storage, "getItem"> | undefined): TakenOverEntry {
+  if (!storage) return EMPTY_TAKEN_OVER;
   try {
-    const value: unknown = JSON.parse(storage?.getItem(TAKEN_OVER_KEY) ?? "[]");
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    const raw = storage.getItem(TAKEN_OVER_KEY);
+    const cached = takenOverCache.get(storage);
+    if (cached && cached.raw === raw) return cached;
+    const value: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(value) ? value.filter((id): id is string => typeof id === "string") : [];
+    const entry: TakenOverEntry = { raw, list, set: new Set(list) };
+    takenOverCache.set(storage, entry);
+    return entry;
   } catch {
-    return [];
+    return EMPTY_TAKEN_OVER;
   }
 }
 
@@ -140,16 +158,19 @@ const localStore = (): Storage | undefined => {
 
 /** Whether the person took over the chat `sessionId` on this Mac. */
 export function isTakenOver(sessionId: string | undefined, storage = localStore()): boolean {
-  return Boolean(sessionId) && takenOverList(storage).includes(sessionId!);
+  return Boolean(sessionId) && takenOverEntry(storage).set.has(sessionId!);
 }
 
 /** Records that the person took over the chat `sessionId`. */
 export function takeOverManaged(sessionId: string, storage = localStore()): void {
   if (!storage) return;
-  const list = takenOverList(storage).filter((id) => id !== sessionId);
+  const list = takenOverEntry(storage).list.filter((id) => id !== sessionId);
   list.push(sessionId);
+  const kept = list.slice(-TAKEN_OVER_MAX);
   try {
-    storage.setItem(TAKEN_OVER_KEY, JSON.stringify(list.slice(-TAKEN_OVER_MAX)));
+    const raw = JSON.stringify(kept);
+    if (storage.getItem(TAKEN_OVER_KEY) !== raw) storage.setItem(TAKEN_OVER_KEY, raw);
+    takenOverCache.set(storage, { raw, list: kept, set: new Set(kept) });
   } catch {
     // A full or blocked store only means the line shows again next time.
   }

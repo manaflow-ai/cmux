@@ -322,13 +322,13 @@ impl Hub {
             });
         }
         // The CLIs need the login environment (PATH, API keys).
-        tokio::time::timeout_at(deadline, self.wait_startup()).await.map_err(|_| timed_out())?;
+        crate::timeout_at(deadline, self.wait_startup()).await.map_err(|_| timed_out())?;
         let (program, prefix) = recipes::program(recipe, profile, &env, &crate::config::which)
             .ok_or_else(|| CompleteError::NotInstalled {
                 harness: name.to_owned(),
                 program: profile.argv.first().cloned().unwrap_or_default(),
             })?;
-        let _slot = tokio::time::timeout_at(deadline, RUNNING.acquire())
+        let _slot = crate::timeout_at(deadline, RUNNING.acquire())
             .await
             .map_err(|_| timed_out())?
             .map_err(|e| failed(e.to_string()))?;

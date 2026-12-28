@@ -17,6 +17,7 @@
 // Reduce Motion (the system's `prefers-reduced-motion: reduce`, or the host's `data-agent-motion="off"`)
 // is no flip at all: the rows take their new place in one frame, whatever `ms` the caller passed.
 
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { isAgentMotionOff } from "../../shared/motion";
 
 export type RowFlip = {
@@ -33,8 +34,7 @@ export type RowFlip = {
 };
 
 /// Whether motion is off for this page (Reduce Motion or the host's switch).
-const reducedMotion = () =>
-  isAgentMotionOff() || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+const reducedMotion = () => isAgentMotionOff() || prefersReducedMotion();
 
 /// The visual offset of `row` from `anchor` (with any motion playing on it).
 const drawnOffset = (row: HTMLElement, anchor: HTMLElement) =>

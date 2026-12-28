@@ -75,7 +75,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
 
     /// The file chat `sessionId`'s tail is kept in.
     func url(for sessionId: String) -> URL {
-        let digest = SHA256.hash(data: Data(sessionId.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(sessionId.utf8)))
         return directory.appending(path: "\(digest).json")
     }
 
@@ -156,7 +156,7 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     }
 
     private static func filename(for sessionId: String) -> String {
-        let digest = SHA256.hash(data: Data(sessionId.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(sessionId.utf8)))
         return "\(digest).json"
     }
 

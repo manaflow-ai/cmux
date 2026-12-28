@@ -2,6 +2,7 @@
 // smooth scroll cannot take a curve), the landing highlight on a prompt's bubble, and the Reduce
 // Motion check both use. One scroll runs per scroller; the reader's own wheel, touch, pointer or key
 // ends it where it is.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { bezierAt, type CubicBezier } from "../../../ui/cubicBezier";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
@@ -112,7 +113,7 @@ export const MAX_FRAME_STEP_MS = 1000 / 30;
 /// Reduce Motion: the system's, or the app's (its motion tokens are 0 when Reduce Motion is on or
 /// ui.animationSpeed is off; AgentPaneTheme.motion).
 export function reducedMotion(): boolean {
-  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;
+  if (prefersReducedMotion()) return true;
   try {
     const root = document.documentElement;
     if (!root) return false;

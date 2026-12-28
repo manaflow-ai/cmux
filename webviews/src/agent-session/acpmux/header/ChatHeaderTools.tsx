@@ -15,6 +15,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useContext,
+  useLayoutEffect,
 } from "react";
 import { useT, type StringKey } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -288,24 +289,10 @@ function ChatHeaderToolsView({
     // The folded panel toggle (Session Info or summary), clicked from its "..." row: the hidden button itself.
     panelFolded: false,
   });
-  // Declared before "..."'s rows, which a published (native) menu builds during render and which read
-  // the folded panel toggle from it.
+  // Declared before "..."'s rows, which read the folded panel toggle from it when the menu opens.
   const toolsRef = useRef<HTMLDivElement>(null);
-  live.current = {
-    actions,
-    tabTools,
-    hasChanges,
-    previewUrl,
-    onChanges,
-    onPreview,
-    overflow: live.current.overflow,
-    panelFolded: live.current.panelFolded,
-  };
-  const foldedRows = (): ChatMenuItem[] => {
-    const { actions, tabTools, hasChanges, previewUrl, onChanges, onPreview, overflow, panelFolded } = live.current;
-    if (!tabTools) return [];
-    // The panel toggle folds last, so its row leads "..." above earlier-folded quick actions.
-    const panel = panelFolded ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle") : null;
+  const buildFoldedRows = (current: typeof live.current, panel: HTMLElement | null | undefined): ChatMenuItem[] => {
+    if (!current.tabTools) return [];
     const panelRow: ChatMenuItem[] = panel
       ? [
           {
@@ -317,11 +304,11 @@ function ChatHeaderToolsView({
         ]
       : [];
     const { lit } = headerState(paneView);
-    const shownIds = new Set(actions.map((action) => action.id));
+    const shownIds = new Set(current.actions.map((action) => action.id));
     // Only buttons truly overflowed out of the header row (or dormant in contextual/trio layouts).
     const folded: ChatMenuItem[] = [
       ...panelRow,
-      ...overflow.map((tool) => ({
+      ...current.overflow.map((tool) => ({
         key: `quick-${tool.id}`,
         label: tool.label,
         icon: tool.icon,
@@ -331,23 +318,31 @@ function ChatHeaderToolsView({
       })),
     ];
     // Changes folds into "..." only when its header button is hidden from quick actions, never duplicating a visible button.
-    if (onChanges && !shownIds.has("changes") && (hasChanges || lit.includes(HEADER_ACTIONS.changes)))
+    if (current.onChanges && !shownIds.has("changes") && (current.hasChanges || lit.includes(HEADER_ACTIONS.changes)))
       folded.push({
         key: "quick-changes",
         label: t("header.changes"),
         icon: "diff.file",
         shortcutAction: HEADER_ACTIONS.changes,
-        onSelect: () => onChanges("toggle"),
+        onSelect: () => current.onChanges?.("toggle"),
       });
     // Preview folds whenever it is relevant and not a visible header button.
-    if (onPreview && !shownIds.has("preview") && (previewUrl || lit.includes(HEADER_ACTIONS.preview)))
+    if (current.onPreview && !shownIds.has("preview") && (current.previewUrl || lit.includes(HEADER_ACTIONS.preview)))
       folded.push({
         key: "quick-preview",
         label: t("header.preview"),
         icon: "media.play",
-        onSelect: () => onPreview(previewUrl, "toggle"),
+        onSelect: () => current.onPreview?.(current.previewUrl, "toggle"),
       });
     return folded;
+  };
+  const foldedRows = (): ChatMenuItem[] => {
+    const current = live.current;
+    // The panel toggle folds last, so its row leads "..." above earlier-folded quick actions.
+    const panel = current.panelFolded
+      ? toolsRef.current?.querySelector<HTMLElement>(".acpmux-header-panel-toggle")
+      : null;
+    return buildFoldedRows(current, panel);
   };
   const rows = () => menuGroups(foldedRows(), menu());
   const tools = headerQuickTools({
@@ -383,11 +378,29 @@ function ChatHeaderToolsView({
   const customize = onCustomize
     ? new Map(tools.map(({ id }) => [id, nativeCustomizeMenu(customizeItems(actions, id, onCustomize, t, true))]))
     : undefined;
-  // The native row's "..." is built now, so its dormant icons go in first; the web row resets this
-  // below. `standard` keeps today's order.
-  if (headerIcons !== "standard") live.current.overflow = relevance.dormant;
-  const chatRows = menuHasRows && nativeRowTools?.enabled !== true ? undefined : rows();
-  const chatMenu = chatRows && nativeChatMenu(chatRows);
+  // The native row's "..." is built now, so its dormant icons go in first; the web row computes its
+  // own overflow below. `standard` keeps today's order.
+  const nativeOverflow = headerIcons !== "standard" ? relevance.dormant : [];
+  const nativeChatRows =
+    nativeRowTools?.enabled === true
+      ? menuGroups(
+          buildFoldedRows(
+            {
+              actions,
+              tabTools,
+              hasChanges,
+              previewUrl,
+              onChanges,
+              onPreview,
+              overflow: nativeOverflow,
+              panelFolded: false,
+            },
+            null,
+          ),
+          menu(),
+        )
+      : undefined;
+  const chatMenu = nativeChatRows && nativeChatMenu(nativeChatRows);
   const nativeSearch: RowToolBinding[] =
     glassLook !== "off" && onSearch
       ? [
@@ -498,15 +511,38 @@ function ChatHeaderToolsView({
   const fold = useHeaderFold(toolsRef, foldOrder);
   const quickFold = Math.min(fold, candidates.length);
   const panelFolded = rowButtons && hasPanel && fold > candidates.length;
-  live.current.panelFolded = panelFolded;
   const drawn = new Set(rowButtons ? candidates.slice(0, candidates.length - quickFold) : []);
   const folded = rowButtons ? candidates.filter((tool) => !drawn.has(tool)) : [];
   // Dormant icons wait at the top of "..." unless Peek draws them.
-  live.current.overflow = trio
+  const overflow = trio
     ? tools.filter((tool) => tool.id !== "terminal" && tool.id !== "browser" && tool.id !== "newTab")
     : peek
       ? folded
       : [...relevance.dormant, ...folded];
+  useLayoutEffect(() => {
+    live.current = {
+      actions,
+      tabTools,
+      hasChanges,
+      previewUrl,
+      onChanges,
+      onPreview,
+      overflow,
+      panelFolded,
+    };
+  });
+  const chatRowsEmpty =
+    nativeRowTools?.enabled === true
+      ? nativeChatRows?.length === 0
+      : !menuHasRows &&
+        !(panelFolded && tabTools) &&
+        menuGroups(
+          buildFoldedRows(
+            { actions, tabTools, hasChanges, previewUrl, onChanges, onPreview, overflow, panelFolded: false },
+            null,
+          ),
+          menu(),
+        ).length === 0;
   const shown = relevance.shown.filter((tool) => drawn.has(tool));
   const shownIds = shown.map((tool) => tool.id);
   // Motion styles (headerMotion.ts): the default `still` adds nothing.
@@ -595,7 +631,7 @@ function ChatHeaderToolsView({
     native && glassLook !== "off" ? null : (
       <ChatMenu
         items={rows}
-        disabled={chatRows?.length === 0}
+        disabled={chatRowsEmpty}
         onOpen={onMenuOpen}
         nativeOpen={
           native && chatMenu
@@ -849,7 +885,9 @@ export function ChatMenu({
   const [only, setOnly] = useState<string>();
   const opening = useRef(0);
   const itemsRef = useRef(items);
-  itemsRef.current = items;
+  useLayoutEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
   useEffect(
     () => () => {
       opening.current++;
@@ -882,7 +920,9 @@ export function ChatMenu({
       .then(apply);
   };
   const showRef = useRef(show);
-  showRef.current = show;
+  useLayoutEffect(() => {
+    showRef.current = show;
+  });
   useEffect(() => {
     if (!expand) return;
     showRef.current(expand);

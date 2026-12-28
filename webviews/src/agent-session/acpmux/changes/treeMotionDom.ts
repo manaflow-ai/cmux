@@ -12,7 +12,9 @@
 // Planning reads layout once (all reads, then all writes) and is reported as the performance
 // measure `cmux-motion:tree-plan`. Any other change of rows (a scroll, a filter) while a motion
 // runs plans again from the same curves; a change with no motion running does nothing.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import {
   effectiveArm,
   rowKeyframes,
@@ -41,7 +43,7 @@ type Ghost = { path: string; top: number; height: number; element: HTMLElement }
 const ROWS = '[data-type="item"]:not([data-item-parked]):not([data-file-tree-sticky-row])';
 const CHEVRON = '[data-icon-name="file-tree-icon-chevron"]';
 
-const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = () => prefersReducedMotion();
 
 /**
  * Starts the motion of `arm` on the tree inside `container` (the element around Pierre's host).
@@ -110,8 +112,14 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
     snapshot = { time: performance.now(), height: listHeight(listElement), rows: map };
   };
 
+  const doc = container.ownerDocument;
+  let pendingSnapshot = false;
   /** Reads the rows when nothing moves (one frame after a change), for the next toggle. */
   const scheduleSnapshot = () => {
+    if (isPageHidden(doc)) {
+      pendingSnapshot = true;
+      return;
+    }
     if (snapshotFrame) return;
     snapshotFrame = requestAnimationFrame(() => {
       snapshotFrame = 0;
@@ -306,9 +314,22 @@ export function attachTreeMotion(container: HTMLElement, arm: TreeArm): () => vo
     else scheduleSnapshot();
   }
 
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (snapshotFrame) {
+        cancelAnimationFrame(snapshotFrame);
+        snapshotFrame = 0;
+        pendingSnapshot = true;
+      }
+    } else if (pendingSnapshot) {
+      pendingSnapshot = false;
+      scheduleSnapshot();
+    }
+  }, doc);
   connect();
   scheduleSnapshot();
   return () => {
+    stopVisibility();
     observer?.disconnect();
     stopMotion();
     finish();

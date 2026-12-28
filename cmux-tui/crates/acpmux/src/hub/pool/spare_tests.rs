@@ -95,3 +95,27 @@ fn the_shapes_sent_read_the_file_this_pool_writes() {
     assert!(sent.iter().all(|v| v.get("cwd").is_none()));
     assert!(!sent.contains(&json!({"harness": "claude"})), "the oldest is left out");
 }
+
+#[test]
+fn ephemeral_temp_cwds_are_excluded_from_recent_spares() {
+    assert!(is_ephemeral_cwd(std::path::Path::new("/tmp/cctest-4fef")));
+    assert!(is_ephemeral_cwd(std::path::Path::new("/private/tmp/claude-501/scratch")));
+    assert!(is_ephemeral_cwd(std::path::Path::new(
+        "/private/var/folders/fd/gnlv06wx1qd70d2kwn0pkrd00000gn/T/optchat-compact/slot-4"
+    )));
+    assert!(!is_ephemeral_cwd(std::path::Path::new("/Users/leoli/Projects")));
+    assert!(!is_ephemeral_cwd(std::path::Path::new("/home/p/src/app")));
+
+    let list = vec![
+        r("claude", "/Users/leoli/Projects", 100),
+        r("claude-cctest-4fef", "/tmp/cctest-4fef", 200),
+        r("delivery-probe", "/private/tmp/dp-state", 300),
+        r("opencode", "/private/var/folders/fd/abc/T/optchat/shared", 400),
+    ];
+    assert_eq!(recent(&list, 500), vec![r("claude", "/Users/leoli/Projects", 100)]);
+
+    let bytes = serde_json::to_vec(&SpareFile { spares: list }).unwrap();
+    let sent = cmux_cloud_start_core::spare_shapes::shapes(&bytes, 500);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].harness, "claude");
+}

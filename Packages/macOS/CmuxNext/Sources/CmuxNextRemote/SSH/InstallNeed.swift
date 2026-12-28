@@ -60,6 +60,6 @@ public enum RemoteRefusal: String, CaseIterable, Hashable, Sendable {
     /// The refusal whose `[code]` is in a link's error output (Rust emits at
     /// most one), or nil when it has none.
     public static func parse(_ output: String) -> RemoteRefusal? {
-        allCases.first { output.contains("[\($0.rawValue)]") }
+        SSHProbeScanner.shared.parseRefusal(output)
     }
 }

@@ -1,3 +1,4 @@
+import { utf8Encoder } from "../../../ui/utf8";
 import type { ComposerCopy, CopyItem } from "./composerCopy";
 import { base64 } from "./imageWork";
 
@@ -10,7 +11,7 @@ type Options = { signal?: AbortSignal; progress?: (written: number, total: numbe
 const INLINE_BYTES = 256 * 1024;
 const CHUNK_BYTES = 192 * 1024; // divisible by three, so base64 chunks keep their byte boundaries
 const TEXT_CHARS = CHUNK_BYTES / 3;
-const encoder = new TextEncoder();
+const encoder = utf8Encoder;
 
 function* textBytes(text: string): Generator<Uint8Array> {
   for (let at = 0; at < text.length;) {

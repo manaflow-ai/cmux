@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDesign
+public import CmuxNextDesignTokens
 public import CmuxNextHistory
 public import CmuxNextPageContract
 import Foundation
@@ -39,9 +39,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
     /// The page view the dialog attaches to.
     public var anchor: () -> NSView? = { nil }
     /// The person's answer to the delete question (tests answer it).
-    public var confirm: (CmuxDialogSpec, NSWindow?) async -> Bool = { spec, window in
-        await CmuxDialogCenter.shared.present(spec, in: window.map { .window($0) } ?? .app).button == "confirm"
-    }
+    public var confirm: (CmuxDialogSpec, NSWindow?) async -> Bool = { _, _ in false }
 
     public init(personOnlyMessage: @escaping () -> String = { "Only you can start this, with a click or key in the page." }, backups: @escaping () -> CookieBackupStore?) {
         (self.personOnlyMessage, self.backups) = (personOnlyMessage, backups)
@@ -128,7 +126,7 @@ public final class HistoryCookieBackupsPageProvider: PageProvider {
 
     static var question: CmuxDialogSpec {
         CmuxDialogSpec(usesTransientMaterial: true, title: HistoryCookieBackupStrings.confirmTitle, lines: [HistoryCookieBackupStrings.confirmMessage],
-                       buttons: [.cancel(), CmuxDialogButton(id: "confirm", title: HistoryCookieBackupStrings.confirmDelete, role: .destructive)],
+                       buttons: [CmuxDialogButton(id: "cancel", title: HistoryCookieBackupStrings.cancel, role: .cancel), CmuxDialogButton(id: "confirm", title: HistoryCookieBackupStrings.confirmDelete, role: .destructive)],
                        identifier: "cmux.history.cookieBackups.confirm")
     }
 
@@ -145,5 +143,6 @@ nonisolated enum HistoryCookieBackupStrings {
     static var confirmMessage: String {
         t("cookieBackups.confirm.message", "An agent can no longer undo these cookie clears. You cannot undo this.")
     }
+    static var cancel: String { t("cookieBackups.confirm.cancel", "Cancel") }
     static var confirmDelete: String { t("cookieBackups.confirm.delete", "Delete Backups") }
 }

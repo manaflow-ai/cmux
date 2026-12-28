@@ -62,13 +62,14 @@ type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 /// its line, never a bare label). The count goes on across stages: it never drops back to 0s when the next
 /// stage shows (cmux#66059).
 function useStageSince(stage: Pick<QuietStage, "id" | "since"> | undefined, now: number): number | undefined {
-  const seen = useRef<number | undefined>(undefined);
+  const [seen, setSeen] = useState<number | undefined>(undefined);
   if (!stage) {
-    seen.current = undefined;
+    if (seen !== undefined) setSeen(undefined);
     return undefined;
   }
-  seen.current ??= now;
-  return stage.since ?? seen.current;
+  const effective = seen ?? now;
+  if (seen === undefined) setSeen(now);
+  return stage.since ?? effective;
 }
 
 /// The quiet view's one line while a start is on its way: the stage's words in the live line's look
@@ -782,10 +783,25 @@ export function CloudStartView({
     if (onOpenEnvironment) onOpenEnvironment(options);
     else window.dispatchEvent(new CustomEvent("cmux:open-cloud-environment", { detail: options }));
   };
+  const mountedRef = useRef(true);
+  const signingInRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const signIn = () => {
-    if (!onSignIn || signingIn) return;
+    if (!onSignIn || signingIn || signingInRef.current) return;
+    signingInRef.current = true;
     setSigningIn(true);
-    void Promise.resolve(onSignIn()).finally(() => setSigningIn(false));
+    void Promise.resolve()
+      .then(() => onSignIn())
+      .catch(() => {})
+      .finally(() => {
+        signingInRef.current = false;
+        if (mountedRef.current) setSigningIn(false);
+      });
   };
   // A start that is on its way reads as a local chat's first turn: the message, then the normal
   // Thinking line, with no Cloud machine, clone or setup rows (Leo, 2026-11-04: "You actually see

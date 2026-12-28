@@ -51,4 +51,36 @@ extension GroupHeaderRowView {
             unread = details.unreadCount && folded ? group.unreadTotal : 0
         }
     }
+
+    static func defaultMeasureLabelTextWidth(_ text: String, font: NSFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    /// The width the header's name label needs to draw its text whole, caching the CoreText text
+    /// measurement per `(text, font)` while reading `Metrics.space2` live.
+    func drawnNameWidth() -> CGFloat {
+        drawnWidth(name, cache: &cachedNameTextWidth)
+    }
+
+    /// The width the header's collapsed count label needs to draw its text whole.
+    func drawnCountWidth() -> CGFloat {
+        drawnWidth(countLabel, cache: &cachedCountTextWidth)
+    }
+
+    /// The width a header label needs to draw its text whole: its text in the font it draws in,
+    /// plus the cell's text inset on both sides. The label's bare measured width is short of it
+    /// (a live capture cut "Frontend" to "Fronte…" and clipped the count's digit).
+    private func drawnWidth(_ label: ChromeLabel, cache: inout (text: String, font: NSFont, width: CGFloat)?) -> CGFloat {
+        let font = label.font ?? SidebarStyle.headerFont
+        let textValue = label.stringValue
+        let text: CGFloat
+        if let cached = cache, cached.text == textValue, cached.font == font {
+            text = cached.width
+        } else {
+            let measured = measureLabelTextWidth(textValue, font)
+            cache = (textValue, font, measured)
+            text = measured
+        }
+        return max(ceil(label.intrinsicContentSize.width), text + 2 * Metrics.space2)
+    }
 }

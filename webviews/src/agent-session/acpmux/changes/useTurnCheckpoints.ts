@@ -1,7 +1,7 @@
 // Each turn's checkpoint diff, read once per session when the changes view or an edited-files
 // card asks for it. A failed read is asked again on the next request; an answer that arrives
 // after the session changed is dropped.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { readTurnCheckpoint, type TurnCheckpointLoad } from "./turnCheckpoint";
 
 /// Reads one turn's checkpoint pair, named by the row that starts the turn.
@@ -35,49 +35,69 @@ export function trimTurnCheckpointsForHidden(keepSessionId?: string): number {
 /// The checkpoints known for `sessionId` before any read on this mount: its answered ones.
 const NONE: ReadonlyMap<string, TurnCheckpointLoad> = new Map();
 export function rememberedCheckpoints(sessionId: string | undefined): ReadonlyMap<string, TurnCheckpointLoad> {
-  return (sessionId && answered.get(sessionId)) || NONE;
+  if (!sessionId) return NONE;
+  const hit = answered.get(sessionId);
+  if (!hit) return NONE;
+  answered.delete(sessionId);
+  answered.set(sessionId, hit);
+  return hit;
 }
 
 function askedOf(sessionId: string | undefined) {
   return new Map([...rememberedCheckpoints(sessionId)].map(([rowId, load]) => [rowId, load.state]));
 }
 
+type CheckpointVisit = {
+  sessionId: string | undefined;
+  asked: Map<string, TurnCheckpointLoad["state"]>;
+};
+
+function createCheckpointVisitTracker() {
+  let current: CheckpointVisit | undefined;
+  return {
+    forSession(sessionId: string | undefined): CheckpointVisit {
+      if (!current || current.sessionId !== sessionId) {
+        current = { sessionId, asked: askedOf(sessionId) };
+      }
+      return current;
+    },
+  };
+}
+
 export function useTurnCheckpoints(read: TurnCheckpointRead | undefined, sessionId: string | undefined) {
-  const session = useRef(sessionId);
-  session.current = sessionId;
   // A mount (or another chat) knows its remembered turns as asked: they are not read again. Each
   // visit to a chat is its own object, so its answers are kept apart from an earlier visit's.
-  const asked = useRef<Map<string, TurnCheckpointLoad["state"]>>(undefined as never);
-  const askedFor = useRef<{ sessionId: string | undefined }>(undefined as never);
-  if (!askedFor.current || askedFor.current.sessionId !== sessionId) {
-    askedFor.current = { sessionId };
-    asked.current = askedOf(sessionId);
-  }
+  const [visits] = useState(createCheckpointVisitTracker);
+  const visit = visits.forSession(sessionId);
+  const committed = useRef(visit);
+  useLayoutEffect(() => {
+    committed.current = visit;
+  }, [visit]);
   // The answers read on one visit. A chat change draws its remembered checkpoints from the render
   // that shows it (below): storing them for the new visit in an effect rendered the pane a second
   // time before the switch's first frame painted (bench/settled-page.bench.ts, chat_switch).
-  const [loads, setLoads] = useState<{ visit: object; map: ReadonlyMap<string, TurnCheckpointLoad> }>(() => ({
-    visit: askedFor.current,
+  const [loads, setLoads] = useState<{ visit: CheckpointVisit; map: ReadonlyMap<string, TurnCheckpointLoad> }>(() => ({
+    visit,
     map: rememberedCheckpoints(sessionId),
   }));
   const request = useCallback(
     (rowId: string) => {
       if (!read) return;
-      const state = asked.current.get(rowId);
+      const active = committed.current;
+      const state = active.asked.get(rowId);
       if (state && state !== "error") return;
-      const from = session.current;
-      const visit = askedFor.current;
+      const from = active.sessionId;
       const settle = (load: TurnCheckpointLoad) => {
         // A running turn's checkpoint (incomplete) still changes: only final answers are kept.
         if (from && (load.state === "loaded" || load.state === "missing" || load.state === "unsupported"))
           remember(from, rowId, load);
-        if (askedFor.current !== visit) return;
-        asked.current.set(rowId, load.state);
+        if (committed.current !== active) return;
+        active.asked.set(rowId, load.state);
         // On this visit's own map: an answer must not join the map the state still holds for the
         // chat before (row ids repeat across chats) or for an earlier visit to this one.
         setLoads((current) => ({
-          visit,
-          map: new Map(current.visit === visit ? current.map : rememberedCheckpoints(from)).set(rowId, load),
+          visit: active,
+          map: new Map(current.visit === active ? current.map : rememberedCheckpoints(from)).set(rowId, load),
         }));
       };
       settle({ state: "loading" });
@@ -89,7 +109,7 @@ export function useTurnCheckpoints(read: TurnCheckpointRead | undefined, session
     [read],
   );
   // A chat change draws its remembered checkpoints in this render; its first answer stores them.
-  const map = loads.visit === askedFor.current ? loads.map : rememberedCheckpoints(sessionId);
+  const map = loads.visit === visit ? loads.map : rememberedCheckpoints(sessionId);
   /// Undefined for a turn not asked for yet; `unsupported` when the host keeps no checkpoints.
   const get = useCallback(
     (rowId: string): TurnCheckpointLoad | undefined => (read ? map?.get(rowId) : { state: "unsupported" }),

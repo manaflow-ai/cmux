@@ -153,20 +153,53 @@ final class AgentDriveIndicatorView: ClickableButton {
             switch variant {
             case .capsule:
                 fill.backgroundColor = color.withAlphaComponent(0.16).cgColor
-                glyph.contents = Self.symbol(drive, color: color, scale: scale)
+                glyph.contents = cachedSymbol(drive, color: color, scale: scale)
                 nameLabel.setColor(color)
             case .glyph:
                 fill.backgroundColor = nil
-                glyph.contents = Self.symbol(drive, color: color, scale: scale)
+                glyph.contents = cachedSymbol(drive, color: color, scale: scale)
             case .badge:
                 fill.backgroundColor = color.cgColor
-                glyph.contents = Self.symbol(drive, color: agent.ink, scale: scale)
+                glyph.contents = cachedSymbol(drive, color: agent.ink, scale: scale)
             case .dot:
                 fill.backgroundColor = color.cgColor
                 glyph.contents = nil
+                cachedGlyph = nil
             }
             glyph.contentsScale = scale
         }
+    }
+
+    private struct GlyphKey: Equatable {
+        let drive: SidebarDriveKind
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+        let scale: CGFloat
+    }
+
+    private var cachedGlyph: (key: GlyphKey, contents: Any)?
+
+    func cachedSymbol(_ drive: SidebarDriveKind, color: NSColor, scale: CGFloat) -> Any? {
+        let key: GlyphKey? = color.usingColorSpace(.sRGB).map { srgb in
+            GlyphKey(
+                drive: drive,
+                red: srgb.redComponent,
+                green: srgb.greenComponent,
+                blue: srgb.blueComponent,
+                alpha: srgb.alphaComponent,
+                scale: scale
+            )
+        }
+        if let key, let cachedGlyph, cachedGlyph.key == key {
+            return cachedGlyph.contents
+        }
+        guard let contents = Self.symbol(drive, color: color, scale: scale) else { return nil }
+        if let key {
+            cachedGlyph = (key, contents)
+        }
+        return contents
     }
 
     /// `drive`'s SF Symbol in `color`, rendered for `scale`.

@@ -116,12 +116,53 @@ struct MobileHostPhoneCredentials {
         listing = nil
     }
 
+    /// Decoded fields of a credential reply, built off the main actor on the socket queue.
+    nonisolated struct DecodedReply: Sendable {
+        let id: Int
+        let hasResult: Bool
+        let deviceID: String?
+        let token: String?
+        let errorReason: String?
+        let livePhoneDevices: [(id: String, name: String)]
+
+        init(id: Int, hasResult: Bool, deviceID: String?, token: String?, errorReason: String?,
+             livePhoneDevices: [(id: String, name: String)]) {
+            self.id = id
+            self.hasResult = hasResult
+            self.deviceID = deviceID
+            self.token = token
+            self.errorReason = errorReason
+            self.livePhoneDevices = livePhoneDevices
+        }
+
+        init(id: Int, message: [String: Any]) {
+            let result = message["result"] as? [String: Any]
+            let devices = (result?["devices"] as? [[String: Any]] ?? []).compactMap { device -> (String, String)? in
+                guard device["role"] as? String == "phone", device["revoked_at"] is NSNull,
+                      let record = device["id"] as? String, let name = device["name"] as? String else { return nil }
+                return (record, name)
+            }
+            self.init(
+                id: id,
+                hasResult: result != nil,
+                deviceID: result?["deviceId"] as? String,
+                token: result?["token"] as? String,
+                errorReason: ((message["error"] as? [String: Any])?["data"] as? [String: Any])?["reason"] as? String,
+                livePhoneDevices: devices
+            )
+        }
+    }
+
     /// The reply to request `id`; nil when it is not one of these requests.
     mutating func reply(id: Int, _ message: [String: Any], ids: inout Int) -> [Request]? {
-        let result = message["result"] as? [String: Any]
-        if let phone = issuing.removeValue(forKey: id) {
+        reply(DecodedReply(id: id, message: message), ids: &ids)
+    }
+
+    /// The pre-decoded reply to `decoded.id`; nil when it is not one of these requests.
+    mutating func reply(_ decoded: DecodedReply, ids: inout Int) -> [Request]? {
+        if let phone = issuing.removeValue(forKey: decoded.id) {
             let name = Self.name(phone)
-            guard let result, let record = result["deviceId"] as? String, let token = result["token"] as? String else {
+            guard decoded.hasResult, let record = decoded.deviceID, let token = decoded.token else {
                 refused = true
                 return settle(name, ids: &ids)
             }
@@ -130,15 +171,14 @@ struct MobileHostPhoneCredentials {
             if phones?.contains(phone) == true { issued[phone] = (record, token) }
             return []
         }
-        if let revoked = revoking.removeValue(forKey: id) {
-            let reason = ((message["error"] as? [String: Any])?["data"] as? [String: Any])?["reason"] as? String
+        if let revoked = revoking.removeValue(forKey: decoded.id) {
             // Already gone counts as revoked.
-            refused = result == nil && reason != "not_found"
+            refused = !decoded.hasResult && decoded.errorReason != "not_found"
             return settle(revoked.name, ids: &ids)
         }
-        guard id == listing else { return nil }
+        guard decoded.id == listing else { return nil }
         listing = nil
-        guard let result else {
+        guard decoded.hasResult else {
             refused = true
             listOwed = true
             return []
@@ -149,17 +189,15 @@ struct MobileHostPhoneCredentials {
         let held = Set(issued.values.map(\.record))
         var live: Set<String> = []
         var requests: [Request] = []
-        for device in result["devices"] as? [[String: Any]] ?? []
-        where device["role"] as? String == "phone" && device["revoked_at"] is NSNull {
-            guard let record = device["id"] as? String, let name = device["name"] as? String else { continue }
-            live.insert(name)
-            if !ending.contains(name) {
+        for device in decoded.livePhoneDevices {
+            live.insert(device.name)
+            if !ending.contains(device.name) {
                 // An unlisted record ends only once the account's list is read (a saved setting
                 // survives the launch); a phone that left ends always.
-                guard phones != nil, !owned.contains(name), !held.contains(record) else { continue }
-                ending.insert(name)
+                guard phones != nil, !owned.contains(device.name), !held.contains(device.id) else { continue }
+                ending.insert(device.name)
             }
-            requests += revoke(record, name: name, ids: &ids)
+            requests += revoke(device.id, name: device.name, ids: &ids)
         }
         for name in ending where !live.contains(name) && !busy(name) {
             ending.remove(name)

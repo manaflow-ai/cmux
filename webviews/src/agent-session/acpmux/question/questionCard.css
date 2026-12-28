@@ -420,7 +420,7 @@ svg.acpmux-next-step__arrow {
   min-width: 0;
 }
 .acpmux-question-head > .acpmux-question-pages { flex: 1; }
-.acpmux-question-pages > * {
+.acpmux-question-pages > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) {
   grid-area: 1 / 1;
   min-width: 0;
 }
@@ -437,7 +437,7 @@ svg.acpmux-next-step__arrow {
   display: inline-grid;
   justify-items: center;
 }
-.acpmux-question-swap > * { grid-area: 1 / 1; }
+.acpmux-question-swap > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) { grid-area: 1 / 1; }
 .acpmux-question-swap > [aria-hidden="true"] { visibility: hidden; }
 /* What Send still waits for, one line in the bar before the pager that steps to it: cut short rather
    than wrapped, and the first to give way in a narrow card; then "Needs your input" is cut, and the
@@ -455,8 +455,8 @@ svg.acpmux-next-step__arrow {
   overflow: hidden;
   white-space: nowrap;
 }
-.acpmux-question-bar-actions > :first-child { margin-left: calc(var(--ds-space-2) - var(--grid-half-step)); }
-.acpmux-question-bar-actions > :not(.acpmux-question-hint) { flex: none; }
+.acpmux-question-bar-actions > :where(button, span, div):first-child { margin-left: calc(var(--ds-space-2) - var(--grid-half-step)); }
+.acpmux-question-bar-actions > :where(button, span, div):not(.acpmux-question-hint) { flex: none; }
 .acpmux-question-bar .acpmux-question-hint {
   flex: 0 100000 auto;
   min-width: 0;

@@ -4,6 +4,10 @@ import { intl } from "../../ui/intl";
 import type { PasswordException, SavedPasskey, SavedPassword } from "./types";
 
 export type SortMode = "site" | "recent" | "mostUsed";
+const DOTTED_I_RE = /i\u0307/g;
+const WS_SPLIT_RE = /\s+/;
+const WWW_PREFIX_RE = /^www\./;
+const FIRST_ALNUM_RE = /[\p{L}\p{N}]/u;
 
 export interface SiteGroup {
   site: string;
@@ -17,12 +21,12 @@ export interface SiteGroup {
  */
 function fold(text: string): string {
   const folded = foldFind(text);
-  return folded.includes("\u0307") ? folded.replace(/i\u0307/g, "i") : folded;
+  return folded.includes("\u0307") ? folded.replace(DOTTED_I_RE, "i") : folded;
 }
 
 /** Folded tokens of a query; every token must match. */
 export function tokens(text: string): string[] {
-  return fold(text).split(/\s+/).filter(Boolean);
+  return fold(text).split(WS_SPLIT_RE).filter(Boolean);
 }
 
 function haystackMatches(haystack: string, query: readonly string[]): boolean {
@@ -163,8 +167,8 @@ export function sortExceptions(rows: PasswordException[]): PasswordException[] {
 
 /** The first letter of a site for its badge ("github.com" -> "G"). */
 export function siteInitial(site: string): string {
-  const name = site.replace(/^www\./, "");
-  return (name.match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase();
+  const name = site.replace(WWW_PREFIX_RE, "");
+  return (name.match(FIRST_ALNUM_RE)?.[0] ?? "?").toUpperCase();
 }
 
 /**
@@ -223,7 +227,13 @@ export interface Windowed<T> {
 }
 
 function windowed<T>(items: T[], key: (item: T) => string, rows: number, stop = (_item: T) => true): Windowed<T> {
-  const keys = items.map(key);
+  const keys: string[] = [];
+  const place = new Map<string, number>();
+  for (let i = 0; i < items.length; i += 1) {
+    const itemKey = key(items[i]!);
+    keys.push(itemKey);
+    place.set(itemKey, i);
+  }
   const holds = (index: number) => index >= 0 && index < items.length && stop(items[index]!);
   let firstStop = 0;
   while (firstStop < items.length && !holds(firstStop)) firstStop++;
@@ -232,7 +242,7 @@ function windowed<T>(items: T[], key: (item: T) => string, rows: number, stop = 
   return {
     items,
     keys,
-    place: new Map(keys.map((item, index) => [item, index])),
+    place,
     rows,
     stop: holds,
     firstStop: firstStop < items.length ? firstStop : -1,

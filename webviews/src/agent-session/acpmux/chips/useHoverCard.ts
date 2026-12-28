@@ -76,8 +76,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
   /// at once, and the card asks for itself then.
   const intent = useRef<(() => void) | undefined>(undefined);
   const unwatch = useRef<(() => void) | undefined>(undefined);
-  const bridgeId = useRef(0);
-  bridgeId.current ||= ++nextBridgeId;
+  const [bridgeId] = useState(allocateBridgeId);
   const bridge = useRef<HoverBridge | null>(null);
   /// The pointer is on the trigger, from pointer enter to leave.
   const onTrigger = useRef(false);
@@ -108,7 +107,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     typeof document === "undefined"
       ? null
       : (document
-          .querySelector<HTMLElement>(`[data-cmux-hover-bridge="${bridgeId.current}"]`)
+          .querySelector<HTMLElement>(`[data-cmux-hover-bridge="${bridgeId}"]`)
           ?.closest<HTMLElement>(".ui-tooltip") ?? null);
   const refresh = () => bridge.current?.update({ trigger: rect(trigger.current), card: rect(cardElement()) });
   const watch = () => {
@@ -157,9 +156,11 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
           setOpen(true);
           watchWheel();
           // A card whose Open in menu is open stays, as it does for the pointer.
-          unwatchEnd.current ??= watchCardEnd(cardElement, () => {
-            if (!menuOpen.current) dismissNow();
-          });
+          if (!unwatchEnd.current) {
+            unwatchEnd.current = watchCardEnd(cardElement, () => {
+              if (!menuOpen.current) dismissNow();
+            });
+          }
         },
         close: () => {
           stopWatching();
@@ -280,7 +281,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     },
     /// For the card's content: the pointer or the keyboard focus inside keeps the card open.
     card: {
-      "data-cmux-hover-bridge": bridgeId.current,
+      "data-cmux-hover-bridge": bridgeId,
       onPointerEnter: (event: PointerEvent<HTMLElement>) => enter("card", event),
       onPointerMove: move,
       onPointerLeave: (event: PointerEvent<HTMLElement>) => leave("card", event),
@@ -311,4 +312,8 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
       else bridge.current?.release();
     },
   };
+}
+
+function allocateBridgeId(): number {
+  return ++nextBridgeId;
 }

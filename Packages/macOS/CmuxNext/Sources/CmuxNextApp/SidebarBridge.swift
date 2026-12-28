@@ -53,7 +53,7 @@ final class SidebarBridge {
     /// Each row's content, observed per row: a status change patches one row, not the sidebar (rows lane). Its flushes
     /// run on the display frame (one commit with the scroll update); it keeps the rows of the window's other spaces.
     let rowFeed: SidebarRowFeed
-    let faceBuffers = SidebarFaceBatch() // the face rules' buffers its passes and band items reuse (`sections(faces:)`)
+    let faceBuffers = SidebarFaceBatch(); let hoverDispatcher = AgentPaneHoverDispatcher() // face rule buffers (`sections(faces:)`) and sidebar hover prefetch
 
     static func driveMenuItem(_ services: AppServices) -> (CmuxNextSidebar.WorkspaceID, SidebarDriveCommand, String) -> NSMenuItem? { // the agent's terminals from its tab's daemon
         SidebarDriveMenuItems(registry: services.registry) { [weak services] tab in services?.machines.daemons.lazy.compactMap { $0.store.tab(id: tab.rawValue) }.first.map { [$0.terminalID?.rawValue, $0.terminalResourceID?.rawValue].compactMap(\.self) } ?? [] }.menuItem
@@ -88,9 +88,9 @@ final class SidebarBridge {
             _ = services?.registry.perform("sidebar.item.removeEverywhere", invocation: ActionInvocation(target: ActionTargetRef(kind: .sidebarItem, id: id), origin: .user))
         }
         container.sidebarView.onHoverTab = { [weak self] tab in // the row likely opened next: the agent chat on screen or the New Tab spare reads its chat ahead (HQ#5914), this Mac's chats only
-            guard let self, let window = self.state.flatMap({ self.services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue) // a terminal's attach ahead
-            guard let shown = window.focusedPane?.stripModel.selectedID else { return }; let tabs = self.services.agentTabs
-            AgentPaneView.hoverReader(shown: tabs.existingView(shown.rawValue), spare: self.services.newTabSpares.spares.first)?.forwardHover(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil })
+            guard let self, let window = self.state.flatMap({ self.services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue); self.services.cache.hibernation?.noteHover(tab?.rawValue) // terminal attach + browser wake
+            let tabs = self.services.agentTabs, active = window.workspaceContent?.focusedPane?.stripModel.selectedID.flatMap { tabs.existingView($0.rawValue) }, onPage = self.state?.page != nil
+            self.hoverDispatcher.forward(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil }, shown: onPage ? nil : active, spares: self.services.newTabSpares.spares, idle: { tabs.idlePage(where: $0) }, fallback: onPage ? active : nil)
         }
         // The pages a row's click would show wake once the pointer rests on it (plans/cmux-next/hover-preload-DESIGN.md).
         container.sidebarView.onHoverWorkspace = { [weak self] id in

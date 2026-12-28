@@ -1,7 +1,7 @@
 // The person's review of the pull request shown, and their reply or resolve on one of its review
 // threads. Each write goes through the host's `cmux.github.review.submit` / `thread.*` ops, which
 // need a click and say an approval or a request for changes only as the person, never as the App.
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import type { GitHubStore } from "./store";
 import { useGitHubSlice } from "./useGitHubSlice";
@@ -12,6 +12,14 @@ const EVENTS: [ReviewEvent, string][] = [
   ["APPROVE", "github.review.approve"],
   ["REQUEST_CHANGES", "github.review.requestChanges"],
 ];
+
+function runStoreWrite(run: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return Promise.resolve(run()).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
 
 /** Words and three verdicts under the conversation; an approval may come with no words. */
 export function ReviewBox({
@@ -29,12 +37,39 @@ export function ReviewBox({
   const { t } = strings;
   const label = useId();
   const [body, setBody] = useState(initialBody);
+  const targetUrl = useGitHubSlice(store, (s) => s.target?.url);
   const write = useGitHubSlice(store, (s) => s.write);
+  const mounted = useRef(true);
+  const submitting = useRef(false);
+  const generation = useRef(0);
+  const lastTarget = useRef(targetUrl);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      submitting.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (lastTarget.current === targetUrl) return;
+    lastTarget.current = targetUrl;
+    generation.current += 1;
+    submitting.current = false;
+    setBody(initialBody);
+  }, [targetUrl, initialBody]);
   if (prState !== "open") return null;
   const mine = write.phase !== "idle" && write.what === "review";
   const sending = write.phase === "sending";
-  const submit = async (event: ReviewEvent) => {
-    if (await store.submitReview(event, body.trim())) setBody("");
+  const submit = (event: ReviewEvent) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    const id = ++generation.current;
+    void runStoreWrite(() => store.submitReview(event, body.trim())).then((ok) => {
+      if (generation.current !== id) return;
+      submitting.current = false;
+      if (ok && mounted.current) setBody("");
+    });
   };
   return (
     <div className="gh-review-box">
@@ -58,7 +93,7 @@ export function ReviewBox({
             type="button"
             className={event === "APPROVE" ? "gh-button gh-button--primary" : "gh-button"}
             disabled={sending || (event !== "APPROVE" && body.trim() === "")}
-            onClick={() => void submit(event)}
+            onClick={() => submit(event)}
           >
             {t(key)}
           </button>
@@ -97,13 +132,40 @@ export function ThreadActions({
   const [replying, setReplying] = useState(initialReplying);
   const [body, setBody] = useState("");
   const write = useGitHubSlice(store, (s) => s.write);
+  const mounted = useRef(true);
+  const submitting = useRef(false);
+  const generation = useRef(0);
+  const lastThread = useRef(thread);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      submitting.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (lastThread.current === thread) return;
+    lastThread.current = thread;
+    generation.current += 1;
+    submitting.current = false;
+    setBody("");
+    setReplying(initialReplying);
+  }, [thread, initialReplying]);
   const mine = write.phase !== "idle" && write.what === thread;
   const sending = write.phase === "sending";
-  const reply = async () => {
-    if (await store.replyThread(thread, body.trim())) {
-      setBody("");
-      setReplying(false);
-    }
+  const reply = () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    const id = ++generation.current;
+    void runStoreWrite(() => store.replyThread(thread, body.trim())).then((ok) => {
+      if (generation.current !== id) return;
+      submitting.current = false;
+      if (ok && mounted.current) {
+        setBody("");
+        setReplying(false);
+      }
+    });
   };
   return (
     <div className="gh-thread-actions">
@@ -123,7 +185,7 @@ export function ThreadActions({
               type="button"
               className="gh-button gh-button--primary"
               disabled={sending || body.trim() === ""}
-              onClick={() => void reply()}
+              onClick={reply}
             >
               {t("github.thread.send")}
             </button>

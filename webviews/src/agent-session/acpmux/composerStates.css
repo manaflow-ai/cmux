@@ -345,6 +345,19 @@
   --glass-tint: var(--acpmux-stack-tint);
   --glass-backdrop: var(--acpmux-stack-backdrop);
 }
+/* WebKit scroll compositor: on an opaque window with the shipped dock band, the transcript is
+   hidden beneath the composer and the surface behind it is the flat opaque page ground. Blurring
+   a flat solid fill on every scroll frame changes no pixels while forcing WebKit to re-run a 32px
+   Gaussian blur across the full composer box. See-through/wallpaper windows keep the full blur. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through])
+    .acpmux-main[data-dock="float"]
+    > .acpmux-dock:not([data-mask-required])
+    .acpmux-composer
+    > :is(.acpmux-composer-box, .acpmux-composer-strip) {
+    --glass-backdrop: none;
+  }
+}
 /* The strip has no glass class of its own (ComposerContext also draws the New Tab's plain strip):
    it takes the same fill and the same frost. */
 .acpmux-composer > .acpmux-composer-strip {
@@ -720,7 +733,7 @@
   }
   /* The bump swells the glyph itself; the pulse span only times it. One button's own children: the
      button carries the pulse's look while it plays (SendSlotGlyph.tsx StopPulse). */
-  :root:not([data-agent-motion="off"]) .acpmux-send.acpmux-cancel[data-stop-pulse="bump"] > :not(.acpmux-stop-pulse) {
+  :root:not([data-agent-motion="off"]) .acpmux-send.acpmux-cancel[data-stop-pulse="bump"] > :where(svg, span, div):not(.acpmux-stop-pulse) {
     animation: acpmux-stop-bump var(--agent-motion-move, 180ms) var(--agent-ease-out) both;
   }
 }
@@ -983,7 +996,7 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   :root .acpmux-dock > .acpmux-goal:is([data-look="head"], [data-look="foot"]) {
     --acpmux-composer-edge: transparent;
   }
-  :root .acpmux-dock > :is(.acpmux-running-tray[data-card], .acpmux-goal[data-look]) > * {
+  :root .acpmux-dock > :is(.acpmux-running-tray[data-card], .acpmux-goal[data-look]) > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) {
     --acpmux-composer-edge: var(--acpmux-dock-edge);
   }
 }

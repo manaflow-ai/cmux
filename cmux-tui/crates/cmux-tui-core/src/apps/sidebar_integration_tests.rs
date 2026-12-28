@@ -193,10 +193,11 @@ fn first_party_defaults_never_place_sections_on_fresh_or_existing_installs() {
         let before = sidebar_document(&mux);
         let supervisor = session.supervisor_with_sources(&mux, sources.clone());
         {
-            let inner = supervisor.inner.lock().unwrap();
-            let record = &inner.mirror.apps[app];
-            assert!(record.installed && record.enabled && !record.hidden);
-            assert_eq!(record.source, Source::Default);
+            supervisor.test_mirror(|mirror| {
+                let record = &mirror.apps[app];
+                assert!(record.installed && record.enabled && !record.hidden);
+                assert_eq!(record.source, Source::Default);
+            });
         }
         assert!(app_sections_for(&mux, app).is_empty(), "a default app appeared in the sidebar");
         assert_eq!(sidebar_document(&mux), before, "startup changed the person's layout");
@@ -247,7 +248,7 @@ fn existing_store_installs_receive_upgrade_receipts_without_layout_changes() {
                 },
             )
             .unwrap();
-        assert!(!supervisor.inner.lock().unwrap().mirror.sidebar_auto_place.contains(app));
+        assert!(!supervisor.test_mirror(|m| m.sidebar_auto_place.contains(app)));
         assert_eq!(sidebar_document(&mux), before, "showing an old install placed its section");
         drop(supervisor);
         mux.shutdown();
@@ -285,7 +286,7 @@ fn a_new_user_store_install_is_placed_once_and_removal_survives_restart() {
     assert_eq!(placed.len(), 1, "a new user store install was not placed exactly once");
     assert_eq!(placed[0].region, Region::Bottom);
     assert!(has_placement_receipt(&mux, app));
-    assert_eq!(supervisor.inner.lock().unwrap().mirror.apps[app].source, Source::User);
+    assert_eq!(supervisor.test_mirror(|m| m.apps[app].source), Source::User);
     supervisor.set(1, install).unwrap();
     assert_eq!(app_sections_for(&mux, app), placed, "an install replay duplicated the section");
     change_section(&mux, "sidebar.section.remove", json!({"id": placed[0].id}));
@@ -295,7 +296,7 @@ fn a_new_user_store_install_is_placed_once_and_removal_survives_restart() {
 
     let reopened = session.open();
     let supervisor = session.supervisor_with_sources(&reopened, sources);
-    assert!(supervisor.inner.lock().unwrap().mirror.sidebar_auto_place.contains(app));
+    assert!(supervisor.test_mirror(|m| m.sidebar_auto_place.contains(app)));
     assert!(has_placement_receipt(&reopened, app));
     assert!(
         app_sections_for(&reopened, app).is_empty(),
@@ -335,7 +336,7 @@ fn a_new_hidden_store_install_remains_eligible_across_restart_until_shown() {
 
     let reopened = session.open();
     let supervisor = session.supervisor_with_sources(&reopened, sources);
-    assert!(supervisor.inner.lock().unwrap().mirror.sidebar_auto_place.contains(app));
+    assert!(supervisor.test_mirror(|m| m.sidebar_auto_place.contains(app)));
     assert!(app_sections_for(&reopened, app).is_empty());
     assert!(
         !has_placement_receipt(&reopened, app),
@@ -437,7 +438,7 @@ fn migration_retry_preserves_pending_store_and_customize_placements() {
     write_app(&session.0.join("customize"), customize, "1.0.0");
     supervisor.reload_local_apps(&HashMap::new());
     for app in [store, customize] {
-        assert!(supervisor.inner.lock().unwrap().mirror.sidebar_auto_place.contains(app));
+        assert!(supervisor.test_mirror(|m| m.sidebar_auto_place.contains(app)));
         assert!(app_sections_for(&mux, app).is_empty());
         assert!(!has_placement_receipt(&mux, app));
     }
@@ -641,7 +642,7 @@ fn a_customize_save_that_declares_a_new_read_scope_gets_it() {
     write_app(&customize, "local/customize", "1.0.0");
     let prints = supervisor.reload_local_apps(&HashMap::new());
     let grants = |supervisor: &Supervisor| {
-        supervisor.inner.lock().unwrap().mirror.apps["local/customize"].grants.clone()
+        supervisor.test_mirror(|m| m.apps["local/customize"].grants.clone())
     };
     assert!(grants(&supervisor).is_empty());
     let path = customize.join("cmux-app.v2.json");
@@ -681,7 +682,7 @@ fn a_customize_folder_that_appears_while_running_gets_only_its_reads() {
     });
     std::fs::write(&path, manifest.to_string()).unwrap();
     supervisor.reload_local_apps(&HashMap::new());
-    let record = supervisor.inner.lock().unwrap().mirror.apps["local/customize"].clone();
+    let record = supervisor.test_mirror(|m| m.apps["local/customize"].clone());
     assert!(record.installed);
     assert_eq!(
         record.grants.into_iter().collect::<Vec<_>>(),
@@ -715,11 +716,11 @@ fn a_read_the_person_turned_off_stays_off_through_a_broken_save() {
     save("1.0.1", json!({"workspace:read": "r"}));
     let mut prints = supervisor.reload_local_apps(&HashMap::new());
     let grants = |supervisor: &Supervisor| {
-        supervisor.inner.lock().unwrap().mirror.apps["local/customize"].grants.clone()
+        supervisor.test_mirror(|m| m.apps["local/customize"].grants.clone())
     };
     assert!(grants(&supervisor).contains("workspace:read"));
     // The person turns it off in Settings > Apps > My views.
-    supervisor.inner.lock().unwrap().mirror.apps.get_mut("local/customize").unwrap().grants.clear();
+    supervisor.test_mirror(|m| m.apps.get_mut("local/customize").unwrap().grants.clear());
     std::fs::write(&path, "{ half a save").unwrap();
     prints = supervisor.reload_local_apps(&prints);
     save("1.0.2", json!({"workspace:read": "r"}));
@@ -760,12 +761,12 @@ fn a_setup_layer_that_appears_while_running_installs_with_its_reads_and_turns_of
     };
     index(json!([{"id": "leo/dusk", "app": "local/setup-leo-dusk", "dir": "setup-leo-dusk"}]));
     let prints = supervisor.reload_local_apps(&HashMap::new());
-    let record = supervisor.inner.lock().unwrap().mirror.apps["local/setup-leo-dusk"].clone();
+    let record = supervisor.test_mirror(|m| m.apps["local/setup-leo-dusk"].clone());
     assert!(record.installed);
     assert_eq!(record.grants.into_iter().collect::<Vec<_>>(), vec!["workspace:read".to_string()]);
     assert!(record.sandboxed);
     assert_eq!(
-        supervisor.inner.lock().unwrap().catalog.setup_layers,
+        supervisor.test_catalog(|c| c.setup_layers.clone()),
         vec!["local/setup-leo-dusk".to_string()]
     );
 
@@ -773,10 +774,10 @@ fn a_setup_layer_that_appears_while_running_installs_with_its_reads_and_turns_of
     let mut unread = prints;
     unread.values_mut().for_each(|print| *print = u64::MAX);
     supervisor.reload_local_apps(&unread);
-    let inner = supervisor.inner.lock().unwrap();
-    assert!(!inner.catalog.packages.contains_key("local/setup-leo-dusk"), "off: not loaded");
-    assert!(inner.catalog.packages.contains_key("local/customize"));
-    drop(inner);
+    supervisor.test_catalog(|catalog| {
+        assert!(!catalog.packages.contains_key("local/setup-leo-dusk"), "off: not loaded");
+        assert!(catalog.packages.contains_key("local/customize"));
+    });
     drop(supervisor);
     mux.shutdown();
 }

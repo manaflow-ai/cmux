@@ -3,6 +3,9 @@
 
 use serde_json::Value;
 
+#[path = "agent_account_tools.rs"]
+pub(super) mod agent_account_tools;
+
 use super::{
     action_tools, agent_dispatch_tools, agent_events_tool, agent_tools, agent_wait_tool,
     automation_tools, browser_tools, chat_tools, cloud_connect_tools, cloud_repo_tools,
@@ -20,6 +23,7 @@ pub(super) fn first_party() -> Vec<Value> {
     tools.push(super::super::agents::snapshot_tool());
     tools.extend(agent_tools::TOOLS.iter().map(agent_tools::AgentTool::descriptor_json));
     tools.extend(agent_dispatch_tools::descriptors());
+    tools.extend(agent_account_tools::descriptors());
     tools.push(workflow_tools::descriptor());
     tools.extend(cloud_repo_tools::descriptors());
     tools.extend(cloud_tools::descriptors());
@@ -49,4 +53,13 @@ pub(super) fn first_party() -> Vec<Value> {
         keybinding_tools::TOOLS.iter().map(keybinding_tools::KeybindingTool::descriptor_json),
     );
     tools
+}
+
+pub(super) fn call_extra(
+    backend: &dyn super::Backend,
+    name: &str,
+    arguments: &serde_json::Map<String, Value>,
+) -> Option<Value> {
+    usage_insights_tool::call(name, arguments)
+        .or_else(|| agent_account_tools::call(backend, name, arguments))
 }

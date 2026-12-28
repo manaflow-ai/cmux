@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { editPatch, type TurnFile } from "../diff";
+import { useSessionScopedState } from "../useSessionScopedState";
 import { copyTextResult } from "./clipboard";
 import { Check, Copy } from "./icons";
 import { COPIED_MS } from "./copyButtonModel";
@@ -38,6 +39,14 @@ import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
 import { foldPlays } from "./transcriptView";
 const EditDiffHunks = lazy(() => loadEditDiffHunks().then((module) => ({ default: module.EditDiffHunks })));
+
+function runCopyDiff(text: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copyTextResult(text)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
 
 /// Bumps each time Find in Chat's current match is in `file` (its text, or the call that made it),
 /// so a cut diff opens wherever it is drawn: a call's row, an edits group, the edited-files card.
@@ -61,7 +70,6 @@ function useFindInFile(file: TurnFile) {
     if (!hit) return;
     setFound((count) => count + 1);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [hit, reveal]);
   return found;
 }
@@ -106,17 +114,27 @@ export function EditDiffFrame({
   hunks: ComponentType<{ file: TurnFile; patches: string[]; wrap: boolean }>;
 }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
+  const patchText = useMemo(() => patches.join(""), [patches]);
+  const copyScopeKey = `${file.path}\0${patchText}`;
+  const [copied, setCopied] = useSessionScopedState(copyScopeKey, false);
   const mounted = useRef(true);
-  const copyTimer = useRef<number | undefined>(undefined);
+  const copyGeneration = useRef(0);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current);
+      copyGeneration.current += 1;
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
     };
   }, []);
-  const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
+  useEffect(() => {
+    copyGeneration.current += 1;
+    clearTimeout(copyTimer.current);
+    copyTimer.current = undefined;
+  }, [file.path, patchText]);
   const name = label || file.path.split("/").pop() || file.path;
   const kind = fileBlockKind(file.path);
   const [wrap] = useBlockWrap(kind);
@@ -223,26 +241,23 @@ export function EditDiffFrame({
               className={`${cornerAction()} cv-edit-diff__copy`}
               aria-label={copyLabel}
               data-copied={copied || undefined}
-              onClick={() =>
-                void copyTextResult(patches.join("")).then(
-                  (accepted) => {
-                    if (!mounted.current) return;
-                    if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current);
-                    setCopied(accepted);
-                    if (accepted) {
-                      copyTimer.current = window.setTimeout(() => {
-                        copyTimer.current = undefined;
-                        if (mounted.current) setCopied(false);
-                      }, COPIED_MS);
-                    }
-                  },
-                  () => {
-                    if (!mounted.current) return;
-                    if (copyTimer.current !== undefined) window.clearTimeout(copyTimer.current);
-                    setCopied(false);
-                  },
-                )
-              }
+              onClick={() => {
+                const id = ++copyGeneration.current;
+                void runCopyDiff(patchText).then((accepted) => {
+                  if (!mounted.current || copyGeneration.current !== id) return;
+                  clearTimeout(copyTimer.current);
+                  copyTimer.current = undefined;
+                  setCopied(accepted);
+                  if (accepted) {
+                    const handle = setTimeout(() => {
+                      if (copyTimer.current !== handle) return;
+                      copyTimer.current = undefined;
+                      if (mounted.current) setCopied(false);
+                    }, COPIED_MS);
+                    copyTimer.current = handle;
+                  }
+                });
+              }}
             >
               {copied ? <Check /> : <Copy />}
             </button>

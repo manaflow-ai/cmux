@@ -116,3 +116,120 @@ async fn preflight_auth_check_refuses_signed_out_or_expired_and_allows_signed_in
     assert_eq!(signed["takes"], true);
     assert_eq!(signed["auth"], "signedIn");
 }
+
+#[tokio::test]
+async fn preflight_auth_check_allows_signed_in_isolated_route_when_default_cli_is_signed_out() {
+    use crate::harness_health::{Auth, HarnessHealth, channel::Channel};
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_dir = dir.path().join("cmux-config");
+    let routes_dir = cfg_dir.join("routes");
+    let state_dir = dir.path().join("acpmux-state");
+    std::fs::create_dir_all(&routes_dir).unwrap();
+    std::fs::create_dir_all(state_dir.join("routes")).unwrap();
+
+    // Configure isolated signed-in Claude (default-bound) and Antigravity routes.
+    let claude_home = dir.path().join("accounts/claude-work");
+    std::fs::create_dir_all(&claude_home).unwrap();
+    std::fs::write(
+        claude_home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"work@example.com"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        routes_dir.join("claude-work.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Claude Work\"\nfamilies = [\"claude\"]\naccount_home = {:?}\n",
+            claude_home.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        state_dir.join("routes/bindings.json"),
+        r#"{"families":{"claude":"claude-work"}}"#,
+    )
+    .unwrap();
+
+    let agy_home = dir.path().join("accounts/antigravity-2");
+    std::fs::create_dir_all(agy_home.join("antigravity-cli")).unwrap();
+    std::fs::write(agy_home.join("antigravity-cli/antigravity-oauth-token"), "ya29.test-token")
+        .unwrap();
+    std::fs::write(
+        routes_dir.join("antigravity-2.toml"),
+        format!(
+            "kind = \"direct-subscription\"\nname = \"Antigravity 2\"\nfamilies = [\"antigravity\"]\naccount_home = {:?}\n",
+            agy_home.to_string_lossy()
+        ),
+    )
+    .unwrap();
+
+    let mut cfg = crate::config::Config {
+        path: Some(state_dir.join("config.json")),
+        ..crate::config::Config::default()
+    };
+    cfg.profile_sources.cmux_json = Some(cfg_dir.join("cmux.json"));
+    let claude_profile = json!({"argv": ["true"], "env": {"ANTHROPIC_BASE_URL": "http://x"}});
+    let agy_profile = json!({"argv": ["true"]});
+    cfg.harnesses.insert("claude".into(), serde_json::from_value(claude_profile).unwrap());
+    cfg.harnesses.insert("antigravity".into(), serde_json::from_value(agy_profile).unwrap());
+    cfg.store.mode = crate::config::StoreMode::Local;
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, dir.path()).unwrap());
+
+    let row = |id: &str, auth: Auth, login: Option<&str>| HarnessHealth {
+        id: id.into(),
+        program: id.into(),
+        path: Some("/usr/bin/true".into()),
+        channel: Channel::Native,
+        package: None,
+        version: Some("1.0.0".into()),
+        latest: None,
+        latest_checked_at: None,
+        outdated: false,
+        new_codex_models: None,
+        auth,
+        auth_detail: None,
+        login: login.map(str::to_owned),
+        update: None,
+        problem: None,
+        checked_at: 1,
+        auto_update: false,
+        last_auto_update: None,
+        codex_bundle: None,
+    };
+    // Default CLI logins are signed out / expired, simulating a Cloud V3 / peer machine where
+    // the user signed into isolated multi-account homes under ~/.cmux/accounts/.
+    hub.health.set_rows_for_test(vec![
+        row("claude", Auth::SignedOut, Some("claude login")),
+        row("antigravity", Auth::Expired, Some("agy acp --login")),
+    ]);
+
+    let claude_manifest = json!({
+        "schema": crate::transfer_preflight::TRANSFER_SCHEMA,
+        "sessionId": "s-multi-claude",
+        "session": {"harness": "claude"},
+        "files": [],
+    });
+    let claude_ok = hub.transfer_preflight(&json!({"manifest": claude_manifest})).await.unwrap();
+    assert_eq!(claude_ok["takes"], true);
+    assert_eq!(claude_ok["auth"], "signedIn");
+    assert_eq!(claude_ok["accountRoute"], "claude-work");
+    assert_eq!(claude_ok["accountName"], "Claude Work");
+    assert_eq!(claude_ok["accountDefault"], true);
+
+    let agy_manifest = json!({
+        "schema": crate::transfer_preflight::TRANSFER_SCHEMA,
+        "sessionId": "s-multi-agy",
+        "session": {"harness": "antigravity"},
+        "files": [],
+    });
+    let agy_ok = hub.transfer_preflight(&json!({"manifest": agy_manifest})).await.unwrap();
+    assert_eq!(agy_ok["takes"], true);
+    assert_eq!(agy_ok["auth"], "signedIn");
+    assert_eq!(agy_ok["accountRoute"], "antigravity-2");
+    assert_eq!(agy_ok["accountName"], "Antigravity 2");
+    assert_eq!(agy_ok["accountDefault"], false);
+
+    // Removing the isolated route's sign-in restores the fail-closed `transfer.auth` refusal.
+    std::fs::remove_file(claude_home.join(".claude.json")).unwrap();
+    let err = hub.transfer_preflight(&json!({"manifest": claude_manifest})).await.unwrap_err();
+    assert!(err.message.starts_with("transfer.auth:"), "{}", err.message);
+}

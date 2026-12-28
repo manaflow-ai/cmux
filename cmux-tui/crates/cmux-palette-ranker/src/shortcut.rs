@@ -97,7 +97,6 @@ fn keycap_key(cap: &str) -> Key {
     if cap == "1…9" {
         return Key::Digits;
     }
-    let lower = cap.to_lowercase();
     let mut chars = cap.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
         // AppKit's NSF1FunctionKey (U+F704) through NSF24FunctionKey.
@@ -117,7 +116,12 @@ fn keycap_key(cap: &str) -> Key {
             return Key::Named(name.to_owned());
         }
     }
-    query_key(&lower).unwrap_or(Key::Named(lower))
+    let lower = if cap.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        std::borrow::Cow::Borrowed(cap)
+    } else {
+        std::borrow::Cow::Owned(cap.to_lowercase())
+    };
+    query_key(&lower).unwrap_or_else(|| Key::Named(lower.into_owned()))
 }
 
 /// The words of a query: modifier glyphs stand alone; white space separates; `+` and `-` separate
@@ -139,7 +143,9 @@ fn tokens(query: &str) -> Vec<String> {
             tokens.push(std::mem::take(&mut current));
         } else if c == '+' || c == '-' {
             // After a separator, `+` and `-` are a key word of their own.
-            tokens.push(c.to_string());
+            tokens.push(if c == '+' { "+".to_owned() } else { "-".to_owned() });
+        } else if c.is_ascii() {
+            current.push(c.to_ascii_lowercase());
         } else {
             current.extend(c.to_lowercase());
         }

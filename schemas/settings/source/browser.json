@@ -118,7 +118,8 @@
           "swift_owner": "BrowserDefaultEngine",
           "swift_enum": {
             "name": "BrowserDefaultEngine",
-            "generated": false
+            "generated": false,
+            "module": "CmuxNextCompat"
           },
           "choices": [
             {

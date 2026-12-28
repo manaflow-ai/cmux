@@ -34,8 +34,10 @@ from pathlib import Path
 
 DEP_RE = re.compile(r'^(?P<name>[^ ()]+)(?: (?P<version>[^ ()]+))?(?: \((?P<source>.+)\))?$')
 FIELD_RE = re.compile(r'^(?P<key>[A-Za-z_-]+) = "(?P<value>(?:[^"\\]|\\.)*)"$')
+_TAIL_SECTION_RE = re.compile(r"\n\[")
 # The order cargo writes a package's fields in (EncodableDependency).
 FIELD_ORDER = ("name", "version", "source", "checksum")
+_FIELD_SET = frozenset(FIELD_ORDER)
 
 
 class Unsupported(Exception):
@@ -64,35 +66,48 @@ def parse(text: str) -> tuple[str, dict[Key, dict], str]:
     blocks = parts[1:]
     # A section after the packages ([[patch.unused]], [metadata]) stays as text after the last package.
     last = blocks[-1]
-    m = re.search(r"\n\[", last)
+    m = _TAIL_SECTION_RE.search(last)
     if m:
         blocks[-1], tail = last[:m.start() + 1], last[m.start() + 1:]
     packages: dict[Key, dict] = {}
+    field_match = FIELD_RE.match
+    field_set = _FIELD_SET
     for block in blocks:
         fields: dict[str, str] = {}
         deps: list[str] | None = None
         lines = block.rstrip("\n").split("\n")
+        n_lines = len(lines)
         i = 0
-        while i < len(lines):
+        while i < n_lines:
             line = lines[i]
             if line == "dependencies = [":
                 deps = []
                 i += 1
-                while i < len(lines) and lines[i] != "]":
-                    dm = re.match(r'^ "(.*)",$', lines[i])
-                    if not dm:
-                        raise Unsupported(f"dependency line {lines[i]!r}")
-                    deps.append(dm.group(1))
+                while i < n_lines and lines[i] != "]":
+                    dline = lines[i]
+                    if not (len(dline) >= 4 and dline.startswith(' "') and dline.endswith('",')):
+                        raise Unsupported(f"dependency line {dline!r}")
+                    deps.append(dline[2:-2])
                     i += 1
-                if i == len(lines):
+                if i == n_lines:
                     raise Unsupported("unterminated dependencies")
-            elif line == "":
-                pass
-            else:
-                fm = FIELD_RE.match(line)
-                if not fm or fm.group("key") not in FIELD_ORDER:
-                    raise Unsupported(f"package line {line!r}")
-                fields[fm.group("key")] = fm.group("value")
+            elif line:
+                eq = line.find(' = "')
+                if eq > 0 and line.endswith('"') and "\\" not in line:
+                    k = line[:eq]
+                    v = line[eq + 4 : -1]
+                    if k not in field_set or '"' in v:
+                        fm = field_match(line)
+                        if not fm or fm.group("key") not in field_set:
+                            raise Unsupported(f"package line {line!r}")
+                        fields[fm.group("key")] = fm.group("value")
+                    else:
+                        fields[k] = v
+                else:
+                    fm = field_match(line)
+                    if not fm or fm.group("key") not in field_set:
+                        raise Unsupported(f"package line {line!r}")
+                    fields[fm.group("key")] = fm.group("value")
             i += 1
         if "name" not in fields or "version" not in fields:
             raise Unsupported("a package without name or version")
@@ -108,17 +123,27 @@ def resolve(packages: dict[Key, dict]) -> dict[Key, dict]:
     by_name: dict[str, list[Key]] = {}
     for key in packages:
         by_name.setdefault(key[0], []).append(key)
+    dep_match = DEP_RE.match
     out = {}
     for key, pkg in packages.items():
         deps = set()
-        if pkg["deps"] is not None:
-            for raw in pkg["deps"]:
-                m = DEP_RE.match(raw)
+        raw_deps = pkg["deps"]
+        if raw_deps is not None:
+            for raw in raw_deps:
+                if " " not in raw and "(" not in raw and ")" not in raw:
+                    cands = by_name.get(raw)
+                    if not cands or len(cands) != 1:
+                        raise Unsupported(f"dependency {raw!r} of {key[0]} names {len(cands) if cands else 0} packages")
+                    deps.add(cands[0])
+                    continue
+                m = dep_match(raw)
                 if not m:
                     raise Unsupported(f"dependency {raw!r}")
-                cands = [k for k in by_name.get(m.group("name"), [])
-                         if (m.group("version") is None or k[1] == m.group("version"))
-                         and (m.group("source") is None or k[2] == m.group("source"))]
+                ver = m.group("version")
+                src = m.group("source")
+                cands = [k for k in by_name.get(m.group("name"), ())
+                         if (ver is None or k[1] == ver)
+                         and (src is None or k[2] == src)]
                 if len(cands) != 1:
                     raise Unsupported(f"dependency {raw!r} of {key[0]} names {len(cands)} packages")
                 deps.add(cands[0])
@@ -160,10 +185,12 @@ def merge_package(o: dict | None, a: dict | None, b: dict | None) -> dict | None
 
 
 def semver_key(v: str):
+    if "-" not in v and "+" not in v:
+        parts = v.split(".")
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+            return (int(parts[0]), int(parts[1]), int(parts[2]), 1, ())
     core, _, pre = v.split("+", 1)[0].partition("-")
-    nums = []
-    for part in core.split("."):
-        nums.append(int(part) if part.isdigit() else 0)
+    nums = [int(part) if part.isdigit() else 0 for part in core.split(".")]
     while len(nums) < 3:
         nums.append(0)
     # A pre-release sorts before its release; identifiers compare numerically when numeric.
@@ -184,31 +211,33 @@ def encode(header: str, packages: dict[Key, dict], tail: str) -> str:
         by_name[name] = by_name.get(name, 0) + 1
         by_name_version[(name, version)] = by_name_version.get((name, version), 0) + 1
 
-    def dep_ref(key: Key) -> tuple:
+    # Precompute each package's canonical dependency sort key and rendered line once
+    # instead of recomputing them for every incoming edge across the dependency graph.
+    dep_entry: dict[Key, tuple[tuple, str]] = {}
+    for key in packages:
         name, version, source = key
         if by_name[name] == 1:
-            return (name, None, None)
-        if by_name_version[(name, version)] == 1:
-            return (name, version, None)
-        return (name, version, source)
-
-    def dep_str(ref: tuple) -> str:
-        name, version, source = ref
-        return name + (f" {version}" if version else "") + (f" ({source})" if source else "")
+            dep_entry[key] = ((name, False, "", False, ""), f' "{name}",')
+        elif by_name_version[(name, version)] == 1:
+            dep_entry[key] = ((name, True, version, False, ""), f' "{name} {version}",')
+        else:
+            dep_entry[key] = ((name, True, version, True, source), f' "{name} {version} ({source})",')
 
     out = [header.rstrip("\n") + "\n"]
     for key in sorted(packages, key=package_sort_key):
         pkg = packages[key]
+        fields = pkg["fields"]
         lines = ["", "[[package]]"]
         for k in FIELD_ORDER:
-            if k in pkg["fields"]:
-                lines.append(f'{k} = "{pkg["fields"][k]}"')
-        if pkg["deps"]:
+            if k in fields:
+                lines.append(f'{k} = "{fields[k]}"')
+        deps = pkg["deps"]
+        if deps:
             lines.append("dependencies = [")
             # EncodablePackageId's derived order: name, then version, then source (None first).
-            refs = sorted((dep_ref(d) for d in pkg["deps"]),
-                          key=lambda r: (r[0], r[1] is not None, r[1] or "", r[2] is not None, r[2] or ""))
-            lines += [f' "{dep_str(r)}",' for r in refs]
+            items = [dep_entry[d] for d in deps]
+            items.sort(key=lambda item: item[0])
+            lines.extend(line for _, line in items)
             lines.append("]")
         out.append("\n".join(lines) + "\n")
     text = "".join(out)
@@ -248,7 +277,8 @@ def merge_text(o_text: str, a_text: str, b_text: str) -> str:
                     continue
                 left = names.get(dep[0], [])
                 if len(left) == 1:
-                    pkg["deps"] = (pkg["deps"] - {dep}) | {left[0]}
+                    pkg["deps"].discard(dep)
+                    pkg["deps"].add(left[0])
                     continue
                 back = next((side[dep] for side in sides if dep in side), None)
                 if back is None:
@@ -271,7 +301,6 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "--check":
         text = Path(argv[1]).read_text()
         h, p, t = parse(text)
-        resolve(p)
         same = encode(h, resolve(p), t) == text
         if not same:
             print(f"{argv[1]}: not in cargo's own order or form", file=sys.stderr)

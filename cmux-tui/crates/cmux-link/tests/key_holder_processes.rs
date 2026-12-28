@@ -28,7 +28,13 @@ fn holder_child() {
 /// output), checked until a deadline.
 fn spawn_holder(dir: &Path) -> Child {
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "holder_child", "--nocapture", "--test-threads", "1"])
+        .args([
+            "--exact",
+            "key_holder_processes::holder_child",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
         .env(CHILD_DIR, dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

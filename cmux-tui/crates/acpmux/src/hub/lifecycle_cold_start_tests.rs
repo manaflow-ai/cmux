@@ -10,8 +10,13 @@ use std::time::Duration;
 /// Self-contained deterministic ACP mock agent controlled by marker files in `MOCK_DIR`:
 /// - `auth_down`: `session/resume`, `session/load`, and `session/new` fail with `-32000 Authentication required`
 ///   while the process stays alive (reproducing `agy acp` waking before OAuth/Wi-Fi is ready).
+/// - `resume_auth_down_only`: `session/resume` / `session/load` fail with `-32000 Authentication required`
+///   while `session/new` WOULD succeed if called (reproducing OAuth/Wi-Fi recovering milliseconds later).
+/// - `resume_auth_in_details`: `session/resume` / `session/load` return `-32603 Internal error` with
+///   `data.details: "401 authentication_failed"` while `session/new` WOULD succeed if called.
 /// - `fail_init`: `initialize` fails with `-32000 init failed` while the process stays alive.
 /// - `fail_resume`: `session/resume` and `session/load` fail with `-32000 resume failed` while the process stays alive.
+/// - `fail_new`: `session/new` fails with `-32000 new failed` while the process stays alive.
 /// - `missing_session_id`: `session/new` returns `{}` (no `sessionId`) while the process stays alive.
 /// - `hang_resume`: `session/resume` writes `resume_entered` and blocks until `release_resume` exists.
 /// - `drop_known_once`: the next `session/prompt` clears `known` and consumes the marker, so the
@@ -71,8 +76,19 @@ for raw in sys.stdin:
                 f.write(str(os.getpid()))
             while not flag("release_resume"):
                 time.sleep(0.02)
-        if flag("auth_down"):
+        if flag("auth_down") or flag("resume_auth_down_only"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "Authentication required"}})
+            continue
+        if flag("resume_auth_in_details"):
+            send({
+                "jsonrpc": "2.0",
+                "id": rid,
+                "error": {
+                    "code": -32603,
+                    "message": "Internal error",
+                    "data": {"details": "401 authentication_failed"},
+                },
+            })
             continue
         if flag("fail_resume"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "resume failed"}})
@@ -81,8 +97,13 @@ for raw in sys.stdin:
         known.add(sid)
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/new":
+        with open(os.path.join(ctrl, "session_new.log"), "a") as f:
+            f.write(f"{os.getpid()}\n")
         if flag("auth_down"):
             send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "Authentication required"}})
+            continue
+        if flag("fail_new"):
+            send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "new failed"}})
             continue
         if flag("missing_session_id"):
             send({"jsonrpc": "2.0", "id": rid, "result": {}})
@@ -293,11 +314,109 @@ async fn initialize_failure_and_missing_session_id_detach_child() {
         m.session.child.lock().await.is_none(),
         "missing sessionId failure must detach session.child"
     );
+    m.clear_flag("missing_session_id");
+
+    // Path 3: session/resume fails with a non-auth error and fallthrough session/new fails while
+    // child stays alive.
+    m.set_flag("fail_new");
+    let err = m.hub.child_for(&m.session).await.err().expect("session/new error should fail");
+    assert!(err.message.contains("new failed"), "unexpected error: {err:?}");
+    assert!(
+        m.session.child.lock().await.is_none(),
+        "session/new failure must detach session.child"
+    );
 
     m.clear_flag("fail_resume");
-    m.clear_flag("missing_session_id");
+    m.clear_flag("fail_new");
     let answer = m.send("recovered").await.expect("prompt after failures must succeed");
     assert_eq!(answer.get("stopReason").and_then(Value::as_str), Some("end_turn"));
+    m.hub.shutdown_all().await;
+}
+
+/// An auth failure during `session/resume` must fail fast instead of falling through to
+/// `session/new`: even if OAuth/Wi-Fi recovers milliseconds later so `session/new` would succeed,
+/// acpmux preserves `agent_session_id`, detaches the child, and lets the next wake resume natively.
+#[tokio::test]
+async fn resume_auth_failure_does_not_fall_through_to_session_new_and_preserves_session_id() {
+    let m = MockHarness::start("antigravity").await;
+    m.send("turn one").await.unwrap();
+    let original_sid = m.session.meta().agent_session_id.expect("initial agent session id");
+    let new_calls_before =
+        std::fs::read_to_string(m.ctrl.join("session_new.log")).unwrap().lines().count();
+    assert_eq!(new_calls_before, 1);
+
+    m.hibernate().await;
+
+    // `session/resume` fails with Authentication required while `session/new` WOULD succeed.
+    m.set_flag("resume_auth_down_only");
+    m.set_flag("record_prompts");
+    let err = m
+        .hub
+        .child_for(&m.session)
+        .await
+        .err()
+        .expect("resume auth failure must fail fast without falling through to session/new");
+    assert_eq!(
+        err.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some(crate::recovery::SIGN_IN_REQUIRED),
+        "expected typed sign-in failure: {err:?}"
+    );
+    assert!(m.session.child.lock().await.is_none(), "failed wake must detach session.child");
+    assert_eq!(
+        m.session.meta().agent_session_id.as_deref(),
+        Some(original_sid.as_str()),
+        "agent_session_id must stay intact"
+    );
+    let new_calls_after =
+        std::fs::read_to_string(m.ctrl.join("session_new.log")).unwrap().lines().count();
+    assert_eq!(new_calls_after, 1, "session/new must NOT be called after a resume auth failure");
+
+    // Once auth is back, the next prompt resumes the exact original session natively.
+    m.clear_flag("resume_auth_down_only");
+    let answer = m.send("turn two native resume").await.expect("native resume should succeed");
+    assert_eq!(answer.get("stopReason").and_then(Value::as_str), Some("end_turn"));
+    assert_eq!(m.session.meta().agent_session_id.as_deref(), Some(original_sid.as_str()));
+    let logged = std::fs::read_to_string(m.ctrl.join("prompts.log")).unwrap();
+    assert!(
+        !logged.contains("<restored_transcript"),
+        "native resume should not need transcript rehydration; got: {logged}"
+    );
+    m.hub.shutdown_all().await;
+}
+
+/// Adapters such as `codex-acp` place provider auth failures in `data.details` under `"Internal
+/// error"`. `session/resume` must still treat them as auth failures and preserve `agent_session_id`.
+#[tokio::test]
+async fn resume_nested_data_details_auth_failure_preserves_session_id() {
+    let m = MockHarness::start("codex").await;
+    m.send("turn one").await.unwrap();
+    let original_sid = m.session.meta().agent_session_id.expect("initial agent session id");
+
+    m.hibernate().await;
+
+    m.set_flag("resume_auth_in_details");
+    let err = m
+        .hub
+        .child_for(&m.session)
+        .await
+        .err()
+        .expect("nested data.details auth failure must fail fast");
+    assert!(err.message.contains("401 authentication_failed"), "unexpected error: {err:?}");
+    assert_eq!(
+        err.data.as_ref().and_then(|d| d.get("reason")).and_then(Value::as_str),
+        Some(crate::recovery::SIGN_IN_REQUIRED),
+        "expected typed sign-in failure: {err:?}"
+    );
+    assert!(m.session.child.lock().await.is_none());
+    assert_eq!(m.session.meta().agent_session_id.as_deref(), Some(original_sid.as_str()));
+    let new_calls =
+        std::fs::read_to_string(m.ctrl.join("session_new.log")).unwrap().lines().count();
+    assert_eq!(new_calls, 1, "session/new must NOT be called");
+
+    m.clear_flag("resume_auth_in_details");
+    let answer = m.send("turn two").await.expect("native resume should succeed once auth recovers");
+    assert_eq!(answer.get("stopReason").and_then(Value::as_str), Some("end_turn"));
+    assert_eq!(m.session.meta().agent_session_id.as_deref(), Some(original_sid.as_str()));
     m.hub.shutdown_all().await;
 }
 

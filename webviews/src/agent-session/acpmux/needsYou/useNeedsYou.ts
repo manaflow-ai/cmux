@@ -226,5 +226,5 @@ export function useNeedsYou({
           },
         }
       : undefined;
-  return { mode, items, actions, attentionTabs: tabs, ...(pill ? { pill } : {}) };
+  return { mode, items, actions, attentionTabs: tabs, pill };
 }

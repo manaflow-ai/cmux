@@ -48,7 +48,7 @@ pub(super) async fn read(
         let (name, value) = crate::agent_login::antigravity_home::FILE_TOKENS;
         cmd.env("HOME", private).env(name, value);
     }
-    let out = tokio::time::timeout(READ_TIMEOUT, cmd.output())
+    let out = crate::timeout(READ_TIMEOUT, cmd.output())
         .await
         .map_err(|_| RpcError::internal("Antigravity usage: agy did not answer in time"))?
         .map_err(|e| RpcError::internal(format!("Antigravity usage: cannot run agy: {e}")))?;

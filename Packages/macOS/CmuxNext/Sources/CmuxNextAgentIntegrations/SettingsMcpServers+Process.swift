@@ -1,6 +1,6 @@
-import CmuxNextDaemon
+import CmuxNextProcessEnvironment
 import Darwin
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import Foundation
 
 // Apart from SettingsMcpServers.swift: CmuxNextDaemon and CmuxNextSettings both name a `JSONValue`.
@@ -12,7 +12,7 @@ extension SettingsMcpServers {
     /// for at most a minute: `(status, stdout, stderr)`.
     @concurrent public nonisolated static func run(_ executable: URL, _ arguments: [String],
                                                    _ overrides: [String: String]) async throws -> (Int32, Data, Data) {
-        let result = try await ProcessRunner.run(executable: executable, arguments: arguments, environment: environment(overrides),
+        let result = try await ChildProcessRunner.run(executable: executable, arguments: arguments, environment: environment(overrides),
                                                  timeout: .seconds(60), clock: ContinuousClock())
         return (result.status, result.stdout, result.stderr)
     }
@@ -26,12 +26,12 @@ extension SettingsMcpServers {
     /// of its stdout to `line` as it comes (a sign-in prints its page first, then waits for the
     /// person). Returns its exit status, -1 when it did not run. Cancelling the caller ends the child.
     @concurrent public nonisolated static func stream(_ executable: URL, _ arguments: [String], _ overrides: [String: String],
-                                                      _ line: @escaping @Sendable (CmuxNextSettings.JSONValue) -> Void) async -> Int32 {
-        let result = try? await ProcessRunner.run(
+                                                      _ line: @escaping @Sendable (CmuxNextPageContract.JSONValue) -> Void) async -> Int32 {
+        let result = try? await ChildProcessRunner.run(
             executable: executable, arguments: arguments, environment: environment(overrides), timeout: signInLimit,
             progressIdle: signInLimit,
             stdoutLine: { text in
-                if let value = try? CmuxNextSettings.JSONValue.parse(Data(text.utf8)) { line(value) }
+                if let value = try? CmuxNextPageContract.JSONValue.parse(Data(text.utf8)) { line(value) }
             },
             clock: ContinuousClock())
         return result?.status ?? -1

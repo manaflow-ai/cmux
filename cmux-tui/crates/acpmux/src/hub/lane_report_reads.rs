@@ -337,19 +337,56 @@ impl Hub {
         self.lane_report_read_events(caller, lane, events, |e| Some((e.seq, &e.kind, &e.msg)));
     }
 
-    /// An unchanged cached page contains the same records as a fresh read. Check the current
-    /// caller and current lane link just as on a fresh read.
-    pub(crate) fn lane_report_event_page_read(
+    /// Extracts compact `(turn_id, max_agent_message_chunk_seq_below_turn_result)` spans from a
+    /// page so cached serialized pages can evaluate lane report reads without retaining or
+    /// re-parsing a `serde_json::Value` tree.
+    pub(crate) fn lane_report_turn_spans(events: &[EventRecord]) -> Arc<[(String, u64)]> {
+        let has_result = events.iter().any(|e| e.kind == "turn_result");
+        if !has_result {
+            return Arc::from([]);
+        }
+        let mut chunk_seqs: Vec<u64> = events
+            .iter()
+            .filter(|e| {
+                e.msg.pointer("/params/update/sessionUpdate").and_then(Value::as_str)
+                    == Some("agent_message_chunk")
+            })
+            .map(|e| e.seq)
+            .collect();
+        if chunk_seqs.is_empty() {
+            return Arc::from([]);
+        }
+        chunk_seqs.sort_unstable();
+        let mut spans = Vec::new();
+        for e in events {
+            if e.kind == "turn_result"
+                && let Some(turn_id) = e.msg.get("turnId").and_then(Value::as_str)
+            {
+                let below = chunk_seqs.partition_point(|&seq| seq < e.seq);
+                if let Some(&max_chunk) = below.checked_sub(1).and_then(|i| chunk_seqs.get(i)) {
+                    spans.push((turn_id.to_owned(), max_chunk));
+                }
+            }
+        }
+        Arc::from(spans)
+    }
+
+    /// Evaluates lane-report read tracking against a cached serialized page's compact turn spans.
+    pub(crate) fn lane_report_cached_page_read(
         self: &Arc<Self>,
         caller: Option<&str>,
         lane: &str,
-        page: &Value,
+        spans: &[(String, u64)],
     ) {
-        if let Some(events) = page.get("events").and_then(Value::as_array) {
-            self.lane_report_read_events(caller, lane, events, |e| {
-                Some((e.get("seq")?.as_u64()?, e.get("kind")?.as_str()?, e.get("msg")?))
-            });
+        if caller.is_none() || spans.is_empty() {
+            return;
         }
+        self.lane_report_read_where(caller, lane, |r| {
+            r.start_seq > 0
+                && spans
+                    .iter()
+                    .any(|(turn_id, max_chunk)| turn_id == &r.turn_id && *max_chunk > r.start_seq)
+        });
     }
 
     fn lane_report_read_events<E>(

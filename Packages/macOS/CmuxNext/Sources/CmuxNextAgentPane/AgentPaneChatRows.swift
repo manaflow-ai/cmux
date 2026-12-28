@@ -64,20 +64,19 @@ final class AgentPaneChatRows: PageProvider {
     }
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
-        guard op.hasPrefix(Self.prefix), let body = params.foundationObject as? [String: Any] else { throw PageError.invalidParams(op) }
+        guard op.hasPrefix(Self.prefix), case .object(let body) = params else { throw PageError.invalidParams(op) }
         let name = String(op.dropFirst(Self.prefix.count))
         if name == "taken" {
-            guard let batch = (body["batch"] as? NSNumber)?.intValue else { throw PageError.invalidParams(op) }
+            guard let batch = body["batch"]?.intValue else { throw PageError.invalidParams(op) }
             refreshHidden()
             host?.taken(batch: batch)
             return .null
         }
-        guard let sid = body["sid"] as? String, let request = try? JSONSerialization.data(withJSONObject: body) else {
-            throw PageError.invalidParams(op)
-        }
+        guard let sid = body["sid"]?.stringValue else { throw PageError.invalidParams(op) }
+        let request = params.utf8JSONData(sortedKeys: false)
         switch name {
         case "open":
-            guard let chat = body["chat"] as? String else { throw PageError.invalidParams(op) }
+            guard let chat = body["chat"]?.stringValue else { throw PageError.invalidParams(op) }
             guard holdsSession(chat) else {
                 throw PageError(code: AgentPaneTransportError.sessionNotInPane.rawValue, message: "This chat is not one of the pane's")
             }
@@ -93,7 +92,7 @@ final class AgentPaneChatRows: PageProvider {
             try await Self.value(host.page(sid: sid, request: request))
             return .null
         case "blob":
-            guard let id = body["id"] as? String else { throw PageError.invalidParams(op) }
+            guard let id = body["id"]?.stringValue else { throw PageError.invalidParams(op) }
             guard let host else { throw Self.refusal(.name) }
             let asked = try await Self.value(host.blob(sid: sid, id: id, request: request))
             return .object(["id": .string(asked)])

@@ -201,10 +201,8 @@ fn events_dropped_for_tests() -> bool {
 /// when nothing answers (removed, or a dead socket file) or this process does.
 #[cfg(unix)]
 pub(crate) async fn served_by_other(socket: &Path) -> Option<String> {
-    let stream = tokio::time::timeout(ANSWER_PROBE, tokio::net::UnixStream::connect(socket))
-        .await
-        .ok()?
-        .ok()?;
+    let stream =
+        crate::timeout(ANSWER_PROBE, tokio::net::UnixStream::connect(socket)).await.ok()?.ok()?;
     let pid = stream.peer_cred().ok().and_then(|c| c.pid()).and_then(|p| u32::try_from(p).ok());
     if pid == Some(std::process::id()) {
         return None;

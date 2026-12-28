@@ -1,22 +1,19 @@
-public import CmuxNextDaemon
+public import CmuxNextPageContract
 public import Foundation
 
-// Apart from AgentResumeOffers.swift: CmuxNextDaemon and CmuxNextSettings both name a `JSONValue`.
 extension AgentResumeOffers {
     /// The daemon event's name (cmux-tui spec/events.md `agent-resume-offer`).
     public static let eventName = "agent-resume-offer"
 
-    /// The offer in a daemon event's payload; nil without an agent id.
+    /// The offer in a JSON event payload; nil without an agent id.
     public nonisolated static func offer(from payload: JSONValue) -> Offer? {
         offer(agent: payload["agent"]?.stringValue, name: payload["name"]?.stringValue)
     }
 
-    /// Takes every `agent-resume-offer` the daemon behind `store` sends (pushed; no polling). The
-    /// store's subscription keeps these offers for the store's life: the composition root needs no
-    /// other owner.
-    public func follow(_ store: DaemonStore) {
-        store.sideEvents.subscribe { event in
-            guard case .unknown(name: Self.eventName, let payload) = event, let offer = Self.offer(from: payload) else { return }
+    /// Takes every `agent-resume-offer` event pushed by the caller's daemon store subscription.
+    public func follow(events: (@escaping @MainActor (_ name: String, _ agent: String?, _ displayName: String?) -> Void) -> Void) {
+        events { name, agent, displayName in
+            guard name == Self.eventName, let offer = Self.offer(agent: agent, name: displayName) else { return }
             self.take(offer)
         }
     }

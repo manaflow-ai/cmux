@@ -1,7 +1,5 @@
 public import CmuxNextBrowserCore
 public import CmuxNextCompat
-public import CmuxNextDaemon
-public import CmuxNextSettings
 
 /// Picks the engine for a browser tab created by any entrypoint (New
 /// Browser Tab, the "+" menu, splits, terminal links, `cmux browser open`,
@@ -45,7 +43,7 @@ public nonisolated struct BrowserEngineResolver: Sendable {
     /// `siteEngine` is the `browser.siteEngines` rule for the tab's URL, nil
     /// when none matches (or the tab has no URL yet).
     public func resolve(requested: String?, inherited: String? = nil, siteEngine: BrowserDefaultEngine? = nil) -> Outcome {
-        switch CmuxNextDaemon.BrowserEngine(requested: requested) {
+        switch DaemonBrowserEngine(requested: requested) {
         case .webkit?:
             return .open(BrowserEngineChoice(engine: .webkit, pinned: true))
         case .cef?:
@@ -54,10 +52,10 @@ public nonisolated struct BrowserEngineResolver: Sendable {
         case nil:
             break
         }
-        let wanted: CmuxNextDaemon.BrowserEngine
+        let wanted: DaemonBrowserEngine
         let isInherited: Bool
         let pinned: Bool
-        if let engine = CmuxNextDaemon.BrowserEngine(requested: inherited) {
+        if let engine = DaemonBrowserEngine(requested: inherited) {
             (wanted, isInherited, pinned) = (engine, true, false)
         } else if let siteEngine {
             (wanted, isInherited, pinned) = (siteEngine == .chromium ? .cef : .webkit, false, true)
@@ -71,7 +69,7 @@ public nonisolated struct BrowserEngineResolver: Sendable {
     }
 }
 
-extension CmuxNextDaemon.BrowserEngine {
+extension DaemonBrowserEngine {
     /// The engine a request names (`cef`, `chromium`, `chrome`, `webkit`,
     /// `safari`, any case), nil when it names none.
     public nonisolated init?(requested: String?) {
@@ -86,7 +84,7 @@ extension CmuxNextDaemon.BrowserEngine {
 extension BrowserEngineKind {
     /// The daemon tag for a live page's engine (page popups keep their
     /// opener's engine: `window.opener` and cookies live in one engine).
-    public nonisolated var daemonEngine: CmuxNextDaemon.BrowserEngine {
+    public nonisolated var daemonEngine: DaemonBrowserEngine {
         self == .cef ? .cef : .webkit
     }
 }

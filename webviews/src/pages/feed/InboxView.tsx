@@ -2,7 +2,7 @@
 // filter field, the category menu, Mark All Read of what it shows, Refresh while GitHub is on, Add
 // connection; the grouped list (Needs you, Today, Earlier) beside the selected item's detail. The
 // Reports tab shows the reports basket in place of the list and its detail.
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "../../ui/Button";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/Tabs";
 import { isPending, plain, rowActions, type FeedProps } from "./context";
@@ -40,7 +40,7 @@ export function InboxView(props: FeedProps) {
   const items = allItems(groups);
   const compact = snap.route.density === "compact";
   const keys = (event: KeyboardEvent) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey) return;
     if (event.key === "ArrowDown") store.select(moveSelection(lines, shown?.id, 1));
     else if (event.key === "ArrowUp") store.select(moveSelection(lines, shown?.id, -1));
     else if (event.key === "Enter" && shown) store.open(shown.id);
@@ -97,7 +97,7 @@ function InboxHeader({ store, snap, strings, hasUnread, onListKeys }: HeaderProp
   const [menu, openMenu] = useButtonMenu();
   const connection = snap.filter.connection;
   const fieldKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (plain(event) && event.key === "Escape" && snap.filter.query) {
+    if (plain(event) && !event.shiftKey && event.key === "Escape" && snap.filter.query) {
       store.setQuery("");
       event.preventDefault();
       return;
@@ -338,16 +338,34 @@ const GITHUB_BUTTONS: ReadonlyArray<[GitHubAction, string, string]> = [
 ];
 
 /** The app's GitHub actions for the item (it types into a terminal or opens the browser). */
-function GitHubActions({ store, snap, strings, item }: FeedProps & { item: ViewItem }) {
+export function GitHubActions({ store, snap, strings, item }: FeedProps & { item: ViewItem }) {
   const { t } = strings;
   const [comment, setComment] = useState("");
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const supported = new Set(item.github_actions ?? []);
   const { pending, error } = snap.github;
   const post = () => {
     const text = comment.trim();
-    if (!text || pending || !supported.has("comment")) return;
-    setComment("");
-    void store.githubAction(item.id, "comment", text);
+    if (!text || pending || inFlight.current || !supported.has("comment")) return;
+    inFlight.current = true;
+    const submitted = comment;
+    Promise.resolve(store.githubAction(item.id, "comment", text))
+      .then(
+        (ok) => {
+          if (mounted.current && ok) setComment((current) => (current === submitted ? "" : current));
+        },
+        () => {},
+      )
+      .finally(() => {
+        inFlight.current = false;
+      });
   };
   return (
     <div className="feed-github-actions">
@@ -381,7 +399,7 @@ function GitHubActions({ store, snap, strings, item }: FeedProps & { item: ViewI
           aria-label={t("feed.comment")}
           onChange={(event) => setComment(event.target.value)}
           onKeyDown={(event) => {
-            if (plain(event) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+            if (plain(event) && !event.shiftKey && event.key === "Enter") {
               event.preventDefault();
               post();
             }

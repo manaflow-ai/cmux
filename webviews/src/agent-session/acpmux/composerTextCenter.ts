@@ -1,4 +1,5 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 // The prompt's words on the composer controls' centre line, at every density (cmux#51039; the person,
 // 2026-11-22: "can we make sure that the text in the input box is vertically centered perfectly. make
 // sure that this is the case for all density types as well").
@@ -41,8 +42,18 @@ export function followTextCenter(field: HTMLElement): (() => void) | undefined {
   // followActionsWidth (composerScrollLane.ts) read its actions' box in the same frame. A web font arriving
   // changes the metrics without changing either, so it measures again whatever they read (`fresh`).
   let measuredFor = "";
+  let disposed = false;
+  let pending = false;
+  let pendingFresh = false;
   const measure = (fresh = false) => {
-    if (!field.isConnected) return;
+    if (disposed || !field.isConnected) return;
+    if (isPageHidden(doc)) {
+      pending = true;
+      if (fresh) pendingFresh = true;
+      return;
+    }
+    pending = false;
+    pendingFresh = false;
     // The words' own element: the editor inside the field when there is one.
     const text = field.querySelector<HTMLElement>("[contenteditable]") ?? field;
     const style = view.getComputedStyle(text);
@@ -79,13 +90,23 @@ export function followTextCenter(field: HTMLElement): (() => void) | undefined {
   const resized = () => measure();
   const remeasure = () => measure(true);
   const stopResize = observeElementResize(field, resized);
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!hidden && pending) {
+      const wasFresh = pendingFresh;
+      pending = false;
+      pendingFresh = false;
+      measure(wasFresh);
+    }
+  }, doc);
   const fonts = doc.fonts;
   fonts?.addEventListener?.("loadingdone", remeasure);
   void fonts?.ready?.then(remeasure);
   view.addEventListener("cmux-ui-scale-change", remeasure);
   measure();
   return () => {
+    disposed = true;
     stopResize();
+    stopVisibility();
     fonts?.removeEventListener?.("loadingdone", remeasure);
     view.removeEventListener("cmux-ui-scale-change", remeasure);
     box.style.removeProperty(PROPERTY);

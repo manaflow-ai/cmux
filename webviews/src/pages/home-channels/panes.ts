@@ -4,7 +4,8 @@
 // what is open in it), anything else (`#/`, no hash) the list. A row opens its conversation by
 // setting the hash; Back, Escape and Cmd-[ return to `#/` (backToList). Above the width both panes show as before.
 import { observeElementResizeBatch } from "../../ui/sharedResizeObserver";
-import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 /** Below this page width (px, the page's own box, not the window) one pane shows at a time. */
 export const NARROW_PAGE = 720;
@@ -73,14 +74,25 @@ export function useHashPane(): Pane {
 }
 
 /** Whether the element is narrower than NARROW_PAGE (its own width, through a ResizeObserver);
- * undefined until the first measurement, so a first render is not taken for a pane change. */
+ * measured synchronously in `useLayoutEffect` before first paint when laid out (undefined while
+ * unmeasured, and 0-width hidden deliveries are ignored so parking a wide tab never flashes narrow). */
 export function useNarrow(element: RefObject<HTMLElement | null>): boolean | undefined {
   const [narrow, setNarrow] = useState<boolean | undefined>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = element.current;
     if (!node) return;
+    const initial = node.clientWidth;
+    let lastNarrow: boolean | undefined = initial > 0 ? initial < NARROW_PAGE : undefined;
+    if (lastNarrow !== undefined) setNarrow(lastNarrow);
     return observeElementResizeBatch(node, ([entry]) => {
-      if (entry) setNarrow(entry.contentRect.width < NARROW_PAGE);
+      const width = entry ? entry.contentRect.width : node.clientWidth;
+      if (width <= 0) return;
+      const next = width < NARROW_PAGE;
+      if (next === lastNarrow) return;
+      lastNarrow = next;
+      return () => {
+        flushSync(() => setNarrow(next));
+      };
     });
   }, [element]);
   return narrow;

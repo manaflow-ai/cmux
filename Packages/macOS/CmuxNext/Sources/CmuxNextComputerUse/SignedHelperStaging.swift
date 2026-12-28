@@ -273,7 +273,7 @@ nonisolated struct SignedHelperStaging: Sendable {
             guard let data = try? Data(blockingContentsOf: contents.appending(path: part)) else { return nil }
             hasher.update(data: data)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(hasher.finalize())
     }
 
     /// Removes the folder builds before the fixed path kept this app's copy in (``legacy``): its

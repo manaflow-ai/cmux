@@ -1,6 +1,8 @@
 // The day list's logic for JournalPage and SheetPage: a sibling .ts so JournalPage.tsx exports only
 // components (Fast Refresh).
+import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   useCallback,
@@ -89,10 +91,29 @@ export function useDayWindow(
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const place = () =>
-      setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
-    place();
-    return observeElementResize(element.closest("main") ?? element, place);
+    let lastTop = -1;
+    const read = (): number | undefined => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 && rect.height <= 0) return undefined;
+      return Math.round(rect.top + (element.ownerDocument.defaultView?.scrollY ?? 0));
+    };
+    const initial = read();
+    if (initial !== undefined) {
+      lastTop = initial;
+      setTop((was) => (was === initial ? was : initial));
+    }
+    let observing = false;
+    const stop = observeElementResize(element.closest("main") ?? element, () => {
+      const next = read();
+      if (next === undefined || next === lastTop) return;
+      const commit = () => {
+        lastTop = next;
+        setTop((was) => (was === next ? was : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
   }, [list, windowed]);
   const [focused, setFocused] = useState<number>();
   const onFocus = (event: FocusEvent<HTMLElement>) => {
@@ -189,19 +210,8 @@ function nearViewport(el: HTMLElement): boolean {
   return rect.top < height + NEAR_MARGIN && rect.bottom > -NEAR_MARGIN;
 }
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
-const reducedMotionQueries = new WeakMap<Window, { matchMedia: Window["matchMedia"]; query: MediaQueryList }>();
-
 function reducedMotionMatches(view: Window | null | undefined): boolean {
-  if (!view) return false;
-  const matchMedia = view.matchMedia;
-  if (typeof matchMedia !== "function") return false;
-  let entry = reducedMotionQueries.get(view);
-  if (!entry || entry.matchMedia !== matchMedia) {
-    entry = { matchMedia, query: matchMedia.call(view, REDUCED_MOTION_QUERY) };
-    reducedMotionQueries.set(view, entry);
-  }
-  return entry.query.matches;
+  return prefersReducedMotion(view);
 }
 
 /** J and K (from any focused control in the page) jump to the next or previous section. The

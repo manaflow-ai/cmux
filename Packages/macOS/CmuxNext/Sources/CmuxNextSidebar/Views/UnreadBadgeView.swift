@@ -32,8 +32,10 @@ final class UnreadBadgeView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     func configure(_ state: UnreadState) {
+        let badgeFont = SidebarStyle.badgeFont
+        if self.state == state, label.font == badgeFont, isHidden == !state.isUnread { return }
         self.state = state
-        label.setFont(SidebarStyle.badgeFont)
+        label.setFont(badgeFont)
         isHidden = !state.isUnread
         if case let .count(n) = state {
             label.setString(n > 99 ? "99+" : "\(n)")

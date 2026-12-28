@@ -151,7 +151,7 @@ fn first_direct(addresses: impl IntoIterator<Item = SocketAddr>) -> Option<Socke
 
 /// `name`'s direct address by the resolver's usual lookup (both families), in [`RESOLVE_BOUND`].
 async fn resolve_any(name: &str, port: u16) -> Option<SocketAddr> {
-    tokio::time::timeout(RESOLVE_BOUND, tokio::net::lookup_host((name, port)))
+    crate::timeout(RESOLVE_BOUND, tokio::net::lookup_host((name, port)))
         .await
         .ok()
         .and_then(Result::ok)
@@ -167,7 +167,7 @@ async fn resolve_any(name: &str, port: u16) -> Option<SocketAddr> {
 async fn resolve_v4(name: &str, port: u16) -> Option<SocketAddr> {
     let name = name.to_owned();
     let lookup = tokio::task::spawn_blocking(move || lookup_v4(&name, port));
-    tokio::time::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?.ok().and_then(first_direct)
+    crate::timeout(RESOLVE_BOUND, lookup).await.ok()?.ok()?.ok().and_then(first_direct)
 }
 
 /// The resolver's lookup kept to IPv4 (Windows: no libc `getaddrinfo`, and no musl quirk).
@@ -296,7 +296,7 @@ impl HubCarrier {
     ) -> Result<(cmux_remote::crypto::SecureLink, DialStages), String> {
         let mut stages = DialStages::default();
         let step = Instant::now();
-        let tcp = tokio::time::timeout(CONNECT_BOUND, tokio::net::TcpStream::connect(address))
+        let tcp = crate::timeout(CONNECT_BOUND, tokio::net::TcpStream::connect(address))
             .await
             .map_err(|_| format!("direct: no connect to {address} in {CONNECT_BOUND:?}"))?
             .map_err(|e| format!("direct: connect to {address}: {e}"))?;
@@ -323,7 +323,7 @@ impl HubCarrier {
             write,
         );
         let step = Instant::now();
-        let secure = tokio::time::timeout(
+        let secure = crate::timeout(
             HANDSHAKE_BOUND,
             cmux_remote::crypto::initiate_secure_link_pipelined(
                 Box::new(link),

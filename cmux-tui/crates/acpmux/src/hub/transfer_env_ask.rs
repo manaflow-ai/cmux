@@ -23,8 +23,14 @@ impl Hub {
         as_harness: Option<&str>,
         answer: &mut Value,
     ) -> Result<(), RpcError> {
-        if let Some(auth) = self.preflight_auth_check(manifest, as_harness)? {
+        let (auth, route) = self.preflight_auth_check(manifest, as_harness).await?;
+        if let Some(auth) = auth {
             answer.set("auth", json!(auth));
+        }
+        if let Some(route) = route {
+            answer.set("accountRoute", json!(route.id));
+            answer.set("accountName", json!(route.name));
+            answer.set("accountDefault", json!(route.is_default));
         }
         let lacking = self.env_lacking_here(manifest, as_harness).await;
         if !lacking.is_empty() {
@@ -33,18 +39,41 @@ impl Hub {
         Ok(())
     }
 
-    pub(in crate::hub) fn preflight_auth_check(
+    pub(in crate::hub) async fn preflight_auth_check(
         &self,
         manifest: &Value,
         as_harness: Option<&str>,
-    ) -> Result<Option<&'static str>, RpcError> {
+    ) -> Result<
+        (Option<&'static str>, Option<crate::hub::transfer_own_login::TargetAccountRoute>),
+        RpcError,
+    > {
         use crate::harness_health::Auth;
         let harness = as_harness
             .or(manifest.pointer("/session/harness").and_then(Value::as_str))
             .unwrap_or_default();
         if harness.is_empty() {
-            return Ok(None);
+            return Ok((None, None));
         }
+        let (dir, state, family) = {
+            let cfg = self.config.read().await;
+            let (dir, state) = crate::routes::places(&cfg);
+            let family = cfg
+                .family(harness)
+                .unwrap_or_else(|| crate::config::name_agent(harness).to_owned());
+            (dir, state, family)
+        };
+        let now_secs = crate::store::now_ms() / 1000;
+        let route = tokio::task::spawn_blocking(move || {
+            crate::hub::transfer_own_login::signed_in_route_for_family(
+                dir.as_deref(),
+                &state,
+                &family,
+                now_secs,
+            )
+        })
+        .await
+        .ok()
+        .flatten();
         let rows = self.health.rows();
         let agent = crate::config::name_agent(harness);
         let row = rows
@@ -52,11 +81,20 @@ impl Hub {
             .find(|r| r.id == harness)
             .or_else(|| rows.iter().find(|r| crate::config::name_agent(&r.id) == agent));
         let Some(row) = row else {
-            return Ok(None);
+            return Ok((route.as_ref().map(|_| "signedIn"), route));
         };
         match row.auth {
-            Auth::SignedIn => Ok(Some("signedIn")),
+            Auth::SignedIn => {
+                // Report an explicit default account route when one overrides the built-in login.
+                let active_route = route.filter(|r| r.is_default);
+                Ok((Some("signedIn"), active_route))
+            }
             Auth::SignedOut | Auth::Expired => {
+                // An isolated multi-account route (e.g. ~/.cmux/accounts/claude-2) or API-key /
+                // plan route satisfies destination auth even when the default CLI login is signed out.
+                if route.is_some() {
+                    return Ok((Some("signedIn"), route));
+                }
                 let state = if row.auth == Auth::Expired { "expired" } else { "signed out" };
                 let hint = row
                     .login
@@ -71,7 +109,7 @@ impl Hub {
                     ),
                 ))
             }
-            Auth::Unknown => Ok(None),
+            Auth::Unknown => Ok((route.as_ref().map(|_| "signedIn"), route)),
         }
     }
 

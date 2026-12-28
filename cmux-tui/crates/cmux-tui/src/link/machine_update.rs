@@ -52,6 +52,7 @@
 //!    that needs nothing, or `{"ok":false,"error":..,"error_code":..}` (exit 1;
 //!    bad usage exits 64).
 
+use crate::block_on::BlockOnErased as _;
 use cmux_json::JsonSet as _;
 
 pub(crate) mod apply;
@@ -425,9 +426,10 @@ fn pinned_payload() -> Result<(PathBuf, String, String), Failed> {
         .enable_all()
         .build()
         .map_err(|e| Failed::new("machine_update_failed", e.to_string()))?;
-    match runtime
-        .block_on(cmux_remote::pinned_linux_payload(CLOUD_ARCH, crate::build_identity::identity()))
-    {
+    match runtime.block_on_erased(cmux_remote::pinned_linux_payload(
+        CLOUD_ARCH,
+        crate::build_identity::identity(),
+    )) {
         Ok(Some(pinned)) if apply::is_sha256(&pinned.sha256) => {
             Ok((pinned.path, pinned.sha256, pinned.commit))
         }

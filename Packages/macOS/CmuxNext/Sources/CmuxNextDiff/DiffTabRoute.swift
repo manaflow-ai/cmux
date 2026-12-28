@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// What a diff tab shows, kept as its store tab's route (`page-tab-route-v1`) so a relaunched,
@@ -29,7 +29,7 @@ public nonisolated enum DiffTabRoute: Sendable, Equatable {
             text = Self.json(object)
         }
         // The daemon refuses a longer route or one with a control character, and the whole tab with it.
-        return (1...4096).contains(text.utf8.count) && !text.unicodeScalars.contains { $0.properties.generalCategory == .control } ? text : nil
+        return DiffPathValidator().isValidRouteText(text) ? text : nil
     }
 
     /// The route of `text`; nil for one this build does not know.

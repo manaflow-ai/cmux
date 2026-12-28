@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import lzma
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -113,6 +114,28 @@ class NewVersionTests(unittest.TestCase):
             js = zlib.decompress((page / "chunks/a.js.deflate").read_bytes(), -15)
             self.assertEqual(css, b"a{}\n/* bench-new-version 2 */\n")
             self.assertEqual(js, b"2;\n/* bench-new-version 2 */\n")
+            self.assertFalse((page / "pane.css").exists())
+            self.assertIn(f"pane.css?h={hashlib.sha256(css).hexdigest()[:16]}", (page / "index.html").read_text())
+
+
+    def test_new_version_hashes_the_served_bytes_of_xz_packed_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            bundle = self.make_bundle(root)
+            page = Path(bundle, "Contents", "Resources", "agent-pane")
+            for name in ("pane.css", "chunks/a.js"):
+                path = page / name
+                path.with_suffix(path.suffix + ".xz").write_bytes(
+                    lzma.compress(path.read_bytes(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6)
+                )
+                path.unlink()
+
+            with mock.patch.object(rr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
+                rr.new_version_bundle(bundle, 3)
+
+            css = lzma.decompress((page / "pane.css.xz").read_bytes())
+            js = lzma.decompress((page / "chunks/a.js.xz").read_bytes())
+            self.assertEqual(css, b"a{}\n/* bench-new-version 3 */\n")
+            self.assertEqual(js, b"2;\n/* bench-new-version 3 */\n")
             self.assertFalse((page / "pane.css").exists())
             self.assertIn(f"pane.css?h={hashlib.sha256(css).hexdigest()[:16]}", (page / "index.html").read_text())
 

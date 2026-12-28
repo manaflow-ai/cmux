@@ -13,6 +13,8 @@
 //! `{"number":n}` (a string `"inf"`, `"-inf"` or `"nan"` when not finite), `{"string":s}` or
 //! `{"strings":[s…]}`.
 
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 
 /// A context value a clause compares with.
@@ -313,86 +315,169 @@ fn parse_hex(text: &str) -> Option<f64> {
 
 /// `clause` as keybindings.json text: parsing it gives the clause back.
 pub fn text(clause: &WhenClause) -> String {
+    let mut out = String::with_capacity(64);
+    write_clause(clause, &mut out);
+    out
+}
+
+fn write_clause(clause: &WhenClause, out: &mut String) {
     match clause {
-        WhenClause::Constant(value) => value.to_string(),
-        WhenClause::Has(key) => key.clone(),
+        WhenClause::Constant(value) => out.push_str(if *value { "true" } else { "false" }),
+        WhenClause::Has(key) => out.push_str(key),
         WhenClause::Not(inner) => match inner.as_ref() {
-            WhenClause::IsIn(key, list) => format!("{key} not in {list}"),
-            inner => format!("!{}", operand(inner)),
+            WhenClause::IsIn(key, list) => {
+                out.push_str(key);
+                out.push_str(" not in ");
+                out.push_str(list);
+            }
+            inner => {
+                out.push('!');
+                write_operand(inner, out);
+            }
         },
-        WhenClause::And(clauses) => clauses
-            .iter()
-            .map(|clause| match clause {
-                WhenClause::Or(_) => format!("({})", text(clause)),
-                _ => text(clause),
-            })
-            .collect::<Vec<_>>()
-            .join(" && "),
-        WhenClause::Or(clauses) => clauses.iter().map(text).collect::<Vec<_>>().join(" || "),
-        WhenClause::Equals(key, value) => format!("{key} == {}", value_text(value)),
-        WhenClause::NotEquals(key, value) => format!("{key} != {}", value_text(value)),
-        WhenClause::Matches(key, pattern) => match pattern.strip_prefix("(?i)") {
-            Some(body) => format!("{key} =~ /{body}/i"),
-            None => format!("{key} =~ /{pattern}/"),
-        },
-        WhenClause::IsIn(key, list) => format!("{key} in {list}"),
+        WhenClause::And(clauses) => {
+            for (i, sub) in clauses.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(" && ");
+                }
+                if matches!(sub, WhenClause::Or(_)) {
+                    out.push('(');
+                    write_clause(sub, out);
+                    out.push(')');
+                } else {
+                    write_clause(sub, out);
+                }
+            }
+        }
+        WhenClause::Or(clauses) => {
+            for (i, sub) in clauses.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(" || ");
+                }
+                write_clause(sub, out);
+            }
+        }
+        WhenClause::Equals(key, value) => {
+            out.push_str(key);
+            out.push_str(" == ");
+            write_value(value, out);
+        }
+        WhenClause::NotEquals(key, value) => {
+            out.push_str(key);
+            out.push_str(" != ");
+            write_value(value, out);
+        }
+        WhenClause::Matches(key, pattern) => {
+            out.push_str(key);
+            out.push_str(" =~ /");
+            match pattern.strip_prefix("(?i)") {
+                Some(body) => {
+                    out.push_str(body);
+                    out.push_str("/i");
+                }
+                None => {
+                    out.push_str(pattern);
+                    out.push('/');
+                }
+            }
+        }
+        WhenClause::IsIn(key, list) => {
+            out.push_str(key);
+            out.push_str(" in ");
+            out.push_str(list);
+        }
     }
 }
 
 /// The clause as the operand of `!`.
-fn operand(clause: &WhenClause) -> String {
+fn write_operand(clause: &WhenClause, out: &mut String) {
     match clause {
-        WhenClause::Constant(_) | WhenClause::Has(_) => text(clause),
-        WhenClause::Not(inner) if !matches!(inner.as_ref(), WhenClause::IsIn(..)) => text(clause),
-        _ => format!("({})", text(clause)),
+        WhenClause::Constant(_) | WhenClause::Has(_) => write_clause(clause, out),
+        WhenClause::Not(inner) if !matches!(inner.as_ref(), WhenClause::IsIn(..)) => {
+            write_clause(clause, out);
+        }
+        _ => {
+            out.push('(');
+            write_clause(clause, out);
+            out.push(')');
+        }
     }
 }
 
-fn value_text(value: &ContextValue) -> String {
+fn write_value(value: &ContextValue, out: &mut String) {
     match value {
-        ContextValue::Bool(flag) => flag.to_string(),
+        ContextValue::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
         ContextValue::Number(number) => {
             if number.round() == *number && number.abs() < 1e15 {
-                format!("{}", *number as i64)
+                let _ = write!(out, "{}", *number as i64);
             } else {
-                swift_double(*number)
+                write_swift_double(*number, out);
             }
         }
-        ContextValue::Strings(list) => quoted(&list.join(",")),
+        ContextValue::Strings(list) => {
+            let quote = if list.iter().any(|s| s.contains('\'')) { '"' } else { '\'' };
+            out.push(quote);
+            for (i, item) in list.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(item);
+            }
+            out.push(quote);
+        }
         ContextValue::String(text) => {
             let bare = !text.is_empty()
                 && text.bytes().all(is_value_byte)
                 && text != "true"
                 && text != "false"
                 && parse_double(text).is_none();
-            if bare { text.clone() } else { quoted(text) }
+            if bare {
+                out.push_str(text);
+            } else {
+                write_quoted(text, out);
+            }
         }
     }
 }
 
-fn quoted(text: &str) -> String {
-    if text.contains('\'') { format!("\"{text}\"") } else { format!("'{text}'") }
+fn write_quoted(text: &str, out: &mut String) {
+    let quote = if text.contains('\'') { '"' } else { '\'' };
+    out.push(quote);
+    out.push_str(text);
+    out.push(quote);
 }
 
-/// Swift's `String(Double)`: the shortest digits that read back, in decimal notation (with a
-/// `.0` when whole) from 1e-4 up to 2^54, else exponential (`1e-05`, `1.5e+20`).
-pub fn swift_double(number: f64) -> String {
+fn write_swift_double(number: f64, out: &mut String) {
     if number.is_nan() {
-        return "nan".into();
+        out.push_str("nan");
+        return;
     }
     if number.is_infinite() {
-        return if number < 0.0 { "-inf".into() } else { "inf".into() };
+        out.push_str(if number < 0.0 { "-inf" } else { "inf" });
+        return;
     }
     let magnitude = number.abs();
     if magnitude == 0.0 || (1e-4..=18014398509481984.0).contains(&magnitude) {
-        let text = format!("{number}");
-        return if text.contains('.') { text } else { format!("{text}.0") };
+        let start = out.len();
+        let _ = write!(out, "{number}");
+        if !out.get(start..).unwrap_or_default().contains('.') {
+            out.push_str(".0");
+        }
+        return;
     }
     let exponential = format!("{number:e}");
     let (digits, exponent) = exponential.split_once('e').unwrap_or((&exponential, "0"));
     let exponent: i32 = exponent.parse().unwrap_or(0);
     let sign = if exponent < 0 { '-' } else { '+' };
-    format!("{digits}e{sign}{:02}", exponent.abs())
+    let _ = write!(out, "{digits}e{sign}{:02}", exponent.abs());
+}
+
+/// Swift's `String(Double)`: the shortest digits that read back, in decimal notation (with a
+/// `.0` when whole) from 1e-4 up to 2^54, else exponential (`1e-05`, `1.5e+20`).
+pub fn swift_double(number: f64) -> String {
+    let mut out = String::with_capacity(24);
+    write_swift_double(number, &mut out);
+    out
 }
 
 // MARK: - JSON

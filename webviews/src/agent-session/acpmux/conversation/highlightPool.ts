@@ -16,6 +16,7 @@ import { WorkerPoolManager } from "@pierre/diffs/worker";
 import type { SupportedLanguages } from "@pierre/diffs";
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../diffTheme";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { MAX_TOKENIZED_LINE } from "./highlightLimits";
 import { WatchedWorker } from "./highlightWatchdog";
 
@@ -29,6 +30,9 @@ export const HIGHLIGHT_CACHE_ENTRIES = 512;
 /// Most-recently-used AST entries retained per cache while a tab stays hidden so switching back paints
 /// the viewport from cache without flicker while shedding off-screen HAST trees.
 export const HIDDEN_HIGHLIGHT_CACHE_ENTRIES = 32;
+/// Estimated HAST byte budget per cache while a tab stays hidden so 32 giant files/diffs cannot pin
+/// tens of megabytes of HAST trees in an idle WebContent process.
+export const HIDDEN_HIGHLIGHT_CACHE_MAX_BYTES = 2 * 1024 * 1024;
 /// Grace period after a tab hides before suspending its highlight workers and trimming AST caches
 /// (rapid tab switches back stay warm). Mutable object so tests can shorten it deterministically.
 export const highlightHiddenSuspend = { ms: 15_000 };
@@ -61,8 +65,48 @@ let warned = false;
 let stopLifecycle: (() => void) | undefined;
 const timeoutListeners = new Map<string, () => void>();
 
-/// Evicts the least-recently-used entries from `pool`'s file and diff AST caches past `maxEntries`.
-export function trimHighlightCaches(pool: WorkerPoolManager, maxEntries: number): number {
+const HAST_NODE_OVERHEAD_BYTES = 64;
+const HAST_ESTIMATE_MAX_DEPTH = 12;
+
+function estimateHastBytes(value: unknown, cap: number, depth: number): number {
+  if (value === null || value === undefined) return 8;
+  switch (typeof value) {
+    case "string":
+      return value.length * 2 + 16;
+    case "number":
+    case "boolean":
+      return 8;
+    case "object": {
+      if (depth >= HAST_ESTIMATE_MAX_DEPTH) return HAST_NODE_OVERHEAD_BYTES;
+      let bytes = HAST_NODE_OVERHEAD_BYTES;
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i += 1) {
+          bytes += estimateHastBytes(value[i], cap - bytes, depth + 1);
+          if (bytes > cap) return bytes;
+        }
+        return bytes;
+      }
+      const record = value as Record<string, unknown>;
+      for (const key in record) {
+        if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+        bytes += key.length + 16 + estimateHastBytes(record[key], cap - bytes, depth + 1);
+        if (bytes > cap) return bytes;
+      }
+      return bytes;
+    }
+    default:
+      return 0;
+  }
+}
+
+/// Fast early-aborting byte estimate for a cached Pierre `RenderFileResult` or `RenderDiffResult` HAST entry.
+export function estimateHighlightResultBytes(entry: unknown, cap = HIDDEN_HIGHLIGHT_CACHE_MAX_BYTES * 2): number {
+  return estimateHastBytes(entry, cap, 0);
+}
+
+/// Evicts the least-recently-used entries from `pool`'s file and diff AST caches past `maxEntries`
+/// and (when finite) past `maxBytes` estimated HAST bytes.
+export function trimHighlightCaches(pool: WorkerPoolManager, maxEntries: number, maxBytes = Infinity): number {
   const { fileCache, diffCache } = pool.inspectCaches();
   let evicted = 0;
   for (const cache of [fileCache, diffCache]) {
@@ -70,16 +114,46 @@ export function trimHighlightCaches(pool: WorkerPoolManager, maxEntries: number)
       if (cache.shift() === undefined) break;
       evicted += 1;
     }
+    if (Number.isFinite(maxBytes) && cache.size > 0) {
+      const values: unknown[] = [];
+      cache.forEach((value) => {
+        values.push(value);
+      });
+      let keptBytes = 0;
+      let keepFrom = values.length;
+      for (let i = values.length - 1; i >= 0; i -= 1) {
+        const entryBytes = estimateHighlightResultBytes(values[i], maxBytes + 1);
+        if (keptBytes + entryBytes > maxBytes) break;
+        keptBytes += entryBytes;
+        keepFrom = i;
+      }
+      for (let i = 0; i < keepFrom; i += 1) {
+        if (cache.shift() === undefined) break;
+        evicted += 1;
+      }
+    }
+  }
+  return evicted;
+}
+
+/// Trims all active highlight pools to the hidden entry and byte budgets.
+export function trimHighlightPoolsForHidden(
+  maxEntries = HIDDEN_HIGHLIGHT_CACHE_ENTRIES,
+  maxBytes = HIDDEN_HIGHLIGHT_CACHE_MAX_BYTES,
+): number {
+  let evicted = 0;
+  for (const pool of pools.values()) {
+    if (pool) evicted += trimHighlightCaches(pool, maxEntries, maxBytes);
   }
   return evicted;
 }
 
 function suspendForHidden(): void {
   for (const worker of liveWorkers) worker.suspend();
-  for (const pool of pools.values()) {
-    if (pool) trimHighlightCaches(pool, HIDDEN_HIGHLIGHT_CACHE_ENTRIES);
-  }
+  trimHighlightPoolsForHidden();
 }
+
+registerHiddenCacheTrimmer(() => trimHighlightPoolsForHidden());
 
 function installLifecycle(doc: Document | undefined): void {
   if (stopLifecycle || !doc) return;

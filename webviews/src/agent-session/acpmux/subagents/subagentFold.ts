@@ -70,9 +70,19 @@ type PendingParent = {
 };
 type ViewRevisions = { activity: symbol; command: symbol; summary: object };
 
-/// Folds a session's subagent records out of its transcript. Subagents spawned between two of the
-/// session's own texts draw as one group row where the first started; their updates, spawn and
-/// state events, and starting tool calls draw no row.
+function keyField(v: unknown): string {
+  if (v === undefined) return "u";
+  if (v === null) return "n";
+  if (typeof v === "string") return `s${v.length}:${v}`;
+  if (typeof v === "boolean") return v ? "t" : "f";
+  if (typeof v === "number") return Number.isFinite(v) ? `#${v}` : "n";
+  const raw = JSON.stringify(v);
+  return raw === undefined ? "u" : `j${raw.length}:${raw}`;
+}
+function toolSummaryKey(u: NonNullable<ChildEntry["update"]>): string {
+  return `${keyField(u.title)},${keyField(u.name)},${keyField(u.description ?? u.rawInput?.description)},${keyField(u.command ?? u.rawInput?.command)},${keyField(u.inputSummary)},${keyField(u.kind)},${keyField(u.status)},${keyField(u.exitCode)},${keyField(u.startedAt)},${keyField(u.background ?? u.rawInput?.run_in_background)},${keyField(u.rawInput)}`;
+}
+/// Folds a session's subagent records out of its transcript into group rows where each started.
 export class SubagentFold {
   readonly progressSource = new AgentProgressStore();
   private readonly agents = new Map<string, Subagent>();
@@ -979,19 +989,7 @@ export class SubagentFold {
       const hidden = hiddenCall(this.hiddenCalls, `${id}\u0000${call}`, update);
       const tools = this.viewTools.get(id) ?? new Map<string, boolean>();
       const summaries = this.viewToolSummaries.get(id) ?? new Map<string, string>();
-      const summaryKey = JSON.stringify({
-        title: update.title,
-        name: update.name,
-        description: update.description ?? update.rawInput?.description,
-        command: update.command ?? update.rawInput?.command,
-        inputSummary: update.inputSummary,
-        kind: update.kind,
-        status: update.status,
-        exitCode: update.exitCode,
-        startedAt: update.startedAt,
-        background: update.background ?? update.rawInput?.run_in_background,
-        rawInput: update.rawInput,
-      });
+      const summaryKey = toolSummaryKey(update);
       const metadataChanged = summaries.has(call) && summaries.get(call) !== summaryKey;
       summaries.set(call, summaryKey);
       this.viewToolSummaries.set(id, summaries);

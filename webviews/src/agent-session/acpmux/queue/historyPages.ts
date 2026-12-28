@@ -48,19 +48,14 @@ export function queueKey(asks: readonly WatchedAsk[], sessions: readonly AcpmuxS
     const pr = session.pullRequest;
     const urls = session.pullRequestUrls ?? [];
     if (!pending && !input && !waiting && session.status !== "waiting" && !pr && urls.length === 0) continue;
-    const prKey = pr ? JSON.stringify([pr.number, pr.title, pr.state, pr.reviewReady ?? false, pr.checks ?? ""]) : "";
+    const f = (v: string | undefined) => (v === undefined ? "-" : `s${v.length}:${v}`);
+    const prKey = pr
+      ? `${pr.number}|${f(pr.title)}|${f(pr.state)}|${pr.reviewReady ? 1 : 0}|${f(pr.checks ?? "")}`
+      : "-";
+    let urlKey = `${urls.length}[`;
+    for (let j = 0; j < urls.length; j += 1) urlKey += `${urls[j]!.length}:${urls[j]!},`;
     parts.push(
-      JSON.stringify([
-        session.sessionId,
-        pending,
-        input,
-        waiting,
-        session.status ?? "",
-        session.title ?? "",
-        session.name ?? "",
-        prKey,
-        urls,
-      ]),
+      `${f(session.sessionId)}|${pending}|${input ? 1 : 0}|${f(waiting)}|${f(session.status ?? "")}|${f(session.title ?? "")}|${f(session.name ?? "")}|${prKey.length}:${prKey}|${urlKey}`,
     );
   }
   return parts.join(",");

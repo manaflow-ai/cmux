@@ -42,6 +42,22 @@ public struct HomeLinkPreview: Equatable {
         self.monospaced = monospaced
         self.thumbnail = thumbnail
     }
+
+    /// Last `maxLines` non-empty lines of `text`, trimming trailing whitespace without splitting earlier scrollback.
+    public nonisolated static func tailScreenLines(_ text: String, maxLines: Int) -> [String] {
+        var out: [String] = []
+        out.reserveCapacity(maxLines)
+        var lineEnd = text.endIndex
+        while lineEnd > text.startIndex, out.count < maxLines {
+            let nl = text[..<lineEnd].lastIndex(of: "\n")
+            let lineStart = nl.map { text.index(after: $0) } ?? text.startIndex
+            if let last = text[lineStart..<lineEnd].lastIndex(where: { !$0.isWhitespace }) {
+                out.append(String(text[lineStart...last]))
+            }
+            lineEnd = nl ?? text.startIndex
+        }
+        return out.reversed()
+    }
 }
 
 /// The app's side of link chip previews: what a chip's target is now. The App implements it over

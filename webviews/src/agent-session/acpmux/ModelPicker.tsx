@@ -106,6 +106,7 @@ import { focusRoute } from "../../ui/focusRoute";
 import { columnStatusNote, harnessStatus, railStatusNote } from "./harnessStatus";
 import { intl } from "../../ui/intl";
 import { Button } from "../../ui/Button";
+import { tooltipProps } from "./shortcuts";
 type ModelChoice = {
   id: string;
   name: string;
@@ -698,6 +699,51 @@ const sameView = (a: RowsView, b: RowsView) =>
 /// The composer model picker: one harness-and-model button opens a stable two-column picker. The
 /// search field focuses immediately, and the selected harness's fixed model order keeps keyboard
 /// muscle memory.
+/// Bounded LRU cache for quick-model search text, kept outside ModelPicker so React Compiler
+/// optimizes the component without mutating a render-scoped variable.
+function loadFavoriteModels(): Set<string> {
+  try {
+    const stored = globalThis.localStorage?.getItem("cmux.model-picker.favorites");
+    return stored ? new Set(JSON.parse(stored) as string[]) : new Set<string>();
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function saveFavoriteModels(next: ReadonlySet<string>): void {
+  try {
+    globalThis.localStorage?.setItem("cmux.model-picker.favorites", JSON.stringify([...next]));
+  } catch {
+    // Storage is optional in gallery and private browsing contexts.
+  }
+}
+
+function withQuickSearchCache(
+  search: (typed: ParsedQuery) => QuickModel[],
+  parse: (text: string) => ParsedQuery,
+): (text: string, typed?: ParsedQuery) => QuickModel[] {
+  const kept = new Map<string, QuickModel[]>();
+  return (text: string, typed?: ParsedQuery): QuickModel[] => {
+    if (typed) return search(typed);
+    let rows = kept.get(text);
+    if (rows) kept.delete(text);
+    else {
+      acpmuxPerf.render("modelPicker:quickSearch"); // One search per typed text, not per menu render.
+      rows = search(parse(text));
+      if (kept.size >= 64) kept.delete(kept.keys().next().value!);
+    }
+    kept.set(text, rows);
+    return rows;
+  };
+}
+
+function useStabilizedModelPickerProps(given: ModelPickerProps): ModelPickerProps {
+  const sameCatalog = useSameRows(given.catalog);
+  const { catalog: _given, ...rest } = given;
+  const stableRest = useStableProps(rest);
+  return { ...stableRest, catalog: sameCatalog as ModelPickerProps["catalog"] };
+}
+
 export function ModelPicker(given: ModelPickerProps) {
   // ComposerPickers builds `catalog`, `fork`, `signedOut` and its handlers again on every render (a
   // typed key in the prompt is one). New arrays and functions with the same content made every memo
@@ -707,9 +753,7 @@ export function ModelPicker(given: ModelPickerProps) {
   // value, and each handler calls the newest one (stableProps.ts). Every function prop but
   // `measureRoom` is an event handler; `measureRoom` is read at layout time, through the newest one.
   // The catalog is compared row by row without reading its rows' getters (`models` is lazy).
-  const sameCatalog = useSameRows(given.catalog);
-  const { catalog: _given, ...rest } = given;
-  const props: ModelPickerProps = { ...useStableProps(rest), catalog: sameCatalog as ModelPickerProps["catalog"] };
+  const props = useStabilizedModelPickerProps(given);
   const {
     catalog,
     harness,
@@ -736,6 +780,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const layoutEffort = reasoningMenu ? props.quick?.effort : undefined;
   acpmuxPerf.render("composer:model");
   const signInCtx = useSignIn();
+  const signInHarnessAuth = signInCtx?.harnessAuth;
+  const signInActiveFamilyRoutes = signInCtx?.activeFamilyRoutes;
   const cloudSetup = useContext(CloudServedContext);
   const cloudServed = cloudSetup?.served;
   const linkedClaude = cloudSetup?.linkedClaude;
@@ -767,10 +813,10 @@ export function ModelPicker(given: ModelPickerProps) {
       return isConnectProviderEntry(entry, {
         ...(cloudState !== undefined ? { cloudState } : {}),
         ...(signedOut !== undefined ? { signedOut } : {}),
-        ...(signInCtx?.harnessAuth !== undefined ? { harnessAuth: signInCtx.harnessAuth } : {}),
+        ...(signInHarnessAuth !== undefined ? { harnessAuth: signInHarnessAuth } : {}),
       });
     },
-    [pickerState, signedOut, signInCtx?.harnessAuth],
+    [pickerState, signedOut, signInHarnessAuth],
   );
   const missingHere = useCallback(
     (entry: HarnessChoice) =>
@@ -791,8 +837,8 @@ export function ModelPicker(given: ModelPickerProps) {
         {
           ...(cloudState !== undefined ? { cloudState } : {}),
           ...(signedOut !== undefined ? { signedOut } : {}),
-          ...(signInCtx?.harnessAuth !== undefined ? { harnessAuth: signInCtx.harnessAuth } : {}),
-          ...(signInCtx?.activeFamilyRoutes !== undefined ? { activeFamilyRoutes: signInCtx.activeFamilyRoutes } : {}),
+          ...(signInHarnessAuth !== undefined ? { harnessAuth: signInHarnessAuth } : {}),
+          ...(signInActiveFamilyRoutes !== undefined ? { activeFamilyRoutes: signInActiveFamilyRoutes } : {}),
           ...(harness !== undefined ? { harness } : {}),
           ...(props.harnessFixed !== undefined ? { harnessFixed: props.harnessFixed } : {}),
           ...(sessionAuth !== undefined ? { sessionAuth } : {}),
@@ -804,8 +850,8 @@ export function ModelPicker(given: ModelPickerProps) {
     [
       pickerState,
       signedOut,
-      signInCtx?.harnessAuth,
-      signInCtx?.activeFamilyRoutes,
+      signInHarnessAuth,
+      signInActiveFamilyRoutes,
       catalog,
       props.harnessFixed,
       harness,
@@ -894,11 +940,14 @@ export function ModelPicker(given: ModelPickerProps) {
   const fastText = t("picker.fastOn");
   const unavailableText = t("picker.unavailable");
   const notInstalledText = t("harnesses.notInstalled");
-  const statusTexts = {
-    notInstalled: notInstalledText,
-    unavailable: unavailableText,
-    checking: t("harnesses.checking"),
-  };
+  const statusTexts = useMemo(
+    () => ({
+      notInstalled: notInstalledText,
+      unavailable: unavailableText,
+      checking: t("harnesses.checking"),
+    }),
+    [notInstalledText, unavailableText, t],
+  );
   const signInNoteFor = useCallback(
     (entry: HarnessChoice) =>
       cloudNeedsConnection(entry)
@@ -949,7 +998,9 @@ export function ModelPicker(given: ModelPickerProps) {
   // match Settings; the picker opens several ways, so this is their one sign.
   const refreshCloudServed = cloudSetup?.refresh;
   const refreshCloudServedRef = useRef(refreshCloudServed);
-  refreshCloudServedRef.current = refreshCloudServed;
+  useLayoutEffect(() => {
+    refreshCloudServedRef.current = refreshCloudServed;
+  });
   const shown = open || quickOpen;
   useRefreshOnPickerOpen(shown);
   useEffect(() => {
@@ -962,14 +1013,7 @@ export function ModelPicker(given: ModelPickerProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [olderOpen, setOlderOpen] = useState(false);
-  const [favorites, setFavorites] = useState<Set<string>>(() => {
-    try {
-      const stored = globalThis.localStorage?.getItem("cmux.model-picker.favorites");
-      return stored ? new Set(JSON.parse(stored) as string[]) : new Set<string>();
-    } catch {
-      return new Set<string>();
-    }
-  });
+  const [favorites, setFavorites] = useState<Set<string>>(loadFavoriteModels);
   const [localRefreshStatus, setLocalRefreshStatus] = useState<"fetching" | "updated" | "error">();
   const root = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -1196,7 +1240,7 @@ export function ModelPicker(given: ModelPickerProps) {
     } catch {
       settle("error");
     }
-  }, [catalogRefresh, refreshStatus]);
+  }, [catalogRefresh, refreshStatus, setLocalRefreshStatus]);
   const refreshDate = catalogRefresh?.date;
   const formattedRefreshDate = refreshDate
     ? intl
@@ -1276,7 +1320,7 @@ export function ModelPicker(given: ModelPickerProps) {
       setOpen(false);
       onHarnessHint?.(undefined);
     },
-    [onHarnessHint],
+    [onHarnessHint, setOpen],
   );
   useEffect(() => {
     if (open) return;
@@ -1353,7 +1397,23 @@ export function ModelPicker(given: ModelPickerProps) {
     setOpen(true);
     if (open) search.current?.focus();
     else trigger.current?.focus();
-  }, [current, harness, heldEntry, switchEntry, lang, open, props.model, railHarnesses]);
+  }, [
+    current,
+    harness,
+    heldEntry,
+    switchEntry,
+    lang,
+    open,
+    props.model,
+    railHarnesses,
+    setActive,
+    setActiveHarness,
+    setOlderOpen,
+    setOpen,
+    setQuery,
+    setQuickOpen,
+    setSelectedHarness,
+  ]);
   const showRef = useRef(show);
   useLayoutEffect(() => {
     showRef.current = show;
@@ -1415,7 +1475,16 @@ export function ModelPicker(given: ModelPickerProps) {
     if (parked) return;
     const key = (event: KeyboardEvent) => {
       // Cmd-Ctrl-M opens the picker (Lawrence 2026-10-08); typing then searches every harness.
-      if (event.metaKey && event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
+      if (
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        event.metaKey &&
+        event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "m"
+      ) {
         event.preventDefault();
         if (quick !== undefined) {
           // While the compact menu is visible, the full picker replaces it.
@@ -1517,7 +1586,6 @@ export function ModelPicker(given: ModelPickerProps) {
   // renders (its row count reads `find("")`), and the same text is the same rows. A query handed in
   // already parsed (a typed /model command) is searched as given.
   const quickSearch = useMemo(() => {
-    const kept = new Map<string, QuickModel[]>();
     // Legacy Gemini CLI beside a working Antigravity (the Antigravity tab's preferred route, `leadRoute`)
     // lists after the ready harnesses, as one a pick signs in first: its sign-in reads unknown until its
     // own probe fails, and a start on it then fails (2026-12-06, a new profile: "neon xhigh" started a
@@ -1594,18 +1662,7 @@ export function ModelPicker(given: ModelPickerProps) {
         ),
       ];
     };
-    return (text: string, typed?: ParsedQuery): QuickModel[] => {
-      if (typed) return search(typed);
-      let rows = kept.get(text);
-      if (!rows) {
-        // Counted for tests: one search per typed text, not one per menu render.
-        acpmuxPerf.render("modelPicker:quickSearch");
-        rows = search(parseQuery(text, vocabulary, spellings));
-        if (kept.size >= 64) kept.delete(kept.keys().next().value!);
-        kept.set(text, rows);
-      }
-      return rows;
-    };
+    return withQuickSearchCache(search, (text) => parseQuery(text, vocabulary, spellings));
   }, [
     vocabulary,
     spellings,
@@ -1849,7 +1906,7 @@ export function ModelPicker(given: ModelPickerProps) {
     props.profiles,
     signedOut,
     claudeConnect,
-    unavailableText,
+    statusTexts,
     catalog,
     catalogRefresh,
     refreshCatalog,
@@ -1939,11 +1996,7 @@ export function ModelPicker(given: ModelPickerProps) {
         const next = new Set(current);
         if (next.has(modelId)) next.delete(modelId);
         else next.add(modelId);
-        try {
-          globalThis.localStorage?.setItem("cmux.model-picker.favorites", JSON.stringify([...next]));
-        } catch {
-          // Storage is optional in gallery and private browsing contexts.
-        }
+        saveFavoriteModels(next);
         return next;
       });
     },
@@ -2157,8 +2210,8 @@ export function ModelPicker(given: ModelPickerProps) {
   const activeChipAccountName = activeChipEntry?.accountName;
   const activeChipNotInstalled = activeChipEntry?.notInstalled === true;
   const chipHasActiveRoute = Boolean(
-    (activeChipFamily && signInCtx?.activeFamilyRoutes?.has(activeChipFamily)) ||
-    (activeChipHarness && signInCtx?.activeFamilyRoutes?.has(activeChipHarness)),
+    (activeChipFamily && signInActiveFamilyRoutes?.has(activeChipFamily)) ||
+    (activeChipHarness && signInActiveFamilyRoutes?.has(activeChipHarness)),
   );
   const sessionAuthMatchesChip =
     !props.sessionAuth?.harness ||
@@ -2173,18 +2226,13 @@ export function ModelPicker(given: ModelPickerProps) {
     !switchingTo &&
     !activeChipAccountName &&
     !activeChipNotInstalled &&
-    isHarnessUnsigned(
-      activeChipHarness,
-      sessionAuthMatchesChip ? props.sessionAuth : undefined,
-      signInCtx?.harnessAuth,
-      {
-        ...(activeChipFamily ? { accountFamily: activeChipFamily } : {}),
-        hasSignIn: Boolean(quick?.signIn),
-        hasActiveRoute: chipHasActiveRoute,
-        pending: signInCtx?.authPending,
-        local: true,
-      },
-    );
+    isHarnessUnsigned(activeChipHarness, sessionAuthMatchesChip ? props.sessionAuth : undefined, signInHarnessAuth, {
+      ...(activeChipFamily ? { accountFamily: activeChipFamily } : {}),
+      hasSignIn: Boolean(quick?.signIn),
+      hasActiveRoute: chipHasActiveRoute,
+      pending: signInCtx?.authPending,
+      local: true,
+    });
   const chipEntrySignedOut =
     !cloudServed &&
     !switchingTo &&
@@ -2788,21 +2836,21 @@ export function ModelPicker(given: ModelPickerProps) {
                     <span className="acpmux-cols-setup-text">
                       <span>{selectedSetup.text}</span>
                       {selectedSetup.detail && (
-                        // tooltip-allow: the installer's last line can run long; the strip shows one line
-                        <span className="acpmux-cols-setup-detail" title={selectedSetup.detail}>
+                        <span className="acpmux-cols-setup-detail" {...tooltipProps(selectedSetup.detail, undefined)}>
                           {selectedSetup.detail}
                         </span>
                       )}
                     </span>
                     {selectedSetup.actions.map((action) => (
-                      <button
+                      <Button
+                        bare
                         key={action.label}
                         type="button"
                         className="acpmux-cols-update-action"
                         onClick={action.run}
                       >
                         {action.label}
-                      </button>
+                      </Button>
                     ))}
                   </output>
                 )}

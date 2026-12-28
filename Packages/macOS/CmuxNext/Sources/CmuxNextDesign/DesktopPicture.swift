@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesignTokens
 public import Foundation
 import ImageIO
@@ -106,8 +107,8 @@ public nonisolated struct DesktopPicture: Sendable {
 
     /// A small PNG of the fill color, written once per color.
     private func fillPicture() -> URL? {
-        let channel = { (value: Double) in Int((min(max(value, 0), 1) * 255).rounded()) }
-        let hex = String(format: "%02x%02x%02x", channel(fill.red), channel(fill.green), channel(fill.blue))
+        let channel = { (value: Double) in UInt8((min(max(value, 0), 1) * 255).rounded()) }
+        let hex = HexEncoding.lowercase([channel(fill.red), channel(fill.green), channel(fill.blue)])
         let file = fallbackFolder.appendingPathComponent("fill-\(hex).png")
         if FileManager.default.fileExists(atPath: file.path) { return file }
         let width = 320, height = 200

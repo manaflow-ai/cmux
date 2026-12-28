@@ -33,6 +33,25 @@
      the composer it should just scroll"): see the parts' rule below. */
   pointer-events: none;
 }
+/* WebKit scroll compositor fast path (conversation.css): on an opaque window without experimental
+   dock masks, paint the opaque page ground strictly behind the floating dock's column (rounded to
+   match the composer card's top corners) instead of alpha-masking the full-viewport scroller.
+   The scrollbar lane, minimap lane and corners outside the card's radius stay uncovered, and
+   pointer-events: none keeps wheel scrolling beside/under the composer unchanged. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through])
+    .acpmux-main[data-dock="float"]
+    > .acpmux-dock:not([data-mask-required])::before {
+    content: "";
+    position: absolute;
+    inset: 0 var(--cv-inset-end, var(--cv-inset)) 0 var(--cv-inset);
+    border-radius: var(--acpmux-composer-radius) var(--acpmux-composer-radius) 0 0;
+    background:
+      linear-gradient(var(--agent-page-bg), var(--agent-page-bg)),
+      var(--cmux-surface-solid, var(--ds-color-surface));
+    pointer-events: none;
+  }
+}
 /* Claude Code's split adds the quiet row (28 px and its 4 px gap) under the card: the transcript
    gives that up first, down to 64 px above the stack, so a short pane with a queued prompt keeps the
    quiet row inside it (re-review of #22285). */
@@ -61,7 +80,7 @@
    tray and a question give up their one-row floor too and scroll in what is left, so a running turn's
    queued prompts never push the controls out of the pane (140 px with three queued prompts). */
 @media (height < 180px) {
-  .acpmux-main[data-dock="float"] > .acpmux-dock > :not(.acpmux-composer),
+  .acpmux-main[data-dock="float"] > .acpmux-dock > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-composer),
   .acpmux-main[data-dock="float"] > .acpmux-dock > .acpmux-composer > .acpmux-composer-queue {
     min-height: 0;
   }
@@ -84,8 +103,8 @@
    the wheel beside the card reaches the transcript itself. */
 /* The `/` and `@` lists' layer (backdropLayer.tsx) lies over the card: it passes the pointer to the
    card, and only its list takes it (styles.css). */
-.acpmux-main[data-dock="float"] > .acpmux-dock > :not(.acpmux-composer),
-.acpmux-main[data-dock="float"] > .acpmux-dock > .acpmux-composer > :not(.acpmux-composer-list-layer) {
+.acpmux-main[data-dock="float"] > .acpmux-dock > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-composer),
+.acpmux-main[data-dock="float"] > .acpmux-dock > .acpmux-composer > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-composer-list-layer) {
   pointer-events: auto;
 }
 /* The asks stack keeps the rows behind it in sight but for what it draws (useBesideStack.ts; Leo,
@@ -96,8 +115,8 @@
 .acpmux-main[data-dock="float"] > .acpmux-dock[data-see-through] > .acpmux-asks-stack {
   pointer-events: none;
 }
-.acpmux-main[data-dock="float"] > .acpmux-dock[data-see-through] > .acpmux-asks-stack > :not(.acpmux-pending-ask),
-.acpmux-main[data-dock="float"] > .acpmux-dock[data-see-through] > .acpmux-asks-stack > .acpmux-pending-ask > :not(.acpmux-pending-ask__head),
+.acpmux-main[data-dock="float"] > .acpmux-dock[data-see-through] > .acpmux-asks-stack > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-pending-ask),
+.acpmux-main[data-dock="float"] > .acpmux-dock[data-see-through] > .acpmux-asks-stack > .acpmux-pending-ask > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-pending-ask__head),
 .acpmux-main[data-dock="float"] > .acpmux-dock[data-see-through] > .acpmux-asks-stack :is(.acpmux-pending-ask__label, .acpmux-pending-ask__dismiss) {
   pointer-events: auto;
 }
@@ -247,7 +266,7 @@
   flex-flow: column nowrap;
   min-height: 0;
 }
-.acpmux-dock > .acpmux-composer > * {
+.acpmux-dock > .acpmux-composer > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span) {
   flex: none;
 }
 /* Who gives up height in a short pane, in order (Leo 2026-10-22: "how did the bottom overflow!? ...
@@ -257,7 +276,7 @@
    pane. Without an order the stack shrank the composer by its share, under what its card and quiet
    row need, and the quiet row ran past the pane's bottom edge out of reach
    (test/agent-pane-bottom-stack.test.ts). A part with nothing to give keeps its height. */
-.acpmux-main[data-dock="float"] > .acpmux-dock > :not(.acpmux-composer),
+.acpmux-main[data-dock="float"] > .acpmux-dock > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-composer),
 .acpmux-main[data-dock="float"] > .acpmux-dock > .acpmux-composer > .acpmux-composer-queue {
   flex-shrink: 1000;
 }
@@ -368,8 +387,8 @@
 /* What joins the bottom stack enters from the composer as it appears (Leo 2026-10-20): a question,
    a notice, the pull request dock, the running tray and a queued prompt use the shared entry tokens.
    Their space opens in one frame, as the stack's flow takes it; only the drawing travels. */
-.acpmux-dock > :not(.acpmux-composer, .acpmux-home-area, .acpmux-asks-stack),
-.acpmux-asks-stack > *,
+.acpmux-dock > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-composer, .acpmux-home-area, .acpmux-asks-stack),
+.acpmux-asks-stack > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span),
 .acpmux-composer-queue > li {
   --ui-enter-y: var(--ui-enter-distance);
   /* Retaining an opacity animation makes a wrapper a backdrop root, so its nested glass cannot

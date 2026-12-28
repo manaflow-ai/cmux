@@ -69,9 +69,9 @@ extension TabCell {
             return titleEnd - size - Metrics.space2
         }
         guard let machineLayer else { return titleEnd }
-        let font = Typography.caption
-        let width = min(ceil((machineLayer.string as NSString).size(withAttributes: [.font: font]).width), 56)
-        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        machineLayer.font = Typography.caption
+        let width = min(ceil(machineLayer.textWidth), 56)
+        let lineHeight = ceil(machineLayer.font.ascender - machineLayer.font.descender + machineLayer.font.leading)
         guard titleEnd - titleX - width - Metrics.space2 >= 64 else {
             machineLayer.opacity = 0
             return titleEnd

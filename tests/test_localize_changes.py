@@ -684,6 +684,46 @@ class LocalizeChangesTests(unittest.TestCase):
                 for manager in reversed(common):
                     manager.stop()
 
+    def test_batch_base_texts_and_single_parse_apply_completed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            (root / "Sources").mkdir()
+            (root / "Sources/A.swift").write_text('String(localized: "a", defaultValue: "Old A")\n', encoding="utf-8")
+            (root / "Sources/B.swift").write_text('String(localized: "b", defaultValue: "Old B")\n', encoding="utf-8")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false", "commit", "-qm", "base"], check=True)
+            base_sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+            batched = MODULE._batch_base_texts(root, base_sha, ["Sources/A.swift", "Sources/B.swift", "Sources/Missing.swift"])
+            self.assertEqual(batched["Sources/A.swift"], 'String(localized: "a", defaultValue: "Old A")\n')
+            self.assertEqual(batched["Sources/B.swift"], 'String(localized: "b", defaultValue: "Old B")\n')
+            self.assertEqual(batched["Sources/Missing.swift"], "")
+
+            # Verify apply_completed parses each catalog once during validation (independent of row count).
+            path = write_catalog(root, {
+                "open": {"localizations": {"en": unit("Open")}},
+                "close": {"localizations": {"en": unit("Close")}},
+            })
+            rel = str(path.relative_to(root))
+            packet = {"entries": [
+                {"catalog": rel, "key": "open", "source": "Open", "locale": "de", "value": "Öffnen"},
+                {"catalog": rel, "key": "open", "source": "Open", "locale": "ja", "value": "開く"},
+                {"catalog": rel, "key": "close", "source": "Close", "locale": "de", "value": "Schließen"},
+                {"catalog": rel, "key": "close", "source": "Close", "locale": "ja", "value": "閉じる"},
+            ]}
+            validation_parses: list[int] = []
+            orig_merge = CATALOG.merge_text
+            def spy_merge(*args, **kwargs):
+                if not validation_parses:
+                    validation_parses.append(parse.call_count)
+                return orig_merge(*args, **kwargs)
+            with (
+                patch.object(CATALOG, "catalog_entries", wraps=CATALOG.catalog_entries) as parse,
+                patch.object(CATALOG, "merge_text", side_effect=spy_merge),
+            ):
+                self.assertEqual(MODULE.apply_completed(root, packet, {}), 4)
+            self.assertEqual(validation_parses, [1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@
 // gesture a page changes only a Chief's name, role and picture: create, delete, instructions,
 // personality and the grant (tools, harnesses) go through the host's page relay (the person's
 // click in the cmux app), so the store sends them there, never here.
+import { compareLocale } from "../../ui/compareLocale";
 import { pageError } from "../shared/pageClient";
 import type { DaemonSocket } from "../shared/daemonSocket";
 import type { HomeChief, HomeChiefNames, HomeParticipant } from "./types";
@@ -102,7 +103,7 @@ export class DaemonPeople {
     return [...known.values()]
       .filter((entry) => String(entry.id) !== this.me())
       .map(project)
-      .sort((a, b) => Number(b.chief) - Number(a.chief) || a.name.localeCompare(b.name));
+      .sort((a, b) => Number(b.chief) - Number(a.chief) || compareLocale(a.name, b.name));
   }
 
   /** My direct message with one participant (the oldest such conversation), else a new
@@ -119,7 +120,7 @@ export class DaemonPeople {
           const members = ((summary.participants as Json[]) ?? []).map((entry) => String(entry.id));
           return members.length === 2 && members.includes(me) && members.includes(others[0]!);
         })
-        .sort((a, b) => str(a.created_at).localeCompare(str(b.created_at)))[0];
+        .sort((a, b) => compareLocale(str(a.created_at), str(b.created_at)))[0];
       if (direct) return String(direct.id);
     }
     const known = await this.known();

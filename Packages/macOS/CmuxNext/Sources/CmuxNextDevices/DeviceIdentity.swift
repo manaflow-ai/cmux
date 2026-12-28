@@ -66,7 +66,7 @@ public struct DeviceIdentity: Sendable {
 
     /// The lowercase hex SHA-256 of a signing key's 65 X9.63 bytes (PROTOCOL.md, `viewerKeyFingerprint`).
     public static func fingerprint(signingKeyX963 key: Data) -> String {
-        SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: key))
     }
 
     /// The fingerprint of a base64 X9.63 signing key (another device's), or nil when it is not one.

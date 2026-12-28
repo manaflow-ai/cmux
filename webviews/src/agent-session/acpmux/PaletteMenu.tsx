@@ -41,6 +41,38 @@ type Props = {
 };
 
 /** Searchable, keyboard navigable + menu. It dispatches every row through the native action registry. */
+async function runPalettePick({
+  onPick,
+  choiceId,
+  attempt,
+  dispatch,
+  menu,
+  close,
+  setError,
+  t,
+}: {
+  onPick?: (id: string) => void | "keep" | Promise<void | "keep">;
+  choiceId: string;
+  attempt: number;
+  dispatch: { current: number };
+  menu: { current: HTMLElement | null };
+  close: () => void;
+  setError: (message: string | undefined) => void;
+  t: ReturnType<typeof useT>;
+}) {
+  try {
+    const result = await onPick?.(choiceId);
+    if (dispatch.current === attempt && menu.current && result !== "keep") close();
+  } catch (reason) {
+    if (dispatch.current !== attempt || !menu.current) return;
+    setError(
+      reason instanceof Error
+        ? t("harnesses.commandFailedBecause", { reason: reason.message })
+        : t("harnesses.commandFailed"),
+    );
+  }
+}
+
 export function PaletteMenu({
   label,
   className = "",
@@ -147,17 +179,16 @@ export function PaletteMenu({
     if (!row) return;
     const attempt = ++dispatch.current;
     setError(undefined);
-    try {
-      const result = await row.section.onPick?.(row.choice.id);
-      if (dispatch.current === attempt && menu.current && result !== "keep") close();
-    } catch (reason) {
-      if (dispatch.current !== attempt || !menu.current) return;
-      setError(
-        reason instanceof Error
-          ? t("harnesses.commandFailedBecause", { reason: reason.message })
-          : t("harnesses.commandFailed"),
-      );
-    }
+    await runPalettePick({
+      onPick: row.section.onPick,
+      choiceId: row.choice.id,
+      attempt,
+      dispatch,
+      menu,
+      close,
+      setError,
+      t,
+    });
   };
   // `app.keyStyle`: in the list Vim's j/k, gg/G and l (pick), / (the search field); in the field
   // Vim's Esc (Emacs' Ctrl-G) gives the keyboard to the list, whose Esc closes as before; Emacs'
@@ -188,9 +219,17 @@ export function PaletteMenu({
   const keyDown = (event: React.KeyboardEvent) => {
     // IME commit keys (including WebKit's keyCode 229 after compositionend) belong to the
     // editor. Never dispatch or close the palette for them; the following plain Enter may pick.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     listKeys(event);
     if (event.defaultPrevented) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key === "Tab") {
+      dispatch.current += 1;
+      setOpen(false);
+      setQuery("");
+      return;
+    }
+    if (event.shiftKey) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -213,14 +252,16 @@ export function PaletteMenu({
       if (rows.length) setActive(event.key === "Home" ? 0 : rows.length - 1);
     } else if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       void pick(selected);
-    } else if (event.key === "Tab") {
-      dispatch.current += 1;
-      setOpen(false);
-      setQuery("");
     }
   };
-  let index = -1;
+  const sectionStarts: number[] = [];
+  let runningIndex = 0;
+  for (const section of filtered) {
+    sectionStarts.push(runningIndex);
+    runningIndex += section.choices.length;
+  }
   return (
     <span
       ref={root}
@@ -243,6 +284,16 @@ export function PaletteMenu({
         // tooltip-allow: the trigger is the caller's glyph (the composer's +), with no words of its own.
         title={tooltip}
         onKeyDown={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
           if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             openMenu();
@@ -320,9 +371,8 @@ export function PaletteMenu({
                   aria-label={section.title}
                 >
                   <div className="acpmux-menu-header">{section.title}</div>
-                  {section.choices.map((choice) => {
-                    index += 1;
-                    const at = index;
+                  {section.choices.map((choice, choiceIndex) => {
+                    const at = sectionStarts[s]! + choiceIndex;
                     const description =
                       quietDescriptions && descriptionRestatesName(choice.name, choice.description)
                         ? undefined

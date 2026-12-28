@@ -37,16 +37,21 @@ const identity = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() && value.length <= MAX_ID ? value.trim() : undefined;
 
 /// Longest profile picture link the pane keeps, in UTF-8 bytes, as the daemon bounds an author's `avatar`.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
+
 const MAX_AVATAR_URL = 1024;
+const DATA_IMAGE_RE = /^data:image\/(png|jpeg|gif|webp);base64,/;
+const FAST_HTTPS_URL_RE =
+  /^https:\/\/(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*(?:[/?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
 /// An inline picture; with `links`, also an https link. Only an author's picture may be a link: the
 /// daemon stamps it from the platform's verified sign-in (`fromAvatar`, a queued author's `avatar`),
 /// never from a field a client names. Anything else would load from wherever a record points.
 const picture = (value: unknown, links = false): string | undefined => {
   if (typeof value !== "string") return undefined;
-  if (/^data:image\/(png|jpeg|gif|webp);base64,/.test(value)) return value;
-  if (!links || !value.startsWith("https://") || new TextEncoder().encode(value).length > MAX_AVATAR_URL)
-    return undefined;
+  if (DATA_IMAGE_RE.test(value)) return value;
+  if (!links || !value.startsWith("https://") || utf8ExceedsBytes(value, MAX_AVATAR_URL)) return undefined;
+  if (FAST_HTTPS_URL_RE.test(value)) return value;
   try {
     return new URL(value).protocol === "https:" ? value : undefined;
   } catch {

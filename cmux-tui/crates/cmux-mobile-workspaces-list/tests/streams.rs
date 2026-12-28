@@ -14,7 +14,7 @@
 //!   built from scratch;
 //! - a reopened store paints the same list with the Macs cached.
 
-mod common;
+use crate::common;
 
 use cmux_layout_reducer::sidebar_doc::{Doc, GroupPatch, Op, Patch, Target, machine_section_id};
 use cmux_mobile_workspaces_list::store::{MacState, WorkspacesList};

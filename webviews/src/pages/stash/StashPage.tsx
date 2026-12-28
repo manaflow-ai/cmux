@@ -254,11 +254,13 @@ export function StashPage({ store, strings }: { store: StashStore; strings: Stri
               if (
                 event.key === "Escape" &&
                 snap.query &&
+                !event.defaultPrevented &&
                 !event.nativeEvent.isComposing &&
                 event.keyCode !== 229 &&
                 !event.metaKey &&
                 !event.ctrlKey &&
-                !event.altKey
+                !event.altKey &&
+                !event.shiftKey
               ) {
                 store.setQuery("");
                 event.preventDefault();

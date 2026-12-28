@@ -19,6 +19,7 @@
 
 import { focusRoute } from "../../ui/focusRoute";
 import { elementPath } from "./pageHealth";
+import { isPageHidden } from "../../ui/visibleInterval";
 
 /** sessionStorage (it survives a reload): the state a page handed over before the host reloaded it. */
 export const SWAP_HANDOFF_KEY = "cmux.webSwap.handoff";
@@ -432,7 +433,7 @@ function probeOf(doc: Document, handoff: SwapHandoff, capped: boolean, held: str
 /** One painted frame (a timer where a hidden document draws none). */
 function afterFrame(view: Window): Promise<void> {
   return new Promise((done) => {
-    if (view.document.visibilityState !== "visible") return void view.setTimeout(done, 0);
+    if (isPageHidden(view.document)) return void view.setTimeout(done, 0);
     view.requestAnimationFrame(() => view.setTimeout(done, 0));
   });
 }
@@ -461,9 +462,8 @@ export function startSwapRestore(doc: Document = document): void {
   restored = Promise.resolve(null);
   if (!handoff) return;
   const root = doc.documentElement;
-  // A hidden page (a chat in another tab) shows nothing meanwhile and may get no timer for a second:
-  // it puts its state back without hiding, so showing it later never shows a cleared page.
-  if (doc.visibilityState === "visible") root.setAttribute(SWAP_RESTORING_ATTRIBUTE, "");
+  // A hidden or parked page restores in place without hiding so showing it later never flashes empty.
+  if (!isPageHidden(doc)) root.setAttribute(SWAP_RESTORING_ATTRIBUTE, "");
   const style = doc.createElement("style");
   // No transition runs while it restores: a field, a fold or a scroller put back shows put back,
   // not on its way there.

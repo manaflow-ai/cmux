@@ -7,6 +7,7 @@
 // page writes wins.
 // The `render` tool's description (cmux-tui/.../mcp/render_tool.rs) lists the same variables.
 
+import { getMediaQuery } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 
@@ -53,7 +54,7 @@ function frameThemeEpoch(doc: Document): number {
   observeRootAttributes(doc, FRAME_THEME_ATTRS, bump);
   const view = doc.defaultView;
   view?.addEventListener("cmux-theme", bump);
-  view?.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", bump);
+  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", bump);
   return state.epoch;
 }
 

@@ -619,6 +619,14 @@ function SentLinkedImage({
 }
 
 /// A prompt open for typing: Enter sends, Shift-Enter breaks the line, Escape cancels. Used by edit and resend, and a message card's Reply (IncomingMessageCard.tsx) under `label`, keeping its draft via `onChange`; a redraw after scrolling back leaves focus alone (`autoFocus` false).
+function runPromptSend(onSend: (text: string) => Promise<void>, value: string): Promise<void> {
+  try {
+    return Promise.resolve(onSend(value)).catch(() => undefined);
+  } catch {
+    return Promise.resolve();
+  }
+}
+
 export function PromptEditor({
   initial,
   canSend,
@@ -639,7 +647,16 @@ export function PromptEditor({
   const t = useT();
   const [value, setValue] = useState(initial);
   const [sending, setSending] = useState(false);
+  const mounted = useRef(true);
+  const sendingRef = useRef(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      sendingRef.current = false;
+    };
+  }, []);
   // Opened to type: caret at the end, field as tall as the prompt. Focused once, when it opens:
   // `autoFocus` is read then, never a reason to focus again.
   const focusOnOpen = useEffectEvent(() => {
@@ -657,9 +674,13 @@ export function PromptEditor({
   }, [value]);
   const ready = canSend && !sending && value.trim() !== "";
   const send = () => {
-    if (!ready) return;
+    if (!ready || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
-    void onSend(value).finally(() => setSending(false));
+    void runPromptSend(onSend, value).then(() => {
+      sendingRef.current = false;
+      if (mounted.current) setSending(false);
+    });
   };
   return (
     <div className="ui-glass cv-user__edit">
@@ -677,11 +698,14 @@ export function PromptEditor({
         onKeyDown={(event) => {
           // WebKit may end an IME composition before Enter's keydown, which then says only 229.
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "Escape") {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
+          if (event.key === "Escape" && !event.shiftKey) {
             event.preventDefault();
+            event.stopPropagation();
             onCancel();
           } else if (event.key === "Enter" && !event.shiftKey) {
             event.preventDefault();
+            event.stopPropagation();
             send();
           }
         }}

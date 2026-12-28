@@ -1,18 +1,27 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
-use std::sync::Arc;
-use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard as StdMutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
 use cmux_remote_protocol::{FrameFlags, Lane, MAX_FRAME_PAYLOAD, Service, ServiceControl};
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{Mutex, Semaphore, mpsc, watch};
 
 use crate::connection::{ClientConnection, ConnectionError};
 use crate::daemon::{DaemonError, ServerConnection};
 use crate::session::ReceivedFrame;
+
+#[path = "service_budget.rs"]
+mod budget;
+
+use budget::IncomingBudget;
+pub(crate) use budget::StreamBudget;
+
+fn lock_unpoisoned<T>(mutex: &StdMutex<T>) -> StdMutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 const MAX_OPEN_STREAMS: usize = 256;
 const REPLAY_FRAMES_PER_LANE: usize = 4_096;
@@ -140,8 +149,8 @@ pub enum EndpointRole {
 
 pub struct ServiceMultiplexer {
     endpoint: Arc<dyn SessionEndpoint>,
-    streams: Arc<Mutex<HashMap<u64, StreamRegistration>>>,
-    closed: Arc<Mutex<ClosedStreams>>,
+    streams: Arc<StdMutex<HashMap<u64, StreamRegistration>>>,
+    closed: Arc<StdMutex<ClosedStreams>>,
     accepted: Mutex<mpsc::Receiver<IncomingStream>>,
     next_stream: AtomicU64,
     generation: watch::Receiver<u64>,
@@ -303,8 +312,8 @@ struct ReaderTask {
 
 struct ReaderLoop {
     endpoint: Arc<dyn SessionEndpoint>,
-    streams: Arc<Mutex<HashMap<u64, StreamRegistration>>>,
-    closed: Arc<Mutex<ClosedStreams>>,
+    streams: Arc<StdMutex<HashMap<u64, StreamRegistration>>>,
+    closed: Arc<StdMutex<ClosedStreams>>,
     cleanup: Arc<TerminalCleanup>,
     accepted: mpsc::Sender<IncomingStream>,
     fatal: watch::Sender<Option<String>>,
@@ -313,54 +322,6 @@ struct ReaderLoop {
     shutdown: watch::Receiver<bool>,
     role: EndpointRole,
     incoming_budget: IncomingBudget,
-}
-
-struct IncomingBudget {
-    total: Arc<Semaphore>,
-    non_interactive: Arc<Semaphore>,
-    bulk_tunnel: Arc<Semaphore>,
-    bulk: Arc<Semaphore>,
-}
-
-impl IncomingBudget {
-    fn new(total_bytes: usize) -> Self {
-        Self {
-            total: Arc::new(Semaphore::new(total_bytes)),
-            non_interactive: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 7))),
-            bulk_tunnel: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 6))),
-            bulk: Arc::new(Semaphore::new(Self::scaled_eighths(total_bytes, 5))),
-        }
-    }
-
-    fn scaled_eighths(total_bytes: usize, eighths: usize) -> usize {
-        debug_assert!(eighths <= 8);
-        (total_bytes / 8) * eighths + ((total_bytes % 8) * eighths) / 8
-    }
-
-    fn try_acquire(&self, lane: Lane, bytes: u32) -> Option<StreamBudget> {
-        let total = self.total.clone().try_acquire_many_owned(bytes).ok()?;
-        let non_interactive = if lane == Lane::Interactive {
-            None
-        } else {
-            Some(self.non_interactive.clone().try_acquire_many_owned(bytes).ok()?)
-        };
-        let bulk_tunnel = if matches!(lane, Lane::Bulk | Lane::Tunnel) {
-            Some(self.bulk_tunnel.clone().try_acquire_many_owned(bytes).ok()?)
-        } else {
-            None
-        };
-        let bulk = if lane == Lane::Bulk {
-            Some(self.bulk.clone().try_acquire_many_owned(bytes).ok()?)
-        } else {
-            None
-        };
-        Some(StreamBudget {
-            _total: total,
-            _non_interactive: non_interactive,
-            _bulk_tunnel: bulk_tunnel,
-            _bulk: bulk,
-        })
-    }
 }
 
 impl ReaderTask {
@@ -411,8 +372,8 @@ impl ServiceMultiplexer {
         role: EndpointRole,
         incoming_budget_bytes: usize,
     ) -> Arc<Self> {
-        let streams = Arc::new(Mutex::new(HashMap::new()));
-        let closed = Arc::new(Mutex::new(ClosedStreams::default()));
+        let streams = Arc::new(StdMutex::new(HashMap::new()));
+        let closed = Arc::new(StdMutex::new(ClosedStreams::default()));
         let cleanup = TerminalCleanup::new();
         let (accepted_tx, accepted) = mpsc::channel(128);
         let (fatal_tx, fatal) = watch::channel(None);
@@ -464,25 +425,26 @@ impl ServiceMultiplexer {
         let (failure, failure_changed) = watch::channel(None);
         let state = Arc::new(AtomicU8::new(0));
         let terminal = LaneTerminalState::new(service);
-        let mut streams = self.streams.lock().await;
-        if let Some(message) = self.fatal.borrow().clone() {
-            return Err(self.fatal_error(message));
+        {
+            let mut streams = lock_unpoisoned(&self.streams);
+            if let Some(message) = self.fatal.borrow().clone() {
+                return Err(self.fatal_error(message));
+            }
+            if streams.len() >= MAX_OPEN_STREAMS {
+                return Err(ServiceError::TooManyStreams);
+            }
+            streams.insert(
+                stream,
+                StreamRegistration {
+                    service,
+                    generation,
+                    chunks: sender,
+                    failure: failure.clone(),
+                    state: state.clone(),
+                    terminal: terminal.clone(),
+                },
+            );
         }
-        if streams.len() >= MAX_OPEN_STREAMS {
-            return Err(ServiceError::TooManyStreams);
-        }
-        streams.insert(
-            stream,
-            StreamRegistration {
-                service,
-                generation,
-                chunks: sender,
-                failure: failure.clone(),
-                state: state.clone(),
-                terminal: terminal.clone(),
-            },
-        );
-        drop(streams);
         let mut pending = PendingOpenGuard::new(
             stream,
             service,
@@ -584,8 +546,8 @@ struct PendingOpenGuard {
     service: Service,
     generation: Option<u64>,
     endpoint: Arc<dyn SessionEndpoint>,
-    registrations: Arc<Mutex<HashMap<u64, StreamRegistration>>>,
-    closed: Arc<Mutex<ClosedStreams>>,
+    registrations: Arc<StdMutex<HashMap<u64, StreamRegistration>>>,
+    closed: Arc<StdMutex<ClosedStreams>>,
     cleanup: Arc<TerminalCleanup>,
     failure: watch::Sender<Option<StreamFailure>>,
     state: Arc<AtomicU8>,
@@ -599,8 +561,8 @@ impl PendingOpenGuard {
         service: Service,
         generation: Option<u64>,
         endpoint: Arc<dyn SessionEndpoint>,
-        registrations: Arc<Mutex<HashMap<u64, StreamRegistration>>>,
-        closed: Arc<Mutex<ClosedStreams>>,
+        registrations: Arc<StdMutex<HashMap<u64, StreamRegistration>>>,
+        closed: Arc<StdMutex<ClosedStreams>>,
         cleanup: Arc<TerminalCleanup>,
         failure: watch::Sender<Option<StreamFailure>>,
         state: Arc<AtomicU8>,
@@ -629,11 +591,11 @@ impl PendingOpenGuard {
         }
         self.state.store(STREAM_LOCAL_FIN | STREAM_REMOTE_FIN | STREAM_RESET, Ordering::Release);
         self.failure.send_replace(Some(StreamFailure::Reset(reason.into())));
-        self.closed.lock().await.insert_on(
+        lock_unpoisoned(&self.closed).insert_on(
             self.id,
             rejected_open_tombstone_lane_mask(self.service, open_lane(self.service)),
         );
-        self.registrations.lock().await.remove(&self.id);
+        lock_unpoisoned(&self.registrations).remove(&self.id);
         self.cleanup.spawn(
             self.endpoint.clone(),
             self.generation,
@@ -653,25 +615,19 @@ impl Drop for PendingOpenGuard {
         self.armed = false;
         self.state.store(STREAM_LOCAL_FIN | STREAM_REMOTE_FIN | STREAM_RESET, Ordering::Release);
         self.failure.send_replace(Some(StreamFailure::Reset("service open was cancelled".into())));
-        let registrations = self.registrations.clone();
-        let closed = self.closed.clone();
-        let endpoint = self.endpoint.clone();
-        let cleanup = self.cleanup.clone();
-        let generation = self.generation;
-        let lane = open_lane(self.service);
-        let service = self.service;
-        let id = self.id;
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                closed
-                    .lock()
-                    .await
-                    .insert_on(id, rejected_open_tombstone_lane_mask(service, open_lane(service)));
-                registrations.lock().await.remove(&id);
-                cleanup.spawn(endpoint, generation, lane, id, None);
-            });
-        } else if let Ok(mut registrations) = registrations.try_lock() {
-            registrations.remove(&id);
+        lock_unpoisoned(&self.closed).insert_on(
+            self.id,
+            rejected_open_tombstone_lane_mask(self.service, open_lane(self.service)),
+        );
+        lock_unpoisoned(&self.registrations).remove(&self.id);
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.cleanup.spawn(
+                self.endpoint.clone(),
+                self.generation,
+                open_lane(self.service),
+                self.id,
+                None,
+            );
         }
     }
 }
@@ -681,8 +637,8 @@ pub struct ServiceStream {
     service: Service,
     default_lane: Lane,
     endpoint: Arc<dyn SessionEndpoint>,
-    registrations: Arc<Mutex<HashMap<u64, StreamRegistration>>>,
-    closed: Arc<Mutex<ClosedStreams>>,
+    registrations: Arc<StdMutex<HashMap<u64, StreamRegistration>>>,
+    closed: Arc<StdMutex<ClosedStreams>>,
     cleanup: Arc<TerminalCleanup>,
     receiver: Mutex<StreamReceiver>,
     generation: Option<u64>,
@@ -690,6 +646,12 @@ pub struct ServiceStream {
     state: Arc<AtomicU8>,
     terminal: Arc<LaneTerminalState>,
     outbound: [Mutex<()>; 4],
+}
+
+pub(crate) enum TryReceive {
+    Chunk(StreamChunk),
+    Empty,
+    Closed,
 }
 
 fn outbound_lane_locks() -> [Mutex<()>; 4] {
@@ -741,12 +703,15 @@ impl ServiceStream {
         if closed {
             return Err(ServiceError::Closed);
         }
-        if payload.is_empty() {
+        if payload.len() <= MAX_FRAME_PAYLOAD {
             self.endpoint
                 .send_frame(self.generation, lane, self.id, payload, FrameFlags::empty())
                 .await?;
             return Ok(());
         }
+        // Copy multi-frame chunks so each frame's replay entry owns only its
+        // <= MAX_FRAME_PAYLOAD bytes instead of pinning a multi-MiB parent
+        // allocation until the final chunk is acknowledged.
         for chunk in payload.chunks(MAX_FRAME_PAYLOAD) {
             self.endpoint
                 .send_frame(
@@ -759,6 +724,64 @@ impl ServiceStream {
                 .await?;
         }
         Ok(())
+    }
+
+    fn note_delivered_chunk(&self, receiver: &mut StreamReceiver, chunk: &StreamChunk) {
+        if chunk.finished || chunk.reset {
+            receiver.remote_finished_delivered = true;
+            if is_tunnel(self.service) {
+                let flag =
+                    if chunk.reset { STREAM_REMOTE_FIN | STREAM_RESET } else { STREAM_REMOTE_FIN };
+                self.state.fetch_or(flag, Ordering::AcqRel);
+            } else {
+                let state = STREAM_LOCAL_FIN
+                    | STREAM_REMOTE_FIN
+                    | if chunk.reset { STREAM_RESET } else { 0 };
+                self.state.store(state, Ordering::Release);
+            }
+        }
+    }
+
+    fn handle_closed_receiver(&self, receiver: &mut StreamReceiver) -> Result<(), ServiceError> {
+        let terminal_failure = receiver.failure_changed.borrow().clone();
+        if let Some(failure) = terminal_failure {
+            let error = self.failure_error(failure);
+            drain_failed_receiver(receiver);
+            return Err(error);
+        }
+        let state = self.state.load(Ordering::Acquire);
+        if state & (STREAM_LOCAL_FIN | STREAM_REMOTE_FIN) == STREAM_LOCAL_FIN | STREAM_REMOTE_FIN
+            && state & STREAM_RESET == 0
+        {
+            return Ok(());
+        }
+        Err(ServiceError::Transport("service stream delivery ended without FIN or RESET".into()))
+    }
+
+    pub(crate) fn try_receive(&self) -> Result<TryReceive, ServiceError> {
+        let Ok(mut receiver) = self.receiver.try_lock() else {
+            return Ok(TryReceive::Empty);
+        };
+        let initial_failure = receiver.failure_changed.borrow().clone();
+        if let Some(failure) = initial_failure {
+            let error = self.failure_error(failure);
+            drain_failed_receiver(&mut receiver);
+            return Err(error);
+        }
+        if receiver.remote_finished_delivered {
+            return Ok(TryReceive::Closed);
+        }
+        match receiver.chunks.try_recv() {
+            Ok(chunk) => {
+                self.note_delivered_chunk(&mut receiver, &chunk);
+                Ok(TryReceive::Chunk(chunk))
+            }
+            Err(mpsc::error::TryRecvError::Empty) => Ok(TryReceive::Empty),
+            Err(mpsc::error::TryRecvError::Disconnected) => {
+                self.handle_closed_receiver(&mut receiver)?;
+                Ok(TryReceive::Closed)
+            }
+        }
     }
 
     pub async fn receive(&self) -> Result<Option<StreamChunk>, ServiceError> {
@@ -793,40 +816,12 @@ impl ServiceStream {
                 return Err(error);
             }
         };
-        if chunk.is_none() {
-            let terminal_failure = receiver.failure_changed.borrow().clone();
-            if let Some(failure) = terminal_failure {
-                let error = self.failure_error(failure);
-                drain_failed_receiver(&mut receiver);
-                return Err(error);
-            }
-            let state = self.state.load(Ordering::Acquire);
-            if state & (STREAM_LOCAL_FIN | STREAM_REMOTE_FIN)
-                == STREAM_LOCAL_FIN | STREAM_REMOTE_FIN
-                && state & STREAM_RESET == 0
-            {
-                return Ok(None);
-            }
-            return Err(ServiceError::Transport(
-                "service stream delivery ended without FIN or RESET".into(),
-            ));
-        }
-        if let Some(chunk) = &chunk
-            && (chunk.finished || chunk.reset)
-        {
-            receiver.remote_finished_delivered = true;
-            if is_tunnel(self.service) {
-                let flag =
-                    if chunk.reset { STREAM_REMOTE_FIN | STREAM_RESET } else { STREAM_REMOTE_FIN };
-                self.state.fetch_or(flag, Ordering::AcqRel);
-            } else {
-                let state = STREAM_LOCAL_FIN
-                    | STREAM_REMOTE_FIN
-                    | if chunk.reset { STREAM_RESET } else { 0 };
-                self.state.store(state, Ordering::Release);
-            }
-        }
-        Ok(chunk)
+        let Some(chunk) = chunk else {
+            self.handle_closed_receiver(&mut receiver)?;
+            return Ok(None);
+        };
+        self.note_delivered_chunk(&mut receiver, &chunk);
+        Ok(Some(chunk))
     }
 
     pub async fn close(&self) -> Result<(), ServiceError> {
@@ -861,8 +856,8 @@ impl ServiceStream {
         let previous = self.state.fetch_or(committed, Ordering::AcqRel);
         if !is_tunnel(self.service) || previous & STREAM_REMOTE_FIN != 0 {
             let lane_mask = lanes.iter().fold(0, |mask, lane| mask | lane_bit(*lane));
-            self.closed.lock().await.insert_on(self.id, lane_mask);
-            self.registrations.lock().await.remove(&self.id);
+            lock_unpoisoned(&self.closed).insert_on(self.id, lane_mask);
+            lock_unpoisoned(&self.registrations).remove(&self.id);
         }
         Ok(())
     }
@@ -932,35 +927,18 @@ impl Drop for ServiceStream {
         } else {
             previous & (STREAM_LOCAL_FIN | STREAM_REMOTE_FIN | STREAM_RESET) != 0
         };
-        let registrations = self.registrations.clone();
-        let closed = self.closed.clone();
-        let endpoint = self.endpoint.clone();
-        let cleanup = self.cleanup.clone();
-        let generation = self.generation;
-        let lane = reset_lane(self.service);
-        let id = self.id;
-        let state = self.state.clone();
-        let service = self.service;
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                closed.lock().await.insert_on(id, legal_tombstone_lane_mask(service));
-                registrations.lock().await.remove(&id);
-                if !complete {
-                    cleanup.spawn(endpoint, generation, lane, id, Some((state, service)));
-                }
-            });
-        } else if let Ok(mut registrations) = registrations.try_lock() {
-            registrations.remove(&id);
+        lock_unpoisoned(&self.closed).insert_on(self.id, legal_tombstone_lane_mask(self.service));
+        lock_unpoisoned(&self.registrations).remove(&self.id);
+        if !complete && tokio::runtime::Handle::try_current().is_ok() {
+            self.cleanup.spawn(
+                self.endpoint.clone(),
+                self.generation,
+                reset_lane(self.service),
+                self.id,
+                Some((self.state.clone(), self.service)),
+            );
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) struct StreamBudget {
-    _total: OwnedSemaphorePermit,
-    _non_interactive: Option<OwnedSemaphorePermit>,
-    _bulk_tunnel: Option<OwnedSemaphorePermit>,
-    _bulk: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Debug)]
@@ -1002,7 +980,7 @@ async fn reader_loop(reader: ReaderLoop) {
                     break;
                 }
                 let current_generation = *generation.borrow();
-                reset_tunnel_streams(&streams, current_generation).await;
+                reset_tunnel_streams(&streams, current_generation);
                 continue;
             }
             received = endpoint.receive_frame() => received,
@@ -1050,7 +1028,7 @@ async fn reader_loop(reader: ReaderLoop) {
             if stream_generation.is_some() && frame.generation != *generation.borrow() {
                 continue;
             }
-            if closed.lock().await.ids.contains(&frame.stream) {
+            if lock_unpoisoned(&closed).ids.contains(&frame.stream) {
                 let _ =
                     fatal.send(Some(format!("closed stream {} was opened again", frame.stream)));
                 break;
@@ -1059,10 +1037,10 @@ async fn reader_loop(reader: ReaderLoop) {
             let (failure, failure_changed) = watch::channel(None);
             let state = Arc::new(AtomicU8::new(0));
             let terminal = LaneTerminalState::new(control.0);
-            let mut table = streams.lock().await;
+            let mut table = lock_unpoisoned(&streams);
             if table.len() >= MAX_OPEN_STREAMS {
                 drop(table);
-                closed.lock().await.insert_on(
+                lock_unpoisoned(&closed).insert_on(
                     frame.stream,
                     rejected_open_tombstone_lane_mask(control.0, frame.lane),
                 );
@@ -1120,11 +1098,11 @@ async fn reader_loop(reader: ReaderLoop) {
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Closed(_)) => break,
                 Err(mpsc::error::TrySendError::Full(incoming)) => {
-                    closed.lock().await.insert_on(
+                    lock_unpoisoned(&closed).insert_on(
                         frame.stream,
                         rejected_open_tombstone_lane_mask(control.0, frame.lane),
                     );
-                    if let Some(registration) = streams.lock().await.remove(&frame.stream) {
+                    if let Some(registration) = lock_unpoisoned(&streams).remove(&frame.stream) {
                         fail_registration(
                             registration,
                             StreamFailure::Reset("too many pending service streams".into()),
@@ -1142,156 +1120,166 @@ async fn reader_loop(reader: ReaderLoop) {
             }
             continue;
         }
-        let registration = streams.lock().await.get(&frame.stream).map(|registration| {
-            (
-                registration.service,
-                registration.generation,
-                registration.chunks.clone(),
-                registration.state.clone(),
-                registration.terminal.clone(),
-            )
-        });
-        let Some((service, stream_generation, sender, state, terminal)) = registration else {
-            // RESET is idempotent. A cancelled local OPEN can enqueue its
-            // cleanup RESET before the peer has observed the OPEN.
-            if frame.flags.contains(FrameFlags::RESET) || frame.flags.contains(FrameFlags::FIN) {
-                continue;
-            }
-            if closed.lock().await.contains_on(frame.stream, frame.lane) {
-                continue;
-            }
-            if frame.lane == Lane::Tunnel && frame.generation != *generation.borrow() {
-                continue;
-            }
-            let _ = fatal.send(Some(format!("frame for unknown stream {}", frame.stream)));
-            break;
-        };
-        if is_tunnel(service)
-            && (frame.lane != Lane::Tunnel || stream_generation != Some(frame.generation))
-        {
-            let _ = fatal.send(Some("tunnel stream frame crossed its generation boundary".into()));
-            break;
-        }
-        if service == Service::MuxControl && frame.lane == Lane::Tunnel {
-            reset_registered_stream(
-                &streams,
-                &closed,
-                frame.stream,
-                frame.lane,
-                "mux-control frame used the tunnel lane",
-            )
-            .await;
-            cleanup.spawn(endpoint.clone(), stream_generation, Lane::Tunnel, frame.stream, None);
-            continue;
-        }
+        // Handle normal data frames under one short StdMutex borrow without
+        // cloning StreamRegistration's Arcs (chunks, state, terminal).
         let inbound_lane = lane_bit(frame.lane);
-        if terminal.remote.load(Ordering::Acquire) & inbound_lane != 0 {
-            if frame.flags.contains(FrameFlags::FIN)
-                && !frame.flags.contains(FrameFlags::RESET)
-                && frame.payload.is_empty()
-            {
-                continue;
-            }
-            reset_registered_stream(
-                &streams,
-                &closed,
-                frame.stream,
-                frame.lane,
-                "peer sent a frame after FIN on the same lane",
-            )
-            .await;
-            cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
-            continue;
-        }
         let reset = frame.flags.contains(FrameFlags::RESET);
-        if reset {
-            reset_registered_stream(
-                &streams,
-                &closed,
-                frame.stream,
-                frame.lane,
-                "remote peer reset the stream",
-            )
-            .await;
-            continue;
-        }
         let lane_finished = frame.flags.contains(FrameFlags::FIN);
-        let finished = if lane_finished {
-            let remote = terminal.remote.fetch_or(inbound_lane, Ordering::AcqRel) | inbound_lane;
-            terminal.required == 0 || remote & terminal.required == terminal.required
-        } else {
-            false
-        };
-        if lane_finished && !finished && frame.payload.is_empty() {
-            continue;
+        enum DispatchAction {
+            Done,
+            Unknown,
+            Fatal(&'static str),
+            Reset { reason: &'static str, generation: Option<u64>, send_cleanup: bool, lane: Lane },
+            RemoveAndTombstone { service: Service },
         }
-        let accounted_bytes = frame.payload.len().max(MIN_BUFFERED_FRAME_ACCOUNTING_BYTES);
-        let Ok(accounted_bytes) = u32::try_from(accounted_bytes) else {
-            reset_registered_stream(
-                &streams,
-                &closed,
-                frame.stream,
-                frame.lane,
-                "incoming frame length exceeded the stream budget representation",
-            )
-            .await;
-            continue;
-        };
-        let budget = match incoming_budget.try_acquire(frame.lane, accounted_bytes) {
-            Some(budget) => budget,
-            None => {
-                reset_registered_stream(
-                    &streams,
-                    &closed,
-                    frame.stream,
-                    frame.lane,
-                    "incoming stream byte budget was exhausted",
-                )
-                .await;
-                cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
-                continue;
+        let action = {
+            let table = lock_unpoisoned(&streams);
+            match table.get(&frame.stream) {
+                None => DispatchAction::Unknown,
+                Some(registration) => {
+                    let service = registration.service;
+                    let stream_generation = registration.generation;
+                    if is_tunnel(service)
+                        && (frame.lane != Lane::Tunnel
+                            || stream_generation != Some(frame.generation))
+                    {
+                        DispatchAction::Fatal("tunnel stream frame crossed its generation boundary")
+                    } else if service == Service::MuxControl && frame.lane == Lane::Tunnel {
+                        DispatchAction::Reset {
+                            reason: "mux-control frame used the tunnel lane",
+                            generation: stream_generation,
+                            send_cleanup: true,
+                            lane: Lane::Tunnel,
+                        }
+                    } else if registration.terminal.remote.load(Ordering::Acquire) & inbound_lane
+                        != 0
+                    {
+                        if lane_finished && !reset && frame.payload.is_empty() {
+                            DispatchAction::Done
+                        } else {
+                            DispatchAction::Reset {
+                                reason: "peer sent a frame after FIN on the same lane",
+                                generation: stream_generation,
+                                send_cleanup: true,
+                                lane: frame.lane,
+                            }
+                        }
+                    } else if reset {
+                        DispatchAction::Reset {
+                            reason: "remote peer reset the stream",
+                            generation: stream_generation,
+                            send_cleanup: false,
+                            lane: frame.lane,
+                        }
+                    } else {
+                        let finished = if lane_finished {
+                            let remote = registration
+                                .terminal
+                                .remote
+                                .fetch_or(inbound_lane, Ordering::AcqRel)
+                                | inbound_lane;
+                            registration.terminal.required == 0
+                                || remote & registration.terminal.required
+                                    == registration.terminal.required
+                        } else {
+                            false
+                        };
+                        if lane_finished && !finished && frame.payload.is_empty() {
+                            DispatchAction::Done
+                        } else {
+                            let accounted_bytes =
+                                frame.payload.len().max(MIN_BUFFERED_FRAME_ACCOUNTING_BYTES);
+                            match u32::try_from(accounted_bytes) {
+                                Err(_) => DispatchAction::Reset {
+                                    reason: "incoming frame length exceeded the stream budget representation",
+                                    generation: stream_generation,
+                                    send_cleanup: false,
+                                    lane: frame.lane,
+                                },
+                                Ok(accounted_bytes) => {
+                                    match incoming_budget.try_acquire(frame.lane, accounted_bytes) {
+                                        None => DispatchAction::Reset {
+                                            reason: "incoming stream byte budget was exhausted",
+                                            generation: stream_generation,
+                                            send_cleanup: true,
+                                            lane: frame.lane,
+                                        },
+                                        Some(budget) => {
+                                            let chunk = StreamChunk {
+                                                lane: frame.lane,
+                                                sequence: frame.sequence,
+                                                payload: frame.payload,
+                                                finished,
+                                                reset,
+                                                budget: Some(budget),
+                                            };
+                                            let prior_state = if finished {
+                                                registration
+                                                    .state
+                                                    .fetch_or(STREAM_REMOTE_FIN, Ordering::AcqRel)
+                                            } else {
+                                                registration.state.load(Ordering::Acquire)
+                                            };
+                                            match registration.chunks.try_send(chunk) {
+                                                Ok(()) if !finished => DispatchAction::Done,
+                                                Ok(())
+                                                    if !is_tunnel(service)
+                                                        || reset
+                                                        || prior_state & STREAM_LOCAL_FIN != 0 =>
+                                                {
+                                                    DispatchAction::RemoveAndTombstone { service }
+                                                }
+                                                Ok(()) => DispatchAction::Done,
+                                                Err(mpsc::error::TrySendError::Closed(_)) => {
+                                                    DispatchAction::RemoveAndTombstone { service }
+                                                }
+                                                Err(mpsc::error::TrySendError::Full(_)) => {
+                                                    DispatchAction::Reset {
+                                                        reason: "incoming stream delivery queue was full",
+                                                        generation: stream_generation,
+                                                        send_cleanup: true,
+                                                        lane: frame.lane,
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         };
-        let chunk = StreamChunk {
-            lane: frame.lane,
-            sequence: frame.sequence,
-            payload: frame.payload,
-            finished,
-            reset,
-            budget: Some(budget),
-        };
-        let prior_state = if finished {
-            state.fetch_or(STREAM_REMOTE_FIN, Ordering::AcqRel)
-        } else {
-            state.load(Ordering::Acquire)
-        };
-        match sender.try_send(chunk) {
-            Ok(()) if !finished => {}
-            Ok(()) if !is_tunnel(service) || reset || prior_state & STREAM_LOCAL_FIN != 0 => {
-                streams.lock().await.remove(&frame.stream);
-                closed
-                    .lock()
-                    .await
+        match action {
+            DispatchAction::Done => {}
+            DispatchAction::Unknown => {
+                if reset || lane_finished {
+                    continue;
+                }
+                if lock_unpoisoned(&closed).contains_on(frame.stream, frame.lane) {
+                    continue;
+                }
+                if frame.lane == Lane::Tunnel && frame.generation != *generation.borrow() {
+                    continue;
+                }
+                let _ = fatal.send(Some(format!("frame for unknown stream {}", frame.stream)));
+                break;
+            }
+            DispatchAction::Fatal(message) => {
+                let _ = fatal.send(Some(message.into()));
+                break;
+            }
+            DispatchAction::Reset { reason, generation, send_cleanup, lane } => {
+                reset_registered_stream(&streams, &closed, frame.stream, frame.lane, reason);
+                if send_cleanup {
+                    cleanup.spawn(endpoint.clone(), generation, lane, frame.stream, None);
+                }
+            }
+            DispatchAction::RemoveAndTombstone { service } => {
+                lock_unpoisoned(&streams).remove(&frame.stream);
+                lock_unpoisoned(&closed)
                     .insert_on(frame.stream, tombstone_lane_mask(service, frame.lane));
-            }
-            Ok(()) => {}
-            Err(mpsc::error::TrySendError::Closed(_)) => {
-                streams.lock().await.remove(&frame.stream);
-                closed
-                    .lock()
-                    .await
-                    .insert_on(frame.stream, tombstone_lane_mask(service, frame.lane));
-            }
-            Err(mpsc::error::TrySendError::Full(_)) => {
-                reset_registered_stream(
-                    &streams,
-                    &closed,
-                    frame.stream,
-                    frame.lane,
-                    "incoming stream delivery queue was full",
-                )
-                .await;
-                cleanup.spawn(endpoint.clone(), stream_generation, frame.lane, frame.stream, None);
             }
         }
     }
@@ -1303,22 +1291,22 @@ async fn reader_loop(reader: ReaderLoop) {
     } else {
         StreamFailure::Transport(message)
     };
-    fail_all_streams(&streams, failure).await;
+    fail_all_streams(&streams, failure);
 }
 
-async fn reset_registered_stream(
-    streams: &Mutex<HashMap<u64, StreamRegistration>>,
-    closed: &Mutex<ClosedStreams>,
+fn reset_registered_stream(
+    streams: &StdMutex<HashMap<u64, StreamRegistration>>,
+    closed: &StdMutex<ClosedStreams>,
     stream: u64,
     lane: Lane,
     reason: &str,
 ) -> bool {
-    let registration = streams.lock().await.remove(&stream);
+    let registration = lock_unpoisoned(streams).remove(&stream);
     let lane_mask = registration
         .as_ref()
         .map(|registration| rejected_open_tombstone_lane_mask(registration.service, lane))
         .unwrap_or_else(|| lane_bit(lane));
-    closed.lock().await.insert_on(stream, lane_mask);
+    lock_unpoisoned(closed).insert_on(stream, lane_mask);
     if let Some(registration) = registration {
         fail_registration(registration, StreamFailure::Reset(reason.into()));
         true
@@ -1327,12 +1315,9 @@ async fn reset_registered_stream(
     }
 }
 
-async fn fail_all_streams(
-    streams: &Mutex<HashMap<u64, StreamRegistration>>,
-    failure: StreamFailure,
-) {
+fn fail_all_streams(streams: &StdMutex<HashMap<u64, StreamRegistration>>, failure: StreamFailure) {
     let registrations =
-        streams.lock().await.drain().map(|(_, registration)| registration).collect::<Vec<_>>();
+        lock_unpoisoned(streams).drain().map(|(_, registration)| registration).collect::<Vec<_>>();
     for registration in registrations {
         fail_registration(registration, failure.clone());
     }
@@ -1377,7 +1362,7 @@ async fn send_reset_or_close_session(
         // `reset_deadline`, so a wedged peer still closes the session then.
         let mut bound = deadline;
         let sent = loop {
-            match tokio::time::timeout_at(bound, &mut send).await {
+            match crate::timeout_at(bound, &mut send).await {
                 Ok(sent) => break Ok(sent),
                 Err(_)
                     if endpoint.carrier_recovering()
@@ -1479,9 +1464,9 @@ fn terminal_send_is_carrier_loss(error: &ServiceError) -> bool {
     }
 }
 
-async fn reset_tunnel_streams(streams: &Mutex<HashMap<u64, StreamRegistration>>, generation: u64) {
+fn reset_tunnel_streams(streams: &StdMutex<HashMap<u64, StreamRegistration>>, generation: u64) {
     let registrations = {
-        let mut streams = streams.lock().await;
+        let mut streams = lock_unpoisoned(streams);
         let stale = streams
             .iter()
             .filter(|(_, registration)| {

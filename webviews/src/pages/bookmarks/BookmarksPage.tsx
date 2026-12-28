@@ -63,6 +63,7 @@ const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 function plain(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
   return !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
@@ -187,14 +188,16 @@ export function BookmarksPage({
     row?.focus();
   }, [snap.focus]);
 
-  const listKeys = (event: KeyboardEvent) => {
+  const listKeys = (event: KeyboardEvent, allowShiftRange = true) => {
     if (!plain(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (event.shiftKey && !allowShiftRange) return;
       const next = moveSelection(rows, snap.focus, event.key === "ArrowDown" ? 1 : -1);
       const fromRow = event.target instanceof Element && event.target.closest(".bm-row") !== null;
       focusFollows.current = fromRow && next !== undefined && next !== snap.focus;
       store.select(next, event.shiftKey ? "range" : "single");
     } else if (event.key === "Enter") {
+      if (event.shiftKey) return;
       const node = focusIndex >= 0 ? rows[focusIndex] : undefined;
       if (!node) return;
       store.activate(node);
@@ -204,21 +207,26 @@ export function BookmarksPage({
 
   // Delete and Backspace remove the selection only from the list itself: in the field they edit text.
   const listOnlyKeys = (event: KeyboardEvent) => {
-    if (plain(event) && (event.key === "Delete" || event.key === "Backspace") && snap.selection.length > 0) {
+    if (
+      plain(event) &&
+      !event.shiftKey &&
+      (event.key === "Delete" || event.key === "Backspace") &&
+      snap.selection.length > 0
+    ) {
       event.preventDefault();
       void store.deleteSelection();
       return;
     }
-    listKeys(event);
+    listKeys(event, true);
   };
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (plain(event) && event.key === "Escape" && snap.text) {
+    if (plain(event) && !event.shiftKey && event.key === "Escape" && snap.text) {
       store.setText("");
       event.preventDefault();
       return;
     }
-    listKeys(event);
+    listKeys(event, false);
   };
 
   // Drag: a row of the selection carries the whole selection; any other row carries itself.

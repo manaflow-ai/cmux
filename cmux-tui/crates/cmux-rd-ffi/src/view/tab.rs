@@ -138,10 +138,11 @@ impl TabRecord {
         for (name, value) in parts.query_items() {
             let Some(index) = NAMES.iter().position(|n| *n == name) else { continue };
             let value = value?;
-            if fields[index].is_some() {
+            let slot = fields.get_mut(index)?;
+            if slot.is_some() {
                 return None;
             }
-            fields[index] = Some(value);
+            *slot = Some(value);
         }
         let [host, target, mode, via, port] = fields;
         let host = host?;
@@ -216,15 +217,18 @@ fn encode_query(value: &str) -> String {
 
 fn decode_percent(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Some(text.to_owned());
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
+    while let Some(&b) = bytes.get(i) {
+        if b == b'%' {
             let hex = text.get(i + 1..i + 3)?;
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
-            out.push(bytes[i]);
+            out.push(b);
             i += 1;
         }
     }

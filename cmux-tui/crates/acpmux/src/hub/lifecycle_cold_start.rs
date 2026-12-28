@@ -431,18 +431,7 @@ impl Hub {
                 // An agent CLI that refuses to start signed out exits before it answers
                 // `initialize` ("agent process closed (grok): Authentication required"): typed
                 // the same as a `session/new` auth_required, so the start names it (hq#11225).
-                let mut e = Self::explain_start_failure(session, e).await;
-                if !session
-                    .credential
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .as_ref()
-                    .and_then(crate::agent_credentials::AgentCredential::key_provider)
-                    .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
-                    && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
-                {
-                    self.record_start_refusal(&meta.harness, e.message.clone()).await;
-                }
+                let (e, _) = self.classify_start_auth_failure(session, &meta.harness, e).await;
                 return Err(e);
             }
         };
@@ -693,6 +682,15 @@ impl Hub {
                         if family == "cloud-v2" && !cloud_v2_unstarted_missing(&meta, &e) {
                             return Err(Self::explain_start_failure(session, e).await);
                         }
+                        // An auth/sign-in refusal during `session/resume` or `session/load` is not
+                        // evidence that the conversation is gone: fail fast without falling
+                        // through to `session/new` so a brief sleep/wake or OAuth hiccup preserves
+                        // `agent_session_id` instead of creating a fresh session.
+                        let (explained, is_auth) =
+                            self.classify_start_auth_failure(session, &meta.harness, e).await;
+                        if is_auth {
+                            return Err(explained);
+                        }
                         false
                     }
                 }
@@ -712,20 +710,7 @@ impl Hub {
                 Err(e) => {
                     // An agent with no sign-in answers with ACP's auth_required: typed, so the
                     // start names the agent and its sign-in, not a bare refusal (hq#11225).
-                    let mut e = Self::explain_start_failure(session, e).await;
-                    if !session
-                        .credential
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .as_ref()
-                        .and_then(crate::agent_credentials::AgentCredential::key_provider)
-                        .is_some_and(|provider| {
-                            crate::recovery::start_connection_key(&mut e, provider)
-                        })
-                        && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
-                    {
-                        self.record_start_refusal(&meta.harness, e.message.clone()).await;
-                    }
+                    let (e, _) = self.classify_start_auth_failure(session, &meta.harness, e).await;
                     return Err(e);
                 }
             };

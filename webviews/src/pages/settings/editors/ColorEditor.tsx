@@ -1,3 +1,4 @@
+import { getMediaQuery } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useEffect, useState } from "react";
 import { Input } from "../../../ui/Input";
@@ -60,10 +61,7 @@ function readThemeVar(name: string): RGB | null {
 function isDarkAppearance(): boolean {
   const bg = readThemeVar("--cmux-window-background") ?? readThemeVar("--cmux-surface-background");
   if (bg) return luminance(bg) <= 0.5;
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches;
-  }
-  return false;
+  return getMediaQuery("(prefers-color-scheme: dark)")?.matches ?? false;
 }
 
 /** Resolved #RRGGBB default for a Chief bubble color (matches HomeThemePalette + HomePalette). */
@@ -141,7 +139,7 @@ export function ColorEditor({ row, value, disabled, labelId }: EditorProps) {
   useEffect(() => {
     if (!isBubbleColor || typeof window === "undefined") return;
     const bump = () => setThemeTick((n) => n + 1);
-    const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const media = getMediaQuery("(prefers-color-scheme: dark)");
     media?.addEventListener?.("change", bump);
     const stopRoot = observeRootAttributes(
       typeof document !== "undefined" ? document : undefined,

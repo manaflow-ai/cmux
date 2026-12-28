@@ -36,7 +36,7 @@ fn parse(args: Vec<OsString>) -> Result<Options, String> {
     while let Some(arg) = values.get(index) {
         match arg.as_str() {
             "--handoff-fd" => {
-                index += 1;
+                index = index.saturating_add(1);
                 let value = values.get(index).ok_or("--handoff-fd needs a value")?;
                 let fd = value.parse::<i32>().map_err(|_| "invalid --handoff-fd")?;
                 if fd <= 2 {
@@ -47,7 +47,7 @@ fn parse(args: Vec<OsString>) -> Result<Options, String> {
                 }
             }
             "--proxy-port" => {
-                index += 1;
+                index = index.saturating_add(1);
                 let value = values.get(index).ok_or("--proxy-port needs a value")?;
                 let port = value.parse::<u16>().map_err(|_| "invalid --proxy-port")?;
                 if proxy_port.replace(port).is_some() {
@@ -55,7 +55,7 @@ fn parse(args: Vec<OsString>) -> Result<Options, String> {
                 }
             }
             "--api-port" => {
-                index += 1;
+                index = index.saturating_add(1);
                 let value = values.get(index).ok_or("--api-port needs a value")?;
                 let port = value.parse::<u16>().map_err(|_| "invalid --api-port")?;
                 if api_port.replace(port).is_some() {
@@ -63,16 +63,16 @@ fn parse(args: Vec<OsString>) -> Result<Options, String> {
                 }
             }
             "--" => {
-                index += 1;
+                index = index.saturating_add(1);
                 let program = values.get(index).cloned().ok_or("missing program after --")?;
-                let args = values.get(index + 1..).unwrap_or_default().to_vec();
+                let args = values.get(index.saturating_add(1)..).unwrap_or_default().to_vec();
                 let handoff_fd = handoff_fd.ok_or("missing --handoff-fd")?;
                 let proxy_port = proxy_port.ok_or("missing --proxy-port")?;
                 return Ok(Options { handoff_fd, proxy_port, api_port, program, args });
             }
             other => return Err(format!("unexpected argument {other:?}")),
         }
-        index += 1;
+        index = index.saturating_add(1);
     }
     Err("missing -- and program".into())
 }
@@ -89,7 +89,9 @@ fn send_handoff(fd: RawFd, listeners: &[RawFd], proxy: u16, api: Option<u16>) ->
     let mut iov =
         libc::iovec { iov_base: payload.as_ptr() as *mut libc::c_void, iov_len: payload.len() };
     let fd_bytes = size_of_val(listeners);
-    let control_len = unsafe { libc::CMSG_SPACE(fd_bytes as u32) as usize };
+    let fd_bytes_u32 =
+        u32::try_from(fd_bytes).map_err(|_| io::Error::other("control too large"))?;
+    let control_len = unsafe { libc::CMSG_SPACE(fd_bytes_u32) as usize };
     // usize storage provides cmsghdr alignment as well as enough space.
     let mut control = vec![0usize; control_len.div_ceil(size_of::<usize>())];
     // SAFETY: control is aligned, CMSG_SPACE-sized and lives through sendmsg.
@@ -97,7 +99,7 @@ fn send_handoff(fd: RawFd, listeners: &[RawFd], proxy: u16, api: Option<u16>) ->
         let header = control.as_mut_ptr().cast::<libc::cmsghdr>();
         (*header).cmsg_level = libc::SOL_SOCKET;
         (*header).cmsg_type = libc::SCM_RIGHTS;
-        (*header).cmsg_len = libc::CMSG_LEN(fd_bytes as u32) as _;
+        (*header).cmsg_len = libc::CMSG_LEN(fd_bytes_u32) as _;
         ptr::copy_nonoverlapping(
             listeners.as_ptr().cast::<u8>(),
             libc::CMSG_DATA(header),
@@ -112,7 +114,7 @@ fn send_handoff(fd: RawFd, listeners: &[RawFd], proxy: u16, api: Option<u16>) ->
         if sent < 0 {
             return Err(io::Error::last_os_error());
         }
-        if sent as usize != payload.len() {
+        if usize::try_from(sent).ok() != Some(payload.len()) {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "short handoff message"));
         }
     }
@@ -203,7 +205,7 @@ fn exec_program(program: String, args: Vec<String>) -> ! {
         fail("program path must be absolute", 125);
     }
     let program = CString::new(program).unwrap_or_else(|_| fail("program contains NUL", 125));
-    let mut argv = Vec::with_capacity(args.len() + 2);
+    let mut argv = Vec::with_capacity(args.len().saturating_add(2));
     argv.push(program.clone());
     for arg in args {
         argv.push(CString::new(arg).unwrap_or_else(|_| fail("argument contains NUL", 125)));

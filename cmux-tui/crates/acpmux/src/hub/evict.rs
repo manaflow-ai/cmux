@@ -676,6 +676,7 @@ impl Hub {
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.forget_read_profile(&id);
         self.store.forget_evicted(&id);
         self.chat_activity_cache.invalidate();
         // Evicted rows are served from the packed `Evicted` tier; drop any uncompressed list/full

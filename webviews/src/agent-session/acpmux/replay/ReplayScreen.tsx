@@ -16,6 +16,18 @@ import {
 import "./replay.css";
 import { rangeDrag } from "../../../ui/rangeRelease";
 
+function startReplayLoop(step: (deltaMs: number) => boolean): () => void {
+  let last = performance.now();
+  let frame = 0;
+  const tick = (now: number) => {
+    const delta = now - last;
+    last = now;
+    if (step(delta)) frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  return () => cancelAnimationFrame(frame);
+}
+
 type Loaded = { client: AcpmuxDirectClient; timeline: ReplayTimeline };
 
 /// How far the arrow keys move replay time.
@@ -94,15 +106,15 @@ export function ReplayScreen({
     if (!ready) return;
     showAt(ready, time, scrub, setSecond, setForkSeq);
     if (!playing) return;
-    let last = performance.now();
-    let frame = requestAnimationFrame(function tick(now) {
-      time.current = Math.min(time.current + (now - last) * speed, ready.timeline.duration);
-      last = now;
+    return startReplayLoop((delta) => {
+      time.current = Math.min(time.current + delta * speed, ready.timeline.duration);
       showAt(ready, time, scrub, setSecond, setForkSeq);
-      if (time.current >= ready.timeline.duration) setPlaying(false);
-      else frame = requestAnimationFrame(tick);
+      if (time.current >= ready.timeline.duration) {
+        setPlaying(false);
+        return false;
+      }
+      return true;
     });
-    return () => cancelAnimationFrame(frame);
   }, [ready, playing, speed]);
 
   const seek = (to: number) => {
@@ -123,11 +135,26 @@ export function ReplayScreen({
   const speeds: readonly number[] = REPLAY_SPEEDS;
   const nextSpeed = () => setSpeed(speeds[(speeds.indexOf(speed) + 1) % speeds.length]!);
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!ready || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      !ready ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
+    if (event.shiftKey && (event.key === " " || event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
     const target = event.target as HTMLElement;
     // A focused control keeps its own keys: Space and Enter press a button, arrows move the
     // scrubber, and a text field keeps every key.
-    if (target.closest("textarea, select, [contenteditable]")) return;
+    if (
+      target.closest(
+        'textarea, select, [contenteditable], input:not([type="range"]):not([type="button"]):not([type="checkbox"]):not([type="radio"])',
+      )
+    )
+      return;
     if (target.closest("button") && (event.key === " " || event.key === "Enter")) return;
     if (target.closest("input") && event.key.startsWith("Arrow")) return;
     const action: Record<string, () => void> = {

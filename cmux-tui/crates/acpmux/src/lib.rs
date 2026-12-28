@@ -53,6 +53,7 @@ pub fn manifest_path(suffix: &'static str) -> &'static str {
 
 pub mod abi_compat;
 pub mod abi_hello;
+pub(crate) mod block_on;
 pub(crate) mod fast_mutex;
 pub use acpmux_sandbox::accept_errors;
 pub mod account_lifecycle;
@@ -714,3 +715,5 @@ pub mod model_catalog;
 /// The per-host model-name hot patch (`$ACPMUX_HOME/model-aliases.json`), read by
 /// `model_catalog::canonical_model`.
 pub mod model_hot_patch;
+
+pub(crate) use cmux_deadline::{timeout, timeout_at};

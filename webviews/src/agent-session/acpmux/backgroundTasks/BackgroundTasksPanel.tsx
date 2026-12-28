@@ -807,7 +807,9 @@ function WorkflowAgentTranscript({
   const notice = transcript.rows?.find((row) => row.kind === "notice")?.text;
   // Older history, a page at a time, from the transcript's top (the hook's loader changes each render).
   const loader = useRef(transcript.loadOlder);
-  loader.current = transcript.loadOlder;
+  useLayoutEffect(() => {
+    loader.current = transcript.loadOlder;
+  }, [transcript.loadOlder]);
   const loadOlder = useCallback(() => loader.current(), []);
   return (
     <SubagentTranscript
@@ -860,7 +862,18 @@ function PanelFrame({
       data-expanded={expanded || undefined}
       // ui-allow: Escape steps back out of a transcript, else closes the panel
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || !(back || onClose)) return;
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          !(back || onClose)
+        )
+          return;
         event.preventDefault();
         if (back) back();
         else onClose?.();
@@ -1230,7 +1243,7 @@ function CommandItem({
     setOpenedAt(openAt);
     setOpen(true);
   }
-  const fold = useFold(open);
+  const { present: foldPresent, ref: foldRef } = useFold(open);
   const item = useRef<HTMLDivElement>(null);
   // Brought into view once per request, before the paint, so the list never shows it elsewhere first.
   useLayoutEffect(() => {
@@ -1259,8 +1272,8 @@ function CommandItem({
         time={<Clock className="acpmux-bg__time" text={took ?? ""} />}
         stop={<StopSlot target={task.stop} name={task.title} onStop={onStop} />}
       />
-      {fold.present && (
-        <div ref={fold.ref} className="cv-fold acpmux-bg__command-body">
+      {foldPresent && (
+        <div ref={foldRef} className="cv-fold acpmux-bg__command-body">
           {/* The command (muted: the row's title names it), its $ under the row's glyph, and at the line's
               end Copy output (only when there is output) and Open in terminal, the last word on the block's
               right edge; then its output in the text colour; then a non-zero exit. */}

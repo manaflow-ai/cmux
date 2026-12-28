@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// Reverts in a repository (D3, ``AgentPaneGitDiscard``): whole files, one hunk, and Undo of a hunk.
@@ -60,26 +60,31 @@ struct DiffRevertState {
     static let maximumUndoBytes = 4 << 20
 
     private(set) var undos: [DiffRevertUndo] = []
+    private var totalUndoBytes = 0
     /// The key or mouse event (its `systemUptime`) the last revert spent: one event, one revert.
     var spentGesture: TimeInterval?
     var running = false
 
     mutating func push(_ undo: DiffRevertUndo) {
         undos.append(undo)
-        while undos.count > Self.maximumUndos || undos.reduce(0, { $0 + $1.undo.patch.utf8.count }) > Self.maximumUndoBytes {
-            undos.removeFirst()
+        totalUndoBytes += undo.undo.patch.utf8.count
+        while undos.count > Self.maximumUndos || totalUndoBytes > Self.maximumUndoBytes {
+            totalUndoBytes -= undos.removeFirst().undo.patch.utf8.count
         }
     }
 
     /// Removes and answers the hunk `token` names, when it was reverted in `repository`.
     mutating func take(_ token: String, in repository: String) -> DiffRevertUndo? {
         guard let index = undos.firstIndex(where: { $0.token == token && $0.repository == repository }) else { return nil }
-        return undos.remove(at: index)
+        let removed = undos.remove(at: index)
+        totalUndoBytes -= removed.undo.patch.utf8.count
+        return removed
     }
 
     /// A new repository: nothing reverted in the old one can come back here.
     mutating func reset() {
         undos.removeAll()
+        totalUndoBytes = 0
     }
 }
 

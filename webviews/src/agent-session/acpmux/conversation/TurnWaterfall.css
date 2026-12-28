@@ -41,11 +41,11 @@
   border-bottom: 1px solid color-mix(in srgb, var(--cv-fg) 12%, transparent);
 }
 
-.cv-waterfall__axis > :nth-child(2) {
+.cv-waterfall__axis > :where(span):nth-child(2) {
   text-align: center;
 }
 
-.cv-waterfall__axis > :last-child {
+.cv-waterfall__axis > :where(span):last-child {
   text-align: right;
 }
 

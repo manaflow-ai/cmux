@@ -1,5 +1,7 @@
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import React, { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useEscapingList } from "../../ui/popupHost";
 import { Listbox } from "../../ui/Listbox";
 import { useComposerListBox } from "./backdropLayerModel";
@@ -68,21 +70,71 @@ export function SlashMenu({
   useLayoutEffect(() => {
     const node = list.current;
     if (!node || !virtual) return;
-    const measure = () => {
-      if (node.clientHeight <= 0) return;
+    let lastHeight: number | undefined;
+    let lastRow: number | undefined;
+    const read = () => {
+      if (node.clientHeight <= 0) return undefined;
       const css = node.ownerDocument.defaultView?.getComputedStyle(node);
       const padding = (parseFloat(css?.paddingTop ?? "0") || 0) + (parseFloat(css?.paddingBottom ?? "0") || 0);
       const height = Math.max(1, node.clientHeight - padding);
-      setViewportPx((old) => (old === height ? old : height));
       const row = node.querySelector<HTMLElement>(".acpmux-slash-row");
       const measuredRow = row?.getBoundingClientRect().height ?? 0;
-      if (measuredRow > 0 && Number.isFinite(measuredRow)) {
+      const nextRow = measuredRow > 0 && Number.isFinite(measuredRow) ? measuredRow : undefined;
+      return { height, nextRow };
+    };
+    const initial = read();
+    if (initial) {
+      lastHeight = initial.height;
+      setViewportPx((old) => (old === initial.height ? old : initial.height));
+      if (initial.nextRow !== undefined) {
+        lastRow = initial.nextRow;
+        const measuredRow = initial.nextRow;
         setRowPx((old) => (Math.abs(old - measuredRow) < 0.5 ? old : measuredRow));
       }
-    };
-    measure();
+    }
     const row = node.querySelector<HTMLElement>(".acpmux-slash-row");
-    return observeElementsResize([node, row], measure);
+    const doc = node.ownerDocument;
+    let pending = false;
+    const planCommit = (next: { height: number; nextRow: number | undefined }) => {
+      const heightChanged = next.height !== lastHeight;
+      const rowChanged =
+        next.nextRow !== undefined && (lastRow === undefined || Math.abs(lastRow - next.nextRow) >= 0.5);
+      if (!heightChanged && !rowChanged) return undefined;
+      if (heightChanged) lastHeight = next.height;
+      if (rowChanged) lastRow = next.nextRow;
+      return () => {
+        if (heightChanged) setViewportPx((old) => (old === next.height ? old : next.height));
+        if (rowChanged && next.nextRow !== undefined) {
+          const measuredRow = next.nextRow;
+          setRowPx((old) => (Math.abs(old - measuredRow) < 0.5 ? old : measuredRow));
+        }
+      };
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = read();
+        if (!next) return;
+        planCommit(next)?.();
+      }
+    }, doc);
+    const stopResize = observeElementsResize([node, row], () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      const next = read();
+      if (!next) return;
+      const commit = planCommit(next);
+      if (!commit) return;
+      return () => {
+        flushSync(commit);
+      };
+    });
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [virtual, matches.length]);
 
   // Leaving virtual mode clears any prior scroll offset so re-entering it starts fresh.

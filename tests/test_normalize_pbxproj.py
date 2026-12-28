@@ -255,6 +255,35 @@ class NormalizeProjectTests(unittest.TestCase):
             self.assertEqual(self.run_normalizer(path).returncode, 0)
             self.assertEqual(path.read_text(), normalized)
 
+    def test_fused_validator_syntax_precedes_spelling_and_sorts_multiple_sections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Syntax error on line 4 must still surface before an earlier spelling error on line 3.
+            broken = Path(tmp) / "broken.pbxproj"
+            broken.write_text("// !$*UTF8*$!\n{\n\tb = foo@bar;\n\ta = ;\n}\n")
+            res = self.run_normalizer(broken, "--check")
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("a key or value", res.stderr.lower())
+
+            # Multi-section sort in single pass must be idempotent and pass --check.
+            multi = Path(tmp) / "multi.pbxproj"
+            multi.write_text(
+                "// !$*UTF8*$!\n{\n\tobjects = {\n"
+                "/* Begin PBXBuildFile section */\n"
+                "\t\tBBBBBBBBBBBBBBBBBBBBBBBB /* Z.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDDDDDDDDDDDDDDDDDDDDDDD /* Z.swift */; };\n"
+                "\t\tAAAAAAAAAAAAAAAAAAAAAAAA /* A.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCCCCCCCCCCCCCCCCCCCCCCC /* A.swift */; };\n"
+                "/* End PBXBuildFile section */\n"
+                "/* Begin PBXFileReference section */\n"
+                "\t\tDDDDDDDDDDDDDDDDDDDDDDDD /* Z.swift */ = {isa = PBXFileReference; path = Z.swift; sourceTree = \"<group>\"; };\n"
+                "\t\tCCCCCCCCCCCCCCCCCCCCCCCC /* A.swift */ = {isa = PBXFileReference; path = A.swift; sourceTree = \"<group>\"; };\n"
+                "/* End PBXFileReference section */\n"
+                "\t};\n}\n"
+            )
+            self.assertEqual(self.run_normalizer(multi).returncode, 0)
+            normalized = multi.read_text()
+            self.assertLess(normalized.index("AAAAAAAAAAAAAAAAAAAAAAAA"), normalized.index("BBBBBBBBBBBBBBBBBBBBBBBB"))
+            self.assertLess(normalized.index("CCCCCCCCCCCCCCCCCCCCCCCC"), normalized.index("DDDDDDDDDDDDDDDDDDDDDDDD"))
+            self.assertEqual(self.run_normalizer(multi, "--check").returncode, 0)
+
 
 # One built file per case, laid out the ways the old line regex missed: space indentation, two objects on
 # one line, and a 25-character id.

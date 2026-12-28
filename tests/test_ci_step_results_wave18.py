@@ -32,25 +32,19 @@ class StepResultsWave18Tests(unittest.TestCase):
             "config/vite-plus/check.ts",
             "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
             "schemas/design-scale/design-scale.json",
-            "schemas/gallery/fixtures.json",
-            "schemas/type-scale/type-scale.json",
+            "schemas/layout-motion/contract.json",
+            "schemas/theme/slots.json",
+            "schemas/settings/settings-schema.json",
             "release-notes/next/highlights/sample-highlight.md",
-            "examples/gallery/gallery.json",
-            "examples/looks/calm/cmux-setup.json",
             "examples/setups/calm/cmux-setup.json",
-            "clients/ts/cloud/src/generated.ts",
             "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Localizable.xcstrings.d/settings.home.chiefZoom.xcstrings",
             "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tunables/MetricTunables.swift",
             "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Windows/WebTheme.swift",
-            "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDescriptor.swift",
-            "Packages/macOS/CmuxNext/Sources/CmuxNextIcons/Resources/icon-catalog.json",
-            "Packages/Shared/CmuxAgentQuestion/Sources/CmuxAgentQuestion/Fixtures/answered-collapsed.json",
             "Resources/cmux-themes/cmux.theme",
             "Resources/ghostty/themes/dracula",
-            "Resources/markdown-viewer/viewer-navigation.js",
-            "scripts/cmux-next/build-agent-pane-web.sh",
-            "web/data/model-catalog/snapshot.json",
-            "web/services/upstreamError.ts",
+            "webviews/src/pages/onboarding/MakeItYoursStep.tsx",
+            "webviews/src/pages/shared/pageBase.css",
+            "webviews/src/pages/settings/Localizable.xcstrings",
         ]
         for rel in external_samples:
             with self.subTest(path=rel):
@@ -58,10 +52,23 @@ class StepResultsWave18Tests(unittest.TestCase):
                 k2 = self._key_for([(rel, "100644", "bbb")])
                 self.assertNotEqual(k1, k2, f"{rel} did not move intro-walk-check step_key")
 
-    def test_unrelated_markdown_still_ignored_by_intro_walk_check(self) -> None:
-        k1 = self._key_for([("webviews/docs/notes.md", "100644", "aaa")])
-        k2 = self._key_for([("webviews/docs/notes.md", "100644", "bbb")])
-        self.assertEqual(k1, k2)
+    def test_unrelated_pages_and_markdown_ignored_by_scoped_intro_walk_check(self) -> None:
+        ignored_samples = [
+            "webviews/docs/notes.md",
+            "webviews/src/pages/settings/SettingsPage.tsx",
+            "webviews/src/pages/cloud/Storefront.tsx",
+            "webviews/src/diff-viewer/useRenderDiff.ts",
+            "webviews/src/comments/useCommentsBootstrap.ts",
+            "Resources/markdown-viewer/viewer-navigation.js",
+            "web/data/model-catalog/snapshot.json",
+            "web/services/upstreamError.ts",
+            "clients/ts/cloud/src/generated.ts",
+        ]
+        for rel in ignored_samples:
+            with self.subTest(path=rel):
+                k1 = self._key_for([(rel, "100644", "aaa")])
+                k2 = self._key_for([(rel, "100644", "bbb")])
+                self.assertEqual(k1, k2, f"{rel} unexpectedly moved intro-walk-check step_key")
 
 
 if __name__ == "__main__":

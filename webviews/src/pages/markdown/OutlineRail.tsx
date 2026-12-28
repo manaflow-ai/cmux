@@ -6,6 +6,7 @@
 // both animate (styles.css). A long outline stays within a set height: the rail and the list
 // scroll to keep the current heading in sight, and an edge with more headings beyond it fades out.
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -43,7 +44,7 @@ function centerChild(box: HTMLElement | null, index: number): void {
   markEdges(box);
 }
 
-export function OutlineRail({ outline, strings }: { outline: Outline; strings: Strings }) {
+export const OutlineRail = memo(function OutlineRail({ outline, strings }: { outline: Outline; strings: Strings }) {
   const { headings, active } = useSyncExternalStore(outline.subscribe, outline.getState);
   // `from` is how the contents were open before they closed: a docked sidebar closes at once,
   // a floating card plays its exit.
@@ -211,4 +212,4 @@ export function OutlineRail({ outline, strings }: { outline: Outline; strings: S
       </nav>
     </div>
   );
-}
+});

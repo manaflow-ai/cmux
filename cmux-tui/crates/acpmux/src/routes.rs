@@ -432,30 +432,14 @@ pub fn routes_dir(user_harness_dir: Option<&Path>) -> Option<PathBuf> {
     user_harness_dir.and_then(Path::parent).map(|d| d.join("routes"))
 }
 
-/// The route folder and acpmux's state folder (bindings, backups, the local
-/// router's socket) of a config: the folder its config.json is in, else
-/// `ACPMUX_HOME`.
-pub fn places(cfg: &crate::config::Config) -> (Option<PathBuf>, PathBuf) {
-    let state = cfg
-        .path
-        .as_ref()
-        .and_then(|p| p.parent())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(crate::config::home);
-    // Beside cmux.json when there is one: a DEV build's user harness folder is
-    // in its acpmux home (`profiles::build_harness_dir`), its routes are not.
-    let sources = &cfg.profile_sources;
-    let config_dir = sources.cmux_json.as_deref().and_then(Path::parent);
-    let routes = config_dir.map(|d| d.join("routes"));
-    (routes.or_else(|| routes_dir(sources.user_dir.as_deref())), state)
-}
+#[path = "routes_stamp.rs"]
+mod stamp;
+use stamp::bindings_path;
+pub use stamp::places;
+pub(crate) use stamp::{StateStamp, bump_epoch, epoch, state_stamp};
 
 fn backups_dir(home: &Path) -> PathBuf {
     home.join("route-backups")
-}
-
-fn bindings_path(home: &Path) -> PathBuf {
-    home.join("routes").join("bindings.json")
 }
 
 fn valid_id(id: &str) -> bool {
@@ -894,7 +878,9 @@ fn write_route_text(path: &Path, text: &str) -> Result<(), RouteError> {
     let tmp = path.with_extension("toml.tmp");
     crate::home_fs::write(&tmp, text).map_err(|e| RouteError::Failed(e.to_string()))?;
     crate::private_file::owner_only(&tmp);
-    crate::home_fs::rename(&tmp, path).map_err(|e| RouteError::Failed(e.to_string()))
+    crate::home_fs::rename(&tmp, path).map_err(|e| RouteError::Failed(e.to_string()))?;
+    bump_epoch();
+    Ok(())
 }
 
 // Dev and release daemons can write the same route folder.
@@ -1278,6 +1264,7 @@ fn backup_removed_route(
     if id.starts_with(ONE_RUN_PREFIX) {
         // A one-run chat keeps its binding so it cannot fall back to the owner's provider.
         crate::home_fs::remove_file(&route.path).map_err(route_storage_error)?;
+        bump_epoch();
         return Ok(name);
     }
 
@@ -1368,6 +1355,7 @@ fn write_disconnect(backups: &Path, id: &str, instance: &str) -> Result<PathBuf,
         serde_json::to_vec(&(id, instance)).map_err(|e| RouteError::Failed(e.to_string()))?;
     crate::home_fs::write_synced(&tmp, &bytes).map_err(route_storage_error)?;
     crate::home_fs::rename(&tmp, &path).map_err(route_storage_error)?;
+    bump_epoch();
     Ok(path)
 }
 
@@ -1541,7 +1529,9 @@ fn write_bindings(home: &Path, b: &Bindings) -> Result<(), RouteError> {
     let tmp = path.with_extension("json.tmp");
     crate::home_fs::write_synced(&tmp, &serde_json::to_vec_pretty(b).unwrap_or_default())
         .map_err(failed)?;
-    crate::home_fs::rename(&tmp, &path).map_err(failed)
+    crate::home_fs::rename(&tmp, &path).map_err(failed)?;
+    bump_epoch();
+    Ok(())
 }
 
 /// The scope a binding names: `chat:<session id>`, `workspace:<id>`,

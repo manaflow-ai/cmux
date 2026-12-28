@@ -1,3 +1,5 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../../ui/mediaQuery";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import {
   createSharedResizeBatchObserver,
   createSharedResizeObserver,
@@ -149,7 +151,7 @@ function watchMotionGate(field: HTMLElement, still: () => void): () => void {
     if (motionMode(doc) !== "full") still();
   };
   const stopRoot = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], check);
-  const media = doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const media = getMediaQuery(REDUCED_MOTION_QUERY, doc.defaultView);
   media?.addEventListener?.("change", check);
   return () => {
     stopRoot();
@@ -251,7 +253,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
       const attach = () => {
         scroller = view.dom.closest<HTMLElement>(".acpmux-md-field");
         if (!scroller || typeof ResizeObserver !== "function") return;
-        growsDown = getComputedStyle(scroller).getPropertyValue("--acpmux-field-grows").trim() === "down";
+        growsDown = motionToken(scroller, "--acpmux-field-grows", scroller.ownerDocument) === "down";
         shown = scroller.getBoundingClientRect().height;
         const field = scroller;
         // Process tile entries before the field entry in every shared delivery batch so `shown` is

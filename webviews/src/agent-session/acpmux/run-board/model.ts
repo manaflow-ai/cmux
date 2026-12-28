@@ -62,6 +62,7 @@ export type RunBoardAction =
   | { type: "review"; checked: boolean }
   | { type: "approve" }
   | { type: "disconnect" }
+  | { type: "reset"; snapshot: RunBoardSnapshot; disconnected?: boolean }
   | { type: "receive"; snapshot: RunBoardSnapshot };
 
 export function initialBoard(snapshot: RunBoardSnapshot, disconnected = false): RunBoardState {
@@ -131,6 +132,8 @@ export function reduceBoard(state: RunBoardState, action: RunBoardAction): RunBo
         : state;
     case "disconnect":
       return { ...state, connection: "disconnected" };
+    case "reset":
+      return initialBoard(action.snapshot, action.disconnected);
     case "receive": {
       if (action.snapshot.id !== state.snapshot.id || BigInt(action.snapshot.cursor) < BigInt(state.snapshot.cursor))
         return state;

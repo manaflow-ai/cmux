@@ -40,9 +40,10 @@ fn open_child(parent: RawFd, name: &OsStr, expected: &libc::stat) -> Result<Owne
         resolve: (RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS | RESOLVE_BENEATH) as _,
     };
     // SAFETY: parent is live and the name and open_how remain valid for the call.
-    let raw = unsafe {
+    let raw_long = unsafe {
         libc::syscall(libc::SYS_openat2, parent, name.as_ptr(), &how, size_of::<OpenHow>())
-    } as RawFd;
+    };
+    let raw = RawFd::try_from(raw_long).unwrap_or(-1);
     if raw < 0 {
         return Err(format!(
             "HOME child changed or cannot be opened: {}",
@@ -75,10 +76,11 @@ fn read_link_at(parent: RawFd, name: &OsStr) -> Result<OsString, String> {
             io::Error::last_os_error()
         ));
     }
-    if len as usize == bytes.len() {
+    let len = usize::try_from(len).map_err(|_| "invalid readlinkat length")?;
+    if len == bytes.len() {
         return Err("symlink target exceeds PATH_MAX".into());
     }
-    bytes.truncate(len as usize);
+    bytes.truncate(len);
     Ok(OsString::from_vec(bytes))
 }
 
@@ -338,7 +340,7 @@ fn rebuild_at(
                     out.extend(["--ro-bind-fd".into(), fd.as_raw_fd().to_string(), child_text]);
                     fds.push(fd);
                 }
-                if fds.len() + parents.len() > 512 {
+                if fds.len().saturating_add(parents.len()) > 512 {
                     return Err("HOME rebuild requires more than 512 descriptors".into());
                 }
             }

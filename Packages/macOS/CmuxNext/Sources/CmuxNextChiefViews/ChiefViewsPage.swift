@@ -4,7 +4,6 @@ public import CmuxNextDesign
 public import Foundation
 import CmuxNextAgentActivity
 import CmuxNextHomeModel
-public import CmuxNextPages
 
 extension PageDescriptor {
     /// The Chief view gallery (webviews/src/pages/chief-views): experimental views beside the Chief,
@@ -75,10 +74,10 @@ public final class ChiefViewsPage {
         self.host = host
     }
 
-    /// A new page view with its own provider; nil when the page's bundle is missing.
-    public func makeView() -> PageWebView? {
+    /// The descriptor and routes for a new gallery page with its own provider.
+    public func makePageSpec() -> (descriptor: PageDescriptor, routes: [PageRoute]) {
         let provider = ChiefViewsPageProvider(host: .live(host))
-        return PageWebView(descriptor: .chiefViews, routes: [PageRoute(prefix: ChiefViewsPageProvider.prefix, provider: provider)])
+        return (.chiefViews, [PageRoute(prefix: ChiefViewsPageProvider.prefix, provider: provider)])
     }
 }
 

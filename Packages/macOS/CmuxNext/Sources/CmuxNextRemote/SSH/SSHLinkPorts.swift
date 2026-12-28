@@ -41,11 +41,11 @@ public struct SSHLinkPortWire {
     public static let listLine = #"{"method":"port-list"}"#
 
     public static func forwardLine(port: Int, host: String?, workspaceRoot: String?) -> String {
-        line("port-forward", port: port, ["host": host, "workspace_root": workspaceRoot])
+        SSHLinkWireScanner.shared.formatPortWireLine(method: "port-forward", port: port, host: host, workspaceRoot: workspaceRoot)
     }
 
     public static func closeLine(port: Int, host: String?) -> String {
-        line("port-close", port: port, ["host": host])
+        SSHLinkWireScanner.shared.formatPortWireLine(method: "port-close", port: port, host: host, workspaceRoot: nil)
     }
 
     /// Decodes an answer line: `{"ok":true,"result":{…}}` through `read`, `{"ok":false,"error":"…"}` as its reason.
@@ -56,10 +56,4 @@ public struct SSHLinkPortWire {
         return .success(value)
     }
 
-    private static func line(_ method: String, port: Int, _ optional: [String: String?]) -> String {
-        var object: [String: Any] = ["method": method, "port": port]
-        for (key, value) in optional { if let value, !value.isEmpty { object[key] = value } }
-        let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
-        return String(decoding: data, as: UTF8.self)
-    }
 }

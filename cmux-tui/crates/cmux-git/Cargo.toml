@@ -1,5 +1,6 @@
 [package]
 name = "cmux-git"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -26,3 +27,15 @@ libc.workspace = true
 [dev-dependencies]
 tempfile = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[[test]]
+name = "hostile_repository"
+path = "tests/hostile_repository.rs"
+
+[[test]]
+name = "own_work_tree"
+path = "tests/own_work_tree.rs"

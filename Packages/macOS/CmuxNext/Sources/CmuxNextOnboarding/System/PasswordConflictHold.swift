@@ -1,4 +1,4 @@
-public import CmuxNextBrowser; public import CmuxNextWakeups
+public import CmuxNextBrowserCore; public import CmuxNextWakeups
 public import CmuxNextBrowserImport
 
 /// The sign-ins an import found saved with another password (cx-dwg.6): a
@@ -55,7 +55,7 @@ public final class PasswordConflictHold {
     }
 
     /// Rows pointing into the logins' passwords, which must outlive the write.
-    public nonisolated static func rows(_ logins: [ImportedLogin], afterCopy: (() -> Void)?) -> ChromiumPasswordRows {
+    public nonisolated static func rows(_ logins: [ImportedLogin], afterCopy: (@Sendable () -> Void)?) -> ChromiumPasswordRows {
         ChromiumPasswordRows(logins.map { login in
             (url: login.url, signonRealm: login.signonRealm, username: login.username,
              password: login.password.unsafeBytesWhileAlive, created: login.created)

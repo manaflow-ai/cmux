@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createSharedResizeObserver, hasDeliveredInitialResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { flushSync } from "react-dom";
 import { TAB_ROW_ACCESSORY } from "./tabRow";
 
@@ -86,7 +87,9 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
   const key = order.join(" ");
   const [fold, setFold] = useState(0);
   const folded = useRef(0);
-  folded.current = Math.min(fold, count);
+  useLayoutEffect(() => {
+    folded.current = Math.min(fold, count);
+  }, [fold, count]);
   useLayoutEffect(() => {
     // The header's row holds the tools inside its trailing group (App's presence stack and inline
     // status beside them): that group is what must fit. Outside a chat header (a gallery frame
@@ -145,7 +148,9 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
       const steps = ids.map((id) => shares.get(id)?.step ?? pitch);
       // The row's natural width, whatever is folded or shrunk now: the answer never depends on the last
       // one, so there is no flip-flop at an edge.
-      const natural = width + steps.slice(0, folded.current).reduce((sum, step) => sum + step, 0) + (shrunk?.px ?? 0);
+      let foldedWidth = 0;
+      for (let i = 0; i < folded.current && i < steps.length; i += 1) foldedWidth += steps[i]!;
+      const natural = width + foldedWidth + (shrunk?.px ?? 0);
       const plan = headerFoldPlan(natural - room, ids.length, steps);
       // The observer reports between the browser's layout and its paint: commit the fold now, so a
       // header that does not fit is folded in the frame that first draws it, not one frame later.
@@ -176,19 +181,43 @@ export function useHeaderFold(tools: RefObject<HTMLElement | null>, order: reado
     // middle of a chat's first commit, before the transcript placed its rows (about 19 ms of an
     // attach, goal chat-attach-p95). The observer's first report, which observe() always sends,
     // comes after the browser's own layout of that frame, where these reads cost nothing extra.
+    const doc = header.ownerDocument;
+    let pending = false;
+    const onResize = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      measure();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measure();
+      }
+    }, doc);
     const alreadyDelivered = hasDeliveredInitialResize(header) && hasDeliveredInitialResize(row);
-    const observer = createSharedResizeObserver(measure);
+    const observer = createSharedResizeObserver(onResize);
     observer.observe(header);
     observer.observe(row);
     let initFrame = 0;
-    if (alreadyDelivered && typeof requestAnimationFrame === "function") {
-      initFrame = requestAnimationFrame(() => {
-        initFrame = 0;
-        measure();
-      });
+    if (alreadyDelivered) {
+      if (isPageHidden(doc)) {
+        pending = true;
+      } else if (typeof requestAnimationFrame === "function") {
+        initFrame = requestAnimationFrame(() => {
+          initFrame = 0;
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
+          measure();
+        });
+      }
     }
     return () => {
       if (initFrame) cancelAnimationFrame(initFrame);
+      stopVisibility();
       observer.disconnect();
       unshrink();
     };

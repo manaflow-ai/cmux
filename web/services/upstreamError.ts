@@ -47,9 +47,21 @@ export function isCapacity(message: string): boolean {
   );
 }
 
-/** Whether an account's own rate limit refused the request (HTTP 429, "rate limit", "too many requests"). */
+/**
+ * Whether an account's own rate limit refused the request (HTTP 429, "rate limit", "too many requests").
+ * A 429 carrying a refused connection or an unreachable gateway is a transport outage, and a 429
+ * saying "no non-exhausted ... accounts" is pool capacity, not an account's own limit.
+ */
 export function isAccountLimit(message: string): boolean {
   const m = message.toLowerCase();
+  if (
+    m.includes("econnrefused") ||
+    m.includes("connection refused") ||
+    m.includes("gateway unreachable") ||
+    (isCapacity(m) && m.includes("no non-exhausted"))
+  ) {
+    return false;
+  }
   return hasStatus(m, "429") || m.includes("rate limit") || m.includes("rate_limit") || m.includes("too many requests");
 }
 

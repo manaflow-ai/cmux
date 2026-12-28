@@ -60,7 +60,10 @@ fn queued_agent_command(session: &Session, prompt_id: &str) -> bool {
             None => return false,
         }
     };
-    lists_command(session.read_meta(|m| m.available_commands.clone()).as_deref(), &name)
+    lists_command(
+        session.read_meta(|m| m.available_commands.clone()).map(|c| c.to_value()).as_ref(),
+        &name,
+    )
 }
 
 /// Whether an `available_commands_update` lists the command `name` (case aside).
@@ -721,7 +724,7 @@ impl Hub {
             return Ok(Some("steer"));
         };
         let ask = child.request(method::MUX_STEP_NOW, step_now_params(session, &sid, prompt_id));
-        let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
+        let answer = crate::timeout(STEP_NOW_WAIT, ask).await;
         if matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true) {
             return Ok(Some("now"));
         }

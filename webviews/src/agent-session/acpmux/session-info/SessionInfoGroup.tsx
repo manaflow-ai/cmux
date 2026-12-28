@@ -14,6 +14,7 @@
 //   moves again or the list unmounts; the window listeners exist only while a drag runs (pointer up,
 //   pointer cancel, Escape and window blur end it). Reduce Motion or the host's motion switch
 //   (`data-agent-motion="off"`) moves everything in one frame.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { isAgentMotionOff } from "../../shared/motion";
@@ -40,7 +41,7 @@ type Drag = {
 
 function motionOn(): boolean {
   if (isAgentMotionOff()) return false;
-  return !(globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
+  return !prefersReducedMotion();
 }
 
 /// The vertical shift a section is drawn with now (a running slide included).
@@ -98,7 +99,9 @@ export function SessionInfoSectionList({
   const saved = useSectionOrder(Object.keys(sections).filter(isAppId));
   // The pointer listeners last for the drag, while the catalog/storage can change underneath it.
   const latestOrder = useRef(saved);
-  latestOrder.current = saved;
+  useLayoutEffect(() => {
+    latestOrder.current = saved;
+  }, [saved]);
   // While a drag runs, the order it shows; saved when the drag ends.
   const [draft, setDraft] = useState<SessionInfoSectionId[]>();
   const [dragging, setDragging] = useState<SessionInfoSectionId>();
@@ -248,7 +251,7 @@ export function SessionInfoSectionList({
       }
       const held = drag.current;
       if (!held) return;
-      const node = slot(held.id);
+      const node = findSlot(list.current, held.id);
       // Where it is drawn now: the settle starts there.
       settle.current = { id: held.id, top: node ? node.offsetTop + drawnShift(node) : held.grabTop };
       drag.current = undefined;
@@ -322,7 +325,8 @@ export function SessionInfoSectionList({
     };
     const up = () => end(false);
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
       end(true);
@@ -341,8 +345,6 @@ export function SessionInfoSectionList({
       window.removeEventListener("keydown", key, true);
       scroller?.removeEventListener("scroll", scroll);
     };
-    // `slot` reads refs only.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dragging]);
 
   const reorder: Reorder = {

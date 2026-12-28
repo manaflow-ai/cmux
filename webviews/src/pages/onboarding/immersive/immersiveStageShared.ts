@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useState } from "react";
 import type { ImmersivePayload } from "./ImmersiveOnboarding";
 
@@ -40,7 +41,7 @@ export function useIdleCtaShake(enabled: boolean, activityKey: string): boolean 
       setIdleShaking(false);
       return;
     }
-    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduced = typeof window !== "undefined" && prefersReducedMotion(window);
     if (reduced) {
       setIdleShaking(false);
       return;

@@ -15,8 +15,9 @@ use cmux_rd_core::profile::EncodeProfile;
 use cmux_rd_engine::EncodeRequest;
 use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 /// One request for the encode thread.
@@ -69,6 +70,10 @@ pub struct Frame {
 struct Wake {
     read: OwnedFd,
     write: OwnedFd,
+    /// Fast-path atomic mirror of pipe state; mutations are serialized by `io_lock` so a
+    /// byte can never be left in the pipe after `clear()` sets `signaled` to `false`.
+    signaled: AtomicBool,
+    io_lock: Mutex<()>,
 }
 
 impl Wake {
@@ -88,19 +93,28 @@ impl Wake {
                 libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             }
         }
-        Ok(Self { read, write })
+        Ok(Self { read, write, signaled: AtomicBool::new(false), io_lock: Mutex::new(()) })
     }
 
     fn signal(&self) {
-        let one = 1u8;
-        // SAFETY: writes one byte from a live local; a full pipe already wakes the reader.
-        unsafe { libc::write(self.write.as_raw_fd(), (&one as *const u8).cast(), 1) };
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.signaled.load(Ordering::Relaxed) {
+            let one = 1u8;
+            // SAFETY: writes one byte from a live local; a full pipe already wakes the reader.
+            unsafe { libc::write(self.write.as_raw_fd(), (&one as *const u8).cast(), 1) };
+            self.signaled.store(true, Ordering::Release);
+        }
     }
 
     fn clear(&self) {
+        if !self.signaled.load(Ordering::Acquire) {
+            return;
+        }
+        let _guard = self.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut scratch = [0u8; 64];
         // SAFETY: reads into a local buffer from our nonblocking read end.
         while unsafe { libc::read(self.read.as_raw_fd(), scratch.as_mut_ptr().cast(), 64) } > 0 {}
+        self.signaled.store(false, Ordering::Release);
     }
 }
 

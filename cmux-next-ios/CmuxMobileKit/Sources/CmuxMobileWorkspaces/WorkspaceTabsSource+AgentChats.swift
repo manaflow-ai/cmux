@@ -7,10 +7,9 @@ import CmuxMobileLinkFFI
 import CmuxMobileModel
 import CmuxMobileScreenSharing
 import Observation
-import QuartzCore
+import Foundation
 import OSLog
-import SwiftUI
-import UIKit
+import QuartzCore
 
 /// Agent chats: open one here or in a new workspace, its folder in a terminal, Agent Teams.
 extension WorkspaceTabsSource {

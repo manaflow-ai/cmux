@@ -6,7 +6,8 @@ use super::*;
 /// Code's ExitPlanMode, or a Grok, Cursor or Gemini plan approval, answered with an allow. The
 /// pane keeps it in sight while the agent builds it (Leo's feature map, 2026-11-23: "plan pane
 /// that stays during the build"); a newer approval replaces it.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedPlan {
     /// The plan as approved, Markdown: the person's edit when they made one.
@@ -248,7 +249,8 @@ impl ForkStart {
 
 /// A person's return to a chat that kept working (`hub/seen.rs`): the log seq they had seen when
 /// they left, and how many turns ended while nobody showed it.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(schemars::JsonSchema))]
 pub struct LastReturn {
     pub since: u64,
     pub turns: u64,

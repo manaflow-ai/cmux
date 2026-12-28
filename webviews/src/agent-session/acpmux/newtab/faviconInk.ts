@@ -52,12 +52,19 @@ export function inkOf(pixels: ArrayLike<number>): FaviconInk | undefined {
   }
   if (!luminances.length) return undefined;
   const count = luminances.length;
-  const median = [...luminances].sort((a, b) => a - b)[Math.floor(count / 2)]!;
-  const oneInk = luminances.filter((value) => Math.abs(value - median) <= LUMINANCE_SPREAD).length / count;
-  if (coloured / count > COLOURED_SHARE || oneInk < ONE_INK_SHARE) return undefined;
-  const ink = luminances.filter((value) => Math.abs(value - median) <= LUMINANCE_SPREAD);
-  const mean = ink.reduce((sum, value) => sum + value, 0) / ink.length;
-  const knockout = 1 - ink.length / count;
+  luminances.sort((a, b) => a - b);
+  const median = luminances[Math.floor(count / 2)]!;
+  let inkCount = 0;
+  let inkSum = 0;
+  for (const value of luminances) {
+    if (Math.abs(value - median) <= LUMINANCE_SPREAD) {
+      inkCount += 1;
+      inkSum += value;
+    }
+  }
+  if (coloured / count > COLOURED_SHARE || inkCount / count < ONE_INK_SHARE) return undefined;
+  const mean = inkSum / inkCount;
+  const knockout = 1 - inkCount / count;
   const tone = mean < MID_GREY ? "dark" : "light";
   return knockout >= KNOCKOUT_SHARE ? `${tone}-tile` : tone;
 }
@@ -66,8 +73,17 @@ export function inkOf(pixels: ArrayLike<number>): FaviconInk | undefined {
 const measured = new Map<string, FaviconInk | null>();
 const measuring = new Map<string, Promise<FaviconInk | null>>();
 
+function readMeasured(src: string): FaviconInk | null | undefined {
+  if (!measured.has(src)) return undefined;
+  const value = measured.get(src)!;
+  measured.delete(src);
+  measured.set(src, value);
+  return value;
+}
+
 function remember(src: string, ink: FaviconInk | null) {
-  if (measured.size >= CACHE_LIMIT) measured.delete(measured.keys().next().value!);
+  if (measured.has(src)) measured.delete(src);
+  else if (measured.size >= CACHE_LIMIT) measured.delete(measured.keys().next().value!);
   measured.set(src, ink);
 }
 
@@ -103,12 +119,13 @@ function measure(src: string): Promise<FaviconInk | null> {
 /// The ink of the favicon `src` (a `data:image/` URL from the host), measured once off the render: undefined
 /// until it is measured, and for a favicon that draws as is.
 export function useFaviconInk(src: string | undefined): FaviconInk | undefined {
-  const known = src ? measured.get(src) : undefined;
+  const known = src ? readMeasured(src) : undefined;
   const [ink, setInk] = useState<{ src: string; ink: FaviconInk | null } | undefined>(undefined);
   useEffect(() => {
     if (!src) return;
     // Measured by another row since this one rendered: publish it, or this row keeps drawing as fetched.
-    if (measured.has(src)) return setInk({ src, ink: measured.get(src)! });
+    const cached = readMeasured(src);
+    if (cached !== undefined) return setInk({ src, ink: cached });
     let live = true;
     void measure(src).then((value) => {
       if (live) setInk({ src, ink: value });

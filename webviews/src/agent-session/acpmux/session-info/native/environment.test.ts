@@ -82,17 +82,36 @@ test("the machine row's choices alone keep Remote Control's row", () => {
   expect(all.some((row) => row.id === "remoteControl")).toBe(true);
 });
 
-// https://github.com/manaflow-ai/cmux/issues/76198: the row says where the chat runs and moves nothing, for now.
-test("the machine row is no dropdown: no place choices, no chip menu, no Runs On, no gate line", () => {
-  const all = rows({
+test("the machine row offers its move menu when enabled and keeps static text when no move menu is supplied", () => {
+  const withMenu = rows({
+    cloud: cloud({ blocked: { why: "no-plan" } }),
+    machineMenu: [
+      { id: "move", label: "Move to Cloud", symbol: "icloud.and.arrow.up", run: () => undefined },
+      {
+        id: "target:cloud-box",
+        label: "Move to cloud-box",
+        subtitle: "Connected",
+        symbol: "server.rack",
+        run: () => undefined,
+      },
+    ],
+  });
+  const machine = withMenu.find((row) => row.id === "machine");
+  expect(machine?.menu?.map((item) => [item.label, item.subtitle, item.symbol])).toEqual([
+    ["Move to Cloud", undefined, "icloud.and.arrow.up"],
+    ["Move to cloud-box", "Connected", "server.rack"],
+  ]);
+  expect(machine?.menuLabel).toBe(translate("place.label"));
+
+  const withoutMoves = rows({
     cloud: cloud({ blocked: { why: "no-plan" } }),
     machineMenu: [{ id: "move", label: "Move to Cloud", run: () => undefined }],
+    machineMoves: false,
   });
-  const machine = all.find((row) => row.id === "machine");
-  expect(machine?.menu).toBeUndefined();
-  expect(machine?.menuLabel).toBeUndefined();
-  expect(all.some((row) => row.id === "runsOn")).toBe(false);
-  expect(all.some((row) => row.id === "place-gate")).toBe(false);
+  const staticMachine = withoutMoves.find((row) => row.id === "machine");
+  expect(staticMachine?.menu).toBeUndefined();
+  expect(staticMachine?.menuLabel).toBeUndefined();
+  expect(withoutMoves.some((row) => row.id === "place-gate")).toBe(false);
 });
 
 test("the machine row names the machine and says This Mac or Cloud at its end", () => {

@@ -38,7 +38,7 @@ export function addSessionListHost(host: SessionListHost, post: SessionListPost)
   const first = visibilityHosts.size === 0;
   pump.add(host, post);
   visibilityHosts.add(host);
-  if (first && typeof document !== "undefined" && document.hidden) void host.visible(false);
+  if (first && typeof document !== "undefined" && isPageHidden(document)) void host.visible(false);
 }
 
 export function removeSessionListHost(host: SessionListHost): void {

@@ -459,3 +459,116 @@ test("a call the agent gave up on stops waiting and ends no turn; a login the pr
     removeDir(dataDir);
   }
 });
+test("a superseded link cannot reset the replacement's cursor or change its session", async () => {
+  const dataDir = tempDir("stale-link");
+  const app = await start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
+  try {
+    const c = app.control;
+    const { id, sessionId } = c.createThread({ agent: "echo" });
+    const machineId = await until(() => c.getThread(id)?.machineId);
+    const old = fakeLink(c, machineId);
+    old.hello();
+    await until(() => old.starts().length === 1);
+    old.say({ op: "session.ready", sessionId, warmHit: false, ms: 1, seq: ["old", 1] });
+    const first = await c.prompt(id, "first");
+    const began: FromMachine = { op: "session.event", sessionId, seq: ["old", 2], ev: { t: "turn_start", id: first } };
+    old.say(began);
+    const current = fakeLink(c, machineId);
+    current.hello();
+    current.say({ op: "session.ready", sessionId, warmHit: false, ms: 1, acpSessionId: "current", resumed: true, seq: ["new", 1] });
+    const text: FromMachine = { op: "session.event", sessionId, seq: ["new", 2], ev: { t: "text", text: "one" } };
+    current.say(text);
+    old.say(began);
+    old.say({ op: "session.ready", sessionId, warmHit: false, ms: 1, acpSessionId: "stale", seq: ["old", 3] });
+    old.say({ op: "session.event", sessionId, ev: { t: "turn_end", stop: "cancelled" } });
+    old.close();
+    current.say(text);
+    current.say({ op: "session.event", sessionId, seq: ["new", 3], ev: { t: "turn_end", stop: "end_turn" } });
+    const log = c.events(id).map(({ ev }) => ev);
+    expect(log.filter((e) => e.t === "turn_start")).toHaveLength(1);
+    expect(log.filter((e) => e.t === "text")).toEqual([{ t: "text", text: "one" }]);
+    expect(log.filter((e) => e.t === "turn_end")).toEqual([{ t: "turn_end", stop: "end_turn" }]);
+    expect(c.getThread(id)?.acpSessionId).toBe("current");
+  } finally {
+    await app.stop();
+    removeDir(dataDir);
+  }
+});
+
+test("a submission receipt survives restart without a turn result and ends with its thread", async () => {
+  const dataDir = tempDir("submission-restart");
+  const boot = () => start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
+  let app = await boot();
+  try {
+    const { id, sessionId } = app.control.createThread({ agent: "echo" });
+    const machine = await until(() => app.control.getThread(id)?.machineId);
+    const a = fakeLink(app.control, machine);
+    a.hello();
+    await until(() => a.starts().length === 1);
+    a.say({ op: "session.ready", sessionId, warmHit: false, ms: 1 });
+    const content = [{ type: "text" as const, text: "part" }];
+    const extra = { submissionId: "one", content };
+    const first = await app.control.prompt(id, "retry", extra);
+    expect(a.got.filter((m) => m.op === "session.prompt")).toHaveLength(1);
+    await app.stop();
+    app = await boot();
+    const back = fakeLink(app.control, machine);
+    back.hello();
+    const c = app.control;
+    expect(await c.prompt(id, "retry", extra)).toBe(first);
+    await expect(c.prompt(id, "retry", { ...extra, content: [] })).rejects.toThrow("different prompt");
+    await expect(c.prompt(id, "retry", { ...extra, steer: true })).rejects.toThrow("different prompt");
+    await expect(c.prompt(id, "retry", { submissionId: "" })).rejects.toThrow("invalid submissionId");
+    expect(back.got.filter((m) => m.op === "session.prompt")).toHaveLength(0);
+    expect(c.events(id).filter(({ ev }) => ev.t === "user")).toHaveLength(1);
+    // Legacy sends without an operation ID still mean two intentional prompts.
+    expect(await c.prompt(id, "retry")).not.toBe(await c.prompt(id, "retry"));
+    back.say({ op: "session.event", sessionId, ev: { t: "status", status: "idle" } });
+    expect(c.deleteThread(id)).toBe("deleted");
+    expect(app.store.submission(id, "one")).toBeUndefined();
+    expect(app.sql.get("SELECT seq FROM prompt_submissions WHERE thread_id = ?", id)).toBeFalsy();
+  } finally {
+    await app.stop();
+    removeDir(dataDir);
+  }
+});
+
+test("only the dispatching process may receive an unconfirmed submission again", async () => {
+  const dataDir = tempDir("submission-epoch");
+  const boot = () => start({ port: 0, dataDir, pool: {}, warmAgents: "", idlePauseMs: 0, development: false, features: [], driver: idle });
+  let app = await boot();
+  try {
+    const { id, sessionId } = app.control.createThread({ agent: "echo" });
+    const machineId = await until(() => app.control.getThread(id)?.machineId);
+    const dial = (epoch?: string) => {
+      const socket = fakeLink(app.control, machineId);
+      socket.say({ op: "hello", machineId, version: 1, warm: {}, takesOnce: true, epoch });
+      return { ...socket, sent: () => socket.got.flatMap((m) => m.op === "session.prompt" ? [m.mid] : []) };
+    };
+    const old = dial("one");
+    await until(() => old.starts().length === 1);
+    old.say({ op: "session.ready", sessionId, warmHit: false, ms: 1, seq: ["one", 1] });
+    const key = { submissionId: "committed" };
+    const first = await app.control.prompt(id, "write", key);
+    expect(old.sent()).toEqual([first]);
+    const current = dial("one");
+    expect(current.sent()).toEqual([first]);
+    expect(current.got.find((m) => m.op === "session.prompt")).toMatchObject({ retryEpoch: "one" });
+    // No receipt reached Control. The process might have finished the tool.
+    await app.stop();
+    app = await boot();
+    const replacement = dial("two");
+    expect(replacement.sent()).toEqual([]);
+    replacement.say({ op: "session.event", sessionId, seq: ["one", 2], ev: { t: "text", text: "old" } });
+    replacement.say({ op: "session.event", sessionId, seq: ["two", 1], ev: { t: "text", text: "new" } });
+    expect(app.control.events(id).flatMap(({ ev }) => ev.t === "text" ? [ev.text] : [])).toEqual(["new"]);
+    expect(await app.control.prompt(id, "write", key)).toBe(first);
+    expect(replacement.sent()).toEqual([]);
+    const next = await app.control.prompt(id, "write", { submissionId: "intentional" });
+    expect(replacement.sent()).toEqual([next]);
+    expect(dial().sent()).toEqual([]);
+  } finally {
+    await app.stop();
+    removeDir(dataDir);
+  }
+});

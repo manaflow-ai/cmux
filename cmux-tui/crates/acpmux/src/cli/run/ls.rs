@@ -25,87 +25,8 @@ use crate::errors;
 use crate::ls_table::{self, View};
 use crate::rpc::method;
 
-/// `acpmux ls`'s flags (`cli/command.rs` `Command::Ls`).
-#[derive(clap::Args, Debug, Clone)]
-pub struct LsArgs {
-    /// Only sessions whose handle, ID, or name matches (a name glob: `*`, `?`; `host/glob` for one
-    /// peer's), or with this session id (bare, or a peer's `host/id`).
-    #[arg(value_name = "PATTERN")]
-    patterns: Vec<String>,
-    /// The same as a PATTERN (repeatable): `--name 'review-*'`.
-    #[arg(long = "name", value_name = "PATTERN")]
-    name_patterns: Vec<String>,
-    /// Include tool inventories in JSON rows (otherwise read `session info SESSION`); a peer's
-    /// rows' are read from each session's peer.
-    #[arg(long)]
-    with_tools: bool,
-    /// Only sessions in this state: running, ready, idle, closed, waiting.
-    #[arg(long)]
-    status: Option<String>,
-    /// Only sessions with a pending permission request.
-    #[arg(long)]
-    pending: bool,
-    /// Only sessions carrying this tag (key or key=value).
-    #[arg(long)]
-    tag: Option<String>,
-    /// Only settled chats (archived with a reason, `hub/auto_settle.rs`): the same as
-    /// `--tag settled`.
-    #[arg(long, conflicts_with = "tag")]
-    settled: bool,
-    /// Return at most N sessions, newest first. With `--json`, `nextCursor` names where the
-    /// next ones start (`--cursor`); null when none is left.
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
-    limit: Option<u64>,
-    /// Read one page: the sessions after the `nextCursor` a paged `--json` listing printed
-    /// (`--limit` of them, else 1000), and the page's own `nextCursor`. An empty one is the
-    /// first page. A page may repeat the row the last one ended on, never skip one: a chat and
-    /// its copy on a peer updated in the same millisecond share one cursor on older daemons, and
-    /// a page of one past it holds two rows, as one row would hand that cursor back.
-    #[arg(long, value_name = "CURSOR")]
-    cursor: Option<String>,
-    /// Select comma-separated fields from each session record; a dotted path reads a nested
-    /// one (`turn.activity`, `lane.state`, `tags.area`).
-    #[arg(long, value_name = "FIELD[,FIELD…]")]
-    fields: Option<String>,
-    /// Only sessions updated within this duration (for example `24h` or `30m`).
-    #[arg(long, value_name = "DURATION")]
-    since: Option<String>,
-    /// Only live sessions: any status but closed.
-    #[arg(long)]
-    live: bool,
-    /// Only closed sessions (`--status closed`); `--json` rows carry `close`: who closed each,
-    /// why, and its outcome (`done`, `dropped`, `unfinished`).
-    #[arg(long, conflicts_with_all = ["live", "status"])]
-    closed: bool,
-    /// Only sessions on this machine: its name, or this machine's (`local` too). `--host` still
-    /// works. Without it `ls` lists every machine's sessions, and says so on stderr: a script
-    /// after its own sessions passes `--machine local`.
-    #[arg(long = "machine", alias = "host", value_name = "MACHINE")]
-    host: Option<String>,
-    /// Text view: also what the compact view hides (closed, reviewer, sub- and unnamed sessions).
-    #[arg(long, short)]
-    all: bool,
-    /// Text view: every column (AGENT, STATUS, STUCK, the usage columns and LAST, the last
-    /// prompt); the daemon reads each chat's usage first.
-    #[arg(long, short)]
-    wide: bool,
-    /// Only the leaders: each live session other live sessions report to (their tag
-    /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
-    /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
-    #[arg(long, conflicts_with_all = [
-        "patterns", "name_patterns", "status", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
-    ])]
-    leads: bool,
-    /// Only the archived chats (the chat menu's Archive, `acpmux archive`, or the setting
-    /// `agents.chats.archiveInactive`), the newest archive first, with when each was archived and
-    /// by whom; `--json` rows carry `archivedAt` and `archivedBy` (`ls_archived.rs`).
-    #[arg(long, conflicts_with = "leads")]
-    archived: bool,
-    /// Internal: read the send relay's listing once and keep it as the cache a listing that
-    /// misses the far budget serves (`cli/ls_far.rs` starts it detached).
-    #[arg(long, hide = true)]
-    refresh_relay_cache: bool,
-}
+pub use super::ls_filter::LsArgs;
+pub(super) use super::ls_filter::{RowFilter, is_live, named_machines};
 
 /// The v1 list `ls` pages when its daemon has no list surface or rows by key (`list_read.rs`).
 const V1_PAGES: &str = method::MUX_SESSIONS;
@@ -127,7 +48,7 @@ const _: () = assert!(
 const LOCAL_ROUTE: &str = "local daemon";
 
 #[derive(Clone)]
-struct ListBudget {
+pub(super) struct ListBudget {
     deadline: tokio::time::Instant,
     machine: String,
     route: &'static str,
@@ -146,7 +67,7 @@ impl ListBudget {
     }
 }
 
-async fn bounded_step<T>(
+pub(super) async fn bounded_step<T>(
     budget: &ListBudget,
     step: &str,
     future: impl Future<Output = T>,
@@ -158,9 +79,7 @@ async fn bounded_step<T>(
     if remaining.is_zero() {
         return Err(timeout_error(budget, step, LS_TOTAL_DEADLINE));
     }
-    tokio::time::timeout(remaining, future)
-        .await
-        .map_err(|_| timeout_error(budget, step, remaining))
+    crate::timeout(remaining, future).await.map_err(|_| timeout_error(budget, step, remaining))
 }
 
 async fn bounded_total<T>(
@@ -172,7 +91,7 @@ async fn bounded_total<T>(
     if remaining.is_zero() {
         return Err(timeout_error(budget, step, LS_TOTAL_DEADLINE));
     }
-    tokio::time::timeout(remaining, future)
+    crate::timeout(remaining, future)
         .await
         .map_err(|_| timeout_error(budget, step, LS_TOTAL_DEADLINE))
 }
@@ -196,7 +115,7 @@ fn timeout_error(budget: &ListBudget, step: &str, waited: Duration) -> anyhow::E
     .into()
 }
 
-async fn request_bounded(
+pub(super) async fn request_bounded(
     client: &Client,
     method: &str,
     params: Value,
@@ -356,6 +275,7 @@ async fn scoped_output_with_budget(
         mut patterns,
         name_patterns,
         status,
+        cwd,
         pending,
         tag,
         settled,
@@ -368,16 +288,27 @@ async fn scoped_output_with_budget(
         host,
         all,
         wide,
+        quiet,
+        sort,
+        reverse,
         leads,
         archived,
         closed,
         refresh_relay_cache: _,
     } = args;
+    let custom_sort = sort.as_deref().is_some_and(|s| s != "updated") || reverse;
+    if quiet && json_out {
+        return Err(errors::AppError::usage("--quiet cannot be combined with --json").into());
+    }
     let tag = tag.or_else(|| settled.then(|| crate::hub::auto_settle::SETTLED_TAG.to_owned()));
     // `--closed` is `--status closed` (clap refuses the two together).
     let status = if closed { Some("closed".to_owned()) } else { status };
+    let statuses = super::ls_filter::parse_status_filters(status.as_deref());
+    let cwd = cwd.filter(|s| !s.trim().is_empty());
     // The leaders need every live row: the sessions that report are read with them.
-    let live = live || leads;
+    // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
+    // `--all`, `--closed`, `--archived`, or an explicit `--status` is requested.
+    let live = live || leads || (quiet && !all && status.is_none() && !closed && !archived);
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
     let machines = named_machines(&patterns, host.as_deref());
@@ -387,7 +318,8 @@ async fn scoped_output_with_budget(
     let rows = RowFilter::new(live, host.as_deref(), crate::pairing::machine_name())?;
     // Any filter at all: the text view hides none of the rows it keeps (`ls_table.rs`).
     let filtered = rows.narrows()
-        || status.is_some()
+        || !statuses.is_empty()
+        || cwd.is_some()
         || pending
         || tag.is_some()
         || selected
@@ -396,23 +328,24 @@ async fn scoped_output_with_budget(
         || archived;
     // The compact view: closed rows are hidden and counted, so only the live view is read and
     // the count comes from `_acpmux/status`.
-    let compact = !json_out && fields.is_none() && !filtered && !all;
+    let compact = !json_out && !quiet && fields.is_none() && !filtered && !all;
     // The text view says which peers are down; read alongside the list. A bounded compact listing
     // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
-    let mut peers = (!json_out && fields.is_none() && (budget.is_none() || compact)).then(|| {
-        let client = client.clone();
-        let budget = budget.cloned();
-        tokio::spawn(async move {
-            match budget {
-                Some(budget) => {
-                    let mut counts = json!({});
-                    counts.set(crate::rpc::LIST_COUNTS, json!(true));
-                    request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+    let mut peers = (!json_out && !quiet && fields.is_none() && (budget.is_none() || compact))
+        .then(|| {
+            let client = client.clone();
+            let budget = budget.cloned();
+            tokio::spawn(async move {
+                match budget {
+                    Some(budget) => {
+                        let mut counts = json!({});
+                        counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                        request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+                    }
+                    None => client.request(method::MUX_STATUS, json!({})).await,
                 }
-                None => client.request(method::MUX_STATUS, json!({})).await,
-            }
-        })
-    });
+            })
+        });
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
     // old for a filter sends the rows anyway, and `keeps` drops them below. A peer's name is
@@ -428,10 +361,10 @@ async fn scoped_output_with_budget(
     if usage {
         params.set("usage", json!(true));
     }
-    if live {
+    if live || super::ls_filter::exclude_closed_for_statuses(&statuses) {
         params.set("excludeStatus", json!(["closed"]));
     }
-    let daemon_status = status.as_deref().filter(|s| !matches!(*s, "stuck" | "waiting"));
+    let daemon_status = super::ls_filter::daemon_status_filter(&statuses);
     if let Some(status) = daemon_status {
         params.set("status", json!(status));
     }
@@ -443,10 +376,12 @@ async fn scoped_output_with_budget(
     // here. A daemon from before it sends whole rows, cut below as before.
     let reads_more = named
         || tag.is_some()
+        || cwd.is_some()
         || pending
         || leads
         || with_tools
-        || matches!(status.as_deref(), Some("stuck" | "waiting"));
+        || custom_sort
+        || (!statuses.is_empty() && daemon_status.is_none());
     if let Some(fields) = fields.as_deref()
         && !reads_more
     {
@@ -455,17 +390,18 @@ async fn scoped_output_with_budget(
     let cutoff = since_ms.map(|duration| crate::store::now_ms().saturating_sub(duration));
     let keeps = |s: &Value| {
         let pend = s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
-        let st = s.get("status").and_then(Value::as_str).unwrap_or("");
-        let status_ok = match status.as_deref() {
-            None => true,
-            Some("stuck") => s["state"] == "stuck",
-            Some("waiting") => pend,
-            Some(want) => st == want,
-        };
+        let status_ok = super::ls_filter::status_matches(s, &statuses);
+        let cwd_ok = super::ls_filter::cwd_matches(s, cwd.as_deref());
         let tag_ok = tag.as_deref().is_none_or(|t| select::tag_matches(s, t));
         let name_ok = !named || select::name_matches(s, &patterns);
         let archive_ok = !archived || super::ls_archived::archived(s);
-        status_ok && (!pending || pend) && tag_ok && name_ok && archive_ok && rows.keeps(s)
+        status_ok
+            && cwd_ok
+            && (!pending || pend)
+            && tag_ok
+            && name_ok
+            && archive_ok
+            && rows.keeps(s)
     };
     let step = |s: &Value| {
         // Newest first: a row older than `--since` ends the read.
@@ -479,8 +415,8 @@ async fn scoped_output_with_budget(
     };
     // `--cursor` reads one page (of `--limit` rows); `--limit` alone, the newest rows up to it;
     // neither, every page.
-    let paged = cursor.is_some() || limit.is_some();
-    let want = if cursor.is_some() {
+    let paged = cursor.is_some() || (limit.is_some() && !custom_sort);
+    let want = if cursor.is_some() || custom_sort {
         None
     } else {
         limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX))
@@ -493,17 +429,21 @@ async fn scoped_output_with_budget(
         // wanted could then take a request per row.
         exact: !named
             && !archived
+            && !custom_sort
             && tag.is_none()
+            && cwd.is_none()
             && !pending
-            && (status.is_none() || daemon_status.is_some())
+            && (statuses.is_empty() || daemon_status.is_some())
             && (host.is_none() || rows.local_only()),
     };
     let cursor = cursor.filter(|c| !c.is_empty());
     let one_page = cursor.is_some();
-    let live_status = status.as_deref().is_some_and(|s| s != "closed");
+    let live_status = super::ls_filter::exclude_closed_for_statuses(&statuses);
+    let only_closed = super::ls_filter::only_closed_statuses(&statuses);
+    let only_waiting = super::ls_filter::only_waiting_statuses(&statuses);
     // The v1 list a `--limit` read's `nextCursor` speaks of holds closed rows unless a daemon
     // filter drops them: such a read walks the whole view to know.
-    let daemon_live = live || daemon_status.is_some_and(|s| s != "closed");
+    let daemon_live = live || live_status;
     let view = if daemon_live || (want.is_none() && (pending || live_status || compact)) {
         ListView::Live
     } else {
@@ -516,9 +456,10 @@ async fn scoped_output_with_budget(
     {
         status_read = Some(read.await.ok().and_then(Result::ok));
     }
-    // Only the counts and peers (`listCounts`): the full status waits on its host, disk and
-    // agent reads, and this read runs before the list (#58414).
-    if walks_all && status_read.is_none() {
+    let is_daemon = via.is_daemon();
+    let v2_list_off = client.v2_surface_advertised("list") == Some(false);
+    let local_only = rows.local_only();
+    if walks_all && !local_only && !v2_list_off && status_read.is_none() {
         let mut counts = json!({});
         counts.set(crate::rpc::LIST_COUNTS, json!(true));
         status_read = Some(request_bounded(client, method::MUX_STATUS, counts, budget).await.ok());
@@ -527,39 +468,38 @@ async fn scoped_output_with_budget(
         .as_ref()
         .and_then(|status| status.as_ref()?.get("closedListed")?.as_u64())
         .map(|n| usize::try_from(n).unwrap_or(usize::MAX));
-    // `--cursor` is a v1 read kept; it moves before the v1 list is deleted. The compact view
-    // needs the closed count: a status without it means the v1 path. A walk of the whole view
-    // reads v1 while another machine's closed row is listed (decision 213).
     let known_peers =
         status_read.as_ref().and_then(|status| status.as_ref()?.get("peers")?.as_array().cloned());
-    let remote_closed =
-        walks_all && list_read::closed_remote_listed(status_read.as_ref().and_then(Option::as_ref));
-    let source = if !one_page && !remote_closed && (!compact || closed_listed.is_some()) {
-        match budget {
-            Some(budget) => {
-                bounded_step(budget, "request", via.open_knowing(client, known_peers.as_deref()))
-                    .await??
+    let remote_closed = walks_all
+        && !local_only
+        && list_read::closed_remote_listed(status_read.as_ref().and_then(Option::as_ref));
+    let source =
+        if !one_page && !v2_list_off && !remote_closed && (!compact || closed_listed.is_some()) {
+            let open = via.open_scoped(client, known_peers.as_deref(), local_only);
+            match budget {
+                Some(budget) => bounded_step(budget, "request", open).await??,
+                None => open.await?,
             }
-            None => via.open_knowing(client, known_peers.as_deref()).await?,
-        }
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     let (read, closed) = match source {
         Some(mut source) => {
             let may_keep = |s: &Summary| {
                 let peer = (s.origin != "local").then_some(s.origin.as_str());
                 (!live || !list_read::closed(s))
-                    && (status.as_deref() != Some("closed") || list_read::closed(s))
+                    && (!only_closed || list_read::closed(s))
                     && (!live_status || !list_read::closed(s))
-                    && (!(pending || status.as_deref() == Some("waiting")) || list_read::pending(s))
+                    && (!(pending || only_waiting) || list_read::pending(s))
                     && rows.keeps(&json!({"peer": peer}))
                     && (!named
                         || list_read::name_probe(s)
                             .is_none_or(|probe| select::name_matches(&probe, &patterns)))
             };
             let lists = |s: &Summary| {
-                if (live && list_read::closed(s)) || (rows.local_only() && s.origin != "local") {
+                if (daemon_live && list_read::closed(s))
+                    || (rows.local_only() && s.origin != "local")
+                {
                     return Some(false);
                 }
                 match daemon_status {
@@ -570,7 +510,7 @@ async fn scoped_output_with_budget(
                 }
             };
             let lists_row = |r: &Value| {
-                (!live || is_live(r))
+                (!daemon_live || is_live(r))
                     && daemon_status.is_none_or(|st| r["status"].as_str() == Some(st))
                     && (!rows.local_only() || r["peer"].as_str().is_none())
             };
@@ -604,31 +544,19 @@ async fn scoped_output_with_budget(
         }
         None => {
             let list = if one_page { CURSOR_PAGE } else { V1_PAGES };
-            let fetch = |page: Value| {
-                let client = client.clone();
-                let budget = budget.cloned();
-                async move { request_bounded(&client, list, page, budget.as_ref()).await }
-            };
-            let read = match budget {
-                Some(budget) => {
-                    crate::cli::slow_notice::noted(
-                        "the session list",
-                        bounded_step(
-                            budget,
-                            "read",
-                            ls_pages::read(params, cursor, plan, step, fetch),
-                        ),
-                    )
-                    .await??
-                }
-                None => {
-                    crate::cli::slow_notice::noted(
-                        "the session list",
-                        ls_pages::read(params, cursor, plan, step, fetch),
-                    )
-                    .await?
-                }
-            };
+            let read = super::ls_follow_cache::read_v1(
+                client,
+                is_daemon,
+                budget,
+                usage,
+                !one_page && want.is_none() && !with_tools,
+                list,
+                params,
+                cursor,
+                plan,
+                step,
+            )
+            .await?;
             (read, 0)
         }
     };
@@ -687,21 +615,10 @@ async fn scoped_output_with_budget(
     if archived {
         sessions = super::ls_archived::rows(sessions);
     }
-    if (selected || merged > 0) && !leads && !archived {
-        sessions.sort_by(|a, b| {
-            b.get("updatedAt")
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                .cmp(&a.get("updatedAt").and_then(Value::as_u64).unwrap_or(0))
-                .then_with(|| {
-                    a.get("sessionId")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .cmp(b.get("sessionId").and_then(Value::as_str).unwrap_or(""))
-                })
-        });
+    if (selected || merged > 0 || custom_sort) && !leads && !archived {
+        super::ls_filter::sort_sessions(&mut sessions, sort.as_deref(), reverse);
     }
-    if merged > 0
+    if (merged > 0 || custom_sort)
         && let Some(limit) = limit
     {
         sessions.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
@@ -751,6 +668,10 @@ async fn scoped_output_with_budget(
             out.push('\n');
         }
         return Ok((out, scope));
+    }
+    if quiet {
+        out.push_str(&super::ls_filter::render_quiet(&sessions));
+        return Ok((out, None));
     }
     if leads {
         out.push_str(&super::ls_leads::render(&sessions));
@@ -1036,77 +957,6 @@ fn shows_usage(wide: bool, json_out: bool, fields: Option<&[String]>) -> bool {
         Some(fields) => fields.iter().any(|f| f == "usageStats" || f.starts_with("usageStats.")),
         None => wide || json_out,
     }
-}
-
-/// The rows `--live` and `--host` keep.
-pub(super) struct RowFilter {
-    live: bool,
-    host: Option<String>,
-    /// This machine's name, which `--host` takes for a local row (as `local` too).
-    own: String,
-}
-
-impl RowFilter {
-    pub(super) fn new(live: bool, host: Option<&str>, own: String) -> Result<Self> {
-        let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
-        Ok(Self { live, host, own })
-    }
-
-    /// Whether either is set.
-    pub(super) fn narrows(&self) -> bool {
-        self.live || self.host.is_some()
-    }
-
-    /// `--host` names this machine: no peer's row is kept.
-    pub(super) fn local_only(&self) -> bool {
-        self.host.as_deref().is_some_and(|h| h == "local" || self.own.eq_ignore_ascii_case(h))
-    }
-
-    pub(super) fn keeps(&self, row: &Value) -> bool {
-        (!self.live || is_live(row))
-            && self.host.as_deref().is_none_or(|want| {
-                let host = row["peer"].as_str().filter(|p| !p.is_empty());
-                match host {
-                    Some(peer) => peer.eq_ignore_ascii_case(want),
-                    None => want == "local" || self.own.eq_ignore_ascii_case(want),
-                }
-            })
-    }
-}
-
-/// The machines a listing can keep rows of (lowercase), when it names them: `--machine HOST`,
-/// or patterns that are each `HOST/...` with no glob in HOST (a slash pattern matches only a
-/// peer's row, `select::name_matches`). `None`: any machine's row may be kept.
-pub(super) fn named_machines(
-    patterns: &[String],
-    host: Option<&str>,
-) -> Option<std::collections::BTreeSet<String>> {
-    let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
-    let from_patterns: Option<std::collections::BTreeSet<String>> = if patterns.is_empty() {
-        None
-    } else {
-        patterns
-            .iter()
-            .map(|pattern| {
-                let (machine, _) = pattern.split_once('/')?;
-                (!machine.is_empty() && !machine.contains(['*', '?']))
-                    .then(|| machine.to_ascii_lowercase())
-            })
-            .collect()
-    };
-    match (host, from_patterns) {
-        (Some(host), Some(mut machines)) => {
-            machines.retain(|m| *m == host);
-            Some(machines)
-        }
-        (Some(host), None) => Some(std::collections::BTreeSet::from([host])),
-        (None, machines) => machines,
-    }
-}
-
-/// Whether a row is a live session: any status but closed.
-pub(super) fn is_live(row: &Value) -> bool {
-    row["status"].as_str() != Some("closed")
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

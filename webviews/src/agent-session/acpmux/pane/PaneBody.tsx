@@ -30,7 +30,6 @@ import { LazyNewTabPage, LazyNewTabScreen } from "../newtab/lazyNewTab";
 import { SurfaceHidden } from "../../../ui/surfaceHidden";
 import { HistoryScreen } from "../lazyScreens";
 import { openCloudEnvironment } from "../cloudEnvironment";
-import { NewTabAppSlot } from "../newtab/NewTabAppSlot";
 import { NewTabClock } from "../newtab/NewTabClock";
 import { historyPages } from "../queue/historyPages";
 import type { AllChatsPage } from "../newtab/allChatsListModel";
@@ -49,8 +48,6 @@ import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { EmptyState } from "../EmptyState";
 import { TourStartContext } from "../repoTour/tourBlockModel";
 import { ChatUnavailableState } from "../ChatUnavailableState";
-import { PastChat } from "../PastChat";
-import { ComputerUsePreviewCard } from "../computerUse/ComputerUsePreviewCard";
 import type { ComputerUsePreviewMove } from "../computerUse/computerUsePreview";
 import { translate, type Translate } from "../i18n";
 import { LINK_DOWN_SAID_MS } from "../afterDelay";
@@ -60,16 +57,21 @@ import type { ReadInspectorHistory } from "../InspectorTiming";
 import { Inspector } from "../lazyScreens";
 import { SummaryButton } from "../summary/SummaryButton";
 import { chatProcessesHere } from "../processTerminal";
-import { BackgroundTasksPanel } from "../lazyScreens";
+import {
+  ArtifactPanel,
+  BackgroundTasksPanel,
+  ComputerUsePreviewCard,
+  NewTabAppSlot,
+  PastChat,
+  WorkflowSideTab,
+} from "../lazyScreens";
 import { AgentTonesContext } from "../subagents/agentTones";
-import { WorkflowSideTab } from "../summary/WorkflowSideTab";
 import { isWaitingForWords, type Dictation, type DictationField } from "../dictation";
 import { DictationMic } from "../DictationMic";
 import { DictationNotice } from "../DictationNotice";
 import { AgentNamesContext, AgentOpenContext } from "../conversation/agentNames";
 import { BackgroundTaskOutputContext, type BackgroundTaskOutputReader } from "../conversation/backgroundTaskOutput";
 import { turnView } from "../conversation/turns";
-import { ArtifactPanel } from "../conversation/ArtifactPanel";
 import { changeArtifactPin, type OpenedArtifact } from "../conversation/artifactPin";
 import { ShortcutsContext } from "../shortcuts";
 import { PaneLoadingMark } from "../PaneLoadingMark";

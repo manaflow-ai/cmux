@@ -20,7 +20,7 @@ import { takeBackSteer, takesSteersBack } from "../conversation/pendingSteerMode
 import type { QueuedMessageActionsValue } from "../conversation/QueuedMessageCard";
 import type { RetryModel } from "../conversation/retryModelSections";
 import { shapeThoughts } from "../conversation/thoughts";
-import type { TurnEndKeep } from "../conversation/turnEndKeep";
+import { withoutTurnEndHidden, type TurnEndKeep } from "../conversation/turnEndKeep";
 import { oneRecap } from "../conversation/oneRecap";
 import { splitSilentTurnsFull } from "../conversation/silentTurns";
 import { commandSaid } from "../conversation/commandActions";
@@ -293,7 +293,10 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.
-  const rows = withSubagentLines(startedRows, doneLines.current, workflowLabsEnabled);
+  const rawRows = withSubagentLines(startedRows, doneLines.current, workflowLabsEnabled);
+  const keep = turnEndKeep?.current;
+  keep?.hideFrom(rawRows);
+  const rows = keep && keep.hidden.size > 0 ? withoutTurnEndHidden(rawRows, keep.hidden) : rawRows;
   // The tray removes running groups from the rows, so count the live line's wait first.
   const trayAgents = trayWaitAgents(startedRows);
   return acpmuxPerf.timed("app.rows", () => {
@@ -393,7 +396,6 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
       }
     }
     // The reader at the latest row: a turn's end keeps open each fold it would close over rows on screen, until they are off it (conversation/turnEndKeep.ts). Scrolled up, the holds above do it.
-    const keep = turnEndKeep?.current;
     if (keep?.takeEnded() && !inView && !ownChange) {
       const screen = transcriptOnScreen?.current?.();
       if (screen && screen.length > 0) {

@@ -1,5 +1,5 @@
 public import CmuxNextAgentPane
-import CmuxNextActions
+public import CmuxNextActions
 public import CmuxNextPalette
 
 extension AgentChatDestinations {

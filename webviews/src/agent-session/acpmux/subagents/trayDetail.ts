@@ -25,6 +25,12 @@ const PROGRAMS = new Set(
 /// Shell structure words do not have: an operator between steps, a flag, a path, an assignment or a
 /// quoted argument.
 const SHELL_SHAPED = /\s(?:&&|\|\||\||;|>>?|2>&1)\s|(?:^|\s)--?[A-Za-z]|(?:^|\s)(?:~|\.{0,2})\/\S|^\S+\s+\S*=|['"`$]/;
+const LOWER_START_RE = /^[a-z]/;
+const FIRST_TOKEN_RE = /^\S+/;
+const MD_PREFIX_RE = /^(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*)+/u;
+const MD_EMPHASIS_RE = /\*\*|__|`/gu;
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const BARE_TOKEN_RE = /^\S+$/;
 
 /// Whether a tool call's title is a shell command rather than words about the call: a shell
 /// call's title (`shell`, its ACP kind is `execute`) that starts as a command does; without that
@@ -33,8 +39,8 @@ const SHELL_SHAPED = /\s(?:&&|\|\||\||;|>>?|2>&1)\s|(?:^|\s)--?[A-Za-z]|(?:^|\s)
 export function isCommandTitle(title: string, shell = false): boolean {
   const line = title.trim();
   if (!COMMAND_START.test(line)) return false;
-  if (shell || !/^[a-z]/.test(line)) return true;
-  return PROGRAMS.has(/^\S+/.exec(line)![0]) || SHELL_SHAPED.test(line);
+  if (shell || !LOWER_START_RE.test(line)) return true;
+  return PROGRAMS.has(FIRST_TOKEN_RE.exec(line)![0]) || SHELL_SHAPED.test(line);
 }
 
 /// A tool call's title in words: a command reads as itself while it shimmers (Leo, 2026-11-23:
@@ -61,13 +67,18 @@ export function doingDetail(t: Translate, doing: string | undefined, tool: strin
 /// start (`- `, `## `, `> `, `**`), so a report's closing line reads as a sentence.
 export function lastSaidLine(text: string | undefined): string | undefined {
   if (!text) return undefined;
-  const lines = text.split("\n");
-  for (let at = lines.length - 1; at >= 0; at -= 1) {
-    const line = lines[at]!.trim()
-      .replace(/^(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*)+/u, "")
-      .replace(/\*\*|__|`/gu, "")
+  let end = text.length;
+  while (end > 0) {
+    const nl = text.lastIndexOf("\n", end - 1);
+    const line = text
+      .slice(nl + 1, end)
+      .trim()
+      .replace(MD_PREFIX_RE, "")
+      .replace(MD_EMPHASIS_RE, "")
       .trim();
-    if (/[\p{L}\p{N}]/u.test(line)) return line;
+    if (WORD_CHAR_RE.test(line)) return line;
+    if (nl <= 0) break;
+    end = nl;
   }
   return undefined;
 }
@@ -77,7 +88,7 @@ export function lastSaidLine(text: string | undefined): string | undefined {
 /// A shell call announced before its input ("Bash", kind `execute`) is one too; a one-word command
 /// (`ls`) is not.
 const isBareToolName = (action: string | undefined, shell = false): boolean => {
-  if (action === undefined || !/^\S+$/.test(action.trim())) return false;
+  if (action === undefined || !BARE_TOKEN_RE.test(action.trim())) return false;
   const tool = toolForName(action);
   return shell ? tool === "shell" : tool !== undefined;
 };

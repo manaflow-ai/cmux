@@ -2,7 +2,6 @@
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxTabsKit
-import UIKit
 
 /// Where a sideways swipe on a workspace's page moves to the tab beside it (T33; Aziz, 2026-12-05:
 /// "rex terminal on ios lets me move between pages via horizontal paging gestures. not just via the

@@ -592,3 +592,6 @@ fn note_decode(r: &Owned, frame: u32, decode_us: u32) {
     // SAFETY: live receiver.
     assert_eq!(unsafe { cmux_rd_receiver_note_frame_decode(r.0, frame, decode_us) }, CMUX_RD_OK);
 }
+
+#[path = "perf_parity_tests.rs"]
+mod perf_parity_tests;
