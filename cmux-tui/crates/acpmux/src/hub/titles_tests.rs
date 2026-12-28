@@ -124,12 +124,38 @@ fn a_forks_title_is_not_its_harnesss_until_it_settles() {
 
 #[test]
 fn only_thin_first_messages_are_eligible_for_a_refresh() {
-    for prompt in ["hi", "continue", "OK", "thanks"] {
+    for prompt in ["hi", "continue", "OK", "thanks", "はい", "了解です", "続けて"] {
         assert!(is_thin_prompt(prompt), "{prompt}");
     }
-    for prompt in ["Plan a three-dish picnic menu", "Fix the sidebar spinner"] {
+    for prompt in [
+        "Plan a three-dish picnic menu",
+        "Fix the sidebar spinner",
+        "cmuxの日本語タイトル生成の不具合を直したい",
+        "cmux 2.0の日本語ローカライズの問題を調査してPRを作りたい",
+    ] {
         assert!(!is_thin_prompt(prompt), "{prompt}");
     }
+}
+
+#[test]
+fn clean_keeps_spaceless_cjk_titles_and_strips_cjk_quotes_and_punctuation() {
+    assert_eq!(
+        clean("「cmux 2.0の日本語ローカライズ修正。」").as_deref(),
+        Some("cmux 2.0の日本語ローカライズ修正")
+    );
+    // A spaceless 60-character CJK title is not discarded by the 1-space budget check,
+    // and one longer than MAX_CHARS is truncated by character count rather than returning None.
+    let exact: String = std::iter::repeat_n('あ', MAX_CHARS).collect();
+    assert_eq!(clean(&exact).as_deref(), Some(exact.as_str()));
+    let over: String = std::iter::repeat_n('あ', MAX_CHARS + 10).collect();
+    assert_eq!(clean(&over).as_deref(), Some(exact.as_str()));
+}
+
+#[test]
+fn title_system_prompt_pins_the_users_language_and_script() {
+    let req = request("cmuxの日本語タイトルがハングルになる問題を直したい", "", true);
+    assert!(req.contains("same language and script"), "{req}");
+    assert!(req.contains("never switch to another language"), "{req}");
 }
 
 #[test]
