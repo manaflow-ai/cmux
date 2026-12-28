@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "build": "5229004777401",
+  "notes": "notes/5229004777401.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90580,
+      "title": "perf(webviews): two-phase resize and hidden-tab 0-size guards (Wave 8)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90580/hv-6c6c535367c6-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90508,
+      "title": "perf(agent-pane): optimize UTF-8 hot paths in scrubber, wire scanner, SVG sanitizer, HTML escape, path policy, and validators (wave 33b)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90508/hv-65c2a9ea1a48-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90564,
+      "title": "perf(webviews): eliminate chat-switch double-renders and post-paint stale-overlay flashes in AcpmuxPane and useSessionInfo",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90564/hv-ed14950d5ce0-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90554,
+      "title": "perf(webviews): wave 66 — zero-alloc 120Hz layoutWatch and O(1) rings across followTrace, pendingMessages, and chatSnapshot",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90554/hv-b7325ad3e31f-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90553,
+      "title": "perf(cmux-tui,optchat-chief): slim initial _acpmux/sessions walks and skip unchanged _acpmux/presets writes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90576,
+      "title": "fix(webviews): clear prior session slot before readRestored in useStripSlot",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90575,
+      "title": "perf(app-ffi): preserve per-header commit mtimes in CCmuxAppFFI.xcframework",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
