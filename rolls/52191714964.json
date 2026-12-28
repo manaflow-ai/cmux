@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52191714964",
+  "recorded_at": "2026-12-28T00:18:41Z",
+  "reason": "cmux-tui 3786f25f074a changes the image's cmux-tui (pinned bc883059d1c0)",
+  "dry_run": false,
+  "cmux_tui": "3786f25f074a2ee1f8656aa2e1ae00b339a8b3a2",
+  "fixes": [
+    {
+      "sha": "c965e90322f11b31f2fac31fbf23431894dca5a3",
+      "mergedAt": "2026-12-27T15:05:23-08:00",
+      "subject": "feat(acpmux,cmux-tui): unified accounts and switch-account CLI + MCP tools (#90233)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T00:18:41Z",
+    "snapshot_id": "sh-dc0f24a88e834237ac96321f0dd68ac8",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52191714964): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "229a58c837ddb0acea8513190f67e886657f8e92",
+    "image": "cloud-native-auto-3786f25f-52191714964-1",
+    "revision": "ci-52191714964-1",
+    "at": "2026-12-28T00:18:41Z"
+  },
+  "rolled_back": false
+}
