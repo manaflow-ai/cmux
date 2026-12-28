@@ -64,8 +64,11 @@ export function contentFocus(
     pending = nothingFocused(doc);
   };
   const retry = () => {
-    frameId = undefined;
     if (!disposed && target && pending) request();
+  };
+  const onFrame = () => {
+    frameId = undefined;
+    retry();
   };
   const onFocus = () => request();
   win.addEventListener("focus", onFocus);
@@ -74,17 +77,14 @@ export function contentFocus(
     mount(next) {
       if (disposed) return;
       target = next;
-      if (!next) {
-        cancelQueued();
-        return;
-      }
+      cancelQueued();
+      if (!next) return;
       retry();
       if (pending) {
         if (nextFrame) {
           nextFrame(retry);
         } else {
-          cancelQueued();
-          frameId = win.requestAnimationFrame(retry);
+          frameId = win.requestAnimationFrame?.(onFrame);
         }
       }
     },
