@@ -104,13 +104,25 @@ extension JoinConsentModel {
         await refresh()
     }
 
-    /// The sheet goes away with no answer written; the same ask does not show again here.
+    /// The sheet goes away with no answer written; the same ask shows again after a while (``cameForward(at:)``).
     func putAway(at now: ContinuousClock.Instant = .now) {
-        if !writing { dismissAsk() }
+        guard !writing, ask != nil else { return }
+        dismissAsk()
+        putAwayAt = now
     }
 
-    /// cmux came to the front.
-    public func cameForward(at now: ContinuousClock.Instant = .now) async { await refresh() }
+    /// How long an ask put away with no answer stays away.
+    static let putAwayFor: Duration = .seconds(10 * 60)
+
+    /// cmux came to the front: acpmux is read again, and another Mac's ask put away long enough ago shows again (any
+    /// program may have put it away). One the person answered does not.
+    public func cameForward(at now: ContinuousClock.Instant = .now) async {
+        if let putAwayAt, now - putAwayAt >= Self.putAwayFor {
+            self.putAwayAt = nil
+            shownSignedInAsk = nil
+        }
+        await refresh()
+    }
 
     /// SECURITY: every settings load (the Labs switch moves only through one) invalidates the grant gate as
     /// it happens, in the load itself (``SettingsController/onEveryLoad(_:)``, on the main actor, before the

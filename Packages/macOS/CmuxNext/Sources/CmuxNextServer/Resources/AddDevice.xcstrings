@@ -14805,6 +14805,138 @@
         }
       }
     },
+    "devices.join.ask.mouseNote": {
+      "comment": "The consent sheet, whose Allow and Not now take only a click: where a person who uses no mouse answers.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Without a mouse, use Settings > Devices."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "من دون ماوس، استخدم الإعدادات > الأجهزة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bez miša koristite Postavke > Uređaji."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uden mus kan du bruge Indstillinger > Enheder."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ohne Maus: Verwende Einstellungen > Geräte."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sin ratón, usa Ajustes > Dispositivos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sans souris, utilisez Réglages > Appareils."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Senza mouse, usa Impostazioni > Dispositivi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "マウスがない場合は「設定」>「デバイス」を使ってください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើគ្មានម៉ៅស៍ សូមប្រើ ការកំណត់ > ឧបករណ៍។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "마우스가 없으면 설정 > 기기를 사용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uten mus kan du bruke Innstillinger > Enheter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bez myszy użyj Ustawienia > Urządzenia."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sem mouse, use Ajustes > Dispositivos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Без мыши используйте раздел «Настройки» > «Устройства»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "หากไม่มีเมาส์ ให้ใช้ การตั้งค่า > อุปกรณ์"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Fare yoksa Ayarlar > Aygıtlar'ı kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Без миші скористайтеся розділом «Налаштування» > «Пристрої»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Nếu không có chuột, hãy dùng Cài đặt > Thiết bị."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "没有鼠标时，请使用“设置”>“设备”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "沒有滑鼠時，請使用「設定」>「裝置」。"
+          }
+        }
+      }
+    },
     "devices.join.ask.nameNote": {
       "comment": "The consent sheet, under a title that names the asking machine: the name is that machine's own word.",
       "extractionState": "manual",

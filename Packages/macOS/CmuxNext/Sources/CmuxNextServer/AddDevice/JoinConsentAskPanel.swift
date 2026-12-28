@@ -18,8 +18,9 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     /// SECURITY: Allow and Deny answer only the person's own click on them, and only one that begins a double-click
     /// after the sheet showed: it comes at any time over any app, so a click aimed at what was there answers nothing.
     let personClick = CmuxDialogPersonClick(activationDelay: { NSEvent.doubleClickInterval })
-    /// The sheet is up: only its first show starts the delay, not a redraw.
-    private var up = false
+    /// Where the sheet was when its delay last started; nil while it is hidden. A redraw in place starts none, so a
+    /// program's refused presses never hold the person off.
+    private var armedFrame: NSRect?
     /// Whether an event is the person's own input (the app's strict source check); with none set, none is.
     public var isPersonEvent: @MainActor (NSEvent) -> Bool {
         get { personClick.isPersonEvent }
@@ -47,6 +48,8 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     /// Accessibility press, programmatic click or key reaches a grant or a lasting No, inside a dispatch or out of one.
     func dispatch(_ event: NSEvent, _ body: () -> Void) {
         if dispatching == 0 { actionInDispatch = false }
+        // Moved since its delay started (another process set its position): this click was aimed at what was there.
+        if event.type == .leftMouseDown, let armedFrame, armedFrame != frame { arm(at: event.timestamp) }
         let mouse = event.type != .keyDown
         dispatching += 1
         clicking += mouse ? 1 : 0
@@ -107,13 +110,19 @@ public final class JoinConsentAskPanel: CmuxFloatingDialogPanel {
     /// Shows or hides the sheet (``JoinConsentModel/present``): the cmux dialog card at the top right of the screen.
     public func setShown(_ shown: Bool) {
         guard shown, model?.ask != nil else {
-            up = false
+            armedFrame = nil
             return hide()
         }
         content.rebuild()
         present(content)
-        if !up { personClick.shown() }
-        up = true
+        if armedFrame != frame { arm(at: ProcessInfo.processInfo.systemUptime) }
+    }
+
+    /// SECURITY: the sheet shows, or its buttons move (an error line), now: a click that begins sooner than the delay
+    /// after this is not taken.
+    private func arm(at uptime: TimeInterval) {
+        armedFrame = frame
+        personClick.shown(at: uptime)
     }
 }
 
@@ -139,7 +148,7 @@ public final class JoinConsentAskView: CmuxDialogHostView {
         guard let model, let ask = model.ask else { return }
         let spec = CmuxDialogSpec(
             title: JoinConsentStrings.askTitle(ask),
-            lines: (ask.namesItself ? [JoinConsentStrings.askNameNote] : []) + [JoinConsentStrings.askQuestion(ask.surface), JoinConsentStrings.askNote],
+            lines: (ask.namesItself ? [JoinConsentStrings.askNameNote] : []) + [JoinConsentStrings.askQuestion(ask.surface), JoinConsentStrings.askNote, JoinConsentStrings.askMouseNote],
             // Settings… only with Settings > Experiments > Themed Floating Prompts on (off by default, Leo's UI hold).
             buttons: (DesignSettings.shared.themedPrompts ? [CmuxDialogButton(id: "settings", title: JoinConsentStrings.settings)] : []) + [
                 CmuxDialogButton(id: "deny", title: JoinConsentStrings.decline(ask.surface), role: .cancel),
