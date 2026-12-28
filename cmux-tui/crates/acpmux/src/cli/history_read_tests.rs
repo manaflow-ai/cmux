@@ -271,3 +271,106 @@ fn formats_history_batch_items_and_turn_summaries() {
     assert!(rendered.contains("0.2s b"), "{rendered}");
     assert!(rendered.contains("check greptile"), "{rendered}");
 }
+
+#[test]
+fn format_turn_summary_text_preserves_stale_peer_warning() {
+    let rendered = format_turn_summary_text(&json!({
+        "stale": true,
+        "peer": "host-a",
+        "turns": [{
+            "seq": 1,
+            "status": "done",
+            "wallMs": 500,
+            "prompt": "cached turn",
+        }]
+    }));
+    assert!(
+        rendered.contains("peer host-a did not answer: turns from this machine's copy of the chat"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("cached turn"), "{rendered}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn batch_run_preserves_order_isolates_failures_and_errors_nonzero() -> Result<()> {
+    use crate::rpc::{Message, RpcError};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let dir = tempfile::tempdir()?;
+    let socket = dir.path().join("history-batch.sock");
+    let listener = tokio::net::UnixListener::bind(&socket)?;
+    let server = tokio::spawn(async move {
+        let Ok((stream, _)) = listener.accept().await else {
+            return;
+        };
+        let (rd, mut wr) = stream.into_split();
+        let mut lines = BufReader::new(rd).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(Message::Request { id, method, params }) = Message::parse(&line) else {
+                continue;
+            };
+            let params = params.unwrap_or_default();
+            let reply = match method.as_str() {
+                method::MUX_INFO => {
+                    let key = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
+                    if key == "ok-chat" {
+                        Message::ok(id, json!({"sessionId": "sid-ok", "name": "ok-chat"}))
+                    } else {
+                        Message::err(id, RpcError::not_found(key))
+                    }
+                }
+                method::MUX_HISTORY => Message::ok(
+                    id,
+                    json!({
+                        "turns": [{
+                            "seq": 1,
+                            "status": "done",
+                            "wallMs": 1200,
+                            "prompt": "hello from fake daemon",
+                        }]
+                    }),
+                ),
+                _ => Message::ok(id, json!({})),
+            };
+            if wr.write_all(reply.to_line().as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let client = Arc::new(Client::connect(&socket).await?);
+    let args = HistoryArgs {
+        sessions: vec!["missing-chat".into(), "ok-chat".into()],
+        ..Default::default()
+    };
+
+    let (rows, failed) = run_batch_rows(Arc::clone(&client), args.sessions.clone(), &args).await?;
+    assert_eq!(failed, 1);
+    let envelope = batch_json_envelope(rows, failed);
+    assert_eq!(envelope["ok"], json!(false));
+    assert_eq!(envelope["failedCount"], json!(1));
+    let Some(results) = envelope.get("results").and_then(Value::as_array) else {
+        bail!("expected results array");
+    };
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["session"], json!("missing-chat"));
+    assert_eq!(results[0]["ok"], json!(false));
+    assert!(
+        results[0].get("error").and_then(Value::as_str).is_some_and(|e| !e.is_empty()),
+        "{:?}",
+        results[0]
+    );
+    assert_eq!(results[1]["session"], json!("ok-chat"));
+    assert_eq!(results[1]["ok"], json!(true));
+    assert_eq!(results[1]["sessionId"], json!("sid-ok"));
+    assert_eq!(results[1]["history"]["turns"][0]["prompt"], json!("hello from fake daemon"));
+
+    // Text-mode `run` must also fail (nonzero exit) when any session fails in a batch.
+    let err = run(Arc::clone(&client), args, false).await;
+    assert!(err.is_err(), "expected nonzero error on partial batch failure");
+
+    drop(client);
+    let _ = server.await;
+    Ok(())
+}
