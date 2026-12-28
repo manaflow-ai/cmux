@@ -67,7 +67,7 @@ function nextBatch<Batch extends { ids: string[]; versions: Record<string, strin
     if (allMatch) return pending;
   }
   const ids: string[] = [];
-  const versions: Record<string, string> = {};
+  const versions: Record<string, string> = Object.create(null) as Record<string, string>;
   for (let i = 0; i < comments.length; i += 1) {
     const comment = comments[i]!;
     ids.push(comment.id);
@@ -332,7 +332,7 @@ export function useDiffComments({
     }
     if (batch == null) {
       const ids: string[] = [];
-      const versions: Record<string, string> = {};
+      const versions: Record<string, string> = Object.create(null) as Record<string, string>;
       for (let i = 0; i < comments.length; i += 1) {
         const comment = comments[i]!;
         ids.push(comment.id);

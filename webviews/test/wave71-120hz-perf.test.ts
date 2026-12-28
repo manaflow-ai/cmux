@@ -107,6 +107,26 @@ describe("Wave 71 — O(1) circular rings & zero-shift queues across icon-picker
       expect(history.nextRedo?.label).toBe("change-121");
       expect(history.canUndo).toBe(false);
 
+      // Full 100-entry undo stack + external pushUndone + takeRedo + failed restore("redo") must preserve all 100 entries.
+      const full = new AppearanceHistory();
+      for (let i = 1; i <= HISTORY_LIMIT; i += 1) {
+        full.record(makeEntry(i));
+      }
+      const external = makeEntry(999);
+      full.pushUndone(external);
+      const redoAttempt = full.takeRedo();
+      expect(redoAttempt?.entry).toBe(external);
+      // Host apply failed -> restore("redo", external) moves it back to Redo without losing change-1.
+      full.restore("redo", external);
+      expect(full.nextRedo).toBe(external);
+      const preserved: string[] = [];
+      while (full.canUndo) {
+        preserved.push(full.takeUndo()!.entry.label);
+      }
+      expect(preserved.length).toBe(HISTORY_LIMIT);
+      expect(preserved[0]).toBe(`change-${HISTORY_LIMIT}`);
+      expect(preserved[HISTORY_LIMIT - 1]).toBe("change-1");
+
       expect(shifts).toBe(0);
     } finally {
       Array.prototype.shift = origShift;

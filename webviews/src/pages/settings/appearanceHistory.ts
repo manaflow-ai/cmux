@@ -82,9 +82,9 @@ export class AppearanceHistory {
   /** Bumped on every change, for useSyncExternalStore. */
   version = 0;
 
-  private pushUndo(entry: HistoryEntry): void {
+  private pushUndo(entry: HistoryEntry, enforceLimit: boolean): void {
     this.undoStack.push(entry);
-    if (this.undoStack.length - this.undoHead > HISTORY_LIMIT) {
+    if (enforceLimit && this.undoStack.length - this.undoHead > HISTORY_LIMIT) {
       this.undoStack[this.undoHead] = undefined;
       this.undoHead += 1;
       if (this.undoHead >= HISTORY_LIMIT && this.undoHead * 2 >= this.undoStack.length) {
@@ -108,7 +108,7 @@ export class AppearanceHistory {
   /** Records a step; a step with no change is dropped. A new step clears Redo. */
   record(entry: HistoryEntry): boolean {
     if (entry.changes.length === 0) return false;
-    this.pushUndo(entry);
+    this.pushUndo(entry, true);
     this.redoStack.length = 0;
     this.emit();
     return true;
@@ -147,7 +147,7 @@ export class AppearanceHistory {
   takeRedo(): { entry: HistoryEntry; apply: TargetState[] } | null {
     const entry = this.redoStack.pop();
     if (!entry) return null;
-    this.pushUndo(entry);
+    this.pushUndo(entry, false);
     this.emit();
     const apply: TargetState[] = [];
     for (let i = 0; i < entry.changes.length; i += 1) apply.push(entry.changes[i]!.after);
@@ -159,7 +159,7 @@ export class AppearanceHistory {
     if (direction === "undo") {
       const index = this.redoStack.lastIndexOf(entry);
       if (index >= 0) this.redoStack.splice(index, 1);
-      this.pushUndo(entry);
+      this.pushUndo(entry, false);
     } else {
       for (let i = this.undoStack.length - 1; i >= this.undoHead; i -= 1) {
         if (this.undoStack[i] === entry) {
