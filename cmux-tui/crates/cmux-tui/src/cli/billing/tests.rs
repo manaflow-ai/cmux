@@ -67,6 +67,8 @@ fn plus_checks_out_as_the_go_plan_id() {
     assert_eq!(plan_name("next_plus"), "cmux NEXT Plus");
     assert_eq!(plan_name("next_pro"), "cmux NEXT Pro");
     assert_eq!(plan_name("next_max"), "cmux NEXT Max");
+    // A classic Founders subscriber reads their plan by name, never the raw id.
+    assert_eq!(plan_name("founders"), "Founders");
 }
 
 #[test]

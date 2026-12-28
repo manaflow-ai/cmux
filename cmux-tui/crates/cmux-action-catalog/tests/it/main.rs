@@ -19,6 +19,8 @@ mod classic_shortcut_parity;
 mod cloud_desktop_focuses;
 #[path = "../cloud_machine_provider.rs"]
 mod cloud_machine_provider;
+#[path = "../cloud_shortcuts.rs"]
+mod cloud_shortcuts;
 #[path = "../connected_devices_row.rs"]
 mod connected_devices_row;
 #[path = "../context_menu_trees.rs"]

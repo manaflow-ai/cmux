@@ -696,6 +696,8 @@ pub enum ResourceOperation {
     CloudOwnerSlackAwake,
     #[serde(rename = "cloud.owner.account")]
     CloudOwnerAccount,
+    #[serde(rename = "cloud.classic.vm")]
+    CloudClassicVm,
     #[serde(rename = "cloud.owner.flags")]
     CloudOwnerFlags,
     #[serde(rename = "cloud.owner.turn_checkpoint")]
@@ -847,7 +849,6 @@ pub enum ResourceOperation {
     #[serde(rename = "workspace_status.set")]
     WorkspaceStatusSet,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OperationClass {
@@ -857,7 +858,6 @@ pub enum OperationClass {
     ConnectionControl,
     Local,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LocalOperation {
     #[serde(rename = "sidebar_plugin.list")]
