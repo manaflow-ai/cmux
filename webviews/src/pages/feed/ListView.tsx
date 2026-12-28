@@ -16,7 +16,7 @@ export function ListView({ store, snap, strings }: FeedProps) {
   const badge = view?.counts.badge ?? 0;
   const empty = isHydrated(view) && requests.length === 0 && lines.length === 0;
   const keys = (event: KeyboardEvent) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey) return;
     if (event.key === "ArrowDown") store.select(moveSelection(lines, snap.selection, 1));
     else if (event.key === "ArrowUp") store.select(moveSelection(lines, snap.selection, -1));
     else if (event.key === "Enter" && snap.selection) store.open(snap.selection);
