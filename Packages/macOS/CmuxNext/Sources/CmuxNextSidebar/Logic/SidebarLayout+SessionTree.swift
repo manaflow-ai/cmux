@@ -23,47 +23,14 @@ nonisolated extension SidebarLayout {
     static func treeOrder(_ ids: [WorkspaceID?], parents: [WorkspaceID: WorkspaceID]?,
                           collapsed: Set<WorkspaceID> = [], folded: ((WorkspaceID, Int) -> Bool)? = nil,
                           children known: [WorkspaceID: [Int]]? = nil, skipped: Set<Int> = []) -> [(index: Int, depth: Int)] {
-        guard let parents, !parents.isEmpty else { return ids.indices.map { ($0, 0) } }
-        let children = known ?? treeChildren(ids, parents: parents)
-        let nested = Set(children.values.joined()).union(skipped)
-        let folds = folded ?? { id, _ in collapsed.contains(id) }
-        var order: [(index: Int, depth: Int)] = []
-        order.reserveCapacity(ids.count)
-        func visit(_ index: Int, _ depth: Int) {
-            order.append((index, depth))
-            guard let id = ids[index], !folds(id, depth) else { return }
-            for child in children[id] ?? [] { visit(child, depth + 1) }
-        }
-        for index in ids.indices where !nested.contains(index) { visit(index, 0) }
-        return order
+        SidebarLayoutFastPaths.treeOrder(ids, parents: parents, collapsed: collapsed, folded: folded, children: known, skipped: skipped)
     }
 
     /// Each workspace's children among `ids`, as model indices in the list's order. A child whose
     /// parent is not in the list, or whose parents run in a cycle, is nobody's child (a root).
     /// One pass: each workspace's answer is remembered, so a chain is walked once, not once per link.
     static func treeChildren(_ ids: [WorkspaceID?], parents: [WorkspaceID: WorkspaceID]) -> [WorkspaceID: [Int]] {
-        let present = Set(ids.compactMap { $0 })
-        var rooted: [WorkspaceID: Bool] = [:]
-        func reachesRoot(_ id: WorkspaceID) -> Bool {
-            var path: [WorkspaceID] = []
-            var onPath: Set<WorkspaceID> = []
-            var next: WorkspaceID? = id
-            var answer = true
-            while let current = next {
-                if let known = rooted[current] { answer = known; break }
-                guard onPath.insert(current).inserted else { answer = false; break } // a cycle
-                path.append(current)
-                next = parents[current].flatMap { present.contains($0) ? $0 : nil } // nil: a root
-            }
-            for node in path { rooted[node] = answer }
-            return answer
-        }
-        var children: [WorkspaceID: [Int]] = [:]
-        for (index, id) in ids.enumerated() {
-            guard let id, let parent = parents[id], present.contains(parent), reachesRoot(id) else { continue }
-            children[parent, default: []].append(index)
-        }
-        return children
+        SidebarLayoutFastPaths.treeChildren(ids, parents: parents)
     }
 
     /// Every descendant of `id` among `ids` (model indices), for a folded parent's roll-up.
