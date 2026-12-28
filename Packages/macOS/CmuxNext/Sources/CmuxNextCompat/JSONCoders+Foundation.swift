@@ -257,6 +257,17 @@ public nonisolated extension JSONCoders {
                 if number.objCType.pointee == 81 { appendUInt64(number.uint64Value, to: &bytes) } else { appendInt64(number.int64Value, to: &bytes) }
                 return true
             }
+            #else
+            switch number.objCType.pointee {
+            case 66: // B (Bool)
+                bytes.append(contentsOf: number.boolValue ? trueBytes : falseBytes); return true
+            case 81, 76, 73, 83, 67: // Q, L, I, S, C (unsigned integers)
+                appendUInt64(number.uint64Value, to: &bytes); return true
+            case 113, 108, 105, 115, 99: // q, l, i, s, c (signed integers)
+                appendInt64(number.int64Value, to: &bytes); return true
+            default:
+                break
+            }
             #endif
             return appendFiniteDouble(number.doubleValue, to: &bytes)
         }

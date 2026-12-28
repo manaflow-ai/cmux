@@ -182,8 +182,11 @@ nonisolated struct JSONCodersTests {
             "boolTrue": true,
             "boolFalse": false,
             "nsBool": NSNumber(value: true),
+            "nsBoolFalse": NSNumber(value: false),
             "nsIntOne": NSNumber(value: 1),
             "nsIntZero": NSNumber(value: 0),
+            "nsU64": NSNumber(value: UInt64(9_007_199_254_740_993)),
+            "nsI64": NSNumber(value: Int64(-9_007_199_254_740_993)),
             "int": -42,
             "u64": UInt64(9_007_199_254_740_993),
             "double": 12.75,
@@ -195,6 +198,12 @@ nonisolated struct JSONCodersTests {
         ]
         let fastText = try #require(JSONCoders.jsonString(foundation: graph, sortedKeys: true, escapeLineSeparators: true, fragmentsAllowed: false))
         #expect(!fastText.contains("\u{2028}"))
+        #expect(fastText.contains(#""nsBool":true"#))
+        #expect(fastText.contains(#""nsBoolFalse":false"#))
+        #expect(fastText.contains(#""nsIntOne":1"#))
+        #expect(fastText.contains(#""nsIntZero":0"#))
+        #expect(fastText.contains(#""nsU64":9007199254740993"#))
+        #expect(fastText.contains(#""nsI64":-9007199254740993"#))
         let fastObj = try #require(try JSONSerialization.jsonObject(with: Data(fastText.utf8)) as? NSDictionary)
         let refData = try JSONSerialization.data(withJSONObject: graph, options: [.sortedKeys])
         let refObj = try #require(try JSONSerialization.jsonObject(with: refData) as? NSDictionary)

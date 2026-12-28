@@ -119,7 +119,7 @@ enum AgentPaneTheme {
 
     /// The script that applies `tokens` to a loaded page.
     static func script(_ tokens: ThemeTokens, surface: SurfaceKind = .agentPane) -> String? {
-        let json = JSONCoders.jsonObjectString(values(tokens, surface: surface), sortedKeys: true, escapeLineSeparators: true)
+        guard let json = JSONCoders.jsonString(foundation: values(tokens, surface: surface), sortedKeys: true, escapeLineSeparators: true, fragmentsAllowed: false) else { return nil }
         // The shared web theme first (`--cmux-*`, the page background), then
         // the pane's own bridge.
         return webTheme(tokens, surface: surface).applyScript + "window.cmuxAcpmuxBridge?.applyTheme(\(json));"
