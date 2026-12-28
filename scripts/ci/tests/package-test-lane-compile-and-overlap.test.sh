@@ -81,15 +81,34 @@ sys.stdout.write(p.stdout)
 sys.exit(p.returncode)
 H
   cat > "$dir/scripts/ci/require_swift_test_execution.py" <<'Q'
-import sys
+import os, sys
 args = sys.argv[1:]
+calls = os.environ.get("CALLS")
+if calls and "--list-filters" in args:
+    with open(calls, "a") as fh:
+        fh.write("req-list-filters\n")
 if "--skip-report" in args:
     with open(args[args.index("--skip-report") + 1], "w") as fh:
         fh.write("1 0\n")
 sys.exit(0)
 Q
   cat > "$dir/scripts/ci/swift_static_suites.py" <<'K'
-import sys
+import os, sys
+calls = os.environ.get("CALLS")
+if calls:
+    with open(calls, "a") as fh:
+        fh.write("sss:" + " ".join(sys.argv[1:]) + "\n")
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+if mode == "needs-tui":
+    val = os.environ.get("FAKE_NEEDS_TUI", "")
+    if val:
+        print(val)
+elif mode == "check" and "--sort" in sys.argv:
+    for arg in sys.argv[3:]:
+        if arg.startswith("--"):
+            break
+        if arg != "debug" and arg != "release":
+            print(f"kept {arg}")
 sys.exit(0)
 K
   cat > "$dir/scripts/ci/swift_test_product.py" <<'P'
@@ -136,6 +155,11 @@ if [[ "$1" == test ]]; then
 fi
 SW
   chmod +x "$dir/bin/swift"
+  # On macOS /usr/bin/python3 is an xcrun shim that rejects fake DEVELOPER_DIR; bind real python3 into $dir/bin.
+  real_py="$(command -v python3 || true)"
+  if [ -n "$real_py" ] && [ "$real_py" != /usr/bin/python3 ]; then
+    ln -sf "$real_py" "$dir/bin/python3"
+  fi
 }
 
 REPO="$TMP/repo"
@@ -216,5 +240,17 @@ if (cd "$REPO" && "${BASE_ENV[@]}" CALLS="$CALLS" WEB_RC=17 \
   fail "web bundle failure was swallowed"
 fi
 grep -q "swift:build" "$CALLS" && fail "swift build ran even though ensure_web_bundles failed"
+
+# 7. When needs-tui reports "no-tui", ensure_cmux_tui_tree is skipped; SWIFT_SUITES_ONLY=1 runs check once;
+#    non-each: filters run require_swift_test_execution --list-filters once (not twice).
+CALLS="$TMP/calls-no-tui.log"
+: > "$CALLS"
+rm -f "$TMP/cmux-tui-bin"
+(cd "$REPO" && "${BASE_ENV[@]}" CALLS="$CALLS" FAKE_NEEDS_TUI=no-tui SWIFT_SUITES_ONLY=1   bash scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext SampleTests >/dev/null)   || fail "no-tui / SWIFT_SUITES_ONLY run_suite failed"
+grep -q "tui-fetch-start" "$CALLS" && fail "ensure_cmux_tui_tree ran despite FAKE_NEEDS_TUI=no-tui"
+check_calls="$(grep -c '^sss:check ' "$CALLS" || true)"
+[ "$check_calls" -eq 1 ] || fail "expected 1 swift_static_suites.py check call under SWIFT_SUITES_ONLY=1, got $check_calls"
+list_calls="$(grep -c '^req-list-filters$' "$CALLS" || true)"
+[ "$list_calls" -eq 1 ] || fail "expected 1 require_swift_test_execution --list-filters call for non-each filter, got $list_calls"
 
 echo "package-test-lane compile-tests and setup overlap: ok"

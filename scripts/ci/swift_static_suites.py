@@ -277,9 +277,7 @@ def compiled_lines(text: str, defines: set[str]) -> list[str]:
     return out
 
 
-def scan(text: str, defines: set[str]) -> tuple[set[str], set[str]]:
-    """(type names declared in compiled code, type names that hold a compiled test). An `extension X`
-    holding a test marks X."""
+def _scan_with_code(text: str, defines: set[str]) -> tuple[set[str], set[str], str]:
     masked = blank_comments_and_strings(text)
     code = masked if ("#" not in masked or _DIRECTIVE_ANY.search(masked) is None) else "\n".join(compiled_lines(masked, defines))
     declared: set[str] = set()
@@ -305,6 +303,13 @@ def scan(text: str, defines: set[str]) -> tuple[set[str], set[str]]:
             for scope in scopes:
                 if scope:
                     holding.add(scope)
+    return declared, holding, code
+
+
+def scan(text: str, defines: set[str]) -> tuple[set[str], set[str]]:
+    """(type names declared in compiled code, type names that hold a compiled test). An `extension X`
+    holding a test marks X."""
+    declared, holding, _ = _scan_with_code(text, defines)
     return declared, holding
 
 
@@ -536,24 +541,56 @@ def targets_for_filters(
     if len(test_targets) <= 1 or not wanted:
         return None
     defines = package_defines(package_dir, configuration)
+    bare_wanted = (
+        []
+        if exact_suites
+        else [flt for flt in wanted if not flt.startswith("each:") and "/" not in flt and "." not in flt]
+    )
+    has_each = (not exact_suites) and any(flt.startswith("each:") for flt in wanted)
+    # Pre-filter needles: unless `each:` is present (which matches any suite holding `word`),
+    # a file can only match a filter `flt` if either its target name already contains `head`
+    # or the raw text contains `head` or its trailing `.Leaf` component.
+    file_needles: list[str] = []
+    target_substrings: list[str] = []
+    if not has_each:
+        for flt in wanted:
+            head = flt if exact_suites else flt.split("/", 1)[0]
+            if head:
+                file_needles.append(head)
+                target_substrings.append(head)
+                if "." in head:
+                    leaf = head.rsplit(".", 1)[-1]
+                    if leaf:
+                        file_needles.append(leaf)
+                    if not exact_suites:
+                        # A `Target.Suite` filter can match `f"{target}.{name}/"` across the dot.
+                        prefix = head.split(".", 1)[0]
+                        if prefix:
+                            target_substrings.append(prefix)
+        file_needles = sorted(set(file_needles))
     holding_by_target: dict[str, set[str]] = {}
     funcs_by_target: dict[str, set[str]] = {}
+    any_holding = False
     for target, rel_dir in test_targets.items():
         root = package_dir / rel_dir
         if not root.is_dir():
             continue
-        for path in sorted(root.rglob("*.swift")):
+        target_hit = (not has_each) and any(sub in target for sub in target_substrings)
+        for path in package_files(root):
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if not TEST_MARK.search(text):
+            if not has_test_mark(text):
                 continue
-            _, holding = scan(text, defines)
-            holding_by_target.setdefault(target, set()).update(holding)
-            if not exact_suites:
-                compiled = "\n".join(compiled_lines(blank_comments_and_strings(text), defines))
-                funcs_by_target.setdefault(target, set()).update(FUNC_NAME.findall(compiled))
+            if not has_each and not target_hit and any_holding and not any(n in text for n in file_needles):
+                continue
+            _, holding, code = _scan_with_code(text, defines)
+            if holding:
+                any_holding = True
+                holding_by_target.setdefault(target, set()).update(holding)
+            if bare_wanted and any(h in text for h in bare_wanted):
+                funcs_by_target.setdefault(target, set()).update(FUNC_NAME.findall(code))
     ids = sorted(f"{target}.{name}" for target, names in holding_by_target.items() for name in names)
     if not ids:
         return None
@@ -611,9 +648,189 @@ def targets_for_filters(
     return None
 
 
+
+
+# Substrings in Swift test sources indicating a suite needs the same-tree cmux-tui
+# or acpmux binary (kept in sync with build-fleet step_tui.go stepTUISourceMarkers).
+TUI_SOURCE_MARKERS = (
+    b"SameTreeDaemonBinary",
+    b"SameTreeAcpmuxBinary",
+    b"RealBinary",
+    b"pin-cmux-tui",
+    b"CMUX_NEXT_TUI_TREE_PATH",
+    b"CMUX_TUI_TREE_KEY",
+    b"CMUX_NEXT_TUI_BIN",
+    b"needs the same-tree",
+    b"cmux-tui/target/hosted",
+    b"acpmux-path",
+    b"BranchDaemonHarness",
+    b"PinnedPageTests.withApp",
+    b"AppHarnessWindows.withApp",
+    b"PasswordManagerRouteTests.withApp",
+    b"RapidWorkspaceCreateTests.launch",
+    b"AppTestDaemonOwner",
+    b"ClassicUpgradeSimulator",
+    b"DaemonLauncher(",
+    b".liveDaemon",
+)
+
+_EXPLICIT_SUITE_PART = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$")
+_EXPLICIT_METHOD_PART = re.compile(r"^[A-Za-z0-9_()]+$")
+_DECL_KEYWORDS = (b"struct", b"class", b"enum", b"actor", b"extension")
+
+
+def _is_swift_ident_byte(b: int) -> bool:
+    return (65 <= b <= 90) or (97 <= b <= 122) or (48 <= b <= 57) or b == 95
+
+
+def _declares_or_extends_type(content: bytes, type_name: bytes) -> bool:
+    if not type_name or type_name not in content:
+        return False
+    n = len(content)
+    tlen = len(type_name)
+    off = 0
+    while off < n:
+        idx = content.find(type_name, off)
+        if idx < 0:
+            return False
+        end = idx + tlen
+        off = end
+        if end < n and _is_swift_ident_byte(content[end]):
+            continue
+        if idx == 0 or _is_swift_ident_byte(content[idx - 1]):
+            continue
+        p = idx
+        while p > 0 and content[p - 1] == 46:  # '.'
+            p -= 1
+            while p > 0 and _is_swift_ident_byte(content[p - 1]):
+                p -= 1
+        dotted = p < idx
+        ws_end = p
+        while p > 0 and content[p - 1] in (32, 9):
+            p -= 1
+        if p == ws_end:
+            continue
+        matched_kw = None
+        for kw in _DECL_KEYWORDS:
+            klen = len(kw)
+            if p >= klen and content[p - klen : p] == kw:
+                if p == klen or not _is_swift_ident_byte(content[p - klen - 1]):
+                    matched_kw = kw
+                    break
+        if matched_kw is None:
+            continue
+        if dotted and matched_kw != b"extension":
+            continue
+        kw_start = p - len(matched_kw)
+        line_start = content.rfind(b"\n", 0, kw_start) + 1
+        if b"//" in content[line_start:kw_start]:
+            continue
+        return True
+    return False
+
+
+def suites_need_same_tree_tui(package_dir: Path, filters: list[str]) -> bool:
+    """Fail-closed check whether any requested suite filter can need the same-tree cmux-tui binary.
+
+    Returns False ONLY when every filter is an explicit non-`each:` suite/target/method filter,
+    every filter matches at least one Swift file under `<package>/Tests/`, and none of the
+    matched files contains any token in TUI_SOURCE_MARKERS. Any ambiguity or I/O error returns True.
+    """
+    if not filters:
+        return True
+    parsed_suites: list[str] = []
+    for raw in filters:
+        for part in raw.split(","):
+            if not part or part.startswith("each:"):
+                return True
+            if "/" in part:
+                suite_part, method_part = part.split("/", 1)
+                if not method_part or not _EXPLICIT_METHOD_PART.fullmatch(method_part):
+                    return True
+            else:
+                suite_part = part
+            if not _EXPLICIT_SUITE_PART.fullmatch(suite_part):
+                return True
+            parsed_suites.append(suite_part)
+    if not parsed_suites:
+        return True
+
+    tests_dir = package_dir / "Tests"
+    try:
+        target_dirs = {
+            entry.name
+            for entry in os.scandir(tests_dir)
+            if entry.is_dir(follow_symlinks=False)
+        }
+    except OSError:
+        return True
+    if not target_dirs:
+        return True
+
+    queries: list[tuple[str, bytes, tuple[bytes, ...], bool]] = []
+    need_all_targets = False
+    selected_targets: set[str] = set()
+    for s in parsed_suites:
+        if s in target_dirs:
+            queries.append((s, b"", (), True))
+            selected_targets.add(s)
+            continue
+        target = ""
+        rest = s
+        if "." in s:
+            first, after = s.split(".", 1)
+            if first in target_dirs:
+                target = first
+                rest = after
+                selected_targets.add(first)
+            else:
+                need_all_targets = True
+        else:
+            need_all_targets = True
+        parts = rest.split(".")
+        leaf = parts[-1].encode("utf-8")
+        enclosed = tuple(part.encode("utf-8") for part in parts[:-1])
+        queries.append((target, leaf, enclosed, False))
+
+    walk_roots = sorted(target_dirs) if need_all_targets else sorted(selected_targets)
+    files: list[tuple[str, Path]] = []
+    for target in walk_roots:
+        for path in package_files(tests_dir / target):
+            files.append((target, path))
+    if not files:
+        return True
+
+    matched = [False] * len(queries)
+    for target, path in files:
+        try:
+            content = path.read_bytes()
+        except OSError:
+            return True
+        file_matched = False
+        for qi, (q_target, q_leaf, q_enclosed, q_whole) in enumerate(queries):
+            if q_target and q_target != target:
+                continue
+            if q_whole:
+                matched[qi] = True
+                file_matched = True
+                continue
+            if _declares_or_extends_type(content, q_leaf):
+                matched[qi] = True
+                file_matched = True
+                continue
+            for enc in q_enclosed:
+                if _declares_or_extends_type(content, enc):
+                    file_matched = True
+                    break
+        if file_matched and any(marker in content for marker in TUI_SOURCE_MARKERS):
+            return True
+
+    return not all(matched)
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("mode", choices=("list", "check", "targets"))
+    parser.add_argument("mode", choices=("list", "check", "targets", "needs-tui"))
     parser.add_argument("package")
     parser.add_argument("filters", nargs="*")
     parser.add_argument("--configuration", default="debug", choices=("debug", "release"))
@@ -627,6 +844,9 @@ def main(argv: list[str]) -> int:
     if not (package_dir / "Package.swift").is_file():
         print(f"swift_static_suites: {package_dir} has no Package.swift", file=sys.stderr)
         return 2
+    if args.mode == "needs-tui":
+        print("needs-tui" if suites_need_same_tree_tui(package_dir, args.filters) else "no-tui")
+        return 0
     if args.mode == "targets":
         wanted = [f for arg in args.filters for f in arg.split(",") if f]
         picked = targets_for_filters(package_dir, wanted, args.configuration, exact_suites=args.exact_suites)

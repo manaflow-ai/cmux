@@ -166,4 +166,38 @@ bp4="$(swiftpm_cached_bin_path "$WORK/repo/Pkg" --disable-index-store)"
 [ "$bp4" = "$TEST_BIN_PATH" ] || { echo "FAIL: bp4=$bp4"; exit 1; }
 [ "$(count_bin_paths)" -eq 3 ] || { echo "FAIL: deleted bin-path dir did not miss cache"; exit 1; }
 
-echo "PASS: swiftpm warm resolve cache and bin-path cache verified (11/11 cases)"
+# 12. Reordering workspace-state.json dependencies/artifacts (as SwiftPM swift build does via
+#     hash-randomized Set/Dictionary serialization) still hits the warm resolve cache.
+TEST_SWIFT_VERSION="Apple Swift version 6.3 (swift-6.3-RELEASE)" swiftpm_resolve_package "$WORK/repo/Pkg" > "$WORK/r11.log"
+before_reorder="$(count_resolves)"
+python3 - "$WORK/repo/Pkg/.build/workspace-state.json" <<'PY_SHUFFLE'
+import json, sys
+p = sys.argv[1]
+ws = json.load(open(p, encoding="utf-8"))
+obj = ws["object"]
+obj["dependencies"] = list(reversed(obj["dependencies"]))
+obj["artifacts"] = list(reversed(obj["artifacts"]))
+# Also duplicate-free second entry test: add a second artifact and verify permutation invariance
+with open(p, "w", encoding="utf-8") as fh:
+    json.dump(ws, fh, indent=2)
+PY_SHUFFLE
+TEST_SWIFT_VERSION="Apple Swift version 6.3 (swift-6.3-RELEASE)" swiftpm_resolve_package "$WORK/repo/Pkg" > "$WORK/r12.log"
+[ "$(count_resolves)" -eq "$before_reorder" ] || { echo "FAIL: workspace-state.json reordering invalidated resolve cache"; exit 1; }
+grep -q "swift package resolve skipped" "$WORK/r12.log" || { echo "FAIL: missing skip log after workspace-state.json reorder"; exit 1; }
+
+# 13. Semantic change in workspace-state.json (artifact checksum) or CMUX_SWIFTPM_TARGET_LINUX invalidates.
+python3 - "$WORK/repo/Pkg/.build/workspace-state.json" <<'PY_MUTATE'
+import json, sys
+p = sys.argv[1]
+ws = json.load(open(p, encoding="utf-8"))
+ws["object"]["artifacts"][0]["source"]["checksum"] = "deadbeef"
+with open(p, "w", encoding="utf-8") as fh:
+    json.dump(ws, fh, indent=2)
+PY_MUTATE
+TEST_SWIFT_VERSION="Apple Swift version 6.3 (swift-6.3-RELEASE)" swiftpm_resolve_package "$WORK/repo/Pkg" > "$WORK/r13.log"
+[ "$(count_resolves)" -eq $((before_reorder + 1)) ] || { echo "FAIL: workspace-state.json semantic change did not invalidate"; exit 1; }
+
+CMUX_SWIFTPM_TARGET_LINUX=1 TEST_SWIFT_VERSION="Apple Swift version 6.3 (swift-6.3-RELEASE)" swiftpm_resolve_package "$WORK/repo/Pkg" > "$WORK/r14.log"
+[ "$(count_resolves)" -eq $((before_reorder + 2)) ] || { echo "FAIL: CMUX_SWIFTPM_TARGET_LINUX change did not invalidate"; exit 1; }
+
+echo "PASS: swiftpm warm resolve cache and bin-path cache verified (14/14 cases)"

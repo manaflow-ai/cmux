@@ -535,6 +535,38 @@ class TargetResolution(unittest.TestCase):
             (pkg / "Tests" / "OnlyTests" / "O.swift").write_text("struct OnlySuite { @Test func a() {} }\n", encoding="utf-8")
             self.assertIsNone(sss.targets_for_filters(pkg, ["OnlySuite"]))
 
+    def test_needs_tui_fail_closed_and_skips_clean_suites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = self.make_pkg(Path(tmp))
+            (pkg / "Tests" / "TargetCTests" / "Daemon.swift").write_text(
+                'struct LiveDaemonSuite { @Test func run() { _ = "CMUX_NEXT_TUI_TREE_PATH" } }\n',
+                encoding="utf-8",
+            )
+            # Explicit suites without TUI markers -> False (no-tui).
+            self.assertFalse(sss.suites_need_same_tree_tui(pkg, ["AlphaSuite", "TargetBTests.BetaSuite"]))
+            self.assertFalse(sss.suites_need_same_tree_tui(pkg, ["TargetATests"]))
+            self.assertFalse(sss.suites_need_same_tree_tui(pkg, ["AlphaSuite/specialNeedle()"]))
+            # Suite or target referencing a TUI marker -> True (needs-tui).
+            self.assertTrue(sss.suites_need_same_tree_tui(pkg, ["LiveDaemonSuite"]))
+            self.assertTrue(sss.suites_need_same_tree_tui(pkg, ["TargetCTests"]))
+            self.assertTrue(sss.suites_need_same_tree_tui(pkg, ["AlphaSuite,LiveDaemonSuite"]))
+            # Ambiguous / unmatched / each: / regex / missing Tests -> fail closed (True).
+            self.assertTrue(sss.suites_need_same_tree_tui(pkg, ["each:Alpha"]))
+            self.assertTrue(sss.suites_need_same_tree_tui(pkg, ["Alpha|Beta"]))
+            self.assertTrue(sss.suites_need_same_tree_tui(pkg, ["MissingSuite"]))
+            self.assertTrue(sss.suites_need_same_tree_tui(Path(tmp) / "no-such-pkg", ["AlphaSuite"]))
+            # CLI mode output contract.
+            clean = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/swift_static_suites.py"), "needs-tui", str(pkg), "AlphaSuite,BetaSuite"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(clean.stdout.strip(), "no-tui")
+            dirty = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/ci/swift_static_suites.py"), "needs-tui", str(pkg), "LiveDaemonSuite"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(dirty.stdout.strip(), "needs-tui")
+
 
 if __name__ == "__main__":
     if (

@@ -130,8 +130,11 @@ import sys
 
 pkgdir, scratch = sys.argv[1], sys.argv[2]
 
-# Overlap `swift --version` with repo/header scanning and C-OpenSSL SHA-256 hashing.
-swift_proc = subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+# Reuse caller-captured `swift --version` bytes when provided; otherwise overlap `swift --version` with scanning.
+import base64
+_cached_swift_b64 = os.environ.get("CMUX_SWIFTPM__SWIFT_VERSION_B64", "")
+swift_out_cached = base64.b64decode(_cached_swift_b64) if _cached_swift_b64 else None
+swift_proc = None if swift_out_cached is not None else subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 git_res = subprocess.run(
     ["git", "-C", pkgdir, "rev-parse", "--show-toplevel"],
@@ -232,7 +235,7 @@ if len(files) >= 32:
 else:
     digests = [_hash_one(p) for p in files]
 
-swift_out, _ = swift_proc.communicate()
+swift_out = swift_out_cached if swift_out_cached is not None else swift_proc.communicate()[0]
 outer = hashlib.sha256()
 outer.update(swift_out)
 root_prefix = f"{root}/"
@@ -364,19 +367,25 @@ pkg_manifest = os.path.join(pkgdir, "Package.swift")
 if not os.path.isfile(ws_path) or not os.path.isfile(pkg_manifest):
     sys.exit(1)
 
-swift_proc = subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+import base64
+_cached_swift_b64 = os.environ.get("CMUX_SWIFTPM__SWIFT_VERSION_B64", "")
+swift_out_cached = base64.b64decode(_cached_swift_b64) if _cached_swift_b64 else None
+swift_proc = None if swift_out_cached is not None else subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def _bail():
+    if swift_proc is not None:
+        swift_proc.communicate()
+    sys.exit(1)
+
 try:
     with open(ws_path, "rb") as fh:
         ws_bytes = fh.read()
     ws = json.loads(ws_bytes.decode("utf-8"))
 except (OSError, ValueError):
-    swift_proc.communicate()
-    sys.exit(1)
+    _bail()
 
 obj = ws.get("object")
 if not isinstance(obj, dict):
-    swift_proc.communicate()
-    sys.exit(1)
+    _bail()
 
 pkgdir_real = os.path.realpath(pkgdir)
 scratch_real = os.path.realpath(scratch)
@@ -386,8 +395,7 @@ manifest_dirs = [pkgdir_real]
 has_remote_dep = False
 for dep in obj.get("dependencies") or []:
     if not isinstance(dep, dict):
-        swift_proc.communicate()
-        sys.exit(1)
+        _bail()
     ref = dep.get("packageRef") or {}
     kind = ref.get("kind") or ""
     state = dep.get("state") or {}
@@ -395,34 +403,28 @@ for dep in obj.get("dependencies") or []:
     if kind == "fileSystem" or state_name == "local":
         loc = ref.get("location") or ""
         if not loc:
-            swift_proc.communicate()
-            sys.exit(1)
+            _bail()
         loc_abs = loc if os.path.isabs(loc) else os.path.join(pkgdir_real, loc)
         if not os.path.isdir(loc_abs) or not os.path.isfile(os.path.join(loc_abs, "Package.swift")):
-            swift_proc.communicate()
-            sys.exit(1)
+            _bail()
         manifest_dirs.append(os.path.realpath(loc_abs))
     else:
         has_remote_dep = True
         subpath = dep.get("subpath") or ""
         if subpath and not os.path.isdir(os.path.join(checkouts_dir, subpath)):
-            swift_proc.communicate()
-            sys.exit(1)
+            _bail()
 
 for art in obj.get("artifacts") or []:
     if not isinstance(art, dict):
-        swift_proc.communicate()
-        sys.exit(1)
+        _bail()
     art_path = art.get("path") or ""
     if not art_path or not os.path.exists(art_path):
-        swift_proc.communicate()
-        sys.exit(1)
+        _bail()
     source = art.get("source") or {}
     if source.get("type") == "remote":
         art_real = os.path.realpath(art_path)
         if art_real != scratch_real and not art_real.startswith(scratch_real + os.sep):
-            swift_proc.communicate()
-            sys.exit(1)
+            _bail()
 
 resolved_path = os.path.join(pkgdir_real, "Package.resolved")
 resolved_exists = os.path.isfile(resolved_path)
@@ -444,12 +446,29 @@ def hash_file(path):
             h.update(chunk)
     return h.hexdigest()
 
-swift_out, _ = swift_proc.communicate()
-if swift_proc.returncode != 0:
-    sys.exit(1)
+if swift_out_cached is not None:
+    swift_out = swift_out_cached
+else:
+    swift_out, _ = swift_proc.communicate()
+    if swift_proc.returncode != 0:
+        sys.exit(1)
+
+# SwiftPM serializes workspace-state.json sets/dictionaries (artifacts, dependencies, prebuilts)
+# in per-process hash-randomized order, so `swift build` reorders arrays after `swift package resolve`.
+# Canonicalize those lists semantically so identical resolution graphs hit the warm resolve cache.
+canonical_obj = {}
+for k, v in obj.items():
+    if k in ("artifacts", "dependencies", "prebuilts") and isinstance(v, list):
+        canonical_obj[k] = sorted(
+            (json.dumps(item, sort_keys=True, separators=(",", ":")) for item in v)
+        )
+    else:
+        canonical_obj[k] = v
+canonical_ws = {k: (canonical_obj if k == "object" else v) for k, v in ws.items()}
+ws_canonical_bytes = json.dumps(canonical_ws, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 outer = hashlib.sha256()
-outer.update(b"v1\n")
+outer.update(b"v2\n")
 outer.update(swift_out)
 outer.update(b"\0")
 outer.update(pkgdir_real.encode("utf-8"))
@@ -460,7 +479,9 @@ outer.update(json.dumps(extra_args, separators=(",", ":")).encode("utf-8"))
 outer.update(b"\0")
 outer.update(os.environ.get("CMUX_TERMINAL_CLIENT_MODEL_ONLY", "").encode("utf-8"))
 outer.update(b"\0")
-outer.update(hashlib.sha256(ws_bytes).hexdigest().encode("ascii"))
+outer.update(os.environ.get("CMUX_SWIFTPM_TARGET_LINUX", "").encode("utf-8"))
+outer.update(b"\0")
+outer.update(hashlib.sha256(ws_canonical_bytes).hexdigest().encode("ascii"))
 outer.update(b"\0")
 if resolved_exists:
     outer.update(hash_file(resolved_path).encode("ascii"))
@@ -482,14 +503,19 @@ swiftpm_cached_bin_path() {
   key_hash=""
   if [ "${CMUX_SWIFTPM_BIN_PATH_CACHE:-1}" != 0 ] && command -v python3 >/dev/null 2>&1; then
     key_hash="$(python3 -I - "$pkgdir" "$scratch" "$@" <<'PY_BIN_KEY' 2>/dev/null || true
-import hashlib, json, os, subprocess, sys
+import base64, hashlib, json, os, subprocess, sys
 pkgdir, scratch = sys.argv[1], sys.argv[2]
 args = sys.argv[3:]
-p = subprocess.run(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-if p.returncode != 0:
-    sys.exit(1)
+_cached_b64 = os.environ.get("CMUX_SWIFTPM__SWIFT_VERSION_B64", "")
+if _cached_b64:
+    swift_stdout = base64.b64decode(_cached_b64)
+else:
+    p = subprocess.run(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if p.returncode != 0:
+        sys.exit(1)
+    swift_stdout = p.stdout
 h = hashlib.sha256()
-h.update(p.stdout)
+h.update(swift_stdout)
 h.update(b"\0")
 h.update(os.path.realpath(pkgdir).encode("utf-8"))
 h.update(b"\0")
@@ -573,8 +599,20 @@ swiftpm_resolve_package() {
   done
 }
 
+swiftpm_capture_swift_version_b64() {
+  command -v python3 >/dev/null 2>&1 && command -v swift >/dev/null 2>&1 || return 0
+  python3 -I -c 'import base64, subprocess, sys
+p = subprocess.run(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+if p.returncode == 0 and p.stdout:
+    sys.stdout.write(base64.b64encode(p.stdout).decode("ascii"))' 2>/dev/null || true
+}
+
 swiftpm_binary_module_guard() {
   local pkgdir="$1" scratch="${2:-$1/.build}" stamp digest previous="" resolve_args=() resolved=0
+  local _swift_ver_b64="${CMUX_SWIFTPM__SWIFT_VERSION_B64:-}"
+  if [ -z "$_swift_ver_b64" ]; then
+    _swift_ver_b64="$(swiftpm_capture_swift_version_b64)"
+  fi
   [ "$scratch" = "$pkgdir/.build" ] || resolve_args=(--scratch-path "$scratch")
   stamp="$scratch/$swiftpm_binary_module_inputs_file"
   # Resolution fetches and unpacks the commit's binary artifacts. When it fails
@@ -585,7 +623,7 @@ swiftpm_binary_module_guard() {
   # the stamp (nothing builds on them now) and returns 75 (no verdict)
   # and the caller decides (a lane of several packages records it for this one
   # package and goes on; a step of one package ends with 75, never 1).
-  swiftpm_resolve_package "$pkgdir" ${resolve_args[@]+"${resolve_args[@]}"} || resolved=$?
+  CMUX_SWIFTPM__SWIFT_VERSION_B64="$_swift_ver_b64" swiftpm_resolve_package "$pkgdir" ${resolve_args[@]+"${resolve_args[@]}"} || resolved=$?
   if [ "$resolved" -eq 75 ]; then
     # No test runs on unresolved packages, so the outputs and the digest stay:
     # the next resolve that succeeds purges only when the headers changed
@@ -596,7 +634,7 @@ swiftpm_binary_module_guard() {
   if [ "$resolved" -ne 0 ]; then
     digest=""
   else
-    digest="$(swiftpm_binary_module_digest "$pkgdir" "$scratch")"
+    digest="$(CMUX_SWIFTPM__SWIFT_VERSION_B64="$_swift_ver_b64" swiftpm_binary_module_digest "$pkgdir" "$scratch")"
   fi
   [ ! -f "$stamp" ] || previous="$(cat "$stamp")"
   if [ -n "$digest" ] && [ "$digest" = "$previous" ]; then
@@ -607,8 +645,15 @@ swiftpm_binary_module_guard() {
   for entry in "$scratch"/out "$scratch"/*-apple-* "$scratch"/debug "$scratch"/release; do
     [ ! -e "$entry" ] || had_outputs=1
   done
+  local saved_resolve_stamp=""
+  if [ "$resolved" -eq 0 ] && [ "${CMUX_SWIFTPM_RESOLVE_CACHE:-1}" != 0 ] && [ -f "$scratch/.cmux-resolve-inputs" ]; then
+    saved_resolve_stamp="$(cat "$scratch/.cmux-resolve-inputs" 2>/dev/null || true)"
+  fi
   swiftpm_purge_build_outputs "$scratch"
   mkdir -p "$scratch"
+  if [ -n "$saved_resolve_stamp" ]; then
+    printf '%s\n' "$saved_resolve_stamp" > "$scratch/.cmux-resolve-inputs" 2>/dev/null || true
+  fi
   if [ -z "$digest" ]; then
     rm -f "$stamp"
     echo "ci-phase swift package resolve failed in $pkgdir: removed the build outputs in $scratch"

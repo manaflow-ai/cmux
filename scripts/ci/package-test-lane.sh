@@ -855,33 +855,39 @@ expand_each_filters() {
     cat "$discovery_log" >&2
     exit "$discovery_status"
   fi
-  python3 scripts/ci/require_swift_test_execution.py --list-filters "$list" > "$filters" 2> "$discovery_log" || discovery_status=$?
-  if [ "$discovery_status" -ne 0 ]; then
-    cat "$discovery_log" >&2
-    record_suite_outcome discovery "$discovery_status" "$discovery_log"
-    exit "$discovery_status"
-  fi
+  local has_each=0
   for filter in "${suite_filters[@]}"; do
-    [[ "$filter" == each:* ]] || { expanded+=("$filter"); continue; }
-    if [ "$lane_os" = Linux ]; then
-      echo "package-test-lane.sh: $filter runs on macOS only" >&2; exit 2
-    fi
-    word="${filter#each:}"
-    matched=0
-    while IFS= read -r line; do
-      suite="$(filter_label "$line")"
-      suite="${suite#*.}"
-      if [[ "$suite" == *"$word"* ]]; then
-        expanded+=("$line") found+=("$line")
-        matched=$((matched + 1))
-      fi
-    done < "$filters"
-    if [ "$matched" -eq 0 ]; then
-      echo "::error title=Swift suite no result::$filter in $package: no suite name holds $word" >&2; exit 2
-    fi
-    echo "$filter: $matched suites, each in its own process"
+    [[ "$filter" != each:* ]] || { has_each=1; break; }
   done
-  suite_filters=("${expanded[@]}")
+  if [ "$has_each" -eq 1 ]; then
+    python3 scripts/ci/require_swift_test_execution.py --list-filters "$list" > "$filters" 2> "$discovery_log" || discovery_status=$?
+    if [ "$discovery_status" -ne 0 ]; then
+      cat "$discovery_log" >&2
+      record_suite_outcome discovery "$discovery_status" "$discovery_log"
+      exit "$discovery_status"
+    fi
+    for filter in "${suite_filters[@]}"; do
+      [[ "$filter" == each:* ]] || { expanded+=("$filter"); continue; }
+      if [ "$lane_os" = Linux ]; then
+        echo "package-test-lane.sh: $filter runs on macOS only" >&2; exit 2
+      fi
+      word="${filter#each:}"
+      matched=0
+      while IFS= read -r line; do
+        suite="$(filter_label "$line")"
+        suite="${suite#*.}"
+        if [[ "$suite" == *"$word"* ]]; then
+          expanded+=("$line") found+=("$line")
+          matched=$((matched + 1))
+        fi
+      done < "$filters"
+      if [ "$matched" -eq 0 ]; then
+        echo "::error title=Swift suite no result::$filter in $package: no suite name holds $word" >&2; exit 2
+      fi
+      echo "$filter: $matched suites, each in its own process"
+    done
+    suite_filters=("${expanded[@]}")
+  fi
   local requested=()
   for filter in "${suite_filters[@]}"; do
     requested+=("--require-filter=$(swift_filter "$filter")")
@@ -1047,9 +1053,10 @@ run_suite() {
         exit 77
       fi
       suite_filters=("${kept_suites[@]}")
+    else
+      python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
+        --configuration "$static_configuration" || exit 1
     fi
-    python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
-      --configuration "$static_configuration" || exit 1
   fi
   local suite_outcome_state outcome_status=0 outcome_filter outcome_configuration outcome_args=()
   suite_outcome_state="$(mktemp -t swift-suite-outcome.XXXXXX)"
@@ -1070,6 +1077,7 @@ run_suite() {
   # and overlap ensure_cmux_tui_tree (needed only at test runtime) with both prefetch and swift build.
   local web_bundles_pid="" web_bundles_log=""
   local cmux_tui_pid="" cmux_tui_log="" cmux_tui_path_file=""
+  local targeted_targets_pid="" targeted_targets_file=""
   cleanup_suite_setup_bg() {
     if [ -n "$web_bundles_pid" ]; then
       kill "$web_bundles_pid" 2>/dev/null || true
@@ -1081,7 +1089,12 @@ run_suite() {
       wait "$cmux_tui_pid" 2>/dev/null || true
       cmux_tui_pid=""
     fi
-    rm -f ${web_bundles_log:+"$web_bundles_log"} ${cmux_tui_log:+"$cmux_tui_log"} ${cmux_tui_path_file:+"$cmux_tui_path_file"}
+    if [ -n "$targeted_targets_pid" ]; then
+      kill "$targeted_targets_pid" 2>/dev/null || true
+      wait "$targeted_targets_pid" 2>/dev/null || true
+      targeted_targets_pid=""
+    fi
+    rm -f ${web_bundles_log:+"$web_bundles_log"} ${cmux_tui_log:+"$cmux_tui_log"} ${cmux_tui_path_file:+"$cmux_tui_path_file"} ${targeted_targets_file:+"$targeted_targets_file"}
   }
   join_web_bundles_bg() {
     [ -n "$web_bundles_pid" ] || return 0
@@ -1121,8 +1134,15 @@ run_suite() {
         cmux_tui_log="$(mktemp -t swift-cmux-tui.XXXXXX)"
         cmux_tui_path_file="$(mktemp -t swift-cmux-tui-path.XXXXXX)"
         (
-          ensure_cmux_tui_tree
-          [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ] || printf '%s\n' "$CMUX_NEXT_TUI_TREE_PATH" > "$cmux_tui_path_file"
+          tui_needed=1
+          if [ "${CMUX_PACKAGE_LANE_SKIP_UNUSED_TUI:-1}" != 0 ]; then
+            tui_verdict="$(python3 scripts/ci/swift_static_suites.py needs-tui "$suite_package" "${suite_filters[@]}" 2>/dev/null || true)"
+            [ "$tui_verdict" != "no-tui" ] || tui_needed=0
+          fi
+          if [ "$tui_needed" = 1 ]; then
+            ensure_cmux_tui_tree
+            [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ] || printf '%s\n' "$CMUX_NEXT_TUI_TREE_PATH" > "$cmux_tui_path_file"
+          fi
         ) >"$cmux_tui_log" 2>&1 &
         cmux_tui_pid=$!
       fi
@@ -1131,8 +1151,13 @@ run_suite() {
         Packages/macOS/CmuxNext|Packages/macOS/CmuxNativeSidebarGallery)
           ensure_web_bundles ;;
       esac
-      if [ "$suite_package" = Packages/macOS/CmuxNext ]; then
-        ensure_cmux_tui_tree
+      if [ "$suite_package" = Packages/macOS/CmuxNext ] && [ -z "${CMUX_NEXT_TUI_TREE_PATH:-}" ]; then
+        local tui_needed=1 tui_verdict=""
+        if [ "${CMUX_PACKAGE_LANE_SKIP_UNUSED_TUI:-1}" != 0 ]; then
+          tui_verdict="$(python3 scripts/ci/swift_static_suites.py needs-tui "$suite_package" "${suite_filters[@]}" 2>/dev/null || true)"
+          [ "$tui_verdict" != "no-tui" ] || tui_needed=0
+        fi
+        [ "$tui_needed" != 1 ] || ensure_cmux_tui_tree
       fi
     fi
   fi
@@ -1159,7 +1184,21 @@ run_suite() {
   local targeted_xctest_tool="" targeted_xctest_helper="" targeted_testing_helper=""
   local targeted_platform_path="" targeted_sdk_path="" targeted_all_tests="" targeted_xctest_tests=""
   if [ "$fleet_products" != 1 ]; then
-  swiftpm_binary_module_guard "$suite_package" "$scratch" || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; } # 75: fetch failed, no test ran
+  local suite_swift_ver_b64="${CMUX_SWIFTPM__SWIFT_VERSION_B64:-}"
+  if [ -z "$suite_swift_ver_b64" ] && declare -F swiftpm_capture_swift_version_b64 >/dev/null 2>&1; then
+    suite_swift_ver_b64="$(swiftpm_capture_swift_version_b64)"
+  fi
+  # Overlap static target discovery (reads Package.swift + Tests/ only, never .build/)
+  # with swiftpm_binary_module_guard and ensure_web_bundles.
+  if [ "$lane_os" != Linux ] && [ -z "${CMUX_SWIFT_SANITIZE:-}" ] && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ]; then
+    local static_target_configuration=debug
+    [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_target_configuration=release
+    targeted_targets_file="$(mktemp -t swift-suite-targets.XXXXXX)"
+    python3 scripts/ci/swift_static_suites.py targets "$suite_package" "${suite_filters[@]}" \
+      --configuration "$static_target_configuration" > "$targeted_targets_file" 2>/dev/null < /dev/null &
+    targeted_targets_pid=$!
+  fi
+  CMUX_SWIFTPM__SWIFT_VERSION_B64="$suite_swift_ver_b64" swiftpm_binary_module_guard "$suite_package" "$scratch" || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; } # 75: fetch failed, no test ran
   join_web_bundles_bg || { rc=$?; cleanup_suite_setup_bg; exit "$rc"; }
   local build_log build_status=0 target_name
   # On Xcode 27+ (SwiftBuild), each test target links its own `<Target>.xctest` bundle under
@@ -1167,15 +1206,22 @@ run_suite() {
   # of `--build-tests` (all 96 test targets / ~15k tasks in CmuxNext), then discover and run
   # directly against those built bundles via run_swift_test_bundle.py. Falls back to
   # `--build-tests` on Linux, sanitizers, native/Xcode 26 build layouts, or ambiguous filters.
-  if [ "$lane_os" != Linux ] && [ -z "${CMUX_SWIFT_SANITIZE:-}" ] && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ]; then
-    local static_target_configuration=debug
-    [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_target_configuration=release
-    while IFS= read -r target_name; do
-      [ -n "$target_name" ] && targeted_targets+=("$target_name")
-    done < <(python3 scripts/ci/swift_static_suites.py targets "$suite_package" "${suite_filters[@]}" \
-      --configuration "$static_target_configuration" 2>/dev/null || true)
+  if [ -n "$targeted_targets_pid" ]; then
+    wait "$targeted_targets_pid" || true
+    targeted_targets_pid=""
+    if [ -f "$targeted_targets_file" ]; then
+      while IFS= read -r target_name; do
+        [ -n "$target_name" ] && targeted_targets+=("$target_name")
+      done < "$targeted_targets_file"
+      rm -f "$targeted_targets_file"
+      targeted_targets_file=""
+    fi
     if [ "${#targeted_targets[@]}" -gt 0 ]; then
-      targeted_bin_path="$(swift build "${configuration[@]}" --package-path "$suite_package" --show-bin-path 2>/dev/null || true)"
+      if declare -F swiftpm_cached_bin_path >/dev/null 2>&1; then
+        targeted_bin_path="$(CMUX_SWIFTPM__SWIFT_VERSION_B64="$suite_swift_ver_b64" swiftpm_cached_bin_path "$suite_package" "${configuration[@]}" 2>/dev/null || true)"
+      else
+        targeted_bin_path="$(swift build "${configuration[@]}" --package-path "$suite_package" --show-bin-path 2>/dev/null || true)"
+      fi
       if [[ "$targeted_bin_path" == */out/Products/* ]]; then
         local swift_test_bin=""
         swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
@@ -1351,8 +1397,10 @@ run_suite() {
     else
       # Only the suite's own test bundle starts; without this every bundle of the package does (swift_test_product.py).
       product=()
-      product_name="$(python3 scripts/ci/swift_test_product.py "$suite_package" "$filter")" || product_name=""
-      [ -z "$product_name" ] || product=(--test-product "$product_name")
+      if [ -d "$suite_package/.build/out/Products/Debug" ]; then
+        product_name="$(python3 scripts/ci/swift_test_product.py "$suite_package" "$filter")" || product_name=""
+        [ -z "$product_name" ] || product=(--test-product "$product_name")
+      fi
       python3 scripts/ci/hung_test_watchdog.py \
         --stall-seconds "${CMUX_SWIFT_TEST_STALL_SECONDS:-180}" \
         --timeout-seconds "${CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS:-900}" \

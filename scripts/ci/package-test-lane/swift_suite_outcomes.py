@@ -47,9 +47,19 @@ def fingerprint(arguments, environment):
     ref = environment.get('CMUX_CI_SUITE_FAILURE_REF', '')
     if not DIGEST.fullmatch(context) or not SHA.fullmatch(ref):
         return None
-    toolchain = [platform.system(), platform.machine(), platform.version(), probe(['swift', '--version'])]
+    probe_cmds = [['swift', '--version']]
     if platform.system() == 'Darwin':
-        toolchain.extend((probe(['xcodebuild', '-version']), probe(['xcrun', '--show-sdk-build-version'])))
+        probe_cmds.extend((['xcodebuild', '-version'], ['xcrun', '--show-sdk-build-version']))
+    procs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for cmd in probe_cmds]
+    probe_results = []
+    for cmd, proc in zip(probe_cmds, procs):
+        out_text, err_text = proc.communicate(timeout=5)
+        if proc.returncode != 0:
+            raise subprocess.CalledProcessError(proc.returncode, cmd, output=out_text, stderr=err_text)
+        if not out_text.strip():
+            raise ValueError('toolchain probe returned no identity')
+        probe_results.append(out_text.strip())
+    toolchain = [platform.system(), platform.machine(), platform.version(), *probe_results]
     helpers = {}
     for path in (Path(__file__), Path(arguments.lane_script), Path(arguments.lane_script).with_name('require_swift_test_execution.py')):
         helpers[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
