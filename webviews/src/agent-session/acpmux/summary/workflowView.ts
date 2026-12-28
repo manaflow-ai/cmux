@@ -35,10 +35,14 @@ export function splitAgents(agents: readonly WorkflowAgent[]): {
   running: WorkflowAgent[];
   finished: WorkflowAgent[];
 } {
-  return {
-    running: agents.filter((agent) => !agentEnded(agent)),
-    finished: agents.filter(agentEnded).sort((a, b) => endOf(b) - endOf(a) || compareLocale(a.id, b.id)),
-  };
+  const running: WorkflowAgent[] = [];
+  const finished: WorkflowAgent[] = [];
+  for (const agent of agents) {
+    if (agentEnded(agent)) finished.push(agent);
+    else running.push(agent);
+  }
+  finished.sort((a, b) => endOf(b) - endOf(a) || compareLocale(a.id, b.id));
+  return { running, finished };
 }
 
 /// Names joined as the pane's language lists them ("Latency plan, Swarm synthesis").
@@ -82,12 +86,21 @@ export function cardCount(
 
 /// The model most of the workflow's agents run on (the first named on a tie); none when no agent
 /// names one.
+function mostFrequent(counts: ReadonlyMap<string, number>): string | undefined {
+  let best: string | undefined;
+  let bestCount = -1;
+  for (const [key, n] of counts)
+    if (n > bestCount) {
+      best = key;
+      bestCount = n;
+    }
+  return best;
+}
+
 export function workflowModel(agents: readonly WorkflowAgent[]): string | undefined {
   const counts = new Map<string, number>();
   for (const agent of agents) if (agent.model) counts.set(agent.model, (counts.get(agent.model) ?? 0) + 1);
-  let best: string | undefined;
-  for (const [model, n] of counts) if (best === undefined || n > counts.get(best)!) best = model;
-  return best;
+  return mostFrequent(counts);
 }
 
 /// The workflow's model and effort as its agents mostly run, which each agent row then leaves out.
@@ -95,9 +108,7 @@ export function sharedModel(agents: readonly WorkflowAgent[]): { model?: string;
   const model = workflowModel(agents);
   const efforts = new Map<string, number>();
   for (const agent of agents) if (agent.effort) efforts.set(agent.effort, (efforts.get(agent.effort) ?? 0) + 1);
-  let effort: string | undefined;
-  for (const [each, n] of efforts) if (effort === undefined || n > efforts.get(effort)!) effort = each;
-  return { model, effort };
+  return { model, effort: mostFrequent(efforts) };
 }
 
 /// What an agent's row names besides its name: its model where it is not the workflow's (with its
@@ -126,38 +137,64 @@ const PROGRAMS = new Set(
   ).split(" "),
 );
 
+const SHELL_PUNCT_RE = /&&|\|\||\$\(|`|\s\|\s|\s2>&1/;
+const SEMI_CMD_RE = /;\s*(\S+)/g;
+const WS_SPLIT_RE = /\s+/;
+const ENV_ASSIGN_RE = /^[A-Za-z_]\w*=/;
+const PATH_LEAD_RE = /^(?:~|\.{0,2}\/)/;
+const JSON_START_RE = /^\s*(?:\{\s*(?:"|\}|$)|\[\s*(?:[{"\]]|\[\s*[[{"\]\d-]|-?\d|true|false|null|$))/;
+const MD_HEADING_RE = /^#+\s*/;
+const MD_EMPHASIS_RE = /(?<![\w*])(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?![\w*])/g;
+const BACKTICK_RE = /`/g;
+const WS_RUN_RE = /\s+/g;
+const TRAILING_BS_RE = /\\$/;
+const ESC_NL_RE = /\\n/g;
+const ESC_QUOTE_RE = /\\"/g;
+const ESC_BS_RE = /\\\\/g;
+const NEWLINE_RE = /\n/g;
+const LIST_PREFIX_RE = /^- /;
+
 /// Whether `text` reads as a shell command (`cd ~/x && …`, `f=~/.claude/…`, `timeout 30 acpmux …`)
 /// rather than words: a program or an assignment first, or shell punctuation.
 export function looksLikeCommand(text: string): boolean {
   const line = text.trim();
   if (!line) return false;
-  if (/&&|\|\||\$\(|`|\s\|\s|\s2>&1/.test(line)) return true;
+  if (SHELL_PUNCT_RE.test(line)) return true;
   // `;` joins commands only when a program follows it; in a sentence it joins clauses.
-  if ([...line.matchAll(/;\s*(\S+)/g)].some((match) => PROGRAMS.has(match[1]!))) return true;
-  const first = line.split(/\s+/, 1)[0]!;
-  if (/^[A-Za-z_]\w*=/.test(first)) return true;
-  if (/^(?:~|\.{0,2}\/)/.test(first)) return true;
+  if (line.includes(";")) {
+    SEMI_CMD_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = SEMI_CMD_RE.exec(line)) !== null) if (PROGRAMS.has(match[1]!)) return true;
+  }
+  const first = line.split(WS_SPLIT_RE, 1)[0]!;
+  if (ENV_ASSIGN_RE.test(first)) return true;
+  if (PATH_LEAD_RE.test(first)) return true;
   return PROGRAMS.has(first);
 }
 
 /// Whether `text` starts as a JSON object or array, not as Markdown that opens with a bracket (a
 /// `[link](…)` or a `[x]` checklist).
-const looksLikeJson = (text: string): boolean =>
-  /^\s*(?:\{\s*(?:"|\}|$)|\[\s*(?:[{"\]]|\[\s*[[{"\]\d-]|-?\d|true|false|null|$))/.test(text);
+const looksLikeJson = (text: string): boolean => JSON_START_RE.test(text);
 
 /// The first line of `text`, Markdown marks and runs of space folded, for a one-line subtitle.
 export const firstLine = (text: string | undefined): string | undefined => {
-  const line = text
-    ?.split("\n")
-    .map((part) => part.trim())
-    .find(Boolean);
+  if (!text) return undefined;
+  let line: string | undefined;
+  for (let start = 0, len = text.length; start <= len;) {
+    const nl = text.indexOf("\n", start);
+    const part = text.slice(start, nl === -1 ? len : nl).trim();
+    if (part) {
+      line = part;
+      break;
+    }
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  if (!line) return undefined;
   // Emphasis only where it pairs (`**word**`, `_word_`), so `workflow_agent_id` and `2*3` keep theirs.
   return (
-    line
-      ?.replace(/^#+\s*/, "")
-      .replace(/(?<![\w*])(\*\*|__|\*|_)(?=\S)(.+?)(?<=\S)\1(?![\w*])/g, "$2")
-      .replace(/`/g, "")
-      .replace(/\s+/g, " ") || undefined
+    line.replace(MD_HEADING_RE, "").replace(MD_EMPHASIS_RE, "$2").replace(BACKTICK_RE, "").replace(WS_RUN_RE, " ") ||
+    undefined
   );
 };
 
@@ -184,9 +221,9 @@ const SCALAR_FIELD_RE = /"([^"\\]+)"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?!
 /// A JSON string literal's body, read leniently: a preview cut mid-escape keeps what it has.
 const unquote = (body: string): string => {
   try {
-    return JSON.parse(`"${body.replace(/\\$/, "")}"`) as string;
+    return JSON.parse(`"${body.replace(TRAILING_BS_RE, "")}"`) as string;
   } catch {
-    return body.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+    return body.replace(ESC_NL_RE, "\n").replace(ESC_QUOTE_RE, '"').replace(ESC_BS_RE, "\\");
   }
 };
 
@@ -230,18 +267,22 @@ function proseOf(value: unknown): string | undefined {
   if (typeof value === "string") return value || undefined;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) {
-    const items = value.flatMap((item) => {
+    const items: string[] = [];
+    for (const item of value) {
       const text = proseOf(item);
-      return text ? [`- ${text.replace(/\n/g, " ").replace(/^- /, "")}`] : [];
-    });
+      if (text) items.push(`- ${text.replace(NEWLINE_RE, " ").replace(LIST_PREFIX_RE, "")}`);
+    }
     return items.length > 0 ? items.join("\n") : undefined;
   }
   if (value && typeof value === "object") {
     const record = value as Record<string, unknown>;
     for (const key of PROSE) if (typeof record[key] === "string" && record[key]) return record[key] as string;
-    const lines = Object.entries(record).flatMap(([key, field]) =>
-      field === null || typeof field === "object" ? [] : [`- **${key}**: ${String(field)}`],
-    );
+    const lines: string[] = [];
+    for (const key in record) {
+      const field = record[key];
+      if (Object.prototype.hasOwnProperty.call(record, key) && field !== null && typeof field !== "object")
+        lines.push(`- **${key}**: ${String(field)}`);
+    }
     return lines.length > 0 ? lines.join("\n") : undefined;
   }
   return undefined;
