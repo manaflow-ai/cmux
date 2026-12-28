@@ -727,69 +727,69 @@ pub async fn execute_with_ops(
 
         // Step 1: Attempt in-place switch via `_acpmux/chat/route.set`.
         let when = if args.after_turn { "after-turn" } else { "now" };
-        let mut set_params = json!({
-            "sessionId": sid,
-            "routeId": target_route_id,
-            "when": when,
-        });
+        let mut set_params = serde_json::Map::new();
+        set_params.insert("sessionId".into(), json!(sid));
+        set_params.insert("routeId".into(), json!(target_route_id));
+        set_params.insert("when".into(), json!(when));
         if !args.after_turn && transport.daemon_lists(CHAT_ROUTE_STOP_WORK_FEATURE) {
-            set_params["stopWork"] = json!(true);
+            set_params.insert("stopWork".into(), json!(true));
         }
 
-        let switched = match transport.request(method::MUX_CHAT_ROUTE_SET, set_params).await {
-            Ok(reply) => {
-                let applied =
-                    reply.get("applied").and_then(Value::as_str).unwrap_or(when).to_owned();
-                Ok((sid.clone(), "in_place".to_owned(), applied, target_route_id.clone()))
-            }
-            Err(err) => {
-                let (reason, mismatch_target) = daemon_error_parts(&err);
-                if reason.as_deref() == Some(ACCOUNT_HOME_MISMATCH_REASON) {
-                    // Step 2: Isolated account home — baton-pass via live `acp.session.fork`.
-                    let fork_route = mismatch_target.unwrap_or_else(|| target_route_id.clone());
-                    let fork_params = json!({
-                        "sessionId": sid,
-                        "live": true,
-                        "routeId": fork_route,
-                    });
-                    match transport.request(method::ACP_SESSION_FORK, fork_params).await {
-                        Ok(fork_reply) => {
-                            let Some(raw_new_id) =
-                                fork_reply.get("sessionId").and_then(Value::as_str)
-                            else {
-                                errors.push(SwitchItemError {
-                                    session_id: sid,
-                                    error: "acp.session.fork returned no sessionId".to_owned(),
-                                    reason: None,
-                                });
-                                continue;
-                            };
-                            let reply_peer = fork_reply
-                                .get("peer")
-                                .and_then(Value::as_str)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
-                                .or_else(|| peer.clone());
-                            let routed_new_id = match &reply_peer {
-                                Some(p) if !raw_new_id.starts_with(&format!("{p}/")) => {
-                                    format!("{p}/{raw_new_id}")
-                                }
-                                _ => raw_new_id.to_owned(),
-                            };
-                            Ok((
-                                routed_new_id,
-                                "forked".to_owned(),
-                                "forked".to_owned(),
-                                fork_route,
-                            ))
-                        }
-                        Err(fork_err) => Err(fork_err),
-                    }
-                } else {
-                    Err(err)
+        let switched =
+            match transport.request(method::MUX_CHAT_ROUTE_SET, Value::Object(set_params)).await {
+                Ok(reply) => {
+                    let applied =
+                        reply.get("applied").and_then(Value::as_str).unwrap_or(when).to_owned();
+                    Ok((sid.clone(), "in_place".to_owned(), applied, target_route_id.clone()))
                 }
-            }
-        };
+                Err(err) => {
+                    let (reason, mismatch_target) = daemon_error_parts(&err);
+                    if reason.as_deref() == Some(ACCOUNT_HOME_MISMATCH_REASON) {
+                        // Step 2: Isolated account home — baton-pass via live `acp.session.fork`.
+                        let fork_route = mismatch_target.unwrap_or_else(|| target_route_id.clone());
+                        let fork_params = json!({
+                            "sessionId": sid,
+                            "live": true,
+                            "routeId": fork_route,
+                        });
+                        match transport.request(method::ACP_SESSION_FORK, fork_params).await {
+                            Ok(fork_reply) => {
+                                let Some(raw_new_id) =
+                                    fork_reply.get("sessionId").and_then(Value::as_str)
+                                else {
+                                    errors.push(SwitchItemError {
+                                        session_id: sid,
+                                        error: "acp.session.fork returned no sessionId".to_owned(),
+                                        reason: None,
+                                    });
+                                    continue;
+                                };
+                                let reply_peer = fork_reply
+                                    .get("peer")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.is_empty())
+                                    .map(str::to_owned)
+                                    .or_else(|| peer.clone());
+                                let routed_new_id = match &reply_peer {
+                                    Some(p) if !raw_new_id.starts_with(&format!("{p}/")) => {
+                                        format!("{p}/{raw_new_id}")
+                                    }
+                                    _ => raw_new_id.to_owned(),
+                                };
+                                Ok((
+                                    routed_new_id,
+                                    "forked".to_owned(),
+                                    "forked".to_owned(),
+                                    fork_route,
+                                ))
+                            }
+                            Err(fork_err) => Err(fork_err),
+                        }
+                    } else {
+                        Err(err)
+                    }
+                }
+            };
 
         let (new_sid, mode, applied, effective_route_id) = match switched {
             Ok(v) => v,
@@ -973,7 +973,9 @@ pub async fn run(args: SwitchAccountArgs, json_out: bool) -> Result<()> {
     }
     if report.failed > 0 {
         if report.succeeded == 0 && report.errors.len() == 1 {
-            bail!("{}", report.errors[0].error);
+            if let Some(first) = report.errors.first() {
+                bail!("{}", first.error);
+            }
         }
         bail!("{} of {} session(s) failed to switch account", report.failed, report.matched);
     }

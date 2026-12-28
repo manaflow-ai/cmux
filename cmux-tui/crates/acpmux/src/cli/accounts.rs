@@ -780,11 +780,13 @@ pub async fn execute_with_transport(
         }
     } else if let Some(peer) = explicit_peer {
         peer_name = Some(peer.clone());
-        let mut acct_params = json!({"peer": peer});
+        let mut acct_params = serde_json::Map::new();
+        acct_params.insert("peer".into(), json!(peer));
         if let Some(f) = &family_filter {
-            acct_params["family"] = json!(f);
+            acct_params.insert("family".into(), json!(f));
         }
-        let accounts_reply = transport.request(method::MUX_ACCOUNTS, acct_params).await?;
+        let accounts_reply =
+            transport.request(method::MUX_ACCOUNTS, Value::Object(acct_params)).await?;
         collect_accounts_for_host(
             &accounts_reply,
             &Value::Null,
@@ -822,14 +824,15 @@ pub async fn execute_with_transport(
                 if !eligible {
                     return None;
                 }
-                let mut params = json!({"id": id});
+                let mut params = serde_json::Map::new();
+                params.insert("id".into(), json!(id));
                 if let Some(peer) = peer_arg {
-                    params["peer"] = json!(peer);
+                    params.insert("peer".into(), json!(peer));
                 }
                 if kept_only {
-                    params["keptOnly"] = json!(true);
+                    params.insert("keptOnly".into(), json!(true));
                 }
-                match transport.request(method::MUX_ACCOUNT_USAGE, params).await {
+                match transport.request(method::MUX_ACCOUNT_USAGE, Value::Object(params)).await {
                     Ok(reply) => Some(summarize_usage(&reply, now)),
                     Err(err) => Some(AccountUsageSummary {
                         error: Some(err.to_string()),
@@ -866,8 +869,11 @@ pub async fn run(args: AccountsArgs, json_out: bool) -> Result<()> {
         print_json(&payload);
         return Ok(());
     }
-    let accounts: Vec<AccountEntry> =
-        serde_json::from_value(payload["accounts"].clone()).unwrap_or_default();
+    let accounts: Vec<AccountEntry> = payload
+        .get("accounts")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
     let peer = payload.get("peer").and_then(Value::as_str);
     for line in format_table_for_peer(&accounts, args.usage, peer) {
         println!("{line}");
