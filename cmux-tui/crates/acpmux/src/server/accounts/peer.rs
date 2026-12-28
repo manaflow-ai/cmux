@@ -63,7 +63,7 @@ pub(crate) fn peer_unsupported(peer: &crate::peer::Peer) -> RpcError {
 
 /// Parse the optional `peer` selector. Returns `Ok(None)` when absent, `Err` when present and not
 /// a nonempty string.
-pub(crate) fn requested_peer<'a>(params: &'a Value) -> Result<Option<&'a str>, RpcError> {
+pub(crate) fn requested_peer(params: &Value) -> Result<Option<&str>, RpcError> {
     let Some(value) = params.get("peer") else { return Ok(None) };
     let name = value
         .as_str()
