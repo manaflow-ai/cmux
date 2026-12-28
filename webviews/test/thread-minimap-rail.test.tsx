@@ -471,7 +471,11 @@ test("wheel browsing fades both ends from the rail's position while the transcri
       [end, true, false],
     ] as const) {
       list.scrollTop = offset;
-      await act(async () => list.dispatchEvent(new dom.window.Event("scroll", { bubbles: true })));
+      // A scroll that turns a fade on or off commits in its frame, before paint (the list's onScroll).
+      await act(async () => {
+        list.dispatchEvent(new dom.window.Event("scroll", { bubbles: true }));
+        await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
+      });
       expect([list.hasAttribute("data-fade-top"), list.hasAttribute("data-fade-bottom")]).toEqual([top, bottom]);
       expect(view.scroller.scrollTop).toBe(transcriptTop);
     }
