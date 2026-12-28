@@ -19,7 +19,7 @@ on:
   pull_request:
     branches: [feat-cmux-next]
     # closed: cancel the PR's still-queued fleet steps (SUPERSEDE below); a merged or closed head measures nothing.
-    types: [opened, synchronize, reopened, closed]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/**"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/**"
@@ -80,7 +80,7 @@ jobs:
   measure-fleet:
     needs: harness
     # Same-repo pull requests only: a fork's head never reaches a fleet Mac.
-    if: ${{ !cancelled() && (needs.harness.result == 'success' || needs.harness.result == 'skipped') && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ !cancelled() && (needs.harness.result == 'success' || needs.harness.result == 'skipped') && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (!github.event.pull_request.draft || github.event.action == 'closed'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     timeout-minutes: 120
