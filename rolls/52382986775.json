@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52382986775",
+  "recorded_at": "2026-12-28T21:08:34Z",
+  "reason": "cmux-tui 7eb1a4cc35e1 changes the image's cmux-tui (pinned 1d18bce8119f)",
+  "dry_run": false,
+  "cmux_tui": "7eb1a4cc35e1d706706ba44b5574a70e0de1653e",
+  "fixes": [
+    {
+      "sha": "7eb1a4cc35e1d706706ba44b5574a70e0de1653e",
+      "mergedAt": "2026-12-28T12:32:23-08:00",
+      "subject": "perf(cmux-feed-push-core): LUT hex, ASCII fast path in limited_utf16, streaming CloudOpReply::decode, borrowed wire serialization, zero-clone ops::call (Wave 73) (#90700)"
+    },
+    {
+      "sha": "aeca04122a90969ec9d022f7c6b0811be984c417",
+      "mergedAt": "2026-12-28T12:21:23-08:00",
+      "subject": "perf(cmux-team-messaging): zero-clone settings::view & navigator top-K, lazy knowledge reads, zero-TLS picker scoring, and prechecked TeamViewer (Wave 71) (#90688)"
+    },
+    {
+      "sha": "5be582fb7dfd2570b9c9cde1de6dd958e16eb08e",
+      "mergedAt": "2026-12-28T20:12:32Z",
+      "subject": "Name workspaces from a renamed chat tab, and keep chat titles when the title model fails (#89833)"
+    },
+    {
+      "sha": "de35950b63968ea169a28dbecedbbdf12675d53b",
+      "mergedAt": "2026-12-28T20:06:21Z",
+      "subject": "perf(bundle): solid-block XZ (CMUXPK02) for chunks.pack archives (-572 KiB) (#90569)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T21:08:34Z",
+    "snapshot_id": "sh-6028eb8219124a6fbaf9080ceeaecb5e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52382986775): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2e5d0b6c5b67c5a7810fec409752128c13dafc11",
+    "image": "cloud-native-auto-7eb1a4cc-52382986775-1",
+    "revision": "ci-52382986775-1",
+    "at": "2026-12-28T21:08:34Z"
+  },
+  "rolled_back": false
+}
