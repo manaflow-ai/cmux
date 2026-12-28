@@ -54,24 +54,12 @@ extension CEFEngine {
         var aside = ((try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix(movedAsidePrefix) }
         let names = cacheDirectories + (since == nil ? [cacheStorageDirectory] : [])
-        aside.append(contentsOf: await Self.moveCachesAside(in: directory, names: names, prefix: movedAsidePrefix))
+        aside.append(contentsOf: await CEFCacheMover.moveAside(in: directory, names: names, prefix: movedAsidePrefix))
         guard !aside.isEmpty else { return nil }
         // task-owner: one-shot delete of moved-aside cache directories
         return Task.detached(priority: .utility) {
             for url in aside { try? FileManager.default.removeItem(at: url) }
         }
-    }
-
-    @concurrent
-    nonisolated private static func moveCachesAside(in directory: URL, names: [String], prefix: String) async -> [URL] {
-        let manager = FileManager.default
-        var moved: [URL] = []
-        for name in names {
-            let from = directory.appending(path: name)
-            let to = directory.appending(path: prefix + UUID().uuidString)
-            if (try? manager.moveItem(at: from, to: to)) != nil { moved.append(to) }
-        }
-        return moved
     }
 
     /// Microseconds between 1601-01-01 (Chromium's epoch) and 1970-01-01.
@@ -87,5 +75,19 @@ extension CEFEngine {
         _ = try await runtime.profileWrite(profile, label: "cookie clear", timeout: CEFRuntime.cookieImportTimeout) { path, id in
             shim.clearCookies(path, id, start)
         }
+    }
+}
+
+private nonisolated enum CEFCacheMover {
+    @concurrent
+    static func moveAside(in directory: URL, names: [String], prefix: String) async -> [URL] {
+        let manager = FileManager.default
+        var moved: [URL] = []
+        for name in names {
+            let from = directory.appending(path: name)
+            let to = directory.appending(path: prefix + UUID().uuidString)
+            if (try? manager.moveItem(at: from, to: to)) != nil { moved.append(to) }
+        }
+        return moved
     }
 }
