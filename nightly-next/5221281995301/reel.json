@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "build": "5221281995301",
+  "notes": "notes/5221281995301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90326,
+      "title": "perf[webviews]: eliminate 9 React Compiler bailouts across 9 hot acpmux components & hooks [797 memo slots]",
+      "author": "quota-goblin-9010[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90326/hv-ccf0f49eeb1b-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90297,
+      "title": "feat(acpmux): owner-forwarded peer account listing & usage + acpmux account --peer CLI",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90337,
+      "title": "perf(cmux-remote-browser-host): O(N) Lines cursor & zero-alloc poll loop, single-buffer service control framing, in-place Meter, LUT hex, and zero-temp-Vec Pump absorb (Wave 42)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
