@@ -26,7 +26,8 @@ import QuartzCore
 ///   (`bareFrames`, and `bareBlankFrames` of them mostly empty: what a person sees as a blink).
 /// - **Empty rows where the document has rows.** `emptyFrames`: over half of the rows a person
 ///   reads are background; `leadingEmptyRowsMax`: the longest run of them from the top of the
-///   page; `topGapMaxPt`: how far below the top bar the document's first row rested.
+///   page; `topGapMaxPt`: how far below the top bar the document's first row rested; `topHeldFrames`: a
+///   finger held it there.
 ///
 /// - **How long the main thread is held.** Every step the screen times (`worked`: the main
 ///   thread's, and the parse on the output queue) by name: how often, its longest run and that
@@ -43,6 +44,13 @@ import QuartzCore
 ///   elsewhere once the page rested (`endJumps`), and the rebuilds placed mid-deceleration
 ///   (`rebuildsCrossed`). `placed`: how far the line at the top was from where it had been, for
 ///   each rebuild read on both sides (a jump when further than the page moves meanwhile).
+///
+/// - **A bounce past the oldest row.** `topBounce`: how far UIKit took the page past the first row and
+///   how far below the top of the band the rows were drawn (`TerminalTopBounce`: never the whole band).
+///
+/// - **A real session.** `-CmuxMobileTerminalLiveProbe rows|frames` turns the probe on for the terminal
+///   on screen and writes every frame, stall, timed step, note and rebuild to
+///   `Documents/live-probe.ndjson` as it happens (`LiveLog`).
 ///
 /// Counters the screen reports besides (`count`): what it did on the main thread per frame
 /// while a finger or a fling owned the page. `note` keeps a timeline of what the screen did
@@ -96,6 +104,25 @@ public final class TerminalScrollProbe {
         public var bandAtEnd = false
         /// UIKit's deceleration moves the page (no finger on it).
         public var decelerating = false
+        /// A finger is on the page (it holds the page where it caught it, a bounce past the top too).
+        public var fingerDown = false
+        /// A rebuild's still is gone and the page shows other rows than it did.
+        public var otherRows = false
+        /// The frame on screen was drawn before the viewport it is placed at was asked for.
+        public var olderFrame = false
+        /// The frame shows other rows than when it was presented: Ghostty drew its next frame into the
+        /// buffer on screen (it takes its buffers in turn once the GPU is done with them, on screen or not).
+        public var redrawn = false
+        /// How far up the rows are drawn from where UIKit has the page (a bounce past the oldest row).
+        public var topLift: CGFloat = 0
+        /// How far above the bar's bottom edge the scroll indicator's thumb is drawn (negative: below
+        /// it, where it belongs); nil with no thumb on screen.
+        public var thumbOverBar: CGFloat?
+        /// The page is away from the prompt and Jump to bottom is not in the stack.
+        public var jumpRowMissing = false
+        /// How many times that row was taken away so far, and whether it shows now.
+        public var jumpRowHides = 0
+        public var jumpRowShows = false
         /// A mirror is being rebuilt and its rows are not placed yet: no row is where its number says.
         public var rebuilding = false
         /// How far rebuilds have moved the content under the page so far (points, summed).
@@ -136,6 +163,8 @@ public final class TerminalScrollProbe {
         var hitchMs = 0.0
         var seconds = 0.0
         var misplaced = 0
+        /// Those of them that were right as they were presented (`Sample.redrawn`).
+        var redrawn = 0
         var readerMoved = 0
         var readerMovedMaxPt = 0.0
         var blank = 0
@@ -147,6 +176,7 @@ public final class TerminalScrollProbe {
         var empty = 0
         var leadingEmptyMax = 0
         var topGapFrames = 0
+        var topHeldFrames = 0
         var topGapMaxPt = 0.0
         /// The most rows the page moved between two frames.
         var pageRowsPerFrameMax = 0.0
@@ -165,12 +195,43 @@ public final class TerminalScrollProbe {
         var ms = 0.0, bareMs = 0.0, longestBareMs = 0.0, bareRunMs = 0.0
     }
     private var swap = Swap()
+    /// The page past the oldest row: frames, how far UIKit had it and how far the rows were drawn
+    /// from the top of the band a person reads (`TerminalTopBounce`), and that band's height.
+    private var topBounce = (frames: 0, pagePt: 0.0, shownPt: 0.0, bandPt: 0.0, thumbFrames: 0, thumbOverBarPt: -Double.infinity)
+    /// The page at rest at the first row: how many times it came to rest there (20 frames in a row), and the frames it stayed.
+    private var firstRow = (rests: 0, restFrames: 0, run: 0)
+    /// Frames without Jump to bottom on a page away from the prompt, past the first 30 in a row
+    /// (SwiftUI says a show a frame or two after the screen decided it).
+    private var jumpRowMissing = (frames: 0, run: 0)
+    /// Frames that took the row away and have it again (a hide and a show in one step), and the hides heard of.
+    private var jumpRowBlinks = (frames: 0, hides: 0)
+    private func trackRows(_ sample: Sample) {
+        let key = "\(sample.phase.rawValue)\(flooding ? "+flood" : "")"
+        if sample.olderFrame {
+            olderFrames += 1
+            if olderFramesLog.count < 24 {
+                olderFramesLog.append(String(format: "%.3f %@ [%@] off=%.1f top=%d %@", CACurrentMediaTime() - startedAt, key, step,
+                                             sample.offsetY, sample.presentedTop, sample.note))
+            }
+        }
+        if sample.otherRows {
+            otherRows += 1
+            if otherRowsLog.count < 24 {
+                otherRowsLog.append(String(format: "%.3f %@ [%@] off=%.1f top=%d %@", CACurrentMediaTime() - startedAt, key, step,
+                                           sample.offsetY, sample.presentedTop, sample.note))
+            }
+        }
+    }
     private var timeline: [String] = []
     private var startedAt: CFTimeInterval = 0
     private var buckets: [String: Bucket] = [:]
     /// Frames while a finger or a fling owned the page, by the bench's step.
     private var gestures: [String: Bucket] = [:]
     private var counters: [String: Int] = [:]
+    /// Output waited for a reader on a full copy's oldest rows (`reader-hold`) in this run.
+    public private(set) var heldOutput = false
+    /// The page came to rest on the oldest row after that.
+    public private(set) var restedAtHeldFirstRow = false
     private var token: FrameClock.Token?
     private var observer: CFRunLoopObserver?
     private var lastTick: CFTimeInterval = 0
@@ -182,7 +243,7 @@ public final class TerminalScrollProbe {
     /// `immutableBelow` of the last samples: a row counts as settled once it was below it this long.
     private var bounds: [Int] = []
     private static let boundLag = 30
-    private var lastReading: (row: Int, y: CGFloat)?
+    private var lastReading: (row: Int, y: CGFloat, offsetY: CGFloat)?
     /// The absolute row at the page's top edge in the last frame, and that frame as text.
     private var lastTopRow: Double?
     /// The page's offset in the last frame (nil across a renumbering of the rows).
@@ -192,6 +253,8 @@ public final class TerminalScrollProbe {
     private static let recentFrames = 4
     private var lastFrame = ""
     private var followBackLog: [String] = []
+    private var readerMovedLog: [String] = []
+    private var topGapLog: [String] = []
     /// Frames in which a following page was more than 20 rows above the newest row.
     private var followLagLog: [String] = []
     private var misplacedLog: [String] = []
@@ -212,6 +275,18 @@ public final class TerminalScrollProbe {
     /// replay's own. Ghostty reports from its renderer's thread, in no order with the feed's
     /// batches: seen once in thirty rebuilds.
     public var midReplayReports = false
+    /// `-CmuxMobileFloodBenchMidReplay type|jump`: once, while older rows come in under a reader at rest,
+    /// the person types or taps Jump to bottom.
+    public var midReplay: String?
+    /// `-CmuxMobileFloodBenchReportsFirst`: after a rebuild the frames of the viewport before the
+    /// reader's come behind the reader's report (`TerminalViewController.benchReportsFirst`).
+    public var reportsFirst = false
+    /// Frames of other rows than the still's after a rebuild.
+    private var otherRows = 0
+    private var otherRowsLog: [String] = []
+    /// Frames placed at a viewport asked for after they were drawn.
+    private var olderFrames = 0
+    private var olderFramesLog: [String] = []
     private var replaysHeld = 0
 
     /// Whether this replay's count is one from inside it (`midReplayReports`). Not the first
@@ -292,6 +367,42 @@ public final class TerminalScrollProbe {
 
     public init() {}
 
+    /// A flight recorder for a real session (`-CmuxMobileTerminalLiveProbe`): every display frame, stall,
+    /// timed step, note and rebuild as one line of JSON, in order, written off the main thread to a
+    /// file that starts empty at each launch. It stops at `limit` bytes (an hour or more of frames)
+    /// and at the first write that fails.
+    public final class LiveLog: @unchecked Sendable {
+        public static let limit = 256 << 20
+        private let queue = DispatchQueue(label: "cmuxMobile.terminal.scroll-probe.live", qos: .utility)
+        private let handle: FileHandle?
+        /// Bytes written, or `limit` once a write failed (the queue's alone).
+        private var written = 0
+        public init(url: URL) {
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            handle = try? FileHandle(forWritingTo: url)
+        }
+        public func line(_ text: String) {
+            queue.async { [self] in
+                guard let handle, written < Self.limit else { return }
+                let data = Data((text + "\n").utf8)
+                do {
+                    try handle.write(contentsOf: data)
+                    written += data.count
+                } catch {
+                    written = Self.limit
+                }
+            }
+        }
+    }
+    public var live: LiveLog?
+    private var liveCountersAt: CFTimeInterval = 0
+    private func liveQuoted(_ text: String) -> String {
+        // (A control character would end the line's JSON.)
+        var clean = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars { clean.append(scalar.value < 0x20 || scalar.value == 0x7f ? " " : scalar) }
+        return "\"" + String(clean).replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+
     public func start() {
         guard token == nil else { return }
         startedAt = CACurrentMediaTime()
@@ -332,6 +443,7 @@ public final class TerminalScrollProbe {
 
     /// Something the screen did, for the report's timeline (seconds since the probe started).
     public func note(_ text: String) {
+        if let live { live.line(String(format: "{\"k\":\"note\",\"t\":%.4f,\"text\":%@}", CACurrentMediaTime() - startedAt, liveQuoted(text))) }
         guard timeline.count < 600 else { return }
         timeline.append(String(format: "%.3f %@%@ %@", CACurrentMediaTime() - startedAt, flooding ? "F" : "-", step.isEmpty ? "" : " [\(step)]", text))
     }
@@ -342,6 +454,10 @@ public final class TerminalScrollProbe {
     public func worked(_ name: String, start: CFTimeInterval, end: CFTimeInterval, cpuMs: Double, at: Int, depth: Int = 0,
                        thread: String = "main") {
         let ms = (end - start) * 1000
+        if let live, ms >= (thread == "main" ? 2 : 6), name != "probe-sample" || ms >= 4 {
+            live.line(String(format: "{\"k\":\"work\",\"t\":%.4f,\"name\":%@,\"ms\":%.2f,\"cpu\":%.2f,\"at\":%d,\"depth\":%d,\"thread\":%@}",
+                             start - startedAt, liveQuoted(name), ms, cpuMs, at, depth, liveQuoted(thread)))
+        }
         var entry = work[name] ?? Work(thread: thread)
         entry.count += 1
         entry.totalMs += ms
@@ -367,6 +483,10 @@ public final class TerminalScrollProbe {
     /// still over it went) closes it. One that is never released closes at the next reset, or 3 s on.
     public func rebuild(_ step: String, rows: Int, bytes: Int = 0, how: String = "") {
         let now = CACurrentMediaTime()
+        if let live {
+            live.line(String(format: "{\"k\":\"rebuild\",\"t\":%.4f,\"step\":%@,\"rows\":%d,\"bytes\":%d,\"how\":%@}",
+                             now - startedAt, liveQuoted(step), rows, bytes, liveQuoted(how)))
+        }
         if step == "reset" {
             closeRebuild(at: now)
             guard rebuilds.count < 24 else { return }
@@ -402,6 +522,12 @@ public final class TerminalScrollProbe {
         let now = CACurrentMediaTime()
         let ms = (now - sent) * 1000
         stallMaxMs = max(stallMaxMs, ms)
+        if let live, ms >= 12, sent >= lastStallEnd {
+            let ran = recentWork.filter { $0.end > sent && $0.start < now }.sorted { $0.start < $1.start }
+                .map { String(repeating: ">", count: $0.depth) + String(format: "%@ %.1f", $0.name, ($0.end - $0.start) * 1000) }
+            live.line(String(format: "{\"k\":\"stall\",\"t\":%.4f,\"ms\":%.1f,\"ran\":%@}", sent - startedAt, ms, liveQuoted(ran.joined(separator: ", "))))
+            if ms < Self.stallFloorMs { lastStallEnd = now }
+        }
         // The rebuild the wait was in: the open one, or one that closed inside the wait.
         var rebuild = openRebuild ?? -1
         if rebuild < 0, let closed = closedRebuild, closed.at >= sent { rebuild = closed.index }
@@ -434,17 +560,23 @@ public final class TerminalScrollProbe {
     /// Something the screen did (a pixel read, a lock taken on the main thread), by name and phase.
     public func count(_ name: String, phase: Phase, _ n: Int = 1) {
         counters["\(name).\(phase.rawValue)\(flooding ? "+flood" : "")", default: 0] += n
+        if name == "reader-hold" { heldOutput = true }
     }
 
-    /// Ghostty pruned or the screen renumbered its rows by `rows` (negative: up).
-    public func rowsShifted(by rows: Int) {
+    /// Ghostty pruned or the screen renumbered its rows by `rows` (negative: up). `exact` false:
+    /// a viewport at the end reports how much the total shrank, not the page it dropped (the rows
+    /// written meanwhile are missing from it), so no row's number is known any more. Kept, the
+    /// numbers were off by those rows after each such prune, and a page that came back to rows
+    /// seen before it counted as misplaced for as long as it stayed.
+    public func rowsShifted(by rows: Int, exact: Bool = true) {
         guard rows != 0 else { return }
+        if !exact { known.removeAll(keepingCapacity: true) }
         var moved: [Int: UInt64] = [:]
         moved.reserveCapacity(known.count)
         for (row, signature) in known where row + rows >= 0 { moved[row + rows] = signature }
         known = moved
         bounds = bounds.map { $0 + rows }
-        if let reading = lastReading { lastReading = (reading.row + rows, reading.y) }
+        if let reading = lastReading { lastReading = (reading.row + rows, reading.y, reading.offsetY) }
         if let row = lastTopRow { lastTopRow = row + Double(rows) }
         lastOffsetY = nil
     }
@@ -472,6 +604,7 @@ public final class TerminalScrollProbe {
         let began = CACurrentMediaTime()
         defer { worked("probe-sample", start: began, end: CACurrentMediaTime(), cpuMs: 0, at: 0) }
         let sample = self.sample?()
+        if let sample { trackRows(sample) }
         if sample?.phase != .interacting, !settleWaiters.isEmpty {
             let waiters = settleWaiters
             settleWaiters.removeAll()
@@ -494,6 +627,26 @@ public final class TerminalScrollProbe {
         } else {
             swap.bareRunMs = 0
         }
+        if let live {
+            let now = CACurrentMediaTime()
+            if let sample {
+                let empty = Self.emptyRows(sample)
+                live.line(String(format: "{\"k\":\"f\",\"t\":%.4f,\"ms\":%.2f,\"nom\":%.2f,\"ph\":\"%@\",\"skip\":%d,\"blank\":%d,\"held\":%d,\"replay\":%d,\"rebuild\":%d,\"disp\":%d,\"dispEnd\":%d,\"band\":%d,\"finger\":%d,\"decel\":%d,\"off\":%.1f,\"bottom\":%.1f,\"content\":%.1f,\"legTop\":%.1f,\"legBot\":%.1f,\"surfY\":%.1f,\"top\":%d,\"cell\":%.2f,\"rows\":%d,\"empty\":%d,\"lead\":%d,\"moved\":%.1f,\"lift\":%.1f,\"note\":%@}",
+                                 now - startedAt, frame.interval * 1000, frame.nominal * 1000, sample.phase.rawValue, sample.skip ? 1 : 0,
+                                 sample.blank ? 1 : 0, sample.held ? 1 : 0, sample.replaying ? 1 : 0, sample.rebuilding ? 1 : 0,
+                                 sample.displaced ? 1 : 0, sample.displacedToEnd ? 1 : 0, sample.bandAtEnd ? 1 : 0, sample.fingerDown ? 1 : 0,
+                                 sample.decelerating ? 1 : 0, sample.offsetY, sample.bottomY, sample.contentHeight, sample.legibleTop,
+                                 sample.legibleBottom, sample.surfaceMinY, sample.presentedTop, sample.cellHeight,
+                                 empty?.rows ?? -1, empty?.empty ?? -1, empty?.leading ?? -1, sample.contentMoved, sample.topLift, liveQuoted(sample.note)))
+            } else {
+                live.line(String(format: "{\"k\":\"f\",\"t\":%.4f,\"ms\":%.2f,\"nom\":%.2f,\"ph\":\"none\"}", now - startedAt, frame.interval * 1000, frame.nominal * 1000))
+            }
+            if now - liveCountersAt >= 2 {
+                liveCountersAt = now
+                let all = counters.sorted { $0.key < $1.key }.map { "\(liveQuoted($0.key)):\($0.value)" }.joined(separator: ",")
+                live.line(String(format: "{\"k\":\"counters\",\"t\":%.4f,\"c\":{%@}}", now - startedAt, all))
+            }
+        }
         if tracksTop, let sample { trackFling(sample, seconds: frame.interval) }
         guard let sample, !sample.skip, sample.cellHeight > 0 else {
             lastReading = nil
@@ -501,6 +654,28 @@ public final class TerminalScrollProbe {
             lastOffsetY = nil
             lastCPU = nil
             return
+        }
+        if abs(sample.legibleTop) <= 0.5, !sample.fingerDown, !sample.decelerating {
+            firstRow.run += 1
+            firstRow.restFrames += 1
+            if firstRow.run == 20 { firstRow.rests += 1 }
+            if firstRow.run >= 20, heldOutput { restedAtHeldFirstRow = true }
+        } else {
+            firstRow.run = 0
+        }
+        jumpRowMissing.run = sample.jumpRowMissing ? jumpRowMissing.run + 1 : 0
+        if jumpRowMissing.run > 30 { jumpRowMissing.frames += 1 }
+        if sample.jumpRowHides > jumpRowBlinks.hides, sample.jumpRowShows { jumpRowBlinks.frames += 1 }
+        jumpRowBlinks.hides = sample.jumpRowHides
+        if sample.legibleTop < 0 {
+            topBounce.frames += 1
+            topBounce.pagePt = max(topBounce.pagePt, Double(-sample.legibleTop))
+            topBounce.shownPt = max(topBounce.shownPt, Double(-sample.legibleTop - sample.topLift))
+            topBounce.bandPt = Double(sample.legibleBottom - sample.legibleTop)
+            if let over = sample.thumbOverBar {
+                topBounce.thumbFrames += 1
+                topBounce.thumbOverBarPt = max(topBounce.thumbOverBarPt, Double(over))
+            }
         }
         let key = sample.phase.rawValue + (flooding ? "+flood" : "")
         var bucket = buckets[key] ?? Bucket()
@@ -558,11 +733,12 @@ public final class TerminalScrollProbe {
         if sample.blank, sample.bandAtEnd { bucket.bandAtEnd += 1 }
         if (sample.blank && !sample.bandAtEnd) || strayed {
             bucket.blank += 1
-            if blankLog.count < 24 {
+            if blankLog.count < 12 {
                 // Rows of background above the frame (+) or below it (-) inside the band a person reads.
                 let above = (sample.surfaceMinY - sample.legibleTop) / sample.cellHeight
-                blankLog.append(String(format: "%@ [%@] off=%.0f bottom=%.0f frameTop=%.0f top=%d rowsAbove=%.1f", key, step,
-                                       sample.offsetY, sample.bottomY, sample.surfaceMinY, sample.presentedTop, above))
+                blankLog.append(String(format: "%.3f %@ [%@] off=%.0f bottom=%.0f frameTop=%.0f top=%d rowsAbove=%.1f %@ after: %@", CACurrentMediaTime() - startedAt, key, step,
+                                       sample.offsetY, sample.bottomY, sample.surfaceMinY, sample.presentedTop, above, sample.note,
+                                       recentTexts.joined(separator: " / ")))
             }
         }
         if sample.phase == .following {
@@ -573,9 +749,18 @@ public final class TerminalScrollProbe {
             if empty.empty * 2 > empty.rows { bucket.empty += 1 }
             bucket.leadingEmptyMax = max(bucket.leadingEmptyMax, empty.leading)
         }
-        if sample.phase != .interacting, -sample.legibleTop > 1.5 * sample.cellHeight {
+        // Held there by a finger is not at rest there: one that lands on the bounce ends UIKit's deceleration,
+        // so the page's phase is a rest for the frames until its touch is a drag, and nothing but the finger
+        // moves the page meanwhile (`applyScroll`). Counted apart.
+        if sample.phase != .interacting, sample.fingerDown, -sample.legibleTop > 1.5 * sample.cellHeight {
+            bucket.topHeldFrames += 1
+        } else if sample.phase != .interacting, -sample.legibleTop > 1.5 * sample.cellHeight {
             bucket.topGapFrames += 1
             bucket.topGapMaxPt = max(bucket.topGapMaxPt, Double(-sample.legibleTop))
+            if topGapLog.count < 12 {
+                topGapLog.append(String(format: "%.3f %@ [%@] off=%.1f gap=%.1f finger=%@ decelerating=%@ %@", CACurrentMediaTime() - startedAt, key, step,
+                                        sample.offsetY, -sample.legibleTop, sample.fingerDown ? "down" : "up", sample.decelerating ? "y" : "n", sample.note))
+            }
         }
         // A page that follows only goes down: its top edge is on the last frame's row or a newer one
         // (a Jump to bottom that ended short of the newest rows went back up by the composer's height).
@@ -593,7 +778,7 @@ public final class TerminalScrollProbe {
         lastTopRow = topRow
         lastFrame = frameText
         recentTexts.append(frameText)
-        if recentTexts.count > 4 { recentTexts.removeFirst() }
+        if recentTexts.count > 6 { recentTexts.removeFirst() }
         if let lastOffsetY { bucket.pageRowsPerFrameMax = max(bucket.pageRowsPerFrameMax, Double(abs(sample.offsetY - lastOffsetY) / sample.cellHeight)) }
         lastOffsetY = sample.offsetY
         // Rows that have been above the Mac's screen for a while: a frame rendered a moment
@@ -623,12 +808,19 @@ public final class TerminalScrollProbe {
             let misplaced = compared >= 4 && differs * 10 > compared * 3
             if misplaced {
                 bucket.misplaced += 1
+                if sample.redrawn { bucket.redrawn += 1 }
                 if misplacedLog.count < 24 {
                     // With how the screen placed it, and the frames before the first of a run.
                     let before = lastMisplaced ? "" : " after: " + recentTexts.dropLast().joined(separator: " / ")
-                    misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f%@ %@%@", key, sample.presentedTop,
+                    // Which rows it shows, by the ones seen before (rows further down; "-": none of them).
+                    var votes: [Int: Int] = [:]
+                    let shown = rows.compactMap { signatures[$0] == blank || signatures[$0] == TerminalPresentMatch.unread ? nil : (signatures[$0], $0) }
+                    let byRow = Dictionary(shown, uniquingKeysWith: { first, _ in first })
+                    for (absolute, signature) in known { if let row = byRow[signature] { votes[absolute - sample.presentedTop - row, default: 0] += 1 } }
+                    let shows = votes.max { $0.value < $1.value }.map { String(format: " shows%+d(%d)", $0.key, $0.value) } ?? " shows-"
+                    misplacedLog.append(String(format: "%@ top=%d rows=%d..<%d differs=%d/%d off=%.1f%@%@ %@%@", key, sample.presentedTop,
                                                rows.lowerBound, rows.upperBound, differs, compared, sample.offsetY,
-                                               sample.displaced ? " off its rows" : "", sample.note, before))
+                                               shows, (sample.displaced ? " off its rows" : "") + (sample.redrawn ? " redrawn" : ""), sample.note, before))
                 }
             }
             lastMisplaced = misplaced
@@ -643,9 +835,14 @@ public final class TerminalScrollProbe {
                 if moved > 0.5 {
                     bucket.readerMoved += 1
                     bucket.readerMovedMaxPt = max(bucket.readerMovedMaxPt, moved)
+                    if readerMovedLog.count < 12 {
+                        readerMovedLog.append(String(format: "%.3f %@ [%@] moved=%.1f row=%d>%d off=%.1f>%.1f finger=%@ decelerating=%@ %@",
+                                                     CACurrentMediaTime() - startedAt, key, step, moved, lastReading.row, row, lastReading.offsetY,
+                                                     sample.offsetY, sample.fingerDown ? "down" : "up", sample.decelerating ? "y" : "n", sample.note))
+                    }
                 }
             }
-            lastReading = (row, y)
+            lastReading = (row, y, sample.offsetY)
         } else {
             lastReading = nil
         }
@@ -855,11 +1052,13 @@ public final class TerminalScrollProbe {
                 "hitches": bucket.hitches,
                 "hitchMsPerS": bucket.seconds > 0 ? round1(bucket.hitchMs / bucket.seconds) : 0,
                 "misplacedFrames": bucket.misplaced,
+                "redrawnFrames": bucket.redrawn,
                 "rowsCompared": bucket.compared,
                 "blankFrames": bucket.blank,
                 "emptyFrames": bucket.empty,
                 "leadingEmptyRowsMax": bucket.leadingEmptyMax,
                 "topGapFrames": bucket.topGapFrames,
+                "topHeldFrames": bucket.topHeldFrames,
                 "topGapMaxPt": round1(bucket.topGapMaxPt),
                 "pageRowsPerFrameMax": round1(bucket.pageRowsPerFrameMax),
                 "displacedFrames": bucket.displaced,
@@ -920,7 +1119,14 @@ public final class TerminalScrollProbe {
         return ["phases": phases, "gestures": byGesture, "counters": counters, "misplaced": misplacedLog, "blank": blankLog,
                 "rebuilt": rebuilt, "timeline": timeline, "work": workRows, "rebuilds": rebuildRows, "stalls": stallRows,
                 "stallMaxMs": tenth(stallMaxMs), "fling": flung,
-                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog,
+                "topBounce": ["frames": topBounce.frames, "pageMaxPt": tenth(topBounce.pagePt), "shownMaxPt": tenth(topBounce.shownPt),
+                              "bandPt": tenth(topBounce.bandPt), "thumbFrames": topBounce.thumbFrames,
+                              "thumbOverBarMaxPt": topBounce.thumbFrames > 0 ? tenth(topBounce.thumbOverBarPt) : 0] as [String: Any],
+                "firstRow": ["rests": firstRow.rests, "restFrames": firstRow.restFrames],
+                "jumpRowMissingFrames": jumpRowMissing.frames, "jumpRowBlinks": jumpRowBlinks.frames,
+                "otherRowsAfterRebuild": otherRows, "otherRows": otherRowsLog,
+                "olderFramesShown": olderFrames, "olderFrames": olderFramesLog,
+                "hitched": hitchLog, "trace": traceLog, "followBack": followBackLog, "readerMoved": readerMovedLog, "topGap": topGapLog,
                 "followLag": followLagLog]
     }
 }

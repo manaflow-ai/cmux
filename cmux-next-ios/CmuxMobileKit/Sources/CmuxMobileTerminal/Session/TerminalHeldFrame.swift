@@ -1,5 +1,33 @@
 import Foundation
 
+/// The rows of the frame a held still shows (`TerminalSurfaceView.presentedRowSignatures`) and the
+/// number of its first one, in the numbering of the mirror on screen: after a rebuild, whether a
+/// frame shows the reader's rows is read from the frame.
+public struct TerminalHeldRows: Equatable, Sendable {
+    public var rows: [UInt64]
+    public var top: Int
+
+    public init(rows: [UInt64], top: Int) {
+        self.rows = rows
+        self.top = top
+    }
+
+    /// Whether a frame taken to start at row `frameTop` shows these rows where the two overlap
+    /// (nine in ten of them). Nil: fewer than four rows with text to tell by.
+    public func shown(by frame: [UInt64], top frameTop: Int) -> Bool? {
+        let blank = TerminalPresentMatch.mostCommon(rows)
+        var compared = 0, equal = 0
+        for index in frame.indices {
+            let own = index + frameTop - top
+            guard rows.indices.contains(own), frame[index] != TerminalPresentMatch.unread,
+                  rows[own] != TerminalPresentMatch.unread, rows[own] != blank else { continue }
+            compared += 1
+            if rows[own] == frame[index] { equal += 1 }
+        }
+        return compared < 4 ? nil : equal * 10 >= compared * 9
+    }
+}
+
 /// When the frame held over a resize's mirror reset is let go (design/terminal
 /// R3-2, R4): not before the new screen has a meaningful amount of content.
 /// A TUI's replay at a new size can be an empty or near-empty alternate

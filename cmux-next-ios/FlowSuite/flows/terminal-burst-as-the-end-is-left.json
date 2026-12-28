@@ -1,0 +1,17 @@
+{
+  "id": "terminal-burst-as-the-end-is-left",
+  "title": "A burst of output as a finger leaves the newest rows: the rows under it stay",
+  "source": [
+    "regression:terminal-burst-as-the-end-is-left",
+    "aziz:2026-12-21"
+  ],
+  "kit": [],
+  "ui": [
+    "TerminalScrollWhileStreamingUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Demo/TerminalScrollProbe.swift",
+    "cmux-next-ios/UITests/TerminalScrollWhileStreamingUITests.swift"
+  ]
+}

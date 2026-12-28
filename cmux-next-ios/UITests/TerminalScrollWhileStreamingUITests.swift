@@ -132,7 +132,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
             XCTAssertGreaterThan(phases[key]?["frames"] as? Int ?? 0, 10, "frames measured in \(key)")
         }
         for (key, stats) in phases {
-            XCTAssertEqual(stats["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+            Self.expectRowsInPlace(key, stats, scroll)
             XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames with blank rows: \(scroll["blank"] ?? "-")")
             if key.hasPrefix("reading") {
                 XCTAssertEqual(stats["readerMovedFrames"] as? Int, 0, "\(key): the reader's rows moved (at most \(stats["readerMovedMaxPt"] ?? "-") pt)")
@@ -143,6 +143,66 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         }
     }
 
+    /// An agent prints a file or a long diff, 140 rows at once, and a finger has just dragged the page a
+    /// few rows up from the newest ones. Ghostty followed the output until the page came near the frame's
+    /// first row, and a burst like that is more rows than a frame holds above the page: the newest rows
+    /// were drawn in the place of the ones under the finger, once each time the end was left. Three
+    /// bursts a second: one comes under the finger before it is a drag, and one in Jump to bottom's glide.
+    @MainActor
+    func testABurstOfOutputLeavesTheRowsAFingerHasJustScrolledTo() throws {
+        try burst(name: "burst", workload: ["-CmuxMobileFloodBenchAgentLines", "140"])
+    }
+
+    /// The same with lines that wrap to three rows each.
+    @MainActor
+    func testABurstOfLongLinesLeavesTheRowsAFingerHasJustScrolledTo() throws {
+        try burst(name: "burst-wide", workload: ["-CmuxMobileFloodBenchAgentLines", "47", "-CmuxMobileFloodBenchAgentStyle", "wide"])
+    }
+
+    @MainActor
+    private func burst(name: String, workload: [String]) throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchScroll", "touch", "-CmuxMobileFloodBenchSeconds", "36",
+            "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentHz", "3",
+        ] + workload
+        app.launch()
+        defer { app.terminate() }
+        let phase = app.staticTexts["flood-bench.phase"]
+        XCTAssertTrue(phase.waitForExistence(timeout: 60), "the bench never started")
+        let reached = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "flood"), object: phase)
+        XCTAssertEqual(XCTWaiter.wait(for: [reached], timeout: 60), .completed, "the bench never reached the flood")
+        func hold(_ seconds: TimeInterval) { _ = XCTWaiter.wait(for: [XCTestExpectation(description: "hold")], timeout: seconds) }
+        let jump = app.buttons["terminal.jumpToBottom"]
+        for round in 1...4 {
+            hold(1)
+            // Seventeen rows up after a third of a second at rest, and the finger stays down over the next bursts.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.3, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62)),
+                       withVelocity: .slow, thenHoldForDuration: 1)
+            hold(1)
+            XCTAssertTrue(jump.waitForExistence(timeout: 5), "round \(round): no Jump to bottom after a scroll up")
+            jump.tap()
+        }
+        let result = app.staticTexts["flood-bench.result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 120), "no bench result")
+        let summary = XCTAttachment(string: result.label)
+        summary.name = "scroll-bench-result-\(name)"
+        summary.lifetime = .keepAlways
+        add(summary)
+        let object = try XCTUnwrap(try? JSONSerialization.jsonObject(with: Data(result.label.utf8)) as? [String: Any], "no JSON in \(result.label)")
+        let scroll = try XCTUnwrap(object["scroll"] as? [String: Any], "no scroll report in \(result.label)")
+        let phases = scroll["phases"] as? [String: [String: Any]] ?? [:]
+        // (A finger just down is not a drag yet: the page follows then.)
+        for key in ["interacting+flood", "reading+flood", "following+flood"] {
+            let stats = try XCTUnwrap(phases[key], "nothing measured in \(key)")
+            XCTAssertGreaterThan(stats["frames"] as? Int ?? 0, 60, "frames measured in \(key)")
+            Self.expectRowsInPlace(key, stats, scroll)
+            XCTAssertEqual(stats["blankFrames"] as? Int, 0, "\(key): frames off their rows: \(scroll["blank"] ?? "-")")
+        }
+        XCTAssertEqual(phases["reading+flood"]?["readerMovedFrames"] as? Int, 0, "the reader's rows moved")
+    }
+
     private static let busyAgent = [
         "-CmuxMobileFloodBenchMode", "agent", "-CmuxMobileFloodBenchAgentLines", "6", "-CmuxMobileFloodBenchAgentHz", "60",
     ]
@@ -151,8 +211,18 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
     /// simulator draws nothing for its first seconds (``AgentCLIHybridBenchUITests``).
     @MainActor private static var warmedUp = false
 
-    @MainActor
-    private func run(name: String, workload: [String], rowsStay: Bool = true, pruned: Bool = false) throws {
+    /// No frame of other rows than belong where it is. Ghostty can draw its next frame into the buffer on
+    /// screen: a frame the page placed right then shows the rows of the next viewport for a refresh or two.
+    /// The page cannot help those; they are few, and more of them is a failure too.
+    static func expectRowsInPlace(_ key: String, _ stats: [String: Any], _ scroll: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
+        let misplaced = stats["misplacedFrames"] as? Int ?? .max, redrawn = stats["redrawnFrames"] as? Int ?? 0
+        XCTAssertEqual(misplaced - redrawn, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")", file: file, line: line)
+        XCTAssertLessThanOrEqual(redrawn, 3, "\(key): frames whose buffer was drawn into on screen: \(scroll["misplaced"] ?? "-")", file: file, line: line)
+    }
+
+    /// Returns the screen's counters.
+    @MainActor @discardableResult
+    private func run(name: String, workload: [String], rowsStay: Bool = true, pruned: Bool = false) throws -> [String: Int] {
         if !Self.warmedUp {
             Self.warmedUp = true
             let warm = XCUIApplication()
@@ -189,7 +259,7 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         for (key, phase) in phases {
             // No frame of other rows.
             if rowsStay {
-                XCTAssertEqual(phase["misplacedFrames"] as? Int, 0, "\(key): frames placed where their rows do not belong: \(scroll["misplaced"] ?? "-")")
+                Self.expectRowsInPlace(key, phase, scroll)
             }
             // Never a blank page. `cat` under the flood is reported, not asserted: with about 290 new rows
             // per display frame and a page of rows pruned every other frame, consecutive frames share
@@ -210,6 +280,8 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         // The scrollback checks ran on real rows.
         if rowsStay {
             XCTAssertGreaterThan(phases["reading+flood"]?["rowsCompared"] as? Int ?? 0, 200, "scrollback rows checked under the flood")
+            // By the order Ghostty drew them in, whatever their rows look like (rows not seen before cannot be told from others).
+            XCTAssertEqual(scroll["olderFramesShown"] as? Int, 0, "frames drawn before the rows they were placed at were asked for: \(scroll["olderFrames"] ?? "-")")
         }
         // The long session was one: Ghostty pruned its scrollback while the gestures ran.
         if pruned {
@@ -219,5 +291,6 @@ final class TerminalScrollWhileStreamingUITests: XCTestCase {
         // Following: on the last row once the output stopped.
         XCTAssertEqual(scroll["restPhase"] as? String, "following", "the page follows after the flood")
         XCTAssertLessThanOrEqual(scroll["restBelowBottomPt"] as? Double ?? .infinity, 0.5, "the page rests on the last row")
+        return scroll["counters"] as? [String: Int] ?? [:]
     }
 }

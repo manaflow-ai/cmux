@@ -49,6 +49,10 @@ public final class TerminalModel {
     /// The terminal surface is first responder: keys go to the PTY as typed.
     public internal(set) var directTyping = false
     public internal(set) var isScrolledUp = false
+    /// How many times the screen took the Jump to bottom row away. The row's view compares its state
+    /// between two of its passes, and a hide and a show in one step were no change to it: the screen
+    /// had taken the row away, and nothing put it back while the page was away from the prompt.
+    var jumpRowHides = 0
     /// Whether the screen shows the Mac's terminal; anything else draws the
     /// connecting placeholder over it.
     public internal(set) var connectionState: TerminalConnectionState
@@ -858,6 +862,9 @@ public final class TerminalModel {
         composerSending = false
         if !viaDaemon {
             controller?.surface.sendText(text, pressReturn: true, fullScreenApp: isTUI)
+        } else if !composerSendRefused {
+            // (It did not go through the surface, whose input brings the prompt into view.)
+            controller?.revealCursorForInput()
         }
         finishComposerSend()
     }
@@ -1060,6 +1067,9 @@ public final class TerminalModel {
     // MARK: Key bar
 
     #if DEBUG
+    /// The bench's: Jump to bottom hidden and shown in one step (`TerminalViewController`).
+    public func hideAndShowJumpRow() { controller?.hideAndShowJumpRow() }
+
     /// Demo drivers (`ws-terminal-composer`): a draft, with two photos and a
     /// file attached when asked, for gallery captures of the composer.
     public func demoFillComposer(_ text: String, attachments withAttachments: Bool) {

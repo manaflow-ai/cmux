@@ -433,5 +433,9 @@ import Testing
         #expect(!result.matched)
         #expect(result.top == 400)
         #expect(match.confirmed(result, epoch: 1) == nil)
+        // Drawn before the last request, by the order of the draws: at the rows it was drawn for.
+        let late = TerminalPresentMatch(presentedTop: 400, reportedTop: 481, requestedTop: 432, recentRequests: [],
+                                        activeTop: 481, requestIsNewer: true, drawnTop: 481)
+        #expect(late.match(previous: rows(top: 400), current: unrelated).top == 481)
     }
 }
