@@ -53,6 +53,16 @@ extension ActionRegistry {
         capturingRun(body).work
     }
 
+    /// Performs `id` with `invocation`, capturing and awaiting any async work its handler started.
+    /// `awaitedWork` is true when at least one tracked task was awaited to completion.
+    public func performAwaitingWork(_ id: ActionID, invocation: ActionInvocation) async -> (ran: Bool, awaitedWork: Bool, failure: ActionWorkFailure?) {
+        var ran = false
+        let work = capturingWork { ran = perform(id, invocation: invocation) }
+        guard ran else { return (false, false, nil) }
+        for task in work { if let failure = await task.value { return (true, true, failure) } }
+        return (true, !work.isEmpty, nil)
+    }
+
     /// Runs `body` (a synchronous `perform`) and returns the tasks its
     /// handlers reported: all of their work, and the value-producing tasks
     /// among them (``track(result:)``).

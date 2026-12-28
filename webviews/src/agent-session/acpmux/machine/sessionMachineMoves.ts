@@ -47,12 +47,16 @@ export function sessionMachineMoves(
   call: Call = callNative,
   hooks?: SessionMachineMoveHooks,
 ): Pick<MachineChipActions, "move" | "moveTo"> {
+  const moveReplyCompleted = (reply: unknown): boolean =>
+    Boolean(reply && typeof reply === "object" && (reply as { completed?: unknown }).completed === true);
   const reportFailure = (
     key: "composer.moveToCloud" | "machineChip.moveToLocal" | "composer.moveToMenu",
     error: unknown,
   ) => {
     const fallback = translate("composer.offloadNotRun", { action: translate(key) });
-    const message = actionRefusal(error) ?? (error instanceof Error && error.message.trim() ? error.message : fallback);
+    const safeRefusal = actionRefusal(error);
+    const message = safeRefusal ?? fallback;
+    if (!safeRefusal) console.warn("[sessionMachineMoves] move failed", error);
     hooks?.onError?.(message);
     if (say) sayActionRefusal(say, () => fallback)(error);
   };
@@ -62,24 +66,46 @@ export function sessionMachineMoves(
       const key = kind === "move" ? "composer.moveToCloud" : "machineChip.moveToLocal";
       hooks?.onStart?.(direction);
       const runApp = () =>
-        call("action.run", { id: CONNECT_ACTIONS[kind], session }).catch((error: unknown) => reportFailure(key, error));
+        call("action.run", { id: CONNECT_ACTIONS[kind], session }).then(
+          (reply) => {
+            if (moveReplyCompleted(reply)) hooks?.onSettled?.();
+          },
+          (error: unknown) => {
+            reportFailure(key, error);
+            hooks?.onSettled?.();
+          },
+        );
       // Cloud v2 (cloudV2Place.ts): the bridge's move first; one that is not its own is the app's.
       const v2 = cloudV2Mover();
-      const promise = v2
+      void (v2
         ? v2.move(kind, session).then(
-            (took) => (took ? undefined : runApp()),
-            (error: unknown) => reportFailure(key, error),
+            (took) => {
+              if (took) hooks?.onSettled?.();
+              else return runApp();
+            },
+            (error: unknown) => {
+              reportFailure(key, error);
+              hooks?.onSettled?.();
+            },
           )
-        : runApp();
-      void promise.finally(() => hooks?.onSettled?.());
+        : runApp());
     },
     moveTo: (machine) => {
       const direction: "toCloud" | "toLocal" = machine === "local" ? "toLocal" : "toCloud";
       const key = machine === "local" ? "machineChip.moveToLocal" : "composer.moveToMenu";
       hooks?.onStart?.(direction);
-      void call("pane.moveToMachine", { machine, session })
-        .catch((error: unknown) => reportFailure(key, error))
-        .finally(() => hooks?.onSettled?.());
+      void call("pane.moveToMachine", { machine, session }).then(
+        (reply) => {
+          // Only clear pending when the host awaited completion (`completed: true`). An immediate
+          // acceptance reply (`{ ran: true }`) means host work (e.g. SSHChatMoveRun) is still in
+          // flight, so controls stay pending until host state reports completion or failure.
+          if (moveReplyCompleted(reply)) hooks?.onSettled?.();
+        },
+        (error: unknown) => {
+          reportFailure(key, error);
+          hooks?.onSettled?.();
+        },
+      );
     },
   };
 }
@@ -144,7 +170,7 @@ export function machineMenuEntries(
     offloads: readonly OffloadKind[];
     offloadReasons: OffloadReasons;
     targets?: readonly HeaderMoveTarget[] | undefined;
-    cloudMachines?: readonly Pick<CloudMachine, "id" | "name" | "stage">[] | undefined;
+    cloudMachines?: readonly Pick<CloudMachine, "id" | "name" | "stage" | "cloudRegistryId">[] | undefined;
     actions: MachineChipActions;
     choices?: MachineChoices | undefined;
     /// This computer's name, for the Cancel row of a move coming back.

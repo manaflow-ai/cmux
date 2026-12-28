@@ -77,7 +77,14 @@ import { SESSION_INFO_MACHINE_MOVES, sessionInfoMachineSource } from "../environ
 import { setHeaderState, useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
-import { STATE_WORDS, machineChipState, machineWhere, syntheticMovingPlace } from "../../machine/machineChipModel";
+import {
+  STATE_WORDS,
+  machineChipState,
+  machineWhere,
+  reconcilePendingMachineMove,
+  syntheticMovingPlace,
+  type PendingMachineMove,
+} from "../../machine/machineChipModel";
 import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
 import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
@@ -375,9 +382,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
-  const [pendingMove, setPendingMove] = useState<
-    { session: string; direction: "toCloud" | "toLocal"; startedMs: number } | undefined
-  >();
+  const [pendingMove, setPendingMove] = useState<PendingMachineMove | undefined>();
   const [moveError, setMoveError] = useState<{ session: string; message: string } | undefined>();
   // Refresh machine move targets and Cloud machines whenever the native Session Info panel opens.
   useEffect(() => {
@@ -396,13 +401,20 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   }, [shown, sessionForMenu]);
   const sessionPlace =
     v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
-  const activePending = sessionForMenu && pendingMove?.session === sessionForMenu ? pendingMove : undefined;
+  const currentMachineWhere = { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) };
+  const activePending = reconcilePendingMachineMove(pendingMove, sessionForMenu, currentMachineWhere, sessionPlace);
+  useEffect(() => {
+    if (pendingMove !== activePending) setPendingMove(activePending);
+  }, [pendingMove, activePending]);
   const effectivePlace =
     sessionForMenu && activePending && sessionPlace?.move?.state !== "moving"
-      ? syntheticMovingPlace(sessionPlace, sessionForMenu, activePending.direction, activePending.startedMs, {
-          kind: machineNow.kind,
-          ...(machineNow.name ? { name: machineNow.name } : {}),
-        })
+      ? syntheticMovingPlace(
+          sessionPlace,
+          sessionForMenu,
+          activePending.direction,
+          activePending.startedMs,
+          currentMachineWhere,
+        )
       : sessionPlace;
   const machineState = machineChipState(effectivePlace);
   const machineWorking = effectivePlace?.move?.state === "moving" || effectivePlace?.status?.phase === "moving";
@@ -417,7 +429,14 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     const moves = sessionMachineMoves(sessionForMenu, say, callNative, {
       onStart: (direction) => {
         setMoveError(undefined);
-        setPendingMove({ session: sessionForMenu, direction, startedMs: Date.now() });
+        setPendingMove({
+          session: sessionForMenu,
+          direction,
+          startedMs: Date.now(),
+          fromKind: machineNow.kind,
+          fromName: machineNow.name,
+          sawHostMoving: false,
+        });
       },
       onSettled: () => setPendingMove((current) => (current?.session === sessionForMenu ? undefined : current)),
       onError: (message) => setMoveError({ session: sessionForMenu, message }),

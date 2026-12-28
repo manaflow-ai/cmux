@@ -22,7 +22,8 @@ import { NativeInfoActions, type NativeSessionInfo as NativeSessionInfoModel } f
 import { NativeSessionInfo } from "../session-info/native/NativeSessionInfo";
 import { MachineChipView, type MachineChipActions, type MachineChipProps } from "./MachineChip";
 import { machineMoveItems } from "./machineChipModel";
-import { machineMenuEntries } from "./sessionMachineMoves";
+import { NativeError } from "../nativeError";
+import { machineMenuEntries, sessionMachineMoves } from "./sessionMachineMoves";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -638,22 +639,73 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
       "Move to Cloud (cloud-home)",
     ]);
 
-    // Deduplicates when an explicit target already names the default Cloud machine.
-    const deduped = machineMoveItems(
+    // P0: An SSH machine sharing a display name with the single Cloud machine must NOT hide the Cloud move.
+    const sshSameNameAsCloud = machineMoveItems(
       {
         where: { kind: "local", name: "studio-mac" },
         moving: false,
         retrying: false,
         offloads: [],
         offloadReasons: {},
-        targets: [{ id: "peer:cloud-home", label: "cloud-home", kind: "ssh" }],
+        targets: [{ id: "peer:leo-home", label: "leo-home", kind: "ssh" }],
+        cloudMachines: [{ id: "m1", name: "leo-home", stage: "ready" }],
+        choices: { modes: ["local", "cloud"], pin: "local" },
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(sshSameNameAsCloud.map((item) => ({ id: item.id, runKind: item.runKind, label: item.label }))).toEqual([
+      { id: "move-cloud:peer:leo-home", runKind: "target", label: "Move to Cloud (leo-home)" },
+      { id: "move-cloud", runKind: "place-cloud", label: "Move to Cloud (leo-home)" },
+    ]);
+
+    // A Cloud target with the same display name but a DIFFERENT stable ID also keeps both moves.
+    const cloudSameNameDiffId = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: ["move"],
+        offloadReasons: {},
+        targets: [{ id: "m2", label: "leo-home", kind: "cloud" }],
+        cloudMachines: [{ id: "m1", name: "leo-home", stage: "ready" }],
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(cloudSameNameDiffId.map((item) => item.id)).toEqual(["move-cloud:m2", "move-cloud"]);
+
+    // Deduplicates ONLY when an explicit Cloud target matches the single Cloud machine's stable ID or registry ID.
+    const dedupedById = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: [],
+        offloadReasons: {},
+        targets: [{ id: "m1", label: "cloud-home", kind: "cloud" }],
         cloudMachines: [{ id: "m1", name: "cloud-home", stage: "ready" }],
         choices: { modes: ["local", "cloud"], pin: "local" },
         cloudEnabled: true,
       },
       translate,
     );
-    expect(deduped.map((item) => item.label)).toEqual(["Move to Cloud (cloud-home)"]);
+    expect(dedupedById.map((item) => item.id)).toEqual(["move-cloud:m1"]);
+
+    const dedupedByRegistryId = machineMoveItems(
+      {
+        where: { kind: "local", name: "studio-mac" },
+        moving: false,
+        retrying: false,
+        offloads: ["move"],
+        offloadReasons: {},
+        targets: [{ id: "reg-1", label: "cloud-home", kind: "cloud" }],
+        cloudMachines: [{ id: "m1", name: "cloud-home", stage: "ready", cloudRegistryId: "reg-1" }],
+        cloudEnabled: true,
+      },
+      translate,
+    );
+    expect(dedupedByRegistryId.map((item) => item.id)).toEqual(["move-cloud:reg-1"]);
 
     // With cloudEnabled: false, cloud targets are hidden while SSH targets remain.
     const cloudOff = machineMoveItems(
@@ -729,7 +781,7 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
         await new Promise<void>((resolve) => {
           resolveMove = resolve;
         });
-        return { ran: true };
+        return { ran: true, completed: true };
       }
       if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
       return {};
@@ -856,5 +908,153 @@ describe("Wave 308B v2 regression coverage (Findings 1–5 + polish)", () => {
     expect(document.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(
       translate("composer.envLocal"),
     );
+  });
+
+  test("Greptile P1: immediate acceptance reply ({ ran: true }) keeps web and native move controls pending until host completion/failure", async () => {
+    // 1. Unit level: sessionMachineMoves must NOT call onSettled on an immediate acceptance reply without completed: true.
+    let started = 0;
+    let settled = 0;
+    const moves = sessionMachineMoves("sess-p1", undefined, async () => ({ ran: true }), {
+      onStart: () => {
+        started += 1;
+      },
+      onSettled: () => {
+        settled += 1;
+      },
+    });
+    moves.moveTo("peer:cloud-box");
+    await settle();
+    expect(started).toBe(1);
+    expect(settled).toBe(0);
+
+    // 2. NativeSessionInfo: immediate { ran: true } keeps row working and menu disabled until machine changes.
+    const published: NativeSessionInfoModel[] = [];
+    setNativeHost(async (method, params) => {
+      if (method === "pane.sessionInfo") {
+        const info = (params as { info?: NativeSessionInfoModel }).info;
+        if (info) published.push(info);
+        return {};
+      }
+      if (method === "pane.moveToMachine") return { ran: true };
+      if (method === "cloudMachine.list") return { signedIn: true, loaded: true, machines: [] };
+      return {};
+    });
+    setHeaderState({
+      version: 1,
+      moveTargets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh" }],
+    });
+    root = createRoot(installDom());
+    const renderNative = (peer?: string) => (
+      <NativeSessionInfo
+        shown
+        width={320}
+        top={28}
+        side={0}
+        label="Session Info"
+        summary={{
+          sessionId: "sess-p1",
+          hostKind: "local",
+          ...(peer ? { peer } : {}),
+          cwd: "/Users/demo/Projects/cmux",
+        }}
+        peerKinds={peer ? { [peer]: "ssh" } : undefined}
+        machineName="studio-mac"
+        links={[]}
+        produced={[]}
+        artifacts={0}
+        documents={[]}
+        rows={[]}
+        agents={[]}
+        waiting={new Set()}
+        statuses={{}}
+        processes={[]}
+        listed
+        transcriptTasks={[]}
+        agentSide={[]}
+        sessions={[]}
+        workflows={[]}
+      />
+    );
+    await act(async () => root!.render(renderNative()));
+    await settle();
+    const before = published
+      .at(-1)
+      ?.sections.find((s) => s.id === "environment")
+      ?.rows.find((r) => r.id === "machine");
+    const actionId = before!.menu![0]!.action;
+
+    // Trigger move: pane.moveToMachine resolves immediately with { ran: true } (work still unfinished).
+    await act(async () => {
+      runNativeSessionInfoAction({ id: actionId });
+    });
+    await settle();
+
+    const stillPending = published
+      .at(-1)
+      ?.sections.find((s) => s.id === "environment")
+      ?.rows.find((r) => r.id === "machine");
+    expect(stillPending?.working).toBe(true);
+    expect(stillPending?.menu?.every((m) => m.disabled === true)).toBe(true);
+
+    // Once the host moves the chat to cloud-box, pending clears and Move to Local is enabled.
+    setHeaderState({
+      version: 2,
+      moveTargets: [{ id: "local", label: "", kind: "local" }],
+    });
+    await act(async () => root!.render(renderNative("cloud-box")));
+    await settle();
+    const moved = published
+      .at(-1)
+      ?.sections.find((s) => s.id === "environment")
+      ?.rows.find((r) => r.id === "machine");
+    expect(moved?.working).toBeUndefined();
+    expect(moved?.menu?.map((m) => ({ label: m.label, disabled: m.disabled === true }))).toEqual([
+      { label: "Move to Local", disabled: false },
+    ]);
+  });
+
+  test("Greptile P2: unrecognized move errors show localized fallback and never expose internal action names", async () => {
+    const errors: string[] = [];
+    const said: string[] = [];
+    const origWarn = console.warn;
+    console.warn = () => undefined;
+    try {
+      const moves = sessionMachineMoves(
+        "sess-p2",
+        (text) => said.push(text),
+        async () => {
+          throw new Error("The app did not run cloudMove.");
+        },
+        { onError: (message) => errors.push(message) },
+      );
+      moves.move("move");
+      await settle();
+
+      const expectedFallback = translate("composer.offloadNotRun", { action: translate("composer.moveToCloud") });
+      expect(errors).toEqual([expectedFallback]);
+      expect(said).toEqual([expectedFallback]);
+      expect(errors[0]).not.toContain("cloudMove");
+
+      // Safe host refusal (NativeError code "unavailable" with details.reason) still surfaces its safe wording.
+      const safeErrors: string[] = [];
+      const safeMoves = sessionMachineMoves(
+        "sess-p2",
+        undefined,
+        async () => {
+          throw new NativeError({
+            code: "unavailable",
+            userMessage: "Send a first message, then move this chat.",
+            details: { reason: "Send a first message, then move this chat." },
+            origin: "native",
+          });
+        },
+        { onError: (message) => safeErrors.push(message) },
+      );
+      safeMoves.move("move");
+      await settle();
+      expect(safeErrors).toEqual(["Send a first message, then move this chat."]);
+    } finally {
+      console.warn = origWarn;
+    }
   });
 });

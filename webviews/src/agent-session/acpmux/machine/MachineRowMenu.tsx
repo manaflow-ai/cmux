@@ -1,7 +1,7 @@
 // Session Info's machine row: the top-right 1-click bidirectional machine dropdown (`Move to Cloud` /
 // `Move to Local`), reusing the existing `pane.tabState` (`place`, `moves`, `moveReasons`, `moveTargets`),
 // Cloud v2 bridge moves, and `pane.moveToMachine` RPCs.
-import { useMemo, useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { callNative } from "../callNative";
 import { offloadReasonsOf } from "../environments";
 import { useAutoCloudLab } from "../chatDisplay";
@@ -10,7 +10,12 @@ import { setHeaderState, useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView, type MachineChooserLook } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
-import { syntheticMovingPlace, type MachineChipWhere } from "./machineChipModel";
+import {
+  reconcilePendingMachineMove,
+  syntheticMovingPlace,
+  type MachineChipWhere,
+  type PendingMachineMove,
+} from "./machineChipModel";
 import { offloadsOf, sessionMachineMoves } from "./sessionMachineMoves";
 
 export function MachineRowMenu({
@@ -35,9 +40,7 @@ export function MachineRowMenu({
 }) {
   const header = useHeaderState();
   const { moves, moveReasons, moveTargets } = header;
-  const [pending, setPending] = useState<
-    { session: string; direction: "toCloud" | "toLocal"; startedMs: number } | undefined
-  >();
+  const [pending, setPending] = useState<PendingMachineMove | undefined>();
   const [inlineError, setInlineError] = useState<{ session: string; message: string } | undefined>();
   // Cloud v2 (cloudV2Place.ts): shared remote guard ensures non-bridge remote/Cloud/SSH chats keep header.place.
   const ownChat: CloudV2Chat | undefined = ownCloudV2?.onBridge
@@ -47,7 +50,10 @@ export function MachineRowMenu({
       : undefined;
   const place = useCloudV2Place(header.place, session, useAutoCloudLab(), ownChat);
   const sessionPlace = place && (!place.move?.session || place.move.session === session) ? place : undefined;
-  const activePending = pending?.session === session ? pending : undefined;
+  const activePending = reconcilePendingMachineMove(pending, session, machine, sessionPlace);
+  useEffect(() => {
+    if (pending !== activePending) setPending(activePending);
+  }, [pending, activePending]);
   const effectivePlace =
     activePending && sessionPlace?.move?.state !== "moving"
       ? syntheticMovingPlace(sessionPlace, session, activePending.direction, activePending.startedMs, machine)
@@ -55,17 +61,26 @@ export function MachineRowMenu({
   const offloads = useMemo(() => offloadsOf(moves), [moves]);
   const offloadReasons = useMemo(() => offloadReasonsOf(offloads, moveReasons), [offloads, moveReasons]);
   const effectiveSay = control?.say ?? say;
+  const machineKind = machine.kind;
+  const machineNameValue = machine.name;
   const actions = useMemo(() => {
     const moveActions = sessionMachineMoves(session, effectiveSay, callNative, {
       onStart: (direction) => {
         setInlineError(undefined);
-        setPending({ session, direction, startedMs: Date.now() });
+        setPending({
+          session,
+          direction,
+          startedMs: Date.now(),
+          fromKind: machineKind,
+          fromName: machineNameValue,
+          sawHostMoving: false,
+        });
       },
       onSettled: () => setPending((current) => (current?.session === session ? undefined : current)),
       onError: (message) => setInlineError({ session, message }),
     });
     return machineChipActions(session, moveActions.move, moveActions.moveTo, effectiveSay);
-  }, [session, effectiveSay]);
+  }, [session, effectiveSay, machineKind, machineNameValue]);
   const onRefresh = useCallback(() => {
     void callNative("pane.tabState", { refresh: true })
       .then(setHeaderState)

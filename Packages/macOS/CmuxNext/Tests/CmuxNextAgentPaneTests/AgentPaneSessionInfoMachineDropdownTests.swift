@@ -37,4 +37,46 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         #expect(!nestedButtons[0].acceptsFirstResponder)
         #expect(!nestedButtons[0].isAccessibilityElement())
     }
+
+    @Test func moveToMachineAwaitsCompletionAndMapsRefusal() async {
+        let model = AgentPaneModel(host: AgentPaneNoHost())
+        var header = AgentPaneHeaderHooks(
+            run: { _, _ in },
+            tabState: { AgentPaneHeaderState() },
+            moveTargets: { [AgentPaneMoveTarget(id: "peer:cloud-box", label: "cloud-box", status: "Connected", kind: "ssh")] },
+            moveToMachine: { _, _ in true },
+        )
+        var finish: CheckedContinuation<AgentPaneMoveOutcome, Never>?
+        header.moveToMachineCompleted = { _, _ in
+            await withCheckedContinuation { finish = $0 }
+        }
+        model.header = header
+
+        model.transport.gestures.record()
+        let inFlight = Task { @MainActor in
+            await model.respond(to: .moveToMachine("peer:cloud-box", session: "chat-1"))
+        }
+        await Task.yield()
+        #expect(finish != nil)
+        finish?.resume(returning: .completed)
+        let reply = await inFlight.value
+        #expect(reply["ok"] as? Bool == true)
+        let value = reply["value"] as? [String: Any]
+        #expect(value?["ran"] as? Bool == true)
+        #expect(value?["completed"] as? Bool == true)
+
+        header.moveToMachineCompleted = { _, _ in .refused("Peer rejected the move.") }
+        model.header = header
+        model.transport.gestures.record()
+        let refused = await model.respond(to: .moveToMachine("peer:cloud-box", session: "chat-1"))
+        #expect(refused["ok"] as? Bool != true)
+        let error = refused["error"] as? [String: Any]
+        let details = error?["details"] as? [String: Any]
+        #expect(details?["reason"] as? String == "Peer rejected the move.")
+    }
+}
+
+private final class AgentPaneNoHost: AgentPaneHost {
+    func send(_ data: Data) {}
+    func request(_ body: [String: Any]) async -> [String: Any] { ["ok": false] }
 }

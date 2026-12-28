@@ -319,15 +319,51 @@ export function moveToCloudLabel(name: string | undefined, t: Translate): string
   return friendly ? t("machineChip.moveToCloudNamed", { name: friendly }) : t("composer.moveToCloud");
 }
 
+/// The single active (non-failed, non-deleting) Cloud machine when exactly one exists in the account list.
+export function defaultCloudTarget<T extends Pick<CloudMachine, "name" | "stage">>(
+  cloudMachines: readonly T[] | undefined,
+): T | undefined {
+  if (!cloudMachines?.length) return undefined;
+  const active = cloudMachines.filter((machine) => machine.stage !== "deleting" && machine.stage !== "failed");
+  return active.length === 1 ? active[0] : undefined;
+}
+
 /// The single default active Cloud machine/Home name when exactly one non-failed, non-deleting
 /// Cloud machine exists in the account list.
 export function defaultCloudTargetName(
   cloudMachines: readonly Pick<CloudMachine, "name" | "stage">[] | undefined,
 ): string | undefined {
-  if (!cloudMachines?.length) return undefined;
-  const active = cloudMachines.filter((machine) => machine.stage !== "deleting" && machine.stage !== "failed");
-  if (active.length !== 1) return undefined;
-  return shownMachineName(active[0]!.name);
+  const active = defaultCloudTarget(cloudMachines);
+  return active ? shownMachineName(active.name) : undefined;
+}
+
+/// Pending move state tracked in Session Info after a click, before host state confirms completion/failure.
+export type PendingMachineMove = {
+  readonly session: string;
+  readonly direction: "toCloud" | "toLocal";
+  readonly startedMs: number;
+  readonly fromKind: MachineChipWhere["kind"];
+  readonly fromName: string | undefined;
+  readonly sawHostMoving: boolean;
+};
+
+/// Advances or clears `pending` from host `place` and `machine` state so immediate-acceptance replies
+/// (`{ ran: true }` without `completed: true`) keep controls pending until the host reports completion,
+/// failure, or a machine change.
+export function reconcilePendingMachineMove(
+  pending: PendingMachineMove | undefined,
+  session: string | undefined,
+  machine: MachineChipWhere,
+  place: PlaceState | undefined,
+): PendingMachineMove | undefined {
+  if (!pending || !session || pending.session !== session) return undefined;
+  if (machine.kind !== pending.fromKind || (machine.name ?? undefined) !== pending.fromName) return undefined;
+  const hostMoving = place?.move?.state === "moving" || place?.status?.phase === "moving";
+  if (hostMoving) return pending.sawHostMoving ? pending : { ...pending, sawHostMoving: true };
+  if (place?.move?.state === "failed" || place?.status?.phase === "move_failed") return undefined;
+  if (place?.move?.state === "live") return undefined;
+  if (pending.sawHostMoving) return undefined;
+  return pending;
 }
 
 /// Synthesizes an in-flight `moving` `PlaceState` while a direct RPC (`pane.moveToMachine` / `action.run`)
@@ -393,7 +429,7 @@ export function machineMoveItems(
     offloads: readonly OffloadKind[];
     offloadReasons: OffloadReasons;
     targets: readonly HeaderMoveTarget[];
-    cloudMachines?: readonly Pick<CloudMachine, "id" | "name" | "stage">[] | undefined;
+    cloudMachines?: readonly Pick<CloudMachine, "id" | "name" | "stage" | "cloudRegistryId">[] | undefined;
     choices?: { modes: readonly HybridPin[]; pin: HybridPin; blocked?: HybridBlocked | undefined } | undefined;
     cloudEnabled?: boolean;
   },
@@ -424,13 +460,20 @@ export function machineMoveItems(
 
     const canDefaultCloud = cloudEnabled && (offloads.includes("move") || Boolean(choices?.modes.includes("cloud")));
     if (canDefaultCloud) {
-      const cloudName = defaultCloudTargetName(cloudMachines);
-      // Only suppress the default Cloud move when an explicit target already covers it:
-      // an SSH machine must never hide Cloud v2's `Move to Cloud`, and a named target matching
-      // `defaultCloudTargetName` is never duplicated.
-      const coveredByTarget = cloudName
-        ? remoteTargets.some((target) => shownMachineName(target.label)?.toLowerCase() === cloudName.toLowerCase())
-        : remoteTargets.some((target) => target.kind === "cloud");
+      const defaultCloud = defaultCloudTarget(cloudMachines);
+      const cloudName = defaultCloud ? shownMachineName(defaultCloud.name) : undefined;
+      const defaultCloudIds = new Set(
+        [defaultCloud?.id, defaultCloud?.cloudRegistryId]
+          .filter((value): value is string => Boolean(value?.trim()))
+          .map((value) => value.trim()),
+      );
+      // Only suppress the default Cloud move when an explicit Cloud target matches its stable
+      // destination ID (never match by display name, so an SSH machine sharing a name with a Cloud
+      // machine never hides the real Cloud move).
+      const coveredByTarget =
+        defaultCloudIds.size > 0
+          ? remoteTargets.some((target) => target.kind === "cloud" && defaultCloudIds.has(target.id.trim()))
+          : remoteTargets.some((target) => target.kind === "cloud");
       if (!coveredByTarget) {
         const gate =
           choices?.blocked && !machinePlaceOpen("cloud", choices.blocked)
