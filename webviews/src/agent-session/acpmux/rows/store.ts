@@ -463,6 +463,10 @@ class SidRows {
     const reaches = given.some((id) => this.entries.has(id));
     const low = given.length ? Math.min(...given) : undefined;
     const high = given.length ? Math.max(...given) : undefined;
+    // A page can overlap the middle stretch without reaching the oldest one. Remember the gap
+    // at its lower edge before inserting rows and clearing the markers inside the page.
+    const nextHeld = ask.side === "before" && low !== undefined ? this.ids[lowerBound(this.ids, low)] : undefined;
+    const startsInGap = nextHeld !== undefined && this.entries.get(nextHeld)?.gapBefore;
     // What the page speaks for: a fold's page its own rows; a page before, from its first row up
     // to the row asked from; a page after, from that row to its last.
     let lo: number;
@@ -508,7 +512,7 @@ class SidRows {
         if (low !== undefined || !page.hasBefore) this.setGap(ask.rowId, false);
         const edge = low ?? ask.rowId;
         if (!this.ids.length || this.ids[0]! >= edge) this.hasBefore = page.hasBefore;
-        else if (!reaches && page.hasBefore) this.setGap(edge, true);
+        else if (page.hasBefore && (!reaches || startsInGap)) this.setGap(edge, true);
       } else {
         const next = this.ids[lowerBound(this.ids, (high ?? ask.rowId) + 1)];
         if (next === undefined) this.hasAfter = page.hasAfter;

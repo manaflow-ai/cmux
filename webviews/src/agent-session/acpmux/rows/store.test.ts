@@ -496,6 +496,39 @@ describe("chatPage", () => {
     expect(adaptChat(store.snapshot("c")!, { sessionId: "c" }).canLoadOlder).toBe(false);
   });
 
+  for (const first of [21, 20, 19, 3]) {
+    test(`a page starting at ${first} closes only the gaps it covers after two reconnects`, async () => {
+      const { send, store, host, calls } = await opened();
+      send(window(range(3)));
+      send(window(range(3, 20), { hasBefore: true }, false));
+      send(window(range(3, 40), { hasBefore: true }, false));
+      expect(store.edge("c", "before")).toBe(40);
+      expect(host.page("c", "before")).toBe(true);
+      send({
+        kind: "chatPage",
+        page: { sid: "c", edition: 1, rows: range(40 - first, first), hasBefore: true, hasAfter: true },
+      });
+
+      // Only a page reaching the oldest stretch (1–3) fills both gaps.
+      const edge = first === 3 ? 1 : Math.min(first, 20);
+      const snapshot = store.snapshot("c")!;
+      expect(snapshot.canLoadOlder).toBe(edge > 1);
+      expect(store.edge("c", "before")).toBe(edge);
+      if (edge > 1) {
+        expect(host.page("c", "before")).toBe(true);
+        expect(calls.at(-1)!.params).toEqual({ sid: "c", before: edge });
+        send({
+          kind: "chatPage",
+          page: { sid: "c", edition: 1, rows: range(edge - 1), hasBefore: false, hasAfter: true },
+        });
+      }
+      const filled = store.snapshot("c")!;
+      expect(filled.canLoadOlder).toBe(false);
+      expect(filled.rows.map((entry) => entry.id)).toEqual(range(42).map((entry) => entry.id));
+      expect(filled.rows.some((entry) => entry.gapBefore)).toBe(false);
+    });
+  }
+
   test("a page asks from the row it is given", async () => {
     const { send, host, calls } = await opened();
     send(window(range(10), { hasAfter: true }));
