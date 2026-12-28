@@ -639,6 +639,20 @@ async fn scoped_output_with_budget(
     }
     // Only JSON and field projections can display links. Keep the text
     // table cheap even when listing thousands of archived chats.
+    if count {
+        let mut out = String::new();
+        if json_out {
+            let mut doc = json!({"count": sessions.len()});
+            if let Some(remote) = remote {
+                doc.set("remote", remote);
+            }
+            out.push_str(&serde_json::to_string_pretty(&doc).unwrap_or_default());
+            out.push('\n');
+        } else {
+            out.push_str(&format!("{}\n", sessions.len()));
+        }
+        return Ok((out, far_line));
+    }
     if json_out || fields.is_some() {
         for session in &mut sessions {
             add_session_links(session);
@@ -650,19 +664,6 @@ async fn scoped_output_with_budget(
         (far, scope) => far.or(scope),
     };
     let mut out = String::new();
-    if count {
-        if json_out {
-            let mut doc = json!({"count": sessions.len()});
-            if let Some(remote) = remote {
-                doc.set("remote", remote);
-            }
-            out.push_str(&serde_json::to_string_pretty(&doc).unwrap_or_default());
-            out.push('\n');
-        } else {
-            out.push_str(&format!("{}\n", sessions.len()));
-        }
-        return Ok((out, None));
-    }
     if let Some(fields) = fields.as_deref() {
         sessions = sessions.into_iter().map(|s| project_fields(&s, fields)).collect();
     }

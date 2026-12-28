@@ -200,3 +200,179 @@ fn parses_ls_query_grep_and_count_and_rejects_conflicts() -> Result<()> {
     assert!(Cli::try_parse_from(["acpmux", "ls", "--query", "foo", "--leads"]).is_err());
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ls_count_and_query_outputs_cover_live_closed_status_json_and_relay_warnings() -> Result<()>
+{
+    use crate::cli::list_read::Via;
+    use crate::client::Client;
+    use crate::ls_far::{self, FAR_BUDGET};
+    use crate::test_support::list_daemon::{self, Serves};
+    use clap::Parser as _;
+
+    #[derive(clap::Parser)]
+    struct Argv {
+        #[command(flatten)]
+        ls: LsArgs,
+    }
+    let parse = |argv: &[&str]| -> Result<LsArgs> {
+        Ok(Argv::try_parse_from(std::iter::once("ls").chain(argv.iter().copied()))?.ls)
+    };
+
+    let now = crate::store::now_ms();
+    let at = |n: u64| now.saturating_sub(600_000).saturating_add(n.saturating_mul(1_000));
+    let daemon = list_daemon::serve(Serves::List, |hub| {
+        let mut count = 0usize;
+        for row in [
+            list_daemon::meta(
+                "s-idle",
+                "alpha-idle",
+                "idle",
+                at(10),
+                json!({"area": "ergonomics"}),
+            ),
+            list_daemon::meta(
+                "s-run",
+                "beta-run",
+                "running",
+                at(20),
+                json!({"area": "ergonomics"}),
+            ),
+            list_daemon::meta(
+                "s-closed",
+                "gamma-old",
+                "closed",
+                at(30),
+                json!({"area": "ergonomics"}),
+            ),
+        ] {
+            if let Ok(meta) = row {
+                hub.insert_test_session(meta);
+                count += 1;
+            }
+        }
+        count
+    })
+    .await?;
+    let client = Client::connect(&daemon.path).await?;
+    let run = |argv: &[&str], json_out: bool| {
+        let client = client.clone();
+        let parsed = parse(argv);
+        async move { super::super::ls::output(parsed?, json_out, &client, Via::V1, now).await }
+    };
+
+    // Default `--count` counts live rows only (matching `-q` and compact text).
+    assert_eq!(run(&["--count"], false).await?, "2\n");
+    let default_json: Value = serde_json::from_str(&run(&["--count"], true).await?)?;
+    assert_eq!(default_json["count"], 2);
+
+    // `--all`, `--closed`, and `--status` control which rows are counted.
+    assert_eq!(run(&["--count", "--all"], false).await?, "3\n");
+    let all_json: Value = serde_json::from_str(&run(&["--count", "--all"], true).await?)?;
+    assert_eq!(all_json["count"], 3);
+
+    assert_eq!(run(&["--count", "--closed"], false).await?, "1\n");
+    let closed_json: Value = serde_json::from_str(&run(&["--count", "--closed"], true).await?)?;
+    assert_eq!(closed_json["count"], 1);
+
+    assert_eq!(run(&["--count", "--status", "running"], false).await?, "1\n");
+    let running_json: Value =
+        serde_json::from_str(&run(&["--count", "--status", "running"], true).await?)?;
+    assert_eq!(running_json["count"], 1);
+
+    assert_eq!(run(&["--count", "--status", "running,closed"], false).await?, "2\n");
+    let mixed_json: Value =
+        serde_json::from_str(&run(&["--count", "--status", "running,closed"], true).await?)?;
+    assert_eq!(mixed_json["count"], 2);
+
+    // `--query` narrows both regular JSON listings and `--count` results.
+    let queried: Value = serde_json::from_str(&run(&["--query", "beta"], true).await?)?;
+    let ids: Vec<&str> = queried["sessions"]
+        .as_array()
+        .map(|rows| {
+            rows.iter().filter_map(|r| r.get("sessionId").and_then(Value::as_str)).collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(ids, vec!["s-run"]);
+    assert_eq!(run(&["--query", "beta", "--count"], false).await?, "1\n");
+    let query_count_json: Value =
+        serde_json::from_str(&run(&["--query", "beta", "--count"], true).await?)?;
+    assert_eq!(query_count_json["count"], 1);
+    assert_eq!(run(&["--query", "ergonomics", "--all", "--count"], false).await?, "3\n");
+
+    // Stalled and cached-stale relays preserve the warning on stderr while stdout stays clean.
+    let dir = tempfile::tempdir()?;
+    let cache = dir.path().join(ls_far::CACHE_FILE);
+    let far_stalled = ls_far::start_with(
+        Some(ls_far::tests::stalled_relay()),
+        cache.clone(),
+        Some(client.clone()),
+        FAR_BUDGET,
+    );
+    let (stalled_out, stalled_warn) = super::super::ls::scoped_output_with_far(
+        parse(&["--count"])?,
+        false,
+        &client,
+        Via::V1,
+        now,
+        far_stalled,
+    )
+    .await?;
+    assert_eq!(stalled_out, "2\n");
+    assert!(
+        stalled_warn.as_deref().is_some_and(|w| w.contains("not listed")),
+        "expected missing-machines warning on stderr, got {stalled_warn:?}"
+    );
+
+    let remote_row = json!({
+        "peer": "host-b",
+        "sessionId": "r-1",
+        "name": "host-b/worker",
+        "status": "idle",
+        "updatedAt": now.saturating_sub(1)
+    });
+    ls_far::write_cache(&cache, "sh", &[remote_row], now.saturating_sub(120_000));
+    let far_cached_text = ls_far::start_with(
+        Some(ls_far::tests::stalled_relay()),
+        cache.clone(),
+        Some(client.clone()),
+        FAR_BUDGET,
+    );
+    let (cached_text, cached_warn) = super::super::ls::scoped_output_with_far(
+        parse(&["--count"])?,
+        false,
+        &client,
+        Via::V1,
+        now,
+        far_cached_text,
+    )
+    .await?;
+    assert_eq!(cached_text, "3\n");
+    assert!(
+        cached_warn.as_deref().is_some_and(|w| w.contains("from the last listing")),
+        "expected stale-relay warning on stderr, got {cached_warn:?}"
+    );
+
+    let far_cached_json = ls_far::start_with(
+        Some(ls_far::tests::stalled_relay()),
+        cache,
+        Some(client.clone()),
+        FAR_BUDGET,
+    );
+    let (cached_json_out, cached_json_warn) = super::super::ls::scoped_output_with_far(
+        parse(&["--count"])?,
+        true,
+        &client,
+        Via::V1,
+        now,
+        far_cached_json,
+    )
+    .await?;
+    let cached_json: Value = serde_json::from_str(&cached_json_out)?;
+    assert_eq!(cached_json["count"], 3);
+    assert_eq!(cached_json["remote"]["state"], "stale");
+    assert!(cached_json_warn.as_deref().is_some_and(|w| w.contains("from the last listing")));
+
+    Ok(())
+}
