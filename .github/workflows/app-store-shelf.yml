@@ -25,6 +25,7 @@ on:
       - "scripts/cmux-next/sync-app-runtime.sh"
       - "scripts/cmux-next/store-package-sign.py"
       - "scripts/ci/app-store-shelf-check.sh"
+      - "cmux-tui/crates/cmux-tui-apps/src/apps/**"
       - "cmux-tui/crates/cmux-tui-core/src/apps/**"
       - "cmux-tui/crates/cmux-app-host/**"
       - "cmux-tui/crates/cmux-app-manifest/**"

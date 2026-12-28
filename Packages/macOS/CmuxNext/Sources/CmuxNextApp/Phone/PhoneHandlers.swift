@@ -102,8 +102,8 @@ enum PhoneHandlers {
         answer("phone.ui") { invocation, phones in
             let device = try await device(invocation, phones)
             let tree = try await phones.accessibilityTree(device.id)
-            return ["device": .string(device.id.description), "elements": .int(tree.flattened.count),
-                    "tree": .string(String(decoding: try JSONCoders.encodeSorted(tree), as: UTF8.self))]
+            return ["device": .string(device.id.description), "elements": .int(tree.elementCount),
+                    "tree": .string(try await tree.encodedSortedJSON())]
         }
         work("phone.appearance") { invocation, phones in
             guard let name = invocation["appearance"]?.stringValue, let appearance = PhoneAppearance(rawValue: name) else {
