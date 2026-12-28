@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52216492786",
+  "recorded_at": "2026-12-28T03:34:20Z",
+  "reason": "cmux-tui c98d22fa3a13 changes the image's cmux-tui (pinned 57c55c2bfc15)",
+  "dry_run": false,
+  "cmux_tui": "c98d22fa3a132d1ebbb117a4d0ab0dc2931bf015",
+  "fixes": [
+    {
+      "sha": "c98d22fa3a132d1ebbb117a4d0ab0dc2931bf015",
+      "mergedAt": "2026-12-28T02:40:17Z",
+      "subject": "feat(acpmux): owner-forwarded peer account listing & usage + acpmux account --peer CLI (#90297)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T03:34:20Z",
+    "snapshot_id": "sh-daf9c8310af843c7ae12845f1d5607a0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52216492786): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "51468d9fe5417a14ac2355717add8849368cc4e1",
+    "image": "cloud-native-auto-c98d22fa-52216492786-1",
+    "revision": "ci-52216492786-1",
+    "at": "2026-12-28T03:34:20Z"
+  },
+  "rolled_back": false
+}
