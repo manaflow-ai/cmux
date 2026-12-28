@@ -667,6 +667,7 @@ async fn a_chat_moved_through_the_hub_is_listed_on_the_mesh_before_the_move_answ
     let listed = beats.listed.lock().unwrap().last().cloned().unwrap_or_default();
     assert!(listed.contains(&id), "the moved chat is not in B's last heartbeat: {listed:?}");
     let moved: Value = serde_json::from_str(ack["result"].as_str().unwrap()).unwrap();
+    assert_eq!(moved["timings"]["listingAcknowledged"], true, "{moved}");
     assert!(moved["timings"]["listedMs"].is_u64(), "{moved}");
     relay.stop().await;
 }
@@ -704,6 +705,7 @@ async fn a_list_after_move_answers_before_the_listing_and_its_listed_ask_waits_f
     assert_eq!(ack["state"], "delivered", "{ack}");
     let moved: Value = serde_json::from_str(ack["result"].as_str().unwrap()).unwrap();
     assert_eq!(moved["listPending"], true, "{moved}");
+    assert!(moved["timings"]["listingAcknowledged"].is_null(), "{moved}");
     assert!(moved["timings"]["listedMs"].is_null(), "{moved}");
 
     let ask = json!({"version": 1, "listed": body["transferId"]});
@@ -713,6 +715,7 @@ async fn a_list_after_move_answers_before_the_listing_and_its_listed_ask_waits_f
     assert_eq!(ack["state"], "delivered", "{ack}");
     let listed: Value = serde_json::from_str(ack["result"].as_str().unwrap()).unwrap();
     assert_eq!(listed["listed"], true, "{listed}");
+    assert_eq!(listed["listingAcknowledged"], true, "{listed}");
     assert!(listed["listedMs"].is_u64(), "{listed}");
     let last = beats.listed.lock().unwrap().last().cloned().unwrap_or_default();
     assert!(last.contains(&id), "the moved chat is not in B's last heartbeat: {last:?}");
