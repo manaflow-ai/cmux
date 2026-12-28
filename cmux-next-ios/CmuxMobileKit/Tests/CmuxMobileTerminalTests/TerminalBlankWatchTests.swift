@@ -37,13 +37,13 @@ import Testing
     @Test func needsClockOnlyWhileUncovered() {
         var watch = TerminalBlankWatch()
         #expect(!watch.needsClock)
-        #expect(!watch.observe(covered: true, now: 1.0))
+        do { let r = watch.observe(covered: true, now: 1.0); #expect(!r) }
         #expect(!watch.needsClock)
-        #expect(!watch.observe(covered: false, now: 2.0))
+        do { let r = watch.observe(covered: false, now: 2.0); #expect(!r) }
         #expect(watch.needsClock)
-        #expect(watch.observe(covered: false, now: 2.26))
+        do { let r = watch.observe(covered: false, now: 2.26); #expect(r) }
         #expect(watch.needsClock)
-        #expect(!watch.observe(covered: true, now: 2.3))
+        do { let r = watch.observe(covered: true, now: 2.3); #expect(!r) }
         #expect(!watch.needsClock)
     }
 }
