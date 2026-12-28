@@ -156,15 +156,17 @@ fn walk(
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
-    use std::io::Read as _;
+    use std::io::{ErrorKind, Read as _};
     let mut file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 8192];
     loop {
-        let n = file.read(&mut buf).map_err(|e| format!("{}: {e}", path.display()))?;
-        if n == 0 {
-            break;
-        }
+        let n = match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        };
         if let Some(chunk) = buf.get(..n) {
             hasher.update(chunk);
         }
