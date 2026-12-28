@@ -33,3 +33,7 @@ path = "tests/ffi.rs"
 [[test]]
 name = "swift_parity"
 path = "tests/swift_parity.rs"
+
+[[test]]
+name = "bench_w46"
+path = "tests/bench_w46.rs"
