@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52246530697",
+  "recorded_at": "2026-12-28T07:31:32Z",
+  "reason": "cmux-tui b74914a088dd changes the image's cmux-tui (pinned 8099230eb414)",
+  "dry_run": false,
+  "cmux_tui": "b74914a088dd4393db275cc0145f26bc194c877b",
+  "fixes": [
+    {
+      "sha": "42a30461b7759e1a2b2a33c940fc6ddbfed7a810",
+      "mergedAt": "2026-12-27T22:51:27-08:00",
+      "subject": "feat(acpmux): add multi-status/--cwd filters to CLI ls and multi-session batch support to CLI last/info (#90425)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T07:31:32Z",
+    "snapshot_id": "sh-fc61fd796b15419ab7e3103ad8de2510",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52246530697): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "d66c2801ca6633d70a3dd154b090e2545268da5e",
+    "image": "cloud-native-auto-b74914a0-52246530697-1",
+    "revision": "ci-52246530697-1",
+    "at": "2026-12-28T07:31:32Z"
+  },
+  "rolled_back": false
+}
