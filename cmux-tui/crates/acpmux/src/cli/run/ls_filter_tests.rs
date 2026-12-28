@@ -89,3 +89,59 @@ fn quiet_session_key_emits_unambiguous_session_ids() {
     ]);
     assert_eq!(rendered, "sid-1\nhost-a/sid-2\n");
 }
+
+#[test]
+fn sort_sessions_orders_by_updated_name_status_turns_and_reverse() {
+    let mut rows = vec![
+        json!({"sessionId": "s-idle", "name": "Bravo", "status": "idle", "updatedAt": 200, "turns": 5}),
+        json!({"sessionId": "s-run", "name": "charlie", "status": "running", "updatedAt": 100, "turns": 20}),
+        json!({"sessionId": "s-wait", "name": "alpha", "status": "ready", "pendingPermissions": 1, "updatedAt": 300, "turns": 2}),
+        json!({"sessionId": "s-closed", "name": "Delta", "status": "closed", "updatedAt": 400, "turns": 50}),
+    ];
+
+    let ids = |r: &[Value]| -> Vec<String> {
+        r.iter()
+            .map(|v| v.get("sessionId").and_then(Value::as_str).unwrap_or("").to_owned())
+            .collect()
+    };
+
+    sort_sessions(&mut rows, Some("updated"), false);
+    assert_eq!(ids(&rows), vec!["s-closed", "s-wait", "s-idle", "s-run"]);
+
+    sort_sessions(&mut rows, None, true);
+    assert_eq!(ids(&rows), vec!["s-run", "s-idle", "s-wait", "s-closed"]);
+
+    sort_sessions(&mut rows, Some("name"), false);
+    assert_eq!(ids(&rows), vec!["s-wait", "s-idle", "s-run", "s-closed"]);
+
+    sort_sessions(&mut rows, Some("name"), true);
+    assert_eq!(ids(&rows), vec!["s-closed", "s-run", "s-idle", "s-wait"]);
+
+    sort_sessions(&mut rows, Some("status"), false);
+    assert_eq!(ids(&rows), vec!["s-run", "s-wait", "s-idle", "s-closed"]);
+
+    sort_sessions(&mut rows, Some("turns"), false);
+    assert_eq!(ids(&rows), vec!["s-closed", "s-run", "s-idle", "s-wait"]);
+
+    sort_sessions(&mut rows, Some("turns"), true);
+    assert_eq!(ids(&rows), vec!["s-wait", "s-idle", "s-run", "s-closed"]);
+}
+
+#[test]
+fn parses_ls_sort_and_reverse_flags_and_rejects_conflicts() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let parsed = Cli::try_parse_from(["acpmux", "ls", "--sort", "turns", "-r", "-q"])?;
+    let Some(Command::Ls(args)) = parsed.command else {
+        anyhow::bail!("expected Ls");
+    };
+    assert_eq!(args.sort.as_deref(), Some("turns"));
+    assert!(args.reverse);
+    assert!(args.quiet);
+
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--sort", "bogus"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--sort", "name", "--leads"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "-r", "--cursor", "abc"]).is_err());
+    Ok(())
+}

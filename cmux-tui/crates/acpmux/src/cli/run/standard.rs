@@ -1462,15 +1462,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             .await
         }
         Command::Info(crate::cli::run::InfoArgs { sessions, fields }) => {
+            let sessions = super::batch_read::expand_session_targets(&sessions)?;
             let client = connect(true).await?;
             if sessions.len() > 1 {
-                return super::batch_read::run_info_batch(
-                    client,
-                    &sessions,
-                    fields.as_deref(),
-                    json_out,
-                )
-                .await;
+                let f = fields.as_deref();
+                return super::batch_read::run_info_batch(client, &sessions, f, json_out).await;
             }
             let session = sessions.first().map(String::as_str).unwrap_or_default();
             let read = async {

@@ -22,7 +22,7 @@ pub struct CliSearchArgs {
     /// Words to find together in one prompt or reply, in any case or order.
     #[arg(required = true)]
     pub query: Vec<String>,
-    /// Limit search to one or more sessions (repeatable and/or comma-separated: `-s s1,s2`).
+    /// Limit search to one or more sessions (repeatable, comma-separated, or `-` to read from stdin).
     #[arg(
         long = "session",
         short = 's',
@@ -124,7 +124,8 @@ fn print_hits(hits: &[Value]) {
 /// multi-session concurrent search when `--session` is provided.
 pub async fn run(client: Arc<Client>, args: CliSearchArgs, json_out: bool) -> Result<()> {
     let query_text = args.query.join(" ");
-    let sessions = clean_sessions(&args.sessions);
+    let expanded_sessions = crate::cli::run::batch_read::expand_session_targets(&args.sessions)?;
+    let sessions = clean_sessions(&expanded_sessions);
     if !args.sessions.is_empty() && sessions.is_empty() {
         bail!("--session requires at least one non-empty session name or id");
     }
