@@ -19,13 +19,9 @@ struct VerticalTabGlassGradientCache {
     }
 
     struct RimKey: Hashable {
-        let topRed: Double
-        let topGreen: Double
-        let topBlue: Double
+        let topWhite: Double
         let topAlpha: Double
-        let bottomRed: Double
-        let bottomGreen: Double
-        let bottomBlue: Double
+        let bottomWhite: Double
         let bottomAlpha: Double
     }
 
@@ -64,8 +60,8 @@ struct VerticalTabGlassGradientCache {
     mutating func groupRimGradient(isDark: Bool) -> NSGradient? {
         let look = FloatingGlassStyle.group.look(isDark: isDark)
         let key = RimKey(
-            topRed: look.rimTop.red, topGreen: look.rimTop.green, topBlue: look.rimTop.blue, topAlpha: look.rimTop.alpha,
-            bottomRed: look.rimBottom.red, bottomGreen: look.rimBottom.green, bottomBlue: look.rimBottom.blue, bottomAlpha: look.rimBottom.alpha
+            topWhite: look.rimTop.white, topAlpha: look.rimTop.alpha,
+            bottomWhite: look.rimBottom.white, bottomAlpha: look.rimBottom.alpha
         )
         if let cached = rimGradientEntries[key] {
             return cached
