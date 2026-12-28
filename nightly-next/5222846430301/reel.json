@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "build": "5222846430301",
+  "notes": "notes/5222846430301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90372,
+      "title": "perf(macos): direct UTF-8 BrowserJSValue/Bookmark/Sidebar serializers & off-main MacScreen JSON (wave 28)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90372/hv-f36b46313cc9-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90380,
+      "title": "build(rust): extract cmux-tui-git (29k LOC) from cmux-tui-core to parallelize Rust builds (Wave 30C)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
