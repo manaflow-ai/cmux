@@ -102,7 +102,7 @@ fn validate_origin(origin: &str) -> anyhow::Result<()> {
 }
 
 fn new_id(prefix: &str) -> String {
-    format!("{prefix}_{}", crate::workspace_registry::new_uuid_v4().replace('-', ""))
+    format!("{prefix}_{}", crate::sqlite_open::new_uuid_v4().replace('-', ""))
 }
 
 /// The attachments `inputs` name: a kept id stays, a new one gets an id, and a

@@ -196,7 +196,7 @@ impl ConversationStore {
         }
         let (hash, name) = file_of(&text);
         self.attachments.store_bytes(&hash, text.as_bytes())?;
-        let now_ms = crate::workspace_registry::unix_epoch_ms()?;
+        let now_ms = crate::sqlite_open::unix_epoch_ms()?;
         // INSERT OR IGNORE: a retry finds the record of its first try.
         self.connection.execute(
             "INSERT OR IGNORE INTO attachment_record(conversation, hash, mime_type, byte_count,

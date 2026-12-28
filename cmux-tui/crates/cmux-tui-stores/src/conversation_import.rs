@@ -66,7 +66,7 @@ impl ConversationStore {
         conversation: &str,
         messages: &[ImportedMessage],
     ) -> anyhow::Result<ImportOutcome> {
-        let now_ms = crate::workspace_registry::unix_epoch_ms()?;
+        let now_ms = crate::sqlite_open::unix_epoch_ms()?;
         let now = cmux_conversation::format_rfc3339_millis(now_ms);
         let transaction =
             self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

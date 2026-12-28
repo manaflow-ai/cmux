@@ -437,7 +437,7 @@ impl ConversationStore {
             bytes += crate::json_bytes::serialized_bytes(step)?;
         }
         invalid(bytes <= MAX_APPEND_BYTES)?;
-        let now = crate::workspace_registry::unix_epoch_ms()?;
+        let now = crate::sqlite_open::unix_epoch_ms()?;
         let transaction =
             self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let head = load_head(&transaction, conversation)?
