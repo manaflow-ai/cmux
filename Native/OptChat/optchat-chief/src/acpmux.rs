@@ -1528,7 +1528,9 @@ fn route(
                 if purged {
                     state.sessions.remove(session);
                 } else if let Some(summary) = &parsed {
-                    state.sessions.insert(summary.session_id.clone(), summary.clone());
+                    state
+                        .sessions
+                        .insert(summary.session_id.clone(), summary.clone());
                 }
                 if let (Some(cursor), Some(seq)) = (
                     state.cursor.as_mut(),

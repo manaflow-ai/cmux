@@ -1036,7 +1036,6 @@ fn a_completed_turn_seen_before_the_status_flips_posts_finished_once_idle() {
     assert!(idle.held_turn.is_none());
 }
 
-
 #[test]
 fn filtered_daemon_pages_exclude_closed_and_project_notice_fields() {
     let mux = test_mux("notices-filtered-pages");

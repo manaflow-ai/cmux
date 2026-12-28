@@ -863,7 +863,6 @@ fn codex_fast_uses_the_value_the_session_offers() {
     );
 }
 
-
 #[test]
 fn install_presets_skips_unchanged_presets_and_writes_only_changed() {
     let dir = tempfile::tempdir().unwrap();
@@ -873,7 +872,7 @@ fn install_presets_skips_unchanged_presets_and_writes_only_changed() {
     let seen = requests.clone();
     let unchanged_sha = optchat_chief::audit::sha256(b"same-seed");
     std::thread::spawn(move || {
-        if let Ok((stream, _)) = listener.accept() {
+        while let Ok((stream, _)) = listener.accept() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut writer = stream;
             let mut line = String::new();
@@ -938,19 +937,32 @@ fn install_presets_skips_unchanged_presets_and_writes_only_changed() {
     assert_eq!(acpmux.preset_installed("optchat-change"), Some(true));
 
     // Identical set_system_prompt call skips writing; changed text writes once.
-    assert_eq!(acpmux.set_system_prompt("optchat-keep", "same-seed"), Ok(()));
-    assert_eq!(acpmux.set_system_prompt("optchat-keep", "updated-seed"), Ok(()));
+    assert_eq!(
+        acpmux.set_system_prompt("optchat-keep", "same-seed"),
+        Ok(())
+    );
+    assert_eq!(
+        acpmux.set_system_prompt("optchat-keep", "updated-seed"),
+        Ok(())
+    );
 
     let reqs = requests.lock().unwrap();
     let preset_reqs: Vec<&Value> = reqs
         .iter()
         .filter(|r| r["method"] == "_acpmux/presets")
         .collect();
-    assert_eq!(preset_reqs.len(), 3, "1 list read + 1 changed preset write + 1 updated prompt write: {preset_reqs:?}");
+    assert_eq!(
+        preset_reqs.len(),
+        3,
+        "1 list read + 1 changed preset write + 1 updated prompt write: {preset_reqs:?}"
+    );
     assert!(preset_reqs[0]["params"].get("set").is_none());
     assert_eq!(preset_reqs[1]["params"]["name"], "optchat-change");
     assert_eq!(preset_reqs[2]["params"]["name"], "optchat-keep");
-    assert_eq!(preset_reqs[2]["params"]["set"]["systemPrompt"], "updated-seed");
+    assert_eq!(
+        preset_reqs[2]["params"]["set"]["systemPrompt"],
+        "updated-seed"
+    );
 }
 
 #[test]
@@ -962,7 +974,9 @@ fn watch_uses_slim_fields_on_cold_start_and_follows_cursor_on_reconnect() {
     let seen = requests.clone();
     std::thread::spawn(move || {
         for conn_idx in 0..2 {
-            let Ok((stream, _)) = listener.accept() else { break };
+            let Ok((stream, _)) = listener.accept() else {
+                break;
+            };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut writer = stream;
             let mut line = String::new();
@@ -1016,23 +1030,43 @@ fn watch_uses_slim_fields_on_cold_start_and_follows_cursor_on_reconnect() {
         }),
         Arc::new(|_| {}),
     );
-    let first = up_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("first connect");
+    let first = up_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("first connect");
     let mut first_ids: Vec<_> = first.iter().map(|s| s.session_id.as_str()).collect();
     first_ids.sort();
     assert_eq!(first_ids, ["s-1", "s-2"]);
 
-    let second = up_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("reconnect follow");
+    let second = up_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("reconnect follow");
     let mut second_ids: Vec<_> = second.iter().map(|s| s.session_id.as_str()).collect();
     second_ids.sort();
     assert_eq!(second_ids, ["s-2", "s-3"]);
 
     let reqs = requests.lock().unwrap();
-    let watches: Vec<&Value> = reqs.iter().filter(|r| r["method"] == "_acpmux/watch").collect();
-    let pages: Vec<&Value> = reqs.iter().filter(|r| r["method"] == "_acpmux/sessions").collect();
+    let watches: Vec<&Value> = reqs
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/watch")
+        .collect();
+    let pages: Vec<&Value> = reqs
+        .iter()
+        .filter(|r| r["method"] == "_acpmux/sessions")
+        .collect();
     assert_eq!(watches.len(), 2);
-    assert!(watches[0]["params"]["fields"].is_array(), "cold watch projects fields");
-    assert_eq!(pages.len(), 1, "reconnect follow must not call _acpmux/sessions");
-    assert!(pages[0]["params"]["fields"].is_array(), "cold page projects fields");
+    assert!(
+        watches[0]["params"]["fields"].is_array(),
+        "cold watch projects fields"
+    );
+    assert_eq!(
+        pages.len(),
+        1,
+        "reconnect follow must not call _acpmux/sessions"
+    );
+    assert!(
+        pages[0]["params"]["fields"].is_array(),
+        "cold page projects fields"
+    );
     assert_eq!(watches[1]["params"]["afterSeq"], 10);
     assert_eq!(watches[1]["params"]["listEpoch"], "ep-1");
 }
