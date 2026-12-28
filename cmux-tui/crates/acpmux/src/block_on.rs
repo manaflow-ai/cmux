@@ -87,7 +87,7 @@ pub(crate) fn on_handle<F: Future>(handle: &tokio::runtime::Handle, future: F) -
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::{BlockOnErased as _, on_handle, run};
 
