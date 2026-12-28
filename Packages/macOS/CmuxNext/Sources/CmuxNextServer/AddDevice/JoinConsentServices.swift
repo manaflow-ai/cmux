@@ -30,6 +30,8 @@ public struct JoinConsentServices {
     /// The one-time sheet already showed on this Mac (kept across launches).
     public var askShown: @MainActor () -> Bool
     public var markAskShown: @MainActor () -> Void
+    /// The account's joined machines, for the Macs Settings > Devices lists.
+    public var machines: @MainActor () -> [JoinedMachine] = { [] }
 
     public init(status: @escaping @MainActor () async -> JoinStatus?, openLine: (@MainActor () async -> (any JoinConsentLine)?)? = nil,
                 enabled: @escaping @MainActor () -> Bool, settingsEpoch: @escaping @MainActor () -> Int = { 0 },

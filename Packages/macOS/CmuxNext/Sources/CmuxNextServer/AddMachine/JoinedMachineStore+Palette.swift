@@ -45,6 +45,11 @@ extension JoinedMachineStore {
         }
     }
 
+    /// ``openOptions(opened:own:hostName:)`` for this Mac as acpmux reads its join.
+    public func openOptions(opened: Set<String>, status: JoinStatus?, hostName: String) -> [PaletteTargetOption] {
+        openOptions(opened: opened, own: status?.machineId, hostName: hostName)
+    }
+
     private nonisolated static func shortHost(_ name: String) -> String { name.lowercased().split(separator: ".").first.map(String.init) ?? "" }
 
     /// Each joined machine `action` can run on (a revoked one only for Check), by name.

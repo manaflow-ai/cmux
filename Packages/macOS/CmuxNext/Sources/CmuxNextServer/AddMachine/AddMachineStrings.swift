@@ -15,6 +15,8 @@ nonisolated enum AddMachineStrings {
     static func arrangedThere(_ name: String) -> String {
         String(format: s("joinedMac.arrangedThere", "Groups and order of %@ are changed on that Mac."), name)
     }
+    /// Another cmux of the person's on this very Mac.
+    static var onThisMac: String { s("joinedMac.onThisMac", "On this Mac") }
     static func programAsks(_ name: String) -> String { String(format: s("joinedMac.programAsks", "A program asks to show the workspaces of %@ on this Mac."), name) }
     static func pageWaits(_ name: String) -> String { String(format: s("joinedMac.pageWaits", "This page is open on %@. It loads here only when you ask."), name) }
     static var loadPage: String { s("joinedMac.loadPage", "Load Page") }

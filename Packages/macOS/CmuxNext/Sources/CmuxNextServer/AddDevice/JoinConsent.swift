@@ -32,9 +32,13 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
     public var userId: String?
     /// The hub answered this read of the credential (its 401 reads as ``revoked``).
     public var hubReachable: Bool
+    /// The joined ids of this account's cmux installs on this very Mac, this one's too, as acpmux proves them from its
+    /// own records here (never from what a machine says about itself). Empty from an acpmux that does not say.
+    public var machineIdsHere: [String]
 
     public init(credentialPresent: Bool, machineId: String? = nil, teamId: String? = nil, teamName: String? = nil,
-                name: String? = nil, revoked: Bool = false, userId: String? = nil, hubReachable: Bool = false) {
+                name: String? = nil, revoked: Bool = false, userId: String? = nil, hubReachable: Bool = false,
+                machineIdsHere: [String] = []) {
         self.credentialPresent = credentialPresent
         self.machineId = machineId
         self.teamId = teamId
@@ -43,9 +47,10 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
         self.revoked = revoked
         self.userId = userId
         self.hubReachable = hubReachable
+        self.machineIdsHere = machineIdsHere
     }
 
-    private enum Keys: String, CodingKey { case credentialPresent, machineId, teamId, teamName, name, revoked, userId, hubReachable }
+    private enum Keys: String, CodingKey { case credentialPresent, machineId, teamId, teamName, name, revoked, userId, hubReachable, machineIdsHere }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -57,6 +62,7 @@ public nonisolated struct JoinStatus: Equatable, Sendable, Decodable {
         revoked = try c.decodeIfPresent(Bool.self, forKey: .revoked) ?? false
         userId = try c.decodeIfPresent(String.self, forKey: .userId)
         hubReachable = try c.decodeIfPresent(Bool.self, forKey: .hubReachable) ?? false
+        machineIdsHere = []
     }
 
     /// This Mac is joined to `person`'s own account: a credential the hub answered for on this read and did

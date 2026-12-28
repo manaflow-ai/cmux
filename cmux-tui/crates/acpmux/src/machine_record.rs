@@ -493,6 +493,9 @@ pub(crate) fn joined_from_another_device() -> bool {
 /// `joined_by` of a join signing in made.
 pub(crate) const JOINED_BY_SIGN_IN: &str = "sign-in";
 
+#[path = "machine_record/installs_here.rs"]
+pub(crate) mod installs_here;
+
 /// The pending join's file (`cli::cloud_join::recovery`), read here for its fingerprint only.
 pub(crate) mod recovery {
     use std::path::Path;

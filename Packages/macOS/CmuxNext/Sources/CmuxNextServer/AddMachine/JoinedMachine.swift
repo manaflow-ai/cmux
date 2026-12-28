@@ -119,6 +119,9 @@ public nonisolated struct JoinedMachine: Identifiable, Hashable, Sendable {
 }
 
 extension JoinedMachine {
+    /// The end of its id, which tells machines of one name apart.
+    public static func idEnd(_ id: String, among ids: [String] = []) -> String { "…" + id.suffix(6) }
+
     /// Whether it reported a Mac at join.
     public nonisolated var isMac: Bool { ["macos", "darwin"].contains(platform?.lowercased() ?? "") }
 

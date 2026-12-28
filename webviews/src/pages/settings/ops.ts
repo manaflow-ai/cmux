@@ -235,6 +235,9 @@ export type DevicesJoinState = {
   revoke_all: string | null;
   /** Each switch; `keywords` are extra Settings search terms (page language and English). */
   switches: Array<{ surface: JoinConsentSurface; title: string; help: string; keywords?: string[]; on: boolean }>;
+  /** The person's other joined Macs, each with the end of its id, and their title; absent from an older host. */
+  macs?: Array<{ id: string; name: string; detail: string }>;
+  macs_title?: string;
 };
 
 /** Lists the host shows beside schema rows; `rooms` is null when spaces are unsupported. */
