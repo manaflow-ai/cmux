@@ -1,3 +1,4 @@
+import CmuxNextAgentGit
 import AppKit
 import CmuxNextCompat
 import Foundation

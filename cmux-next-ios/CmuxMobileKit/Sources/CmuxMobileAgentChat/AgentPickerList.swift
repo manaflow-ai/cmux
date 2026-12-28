@@ -1,6 +1,5 @@
 import CmuxAgentBrands
 import CmuxMobileModel
-import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -67,23 +66,18 @@ struct AgentPickerList: Equatable {
     /// row (a submenu row has no checkmark of its own on iOS); unchecked rows keep the column empty
     /// so every logo lines up (Aziz, 2026-12-21: the check "to the left of the icon, not on the
     /// icon"). Nil for an agent with no mark.
-    @MainActor static func mark(_ agent: String, dark: Bool, checked: Bool = false) -> Image? {
-        #if canImport(UIKit)
+    #if canImport(UIKit)
+    @MainActor static func mark(_ agent: String, dark: Bool, checked: Bool = false) -> UIImage? {
         let key = "\(agent.lowercased())|\(dark)|\(checked)"
         if let cached = markCache[key] { return cached }
         guard let spec = AgentBrandCatalog.spec(forAgent: agent, pointSize: 20),
               let image = AgentBrandRenderer.image(spec, pixelSize: 60, style: .brand, dark: dark) else { return nil }
         let logo = UIImage(cgImage: image, scale: 3, orientation: .up)
-        let mark = Image(uiImage: withCheckColumn(logo, checked: checked, dark: dark).withRenderingMode(.alwaysOriginal))
+        let mark = withCheckColumn(logo, checked: checked, dark: dark).withRenderingMode(.alwaysOriginal)
         markCache[key] = mark
         return mark
-        #else
-        // The macOS kit tests build this file without UIKit; no menu shows there.
-        return nil
-        #endif
     }
 
-    #if canImport(UIKit)
     /// `logo` after a column as wide as it, the check (in the menu's text color) drawn in the
     /// column when `checked`.
     @MainActor static func withCheckColumn(_ logo: UIImage, checked: Bool, dark: Bool) -> UIImage {
@@ -104,6 +98,6 @@ struct AgentPickerList: Equatable {
         }
     }
 
-    @MainActor private static var markCache: [String: Image] = [:]
+    @MainActor private static var markCache: [String: UIImage] = [:]
     #endif
 }

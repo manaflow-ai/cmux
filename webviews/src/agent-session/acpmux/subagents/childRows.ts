@@ -6,6 +6,7 @@ import { backgroundTask, mergeToolItem, textFromContent, withRecipient } from ".
 import { translate } from "../i18n";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isCompletedPlumbingTool, isPlumbingCall } from "../hiddenTools";
+import { stripLeakedSystemMessage } from "../conversation/leakedSystemMessage";
 import { SUBAGENTS, type Event, type Subagent } from "./subagentFold";
 
 /// One of a subagent's own updates, or the point where it spawned a subagent.
@@ -32,6 +33,7 @@ const countsAsTool = (item: AcpmuxActivity | undefined): boolean =>
 /// A rebuilt session owns a fresh view; previously published rows/items are never mutated.
 export class ChildRowView {
   private readonly rows = new Map<string, AcpmuxRow>();
+  private readonly rawReplyText = new Map<string, string>();
   private readonly tools = new Map<string, string>();
   private readonly rowToolIndices = new Map<string, Map<string, number>>();
   private readonly plumbing = new Set<string>();
@@ -127,9 +129,14 @@ export class ChildRowView {
         }
         const rowId = reply ?? `${id}:assistant-${event.seq}`;
         const existing = rows.get(rowId);
+        const rawText = `${this.rawReplyText.get(rowId) ?? existing?.text ?? ""}${text}`;
+        this.rawReplyText.set(rowId, rawText);
+        const cleaned = stripLeakedSystemMessage(rawText);
+        const trimmed = cleaned.length < rawText.length;
         if (existing && ownedRows.has(rowId)) {
           existing.version += 1;
-          existing.text = `${existing.text ?? ""}${text}`;
+          existing.text = cleaned;
+          existing.trimmed = trimmed ? true : undefined;
           existing.streaming = false;
         } else {
           rows.set(rowId, {
@@ -137,7 +144,8 @@ export class ChildRowView {
             version: (existing?.version ?? 0) + 1,
             at: existing?.at ?? event.at,
             kind: "assistant",
-            text: `${existing?.text ?? ""}${text}`,
+            text: cleaned,
+            ...(trimmed && { trimmed: true }),
             streaming: false,
           });
           ownedRows.add(rowId);

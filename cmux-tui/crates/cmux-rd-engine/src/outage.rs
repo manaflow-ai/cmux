@@ -52,7 +52,7 @@ impl MediaEngine {
                 .iter()
                 .rev()
                 .take_while(|(frame, _, count)| {
-                    state.history.get(frame).is_some_and(|h| h.len() == *count)
+                    state.history.get(*frame).is_some_and(|h| h.datagrams.len() == *count)
                 })
                 .map(|&(frame, bytes, _)| (frame, bytes))
                 .collect();
@@ -122,9 +122,8 @@ impl MediaEngine {
         let mut restart = Vec::new();
         for (&stream, frames) in &dropped {
             let Some(state) = self.streams.get_mut(&stream) else { continue };
-            for frame in frames {
+            for &frame in frames {
                 state.history.remove(frame);
-                state.sent_at_us.remove(frame);
             }
             state.probe_from_us = None;
             state.probes = 0;

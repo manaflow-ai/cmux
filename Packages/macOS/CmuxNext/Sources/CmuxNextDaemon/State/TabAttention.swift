@@ -31,9 +31,19 @@ public struct TabAttention: Sendable, Hashable {
         value.utf8.count == 32 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
-    /// The first 8 bytes of SHA-256 of `machine`, in hex.
+    private static func hexNibble(_ nibble: UInt8) -> UInt8 {
+        nibble < 10 ? 48 &+ nibble : 87 &+ nibble
+    }
+
+    /// The first 8 bytes of SHA-256 of `machine`, in lowercase hex without `NSString` format bridging.
     public static func machineDigest(_ machine: String) -> String {
-        SHA256.hash(data: Data(machine.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(16)
+        for byte in SHA256.hash(data: Data(machine.utf8)).prefix(8) {
+            bytes.append(hexNibble(byte >> 4))
+            bytes.append(hexNibble(byte & 0x0f))
+        }
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     /// The machine (of `daemons`) and tab id that row key `key` names; nil for a key that names

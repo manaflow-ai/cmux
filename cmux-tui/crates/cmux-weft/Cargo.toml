@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Weft: cmux's own WireGuard mesh (userspace client, policy and wire types; the coordinator and relay were deleted)"
+autotests = false
 
 [lints]
 workspace = true
@@ -63,9 +64,5 @@ cmux-egress = { path = "../cmux-egress", default-features = false, features = ["
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [[test]]
-name = "parsers_fuzz"
-required-features = ["crypto"]
-
-[[test]]
-name = "signing"
-required-features = ["crypto"]
+name = "it"
+path = "tests/it/main.rs"

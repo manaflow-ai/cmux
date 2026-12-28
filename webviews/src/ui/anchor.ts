@@ -1,4 +1,6 @@
+import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { observeElementResize } from "./sharedResizeObserver";
 
 /** The gap used by every anchored menu and popover. Keep this in one place. */
 export const UI_ANCHOR_GAP = 6;
@@ -370,16 +372,28 @@ export function useUiAnchor(
       }
       schedule(true);
     };
-    window.addEventListener("resize", relayout);
+    // Anchor resize defers its DOM write + state commit to the hub's Phase-2 pass (still
+    // synchronously pre-paint, without dirtying styles during sibling Phase-1 reads); overlay
+    // resize stays rAF-coalesced because update writes overlay maxHeight.
+    const onAnchorResize = () => () => {
+      if (raf && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      pendingScroll = false;
+      pendingLayout = false;
+      flushSync(() => update(false));
+    };
+    window.addEventListener("resize", relayout, { passive: true });
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(relayout);
-    observer?.observe(anchor.current!);
-    observer?.observe(overlay.current!);
+    const stopAnchorResize = anchor.current ? observeElementResize(anchor.current, onAnchorResize) : undefined;
+    const stopOverlayResize = overlay.current ? observeElementResize(overlay.current, relayout) : undefined;
     return () => {
       if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       window.removeEventListener("resize", relayout);
       window.removeEventListener("scroll", onScroll, true);
-      observer?.disconnect();
+      stopAnchorResize?.();
+      stopOverlayResize?.();
     };
   }, [align, anchor, boundary, gap, margin, minHeight, open, overlay, requestedDirection, side]);
   return style;

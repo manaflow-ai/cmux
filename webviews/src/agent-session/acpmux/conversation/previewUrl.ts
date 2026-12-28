@@ -32,6 +32,7 @@ const API_PATH = /^\/(?:v\d+(?:\/|$)|api(?:\/|$)|graphql(?:\/|$)|rpc(?:\/|$)|hea
 /// The latest loopback page in `texts`, normalized (trailing punctuation dropped, 0.0.0.0 as
 /// localhost), or nil. Settings' values and API routes are not pages (SETTING_BEFORE, API_PATH).
 const TRAILING_URL_PUNCT = /[.,;:!?*_]+$/;
+const LOOPBACK_HOST_HINT = /localhost|127\.0\.0\.1|0\.0\.0\.0/i;
 
 export function latestLocalUrl(texts: readonly (string | undefined)[]): string | undefined {
   for (let i = texts.length - 1; i >= 0; i -= 1) {
@@ -39,7 +40,7 @@ export function latestLocalUrl(texts: readonly (string | undefined)[]): string |
     if (!text) continue;
     // Dev servers colour the address itself (`localhost:\x1b[1m5173`).
     const plain = stripAnsi(text);
-    if (!plain.includes("://")) continue;
+    if (!plain.includes("://") || !LOOPBACK_HOST_HINT.test(plain)) continue;
     let found: string | undefined;
     LOCAL_URL.lastIndex = 0;
     for (let match = LOCAL_URL.exec(plain); match !== null; match = LOCAL_URL.exec(plain)) {

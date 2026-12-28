@@ -1,5 +1,6 @@
 [package]
 name = "cmux-forum-hosted"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -23,3 +24,7 @@ tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

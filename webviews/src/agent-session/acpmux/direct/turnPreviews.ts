@@ -1,6 +1,7 @@
 import { isPersonSteerEvent } from "./personSteer";
 import { records, sessionUpdate, startsTurn, type EventRecord } from "./records";
 import { textFromContent } from "./toolItems";
+import { stripLeakedSystemMessage } from "../conversation/leakedSystemMessage";
 
 /// RFD 0199 step 4(b): the scroll rail's reply preview for a turn the prompt index did not carry one
 /// for (an older daemon, or a turn its reply head missed). One bounded page after the prompt's seq is
@@ -59,9 +60,9 @@ export function replyFromPage(page: readonly EventRecord[], promptSeq: number): 
     if (messageId === undefined) messageId = id;
     else if (id !== undefined && id !== messageId) break;
     text += textFromContent(update.content);
-    if (text.length >= TURN_PREVIEW_CHARS) break;
+    if (text.length >= TURN_PREVIEW_CHARS + 200) break;
   }
-  return text.slice(0, TURN_PREVIEW_CHARS);
+  return stripLeakedSystemMessage(text).slice(0, TURN_PREVIEW_CHARS);
 }
 
 /// The `_acpmux/events` params for one turn's preview page.

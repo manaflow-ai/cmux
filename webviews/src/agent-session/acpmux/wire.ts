@@ -12,6 +12,9 @@
 export const MAX_ENTRIES = 2_000;
 export const MAX_TEXT_CHARS = 2 * 1024 * 1024;
 export const MAX_PAYLOAD_CHARS = 16 * 1024;
+/// Hidden-tab wire log budget when no inspector is listening (~256 KB UTF-16 instead of 4 MB).
+export const HIDDEN_WIRE_MAX_ENTRIES = 128;
+export const HIDDEN_WIRE_MAX_TEXT_CHARS = 128 * 1024;
 
 export type WireKind = "request" | "notification" | "response" | "error" | "invalid" | "lifecycle";
 
@@ -323,6 +326,17 @@ export class AcpWireLog {
       lines.push(JSON.stringify(ring[(head + i) % cap]!));
     }
     return `${lines.join("\n")}\n`;
+  }
+
+  /** Trims old wire entries when a tab stays hidden and no inspector is observing, preserving counters. */
+  trimForHidden(maxEntries = HIDDEN_WIRE_MAX_ENTRIES, maxTextChars = HIDDEN_WIRE_MAX_TEXT_CHARS): number {
+    if (this.listeners.size > 0) return 0;
+    let trimmed = 0;
+    while (this.logSize > maxEntries || (this.bytes > maxTextChars && this.logSize > 1)) {
+      this.dropOldest();
+      trimmed += 1;
+    }
+    return trimmed;
   }
 
   clear(): void {

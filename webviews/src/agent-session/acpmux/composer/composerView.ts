@@ -16,7 +16,7 @@
 // test/agent-pane-scroll-tick-composer-hat-still.test.ts). The view leaves the turn's live fields out
 // (`TURN_LIVE`) and, in a chat that has started, holds its `sessions` while only another chat's live
 // fields moved (`sameSessions`).
-import { useRef } from "react";
+import { useState } from "react";
 import { PrefixFilter } from "../conversation/prefixFlatMap";
 import { linkUp, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { sameValue } from "../session-info/sameValue";
@@ -203,12 +203,21 @@ export function composerView(snapshot: AcpmuxSnapshot, readsLink = true): Acpmux
   return view;
 }
 
+function createComposerViewCache() {
+  let last: { from: AcpmuxSnapshot; readsLink: boolean; view: AcpmuxSnapshot } | undefined;
+  return {
+    read(snapshot: AcpmuxSnapshot, readsLink: boolean): AcpmuxSnapshot {
+      if (last?.from === snapshot && last.readsLink === readsLink) return last.view;
+      const next = composerView(snapshot, readsLink);
+      const view = last && sameComposerView(last.view, next) ? last.view : next;
+      last = { from: snapshot, readsLink, view };
+      return view;
+    },
+  };
+}
+
 /// `composerView(snapshot, readsLink)`, the last one returned while it holds the same members.
 export function useComposerView(snapshot: AcpmuxSnapshot, readsLink = true): AcpmuxSnapshot {
-  const last = useRef<{ from: AcpmuxSnapshot; readsLink: boolean; view: AcpmuxSnapshot } | undefined>(undefined);
-  if (last.current?.from === snapshot && last.current.readsLink === readsLink) return last.current.view;
-  const next = composerView(snapshot, readsLink);
-  const view = last.current && sameComposerView(last.current.view, next) ? last.current.view : next;
-  last.current = { from: snapshot, readsLink, view };
-  return view;
+  const [cache] = useState(createComposerViewCache);
+  return cache.read(snapshot, readsLink);
 }

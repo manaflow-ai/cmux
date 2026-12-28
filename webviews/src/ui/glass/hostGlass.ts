@@ -52,7 +52,8 @@
 import { pageDrawsHover } from "../hoverLook";
 import { GLASS_ATTRIBUTE, GLASS_OFF, LENS_ATTRIBUTE, LIVE_BACKGROUND_ATTRIBUTE } from "./glassState";
 import { onVisualViewport, visualViewportScale } from "../visualViewportBox";
-import { INTERFACE_SCALE_EVENT } from "../interfaceScale";
+import { onInterfaceScaleChange } from "../interfaceScale";
+import { createSharedResizeObserver } from "../sharedResizeObserver";
 import {
   attachSeeThroughBlur,
   type CoveredCandidates,
@@ -262,7 +263,7 @@ export function reportHostGlass(
     blurs.get(element)?.();
     blurs.delete(element);
   };
-  const resize = view.ResizeObserver ? new view.ResizeObserver(() => kick()) : undefined;
+  const resize = createSharedResizeObserver(() => kick());
   // A surface placed by its own or its positioner's inline style (Base UI rewrites it on scroll) moves
   // without resize, so that style re-measures. Only marked surfaces and parents are watched.
   const restyled = new view.MutationObserver(() => kick());
@@ -282,7 +283,29 @@ export function reportHostGlass(
   // Surfaces reported at least once: their deadline is armed.
   const reported = new WeakSet<Element>();
   let stable = 0;
-  let sent = "[]";
+  let sentSurfaces: readonly HostGlassSurface[] = [];
+  let sentVersion = 0;
+  const sameSurfaces = (a: readonly HostGlassSurface[], b: readonly HostGlassSurface[]): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      const left = a[i]!;
+      const right = b[i]!;
+      if (
+        left.id !== right.id ||
+        left.level !== right.level ||
+        left.role !== right.role ||
+        left.left !== right.left ||
+        left.top !== right.top ||
+        left.right !== right.right ||
+        left.bottom !== right.bottom ||
+        left.radius !== right.radius ||
+        left.opacity !== right.opacity
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
   // Zoom of the last report: a zoom change alone reports again.
   let sentZoom = 1;
   // A report at a zoom the App has not placed yet, held since frame `zoomHeldAt` (NaN: none).
@@ -341,14 +364,13 @@ export function reportHostGlass(
     for (const element of ids.keys()) mark(element, "0");
   };
   const send = (surfaces: HostGlassSurface[], elements: Element[], zoom: number) => {
-    const text = JSON.stringify(surfaces);
-    if (text === sent && (zoom === sentZoom || surfaces.length === 0)) {
+    if (sameSurfaces(surfaces, sentSurfaces) && (zoom === sentZoom || surfaces.length === 0)) {
       heldZoom = Number.NaN;
       return;
     }
     // A new zoom moves the App's glass only once the page's frame at that zoom is on screen
     // (HOST_GLASS_ZOOM_HOLD_FRAMES). An empty last report has nothing to lead; a withdrawal never waits.
-    if (zoom !== sentZoom && sent !== "[]" && surfaces.length > 0) {
+    if (zoom !== sentZoom && sentSurfaces.length > 0 && surfaces.length > 0) {
       if (zoom !== heldZoom) {
         heldZoom = zoom;
         zoomHeldAt = paints;
@@ -356,7 +378,8 @@ export function reportHostGlass(
       if (paints - zoomHeldAt < HOST_GLASS_ZOOM_HOLD_FRAMES) return;
     }
     heldZoom = Number.NaN;
-    sent = text;
+    sentSurfaces = surfaces;
+    sentVersion += 1;
     sentZoom = zoom;
     post(surfaces, zoom).then(() => {
       // An answer after host glass stopped applying (Reduce Transparency, live background) draws nothing.
@@ -369,7 +392,8 @@ export function reportHostGlass(
           answered.add(element);
           mark(element, "1");
           // The App's glass is under it again: the page's own goes (unless it keeps it again now).
-          if (!ownsGlass(element)) element.removeAttribute(HOST_GLASS_OWN_ATTRIBUTE);
+          if (!ownsGlass(element) && element.hasAttribute(HOST_GLASS_OWN_ATTRIBUTE))
+            element.removeAttribute(HOST_GLASS_OWN_ATTRIBUTE);
         }
     }, end);
   };
@@ -454,14 +478,15 @@ export function reportHostGlass(
         mark(element, "1");
         // Over another surface's App glass: the page's glass from this frame, before the hold
         // (glass.css keeps it on data-host-glass-own).
-        if (stacked.has(element)) element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
+        if (stacked.has(element) && !element.hasAttribute(HOST_GLASS_OWN_ATTRIBUTE))
+          element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
         if (!firstShown.has(element)) firstShown.set(element, paints);
         if (!reported.has(element) && paints - firstShown.get(element)! < HOST_GLASS_HOLD_FRAMES) continue;
         // It keeps the page's glass (over the composer, nothing to blur, or over another surface's App
         // glass): no App glass, or the two double up. It holds the page's glass until the App answers a
         // report that has it, so the swap never shows content on no glass.
         if (ownsGlass(element)) {
-          element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
+          if (!element.hasAttribute(HOST_GLASS_OWN_ATTRIBUTE)) element.setAttribute(HOST_GLASS_OWN_ATTRIBUTE, "");
           continue;
         }
         surfaces.push(surface);
@@ -477,12 +502,16 @@ export function reportHostGlass(
       }
     }
     if (live) send(surfaces, elements, zoom);
-    return `${sentZoom} ${sent}`;
+    return `${sentZoom}:${sentVersion}`;
   };
   let last = "";
   // One keeping the page's glass waits for no report: not held (no frame loop while it stays).
-  const holding = () =>
-    [...ids.keys()].some((element) => firstShown.has(element) && !reported.has(element) && !ownsGlass(element));
+  const holding = () => {
+    for (const element of ids.keys()) {
+      if (firstShown.has(element) && !reported.has(element) && !ownsGlass(element)) return true;
+    }
+    return false;
+  };
   const tick = () => {
     frame = 0;
     paints += 1;
@@ -668,11 +697,11 @@ export function reportHostGlass(
     kick();
   };
   view.addEventListener("scroll", follow, { capture: true, passive: true });
-  view.addEventListener("resize", follow);
+  view.addEventListener("resize", follow, { passive: true });
   // Page zoom or Interface Scale change (the App's scale script ends with this event).
-  view.addEventListener(INTERFACE_SCALE_EVENT, follow);
+  const stopScale = onInterfaceScaleChange(follow, view);
   // A trackpad pinch zooms and pans the visual viewport without layout change: boxes move on screen.
-  view.visualViewport?.addEventListener("resize", follow);
+  view.visualViewport?.addEventListener("resize", follow, { passive: true });
   view.visualViewport?.addEventListener("scroll", follow, { passive: true });
   doc.addEventListener("transitionrun", follow, true);
   doc.addEventListener("transitionend", follow, true);
@@ -686,7 +715,7 @@ export function reportHostGlass(
     restyled.disconnect();
     view.removeEventListener("scroll", follow, { capture: true });
     view.removeEventListener("resize", follow);
-    view.removeEventListener(INTERFACE_SCALE_EVENT, follow);
+    stopScale();
     view.visualViewport?.removeEventListener("resize", follow);
     view.visualViewport?.removeEventListener("scroll", follow);
     doc.removeEventListener("transitionrun", follow, true);
@@ -695,9 +724,8 @@ export function reportHostGlass(
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
     for (const element of ids.keys()) forget(element);
-    restyled.disconnect();
     root.removeAttribute(HOST_GLASS_ROOT_ATTRIBUTE);
-    if (live && sent !== "[]") void post([], sentZoom).catch(() => undefined);
+    if (live && sentSurfaces.length > 0) void post([], sentZoom).catch(() => undefined);
     live = false;
   };
 }

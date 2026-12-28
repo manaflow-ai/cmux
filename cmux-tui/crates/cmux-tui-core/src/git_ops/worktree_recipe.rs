@@ -36,7 +36,6 @@
 use std::io::Read as _;
 use std::path::Path;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::work_tree_entry::{Kind, NoEntry, Tree};
@@ -51,24 +50,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// What is wrong with a recipe file that is a link or is below a link.
 const LINK_PROBLEM: &str = "not read: the file or a folder above it is a symbolic link";
 
-/// The recipe a worktree runs with.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct Recipe {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub setup: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub teardown: Option<String>,
-    pub include: Vec<String>,
-}
-
-impl Recipe {
-    /// Nothing to copy and nothing to run.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.setup.is_none() && self.include.is_empty()
-    }
-}
+pub(crate) use cmux_tui_git::git_ops::worktree_setup::Recipe;
 
 /// The repository's recipe, the user's, and what they make together.
 pub(crate) struct Resolved {

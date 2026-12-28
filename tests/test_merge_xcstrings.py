@@ -737,6 +737,26 @@ def test_our_own_reformat_is_kept():
     assert '"a":' + json.dumps(unit("a"), separators=(",", ":")) in merged, merged
 
 
+def test_escaped_keys_and_lazy_layout_views_preserve_exact_semantics():
+    """Escaped JSON keys, cached spans/values, and verbatim fast paths match exact JSON semantics."""
+    base = catalog({'k"1': unit("B1"), "same": unit("S"), "keep\\nline": unit("K")})
+    ours = catalog({'k"1': unit("B1"), "same": unit("S"), "keep\\nline": unit("K"), "ours_add": unit("O")})
+    theirs = catalog({'k"1': unit("T1"), "same": unit("S"), "keep\\nline": unit("K"), "theirs_add": unit("T")})
+    code, merged, stderr = run(base, ours, theirs)
+    assert code == 0, stderr
+    parsed = json.loads(merged)["strings"]
+    assert parsed['k"1'] == unit("T1")
+    assert parsed["ours_add"] == unit("O")
+    assert parsed["theirs_add"] == unit("T")
+
+    driver = load_driver()
+    text = render(ours)
+    top = driver.Layout(text, text.index("{"))
+    strings = driver.Layout(text, top.spans["strings"][1])
+    assert set(strings.values) == set(ours["strings"])
+    assert json.loads(strings.values['k"1']) == unit("B1")
+
+
 def main():
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

@@ -99,4 +99,76 @@ import Testing
         #expect(termB.isHidden)
         #expect(chatC.isHidden)
     }
+
+    @Test func launchImageRetiresOutgoingChatImmediatelyInsteadOfHoldingOverPicture() {
+        _ = NSApplication.shared
+        let pane = PaneContentView(stripModel: TabStripModel())
+        pane.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        pane.layoutSubtreeIfNeeded()
+
+        let outgoing = StubParkableView(frame: pane.contentHost.bounds)
+        pane.show(outgoing)
+        #expect(!outgoing.isHidden)
+
+        // Incoming cold/hibernated chat installs its saved picture before `pane.show(incoming)`:
+        // `showLaunchImage` and `show(_:)` must retire `outgoing` immediately instead of holding it over the picture.
+        pane.showLaunchImage(NSImage(size: NSSize(width: 800, height: 600)))
+        let incoming = SyncGatedParkableView(frame: pane.contentHost.bounds)
+        incoming.syncComplete = false
+        pane.show(incoming)
+
+        #expect(pane.paintHold.kept == nil, "paintHold must not keep outgoing chat over incoming launchImageView")
+        #expect(outgoing.isHidden, "outgoing chat must be retired immediately so its text cannot double over launchImageView")
+        #expect(pane.launchImageView != nil)
+    }
+
+    @Test func showLaunchImageDuringActivePaintHoldEndsHoldAndRetiresOutgoingChat() {
+        _ = NSApplication.shared
+        let pane = PaneContentView(stripModel: TabStripModel())
+        pane.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        pane.layoutSubtreeIfNeeded()
+
+        let outgoing = StubParkableView(frame: pane.contentHost.bounds)
+        pane.show(outgoing)
+
+        let incoming = SyncGatedParkableView(frame: pane.contentHost.bounds)
+        incoming.syncComplete = false
+        pane.show(incoming)
+        #expect(pane.paintHold.kept === outgoing)
+
+        // Async disk read delivers the incoming chat picture while the paint hold is still active.
+        pane.showLaunchImage(NSImage(size: NSSize(width: 800, height: 600)))
+        #expect(pane.paintHold.kept == nil, "showLaunchImage must end any active paint hold before adding the picture")
+        #expect(outgoing.isHidden, "outgoing chat must be hidden before launchImageView paints underneath")
+        #expect(pane.launchImageView != nil)
+    }
+
+    @Test func switchingBetweenReadyTabsRetiresOutgoingBeforeInstallingIncoming() {
+        _ = NSApplication.shared
+        let pane = PaneContentView(stripModel: TabStripModel())
+        pane.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        pane.layoutSubtreeIfNeeded()
+
+        final class ObserveOutgoingHiddenView: NSView, PaneParkableContent {
+            weak var outgoing: NSView?
+            var outgoingWasHiddenOnMove = false
+            override func viewDidMoveToSuperview() {
+                super.viewDidMoveToSuperview()
+                if superview != nil { outgoingWasHiddenOnMove = outgoing?.isHidden == true }
+            }
+        }
+
+        let chatA = StubParkableView(frame: pane.contentHost.bounds)
+        pane.show(chatA)
+        #expect(!chatA.isHidden)
+
+        let chatB = ObserveOutgoingHiddenView(frame: pane.contentHost.bounds)
+        chatB.outgoing = chatA
+        pane.show(chatB)
+
+        #expect(chatB.outgoingWasHiddenOnMove, "outgoing tab must be retired before incoming tab is installed to avoid simultaneous overlap")
+        #expect(chatA.isHidden)
+        #expect(!chatB.isHidden)
+        #expect(pane.parked.contains { $0.view === chatA }, "retired outgoing tab must stay tracked in pane.parked")
+    }
 }

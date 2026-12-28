@@ -4,8 +4,6 @@
 //! so it controls exactly what the holder reads in one go and what this
 //! side leaves unread.
 
-#![cfg(unix)]
-
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
@@ -23,7 +21,7 @@ fn holder_binary() -> &'static Path {
     Path::new(env!("CARGO_BIN_EXE_cmux-holder"))
 }
 
-mod support;
+use crate::support;
 
 fn temp_dir() -> PathBuf {
     support::unique_dir("cmhl")

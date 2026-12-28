@@ -2,7 +2,7 @@ import CmuxNextControl
 import CmuxNextSettings
 import CmuxNextUpdater
 import CmuxNextWebUpdates
-import Foundation
+import CmuxNextCompat; import Foundation
 #if DEBUG || CMUX_BENCH_HOOKS
 import AppKit
 import CmuxNextBridge
@@ -26,7 +26,7 @@ extension AppControl {
             .mainActor("updates.highlights") { call in
                 let last = call.params["last"]?.boolValue == true
                 guard let highlights = last ? updater.lastUpdateHighlights : updater.stagedHighlights,
-                      let data = try? JSONEncoder().encode(highlights),
+                      let data = try? JSONCoders.encode(highlights),
                       let value = try? JSONValue.parse(data) else { return .value(.null) }
                 return .value(value)
             },

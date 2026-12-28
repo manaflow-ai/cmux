@@ -13,6 +13,7 @@
 // matches and a selection keep a smaller, still clearly visible step from the surface, and every
 // highlight keeps its text at WCAG AA (4.5:1), or, for text already fainter than that on its surface,
 // all the contrast the fill's step leaves it.
+import { matchesMedia } from "./mediaQuery";
 import { DESKTOP_LEVELS, parseComputedColor, type RGBA } from "../backdrop";
 import {
   contrast,
@@ -248,38 +249,63 @@ function sameRgba(a: RGBA, b: RGBA): boolean {
   );
 }
 
-function backgroundLayers(style: CSSStyleDeclaration): RGBA[] {
-  const layers: RGBA[] = [];
+const EMPTY_LAYERS: readonly RGBA[] = [];
+// colour-allow: CSS computed value for a transparent background (contributes no surface layer)
+const CLEAR_BG_RGBA = "rgba(0, 0, 0, 0)";
+
+function isClearBackground(rawColor: string): boolean {
+  return !rawColor || rawColor === "transparent" || rawColor === CLEAR_BG_RGBA;
+}
+
+function backgroundLayers(style: CSSStyleDeclaration, colorCache?: Map<string, RGBA | null>): readonly RGBA[] {
   const image = style.backgroundImage;
-  if (image && image !== "none") {
-    const parts = image.split(BACKGROUND_LAYER_SPLIT);
-    for (let i = 0; i < parts.length; i += 1) {
-      const layer = parts[i]!;
-      if (!LINEAR_GRADIENT_PREFIX.test(layer)) continue;
-      COLOR_STOP_RE.lastIndex = 0;
-      let first: RGBA | null = null;
-      let valid = true;
-      let match: RegExpExecArray | null;
-      while ((match = COLOR_STOP_RE.exec(layer)) !== null) {
-        const stop = parseComputedColor(match[0]);
-        if (!stop) {
-          valid = false;
-          break;
-        }
-        if (first === null) {
-          first = stop;
-        } else if (!sameRgba(stop, first)) {
-          valid = false;
-          break;
-        }
-      }
-      // Only a solid layer (every stop the same) is a surface; a sheen or fade is not.
-      if (valid && first !== null) layers.push(first);
+  const rawColor = style.backgroundColor;
+  const parseColor = (raw: string): RGBA | null => {
+    if (!colorCache) return parseComputedColor(raw);
+    let parsed = colorCache.get(raw);
+    if (parsed === undefined) {
+      parsed = parseComputedColor(raw);
+      colorCache.set(raw, parsed);
     }
+    return parsed;
+  };
+  if (!image || image === "none") {
+    if (isClearBackground(rawColor)) {
+      return EMPTY_LAYERS;
+    }
+    const color = parseColor(rawColor);
+    return color && color.a > 0 ? [color] : EMPTY_LAYERS;
   }
-  const color = parseComputedColor(style.backgroundColor);
-  if (color) layers.push(color);
-  return layers;
+  const layers: RGBA[] = [];
+  const parts = image.split(BACKGROUND_LAYER_SPLIT);
+  for (let i = 0; i < parts.length; i += 1) {
+    const layer = parts[i]!;
+    if (!LINEAR_GRADIENT_PREFIX.test(layer)) continue;
+    COLOR_STOP_RE.lastIndex = 0;
+    let first: RGBA | null = null;
+    let valid = true;
+    let match: RegExpExecArray | null;
+    while ((match = COLOR_STOP_RE.exec(layer)) !== null) {
+      const stop = parseColor(match[0]);
+      if (!stop) {
+        valid = false;
+        break;
+      }
+      if (first === null) {
+        first = stop;
+      } else if (!sameRgba(stop, first)) {
+        valid = false;
+        break;
+      }
+    }
+    // Only a solid layer (every stop the same) is a surface; a sheen or fade is not.
+    if (valid && first !== null && first.a > 0) layers.push(first);
+  }
+  if (!isClearBackground(rawColor)) {
+    const color = parseColor(rawColor);
+    if (color && color.a > 0) layers.push(color);
+  }
+  return layers.length > 0 ? layers : EMPTY_LAYERS;
 }
 
 /** Surfaces already read in one pass, per element (ancestors shared by many matches read once). */
@@ -290,8 +316,7 @@ function canvasOf(element: Element): RGB {
   const view = element.ownerDocument.defaultView;
   const scheme = view?.getComputedStyle(element.ownerDocument.documentElement).colorScheme ?? "";
   const dark =
-    scheme.includes("dark") &&
-    (!scheme.includes("light") || view?.matchMedia?.("(prefers-color-scheme: dark)").matches);
+    scheme.includes("dark") && (!scheme.includes("light") || matchesMedia("(prefers-color-scheme: dark)", view));
   return dark ? BLACK : WHITE;
 }
 
@@ -336,51 +361,156 @@ export function pageCanvases(doc: Document): RGB[] {
 
 /** The backgrounds over the page's root under one element, bottom first: an opaque one starts the
  * stack (`solid`), else the stack sits on the root's canvas. */
-type Stack = { solid: RGB | null; layers: RGBA[] };
+type Stack = { solid: RGB | null; layers: readonly RGBA[] };
+
+const EMPTY_STACK: Stack = { solid: null, layers: EMPTY_LAYERS };
 
 /** Stacks already read in one pass, per element (ancestors shared by many nodes read once). */
 export type StackMemo = Map<Element, Stack>;
 
-function stackUnder(element: Element, memo: StackMemo): Stack {
+function stackUnder(
+  element: Element,
+  memo: StackMemo,
+  styleMemo?: Map<Element, CSSStyleDeclaration>,
+  colorCache?: Map<string, RGBA | null>,
+): Stack {
   const known = memo.get(element);
   if (known) return known;
   const view = element.ownerDocument.defaultView;
-  const layers = view ? backgroundLayers(view.getComputedStyle(element)) : [];
-  const firstOpaque = layers.findIndex((layer) => layer.a >= 0.999);
+  let style: CSSStyleDeclaration | undefined;
+  if (view) {
+    style = styleMemo?.get(element);
+    if (style === undefined) {
+      style = view.getComputedStyle(element);
+      styleMemo?.set(element, style);
+    }
+  }
+  const layers = style ? backgroundLayers(style, colorCache) : EMPTY_LAYERS;
   const parent = parentOf(element);
-  // Anything under the first opaque layer is covered; its own layers go on top, bottom first.
-  const own = (firstOpaque >= 0 ? layers.slice(0, firstOpaque + 1) : layers).reverse();
-  const stack: Stack =
-    firstOpaque >= 0
-      ? { solid: own.slice(1).reduce((color, layer) => over(layer, color), over(own[0]!, WHITE)), layers: [] }
-      : (() => {
-          const below = parent ? stackUnder(parent, memo) : { solid: null, layers: [] };
-          return { solid: below.solid, layers: [...below.layers, ...own] };
-        })();
-  // A stack on a solid needs no canvas: fold it.
-  const folded: Stack = stack.solid
-    ? { solid: stack.layers.reduce((c, l) => over(l, c), stack.solid), layers: [] }
-    : stack;
+  if (layers.length === 0) {
+    const inherited = parent ? stackUnder(parent, memo, styleMemo, colorCache) : EMPTY_STACK;
+    memo.set(element, inherited);
+    return inherited;
+  }
+  let firstOpaque = -1;
+  for (let i = 0; i < layers.length; i += 1) {
+    if (layers[i]!.a >= 0.999) {
+      firstOpaque = i;
+      break;
+    }
+  }
+  let folded: Stack;
+  if (firstOpaque >= 0) {
+    let color = over(layers[firstOpaque]!, WHITE);
+    for (let i = firstOpaque - 1; i >= 0; i -= 1) {
+      color = over(layers[i]!, color);
+    }
+    folded = { solid: color, layers: EMPTY_LAYERS };
+  } else {
+    const below = parent ? stackUnder(parent, memo, styleMemo, colorCache) : EMPTY_STACK;
+    if (below.solid !== null) {
+      let color = below.solid;
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        color = over(layers[i]!, color);
+      }
+      folded = { solid: color, layers: EMPTY_LAYERS };
+    } else {
+      const combined = below.layers.slice();
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        combined.push(layers[i]!);
+      }
+      folded = { solid: null, layers: combined };
+    }
+  }
   memo.set(element, folded);
   return folded;
+}
+
+function resolveStackSurfaces(stack: Stack, canvases: readonly RGB[], resolvedByStack: Map<Stack, RGB[]>): RGB[] {
+  const cached = resolvedByStack.get(stack);
+  if (cached !== undefined) return cached;
+  let found: RGB[];
+  if (stack.solid !== null) {
+    found = [stack.solid];
+  } else {
+    found = [];
+    const stackLayers = stack.layers;
+    for (let c = 0; c < canvases.length; c += 1) {
+      let surface = canvases[c]!;
+      for (let l = 0; l < stackLayers.length; l += 1) {
+        surface = over(stackLayers[l]!, surface);
+      }
+      let dup = false;
+      for (let k = 0; k < found.length; k += 1) {
+        const one = found[k]!;
+        if (one.r === surface.r && one.g === surface.g && one.b === surface.b) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) found.push(surface);
+    }
+  }
+  resolvedByStack.set(stack, found);
+  return found;
 }
 
 /** Reads the surfaces under nodes of one document over each of its canvases (`pageCanvases`): each
  * element's styles once per pass, then plain arithmetic per canvas. Equal surfaces come back once. */
 export function surfaceReader(doc: Document): (node: Node | null) => RGB[] {
   const canvases = pageCanvases(doc);
+  const defaultSurfaces = [canvases[0]!];
   const memo: StackMemo = new Map();
+  const resolvedByStack = new Map<Stack, RGB[]>();
+  const colorCache = new Map<string, RGBA | null>();
   return (node) => {
     const element = elementOf(node);
-    if (!element) return [canvases[0]!];
-    const stack = stackUnder(element, memo);
-    if (stack.solid) return [stack.solid];
-    const found: RGB[] = [];
-    for (const canvas of canvases) {
-      const surface = stack.layers.reduce((color, layer) => over(layer, color), canvas);
-      if (!found.some((one) => one.r === surface.r && one.g === surface.g && one.b === surface.b)) found.push(surface);
+    if (!element) return defaultSurfaces;
+    const stack = stackUnder(element, memo, undefined, colorCache);
+    return resolveStackSurfaces(stack, canvases, resolvedByStack);
+  };
+}
+
+/** Reads both the surface stack and text ink of a node with a single `getComputedStyle` per element
+ * and per-pass parsed-color caching, avoiding duplicate style queries when painting many Find ranges. */
+export function surfaceAndInkReader(doc: Document): {
+  readSurfaces: (node: Node | null) => RGB[];
+  readInk: (node: Node | null, surface: RGB) => RGB;
+} {
+  const canvases = pageCanvases(doc);
+  const defaultSurfaces = [canvases[0]!];
+  const memo: StackMemo = new Map();
+  const styleMemo = new Map<Element, CSSStyleDeclaration>();
+  const resolvedByStack = new Map<Stack, RGB[]>();
+  const colorCache = new Map<string, RGBA | null>();
+  const parseColor = (raw: string): RGBA | null => {
+    let parsed = colorCache.get(raw);
+    if (parsed === undefined) {
+      parsed = parseComputedColor(raw);
+      colorCache.set(raw, parsed);
     }
-    return found;
+    return parsed;
+  };
+  return {
+    readSurfaces: (node) => {
+      const element = elementOf(node);
+      if (!element) return defaultSurfaces;
+      const stack = stackUnder(element, memo, styleMemo, colorCache);
+      return resolveStackSurfaces(stack, canvases, resolvedByStack);
+    },
+    readInk: (node, surface) => {
+      const element = elementOf(node);
+      if (!element) return readableInk(surface);
+      let style = styleMemo.get(element);
+      if (style === undefined) {
+        const view = element.ownerDocument.defaultView;
+        if (!view) return readableInk(surface);
+        style = view.getComputedStyle(element);
+        styleMemo.set(element, style);
+      }
+      const color = parseColor(style.color);
+      return color ? over(color, surface) : readableInk(surface);
+    },
   };
 }
 

@@ -1,3 +1,5 @@
+import CmuxNextDesignTestSupport
+import CmuxNextTestSupport
 import AppKit
 @testable import CmuxNextAgentPane
 import CmuxNextWakeups

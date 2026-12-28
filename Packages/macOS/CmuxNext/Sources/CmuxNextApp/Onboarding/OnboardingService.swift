@@ -89,7 +89,7 @@ final class OnboardingService {
     var classicMigrationRun: Task<ClassicMigrationOutcome, any Error>?
     private var classicRestoreProgressHandle: ClassicRestoreProgressHandle?
     lazy var classicRestoreProgress = ClassicRestoreProgressCoordinator(
-        waitingForWelcome: services.environment.noActivate || services.environment.relaunchBehind != nil,
+        waitingForWelcome: services.environment.noActivate || (services.environment.relaunchBehind != nil && services.environment.showsClassicWelcome),
         modal: { [weak self] in self?.setupModalController }, showPanel: { [weak self] progress in if let self, self.classicRestoreProgressHandle == nil { self.classicRestoreProgressHandle = ClassicImportStrings.restoringToast(in: self.services.windows.active?.window, progress: progress) } }, updatePanel: { [weak self] progress in self?.classicRestoreProgressHandle?.update(progress) }, dismissPanel: { [weak self] in self?.classicRestoreProgressHandle?.dismiss(); self?.classicRestoreProgressHandle = nil })
 
     /// Keep in Sync's watches (imported cookies' too); `start` also seeds each profile's omnibar with its imported pages.
@@ -104,7 +104,7 @@ final class OnboardingService {
     private(set) lazy var signInHarnesses = SettingsHarnesses(environment: { [weak services] in services.flatMap(QuitAgents.environment) },
         openTerminal: { [weak self] line in await self?.openSignIn(line) ?? false }, openSignInPage: { [weak self] url, hosts in self?.openSignInPage(url, hosts) }, personOnlyMessage: { RefusalStrings.personOnlyFromPage })
     /// Settings > Agents' cmux Tools card: `agents.cmuxMcp` and `cmux setup mcp`'s report.
-    private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings })
+    private(set) lazy var agentTools = AgentToolsCLISource(cli: { [bundled = services.bundledCLI] in await bundled.resolve() }, settings: { [weak services] in services?.settings }, rememberedPath: { LoginEnvironment.shared.rememberedPath() })
     /// Make cmux Yours' choices over the settings owner (each pick one publish; the reload applies density's tokens); unset Opacity reads the window's.
     private(set) lazy var firstRunChoices = FirstRunChoicesSettingsSource(settings: { [weak services] in services?.settings },
         windowOpacity: { [weak services] in (services?.windows.active?.themeScope ?? ThemeScope.app).shownWindowOpacity })

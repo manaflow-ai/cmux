@@ -1,12 +1,9 @@
-import CmuxNextActions
+import CmuxNextActions; import CmuxNextCompat
 public import Foundation
 public import Observation
 import os
 
-/// The home session's sidebar document as this app shows it
-/// (`sidebar-doc-v1`). The daemon owns the document; this store keeps the
-/// client mirror (`SidebarMirror`: confirmed document plus pending intents,
-/// ordered and judged by the Rust reducer) and the records the rows draw.
+/// The home session's sidebar document (`sidebar-doc-v1`): client mirror (`SidebarMirror`) + records.
 /// Every move is one intent: applied to the mirror at once, sent as one
 /// `sidebar.move` (or pin, unpin, apply) with an idempotency key, settled
 /// by the daemon's echoed batch, and undone with the inverse the daemon
@@ -14,20 +11,19 @@ import os
 /// refetches the document.
 @Observable @MainActor
 public final class SidebarDocStore {
-    /// The records of the confirmed document.
-    public private(set) var records = SidebarDocRecords()
-    /// Changes whenever what the sidebar draws may have changed (a load, a
-    /// batch, an intent): the bridge rebuilds its rows on it.
+    @ObservationIgnored private var storedRecords = SidebarDocRecords()
+    /// The records of the confirmed document (mutated via `withMutation` to skip O(N) dictionary `==` on writes).
+    public var records: SidebarDocRecords {
+        access(keyPath: \.records)
+        return storedRecords
+    }
+    /// Changes whenever what the sidebar draws may have changed (load, batch, intent).
     public private(set) var version: UInt64 = 0
-    /// Moves when a batch folded or opened groups and changed nothing else
-    /// (`lastFolds`): no row is rebuilt for a fold, each window applies it to
-    /// its own rows (plans/cmux-next/state-ownership-DESIGN.md).
+    /// Moves when a batch only folded/opened groups (`lastFolds`): no row rebuild (state-ownership-DESIGN.md).
     public private(set) var foldRevision: UInt64 = 0
     /// The groups the last fold-only batch folded (id to `collapsed`).
     @ObservationIgnored public private(set) var lastFolds: [String: Bool] = [:]
-    /// Each group's confirmed fold, read without observation: the sidebar maps a group's
-    /// `collapsed` from it, so a fold's echo rebuilds nothing (`SidebarDocProjection` keeps the
-    /// fold it was built with).
+    /// Each group's confirmed fold, read without observation so a fold echo rebuilds nothing.
     @ObservationIgnored public private(set) var groupFolds: [String: Bool] = [:]
     /// Sidebar document phase paired with its projection (`!isActive && shown != nil` and `isProvisional && !isActive` are unrepresentable).
     public nonisolated enum DocPhase: Equatable, Sendable, CustomStringConvertible {
@@ -184,11 +180,11 @@ public final class SidebarDocStore {
     /// Whether the daemon can use the document at all.
     public var isSupported: Bool { remote?.isAvailable ?? false }
 
-    /// Shows the launch snapshot's document (`sidebar_doc`) before the daemon answers (only before first load).
+    /// Shows the launch snapshot's document (`sidebar_doc`) before the daemon answers.
     @discardableResult
     public func loadProvisional(_ data: Data) -> Bool {
         guard !isActive, !loading, let records = try? SidebarDocRecords(document: data), mirror.load(data) != nil else { return false }
-        self.records = records
+        withMutation(keyPath: \.records) { storedRecords = records }
         groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
         transitionDoc(.provisional(nil)); bump(); return true
     }
@@ -218,7 +214,7 @@ public final class SidebarDocStore {
                 if self?.finishLoad() == true { self?.refresh() }
                 self?.resumeIfSettled()
             }
-            guard let data = try? await remote.get(), let records = try? SidebarDocRecords(document: data), let self,
+            guard let data = try? await remote.get(), let records = await SidebarDocRecords.decodeDocument(data), let self,
                   let dropped = mirror.load(data) else {
                 // Retry bounded times for unanswered changes or a timed-out first load under launch load (Lawrence 2026-10-29).
                 let firstLoad = self.map { if case .live = $0.storedDocPhase { false } else { true } } ?? false
@@ -237,7 +233,7 @@ public final class SidebarDocStore {
             self.settlePendingChief(done)
             for key in done.union(held) { self.pendingRecords.remove(key) }
             self.unanswered.subtract(answering)
-            self.records = records
+            self.withMutation(keyPath: \.records) { self.storedRecords = records }
             self.groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
             if case .live = self.storedDocPhase {} else { self.transitionDoc(.live(self.storedDocPhase.shown)) }
             self.bump(); self.placements.settle(done.union(held), touched: true, ask: self.drawnRefs)
@@ -280,8 +276,11 @@ public final class SidebarDocStore {
             if settled { bump() }
         case .refetch: return refresh()
         case .applied(let revision):
-            let folds = records.apply(batch: data)
-            if let revision { records.revision = revision }
+            let folds = withMutation(keyPath: \.records) {
+                let applied = storedRecords.apply(batch: data)
+                if let revision { storedRecords.revision = revision }
+                return applied
+            }
             guard let folds, !settled else {
                 groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
                 return bump()
@@ -405,13 +404,12 @@ public final class SidebarDocStore {
     /// `group.update` with the value, not a toggle, so fast clicks each send what they show, and it
     /// rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it, never for silence.
     public func setGroupCollapsed(_ group: String, _ collapsed: Bool, refused: @escaping @MainActor () -> Void) {
-        let ops: [[String: Any]] = [["op": "group.update", "id": Self.item(group: GroupID(group), in: records), "patch": ["collapsed": collapsed]]]
-        guard let data = try? JSONSerialization.data(withJSONObject: ops) else { return refused() }
-        let intent = SidebarMirrorIntent.apply(data, key: Self.newKey())
+        let intent = SidebarMirrorIntent.groupCollapsed(itemID: Self.item(group: GroupID(group), in: records),
+                                                        collapsed: collapsed, key: Self.newKey())
         folds.sent(intent.idempotencyKey, group: group, collapsed: collapsed, refused: refused)
         do {
             try submit(intent, title: Self.moveTitle, undoable: false, redraws: false) { remote, key, stamped in
-                try await remote.apply(ops: stamped ?? data, key: key)
+                try await remote.apply(ops: stamped ?? intent.ops, key: key)
             }
         } catch {
             // Refused at once (the document is not active, or the mirror refuses it): say why, as a later refusal does (#26382).
@@ -423,7 +421,7 @@ public final class SidebarDocStore {
     /// Sends reducer ops (`[{op: ...}]`, JSON objects) as one `sidebar.apply`:
     /// group edits, adopt-then-move. `undoable` false (a collapse) puts no undo step.
     public func send(ops: [[String: Any]], title: String, undoable: Bool = true) {
-        guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
+        guard !ops.isEmpty, let data = JSONCoders.jsonData(foundation: ops, fragmentsAllowed: false) else { return }
         send(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
             try await remote.apply(ops: stamped ?? data, key: key)
         }
@@ -441,7 +439,7 @@ public final class SidebarDocStore {
     /// its message instead of showing it, so an automation caller gets the
     /// error. A later daemon refusal still shows in the refusal HUD.
     public func sendChecked(ops: [[String: Any]], title: String, undoable: Bool = true) throws(SidebarDocSendRefusal) {
-        guard !ops.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ops) else { return }
+        guard !ops.isEmpty, let data = JSONCoders.jsonData(foundation: ops, fragmentsAllowed: false) else { return }
         try submit(.apply(data, key: Self.newKey()), title: title, undoable: undoable) { remote, key, stamped in
             try await remote.apply(ops: stamped ?? data, key: key)
         }

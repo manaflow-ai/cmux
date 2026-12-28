@@ -133,20 +133,32 @@ function fromEnvelope(root: unknown): Walkthrough | undefined {
   }
 }
 
+const toolWalkthroughCache = new WeakMap<
+  Tool,
+  { output: string; status: Tool["status"]; result: Walkthrough | undefined }
+>();
+
 /// The walkthrough a finished call printed, read from its output as it came or from inside the
 /// JSON envelope a harness wrapped it in. Cheap for every other call: it looks for the mark first.
 /// Never throws: a call's output is any text a tool printed, and turn shaping must not fail on it.
 export function toolWalkthrough(tool: Tool | undefined): Walkthrough | undefined {
   const output = tool?.output;
-  if (!output || tool.status !== "completed" || !output.includes("cmux.walkthrough")) return undefined;
+  if (!tool || !output || tool.status !== "completed" || !output.includes("cmux.walkthrough")) return undefined;
+  const cached = toolWalkthroughCache.get(tool);
+  if (cached && cached.output === output && cached.status === tool.status) return cached.result;
+  let result: Walkthrough | undefined;
   try {
     const direct = fromText(output);
-    if (direct) return direct;
-    const trimmed = output.trim();
-    return /^[[{]/.test(trimmed) ? fromEnvelope(JSON.parse(trimmed)) : undefined;
+    if (direct) result = direct;
+    else {
+      const trimmed = output.trim();
+      result = /^[[{]/.test(trimmed) ? fromEnvelope(JSON.parse(trimmed)) : undefined;
+    }
   } catch {
-    return undefined;
+    result = undefined;
   }
+  toolWalkthroughCache.set(tool, { output, status: tool.status, result });
+  return result;
 }
 
 /// The last walkthrough among a turn's rows: the one the turn ends on, after any fix it made.

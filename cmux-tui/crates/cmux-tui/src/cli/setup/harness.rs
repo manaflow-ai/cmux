@@ -19,6 +19,7 @@
 //! undo, so this task writes nothing: each harness is `ok` or `needs_user`,
 //! and an outdated one names the command that updates it.
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -155,7 +156,7 @@ fn check(ids: &BTreeSet<String>) -> Result<(Vec<Value>, Value), Refusal> {
         .enable_all()
         .build()
         .map_err(|error| Refusal::Failed(format!("cmux: setup harness: {error}")))?;
-    let rows = runtime.block_on(health(&cfg, &ids));
+    let rows = runtime.block_on_erased(health(&cfg, &ids));
     let saved = saved();
     let harnesses: Vec<Value> =
         rows.into_iter().map(|row| report(&cfg, &configured, &saved, row)).collect();

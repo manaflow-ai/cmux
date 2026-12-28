@@ -286,6 +286,6 @@ package nonisolated struct RecoveryDraftFiles {
         } catch {
             return nil
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(hasher.finalize())
     }
 }

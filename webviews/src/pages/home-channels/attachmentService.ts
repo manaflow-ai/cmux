@@ -7,6 +7,7 @@
 // show under any page policy (the app's page scheme allows `img-src data:` only). A video plays
 // from a short-lived URL on the daemon's listener, which answers byte ranges (seeking); a page
 // whose policy has no `media-src` for that origin (the app's page scheme today) cannot play it.
+import { utf8FatalDecoder } from "../../ui/utf8";
 import type { PageClient } from "../shared/pageClient";
 import type { UploadSource } from "./textUpload";
 import { imageSize, MAX_DECODE_PIXELS, MAX_UNSIZED_DECODE_BYTES } from "../../agent-session/acpmux/composer/imageWork";
@@ -101,10 +102,9 @@ export function looksLikeText(bytes: Uint8Array, complete: boolean): boolean {
     if (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d && byte !== 0x1b) controls += 1;
   }
   if (controls * 100 > Math.max(bytes.length, 1)) return false;
-  const decoder = () => new TextDecoder("utf-8", { fatal: true });
   for (let cut = 0; cut <= (complete ? 0 : Math.min(3, bytes.length)); cut += 1) {
     try {
-      decoder().decode(bytes.subarray(0, bytes.length - cut));
+      utf8FatalDecoder.decode(bytes.subarray(0, bytes.length - cut));
       return true;
     } catch {
       // try a shorter prefix: the last character may be cut

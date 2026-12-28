@@ -2,7 +2,7 @@
 //! shapes, and a path under a folder macOS protects is refused before it is opened.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-mod common;
+use crate::common;
 
 use base64::Engine as _;
 use cmux_browser_import::ops::{OPS, OpError, call, protected};

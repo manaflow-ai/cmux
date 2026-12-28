@@ -36,6 +36,17 @@ struct ChatEffortMenu: Equatable {
         }
     }
 
+    /// A held pick's levels (``HeldAgentPick``), the level its next message goes on with in force.
+    init?(held: HeldAgentPick) {
+        let choices = AgentNewChatChoices(harness: held.agent)
+        let efforts = choices.efforts(held.start)
+        guard !efforts.isEmpty else { return nil }
+        let defaultLevel = held.agent.defaultEffort(model: held.model)
+        optionID = choices.effortOptionID
+        current = held.effort
+        levels = efforts.map { Level(value: $0.id, name: $0.name, isDefault: $0.id == defaultLevel) }
+    }
+
     /// The chip's words: the level in force by its name, else the agent's raw value.
     var title: String? {
         guard let current else { return nil }

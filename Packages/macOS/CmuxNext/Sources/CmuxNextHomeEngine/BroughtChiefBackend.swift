@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import Foundation
 
 /// A backend the person brings, as the page sends it (`cmux.chief.backend.add`).

@@ -8,7 +8,6 @@
 //! that keyframe was dropped until the excess drained: ~270 ms in which a new share's first
 //! key presses showed nothing. Numbers: `cargo test -p cmux-encode --features openh264-source
 //! --release --test start_keyframe -- --include-ignored --nocapture`.
-#![cfg(feature = "openh264-source")]
 
 use cmux_encode::openh264::{OpenH264, OpenH264Api};
 use cmux_encode::{EncCfg, H264Encoder, I420};

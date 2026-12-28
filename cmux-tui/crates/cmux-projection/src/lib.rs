@@ -123,3 +123,74 @@ pub trait Fetch: Send + Sync {
         true
     }
 }
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+/// Encodes `bytes` as lowercase ASCII hex in a single allocation without `format!`.
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        let hi = HEX_LOWER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+        let lo = HEX_LOWER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+        out.push(hi);
+        out.push(lo);
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Encodes a 32-byte digest as lowercase ASCII hex into a stack buffer (zero heap allocation).
+pub(crate) fn hex_32_buf(bytes: &[u8; 32]) -> [u8; 64] {
+    let mut out = [b'0'; 64];
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if let Some(dst) = out.get_mut(idx * 2..idx * 2 + 2)
+            && let (Some(&hi), Some(&lo)) =
+                (HEX_LOWER.get(usize::from(byte >> 4)), HEX_LOWER.get(usize::from(byte & 0x0f)))
+        {
+            dst.copy_from_slice(&[hi, lo]);
+        }
+    }
+    out
+}
+
+#[inline]
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Decodes a 64-byte ASCII hex digest into `[u8; 32]`.
+pub(crate) fn unhex_32(text: &str) -> Option<[u8; 32]> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (dst, &[hi_b, lo_b]) in out.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        let hi = hex_nibble(hi_b)?;
+        let lo = hex_nibble(lo_b)?;
+        *dst = (hi << 4) | lo;
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod hex_tests {
+    use super::*;
+
+    #[test]
+    fn hex_helpers_round_trip_and_reject_invalid() {
+        let sample: [u8; 32] =
+            std::array::from_fn(|i| u8::try_from(i.wrapping_mul(9)).unwrap_or(0));
+        let lower = hex_lower(&sample);
+        let buf = hex_32_buf(&sample);
+        assert_eq!(std::str::from_utf8(&buf).ok(), Some(lower.as_str()));
+        assert_eq!(unhex_32(&lower), Some(sample));
+        assert_eq!(unhex_32(&lower.to_ascii_uppercase()), Some(sample));
+        assert_eq!(unhex_32("short"), None);
+        assert_eq!(unhex_32(&format!("zz{}", lower.get(2..).unwrap_or_default())), None);
+    }
+}

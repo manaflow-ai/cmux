@@ -6,18 +6,27 @@ export const RENDER_FRAME_URL = ARTIFACT_FRAME_URL;
 
 /// The offline sandboxed render endpoint for the current agent pane origin (WebKit or Chromium).
 /// Never returns an endpoint on `cmux.artifacts` or non-agent origins.
+let cachedRenderHref: string | undefined;
+let cachedRenderEndpoint: string | undefined;
+
 export function renderFrameURL(): string | undefined {
   if (typeof location === "undefined") return undefined;
+  const href = location.href;
+  if (href === cachedRenderHref) return cachedRenderEndpoint;
+  let endpoint: string | undefined;
   try {
-    const page = new URL(location.href);
-    if (page.username || page.password || page.port) return undefined;
-    const host = page.hostname.toLowerCase();
-    if (page.protocol === "cmux-agent:" && host === "pane") return ARTIFACT_FRAME_URL;
-    if (page.protocol === "cmux-page:" && host === "cmux.agent") return SHARED_ARTIFACT_FRAME_URL;
+    const page = new URL(href);
+    if (!page.username && !page.password && !page.port) {
+      const host = page.hostname.toLowerCase();
+      if (page.protocol === "cmux-agent:" && host === "pane") endpoint = ARTIFACT_FRAME_URL;
+      else if (page.protocol === "cmux-page:" && host === "cmux.agent") endpoint = SHARED_ARTIFACT_FRAME_URL;
+    }
   } catch {
-    return undefined;
+    endpoint = undefined;
   }
-  return undefined;
+  cachedRenderHref = href;
+  cachedRenderEndpoint = endpoint;
+  return endpoint;
 }
 
 /// Whether this agent pane can frame render cards on its native offline endpoint.

@@ -3,7 +3,7 @@ import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextDictation
-import CmuxNextErrorJournal
+import CmuxNextErrorCapture
 public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
@@ -348,7 +348,7 @@ public final class AgentPaneView: NSView {
             webHost = .own(legacyWebView)
             dictation = AgentPaneDictation(evaluate: { [weak legacyWebView] script in legacyWebView?.evaluateJavaScript(script, completionHandler: nil) })
         }
-        super.init(frame: .zero)
+        super.init(frame: .zero); model.tabFollower.follow(self)
         if let legacyWebView = madeOwnWebView {
             WebBundleServedViews.shared.coverReloads(of: legacyWebView, with: self) // a web update swaps in under a picture
         } else if let wk = page?.webKitViewIfLoaded {
@@ -627,7 +627,7 @@ public final class AgentPaneView: NSView {
 
     /// Stops the page (and its WebSocket) for good; call when the tab closes.
     public func close() {
-        model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
+        model.tabFollower.stop(); model.pageClosed = true // it leaves the live pages (``AgentPageLiveness``)
         // A closed page must not notify the pane that used to host it after it leaves.
         onNativeToolOwnerChange = nil
         // A closed chat leaves its crash group: a sibling's Reload must not reload it.

@@ -1,6 +1,7 @@
 // The preview of an HTML block (README badges, <details>, <p align="center"><img></p>): parsed
 // inertly and rebuilt from an allowlist, so a markdown file cannot run script or load anything but
 // its own images in the page. The editor keeps the HTML source verbatim; this is display only.
+import { sharedDOMParser } from "../../ui/domParser";
 const TAGS = new Set([
   "a",
   "abbr",
@@ -75,7 +76,7 @@ export function htmlPreview(
   imageURL: (src: string) => string,
   blockedImage?: (src: string, alt: string) => HTMLElement,
 ): DocumentFragment | null {
-  const parsed = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html").body;
+  const parsed = (sharedDOMParser() ?? new DOMParser()).parseFromString(`<body>${html}</body>`, "text/html").body;
   const fragment = document.createDocumentFragment();
   copyChildren(parsed, fragment, imageURL, blockedImage);
   return fragment.childNodes.length ? fragment : null;

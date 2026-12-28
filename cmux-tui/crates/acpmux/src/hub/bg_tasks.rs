@@ -399,9 +399,9 @@ impl Hub {
     /// The environment the chat's agent runs with, so a task sees what the agent's own shell
     /// sees whatever its harness passes an MCP server (Codex passes only a few names): built by
     /// the launch's own builder (`agent::harness_command`) from the profile as a spawn builds it
-    /// now (`Hub::spawn_profile_for`: defaults, preset, chat store, session env, expansions).
+    /// now (`Hub::read_profile_for`: defaults, preset, chat store, session env, expansions).
     /// That is the env the agent wakes with, since a hibernated agent starts again from it.
-    pub(super) async fn bg_env(
+    pub(in crate::hub) async fn bg_env(
         &self,
         session: &Session,
         meta: &SessionMeta,
@@ -412,7 +412,7 @@ impl Hub {
                 .map_err(RpcError::invalid_params)?;
             (profile, cfg.defaults_for(&meta.harness))
         };
-        let profile = self.spawn_profile_for(meta, &profile, &defaults.env).await?;
+        let profile = self.read_profile_for(meta, &profile, &defaults.env).await?;
         let at = Some((session.id.as_str(), meta.name.as_str()));
         let (cmd, scratch) =
             crate::agent::harness_command_ready(&meta.harness, &profile, &meta.cwd, None, at)

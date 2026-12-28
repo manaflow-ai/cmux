@@ -1,5 +1,6 @@
 [package]
 name = "cmux-cookie-sync"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -39,17 +40,12 @@ notify = { workspace = true, optional = true }
 tempfile = "3"
 
 [[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["full"]
+
+# Installs a process-wide #[global_allocator] to measure heap bytes; must run alone.
+[[test]]
 name = "cost"
-required-features = ["full"]
-
-[[test]]
-name = "ffi"
-required-features = ["full"]
-
-[[test]]
-name = "newer"
-required-features = ["full"]
-
-[[test]]
-name = "rules"
+path = "tests/cost.rs"
 required-features = ["full"]

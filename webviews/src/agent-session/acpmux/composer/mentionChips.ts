@@ -13,7 +13,9 @@ import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/
 export const MENTION_CHIP_CLASS = "acpmux-mention-chip";
 
 /// The switch's attribute on the composer box (ComposerBox.tsx).
-const V2_BOX = "[data-composer-v2]";
+const V2_ATTR = "data-composer-v2";
+const V2_BOX = `[${V2_ATTR}]`;
+const COMPOSER_BOX = ".acpmux-composer-box";
 
 const key = new PluginKey<DecorationSet>("acpmuxMentionChips");
 
@@ -82,11 +84,15 @@ function decorateAll(doc: ProseNode): DecorationSet {
 
 /// Marks each `@` mention in the draft while the composer box carries the refresh's attribute.
 export function mentionChipsPlugin(): Plugin {
-  // Per editor ($prose makes one plugin per editor): whether its box has the refresh on, read on
-  // each view update (one `closest` walk, the box's depth) and when the view is made.
+  // Per editor ($prose makes one plugin per editor): cache the surrounding composer box so each
+  // keystroke reads `hasAttribute` in O(1) instead of walking ancestors to `<html>` with `closest`.
   let on = false;
+  let composerBox: Element | null = null;
   const read = (view: EditorView) => {
-    const now = view.dom.closest(V2_BOX) !== null;
+    if (!composerBox || !composerBox.isConnected || !composerBox.contains(view.dom)) {
+      composerBox = view.dom.closest(COMPOSER_BOX);
+    }
+    const now = composerBox ? composerBox.hasAttribute(V2_ATTR) : view.dom.closest(V2_BOX) !== null;
     if (now === on) return;
     on = now;
     // Draw (or drop) the chips with no transaction: the same state, its decorations read again.

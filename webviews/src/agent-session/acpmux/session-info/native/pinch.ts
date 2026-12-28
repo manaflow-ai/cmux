@@ -50,7 +50,7 @@ export function reportPinch(view: Window, post: (pinch: Pinch) => void): () => v
   const schedule = () => {
     if (!frame) frame = view.requestAnimationFrame(measure);
   };
-  view.visualViewport?.addEventListener("resize", schedule);
+  view.visualViewport?.addEventListener("resize", schedule, { passive: true });
   view.visualViewport?.addEventListener("scroll", schedule, { passive: true });
   measure();
   return () => {

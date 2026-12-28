@@ -208,8 +208,11 @@ export function QuickModelMenu({
         const width = popupNode.getBoundingClientRect().width;
         if (width <= widest) return;
         widest = width;
-        // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
-        popupNode.style.minWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+        const nextMinWidth = `min(${width}px, var(--available-width, calc(100vw - 24px)))`;
+        return () => {
+          // Capped by the pane's room (min-width beats max-width), so a narrowing pane or a first reading before the boundary applies stays inside.
+          popupNode.style.minWidth = nextMinWidth;
+        };
       });
     },
     [holdsWidth, railEdges],
@@ -585,20 +588,16 @@ export function QuickModelMenu({
     builtinEmail ||
     (!accounts.list?.active && !accounts.picked && signInName(menu.signIn)) ||
     login;
-  const mergedAccountGroups = useMemo(
-    () =>
-      accounts.list
-        ? mergePickerAccounts({
-            list: accounts.list,
-            scope: effectiveAccountFamily ?? shown?.id,
-            accountEmails,
-            builtinEmail,
-            builtinSignedIn: builtinMeta?.signedIn ?? true,
-            includeBuiltin: builtinMeta?.signedIn !== false || !accounts.list.active,
-          })
-        : [],
-    [accounts.list, effectiveAccountFamily, shown?.id, accountEmails, builtinEmail, builtinMeta?.signedIn],
-  );
+  const mergedAccountGroups = accounts.list
+    ? mergePickerAccounts({
+        list: accounts.list,
+        scope: effectiveAccountFamily ?? shown?.id,
+        accountEmails,
+        builtinEmail,
+        builtinSignedIn: builtinMeta?.signedIn ?? true,
+        includeBuiltin: builtinMeta?.signedIn !== false || !accounts.list.active,
+      })
+    : [];
   const groupDisplayName = (group: MergedPickerAccountGroup): string => {
     const custom = group.members
       .map((member) =>
@@ -848,9 +847,9 @@ export function QuickModelMenu({
             const index = before + offset;
             const value = valueOf(choice);
             // The provider the row lands, at the trailing edge; a searched row with no harness heading also names its harness.
+            const providerDetail = choice.hint ?? choice.provider;
             const detail =
-              [groups ? undefined : choice.harness, choice.hint ?? choice.provider].filter(Boolean).join(" · ") ||
-              undefined;
+              [groups ? undefined : choice.harness, providerDetail].filter(Boolean).join(" · ") || undefined;
             const twin = twins.has(choice);
             // The running model (or the one whose provider runs) of a started chat: "used here".
             const ran =

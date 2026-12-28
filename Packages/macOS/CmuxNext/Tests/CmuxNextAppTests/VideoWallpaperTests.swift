@@ -1,3 +1,4 @@
+import CmuxNextDesignTestSupport
 import AppKit
 import AVFoundation
 @testable import CmuxNextDesign

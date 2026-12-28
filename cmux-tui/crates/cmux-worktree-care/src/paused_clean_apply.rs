@@ -103,7 +103,7 @@ fn check(
         if !meta.is_dir() {
             return Err("build folder replaced".into());
         }
-        let deadline = std::time::Instant::now() + crate::inventory::DATA_WALK;
+        let deadline = crate::inventory_fs::deadline_after(crate::inventory::DATA_WALK);
         crate::repository_boundary::check(root, &item.path, deadline)?;
     }
     Ok(meta.is_dir())

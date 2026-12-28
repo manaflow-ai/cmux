@@ -23,6 +23,9 @@
     "CmuxNextLinkOrder": {"layer": "core", "note": "the link order probe: empty outside a CMUX_LINK_ORDER_PROBE build"},
     "CmuxNextWorkspaceNaming": {"layer": "core"},
     "CmuxNextAgentPanePlacement": {"layer": "core", "note": "the right-column placement rule and subagent pane tracker, out of AgentPane"},
+    "CmuxNextAgentGit": {"layer": "core", "note": "pure Foundation git request, write, stage, discard, pull request, hunk, and review-thread models, out of AgentPane"},
+    "CmuxNextPageContract": {"layer": "core", "note": "pure Foundation JSONValue and PageProvider/PageError/PageSubscription/PageResource protocol types, out of Settings"},
+    "CmuxNextErrorCapture": {"layer": "core", "note": "error redaction and WebKit page console error capture, out of ErrorJournal"},
 
     "CmuxNextDaemon": {"layer": "service"},
     "CmuxNextDaemonService": {"layer": "service", "plan": "drop AgentPane, Apps, Bridge, Layout: lift the shared types to Core or a protocol seam"},

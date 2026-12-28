@@ -25,6 +25,10 @@ use std::time::Duration;
 /// How often an active Antigravity chat checks its running subagents' `transcript.jsonl` files.
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long the 1 s tailer reuses projected stores for an adopted session whose `launch_env` is
+/// not yet recorded in this daemon, avoiding per-second config/stat/profile-key work.
+const ADOPTED_HOMES_TTL: Duration = Duration::from_secs(30);
+
 /// Minimum interval between telemetry-only `subagent_progress` emissions for one running child
 /// (state transitions and newly discovered `parentMessages` always emit immediately).
 const TELEMETRY_THROTTLE: Duration = Duration::from_secs(3);
@@ -38,6 +42,13 @@ const TAIL_BYTES: u64 = 128 * 1024;
 /// Maximum poll ticks spent solely waiting to discover a `conversationId` for unlinked foreground
 /// Antigravity subagents when no linked child is running.
 const MAX_UNLINKED_POLL_TICKS: u32 = 15;
+
+/// Maximum cached child transcript descriptors held open by one session tailer.
+const MAX_CACHED_FILES: usize = 32;
+
+/// Initial and maximum backoff intervals when a child transcript does not yet exist on disk.
+const MISSING_BACKOFF_INITIAL: Duration = Duration::from_secs(1);
+const MISSING_BACKOFF_MAX: Duration = Duration::from_secs(30);
 
 /// Active per-(Hub, session) tailer keys so at most one tailer runs per session.
 fn active_tailers() -> &'static StdMutex<HashSet<(usize, String)>> {
@@ -110,6 +121,36 @@ pub(super) struct TailEntry {
     emitted: Option<ProgressKey>,
     emitted_parent_messages: HashSet<(u64, usize)>,
     last_progress_at: Option<tokio::time::Instant>,
+    /// Already-verified transcript file kept open across poll ticks while the child runs,
+    /// avoiding repeated root canonicalization and `O_NOFOLLOW` directory walks every second.
+    pub(super) open_file: Option<std::fs::File>,
+    /// Index into `homes` that last opened this child's transcript, tried first on reopen.
+    preferred_home: Option<usize>,
+    /// Consecutive poll attempts that found no transcript under any candidate home.
+    pub(super) miss_streak: u32,
+    /// Earliest poll instant to retry opening a missing transcript.
+    pub(super) next_open_at: Option<tokio::time::Instant>,
+    /// Candidate `homes` snapshot at the last miss so adding/changing a store retries immediately.
+    last_miss_homes: Vec<PathBuf>,
+    /// True when a telemetry-only update was deferred by [`TELEMETRY_THROTTLE`] and must still
+    /// flush once the window elapses even if no new bytes are appended.
+    pending_telemetry: bool,
+}
+
+impl TailEntry {
+    fn reset_for_conversation(&mut self, conv_id: String) {
+        self.conversation_id = conv_id;
+        self.tail = TranscriptTail::default();
+        self.emitted = None;
+        self.emitted_parent_messages.clear();
+        self.last_progress_at = None;
+        self.open_file = None;
+        self.preferred_home = None;
+        self.miss_streak = 0;
+        self.next_open_at = None;
+        self.last_miss_homes.clear();
+        self.pending_telemetry = false;
+    }
 }
 
 /// One change discovered while polling a child transcript off the async runtime.
@@ -121,17 +162,15 @@ struct Delta {
     parent_messages: Vec<ParentMessage>,
 }
 
-/// Inspects `<home>/brain/<conv_id>/.system_generated/logs/transcript.jsonl` across candidate
-/// Antigravity stores using [`TranscriptTail`] and returns its latest snapshot.
-pub(super) fn inspect_transcript(
-    homes: &[PathBuf],
+fn inspect_transcript_with_roots(
+    roots: &[(usize, super::super::media_read::VerifiedRoot)],
     conv_id: &str,
     parent_id: Option<&str>,
 ) -> Snapshot {
     if !super::super::subagent_transcript::plain_id(conv_id) {
         return Snapshot::default();
     }
-    let Some(mut file) = open_child_transcript(homes, conv_id) else {
+    let Some((_, mut file)) = open_child_transcript_from(roots, None, conv_id) else {
         return Snapshot::default();
     };
     let mut tail = TranscriptTail::default();
@@ -149,10 +188,11 @@ fn reconcile_children(
     parent_id: Option<&str>,
     children: Vec<(String, String, Option<u64>)>,
 ) -> (Vec<Ended>, bool) {
+    let roots = open_verified_roots(homes);
     let mut ended = Vec::new();
     let mut still_running = false;
     for (id, conv_id, started_at) in children {
-        let snap = inspect_transcript(homes, &conv_id, parent_id);
+        let snap = inspect_transcript_with_roots(&roots, &conv_id, parent_id);
         match snap.state {
             ChildState::Running => {
                 still_running = true;
@@ -232,6 +272,7 @@ impl Hub {
         handle.spawn(async move {
             let mut guard = TailerGuard { key: Some(key) };
             let mut tails: HashMap<String, TailEntry> = HashMap::new();
+            let mut adopted_homes: Option<(std::time::Instant, Vec<PathBuf>)> = None;
             let mut unlinked_only_ticks: u32 = 0;
             loop {
                 let (Some(hub), Some(session)) = (hub_weak.upgrade(), session_weak.upgrade())
@@ -241,7 +282,13 @@ impl Hub {
                 if hub.stopping.load(Ordering::SeqCst) {
                     break;
                 }
-                let keep = hub.poll_antigravity_subagents(&session, &mut tails).await;
+                let keep = hub
+                    .poll_antigravity_subagents_inner(
+                        &session,
+                        &mut tails,
+                        Some(&mut adopted_homes),
+                    )
+                    .await;
                 let keep = if keep {
                     let has_linked = !session
                         .subagents
@@ -293,6 +340,15 @@ impl Hub {
         session: &Session,
         tails: &mut HashMap<String, TailEntry>,
     ) -> bool {
+        self.poll_antigravity_subagents_inner(session, tails, None).await
+    }
+
+    async fn poll_antigravity_subagents_inner(
+        &self,
+        session: &Session,
+        tails: &mut HashMap<String, TailEntry>,
+        adopted_homes: Option<&mut Option<(std::time::Instant, Vec<PathBuf>)>>,
+    ) -> bool {
         if session.purged.load(Ordering::SeqCst) {
             return false;
         }
@@ -308,7 +364,25 @@ impl Hub {
         if running.is_empty() && (unlinked.is_empty() || parent_id.is_none()) {
             return false;
         }
-        let homes = self.antigravity_homes_for(session).await;
+        let has_launch_env = session.launch_env.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+        let homes = match (has_launch_env, adopted_homes) {
+            (true, Some(slot)) => {
+                *slot = None;
+                self.antigravity_homes_for(session).await
+            }
+            (false, Some(slot)) => {
+                if let Some((at, cached)) = slot.as_ref()
+                    && at.elapsed() < ADOPTED_HOMES_TTL
+                {
+                    cached.clone()
+                } else {
+                    let resolved = self.antigravity_homes_for(session).await;
+                    *slot = Some((std::time::Instant::now(), resolved.clone()));
+                    resolved
+                }
+            }
+            (_, None) => self.antigravity_homes_for(session).await,
+        };
         let mut newly_bound: Vec<(String, String)> = Vec::new();
         if !unlinked.is_empty()
             && let Some(parent_cid) = parent_id.clone()
@@ -360,22 +434,29 @@ impl Hub {
         let poll_now = tokio::time::Instant::now();
         let (updated_tails, deltas) = tokio::task::spawn_blocking(move || {
             let mut deltas = Vec::new();
+            let mut cached_files = work.values().filter(|e| e.open_file.is_some()).count();
+            let mut verified_roots: Option<Vec<(usize, super::super::media_read::VerifiedRoot)>> =
+                None;
             for (subagent_id, conv_id) in running {
                 if !super::super::subagent_transcript::plain_id(&conv_id) {
                     continue;
                 }
                 let entry = work.entry(subagent_id.clone()).or_default();
                 if entry.conversation_id != conv_id {
-                    entry.conversation_id = conv_id.clone();
-                    entry.tail = TranscriptTail::default();
-                    entry.emitted = None;
-                    entry.emitted_parent_messages.clear();
-                    entry.last_progress_at = None;
+                    if entry.open_file.is_some() {
+                        cached_files = cached_files.saturating_sub(1);
+                    }
+                    entry.reset_for_conversation(conv_id.clone());
                 }
-                let Some(mut file) = open_child_transcript(&homes, &conv_id) else {
-                    continue;
-                };
-                if entry.tail.poll_file(&mut file, parent_for_tail.as_deref()).is_err() {
+                if !poll_entry_file(
+                    entry,
+                    &homes,
+                    &mut verified_roots,
+                    &conv_id,
+                    parent_for_tail.as_deref(),
+                    poll_now,
+                    &mut cached_files,
+                ) {
                     continue;
                 }
                 let snap = entry.tail.snapshot().clone();
@@ -396,6 +477,9 @@ impl Hub {
                     .collect();
                 let progress_key = ProgressKey::from_snapshot(&snap);
                 let terminal = snap.state != ChildState::Running;
+                if terminal && entry.open_file.take().is_some() {
+                    cached_files = cached_files.saturating_sub(1);
+                }
                 let state_changed =
                     entry.emitted.as_ref().is_none_or(|prev| prev.state != progress_key.state);
                 let has_new_parent_messages = !new_parent_messages.is_empty();
@@ -409,6 +493,7 @@ impl Hub {
                     telemetry_changed && throttle_elapsed
                 };
                 if should_emit {
+                    entry.pending_telemetry = false;
                     for msg in &new_parent_messages {
                         entry.emitted_parent_messages.insert((msg.step, msg.call_index));
                     }
@@ -420,6 +505,8 @@ impl Hub {
                         snapshot: snap,
                         parent_messages: new_parent_messages,
                     });
+                } else if telemetry_changed && !throttle_elapsed {
+                    entry.pending_telemetry = true;
                 }
             }
             (work, deltas)
@@ -542,45 +629,44 @@ impl Hub {
         dirs
     }
 
-    /// Candidate Antigravity stores for `session`: an isolated `HOME` in the chat's spawn profile
-    /// env (when configured), followed by `hub.harness_homes().antigravity`.
+    /// Candidate Antigravity stores for `session`: an isolated `HOME` from the running agent's
+    /// recorded `launch_env` (avoiding config/stat/profile work on the 1 s poll loop), falling
+    /// back to [`Self::launch_env`] when the session has not launched in this daemon, followed by
+    /// `hub.harness_homes().antigravity`.
     pub(in crate::hub) async fn antigravity_homes_for(&self, session: &Session) -> Vec<PathBuf> {
-        let mut homes = Vec::with_capacity(2);
-        let meta = session.meta();
-        let resolved = {
-            let cfg = self.config.read().await;
-            super::super::resolve::session_profile_for_meta(&cfg, &meta)
-                .ok()
-                .map(|profile| (profile, cfg.defaults_for(&meta.harness)))
+        let isolated = match recorded_antigravity_home(session) {
+            Some(home) => home,
+            None => {
+                let meta = session.meta();
+                self.launch_env(&meta)
+                    .await
+                    .and_then(|(_, env)| env_antigravity_home(&env))
+                    .or_else(|| env_antigravity_home(&meta.session_env))
+            }
         };
-        let spawned_home = if let Some((profile, defaults)) = resolved {
-            self.read_profile_for(&meta, &profile, &defaults.env)
-                .await
-                .ok()
-                .and_then(|spawned| env_antigravity_home(&spawned.env))
-        } else {
-            None
-        };
-        if let Some(isolated) = spawned_home.or_else(|| env_antigravity_home(&meta.session_env)) {
-            homes.push(isolated);
-        }
-        let default_home = self.harness_homes().antigravity;
-        if !homes.contains(&default_home) {
-            homes.push(default_home);
-        }
-        homes
+        self.antigravity_homes_with(isolated)
     }
 
     /// Best-effort synchronous store lookup when no Tokio runtime is available.
-    pub(super) fn antigravity_homes_for_sync(&self, session: &Session) -> Vec<PathBuf> {
+    pub(in crate::hub) fn antigravity_homes_for_sync(&self, session: &Session) -> Vec<PathBuf> {
+        let isolated = match recorded_antigravity_home(session) {
+            Some(home) => home,
+            None => {
+                let meta = session.meta();
+                env_antigravity_home(&meta.session_env).or_else(|| {
+                    let cfg = self.config.try_read().ok()?;
+                    let profile =
+                        super::super::resolve::session_profile_for_meta(&cfg, &meta).ok()?;
+                    env_antigravity_home(&profile.env)
+                        .or_else(|| env_antigravity_home(&cfg.defaults_for(&meta.harness).env))
+                })
+            }
+        };
+        self.antigravity_homes_with(isolated)
+    }
+
+    fn antigravity_homes_with(&self, isolated: Option<PathBuf>) -> Vec<PathBuf> {
         let mut homes = Vec::with_capacity(2);
-        let meta = session.meta();
-        let isolated = env_antigravity_home(&meta.session_env).or_else(|| {
-            let cfg = self.config.try_read().ok()?;
-            let profile = super::super::resolve::session_profile_for_meta(&cfg, &meta).ok()?;
-            env_antigravity_home(&profile.env)
-                .or_else(|| env_antigravity_home(&cfg.defaults_for(&meta.harness).env))
-        });
         if let Some(isolated) = isolated {
             homes.push(isolated);
         }
@@ -623,6 +709,18 @@ impl Hub {
     }
 }
 
+/// Returns `Some(isolated)` when `session.launch_env` is recorded in this daemon (avoiding
+/// config/stat/profile projection), or `None` for sessions not yet launched here (e.g. adopted).
+fn recorded_antigravity_home(session: &Session) -> Option<Option<PathBuf>> {
+    let launched = session
+        .launch_env
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(env_antigravity_home)?;
+    Some(launched.or_else(|| session.read_meta(|m| env_antigravity_home(&m.session_env))))
+}
+
 fn env_antigravity_home(env: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
     env.get("HOME")
         .filter(|v| !v.contains('$'))
@@ -631,7 +729,27 @@ fn env_antigravity_home(env: &std::collections::BTreeMap<String, String>) -> Opt
         .map(|home| home.join(".gemini/antigravity-cli"))
 }
 
-fn open_child_transcript(homes: &[PathBuf], conv_id: &str) -> Option<std::fs::File> {
+fn missing_backoff(streak: u32) -> Duration {
+    let shift = streak.saturating_sub(1).min(5);
+    let secs = MISSING_BACKOFF_INITIAL.as_secs().saturating_mul(1u64 << shift);
+    Duration::from_secs(secs).min(MISSING_BACKOFF_MAX)
+}
+
+fn open_verified_roots(homes: &[PathBuf]) -> Vec<(usize, super::super::media_read::VerifiedRoot)> {
+    homes
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, home)| {
+            super::super::media_read::VerifiedRoot::open(home).ok().map(|root| (idx, root))
+        })
+        .collect()
+}
+
+fn open_child_transcript_from(
+    roots: &[(usize, super::super::media_read::VerifiedRoot)],
+    preferred_home: Option<usize>,
+    conv_id: &str,
+) -> Option<(usize, std::fs::File)> {
     let parts: [OsString; 5] = [
         "brain".into(),
         conv_id.into(),
@@ -639,12 +757,82 @@ fn open_child_transcript(homes: &[PathBuf], conv_id: &str) -> Option<std::fs::Fi
         "logs".into(),
         "transcript.jsonl".into(),
     ];
-    for home in homes {
-        if let Ok(file) = super::super::media_read::open_regular_below(home, &parts) {
-            return Some(file);
+    if let Some(pref) = preferred_home
+        && let Some((idx, root)) = roots.iter().find(|(idx, _)| *idx == pref)
+        && let Ok(file) = root.open_regular(&parts)
+    {
+        return Some((*idx, file));
+    }
+    for (idx, root) in roots {
+        if preferred_home == Some(*idx) {
+            continue;
+        }
+        if let Ok(file) = root.open_regular(&parts) {
+            return Some((*idx, file));
         }
     }
     None
+}
+
+/// Polls one `TailEntry`, reusing its already-verified `File` handle across ticks when still live
+/// (`links == 1`) and applying bounded backoff when the transcript does not yet exist.
+/// Returns `true` when the caller should inspect `entry.tail.snapshot()` for an emission.
+fn poll_entry_file(
+    entry: &mut TailEntry,
+    homes: &[PathBuf],
+    verified_roots: &mut Option<Vec<(usize, super::super::media_read::VerifiedRoot)>>,
+    conv_id: &str,
+    parent_id: Option<&str>,
+    poll_now: tokio::time::Instant,
+    cached_files: &mut usize,
+) -> bool {
+    if let Some(mut file) = entry.open_file.take() {
+        if let Ok(meta) = file.metadata()
+            && meta.is_file()
+            && super::super::media_read::file_links(&meta) == 1
+        {
+            if meta.len() == entry.tail.offset() {
+                entry.open_file = Some(file);
+                return entry.pending_telemetry;
+            }
+            let ok = entry.tail.poll_file(&mut file, parent_id).is_ok();
+            if ok && entry.tail.snapshot().state == ChildState::Running {
+                entry.open_file = Some(file);
+            } else {
+                *cached_files = cached_files.saturating_sub(1);
+            }
+            return ok;
+        }
+        // Unlinked or atomically replaced (`nlink == 0`): drop stale FD and reopen below.
+        *cached_files = cached_files.saturating_sub(1);
+    }
+    if entry.next_open_at.is_some_and(|at| poll_now < at) && entry.last_miss_homes == homes {
+        return false;
+    }
+    let roots = verified_roots.get_or_insert_with(|| open_verified_roots(homes));
+    let Some((home_idx, mut file)) =
+        open_child_transcript_from(roots, entry.preferred_home, conv_id)
+    else {
+        entry.miss_streak = entry.miss_streak.saturating_add(1);
+        entry.next_open_at = Some(poll_now + missing_backoff(entry.miss_streak));
+        if entry.last_miss_homes != homes {
+            entry.last_miss_homes = homes.to_vec();
+        }
+        return false;
+    };
+    entry.miss_streak = 0;
+    entry.next_open_at = None;
+    entry.last_miss_homes.clear();
+    entry.preferred_home = Some(home_idx);
+    let polled = match entry.tail.poll_file(&mut file, parent_id) {
+        Ok(polled) => polled,
+        Err(_) => return false,
+    };
+    if entry.tail.snapshot().state == ChildState::Running && *cached_files < MAX_CACHED_FILES {
+        entry.open_file = Some(file);
+        *cached_files += 1;
+    }
+    polled || entry.pending_telemetry || entry.emitted.is_none()
 }
 
 fn build_update(delta: &Delta, now_ms: u64) -> (&'static str, Value) {
@@ -737,3 +925,7 @@ mod resolve;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "antigravity_subagents_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "antigravity_subagents_cache_tests.rs"]
+mod cache_tests;

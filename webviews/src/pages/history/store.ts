@@ -2,6 +2,8 @@
 // the intents it sends. Entries are a projection of the provider (`cmux.history.entries.list`);
 // the page keeps no optimistic copy: a remove or clear re-reads after the provider confirms.
 // React reads it through `useSyncExternalStore` (no effects); tests drive it directly.
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
@@ -217,15 +219,14 @@ export class HistoryStore {
     this.pendingAttempt += 1;
     this.pendingTimer = setTimeout(() => {
       this.pendingTimer = undefined;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        const shown = () => {
-          if (document.visibilityState === "hidden") return;
+      if (isPageHidden()) {
+        const stop = subscribePageVisibilityWake(() => {
+          if (isPageHidden()) return;
           this.unshown?.();
           void this.reload();
-        };
-        document.addEventListener("visibilitychange", shown);
+        });
         this.unshown = () => {
-          document.removeEventListener("visibilitychange", shown);
+          stop();
           this.unshown = undefined;
         };
         return;

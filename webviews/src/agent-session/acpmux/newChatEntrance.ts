@@ -91,6 +91,9 @@ export function newChatEntranceParts(hero: Element, style: Exclude<NewChatEntran
   return parts;
 }
 
+/** Maximum chat keys retained in `played` (LRU) so long-lived sessions stay bounded. */
+export const MAX_PLAYED_ENTRANCES = 256;
+
 /** The chats (by key) whose entrance this document already played: a hero mounted again is at rest. */
 const played = new Set<string>();
 
@@ -101,8 +104,17 @@ const played = new Set<string>();
  */
 export function claimNewChatEntrance(key: string | undefined): boolean {
   if (key === undefined) return true;
-  if (played.has(key)) return false;
+  if (played.has(key)) {
+    played.delete(key);
+    played.add(key);
+    return false;
+  }
   played.add(key);
+  while (played.size > MAX_PLAYED_ENTRANCES) {
+    const oldest = played.values().next().value;
+    if (oldest === undefined) break;
+    played.delete(oldest);
+  }
   return true;
 }
 
@@ -110,6 +122,9 @@ export function claimNewChatEntrance(key: string | undefined): boolean {
 export function resetNewChatEntranceClaims(): void {
   played.clear();
 }
+
+/** Tests only: current `played` cache size. */
+export const playedNewChatEntranceCountForTests = (): number => played.size;
 
 export type NewChatEntrancePlay = { readonly animations: readonly Animation[]; stop(): void };
 

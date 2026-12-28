@@ -2,6 +2,8 @@
 // Data comes from the host's `cmux.home.*` ops over the owners native Home reads; the page keeps a
 // bounded window (WINDOW messages, PAGE older on demand) and refetches on a gap. Writes carry an
 // idempotency key; the owner's event is what shows them.
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { subscribePageStreams } from "../shared/pageStreams";
@@ -336,12 +338,12 @@ export class HomeChannelsStore {
       };
       this.stops.push(this.sheets.subscribe(sheetChanged));
       // Replies that arrived while hidden are read once visible.
-      const shown = () => {
-        if (document.visibilityState === "visible") this.readOpen();
-        this.syncViewing();
-      };
-      document.addEventListener("visibilitychange", shown);
-      this.stops.push(() => document.removeEventListener("visibilitychange", shown));
+      this.stops.push(
+        subscribePageVisibilityWake(() => {
+          if (!isPageHidden()) this.readOpen();
+          this.syncViewing();
+        }),
+      );
       // A closing page stops viewing (the daemon also ends it on close).
       if (typeof window !== "undefined") {
         const hidden = () => this.syncViewing(false);
@@ -1163,7 +1165,7 @@ export class HomeChannelsStore {
   /** Tells the owner which Cloud conversation is viewed: the open one while page and pane show it, else none (row left the list, page torn down). Only changes go out; local conversations send nothing (no viewing presence). `active` false: the page closes. */
   private syncViewing(active = true): void {
     const { selected } = this.snapshot;
-    const visible = typeof document === "undefined" || document.visibilityState !== "hidden";
+    const visible = !isPageHidden();
     const cloud = selected !== undefined && this.snapshot.conversations.get(selected)?.owner === "cloud";
     const covered = this.chiefPageOpen();
     const want = active && this.running && this.shown && visible && cloud && !covered ? selected : undefined;
@@ -1300,7 +1302,7 @@ export class HomeChannelsStore {
     // The open row left the list (removed, archived): no longer viewed.
     if (conversations) this.syncViewing();
     const open = selected ? this.snapshot.conversations.get(selected) : undefined;
-    if (open && incoming.length > 0 && document.visibilityState === "visible") {
+    if (open && incoming.length > 0 && !isPageHidden()) {
       if (this.readsItself()) this.markRead(open, Math.max(...incoming.map((m) => m.seq)));
     }
     if (batch.inboxStale) void this.reloadInbox();

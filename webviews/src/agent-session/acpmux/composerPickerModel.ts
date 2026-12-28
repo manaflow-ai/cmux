@@ -64,7 +64,9 @@ export function rememberCombo(recents: Combo[], combo: Combo): Combo[] {
   const next = [combo, ...merged.filter((other) => !same(other))].slice(0, 12);
   cachedRecents = undefined;
   try {
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
+    const raw = JSON.stringify(next);
+    if (localStorage.getItem(RECENTS_KEY) !== raw) localStorage.setItem(RECENTS_KEY, raw);
+    cachedRecents = { raw, list: next };
   } catch {
     // Private windows and blocked storage keep the list for this page only.
   }

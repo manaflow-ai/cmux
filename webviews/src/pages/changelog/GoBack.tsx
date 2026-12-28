@@ -58,25 +58,59 @@ export function GoBack({
 }) {
   const [open, setOpen] = useState(look === "list");
   const [builds, setBuilds] = useState<RecentBuildRow[] | null>(fixedBuilds ?? null);
+  const [buildsFailed, setBuildsFailed] = useState(false);
   const [state, setState] = useState<State>({ kind: "idle" });
   const buildsList = useRef<HTMLUListElement | null>(null);
+  const mounted = useRef(true);
+  const goingRef = useRef(false);
+  const goAttempt = useRef(0);
   const shown = fixedOpen ?? open;
   const now = fixedState ?? state;
   useEffect(() => {
-    if (!shown || builds || fixedBuilds || !actions.builds) return;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      goAttempt.current += 1;
+      goingRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!shown) {
+      setBuildsFailed(false);
+      return;
+    }
+    if (builds || buildsFailed || fixedBuilds || !actions.builds) return;
     let live = true;
-    void actions.builds().then(
-      (rows) => live && setBuilds(rows),
-      () => live && setBuilds([]),
+    const loadBuilds = actions.builds;
+    let reply: Promise<RecentBuildRow[]>;
+    try {
+      reply = Promise.resolve(loadBuilds());
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
+      (rows) => {
+        if (!live) return;
+        setBuildsFailed(false);
+        setBuilds(rows);
+      },
+      () => {
+        if (!live) return;
+        setBuildsFailed(true);
+      },
     );
     return () => {
       live = false;
     };
-  }, [shown, builds, fixedBuilds, actions]);
+  }, [shown, builds, buildsFailed, fixedBuilds, actions]);
   // A go-back that ended without the app quitting (the quit refused at its dialog, cmux#41013 review):
   // the host stops saying it runs, so the buttons work again.
   useEffect(() => {
-    if (!running) setState((current) => (current.kind === "going" ? { kind: "idle" } : current));
+    if (!running) {
+      goAttempt.current += 1;
+      goingRef.current = false;
+      setState((current) => (current.kind === "going" ? { kind: "idle" } : current));
+    }
   }, [running]);
   // Inherit the composer scroller fade/near-widen behavior (MarkdownField.tsx followShownScrollerFade)
   // so the rollback list reserves its grab lane and widens smoothly when the pointer approaches it.
@@ -94,10 +128,28 @@ export function GoBack({
   }, [shown, builds?.length]);
   if (!actions.goBack || (!goBack && !actions.builds)) return null;
   const go = (build?: string) => {
+    if (goingRef.current || !actions.goBack) return;
+    goingRef.current = true;
+    const id = ++goAttempt.current;
     setState({ kind: "going", build });
-    void actions.goBack!(build).then(
-      (failure) => setState(failure ? { kind: "failed", message: failure } : { kind: "going", build }),
-      () => setState({ kind: "failed", message: strings.t("updates.goBack.failed") }),
+    const runGoBack = actions.goBack;
+    let reply: Promise<string | null>;
+    try {
+      reply = Promise.resolve(runGoBack(build));
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
+      (failure) => {
+        if (failure && goAttempt.current === id) goingRef.current = false;
+        if (!mounted.current || goAttempt.current !== id) return;
+        setState(failure ? { kind: "failed", message: failure } : { kind: "going", build });
+      },
+      () => {
+        if (goAttempt.current === id) goingRef.current = false;
+        if (!mounted.current || goAttempt.current !== id) return;
+        setState({ kind: "failed", message: strings.t("updates.goBack.failed") });
+      },
     );
   };
   // The host's word counts too: a card opened while a go-back runs starts busy (cmux#41013 review).
@@ -153,7 +205,14 @@ export function GoBack({
           aria-label={strings.t("updates.goBack.otherBuilds")}
           {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "", [MINIMAL_SCROLLER_ATTRIBUTE]: "" }}
         >
-          {builds === null && <li className="wn-goback-loading">{strings.t("updates.goBack.loading")}</li>}
+          {builds === null && !buildsFailed && (
+            <li className="wn-goback-loading">{strings.t("updates.goBack.loading")}</li>
+          )}
+          {builds === null && buildsFailed && (
+            <li className="wn-goback-failure" role="alert">
+              {strings.t("updates.goBack.failed")}
+            </li>
+          )}
           {builds?.map((row) => (
             <BuildRow
               key={row.build}
@@ -181,12 +240,41 @@ export function GoBackHeaderLink({
   strings: Strings;
   actions: UpdateSurfaceActions;
 }) {
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      inFlight.current = false;
+    };
+  }, []);
   if (!goBack || !actions.goBack) return null;
+  const runGoBack = actions.goBack;
+  const onClick = () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    let reply: Promise<string | null>;
+    try {
+      reply = Promise.resolve(runGoBack());
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply
+      .catch(() => null)
+      .finally(() => {
+        inFlight.current = false;
+        if (mounted.current) setBusy(false);
+      });
+  };
   return (
     <button
       type="button"
       className="wn-notes-whatsnew wn-goback-headlink"
-      onClick={() => void actions.goBack!()}
+      disabled={busy}
+      onClick={onClick}
       title={goBack.title}
     >
       {strings.t("updates.goBack.short")}

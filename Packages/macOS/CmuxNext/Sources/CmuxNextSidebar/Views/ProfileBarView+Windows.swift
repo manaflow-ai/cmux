@@ -43,9 +43,8 @@ extension ProfileBarView {
         case .glyph:
             guard !compact else { return }
             let side = Metrics.smallIconSize * 0.6
-            let image = NSImage(systemSymbolName: "macwindow", accessibilityDescription: nil)?
-                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: side, weight: .semibold))?.tinted(color.withAlphaComponent(1))
-            guard let image else { return }
+            guard let image = markCache.tintedSymbol("macwindow", accessibilityDescription: nil, pointSize: side,
+                                                     weight: .semibold, color: color.withAlphaComponent(1), appearance: effectiveAppearance) else { return }
             let size = image.size
             image.draw(in: NSRect(x: rect.midX + Metrics.smallIconSize / 2 - size.width / 2, y: rect.midY - Metrics.smallIconSize / 2 - size.height / 2,
                                   width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: color.alphaComponent)

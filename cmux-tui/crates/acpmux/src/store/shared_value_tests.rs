@@ -233,3 +233,56 @@ fn session_meta_harness_catalogs_share_across_loaded_sessions_and_standin_check(
     crate::hub::permission_modes::augment_shared_standin_modes("antigravity", &mut ag_b);
     assert!(ag_a.shares(&ag_b), "augmented stand-in modes must re-intern and stay shared");
 }
+
+#[test]
+fn available_commands_use_interned_compact_json_without_evicting_shared_catalogs() {
+    let payload = json!({
+        "sessionUpdate": "available_commands_update",
+        "availableCommands": [
+            {"name": "compact", "description": "Compact context"},
+            {"name": "review", "description": "Review changes"}
+        ]
+    });
+    let make_meta = |id: &str| {
+        json!({
+            "schema": super::super::META_SCHEMA,
+            "id": id,
+            "name": id,
+            "harness": "claude",
+            "cwd": "/repo",
+            "status": "idle",
+            "createdAt": 1,
+            "updatedAt": 1,
+            "availableCommands": payload,
+        })
+    };
+    let a: super::super::SessionMeta = serde_json::from_value(make_meta("ac-a")).unwrap();
+    let b: super::super::SessionMeta = serde_json::from_value(make_meta("ac-b")).unwrap();
+    let ac_a = a.available_commands.as_ref().unwrap();
+    let ac_b = b.available_commands.as_ref().unwrap();
+    assert!(ac_a.shares(ac_b), "identical availableCommands must share one CompactJson buffer");
+    assert_eq!(ac_a.to_value(), payload);
+
+    // Pretty-printed JSON and explicit null both deserialize cleanly.
+    let pretty_json = serde_json::to_string_pretty(&make_meta("ac-pretty")).unwrap();
+    let pretty: super::super::SessionMeta = serde_json::from_str(&pretty_json).unwrap();
+    assert!(
+        pretty.available_commands.as_ref().unwrap().shares(ac_a),
+        "pretty-printed legacy availableCommands should canonicalize and share"
+    );
+    let mut null_meta = make_meta("ac-null");
+    null_meta["availableCommands"] = Value::Null;
+    let parsed_null: super::super::SessionMeta = serde_json::from_value(null_meta).unwrap();
+    assert!(parsed_null.available_commands.is_none());
+
+    // Filling COMPACT_CATALOGS past INTERN_SLOTS must never evict CATALOGS entries.
+    let catalog = json!([{"id": "isolated-from-compact-catalogs"}]);
+    let shared_before: SharedValue = serde_json::from_value(catalog.clone()).unwrap();
+    let _flood: Vec<CompactJson> =
+        (0..(INTERN_SLOTS + 64)).map(|i| CompactJson::intern_value(&json!({"cmd": i}))).collect();
+    let shared_after: SharedValue = serde_json::from_value(catalog).unwrap();
+    assert!(
+        shared_before.shares(&shared_after),
+        "COMPACT_CATALOGS must stay isolated from CATALOGS"
+    );
+}

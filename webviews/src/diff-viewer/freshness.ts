@@ -8,7 +8,8 @@
 // timer while that host's machine answers, and each time the reader comes back it asks one time
 // more and reloads the diff (FINGERPRINT_UNSUPPORTED).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../ui/visibleInterval";
+import { subscribePageVisibilityWake } from "../ui/pageVisibilityWake";
+import { isPageHidden, startVisibleInterval } from "../ui/visibleInterval";
 import { useSyncedRef } from "./useSyncedRef";
 import type { DiffSource } from "../diff/generated/protocol";
 import { isPageError, type PageClient } from "../pages/shared/pageClient";
@@ -243,16 +244,14 @@ export function useDiffFreshness(
     };
     window.addEventListener("focus", back);
     window.addEventListener("blur", blur);
-    document.addEventListener("visibilitychange", visible);
-    const stopHiddenAttr = onPageVisibilityChange(() => visible());
+    const stopVisibility = subscribePageVisibilityWake(visible);
     return () => {
       current = false;
       retry.current = undefined;
       clearInterval(timer);
       window.removeEventListener("focus", back);
       window.removeEventListener("blur", blur);
-      document.removeEventListener("visibilitychange", visible);
-      stopHiddenAttr();
+      stopVisibility();
     };
   }, [read, generation, latest, precomputedFingerprint, precomputedKey, reconcileFailed]);
   return stale?.generation === generation && stale.read === read;

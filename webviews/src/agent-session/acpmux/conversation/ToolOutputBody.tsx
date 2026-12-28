@@ -41,7 +41,7 @@ function MonoOutput({
   const sideways = useRef<HTMLPreElement>(null);
   useSidewaysEdge(sideways);
   // Cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
-  const lines = useMemo(() => text.split("\n").length, [text]);
+  const lines = useMemo(() => countTextLines(text), [text]);
   const lineWindow = useLineWindow(sideways, lines, preview === "cut", t("handoff.tool_output"), lineCount(text));
   const ref = useCallback(
     (node: HTMLPreElement | null) => {
@@ -158,3 +158,14 @@ export const ToolOutput = memo(function ToolOutput({
     </div>
   );
 });
+
+function countTextLines(text: string): number {
+  let count = 1;
+  let pos = 0;
+  while (true) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) return count;
+    count += 1;
+    pos = nl + 1;
+  }
+}

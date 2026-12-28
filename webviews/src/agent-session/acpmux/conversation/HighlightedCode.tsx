@@ -87,9 +87,22 @@ export function HighlightedCode({
         className="cv-codeblock__body selectable"
         style={{
           ...(!painted ? ({ position: "absolute", inset: "0 0 auto", visibility: "hidden" } as const) : {}),
-          minHeight: code.replace(/\n$/, "").split("\n").length * currentChatMetrics().codeLineHeight,
+          minHeight: countCodeLines(code) * currentChatMetrics().codeLineHeight,
         }}
       />
     </div>
   );
+}
+
+function countCodeLines(code: string): number {
+  const end = code.length > 0 && code.charCodeAt(code.length - 1) === 10 ? code.length - 1 : code.length;
+  let count = 1;
+  let pos = 0;
+  while (pos < end) {
+    const nl = code.indexOf("\n", pos);
+    if (nl === -1 || nl >= end) break;
+    count += 1;
+    pos = nl + 1;
+  }
+  return count;
 }

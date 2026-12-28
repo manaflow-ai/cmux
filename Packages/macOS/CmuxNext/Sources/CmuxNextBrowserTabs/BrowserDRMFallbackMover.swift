@@ -1,6 +1,5 @@
 public import CmuxNextBrowserCore
-import CmuxNextDaemon
-public import CmuxNextSettings
+public import CmuxNextCompat
 public import Foundation
 public import WebKit
 import os
@@ -27,7 +26,7 @@ public protocol BrowserDRMFallbackHost: AnyObject {
     /// Moves the tab record to WebKit; false when the daemon refused.
     func drmMoveRecord(_ key: String) async -> Bool
     /// The live site rules (`browser.siteEngines` with the learned sites).
-    var drmRules: BrowserSiteEngines { get }
+    var drmRules: any BrowserSiteEngineMatching { get }
     /// Adds a host to `browser.learnedWebKitSites`.
     func drmLearn(_ host: String) async throws
     /// The WebKit cookie store of a profile.
@@ -76,8 +75,8 @@ public final class BrowserDRMFallbackMover {
     /// The follower that moves a Chromium tab for its site's `browser.siteEngines` rule (a stand-in's page is
     /// checked again once it has its tab).
     public func siteFollower() -> BrowserSiteEngineFollower {
-        BrowserSiteEngineFollower(rules: { [weak self] in self?.host()?.drmRules ?? .fallback }, mode: mode, tab: { [weak self] page in
-            guard let host = self?.host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTab.idPrefix) else { return nil }
+        BrowserSiteEngineFollower(rules: { [weak self] in self?.host()?.drmRules }, mode: mode, tab: { [weak self] page in
+            guard let host = self?.host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTabID.prefix) else { return nil }
             return .init(enginePinned: host.drmEnginePinned(key), alreadyReopened: host.drmMoved(key), shown: host.drmShown(key))
         }, reopen: { [weak self] page, url, background in self?.move(page, to: url, background: background, notice: .reopened) })
     }
@@ -88,7 +87,7 @@ public final class BrowserDRMFallbackMover {
     ///   tests; nil when the page has no tab.
     @discardableResult
     public func failed(_ page: any BrowserTab, _ media: BrowserProtectedMedia) -> (move: BrowserDRMFailureMove, work: Task<Void, Never>)? {
-        guard let host = host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTab.idPrefix) else { return nil }
+        guard let host = host(), let key = host.drmTabKey(of: page), !key.hasPrefix(ProvisionalTabID.prefix) else { return nil }
         let url = page.state.url
         let mode = mode()
         let move = BrowserDRMFailureMove(media: media, mode: mode, engineIsChromium: page.engineKind == .cef, enginePinned: host.drmEnginePinned(key),

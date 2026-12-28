@@ -11,6 +11,8 @@ struct ErrorSegmentStore {
     /// The stamp of the lines this store writes: the journal's ``ErrorRedactor/rulesDigest``.
     let redaction: String
     private let files = FileManager()
+    private let decoder = JSONDecoder()
+    private let encoder: JSONEncoder
     private var current: URL?
     private var currentBytes = 0
     private var sequence = 0
@@ -20,6 +22,9 @@ struct ErrorSegmentStore {
         self.directory = directory
         self.segmentBytes = segmentBytes
         self.redaction = redaction
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        self.encoder = encoder
         try? Self.protectDirectory(directory)
     }
 
@@ -40,7 +45,6 @@ struct ErrorSegmentStore {
     /// when there is one anywhere, so a secret in shadowed history is still rewritten away.
     mutating func load() -> [StoredErrorEntry] {
         var entries: [StoredErrorEntry] = []
-        let decoder = JSONDecoder()
         let all = segments()
         for (_, url) in all {
             try? Self.protectFile(url)
@@ -119,8 +123,6 @@ struct ErrorSegmentStore {
     }
 
     private func lines(_ entries: [ErrorEntry]) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var data = Data()
         data.reserveCapacity(entries.count * 256)
         for entry in entries {

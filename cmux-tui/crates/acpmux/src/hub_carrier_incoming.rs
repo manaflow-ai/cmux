@@ -118,7 +118,7 @@ impl Incoming {
         let via = link.description().to_owned();
         let keys = PeerKeys { carrier: self.carrier.clone(), proved: Mutex::new(None) };
         let identity = self.carrier.identity();
-        let accepted = tokio::time::timeout(
+        let accepted = crate::timeout(
             self.carrier.timings.handshake,
             accept_secure_link(link, &identity, &keys, InboundAuthEvidence::Network(peer)),
         )

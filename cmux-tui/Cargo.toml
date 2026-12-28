@@ -69,6 +69,9 @@ members = [
     "crates/cmux-classic-import",
     "crates/cmux-install-import",
     "crates/cmux-tui-core",
+    "crates/cmux-tui-apps",
+    "crates/cmux-tui-git",
+    "crates/cmux-tui-hosts",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -296,6 +299,9 @@ default-members = [
     "crates/cmux-classic-import",
     "crates/cmux-install-import",
     "crates/cmux-tui-core",
+    "crates/cmux-tui-apps",
+    "crates/cmux-tui-git",
+    "crates/cmux-tui-hosts",
     "crates/cmux-tui-cloud-conversations",
     "crates/cmux-tui-platform",
     "crates/cmux-tui-image-paste",
@@ -607,6 +613,9 @@ cmux-config = { path = "crates/cmux-config" }
 cmux-home-rules = { path = "crates/cmux-home-rules" }
 cmux-customize = { path = "crates/cmux-customize" }
 cmux-customize-recipes = { path = "crates/cmux-customize-recipes" }
+cmux-tui-apps = { path = "crates/cmux-tui-apps" }
+cmux-tui-git = { path = "crates/cmux-tui-git" }
+cmux-tui-hosts = { path = "crates/cmux-tui-hosts" }
 cmux-tui-cloud-conversations = { path = "crates/cmux-tui-cloud-conversations" }
 cmux-tui-platform = { path = "crates/cmux-tui-platform" }
 cmux-tui-image-paste = { path = "crates/cmux-tui-image-paste" }

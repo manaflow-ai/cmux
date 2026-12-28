@@ -1,6 +1,9 @@
+import { utf8Encoder } from "../../../ui/utf8";
 import { AcpmuxRpcError, HANDOFF_OPS, handoffRecord, type Handoff, type StartReceipt } from "./protocol";
 import { reviewedContinuation, type HandoffReviewInput } from "./review";
 import { translate, type StringKey } from "../i18n";
+
+const clientUtf8 = utf8Encoder;
 
 /// A failure the pane worded itself (the continuation is too large), which the review says as it is.
 class HandoffNotice extends Error {}
@@ -131,7 +134,11 @@ export class HandoffClient {
         this.state.conflict
       )
         return;
-      if (new TextEncoder().encode(review.capsule).length > record.capsule.maxBytes)
+      if (
+        review.capsule.length > record.capsule.maxBytes ||
+        (review.capsule.length * 3 > record.capsule.maxBytes &&
+          clientUtf8.encode(review.capsule).byteLength > record.capsule.maxBytes)
+      )
         throw new HandoffNotice(translate("handoff.error.tooLarge"));
       this.state.busy = "saving";
       this.state.error = undefined;

@@ -39,7 +39,12 @@ export function CreateAgentCard({
           placeholder={t("computer.create.placeholder")}
           onChange={(event) => onTask(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && task.trim()) onStart();
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey) return;
+            if (event.key === "Enter" && event.metaKey !== event.ctrlKey && task.trim()) {
+              event.preventDefault();
+              event.stopPropagation();
+              onStart();
+            }
           }}
         />
       </label>

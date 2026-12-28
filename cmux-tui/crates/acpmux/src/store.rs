@@ -75,6 +75,7 @@ pub use session_records::{
     WatchedTurn, Watching,
 };
 
+mod created_by;
 mod session_meta;
 pub use session_meta::{
     AuthChange, ColdPreview, CreatedBy, CreatorKind, Lineage, PreviewMessage,
@@ -2207,6 +2208,7 @@ impl Store for LocalStore {
     fn forget_evicted(&self, id: &str) {
         self.parts.forget(id);
         self.forget_stamp(id);
+        self.forget_log_caches(id);
     }
 
     fn delete(&self, id: &str) -> Result<()> {
@@ -2220,15 +2222,8 @@ impl Store for LocalStore {
             w.retire();
         }
         self.parts.forget(id);
-        self.kind_heads.forget(id);
-        self.kind_index_checks.forget(id);
-        self.kind_lines.forget(id);
-        self.turn_index.forget(id);
-        self.segment_starts.forget(id);
-        self.segment_kinds.forget(id);
-        self.segment_table.forget(id);
+        self.forget_log_caches(id);
         let dir = self.dir(id);
-        write_if_changed::forget_session_dir(&dir);
         // macOS returns ENOTEMPTY when a file lands mid-removal; retry briefly.
         let mut last = None;
         for _ in 0..5 {

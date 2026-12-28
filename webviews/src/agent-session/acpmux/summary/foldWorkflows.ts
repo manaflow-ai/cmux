@@ -20,7 +20,17 @@ const stateOf = (state?: string): WorkflowAgent["state"] =>
 
 // Node identity owns UI state. The same runId on two nodes is a resume relationship, never a
 // React key: each node can contain an agent at index 0 with a different live lifetime.
-export const workflowAgentKey = (nodeId: string, index: number): string => JSON.stringify([nodeId, index]);
+function needsJsonEscape(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c < 0x20 || c === 0x22 || c === 0x5c || (c >= 0xd800 && c <= 0xdfff)) return true;
+  }
+  return false;
+}
+export const workflowAgentKey = (nodeId: string, index: number): string =>
+  typeof nodeId === "string" && !needsJsonEscape(nodeId) && Number.isFinite(index)
+    ? `["${nodeId}",${index}]`
+    : JSON.stringify([nodeId, index]);
 
 export function workflowDetailRequest(
   workflow: WorkflowSummary,
@@ -104,41 +114,66 @@ const foldAgents = (node: Subagent): FoldAgent[] =>
 export const workflowOf = (node: Subagent, sessionId: string): WorkflowSummary => summarize(node, sessionId);
 
 function summarize(node: Subagent, sessionId: string): WorkflowSummary {
-  const agents = foldAgents(node).map((agent) => agentOf(node, agent));
+  const rawAgents = foldAgents(node);
+  const agents: WorkflowAgent[] = new Array(rawAgents.length);
+  const byPhase = new Map<number, WorkflowAgent[]>();
+  let sampledCount = 0;
+  let sampledTokens = 0;
+  for (let i = 0; i < rawAgents.length; i += 1) {
+    const raw = rawAgents[i]!;
+    const built = agentOf(node, raw);
+    agents[i] = built;
+    if (raw.phaseIndex !== undefined) {
+      let group = byPhase.get(raw.phaseIndex);
+      if (!group) {
+        group = [];
+        byPhase.set(raw.phaseIndex, group);
+      }
+      group.push(built);
+    }
+    if (raw.state === "completed" && !raw.cached && raw.tokens !== undefined) {
+      sampledCount += 1;
+      sampledTokens += raw.tokens;
+    }
+  }
+  const assigned = new Set<string>();
   const phases: WorkflowPhase[] = (node.phases ?? []).map((phase) => {
-    const members = foldAgents(node).filter((agent) => agent.phaseIndex === phase.index);
+    const members = byPhase.get(phase.index) ?? [];
+    const agentIds = members.map((agent) => {
+      assigned.add(agent.id);
+      return agent.id;
+    });
     return {
       id: String(phase.index),
       name: phase.title,
-      state: phaseState(members.map((agent) => agentOf(node, agent))),
-      agentIds: members.map((agent) => workflowAgentKey(node.id, agent.index)),
+      state: phaseState(members),
+      agentIds,
     };
   });
   // Unassigned agents remain visible; an absent phase is not evidence of a completed phase.
-  const assigned = new Set(phases.flatMap((phase) => phase.agentIds));
-  const unassigned = agents.filter((agent) => !assigned.has(agent.id));
-  if (unassigned.length)
-    phases.push({
-      id: "unassigned",
-      name: "",
-      state: phaseState(unassigned),
-      agentIds: unassigned.map((agent) => agent.id),
-    });
+  if (assigned.size < agents.length) {
+    const unassigned: WorkflowAgent[] = [];
+    const unassignedIds: string[] = [];
+    for (let i = 0; i < agents.length; i += 1) {
+      const agent = agents[i]!;
+      if (!assigned.has(agent.id)) {
+        unassigned.push(agent);
+        unassignedIds.push(agent.id);
+      }
+    }
+    if (unassigned.length)
+      phases.push({
+        id: "unassigned",
+        name: "",
+        state: phaseState(unassigned),
+        agentIds: unassignedIds,
+      });
+  }
   const counts = node.agents;
-  const sampled = foldAgents(node).filter(
-    (agent) => agent.state === "completed" && !agent.cached && agent.tokens !== undefined,
-  );
   const live = node.tokens;
   const projected =
-    live !== undefined && counts && sampled.length
-      ? Math.max(
-          live,
-          Math.round(
-            live +
-              (sampled.reduce((n, agent) => n + agent.tokens!, 0) / sampled.length) *
-                Math.max(0, counts.started - counts.done),
-          ),
-        )
+    live !== undefined && counts && sampledCount > 0
+      ? Math.max(live, Math.round(live + (sampledTokens / sampledCount) * Math.max(0, counts.started - counts.done)))
       : undefined;
   return {
     id: node.id,

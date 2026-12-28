@@ -13,12 +13,16 @@
 //! A file that cannot be read keeps nothing extra but is reported by
 //! [`NeverDelete::load`]'s second value, so a status can say so.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Home-relative folders glaeda-disk never deletes.
 const FLEET_HOME: &[&str] =
     &["cmux-browser-fleet", "Library/Caches/cmux-release-support", "Library/Caches/siso"];
 /// Names glaeda-disk never deletes (case-insensitive substrings).
+/// None contains `/`, so a byte-level ASCII case-insensitive match in a path
+/// is guaranteed to lie inside a single path component.
 const FLEET_NAMES: &[&str] =
     &["chromium", "cmux-browser", "siso", "depot_tools", "cmux-release-support", "vpython", "cipd"];
 
@@ -26,6 +30,122 @@ const FLEET_NAMES: &[&str] =
 pub struct NeverDelete {
     globs: Vec<String>,
     problems: Vec<String>,
+}
+
+/// Zero-allocation ASCII case-insensitive substring search (`needle` must be lowercase ASCII).
+#[inline]
+fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {
+    let nlen = needle.len();
+    if nlen == 0 {
+        return true;
+    }
+    if haystack.len() < nlen {
+        return false;
+    }
+    let Some(&first) = needle.first() else { return true };
+    let first_upper = first.to_ascii_uppercase();
+    let end = haystack.len().saturating_sub(nlen);
+    let mut i = 0usize;
+    while i <= end {
+        let Some(&b) = haystack.get(i) else { break };
+        if (b == first || b == first_upper)
+            && haystack
+                .get(i..i.saturating_add(nlen))
+                .is_some_and(|w| w.eq_ignore_ascii_case(needle))
+        {
+            return true;
+        }
+        i = i.saturating_add(1);
+    }
+    false
+}
+
+#[inline]
+fn fleet_name_hit(bytes: &[u8]) -> Option<&'static str> {
+    FLEET_NAMES.iter().copied().find(|n| contains_ascii_icase(bytes, n.as_bytes()))
+}
+
+struct CompiledGlob<'a> {
+    original: &'a str,
+    resolved: Cow<'a, str>,
+    has_wildcard: bool,
+}
+
+struct TreeRules<'a> {
+    by_name: Vec<CompiledGlob<'a>>,
+    by_path: Vec<CompiledGlob<'a>>,
+}
+
+impl<'a> TreeRules<'a> {
+    fn compile(globs: &'a [String], home: &Path, root: &Path) -> Self {
+        let root_str = root.to_string_lossy();
+        let mut by_name = Vec::new();
+        let mut by_path = Vec::new();
+        for glob in globs {
+            let resolved: Cow<'a, str> = if let Some(rest) = glob.strip_prefix("~/") {
+                Cow::Owned(home.join(rest).to_string_lossy().into_owned())
+            } else {
+                Cow::Borrowed(glob.as_str())
+            };
+            let has_wildcard = resolved.as_bytes().iter().any(|&b| b == b'*' || b == b'?');
+            if !resolved.contains('/') {
+                by_name.push(CompiledGlob { original: glob.as_str(), resolved, has_wildcard });
+            } else {
+                // Non-wildcard full-path globs can only match a descendant of `root` if they
+                // begin with `root/` (ancestors and `root` itself were already checked).
+                if !has_wildcard {
+                    let could_match = resolved
+                        .strip_prefix(root_str.as_ref())
+                        .is_some_and(|tail| tail.starts_with('/') || root_str.ends_with('/'));
+                    if !could_match {
+                        continue;
+                    }
+                }
+                by_path.push(CompiledGlob { original: glob.as_str(), resolved, has_wildcard });
+            }
+        }
+        Self { by_name, by_path }
+    }
+
+    #[inline]
+    fn check_name(&self, name_bytes: &[u8]) -> Option<String> {
+        if let Some(hit) = fleet_name_hit(name_bytes) {
+            return Some(format!("its name has {hit}"));
+        }
+        if !self.by_name.is_empty() {
+            let name = String::from_utf8_lossy(name_bytes);
+            for rule in &self.by_name {
+                let matched = if rule.has_wildcard {
+                    glob_match(&rule.resolved, &name)
+                } else {
+                    rule.resolved.as_ref() == name.as_ref()
+                };
+                if matched {
+                    return Some(rule.original.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn check_path(&self, path: &Path) -> Option<String> {
+        if self.by_path.is_empty() {
+            return None;
+        }
+        let subject = path.to_string_lossy();
+        for rule in &self.by_path {
+            let matched = if rule.has_wildcard {
+                glob_match(&rule.resolved, &subject)
+            } else {
+                rule.resolved.as_ref() == subject.as_ref()
+            };
+            if matched {
+                return Some(rule.original.to_string());
+            }
+        }
+        None
+    }
 }
 
 impl NeverDelete {
@@ -59,16 +179,10 @@ impl NeverDelete {
             return Some(format!("could not read protection rules: {problem}"));
         }
         let text = path.to_string_lossy();
-        if let Some(name) = text.rsplit('/').find(|part| !part.is_empty()) {
-            let lower = text.to_ascii_lowercase();
-            let _ = name;
-            if let Some(hit) = FLEET_NAMES.iter().find(|n| {
-                path.components()
-                    .any(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase().contains(*n))
-                    && lower.contains(*n)
-            }) {
-                return Some(format!("its name has {hit}"));
-            }
+        if text.bytes().any(|b| b != b'/')
+            && let Some(hit) = fleet_name_hit(text.as_bytes())
+        {
+            return Some(format!("its name has {hit}"));
         }
         for glob in &self.globs {
             if matches_glob(glob, home, path) {
@@ -85,7 +199,7 @@ impl NeverDelete {
             home,
             path,
             100_000,
-            std::time::Instant::now() + std::time::Duration::from_secs(1),
+            crate::inventory_fs::deadline_after(Duration::from_secs(1)),
         )
     }
 
@@ -94,7 +208,7 @@ impl NeverDelete {
         home: &Path,
         path: &Path,
         mut remaining: usize,
-        deadline: std::time::Instant,
+        deadline: Instant,
     ) -> Option<String> {
         let mut inspect = || -> Result<Option<String>, String> {
             if let Some(why) = self.holds(home, path) {
@@ -103,22 +217,37 @@ impl NeverDelete {
             if !std::fs::symlink_metadata(path).map_err(|e| e.to_string())?.is_dir() {
                 return Ok(None);
             }
+            let rules = TreeRules::compile(&self.globs, home, path);
+            let need_child_path = !rules.by_path.is_empty();
             let mut stack = vec![std::fs::read_dir(path).map_err(|e| e.to_string())?];
+            let mut checked = 0usize;
             while !stack.is_empty() {
-                if remaining == 0 || std::time::Instant::now() >= deadline || stack.len() > 64 {
+                if remaining == 0
+                    || stack.len() > 64
+                    || ((checked & 255) == 0 && Instant::now() >= deadline)
+                {
                     return Err("descendant inspection limit reached".into());
                 }
                 let Some(entry) = stack.last_mut().and_then(Iterator::next) else {
                     stack.pop();
                     continue;
                 };
-                remaining -= 1;
+                remaining = remaining.saturating_sub(1);
+                checked = checked.saturating_add(1);
                 let entry = entry.map_err(|e| e.to_string())?;
-                if let Some(why) = self.holds(home, &entry.path()) {
+                let fname = entry.file_name();
+                if let Some(why) = rules.check_name(fname.as_encoded_bytes()) {
                     return Ok(Some(why));
                 }
-                if entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-                    stack.push(std::fs::read_dir(entry.path()).map_err(|e| e.to_string())?);
+                let is_dir = entry.file_type().map_err(|e| e.to_string())?.is_dir();
+                if need_child_path || is_dir {
+                    let child_path = entry.path();
+                    if need_child_path && let Some(why) = rules.check_path(&child_path) {
+                        return Ok(Some(why));
+                    }
+                    if is_dir {
+                        stack.push(std::fs::read_dir(&child_path).map_err(|e| e.to_string())?);
+                    }
                 }
             }
             Ok(None)
@@ -154,18 +283,30 @@ fn parse(text: &str) -> Vec<String> {
 
 /// Whether `glob` holds `path`: `path` or any folder above it matches.
 fn matches_glob(glob: &str, home: &Path, path: &Path) -> bool {
-    let absolute = if let Some(rest) = glob.strip_prefix("~/") {
-        home.join(rest).to_string_lossy().into_owned()
+    let has_wildcard = glob.as_bytes().iter().any(|&b| b == b'*' || b == b'?');
+    if !has_wildcard {
+        if let Some(rest) = glob.strip_prefix("~/") {
+            let rest_path = Path::new(rest);
+            return path.strip_prefix(home).is_ok_and(|rel| rel.starts_with(rest_path));
+        }
+        if !glob.contains('/') {
+            let target = std::ffi::OsStr::new(glob);
+            return path.components().any(|c| c.as_os_str() == target);
+        }
+        return path.starts_with(Path::new(glob));
+    }
+    let absolute: Cow<'_, str> = if let Some(rest) = glob.strip_prefix("~/") {
+        Cow::Owned(home.join(rest).to_string_lossy().into_owned())
     } else {
-        glob.to_string()
+        Cow::Borrowed(glob)
     };
     let by_name = !absolute.contains('/');
     let mut current = Some(path);
     while let Some(candidate) = current {
-        let subject = if by_name {
-            candidate.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        let subject: Cow<'_, str> = if by_name {
+            candidate.file_name().map(|n| n.to_string_lossy()).unwrap_or(Cow::Borrowed(""))
         } else {
-            candidate.to_string_lossy().into_owned()
+            candidate.to_string_lossy()
         };
         if !subject.is_empty() && glob_match(&absolute, &subject) {
             return true;
@@ -176,28 +317,125 @@ fn matches_glob(glob: &str, home: &Path, path: &Path) -> bool {
 }
 
 /// `*` within a part, `**` across parts, `?` one character.
+/// Iterative two-pointer matcher (zero-alloc on ASCII, linear-time without
+/// exponential backtracking).
 fn glob_match(glob: &str, text: &str) -> bool {
-    let (g, t): (Vec<char>, Vec<char>) = (glob.chars().collect(), text.chars().collect());
-    fn go(g: &[char], t: &[char]) -> bool {
-        match g.split_first() {
-            None => t.is_empty(),
-            Some(('*', rest)) => {
-                let (deep, rest) = match rest.split_first() {
-                    Some(('*', after)) => (true, after),
-                    _ => (false, rest),
-                };
-                (0..=t.len()).any(|n| {
-                    let skipped = t.get(..n).unwrap_or(&[]);
-                    (deep || !skipped.contains(&'/')) && go(rest, t.get(n..).unwrap_or(&[]))
-                })
+    if glob.is_ascii() && text.is_ascii() {
+        return glob_match_bytes(glob.as_bytes(), text.as_bytes());
+    }
+    glob_match_unicode(glob, text)
+}
+
+fn glob_match_bytes(g: &[u8], t: &[u8]) -> bool {
+    let (mut gi, mut ti) = (0usize, 0usize);
+    let mut deep_star: Option<(usize, usize)> = None;
+    let mut part_star: Option<(usize, usize)> = None;
+    while ti < t.len() {
+        match g.get(gi).copied() {
+            Some(b'*') => {
+                if g.get(gi.saturating_add(1)) == Some(&b'*') {
+                    gi = gi.saturating_add(2);
+                    while g.get(gi) == Some(&b'*') {
+                        gi = gi.saturating_add(1);
+                    }
+                    deep_star = Some((gi, ti));
+                    part_star = None;
+                } else {
+                    gi = gi.saturating_add(1);
+                    part_star = Some((gi, ti));
+                }
             }
-            Some(('?', rest)) => {
-                t.split_first().is_some_and(|(c, tail)| *c != '/' && go(rest, tail))
+            Some(b'?') if t.get(ti) != Some(&b'/') => {
+                gi = gi.saturating_add(1);
+                ti = ti.saturating_add(1);
             }
-            Some((c, rest)) => t.split_first().is_some_and(|(d, tail)| c == d && go(rest, tail)),
+            Some(c) if t.get(ti) == Some(&c) => {
+                gi = gi.saturating_add(1);
+                ti = ti.saturating_add(1);
+            }
+            _ => {
+                if let Some((ps_g, ps_t)) = part_star {
+                    if t.get(ps_t) != Some(&b'/') {
+                        let next_t = ps_t.saturating_add(1);
+                        part_star = Some((ps_g, next_t));
+                        gi = ps_g;
+                        ti = next_t;
+                        continue;
+                    }
+                    part_star = None;
+                }
+                if let Some((ds_g, ds_t)) = deep_star {
+                    let next_t = ds_t.saturating_add(1);
+                    deep_star = Some((ds_g, next_t));
+                    gi = ds_g;
+                    ti = next_t;
+                    continue;
+                }
+                return false;
+            }
         }
     }
-    go(&g, &t)
+    while g.get(gi) == Some(&b'*') {
+        gi = gi.saturating_add(1);
+    }
+    gi == g.len()
+}
+
+fn glob_match_unicode(glob: &str, text: &str) -> bool {
+    let g: Vec<char> = glob.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut gi, mut ti) = (0usize, 0usize);
+    let mut deep_star: Option<(usize, usize)> = None;
+    let mut part_star: Option<(usize, usize)> = None;
+    while ti < t.len() {
+        match g.get(gi).copied() {
+            Some('*') => {
+                if g.get(gi.saturating_add(1)) == Some(&'*') {
+                    gi = gi.saturating_add(2);
+                    while g.get(gi) == Some(&'*') {
+                        gi = gi.saturating_add(1);
+                    }
+                    deep_star = Some((gi, ti));
+                    part_star = None;
+                } else {
+                    gi = gi.saturating_add(1);
+                    part_star = Some((gi, ti));
+                }
+            }
+            Some('?') if t.get(ti) != Some(&'/') => {
+                gi = gi.saturating_add(1);
+                ti = ti.saturating_add(1);
+            }
+            Some(c) if t.get(ti) == Some(&c) => {
+                gi = gi.saturating_add(1);
+                ti = ti.saturating_add(1);
+            }
+            _ => {
+                if let Some((ps_g, ps_t)) = part_star {
+                    if t.get(ps_t) != Some(&'/') {
+                        let next_t = ps_t.saturating_add(1);
+                        part_star = Some((ps_g, next_t));
+                        gi = ps_g;
+                        ti = next_t;
+                        continue;
+                    }
+                    part_star = None;
+                }
+                if let Some((ds_g, ds_t)) = deep_star {
+                    let next_t = ds_t.saturating_add(1);
+                    deep_star = Some((ds_g, next_t));
+                    gi = ds_g;
+                    ti = next_t;
+                    continue;
+                }
+                return false;
+            }
+        }
+    }
+    while g.get(gi) == Some(&'*') {
+        gi = gi.saturating_add(1);
+    }
+    gi == g.len()
 }
 
 #[cfg(test)]

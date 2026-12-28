@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 
 use p256::PublicKey;
 
-use crate::{Error, Floor, Opened, Position, peek};
+use crate::{Error, Floor, Opened, Position, PreparedOpen, peek, split};
 
 /// The most deltas a session's log holds.
 pub const MAX_ENTRIES: usize = 512;
@@ -33,10 +33,14 @@ pub const TTL_MS: u64 = 10 * 60 * 1000;
 
 /// The seal stream a session's deltas use: distinct from its snapshot stream, so one never opens as the other.
 pub fn delta_stream(stream: &str) -> String {
-    format!("{stream}/delta")
+    let mut out = String::with_capacity(stream.len().saturating_add(6));
+    out.push_str(stream);
+    out.push_str("/delta");
+    out
 }
 
 /// The position right after `position` in its epoch, or `None` at the end of the epoch's range.
+#[inline]
 fn next(position: Position) -> Option<Position> {
     position.seq.checked_add(1).map(|seq| Position { epoch: position.epoch, seq })
 }
@@ -117,7 +121,8 @@ impl DeltaLog {
         }
         match self.source_key_id {
             Some(id) if id != header.source_key_id => return Err(Error::WrongSource),
-            _ => self.source_key_id = Some(header.source_key_id),
+            Some(_) => {}
+            None => self.source_key_id = Some(header.source_key_id),
         }
         self.expire(now_ms);
         let position = header.position;
@@ -135,14 +140,14 @@ impl DeltaLog {
             self.bytes = 0;
             Some(Appended::Restarted { dropped })
         };
-        self.bytes += envelope.len();
+        self.bytes = self.bytes.saturating_add(envelope.len());
         self.entries.push_back(Entry { position, appended_ms: now_ms, envelope });
         self.head = Some(position);
-        let mut evicted = 0;
+        let mut evicted = 0usize;
         while self.entries.len() > MAX_ENTRIES || self.bytes > MAX_LOG_BYTES {
             if let Some(old) = self.entries.pop_front() {
-                self.bytes -= old.envelope.len();
-                evicted += 1;
+                self.bytes = self.bytes.saturating_sub(old.envelope.len());
+                evicted = evicted.saturating_add(1);
             }
         }
         Ok(outcome.unwrap_or(Appended::Added { evicted }))
@@ -155,7 +160,7 @@ impl DeltaLog {
                 break;
             }
             if let Some(old) = self.entries.pop_front() {
-                self.bytes -= old.envelope.len();
+                self.bytes = self.bytes.saturating_sub(old.envelope.len());
             }
         }
     }
@@ -167,7 +172,7 @@ impl DeltaLog {
                 break;
             }
             if let Some(old) = self.entries.pop_front() {
-                self.bytes -= old.envelope.len();
+                self.bytes = self.bytes.saturating_sub(old.envelope.len());
             }
         }
     }
@@ -188,10 +193,29 @@ impl DeltaLog {
             return CatchUp::Gap;
         }
         let Some(first) = next(after) else { return CatchUp::Gap };
-        let Some(start) = self.entries.iter().position(|e| e.position == first) else {
+        // Entries within the log are strictly contiguous in `seq`, so the start
+        // index is O(1) directly from `front.position.seq`.
+        let Some(front) = self.entries.front() else {
             return CatchUp::Gap;
         };
-        CatchUp::Deltas(self.entries.iter().skip(start).map(|e| e.envelope.clone()).collect())
+        if front.position.epoch != first.epoch {
+            return CatchUp::Gap;
+        }
+        let Some(delta) = first.seq.checked_sub(front.position.seq) else {
+            return CatchUp::Gap;
+        };
+        let Ok(start) = usize::try_from(delta) else {
+            return CatchUp::Gap;
+        };
+        if self.entries.get(start).is_none_or(|e| e.position != first) {
+            return CatchUp::Gap;
+        }
+        let count = self.entries.len().saturating_sub(start);
+        let mut out = Vec::with_capacity(count);
+        for entry in self.entries.iter().skip(start) {
+            out.push(entry.envelope.clone());
+        }
+        CatchUp::Deltas(out)
     }
 }
 
@@ -214,19 +238,27 @@ pub fn apply<V: crate::Viewer + ?Sized>(
     stream: &str,
     envelopes: &[Vec<u8>],
 ) -> (Vec<Opened>, Option<ApplyError>) {
+    if envelopes.is_empty() {
+        return (Vec::new(), None);
+    }
     let stream = delta_stream(stream);
+    let prepared = PreparedOpen::new(viewer, source, &stream);
     let mut applied = Vec::with_capacity(envelopes.len());
     for envelope in envelopes {
-        let got = match peek(envelope) {
-            Ok(header) => header.position,
+        let parts = match split(envelope) {
+            Ok(parts) => parts,
             Err(error) => return (applied, Some(ApplyError::Seal(error))),
         };
+        let got = parts.header.position;
         let want = floor.position().and_then(next);
         if want != Some(got) {
             return (applied, Some(ApplyError::NotNext { want, got }));
         }
-        match floor.open(viewer, source, &stream, envelope) {
-            Ok(opened) => applied.push(opened),
+        match prepared.open_parts(viewer, floor.position(), &parts) {
+            Ok(opened) => {
+                floor.advance(opened.position);
+                applied.push(opened);
+            }
             Err(error) => return (applied, Some(ApplyError::Seal(error))),
         }
     }

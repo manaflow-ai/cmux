@@ -38,6 +38,7 @@ from pathlib import Path
 LABEL = "static-analysis-daily"
 ISSUE_LABELS = [LABEL, "needs-triage", "follow-up", "area: build-and-ci"]
 KEY_RE = re.compile(r"<!-- static-analysis-key: (.+?) -->")
+_MACHETE_CARGO_RE = re.compile(r" -- (.*)/Cargo\.toml:$")
 # Classic web/ is frozen: knip still reports it, but nothing there should change.
 FROZEN_KNIP = {"web"}
 KNIP_TYPES = ("files", "dependencies", "devDependencies", "optionalPeerDependencies", "unlisted", "binaries", "unresolved")
@@ -54,10 +55,13 @@ class Finding:
 
 def canonical_id(ids: list[str]) -> str:
     for prefix in ID_RANK:
-        hits = sorted(i for i in ids if i.startswith(prefix))
-        if hits:
-            return hits[0]
-    return sorted(ids)[0]
+        best = None
+        for i in ids:
+            if i.startswith(prefix) and (best is None or i < best):
+                best = i
+        if best is not None:
+            return best
+    return min(ids)
 
 
 def merge(findings: dict[str, Finding], new: Finding) -> None:
@@ -95,35 +99,41 @@ def read_osv(out_dir: Path, root: str, findings: dict[str, Finding]) -> None:
 
 
 def read_cargo_deny(out_dir: Path, findings: dict[str, Finding]) -> None:
-    for path in sorted((out_dir / "cargo-deny").glob("*.jsonl")):
+    deny_dir = out_dir / "cargo-deny"
+    if not deny_dir.is_dir():
+        return
+    for path in sorted(deny_dir.glob("*.jsonl")):
         workspace = path.stem.replace("__", "/")
-        for line in path.read_text().splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            f = event.get("fields") or {}
-            if event.get("type") != "diagnostic" or f.get("severity") != "error":
-                continue
-            krate = ((f.get("graphs") or [{}])[0].get("Krate")) or {}
-            name, version = krate.get("name", "?"), krate.get("version", "?")
-            advisory = f.get("advisory") or {}
-            if advisory.get("id"):
-                aid = advisory["id"]
-                merge(findings, Finding(
-                    key=f"advisory:crates.io:{name}:{aid}",
-                    tool="cargo-deny",
-                    title=f"{name} (crates.io) is affected by {aid}",
-                    details=[f"`{workspace}/Cargo.lock`: {name}@{version}, {f.get('code')}: {advisory.get('title') or f.get('message')}"],
-                ))
-            elif f.get("code") in ("rejected", "unlicensed"):
-                expr = ((f.get("labels") or [{}])[0].get("span")) or "no license"
-                merge(findings, Finding(
-                    key=f"license:{name}:{expr}",
-                    tool="cargo-deny",
-                    title=f"{name} brings a license deny.toml does not allow ({expr})",
-                    details=[f"`{workspace}/Cargo.lock`: {name}@{version}, {f.get('message')}"],
-                ))
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if '"diagnostic"' not in line or '"error"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                f = event.get("fields") or {}
+                if event.get("type") != "diagnostic" or f.get("severity") != "error":
+                    continue
+                krate = ((f.get("graphs") or [{}])[0].get("Krate")) or {}
+                name, version = krate.get("name", "?"), krate.get("version", "?")
+                advisory = f.get("advisory") or {}
+                if advisory.get("id"):
+                    aid = advisory["id"]
+                    merge(findings, Finding(
+                        key=f"advisory:crates.io:{name}:{aid}",
+                        tool="cargo-deny",
+                        title=f"{name} (crates.io) is affected by {aid}",
+                        details=[f"`{workspace}/Cargo.lock`: {name}@{version}, {f.get('code')}: {advisory.get('title') or f.get('message')}"],
+                    ))
+                elif f.get("code") in ("rejected", "unlicensed"):
+                    expr = ((f.get("labels") or [{}])[0].get("span")) or "no license"
+                    merge(findings, Finding(
+                        key=f"license:{name}:{expr}",
+                        tool="cargo-deny",
+                        title=f"{name} brings a license deny.toml does not allow ({expr})",
+                        details=[f"`{workspace}/Cargo.lock`: {name}@{version}, {f.get('message')}"],
+                    ))
 
 
 def read_cargo_machete(out_dir: Path, findings: dict[str, Finding]) -> None:
@@ -131,20 +141,24 @@ def read_cargo_machete(out_dir: Path, findings: dict[str, Finding]) -> None:
     if not path.exists():
         return
     crate_dir = ""
-    for line in path.read_text().splitlines():
-        m = re.search(r" -- (.*)/Cargo\.toml:$", line)
-        if m:
-            crate_dir = m.group(1)
-            continue
-        if line.startswith("\t") and "(not counted:" not in line:
-            dep = line.strip().split(" ")[0]
-            if dep and crate_dir:
-                merge(findings, Finding(
-                    key=f"cargo-machete:{crate_dir}:{dep}",
-                    tool="cargo-machete",
-                    title=f"{crate_dir}: unused Rust dependency {dep}",
-                    details=[f"`{crate_dir}/Cargo.toml` declares `{dep}`, which no source in the crate names. Verify by hand (macros and build.rs can hide a use) before deleting; a false positive goes in `[package.metadata.cargo-machete] ignored`."],
-                ))
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.rstrip("\r\n")
+            if line.startswith("\t"):
+                if crate_dir and "(not counted:" not in line:
+                    dep = line.strip().split(" ", 1)[0]
+                    if dep:
+                        merge(findings, Finding(
+                            key=f"cargo-machete:{crate_dir}:{dep}",
+                            tool="cargo-machete",
+                            title=f"{crate_dir}: unused Rust dependency {dep}",
+                            details=[f"`{crate_dir}/Cargo.toml` declares `{dep}`, which no source in the crate names. Verify by hand (macros and build.rs can hide a use) before deleting; a false positive goes in `[package.metadata.cargo-machete] ignored`."],
+                        ))
+                continue
+            if line.endswith("/Cargo.toml:") and " -- " in line:
+                m = _MACHETE_CARGO_RE.search(line)
+                if m:
+                    crate_dir = m.group(1)
 
 
 def read_knip(out_dir: Path, findings: dict[str, Finding]) -> None:
@@ -162,7 +176,9 @@ def read_knip(out_dir: Path, findings: dict[str, Finding]) -> None:
             file = issue.get("file", "?")
             for kind in KNIP_TYPES:
                 value = issue.get(kind)
-                items = value if isinstance(value, list) else list(value.values()) if isinstance(value, dict) else []
+                if not value:
+                    continue
+                items = value if isinstance(value, list) else value.values() if isinstance(value, dict) else ()
                 for item in items:
                     if kind == "files":
                         key, what = f"knip:{pkg}:files:{file}", f"unused file {file}"
@@ -196,26 +212,31 @@ def deny_toml(out_dir: Path, date: str) -> str:
     exceptions: dict[str, set[str]] = {}
     advisories: dict[str, str] = {}
     unlicensed: set[str] = set()
-    for path in sorted((out_dir / "cargo-deny").glob("*.jsonl")):
-        for line in path.read_text().splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            f = event.get("fields") or {}
-            if event.get("type") != "diagnostic" or f.get("severity") != "error":
-                continue
-            name = (((f.get("graphs") or [{}])[0].get("Krate")) or {}).get("name", "?")
-            advisory = f.get("advisory") or {}
-            if advisory.get("id"):
-                advisories[advisory["id"]] = f"{name}: {advisory.get('title') or f.get('message')}"
-            elif f.get("code") == "rejected":
-                for label in f.get("labels") or []:
-                    if (label.get("message") or "").startswith("rejected"):
-                        lic = label.get("span", "")
-                        (allowed.add(lic) if lic in PERMISSIVE else exceptions.setdefault(name, set()).add(lic))
-            elif f.get("code") == "unlicensed":
-                unlicensed.add(name)
+    deny_dir = out_dir / "cargo-deny"
+    if deny_dir.is_dir():
+        for path in sorted(deny_dir.glob("*.jsonl")):
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    if '"diagnostic"' not in line or '"error"' not in line:
+                        continue
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    f = event.get("fields") or {}
+                    if event.get("type") != "diagnostic" or f.get("severity") != "error":
+                        continue
+                    name = (((f.get("graphs") or [{}])[0].get("Krate")) or {}).get("name", "?")
+                    advisory = f.get("advisory") or {}
+                    if advisory.get("id"):
+                        advisories[advisory["id"]] = f"{name}: {advisory.get('title') or f.get('message')}"
+                    elif f.get("code") == "rejected":
+                        for label in f.get("labels") or []:
+                            if (label.get("message") or "").startswith("rejected"):
+                                lic = label.get("span", "")
+                                (allowed.add(lic) if lic in PERMISSIVE else exceptions.setdefault(name, set()).add(lic))
+                    elif f.get("code") == "unlicensed":
+                        unlicensed.add(name)
     q = json.dumps
     out = [
         f"# cargo-deny baseline, written {date} by scripts/static-analysis/daily_findings.py --write-deny-toml",
@@ -254,9 +275,16 @@ def deny_toml(out_dir: Path, date: str) -> str:
 
 
 def read_baseline(path: Path) -> set[str]:
-    if not path.exists():
+    try:
+        with open(path, encoding="utf-8") as fh:
+            out: set[str] = set()
+            for raw in fh:
+                s = raw.strip()
+                if s and not raw.startswith("#"):
+                    out.add(s)
+            return out
+    except FileNotFoundError:
         return set()
-    return {line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")}
 
 
 def issue_body(f: Finding, run_url: str, sha: str, reopened_from: int | None) -> str:
@@ -281,13 +309,17 @@ def issue_body(f: Finding, run_url: str, sha: str, reopened_from: int | None) ->
 class GitHub:
     def __init__(self, repo: str, token: str, api: str = "https://api.github.com"):
         self.repo, self.token, self.api = repo, token, api
+        self._headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
 
     def call(self, method: str, path: str, body: dict | None = None):
         req = urllib.request.Request(
             f"{self.api}{path}", method=method,
             data=json.dumps(body).encode() if body is not None else None,
-            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json",
-                     "X-GitHub-Api-Version": "2022-11-28"},
+            headers=self._headers,
         )
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read() or b"null")

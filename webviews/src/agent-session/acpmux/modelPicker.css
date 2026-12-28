@@ -605,7 +605,7 @@
   scroll-padding-block: 0;
 }
 .acpmux-quick-list { display: flex; flex-direction: column; min-height: 0; }
-.acpmux-quick-list > * { flex: none; }
+.acpmux-quick-list > :where(div, button, span, li, section) { flex: none; }
 .acpmux-quick-list > .acpmux-quick-more-list { contain: inline-size; }
 /* A filtered row names its harness in secondary text. */
 .acpmux-quick-item:not(.acpmux-quick-sub) .acpmux-quick-value {

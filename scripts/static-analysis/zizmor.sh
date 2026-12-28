@@ -50,7 +50,7 @@ install_zizmor() {
   mkdir "$tmp/x" && tar -xzf "$tgz" -C "$tmp/x" || { rm -rf "$tmp"; return 1; }
   local found; found="$(find "$tmp/x" -type f -name zizmor | head -1)"
   [ -n "$found" ] || { rm -rf "$tmp"; return 1; }
-  install -m 0755 "$found" "$bin" || { rm -rf "$tmp"; return 1; }
+  install -m 0755 "$found" "$bin.tmp.$$" && mv -f "$bin.tmp.$$" "$bin" || { rm -f "$bin.tmp.$$"; rm -rf "$tmp"; return 1; }
   rm -rf "$tmp"
   echo "$bin"
 }
@@ -96,7 +96,7 @@ audit_one() {
   if [ "$rc" -ne 0 ] && { [ "$rc" -lt 10 ] || [ "$rc" -gt 14 ]; }; then
     echo "$f (exit $rc)" >"$tmp/$i.crash"; rm -f "$tmp/$i.json"; return
   fi
-  [ "$rc" -ne 0 ] && "$ZIZMOR" "${args[@]}" --format plain "$f" >"$tmp/$i.txt" 2>/dev/null
+  [ "$rc" -ne 0 ] && [ "${ZIZMOR_SKIP_PLAIN:-0}" != "1" ] && "$ZIZMOR" "${args[@]}" --format plain "$f" >"$tmp/$i.txt" 2>/dev/null
   return 0
 }
 jobs_max="${ZIZMOR_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"

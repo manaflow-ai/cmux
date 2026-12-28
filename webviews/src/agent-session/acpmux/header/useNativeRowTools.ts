@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { NativeMenuBinding } from "./nativeMenuBindings";
 import type { HeaderQuickTool } from "./headerQuickTools";
 import {
@@ -61,7 +61,9 @@ export function useNativeRowTools(
     ...extraBindings,
   ]);
   const current = useRef(bindings);
-  current.current = bindings;
+  useLayoutEffect(() => {
+    current.current = bindings;
+  });
   // A click menu is this page's React menu or popover at the button (Leo 2026-12-09: "the popover/react?").
   const payload = JSON.stringify({
     tools: bindings.map(({ tool }) => (tool.menu?.length ? { ...tool, popup: true } : tool)),

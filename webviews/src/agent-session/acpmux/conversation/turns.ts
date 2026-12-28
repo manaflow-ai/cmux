@@ -2539,19 +2539,14 @@ const isUnsent = (row: AcpmuxRow) => Boolean(row.pending || row.failed);
 /// unfold or pick up the new turn's `turnStartedAtMs`.
 function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number, end: number): boolean {
   let pendingAt = -1;
+  let pendingIsSteer = false;
   for (let at = end - 1; at > start; at -= 1) {
     const row = rows[at]!;
     if (row.kind === DATE || row.kind === SINCE_DIVIDER) continue;
     if (row.kind === "user") {
-      if (
-        row.pending === true &&
-        !row.failed &&
-        !row.incoming &&
-        !row.received &&
-        !continuesTurn(row) &&
-        !sentSteer(row)
-      ) {
+      if (row.pending === true && !row.failed && !row.incoming && !row.received && !continuesTurn(row)) {
         pendingAt = at;
+        pendingIsSteer = sentSteer(row);
         break;
       }
       if (row.failed) continue;
@@ -2582,6 +2577,10 @@ function hasEndedBeforePendingFollowUp(rows: readonly AcpmuxRow[], start: number
       if (row.continued && hidesContinuedSummary(rows.slice(start + 1, end), at - (start + 1), true)) return false;
       return true;
     }
+    // If the pending row carries `delivery.queued` (`sentSteer`), any non-decorative row between it
+    // and an earlier `turnSummary` indicates a live self-started stretch after that summary rather
+    // than a fresh follow-up after an idle completed turn.
+    if (pendingIsSteer && row.kind !== DATE && row.kind !== SINCE_DIVIDER) return false;
   }
   return false;
 }
@@ -2756,7 +2755,7 @@ const harnessEnd = (row: AcpmuxRow) =>
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped"));
 const isEndState = (state: string | undefined) =>
   state === "completed" || state === "cancelled" || state === "disconnected";
-const liveFoldedWork = (row: AcpmuxRow) =>
+export const liveFoldedWork = (row: AcpmuxRow) =>
   (row.kind === SUBAGENT_DONE && isEndState(row.subagents?.[0]?.state)) ||
   (row.kind === "backgroundTask" &&
     (row.backgroundTask?.state === "completed" || row.backgroundTask?.state === "stopped")) ||
@@ -6615,11 +6614,38 @@ export function messageRevealTarget(
   drawn: readonly AcpmuxRow[],
   messageRows: readonly string[],
 ): { rowId: string; fold?: string; run?: string; also?: string[] } | undefined {
-  const places = messageRows.map((id) => rows.findIndex((row) => row.id === id)).filter((at) => at >= 0);
-  if (places.length === 0) return undefined;
-  const shown = places.find((at) => findRowIndex(drawn, rows[at]!.id) >= 0);
-  if (shown !== undefined) return { rowId: rows[shown]!.id };
-  const at = places[0]!;
+  if (messageRows.length === 0 || rows.length === 0) return undefined;
+  let firstAt = -1;
+  if (messageRows.length === 1) {
+    const targetId = messageRows[0]!;
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i]!.id === targetId) {
+        firstAt = i;
+        break;
+      }
+    }
+    if (firstAt < 0) return undefined;
+    if (findRowIndex(drawn, rows[firstAt]!.id) >= 0) return { rowId: rows[firstAt]!.id };
+  } else {
+    const wanted = new Set(messageRows);
+    const indexById = new Map<string, number>();
+    for (let i = 0; i < rows.length; i += 1) {
+      const id = rows[i]!.id;
+      if (wanted.has(id) && !indexById.has(id)) {
+        indexById.set(id, i);
+        if (indexById.size === wanted.size) break;
+      }
+    }
+    if (indexById.size === 0) return undefined;
+    for (let i = 0; i < messageRows.length; i += 1) {
+      const at = indexById.get(messageRows[i]!);
+      if (at === undefined) continue;
+      if (firstAt < 0) firstAt = at;
+      if (findRowIndex(drawn, rows[at]!.id) >= 0) return { rowId: rows[at]!.id };
+    }
+    if (firstAt < 0) return undefined;
+  }
+  const at = firstAt;
   // The turn's fold first, then the message run inside it (`hiddenRowFolds`).
   // Behind background-task notifications there can be more: the member's line and a message run
   // inside it (`also`).

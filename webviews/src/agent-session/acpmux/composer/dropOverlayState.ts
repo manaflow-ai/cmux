@@ -193,7 +193,15 @@ function summarizeFiles(files: readonly File[]): DragSummary {
 /// staying now"). `null`: no animation runs, so the landing ends now.
 export function landingDeadlineMs(animationName: string, animationDuration: string): number | null {
   if (!animationName || animationName === "none") return null;
-  const longest = Math.max(0, ...animationDuration.split(",").map(durationMs));
+  let longest = 0;
+  let start = 0;
+  while (start <= animationDuration.length) {
+    const comma = animationDuration.indexOf(",", start);
+    const ms = durationMs(comma === -1 ? animationDuration.slice(start) : animationDuration.slice(start, comma));
+    if (ms > longest) longest = ms;
+    if (comma === -1) break;
+    start = comma + 1;
+  }
   return Math.min(LANDING_DEADLINE_CAP_MS, longest + LANDING_DEADLINE_MARGIN_MS);
 }
 const LANDING_DEADLINE_MARGIN_MS = 250;

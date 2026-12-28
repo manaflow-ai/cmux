@@ -66,7 +66,17 @@ export function withoutLinks(tool: Tool, output: string): string {
 /// ("+N"): every page past the one each named site stands for, so a second page from a named site
 /// counts too, and the number always matches the list the chip opens to.
 export function sourcesLine(sources: readonly WebSource[], count: number): { named: string[]; more: number } {
-  const named = [...new Set(sources.map((source) => source.host))].slice(0, count);
+  const named: string[] = [];
+  if (count > 0) {
+    const seen = new Set<string>();
+    for (let i = 0; i < sources.length; i += 1) {
+      const host = sources[i]!.host;
+      if (seen.has(host)) continue;
+      seen.add(host);
+      named.push(host);
+      if (named.length >= count) break;
+    }
+  }
   return { named, more: sources.length - named.length };
 }
 

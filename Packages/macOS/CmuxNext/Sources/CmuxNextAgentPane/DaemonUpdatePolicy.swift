@@ -106,10 +106,8 @@ public actor DaemonUpdatePolicy {
     /// queue waits on it before its first target. Tests pass a manual `clock`.
     @concurrent nonisolated static func bundledBuild(of executable: URL, within bound: Duration = .seconds(10),
                                          clock: any Clock<Duration> = ContinuousClock()) async -> String? {
-        guard let outcome = try? await AsyncProcess(clock: clock).run(ProcessRequest(executable, ["--version"], timeout: bound)) else {
-            return nil
-        }
-        return AcpmuxVersionHandoff.build(fromVersion: outcome.text)
+        let probe: @Sendable () async -> String? = { (try? await AsyncProcess(clock: clock).run(ProcessRequest(executable, ["--version"], timeout: bound))).flatMap { AcpmuxVersionHandoff.build(fromVersion: $0.text) } }
+        return clock is ContinuousClock ? await AcpmuxVersionHandoff.cachedBundledBuild(of: executable, probe: probe) : await probe()
     }
 
     private let dependencies: Dependencies

@@ -1,5 +1,6 @@
 // A notched wheel eases its distance; precise trackpads and Mos stay native (Leo, 2026-10-22).
 import { MOTION_MS } from "../../motion/scale.generated";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { wheelTarget } from "../../scrollers";
 import { isAgentMotionOff } from "../shared/motion";
 import type { CubicBezier } from "../../ui/cubicBezier";
@@ -114,8 +115,7 @@ export function installWheelGlide(node: HTMLElement, mover?: WheelMover): { stop
       stop();
       return;
     }
-    const token =
-      node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--agent-motion-move").trim() ?? "";
+    const token = motionToken(node, "--agent-motion-move");
     const number = Number.parseFloat(token);
     const duration = Number.isFinite(number) ? number * (token.endsWith("ms") ? 1 : 1000) : MOTION_MS.standard;
     if (duration <= 0) {

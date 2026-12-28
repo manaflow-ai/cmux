@@ -55,7 +55,8 @@ pub(crate) struct SkewMessages {
     pub unknown_build: &'static str,
 }
 
-pub(super) const ENGLISH: SkewMessages = SkewMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> SkewMessages { cmux_embed::packed_struct!(SkewMessages {
     reexec: "cmux: this CLI (build {own}) does not match the daemon (build {daemon}); running the daemon's CLI {cli}",
     refused: "cmux: the daemon runs build {daemon}, and this CLI did not run the daemon's CLI by itself ({why}); this keeps the daemon and its terminals running; fix: {fix}",
     loop_guard: "this CLI was already started by a re-exec",
@@ -81,9 +82,10 @@ pub(super) const ENGLISH: SkewMessages = SkewMessages {
     other_build_daemon: "daemon {daemon} ({build}) is another build than this cmux {own} ({own_build}) and refused {operation}; use the cmux of the daemon's build",
     unknown_daemon: "the daemon refused {operation} and did not say its build; it may be another build than this cmux {own} ({own_build}); `cmux daemon status` shows its build",
     unknown_build: "unknown build",
-};
+}) }
 
-pub(super) const JAPANESE: SkewMessages = SkewMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> SkewMessages { cmux_embed::packed_struct!(SkewMessages {
     reexec: "cmux: この CLI (ビルド {own}) はデーモン (ビルド {daemon}) と一致しません。デーモンの CLI {cli} を実行します",
     refused: "cmux: デーモンはビルド {daemon} で動いていますが、この CLI はデーモンの CLI を自動では実行しませんでした ({why})。デーモンとターミナルを止めずに実行できます。修正: {fix}",
     loop_guard: "この CLI はすでに再実行で起動されています",
@@ -109,4 +111,4 @@ pub(super) const JAPANESE: SkewMessages = SkewMessages {
     other_build_daemon: "デーモン {daemon} ({build}) はこの cmux {own} ({own_build}) と別のビルドで、{operation} を拒否しました。デーモンと同じビルドの cmux を使ってください",
     unknown_daemon: "デーモンは {operation} を拒否し、ビルドを報告しませんでした。この cmux {own} ({own_build}) と別のビルドの可能性があります。`cmux daemon status` でビルドを確認できます",
     unknown_build: "不明なビルド",
-};
+}) }

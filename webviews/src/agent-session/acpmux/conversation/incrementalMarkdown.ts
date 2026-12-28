@@ -2,7 +2,7 @@
 // before the last safe boundary is final: it is parsed once, keeps its object (so a memoized block
 // never renders again) and its key. Only the tail after that boundary is parsed again.
 import { type MdBlock, parseMarkdown } from "./markdownModel";
-import { fenceStep } from "./fenceRule";
+import { fenceStepSpan, isJsWhitespace } from "./fenceRule";
 import { safeTail } from "./safeTail";
 import { turnRenderCache } from "./turnRenderCache";
 
@@ -25,18 +25,104 @@ const wholeParses = new Map<string, WholeParse>();
 let wholeChars = 0;
 const wholeKey = (source: string, messageAt: number | undefined) => `${messageAt ?? ""}\u0000${source}`;
 
+export const HIDDEN_WHOLE_PARSES_CAP = 32;
+export const HIDDEN_WHOLE_PARSES_CHARS = 128_000;
+
+/// Trims older finished-message Markdown ASTs when a page goes hidden while keeping the newest replies warm.
+export function trimWholeParsesForHidden(
+  maxEntries = HIDDEN_WHOLE_PARSES_CAP,
+  maxChars = HIDDEN_WHOLE_PARSES_CHARS,
+): number {
+  let evicted = 0;
+  while (wholeParses.size > maxEntries || (wholeChars > maxChars && wholeParses.size > 0)) {
+    const oldest = wholeParses.keys().next().value;
+    if (oldest === undefined) break;
+    wholeParses.delete(oldest);
+    wholeChars = Math.max(0, wholeChars - oldest.length);
+    evicted += 1;
+  }
+  return evicted;
+}
+
 /// Tests: clear the in-memory finished-message parse cache to simulate a fresh page/relaunch.
 export function clearWholeParsesForTest(): void {
   wholeParses.clear();
   wholeChars = 0;
 }
 
-const LIST_START = /^(\s*)([-*+]|\d+[.)])\s+/;
-const DISPLAY_OPEN = /^\s*\\\[/;
-const DISPLAY_CLOSE = /\\\]\s*$/;
-/// A line opening a `$$` display that does not close on it (Markdown.tsx displayMath).
-const DOLLARS_OPEN = /^\s*\$\$(?!.*\$\$)/;
-const DOLLARS_CLOSE = /\$\$/;
+function isBlankLineSpan(source: string, start: number, end: number): boolean {
+  for (let i = start; i < end; i += 1) {
+    const c = source.charCodeAt(i);
+    if (c > 32 && c < 160) return false;
+    if (!isJsWhitespace(c)) return false;
+  }
+  return true;
+}
+
+/// Zero-alloc check for `LIST_START = /^(\s*)([-*+]|\d+[.)])\s+/` when the caller already verified
+/// `source[start]` is non-whitespace (so `\s*` is empty).
+function isUnindentedListStartSpan(source: string, start: number, end: number): boolean {
+  if (start >= end) return false;
+  const c = source.charCodeAt(start);
+  if (c === 45 || c === 42 || c === 43) {
+    return start + 1 < end && isJsWhitespace(source.charCodeAt(start + 1));
+  }
+  if (c >= 48 && c <= 57) {
+    let i = start + 1;
+    while (i < end && source.charCodeAt(i) >= 48 && source.charCodeAt(i) <= 57) i += 1;
+    if (i + 1 < end) {
+      const p = source.charCodeAt(i);
+      if (p === 46 || p === 41) return isJsWhitespace(source.charCodeAt(i + 1));
+    }
+  }
+  return false;
+}
+
+function endsWithDisplayBracketCloseSpan(source: string, start: number, end: number): boolean {
+  let i = end;
+  while (i > start && isJsWhitespace(source.charCodeAt(i - 1))) i -= 1;
+  return i - 2 >= start && source.charCodeAt(i - 2) === 92 && source.charCodeAt(i - 1) === 93;
+}
+
+/// Whether `source[start..end)` starts with optional whitespace followed by ```` ``` ````.
+function isFenceLineSpan(source: string, start: number, end: number): boolean {
+  if (start + 2 >= end) return false;
+  const c0 = source.charCodeAt(start);
+  if (c0 > 32 && c0 < 160 && c0 !== 96) return false;
+  let i = start;
+  while (i < end && isJsWhitespace(source.charCodeAt(i))) i += 1;
+  return (
+    i + 2 < end && source.charCodeAt(i) === 96 && source.charCodeAt(i + 1) === 96 && source.charCodeAt(i + 2) === 96
+  );
+}
+
+/// Counts `/^\s*```/gm` matches inside `source[from..to)` without regex or array allocation.
+function fenceLinesSpan(source: string, from: number, to: number): number {
+  let pos = source.indexOf("```", from);
+  if (pos < 0 || pos >= to) return 0;
+  let count = 0;
+  const hasLineBreaks = source.indexOf("\r", from) >= 0;
+  while (pos >= 0 && pos < to) {
+    let allWs = true;
+    for (let k = pos - 1; k >= from; k -= 1) {
+      const c = source.charCodeAt(k);
+      if (c === 10 || c === 13 || c === 0x2028 || c === 0x2029) break;
+      if (!isJsWhitespace(c)) {
+        allWs = false;
+        break;
+      }
+    }
+    if (allWs) count += 1;
+    if (!hasLineBreaks) {
+      const nl = source.indexOf("\n", pos + 3);
+      if (nl < 0 || nl >= to) break;
+      pos = source.indexOf("```", nl + 1);
+    } else {
+      pos = source.indexOf("```", pos + 3);
+    }
+  }
+  return count;
+}
 
 /**
  * Parses a growing Markdown text the way `parseMarkdown` parses it whole. A boundary is the start
@@ -76,6 +162,18 @@ export class IncrementalMarkdown {
         readonly blockIndex: number;
       }
     | undefined;
+  /// Incremental line-scanner cursor over completed lines in `[this.closedEnd, this.scanPos)`.
+  /// Pure appends advance only newly completed lines in O(delta), avoiding O(N^2) tail rescans.
+  private scanPos = 0;
+  private scanFenced = 0;
+  private scanDisplay: 0 | 1 | 2 = 0;
+  private scanPrevBlank = true;
+  private scanBoundary = 0;
+  private scanTailFences = 0;
+  /// Memoized `parsedRest` from the previous update so held streaming tails (e.g. a table row,
+  /// link, or math span still being typed) skip redundant `parseMarkdown` calls completely.
+  private lastTailSource: string | undefined = undefined;
+  private lastTailClosedEnd = -1;
 
   /// How many of the blocks the last update returned are closed: they lie before the last safe
   /// boundary, keep their objects and never parse again. The rest (the tail) is the open part.
@@ -104,6 +202,88 @@ export class IncrementalMarkdown {
     return { end: this.closedEnd, generation: this.generation };
   }
 
+  private resetScanCursor(from: number): void {
+    this.scanPos = from;
+    this.scanFenced = 0;
+    this.scanDisplay = 0;
+    this.scanPrevBlank = true;
+    this.scanBoundary = from;
+    this.scanTailFences = 0;
+  }
+
+  /// Advances the incremental line-scanner cursor over newly completed lines (ending in `\n`).
+  private advanceScanCursor(source: string): void {
+    const from = this.closedEnd;
+    let start = this.scanPos;
+    let fenced = this.scanFenced;
+    let display = this.scanDisplay;
+    let previousBlank = this.scanPrevBlank;
+    let boundary = this.scanBoundary;
+    let tailFences = this.scanTailFences;
+    const len = source.length;
+    while (start < len) {
+      const newline = source.indexOf("\n", start);
+      if (newline < 0) break; // The last line is still streaming.
+      const lineEnd = newline > start && source.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
+      if (start === lineEnd) {
+        previousBlank = true;
+        start = newline + 1;
+        continue;
+      }
+      const c0 = source.charCodeAt(start);
+      const plainFirst = c0 > 32 && c0 < 160;
+      if (!plainFirst || c0 === 96) {
+        if (isFenceLineSpan(source, start, lineEnd)) tailFences += 1;
+      }
+      if (
+        start > from &&
+        previousBlank &&
+        fenced === 0 &&
+        display === 0 &&
+        (plainFirst || !isJsWhitespace(c0)) &&
+        !isUnindentedListStartSpan(source, start, lineEnd)
+      ) {
+        boundary = start;
+      }
+      if (display === 0) {
+        if (!plainFirst || c0 === 96 || c0 === 36 || c0 === 92) {
+          const nextFenced = fenceStepSpan(fenced, source, start, lineEnd);
+          if (nextFenced !== fenced) {
+            fenced = nextFenced;
+          } else if (fenced === 0) {
+            let p = start;
+            while (p < lineEnd && isJsWhitespace(source.charCodeAt(p))) p += 1;
+            if (p + 1 < lineEnd) {
+              const first = source.charCodeAt(p);
+              const second = source.charCodeAt(p + 1);
+              if (first === 36 && second === 36) {
+                const closeIdx = source.indexOf("$$", p + 2);
+                if (closeIdx < 0 || closeIdx + 1 >= lineEnd) display = 1;
+              } else if (first === 92 && second === 91) {
+                if (!endsWithDisplayBracketCloseSpan(source, p + 2, lineEnd)) display = 2;
+              }
+            }
+          }
+        }
+      } else if (fenced === 0) {
+        if (display === 1) {
+          const close = source.indexOf("$$", start);
+          if (close >= 0 && close + 1 < lineEnd) display = 0;
+        } else if (endsWithDisplayBracketCloseSpan(source, start, lineEnd)) {
+          display = 0;
+        }
+      }
+      previousBlank = plainFirst ? false : isBlankLineSpan(source, start, lineEnd);
+      start = newline + 1;
+    }
+    this.scanPos = start;
+    this.scanFenced = fenced;
+    this.scanDisplay = display;
+    this.scanPrevBlank = previousBlank;
+    this.scanBoundary = boundary;
+    this.scanTailFences = tailFences;
+  }
+
   /// `update` without joining the blocks into one list (Markdown reads them closed and tail apart).
   advance(source: string, options: { streaming?: boolean; messageAt?: number } = {}): void {
     const streaming = options.streaming ?? false;
@@ -129,14 +309,23 @@ export class IncrementalMarkdown {
         this.tail = known.tail;
         this.closedFences = known.closedFences;
         this.fenceOpen = known.fenceOpen;
+        this.scanPos = -1;
+        this.lastTailSource = undefined;
+        this.lastTailClosedEnd = -1;
         return;
       }
     }
     const prevSource = this.source;
     const wasStreaming = this.streaming;
     this.streaming = streaming;
-    if (messageAt !== this.messageAt || (this.closedEnd > 0 && !source.startsWith(this.closedPrefix))) this.reset();
+    let wasReset = false;
+    if (messageAt !== this.messageAt || (this.closedEnd > 0 && !source.startsWith(this.closedPrefix))) {
+      this.reset();
+      wasReset = true;
+    }
     this.messageAt = messageAt;
+    const isPureAppend =
+      !wasReset && prevSource.length > 0 && source.length >= prevSource.length && source.startsWith(prevSource);
     // Fast path: growing an open streaming code fence appends only inside the fence body.
     // Scan only the lines touched by the new delta; fall through to full parse whenever a line
     // could close the fence or look like an incomplete closing fence (`safeTail`).
@@ -144,9 +333,8 @@ export class IncrementalMarkdown {
       streaming &&
       wasStreaming &&
       this.openFence !== undefined &&
-      prevSource.length > 0 &&
-      source.length > prevSource.length &&
-      source.startsWith(prevSource)
+      isPureAppend &&
+      source.length > prevSource.length
     ) {
       const { fenceChar, fenceLen, bodyStart, blockIndex } = this.openFence;
       const tailEntry = this.tail[blockIndex];
@@ -156,6 +344,12 @@ export class IncrementalMarkdown {
           const deltaLen = source.length - prevSource.length;
           this.source = source;
           this.lastParsedLength = deltaLen;
+          this.lastTailSource = undefined;
+          this.lastTailClosedEnd = -1;
+          if (this.scanPos < this.closedEnd) this.resetScanCursor(this.closedEnd);
+          this.advanceScanCursor(source);
+          const trailingFence = isFenceLineSpan(source, this.scanPos, source.length) ? 1 : 0;
+          this.fenceOpen = ((this.closedFences + this.scanTailFences + trailingFence) & 1) === 1;
           // Mirror safeTail's exact open-fence holding rule for the trailing incomplete line.
           const lastNl = source.lastIndexOf("\n");
           const trailingLine = lastNl >= bodyStart ? source.slice(lastNl + 1) : source.slice(bodyStart);
@@ -180,21 +374,43 @@ export class IncrementalMarkdown {
     this.openFence = undefined;
     this.source = source;
     this.lastParsedLength = 0;
-    const boundary = lastBlockBoundary(source, this.closedEnd);
+    if (!isPureAppend || this.scanPos < this.closedEnd) {
+      this.resetScanCursor(this.closedEnd);
+    }
+    this.advanceScanCursor(source);
+    const boundary = this.scanBoundary;
     if (boundary > this.closedEnd) {
-      const closing = source.slice(this.closedEnd, boundary);
+      const prevClosedEnd = this.closedEnd;
+      const closing = source.slice(prevClosedEnd, boundary);
       this.closed = [...this.closed, ...this.parse(closing, this.closed.length)];
-      this.closedFences += fenceLines(closing);
+      const addedFences = fenceLinesSpan(source, prevClosedEnd, boundary);
+      this.closedFences += addedFences;
       this.closedEnd = boundary;
       this.closedPrefix = source.slice(0, boundary);
+      this.scanTailFences -= addedFences;
+      this.lastTailSource = undefined;
+      this.lastTailClosedEnd = -1;
     }
     const rest = source.slice(this.closedEnd);
     // A boundary starts a line with a non-space character, so no fence line spans it and the
     // count of the whole source is the closed count plus the tail's.
-    this.fenceOpen = (this.closedFences + fenceLines(rest)) % 2 === 1;
+    const trailingFence = isFenceLineSpan(source, this.scanPos, source.length) ? 1 : 0;
+    this.fenceOpen = ((this.closedFences + this.scanTailFences + trailingFence) & 1) === 1;
     // `parse` already keeps each tail block's object when it draws the same.
     const parsedRest = streaming ? safeTail(rest) : rest;
+    if (!fresh && parsedRest === this.lastTailSource && this.lastTailClosedEnd === this.closedEnd) {
+      if (streaming && this.fenceOpen && this.tail.length > 0) {
+        const lastIdx = this.tail.length - 1;
+        const lastBlock = this.tail[lastIdx]!.block;
+        if (lastBlock.type === "code" && lastBlock.open === true) {
+          this.openFence = detectOpenFenceTail(source, this.closedEnd, parsedRest, lastBlock.code, lastIdx);
+        }
+      }
+      return;
+    }
     this.tail = this.parse(parsedRest, this.closed.length);
+    this.lastTailSource = parsedRest;
+    this.lastTailClosedEnd = this.closedEnd;
     if (streaming && this.fenceOpen && this.tail.length > 0) {
       const lastIdx = this.tail.length - 1;
       const lastBlock = this.tail[lastIdx]!.block;
@@ -232,6 +448,9 @@ export class IncrementalMarkdown {
     this.tail = [];
     this.closedFences = 0;
     this.openFence = undefined;
+    this.lastTailSource = undefined;
+    this.lastTailClosedEnd = -1;
+    this.resetScanCursor(0);
   }
 
   private parse(text: string, first: number): KeyedBlock[] {
@@ -255,36 +474,119 @@ export class IncrementalMarkdown {
 /// open `\[` or `$$` display, that starts a block on its own. Text before it parses the same alone, in
 /// this renderer and in the estimator's lexer.
 export function lastBlockBoundary(source: string, from: number): number {
+  const len = source.length;
+  if (from >= len) return from;
+  const hasFences = source.indexOf("```", from) >= 0;
+  const hasDisplay = source.indexOf("$$", from) >= 0 || source.indexOf("\\[", from) >= 0;
+
+  // Fast backward scan when there are no code fences or display math blocks:
+  // finds the last complete line following a blank line in O(tail) instead of scanning the full doc.
+  if (!hasFences && !hasDisplay) {
+    let lineEndNl = source.lastIndexOf("\n");
+    while (lineEndNl > from) {
+      const prevNl = source.lastIndexOf("\n", lineEndNl - 1);
+      const start = prevNl < from ? from : prevNl + 1;
+      if (start <= from) break;
+      const lineEnd = lineEndNl > start && source.charCodeAt(lineEndNl - 1) === 13 ? lineEndNl - 1 : lineEndNl;
+      if (
+        start < lineEnd &&
+        !isJsWhitespace(source.charCodeAt(start)) &&
+        !isUnindentedListStartSpan(source, start, lineEnd)
+      ) {
+        const prevPrevNl = prevNl > from ? source.lastIndexOf("\n", prevNl - 1) : -1;
+        const prevStart = prevPrevNl < from ? from : prevPrevNl + 1;
+        const prevEnd = prevNl > prevStart && source.charCodeAt(prevNl - 1) === 13 ? prevNl - 1 : prevNl;
+        if (isBlankLineSpan(source, prevStart, prevEnd)) return start;
+      }
+      lineEndNl = prevNl;
+    }
+    return from;
+  }
+
   let boundary = from;
   let fenced = 0;
-  let display = false;
-  let closer = DISPLAY_CLOSE;
+  let display: 0 | 1 | 2 = 0;
   // The closed end always follows a blank line.
   let previousBlank = true;
   let start = from;
-  while (start < source.length) {
+  while (start < len) {
+    // Inside a code fence, no boundary or display math can open: SIMD-jump straight to the next ```` ``` ````!
+    if (fenced > 0) {
+      const tickPos = source.indexOf("```", start);
+      if (tickPos < 0) break;
+      const newline = source.indexOf("\n", tickPos + 3);
+      if (newline < 0) break;
+      const prevNl = tickPos > start ? source.lastIndexOf("\n", tickPos - 1) : -1;
+      const lineStart = prevNl < start ? start : prevNl + 1;
+      const lineEnd = newline > lineStart && source.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
+      fenced = fenceStepSpan(fenced, source, lineStart, lineEnd);
+      // A line containing ```` ``` ```` is never blank.
+      previousBlank = false;
+      start = newline + 1;
+      continue;
+    }
+    // Inside a display math block, no boundary or fence can open: SIMD-jump to the closer!
+    if (display !== 0) {
+      const markerPos = display === 1 ? source.indexOf("$$", start) : source.indexOf("\\]", start);
+      if (markerPos < 0) break;
+      const newline = source.indexOf("\n", markerPos + 2);
+      if (newline < 0) break;
+      const prevNl = markerPos > start ? source.lastIndexOf("\n", markerPos - 1) : -1;
+      const lineStart = prevNl < start ? start : prevNl + 1;
+      const lineEnd = newline > lineStart && source.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
+      if (display === 1 || endsWithDisplayBracketCloseSpan(source, lineStart, lineEnd)) {
+        display = 0;
+      }
+      previousBlank = false;
+      start = newline + 1;
+      continue;
+    }
     const newline = source.indexOf("\n", start);
     if (newline < 0) break; // The last line is still streaming.
-    const line = source.slice(start, newline).replace(/\r$/, "");
-    if (start > from && previousBlank && fenced === 0 && !display && /^\S/.test(line) && !LIST_START.test(line))
-      boundary = start;
-    if (!display && fenceStep(fenced, line) !== fenced) fenced = fenceStep(fenced, line);
-    else if (fenced === 0) {
-      if (display) display = !closer.test(line);
-      else if (DOLLARS_OPEN.test(line)) [display, closer] = [true, DOLLARS_CLOSE];
-      else if (DISPLAY_OPEN.test(line))
-        [display, closer] = [!DISPLAY_CLOSE.test(line.replace(DISPLAY_OPEN, "")), DISPLAY_CLOSE];
+    const lineEnd = newline > start && source.charCodeAt(newline - 1) === 13 ? newline - 1 : newline;
+    if (start === lineEnd) {
+      previousBlank = true;
+      start = newline + 1;
+      continue;
     }
-    previousBlank = !line.trim();
+    const c0 = source.charCodeAt(start);
+    const plainFirst = c0 > 32 && c0 < 160;
+    if (
+      start > from &&
+      previousBlank &&
+      (plainFirst || !isJsWhitespace(c0)) &&
+      !isUnindentedListStartSpan(source, start, lineEnd)
+    ) {
+      boundary = start;
+    }
+    if (!plainFirst || c0 === 96 || c0 === 36 || c0 === 92) {
+      const nextFenced = hasFences ? fenceStepSpan(0, source, start, lineEnd) : 0;
+      if (nextFenced !== 0) {
+        fenced = nextFenced;
+      } else if (hasDisplay) {
+        let p = start;
+        while (p < lineEnd && isJsWhitespace(source.charCodeAt(p))) p += 1;
+        if (p + 1 < lineEnd) {
+          const first = source.charCodeAt(p);
+          const second = source.charCodeAt(p + 1);
+          if (first === 36 && second === 36) {
+            const closeIdx = source.indexOf("$$", p + 2);
+            if (closeIdx < 0 || closeIdx + 1 >= lineEnd) display = 1;
+          } else if (first === 92 && second === 91) {
+            if (!endsWithDisplayBracketCloseSpan(source, p + 2, lineEnd)) display = 2;
+          }
+        }
+      }
+    }
+    previousBlank = plainFirst ? false : isBlankLineSpan(source, start, lineEnd);
     start = newline + 1;
   }
   return boundary;
 }
 
-const FENCE_LINES = /^\s*```/gm;
 /// The fence lines of `text`, counted the way Markdown counts them for an open fence.
 export function fenceLines(text: string): number {
-  return text.match(FENCE_LINES)?.length ?? 0;
+  return fenceLinesSpan(text, 0, text.length);
 }
 
 function sameBlocks(a: readonly MdBlock[], b: readonly MdBlock[]): boolean {
@@ -361,21 +663,26 @@ function sameBlock(a: MdBlock, b: MdBlock): boolean {
 
 /// Whether any completed line (ending in `\n`) starting at or after `from` closes an open code fence.
 function completedLineClosesFence(source: string, from: number, fenceChar: string, fenceLen: number): boolean {
+  const fenceCode = fenceChar.charCodeAt(0);
   let start = from;
   while (start < source.length) {
     const nl = source.indexOf("\n", start);
     if (nl < 0) break;
     let i = start;
     let spaces = 0;
-    while (i < nl && source[i] === " " && spaces < 3) {
+    while (i < nl && source.charCodeAt(i) === 32 && spaces < 3) {
       i += 1;
       spaces += 1;
     }
-    if (i < nl && source[i] === fenceChar) {
+    if (i < nl && source.charCodeAt(i) === fenceCode) {
       let count = 0;
-      while (i + count < nl && source[i + count] === fenceChar) count += 1;
+      while (i + count < nl && source.charCodeAt(i + count) === fenceCode) count += 1;
       let rest = i + count;
-      while (rest < nl && (source[rest] === " " || source[rest] === "\t" || source[rest] === "\r")) rest += 1;
+      while (rest < nl) {
+        const c = source.charCodeAt(rest);
+        if (c !== 32 && c !== 9 && c !== 13) break;
+        rest += 1;
+      }
       if (rest === nl && count >= fenceLen) return true;
     }
     start = nl + 1;
@@ -385,12 +692,17 @@ function completedLineClosesFence(source: string, from: number, fenceChar: strin
 
 /// Exact mirror of `safeTail.ts`'s open-fence trailing-line hold (`^\s*(?:`{1,fence}[^`]*)?$`).
 function isHeldOpenFenceLine(line: string, fenceChar: string, fenceLen: number): boolean {
+  const len = line.length;
   let i = 0;
-  while (i < line.length && (line[i] === " " || line[i] === "\t" || line[i] === "\r")) i += 1;
-  if (i === line.length) return true;
-  if (fenceChar !== "`" || line[i] !== "`") return false;
+  while (i < len) {
+    const c = line.charCodeAt(i);
+    if (c !== 32 && c !== 9 && c !== 13) break;
+    i += 1;
+  }
+  if (i === len) return true;
+  if (fenceChar !== "`" || line.charCodeAt(i) !== 96) return false;
   let count = 0;
-  while (i + count < line.length && line[i + count] === "`") count += 1;
+  while (i + count < len && line.charCodeAt(i + count) === 96) count += 1;
   if (count > fenceLen) return false;
   return line.indexOf("`", i + count) < 0;
 }
@@ -411,20 +723,30 @@ function detectOpenFenceTail(
   if (parsedCode.length > 0) {
     bodyStart = from + parsedRest.length - parsedCode.length;
     if (bodyStart <= from || source.slice(bodyStart, bodyStart + parsedCode.length) !== parsedCode) return undefined;
-    if (source[bodyStart - 1] !== "\n") return undefined;
+    if (source.charCodeAt(bodyStart - 1) !== 10) return undefined;
   } else {
     // Fence just opened (` ```lang\n`), so `parsedRest` ends on the opener line and body starts after its `\n`.
     const afterOpener = from + parsedRest.length;
-    if (source[afterOpener] === "\n") bodyStart = afterOpener + 1;
-    else if (afterOpener > from && source[afterOpener - 1] === "\n") bodyStart = afterOpener;
+    if (source.charCodeAt(afterOpener) === 10) bodyStart = afterOpener + 1;
+    else if (afterOpener > from && source.charCodeAt(afterOpener - 1) === 10) bodyStart = afterOpener;
     else return undefined;
   }
   const openerStart = Math.max(from, source.lastIndexOf("\n", bodyStart - 2) + 1);
-  const openerLine = source.slice(openerStart, bodyStart - 1).replace(/\r$/, "");
-  const match = /^ {0,3}(`{3,}|~{3,})/.exec(openerLine);
-  if (!match) return undefined;
-  const fence = match[1]!;
-  return { fenceChar: fence[0]!, fenceLen: fence.length, bodyStart, blockIndex };
+  let openerEnd = bodyStart - 1;
+  if (openerEnd > openerStart && source.charCodeAt(openerEnd - 1) === 13) openerEnd -= 1;
+  let i = openerStart;
+  let spaces = 0;
+  while (i < openerEnd && source.charCodeAt(i) === 32 && spaces < 3) {
+    i += 1;
+    spaces += 1;
+  }
+  if (i + 2 >= openerEnd) return undefined;
+  const fc = source.charCodeAt(i);
+  if (fc !== 96 && fc !== 126) return undefined;
+  let count = 0;
+  while (i + count < openerEnd && source.charCodeAt(i + count) === fc) count += 1;
+  if (count < 3) return undefined;
+  return { fenceChar: fc === 96 ? "`" : "~", fenceLen: count, bodyStart, blockIndex };
 }
 
 function sameListItem(

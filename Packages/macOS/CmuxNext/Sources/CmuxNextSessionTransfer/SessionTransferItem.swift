@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// A live tab that another local cmux build can hand to this App.

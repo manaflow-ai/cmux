@@ -164,16 +164,32 @@ export function undrawnTurnRows(
   return { hidden, seen };
 }
 
+const withoutTurnEndHiddenCache = new WeakMap<
+  readonly AcpmuxRow[],
+  { hidden: ReadonlySet<string>; rows: readonly AcpmuxRow[] }
+>();
+
 /// `rows` without the rows in `hidden`: an ended turn draws only the rows its live turn drew until
-/// they are off screen (`TurnEndKeep.hidden`).
-export function withoutTurnEndHidden(rows: AcpmuxRow[], hidden: ReadonlySet<string>): AcpmuxRow[] {
+/// they are off screen (`TurnEndKeep.hidden`). Preserves the array reference when no row is hidden
+/// or `(rows, hidden)` matches the last call, so `turns.ts` prefix reuse stays warm.
+export function withoutTurnEndHidden(rows: AcpmuxRow[], hidden: ReadonlySet<string>): AcpmuxRow[];
+export function withoutTurnEndHidden(rows: readonly AcpmuxRow[], hidden: ReadonlySet<string>): readonly AcpmuxRow[];
+export function withoutTurnEndHidden(rows: readonly AcpmuxRow[], hidden: ReadonlySet<string>): readonly AcpmuxRow[] {
   if (hidden.size === 0) return rows;
-  const out: AcpmuxRow[] = [];
+  const cached = withoutTurnEndHiddenCache.get(rows);
+  if (cached?.hidden === hidden) return cached.rows;
+  let out: AcpmuxRow[] | undefined;
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!;
-    if (!hidden.has(row.id)) out.push(row);
+    if (hidden.has(row.id)) {
+      out ??= rows.slice(0, i);
+    } else {
+      out?.push(row);
+    }
   }
-  return out;
+  const result = out ?? rows;
+  withoutTurnEndHiddenCache.set(rows, { hidden, rows: result });
+  return result;
 }
 
 /// What one chat's turn end keeps on screen, until it is off it.
@@ -198,6 +214,10 @@ export class TurnEndKeep {
   /// Ended turns' work rows the reader never saw while they ran (`undrawnTurnRows`), drawn as the
   /// live turn drew them (as no row) until what was on screen is off it.
   hidden: ReadonlySet<string> = EMPTY_SET;
+  /// Snapshot of `drawn` at turn end, kept until release so rows synthesized after `keptFor`
+  /// (`withSubagentLines` in `useTurnActions.ts`) can also hide undrawn foldable work.
+  private endedDrawn: ReadonlySet<string> = EMPTY_SET;
+  private hiddenRows: readonly AcpmuxRow[] | undefined;
 
   /// The rows to draw as the live turn drew them in this pass, given whether the chat works. The
   /// pass that sees the turn end keeps the rows the live turn drew a thought in, and its footer.
@@ -219,6 +239,10 @@ export class TurnEndKeep {
     }
     if (working) {
       if (!this.working && this.drawn.size > 0) this.drawn.clear();
+      if (this.endedDrawn.size > 0) {
+        this.endedDrawn = EMPTY_SET;
+        this.hiddenRows = undefined;
+      }
       if (onScreen) {
         for (let i = 0; i < onScreen.length; i += 1) this.drawn.add(onScreen[i]!);
       }
@@ -261,6 +285,8 @@ export class TurnEndKeep {
           this.hidden = this.hidden.size === 0 ? hidden : unionSet(this.hidden, hidden);
           this.watched = this.watched.size === 0 ? seen : unionSet(this.watched, seen);
         }
+        this.endedDrawn = new Set(this.drawn);
+        this.hiddenRows = undefined;
         this.drawn.clear();
       }
       this.live = EMPTY_SET;
@@ -282,6 +308,34 @@ export class TurnEndKeep {
       }
     }
     return this.kept;
+  }
+
+  /// Extends `hidden` / `watched` with undrawn foldable work rows synthesized after `keptFor`
+  /// (such as `subagentReply` / `subagentDone` from `withSubagentLines` in `useTurnActions.ts`).
+  hideFrom(rows: readonly AcpmuxRow[]): void {
+    if (this.endedDrawn.size === 0 || this.hiddenRows === rows) return;
+    this.hiddenRows = rows;
+    const { hidden, seen } = undrawnTurnRows(rows, this.endedDrawn, this.kept);
+    if (hidden.size > 0) {
+      let added = false;
+      for (const id of hidden) {
+        if (!this.hidden.has(id)) {
+          added = true;
+          break;
+        }
+      }
+      if (added) this.hidden = this.hidden.size === 0 ? hidden : unionSet(this.hidden, hidden);
+    }
+    if (seen.size > 0) {
+      let added = false;
+      for (const id of seen) {
+        if (!this.watched.has(id)) {
+          added = true;
+          break;
+        }
+      }
+      if (added) this.watched = this.watched.size === 0 ? seen : unionSet(this.watched, seen);
+    }
   }
 
   /// True once, in the pass after the turn ended.
@@ -310,7 +364,7 @@ export class TurnEndKeep {
     const closedKey = `${CLOSED_TURN_FOLD}${id}`;
     const wasHeldOpen = this.folds.has(id);
     const wasHeldClosed = this.folds.has(closedKey);
-    if (!wasHeldOpen && !wasHeldClosed && this.hidden.size === 0) return false;
+    if (!wasHeldOpen && !wasHeldClosed && this.hidden.size === 0 && this.endedDrawn.size === 0) return false;
     if (wasHeldOpen || wasHeldClosed) {
       const next = new Set(this.folds);
       next.delete(id);
@@ -318,6 +372,10 @@ export class TurnEndKeep {
       this.folds = next;
     }
     if (this.hidden.size > 0) this.hidden = EMPTY_SET;
+    if (this.endedDrawn.size > 0) {
+      this.endedDrawn = EMPTY_SET;
+      this.hiddenRows = undefined;
+    }
     return wasHeldOpen ? "closed" : "released";
   }
 
@@ -338,5 +396,7 @@ export class TurnEndKeep {
     this.folds = EMPTY_SET;
     this.watched = EMPTY_SET;
     this.hidden = EMPTY_SET;
+    this.endedDrawn = EMPTY_SET;
+    this.hiddenRows = undefined;
   }
 }

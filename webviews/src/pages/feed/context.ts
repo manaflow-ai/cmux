@@ -14,6 +14,7 @@ export interface FeedProps {
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 export function plain(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
   return !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 

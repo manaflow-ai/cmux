@@ -361,8 +361,7 @@ pub(crate) async fn serve_watching(
     }
     let (inflight, drained) = (Arc::new(AtomicUsize::new(0)), Arc::new(tokio::sync::Notify::new()));
     loop {
-        let accepted =
-            tokio::time::timeout(crate::exe_handover::EXE_CHECK, listener.accept()).await;
+        let accepted = crate::timeout(crate::exe_handover::EXE_CHECK, listener.accept()).await;
         let replaced = watch.is_some_and(crate::exe_handover::ExeWatch::replaced);
         if let Ok(accepted) = accepted {
             let (conn, _) = accepted.context("accept")?;
@@ -380,7 +379,7 @@ pub(crate) async fn serve_watching(
         }
         if replaced {
             // Drain calls in flight on this build; new connections queue for the next one.
-            let _ = tokio::time::timeout(DRAIN_BOUND, async {
+            let _ = crate::timeout(DRAIN_BOUND, async {
                 while inflight.load(Ordering::SeqCst) > 0 {
                     drained.notified().await;
                 }
@@ -525,7 +524,7 @@ pub async fn check_ping_with(
             Err(format!("the broker answered the ping: {why}"))
         }
     };
-    match tokio::time::timeout(HEALTH_BOUND, ping).await {
+    match crate::timeout(HEALTH_BOUND, ping).await {
         Ok(Ok(unready)) => Ok((started.elapsed(), unready)),
         Ok(Err(why)) => Err(why),
         Err(_) => Err(format!("no ping answer within {} s", HEALTH_BOUND.as_secs())),
@@ -772,7 +771,7 @@ pub(crate) async fn carry_any(
     let repo = request_repo(&early);
     for owner in owners.order_for(repo.as_deref()) {
         let started = Instant::now();
-        let opened = tokio::time::timeout(OPEN_BOUND, open_pipe(&owner, daemon, &early)).await;
+        let opened = crate::timeout(OPEN_BOUND, open_pipe(&owner, daemon, &early)).await;
         let mut pipe = match opened {
             Ok(Ok(pipe)) => {
                 owners.note_open(&owner, started.elapsed());
@@ -908,7 +907,7 @@ async fn answer_unsent(client: &mut UnixStream, why: &str) {
             }
         }
     };
-    let _ = tokio::time::timeout(UNSENT_DRAIN_WAIT, drain).await;
+    let _ = crate::timeout(UNSENT_DRAIN_WAIT, drain).await;
 }
 
 /// What the client sent first, within [`FIRST_BYTES_WAIT`] (empty when it sent nothing yet or
@@ -916,7 +915,7 @@ async fn answer_unsent(client: &mut UnixStream, why: &str) {
 async fn first_bytes(client: &mut UnixStream) -> Vec<u8> {
     use tokio::io::AsyncReadExt;
     let mut early = vec![0u8; EARLY_BYTES];
-    let n = match tokio::time::timeout(FIRST_BYTES_WAIT, client.read(&mut early)).await {
+    let n = match crate::timeout(FIRST_BYTES_WAIT, client.read(&mut early)).await {
         Ok(Ok(n)) => n,
         _ => 0,
     };

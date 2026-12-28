@@ -127,7 +127,7 @@ extension SettingsHarnesses {
     }
 
     /// The first id `<family>-<n>` (n from 2) no account has, and its name ("ChatGPT 2", "Claude 2").
-    static func newAccount(family: String, existing: [SettingsProviderAccount]) -> (id: String, name: String) {
+    nonisolated static func newAccount(family: String, existing: [SettingsProviderAccount]) -> (id: String, name: String) {
         let ids = Set(existing.map(\.id))
         let names = Set(existing.map(\.name))
         let base = family == "codex" ? "ChatGPT" : family == "claude" ? "Claude" : family

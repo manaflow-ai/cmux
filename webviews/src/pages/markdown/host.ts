@@ -177,6 +177,9 @@ function safeDecode(segment: string): string {
   }
 }
 
+const hostUtf8 = new TextEncoder();
+const TRAILING_EQ_RE = /=+$/;
+
 /** `<base><base64url of normalized URL>`; the host decodes alike (RemoteImagePolicy). */
 export function remoteImageURL(src: string, base: string): string {
   let href: string;
@@ -185,8 +188,8 @@ export function remoteImageURL(src: string, base: string): string {
   } catch {
     return "";
   }
-  const bytes = new TextEncoder().encode(href);
+  const bytes = hostUtf8.encode(href);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return base + btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+  return base + btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(TRAILING_EQ_RE, "");
 }

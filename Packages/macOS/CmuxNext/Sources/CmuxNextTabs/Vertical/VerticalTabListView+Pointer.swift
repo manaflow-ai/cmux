@@ -60,32 +60,28 @@ extension VerticalTabListView {
 
     func updateHover(at point: CGPoint) {
         guard drag == nil else { return }
+        let inside = bounds.contains(point); hoveredPoint = inside ? point : nil
         let content = contentPoint(point)
-        let row = bounds.contains(point) ? listLayout.row(at: content) : nil
+        let row = inside ? listLayout.row(at: content) : nil
         let kind = row?.kind == .separator ? nil : row?.kind
-        var changed = kind != hovered
-        hovered = kind
+        var changed = kind != hovered; hovered = kind
         let close = row.flatMap { row in closeFrame(row)?.insetBy(dx: -2, dy: -2).contains(content) == true ? Self.tabID(row.kind) : nil }
         let audio = close == nil ? row.flatMap { row in audioFrame(row)?.contains(content) == true ? Self.tabID(row.kind) : nil } : nil
         changed = changed || close != hoveredClose || audio != hoveredAudio
-        hoveredClose = close
-        hoveredAudio = audio
+        hoveredClose = close; hoveredAudio = audio
         if changed { needsDisplay = true }
     }
 
+    func refreshHover() { if drag == nil, let point = hoveredPoint { updateHover(at: point) } }
+
     static func tabID(_ kind: VerticalTabListLayout.RowKind) -> TabID? {
-        switch kind {
-        case .tab(let id), .pinned(let id): id
-        default: nil
-        }
+        switch kind { case .tab(let id), .pinned(let id): id; default: nil }
     }
 
     func clearHover() {
+        hoveredPoint = nil
         guard hovered != nil || hoveredClose != nil || hoveredAudio != nil else { return }
-        hovered = nil
-        hoveredClose = nil
-        hoveredAudio = nil
-        needsDisplay = true
+        hovered = nil; hoveredClose = nil; hoveredAudio = nil; needsDisplay = true
     }
 
     public override func mouseEntered(with event: NSEvent) {
@@ -107,6 +103,12 @@ extension VerticalTabListView {
     // MARK: Clicks
 
     public override func mouseDown(with event: NSEvent) {
+        // Control-click is a right click: AppKit opens the tab/group context menu (`menu(for:)`).
+        if event.modifierFlags.contains(.control) {
+            press = nil
+            super.mouseDown(with: event)
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         updateHover(at: point)
         let content = contentPoint(point)
@@ -166,8 +168,7 @@ extension VerticalTabListView {
                     let origin = listLayout.slot(at: contentPoint(press.start), dragging: item)
                     started.haptics.update(started.effectiveSlot(origin))
                 }
-                drag = started
-                hoverTimer.cancel()
+                drag = started; clearHover(); hoverTimer.cancel()
             }
             autoscroll(toward: point)
             if let item = model.tab(id) { drag?.slot = listLayout.slot(at: contentPoint(point), dragging: item) }

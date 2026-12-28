@@ -178,10 +178,7 @@ public struct UpdateDropBack {
     /// ``relaunchAfterExit(_:)``'s helper, running; nil when it could not start.
     static func relaunchHelper(_ app: URL) async -> Process? {
         let command = RollbackSwap.relaunchCommand(pid: ProcessInfo.processInfo.processIdentifier, app: app)
-        let helper = Process()
-        helper.executableURL = URL(fileURLWithPath: command[0])
-        helper.arguments = Array(command.dropFirst())
-        do { try await ProcessLauncher(label: "com.cmuxterm.next.relaunch", priority: .userBlocking).launched(helper) } catch { return nil }
+        guard let helper = try? await RollbackSwap.launchRelaunchHelper(command, label: "com.cmuxterm.next.relaunch") else { return nil }
         mark("revert.relaunch_helper")
         return helper
     }

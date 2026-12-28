@@ -35,9 +35,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function isPart(value: unknown): value is CustomizePart {
-  return typeof value === "string" && (CUSTOMIZE_PARTS as readonly string[]).includes(value);
-}
+const PART_BIT = new Map<string, number>(CUSTOMIZE_PARTS.map((part, idx) => [part, 1 << idx]));
 
 /** The message of a refusal (`{code, message}`, or `{error: {code, message}}`), else undefined. */
 export function refusalMessage(answer: unknown): string | undefined {
@@ -51,29 +49,54 @@ export function refusalMessage(answer: unknown): string | undefined {
 export function barState(answer: unknown): CustomizeBarState {
   // `brief` and an ask answer carry the status under `status`.
   const top = record(answer);
-  const status = record(top?.status) && !Array.isArray(top?.changes) ? record(top?.status) : top;
+  const nestedStatus = record(top?.status);
+  const status = nestedStatus && !Array.isArray(top?.changes) ? nestedStatus : top;
   if (!status || refusalMessage(status) !== undefined) return { kind: "idle" };
   const current = record(status.current);
   const generation = typeof current?.n === "number" ? current.n : undefined;
-  const changes = Array.isArray(status.changes) ? status.changes.map(record).filter((c) => c !== undefined) : [];
-  if (changes.length === 0) return generation === undefined ? { kind: "idle" } : { kind: "idle", generation };
-  const changed = new Set(changes.map((change) => change.part).filter(isPart));
-  const asks = Array.isArray(record(status.draft)?.asks) ? (record(status.draft)!.asks as unknown[]) : [];
-  const last = record(asks[asks.length - 1]);
-  const problems: CustomizeProblem[] = (Array.isArray(status.problems) ? status.problems : [])
-    .map(record)
-    .filter((p) => p !== undefined && typeof p.message === "string")
-    .map((p) => ({
-      path: typeof p!.path === "string" ? p!.path : "",
-      ...(typeof p!.line === "number" ? { line: p!.line } : {}),
-      message: p!.message as string,
-    }));
+  let files = 0;
+  let byHand = false;
+  let partMask = 0;
+  if (Array.isArray(status.changes)) {
+    for (let i = 0; i < status.changes.length; i += 1) {
+      const change = record(status.changes[i]);
+      if (!change) continue;
+      files += 1;
+      if (!byHand && change.by_hand === true) byHand = true;
+      if (typeof change.part === "string") {
+        const bit = PART_BIT.get(change.part);
+        if (bit !== undefined) partMask |= bit;
+      }
+    }
+  }
+  if (files === 0) return generation === undefined ? { kind: "idle" } : { kind: "idle", generation };
+  const draft = record(status.draft);
+  const asks = Array.isArray(draft?.asks) ? (draft.asks as unknown[]) : undefined;
+  const last = asks && asks.length > 0 ? record(asks[asks.length - 1]) : undefined;
+  const problems: CustomizeProblem[] = [];
+  if (Array.isArray(status.problems)) {
+    for (let i = 0; i < status.problems.length; i += 1) {
+      const p = record(status.problems[i]);
+      if (!p || typeof p.message !== "string") continue;
+      problems.push({
+        path: typeof p.path === "string" ? p.path : "",
+        ...(typeof p.line === "number" ? { line: p.line } : {}),
+        message: p.message,
+      });
+    }
+  }
+  const parts: CustomizePart[] = [];
+  if (partMask !== 0) {
+    for (let i = 0; i < CUSTOMIZE_PARTS.length; i += 1) {
+      if ((partMask & (1 << i)) !== 0) parts.push(CUSTOMIZE_PARTS[i]!);
+    }
+  }
   return {
     kind: "preview",
     wish: typeof last?.text === "string" ? last.text.trim() : "",
-    parts: CUSTOMIZE_PARTS.filter((part) => changed.has(part)),
-    files: changes.length,
-    byHand: changes.some((change) => change.by_hand === true),
+    parts,
+    files,
+    byHand,
     problems,
     canApply: status.can_apply !== false && problems.length === 0,
     ...(generation === undefined ? {} : { generation }),

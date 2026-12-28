@@ -239,13 +239,13 @@ export function PromptText({
   useLayoutEffect(() => {
     const node = body.current;
     if (!node) return;
-    // A measure kept from an earlier mount of the same text at the same bubble width (a row
-    // scrolled out and back): the fold is known without laying the text out again. Only a mount's
-    // first measure reads it. A later one means the bubble changed while drawn (a sent pick
-    // opened, say), so it lays the text out, and the kept answers of that row are dropped.
+    // Reuse the kept fold measure for this text/width on first mount (LRU-promoted on hit).
     const kept = (width: number) => {
       const entry = width > 0 ? longPrompts.get(rowId) : undefined;
-      return entry && entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
+      if (!entry) return undefined;
+      longPrompts.delete(rowId);
+      longPrompts.set(rowId, entry);
+      return entry.text === text && entry.join === join ? entry.widths.get(width) : undefined;
     };
     let renderedLong = long;
     const read = (width: number): (() => void) | undefined => {
@@ -332,13 +332,17 @@ export function PromptText({
   const reveal = useContext(FindReveal);
   const needle = reveal && reveal.rowId === rowId ? reveal.needle : "";
   const hit = Boolean(needle && foldFind(findText ?? text).includes(needle));
+  const revealStateRef = useRef({ collapsed, setOpen });
   useLayoutEffect(() => {
-    if (!hit || !collapsed) return;
-    setOpen(true);
-    reveal?.repaint();
+    revealStateRef.current = { collapsed, setOpen };
+  });
+  useLayoutEffect(() => {
     // A prompt found long only once laid out (a paste, a narrow wrap) opens then; Show less after
     // that stays shut.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
+    const state = revealStateRef.current;
+    if (!hit || !long || !state.collapsed) return;
+    state.setOpen(true);
+    reveal?.repaint();
   }, [hit, reveal, long]);
   return (
     <>

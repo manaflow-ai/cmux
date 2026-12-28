@@ -3,15 +3,15 @@ import Foundation
 
 /// `@name` mentions in typed text, as text runs naming the participant
 /// (plans/cmux-next/home.md section 5: mentions wake agents).
-public enum HomeMentions {
+public nonisolated enum HomeMentions {
     public static func runs(in text: String, participants: [ConversationParticipant]) -> [ConversationTextRun] {
         let utf16 = Array(text.utf16)
-        // Lowercase every name once, and compare each `@` against a window as
-        // long as the longest name (plus slack for case mappings that change
-        // length), never against the whole rest of the text: that was
-        // quadratic in a pasted text full of `@` (cx-9c8m).
+        // Lowercase and sort longest-first once, then compare each `@` against a window as
+        // long as the longest name (plus slack for case mappings that change length):
+        // first prefix match is the longest match with zero per-`@` array allocation.
         let names = participants.map { ($0, $0.displayName.lowercased()) }.filter { !$0.1.isEmpty }
-        guard let longest = names.map(\.1.utf16.count).max() else { return [] }
+            .sorted { $0.1.utf16.count > $1.1.utf16.count }
+        guard let longest = names.first?.1.utf16.count else { return [] }
         let window = longest + 8
         var runs: [ConversationTextRun] = []
         var index = 0
@@ -20,9 +20,7 @@ public enum HomeMentions {
             guard utf16[index] == UInt16(UInt8(ascii: "@")), index == 0 || isBoundary(utf16[index - 1]) else { continue }
             let upper = min(utf16.count, index + 1 + window)
             let rest = String(decoding: utf16[(index + 1)..<upper], as: UTF16.self).lowercased()
-            let match = names
-                .filter { rest.hasPrefix($0.1) }
-                .max { $0.1.utf16.count < $1.1.utf16.count }
+            let match = names.first { rest.hasPrefix($0.1) }
             guard let (participant, name) = match else { continue }
             let end = index + 1 + name.utf16.count
             guard end <= utf16.count, end == utf16.count || isBoundary(utf16[end]) else { continue }

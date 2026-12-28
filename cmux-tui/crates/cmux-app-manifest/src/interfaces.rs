@@ -8,8 +8,15 @@ macro_rules! interfaces {
     ($($name:literal => $dir:literal),* $(,)?) => {
         /// Interface names this cmux version knows.
         pub const KNOWN_INTERFACES: &[&str] = &[$($name),*];
-        const FILES: &[(&str, &str)] = &[
-            $(($name, include_str!(concat!("../../cmux-app-host/interfaces/", $dir, "/1.json")))),*
+        static PACKED_FILES: [(&str, cmux_embed::PackedStr); KNOWN_INTERFACES.len()] = [
+            $((
+                $name,
+                cmux_embed::packed_str!(include_str!(concat!(
+                    "../../cmux-app-host/interfaces/",
+                    $dir,
+                    "/1.json"
+                ))),
+            )),*
         ];
     };
 }
@@ -59,10 +66,10 @@ type OptionValidator = Result<Option<jsonschema::Validator>, String>;
 pub(crate) fn option_validators() -> &'static Vec<(&'static str, OptionValidator)> {
     static V: OnceLock<Vec<(&'static str, OptionValidator)>> = OnceLock::new();
     V.get_or_init(|| {
-        FILES
+        PACKED_FILES
             .iter()
             .map(|(name, raw)| {
-                let validator = serde_json::from_str::<Value>(raw)
+                let validator = serde_json::from_str::<Value>(&raw.inflate())
                     .map_err(|e| format!("the {name} interface file is not JSON: {e}"))
                     .and_then(|file| {
                         file.get("options")
@@ -102,5 +109,8 @@ pub(crate) fn option_errors(interface: &str, options: &Value) -> Vec<(String, St
 /// `options`), in [`KNOWN_INTERFACES`] order: what `cmux customize schema` lists as the
 /// extension points and view slots.
 pub fn interface_files() -> &'static [(&'static str, &'static str)] {
+    static FILES: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
     FILES
+        .get_or_init(|| PACKED_FILES.iter().map(|(name, packed)| (*name, packed.get())).collect())
+        .as_slice()
 }

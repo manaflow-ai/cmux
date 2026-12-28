@@ -15,16 +15,42 @@ import Foundation
 public struct CookieDomainFilter: Sendable, Equatable {
     /// Lowercased hosts, no scheme, port, path or leading dot.
     public let domains: [String]
+    private let index: CookieDomainFilterIndex
 
     /// - Parameter domains: hosts or URLs; blanks are dropped.
     public init(_ domains: [String]) {
-        var seen = Set<String>()
-        self.domains = domains.compactMap(Self.host).filter { seen.insert($0).inserted }
+        var seen = Set<String>(minimumCapacity: domains.count)
+        var unique: [String] = []
+        unique.reserveCapacity(domains.count)
+        for raw in domains {
+            guard let normalized = Self.host(raw), seen.insert(normalized).inserted else { continue }
+            unique.append(normalized)
+        }
+        self.domains = unique
+        self.index = CookieDomainFilterIndex(domains: unique)
     }
 
     /// Parses a comma- or space-separated list (the CLI's `--domain` value).
     public init(_ list: String) {
-        self.init(list.split(whereSeparator: { $0 == "," || $0 == " " || $0 == "\n" }).map(String.init))
+        var items: [String] = []
+        var tokenStart = list.startIndex
+        var idx = list.startIndex
+        while idx < list.endIndex {
+            let ch = list[idx]
+            if ch == "," || ch == " " || ch == "\n" {
+                if tokenStart < idx { items.append(String(list[tokenStart..<idx])) }
+                idx = list.index(after: idx)
+                tokenStart = idx
+            } else {
+                idx = list.index(after: idx)
+            }
+        }
+        if tokenStart < list.endIndex { items.append(String(list[tokenStart..<list.endIndex])) }
+        self.init(items)
+    }
+
+    public static func == (lhs: CookieDomainFilter, rhs: CookieDomainFilter) -> Bool {
+        lhs.domains == rhs.domains
     }
 
     /// Whether the filter keeps every cookie.
@@ -37,20 +63,23 @@ public struct CookieDomainFilter: Sendable, Equatable {
     public func keeps(_ cookie: ImportedCookie) -> Bool {
         guard !keepsAll else { return true }
         if let partitionSite = cookie.partitionTopLevelSite {
-            guard let topHost = Self.host(partitionSite) else { return false }
-            return domains.contains { domain in
-                topHost == domain || topHost.hasSuffix("." + domain) || domain.hasSuffix("." + topHost)
-            }
+            return index.matchesPartitionSite(partitionSite)
         }
-        let host = cookie.host.lowercased()
-        let isDomainCookie = cookie.domain.hasPrefix(".")
-        return domains.contains { domain in
-            host == domain || host.hasSuffix("." + domain) || (isDomainCookie && domain.hasSuffix("." + host))
-        }
+        return index.matchesCookieDomain(cookie.domain)
     }
 
     /// `https://Example.com:443/x` → `example.com`; nil for a blank or a value with no host.
     static func host(_ raw: String) -> String? {
+        let fast: String?? = raw.utf8.withContiguousStorageIfAvailable { buf -> String?? in
+            guard let extracted = CookieDomainFilterIndex.extractASCIIHostRange(buf) else { return nil }
+            guard let range = extracted else { return .some(nil) }
+            return .some(CookieDomainFilterIndex.lowercasedASCIIString(buf, range: range))
+        } ?? nil
+        if let fast { return fast }
+        return hostSlow(raw)
+    }
+
+    private static func hostSlow(_ raw: String) -> String? {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !text.isEmpty else { return nil }
         if text.contains("://"), let host = URL(string: text)?.host() { text = host }

@@ -10,6 +10,7 @@
 // needs no inner element. Same clock as the tabs: after 0.6 s at rest it scrolls at 40 px/s until its
 // last glyph meets its end, holds 1.2 s, and comes back; leaving springs it back from where it is.
 // Reduce Motion or the agent motion policy `off` never starts one. A label that fits never moves.
+import { prefersReducedMotion } from "./mediaQuery";
 import { observeRootAttributes } from "./rootAttributeObserver";
 import { useEffect, type RefObject } from "react";
 import { MOTION_SPRINGS, springCurve } from "../files-panel-motion";
@@ -19,8 +20,7 @@ import "./hoverMarquee.css";
 /** Ambient: never holds a gallery step (gallery/frame/experimentRunner.ts), as the tree's marquee. */
 export const HOVER_MARQUEE_ID = "cmux-ambient:marquee";
 
-const reducedMotion = (doc: Document) =>
-  doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+const reducedMotion = (doc: Document) => prefersReducedMotion(doc.defaultView);
 const motionOff = (doc: Document) => doc.documentElement.dataset.agentMotion === "off";
 
 /** How far `line`'s words run past its box, in px (0 when they fit). */
@@ -47,19 +47,27 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
   const stop = (animated: boolean) => {
     const was = running;
     running = [];
-    for (const { line, animation } of was) {
-      // Where the words are now: caught mid-scroll they spring back from there.
-      const shown = animated ? Number.parseFloat(getComputedStyle(line).textIndent) || 0 : 0;
+    if (was.length === 0) return;
+    const canAnimate = animated && !motionOff(doc) && !reducedMotion(doc);
+    const readStyle = doc.defaultView?.getComputedStyle?.bind(doc.defaultView) ?? getComputedStyle;
+    // Phase 1: read current textIndent across all running lines while layout is clean.
+    const shownPositions = canAnimate
+      ? was.map(({ line }) => Number.parseFloat(readStyle(line).textIndent) || 0)
+      : null;
+    const curve = canAnimate ? springCurve(MOTION_SPRINGS.disappear) : null;
+    // Phase 2: cancel existing animations and start return springs without write -> read thrash.
+    for (let i = 0; i < was.length; i += 1) {
+      const { line, animation } = was[i]!;
       settle(line, animation);
-      if (!animated || Math.abs(shown) <= 0.5 || motionOff(doc) || reducedMotion(doc)) continue;
-      const { durationMs, progress } = springCurve(MOTION_SPRINGS.disappear);
+      const shown = shownPositions ? shownPositions[i]! : 0;
+      if (!curve || Math.abs(shown) <= 0.5) continue;
       line.dataset.marquee = "";
       const back = line.animate(
-        progress.map((value, index) => ({
-          offset: index / (progress.length - 1),
+        curve.progress.map((value, index) => ({
+          offset: index / (curve.progress.length - 1),
           textIndent: `${Math.round(shown * (1 - value) * 100) / 100}px`,
         })),
-        { duration: durationMs, easing: "linear", id: HOVER_MARQUEE_ID },
+        { duration: curve.durationMs, easing: "linear", id: HOVER_MARQUEE_ID },
       );
       running.push({ line, animation: back });
       back.onfinish = () => {
@@ -73,16 +81,35 @@ export function attachHoverMarquee(target: HTMLElement, lines: () => readonly HT
     stop(false);
     if (motionOff(doc)) return;
     const reduce = reducedMotion(doc);
-    for (const line of lines()) {
+    const candidates = lines();
+    // Phase 1: measure all candidate lines before writing dataset.marquee or starting animations.
+    const plans: Array<{
+      line: HTMLElement;
+      keyframes: Keyframe[];
+      duration: number;
+      delayMs: number;
+    }> = [];
+    for (let i = 0; i < candidates.length; i += 1) {
+      const line = candidates[i]!;
       const travel = marqueeTravel(line);
       const timing = marqueeTiming(travel, reduce);
       if (!timing) continue;
       const { keyframes, duration } = marqueeKeyframes(travel, timing);
+      plans.push({
+        line,
+        keyframes: keyframes.map(({ translate, ...rest }) => ({
+          ...rest,
+          textIndent: String(translate).split(" ")[0],
+        })),
+        duration,
+        delayMs: timing.delayMs,
+      });
+    }
+    // Phase 2: apply dataset.marquee and start animations in one write pass.
+    for (let i = 0; i < plans.length; i += 1) {
+      const { line, keyframes, duration, delayMs } = plans[i]!;
       line.dataset.marquee = "";
-      const animation = line.animate(
-        keyframes.map(({ translate, ...rest }) => ({ ...rest, textIndent: String(translate).split(" ")[0] })),
-        { duration, delay: timing.delayMs, id: HOVER_MARQUEE_ID },
-      );
+      const animation = line.animate(keyframes, { duration, delay: delayMs, id: HOVER_MARQUEE_ID });
       animation.onfinish = () => {
         running = running.filter((entry) => entry.animation !== animation);
         delete line.dataset.marquee;

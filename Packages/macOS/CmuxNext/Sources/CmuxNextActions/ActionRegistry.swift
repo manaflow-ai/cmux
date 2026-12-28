@@ -98,7 +98,7 @@ public final class ActionRegistry {
     /// The rows apps add to a whole right-click menu on `target` (`contributes.menus`): drawn
     /// after the built-in rows, before Customize Menu…, and read again at each open. The App installs it.
     @ObservationIgnored public var contributedMenuItems: (@MainActor (ActionMenuContext, ActionTargetRef) -> [NSMenuItem])?
-
+    @ObservationIgnored let menuIcons = ActionMenuIconCache()
     /// Whether a menu item's key equivalent may run `id` now. The App
     /// installs its `KeyRouter` here so menus follow the same tier rules as
     /// the window (browser focus mode, text fields). Nil allows everything.

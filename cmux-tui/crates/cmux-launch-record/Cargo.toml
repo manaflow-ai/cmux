@@ -1,5 +1,6 @@
 [package]
 name = "cmux-launch-record"
+autotests = false
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
@@ -16,3 +17,7 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [[bench]]
 name = "read"
 harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

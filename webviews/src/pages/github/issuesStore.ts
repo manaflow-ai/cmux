@@ -2,6 +2,7 @@
 // with its comments (`#/issue?url=<address>`). The host reads each through the GitHub host op
 // (`cmux.github.issues.list`, `cmux.github.issue.details`, GitHubPageProvider.swift); the page asks
 // once per route, again when the person comes back to the tab, and again every REFRESH_MS while shown.
+import { isPageHidden } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { REFRESH_MS } from "./store";
@@ -44,8 +45,7 @@ export class IssuesStore {
     private readonly navigate: (hash: string) => void = (hash) => {
       location.hash = hash;
     },
-    private readonly visible: () => boolean = () =>
-      typeof document === "undefined" || document.visibilityState === "visible",
+    private readonly visible: () => boolean = () => typeof document === "undefined" || !isPageHidden(document),
   ) {}
 
   subscribe = (listener: () => void) => {

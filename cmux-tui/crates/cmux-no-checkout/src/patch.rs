@@ -32,39 +32,58 @@ fn strip(side: &str, prefix: &str) -> anyhow::Result<Option<String>> {
             "the patch quotes a path ({name}); write it with `git diff --no-ext-diff` and plain names"
         );
     }
-    let path = name.strip_prefix(prefix).unwrap_or(name).to_owned();
-    check_path(&path)?;
-    Ok(Some(path))
+    let path = name.strip_prefix(prefix).unwrap_or(name);
+    check_path(path)?;
+    Ok(Some(path.to_owned()))
 }
 
 /// What `patch` touches, from its `---`, `+++`, `rename` and `copy` lines.
 pub fn touched(patch: &str) -> anyhow::Result<Touched> {
     let mut out = Touched::default();
     for line in patch.lines() {
-        if line.starts_with("GIT binary patch") {
-            bail!("the patch changes a binary file; write that file with `cmux repo commit --put`");
-        }
-        let (side, prefix, before) = if let Some(rest) = line.strip_prefix("--- ") {
-            (rest, "a/", true)
-        } else if let Some(rest) = line.strip_prefix("+++ ") {
-            (rest, "b/", false)
-        } else if let Some(rest) =
-            line.strip_prefix("rename from ").or_else(|| line.strip_prefix("copy from "))
-        {
-            (rest, "", true)
-        } else if let Some(rest) =
-            line.strip_prefix("rename to ").or_else(|| line.strip_prefix("copy to "))
-        {
-            (rest, "", false)
-        } else {
+        let Some(&first) = line.as_bytes().first() else {
             continue;
+        };
+        let (side, prefix, before) = match first {
+            b'G' if line.starts_with("GIT binary patch") => {
+                bail!(
+                    "the patch changes a binary file; write that file with `cmux repo commit --put`"
+                );
+            }
+            b'-' => {
+                let Some(rest) = line.strip_prefix("--- ") else { continue };
+                (rest, "a/", true)
+            }
+            b'+' => {
+                let Some(rest) = line.strip_prefix("+++ ") else { continue };
+                (rest, "b/", false)
+            }
+            b'r' => {
+                if let Some(rest) = line.strip_prefix("rename from ") {
+                    (rest, "", true)
+                } else if let Some(rest) = line.strip_prefix("rename to ") {
+                    (rest, "", false)
+                } else {
+                    continue;
+                }
+            }
+            b'c' => {
+                if let Some(rest) = line.strip_prefix("copy from ") {
+                    (rest, "", true)
+                } else if let Some(rest) = line.strip_prefix("copy to ") {
+                    (rest, "", false)
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
         };
         if let Some(path) = strip(side, prefix)? {
             if before {
-                out.before.insert(path)
+                out.before.insert(path);
             } else {
-                out.after.insert(path)
-            };
+                out.after.insert(path);
+            }
         }
     }
     if out.before.is_empty() && out.after.is_empty() {
@@ -76,34 +95,33 @@ pub fn touched(patch: &str) -> anyhow::Result<Touched> {
 /// Applies `patch` to `remote`'s files as edits. Answers the paths it changed.
 pub async fn apply(remote: &mut Remote, patch: &str) -> anyhow::Result<Vec<String>> {
     let touched = touched(patch)?;
-    let all: BTreeSet<String> = touched.before.union(&touched.after).cloned().collect();
-    let patterns: Vec<String> = all.iter().cloned().collect();
+    let patterns: Vec<String> = touched.before.union(&touched.after).cloned().collect();
     let projected = remote.project(&patterns).await?;
     let dir = projected.path().to_owned();
     let patch = patch.to_owned();
     let applied = tokio::task::spawn_blocking(move || git_apply(&dir, &patch)).await?;
     applied?;
-    let mut changed = Vec::new();
-    for path in &all {
-        let at = projected.path().join(path);
+    let mut changed = Vec::with_capacity(patterns.len());
+    for path in patterns {
+        let at = projected.path().join(&path);
         match std::fs::symlink_metadata(&at) {
             Ok(meta) if meta.is_file() => {
                 use std::os::unix::fs::PermissionsExt as _;
                 let mode = if meta.permissions().mode() & 0o111 != 0 { "100755" } else { "100644" };
                 let bytes = std::fs::read(&at)?;
-                remote.write_mode(path, bytes, mode)?;
+                remote.write_mode(&path, bytes, mode)?;
             }
             Ok(_) => bail!("{path}: the patch left something that is not a file"),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if touched.before.contains(path) {
-                    remote.delete(path).await?;
+                if touched.before.contains(&path) {
+                    remote.delete(&path).await?;
                 } else {
                     continue;
                 }
             }
             Err(e) => return Err(e.into()),
         }
-        changed.push(path.clone());
+        changed.push(path);
     }
     projected.close()?;
     Ok(changed)

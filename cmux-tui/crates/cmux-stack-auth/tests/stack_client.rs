@@ -2,7 +2,7 @@
 //! (success, rejection, 429 with Retry-After and its cooldown, timeout), the 401 refresh-and-retry,
 //! the API's 429 and known errors, the sign-in exchanges, the user and the team list.
 
-mod fake;
+use crate::fake;
 
 use std::time::Duration;
 

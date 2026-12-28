@@ -8,7 +8,7 @@ mod legacy_harness_state;
 
 use crate::config::check_preset_args;
 
-mod profile;
+pub(super) mod profile;
 mod requirements;
 pub(super) use requirements::{
     claude_route_unavailable, launch_requires_claude_machine_login, launch_requires_claude_team,
@@ -302,7 +302,7 @@ impl Hub {
             if credential.is_none() && !requires_claude_team && !requires_claude_login {
                 // A start with no delivered login (a restart's sleeping chat lost its memory-only
                 // one): the line the carrier chaos probe reads to tell that start apart.
-                tracing::info!(session = %meta.id, "agent launches with no delivered credential: it keeps this machine's route");
+                profile::log_no_delivered_credential(&meta.id, preparing_launch);
             }
             false
         };

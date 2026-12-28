@@ -149,7 +149,7 @@
   letter-spacing: var(--text-control--letter-spacing);
 }
 /* Everything but its buttons and the field lets the click through to the line's own button. */
-.acpmux-goal[data-look] > :not(.acpmux-goal-toggle) {
+.acpmux-goal[data-look] > :where(span, div, button, p, time):not(.acpmux-goal-toggle) {
   position: relative;
   z-index: var(--layer-raised);
   pointer-events: none;

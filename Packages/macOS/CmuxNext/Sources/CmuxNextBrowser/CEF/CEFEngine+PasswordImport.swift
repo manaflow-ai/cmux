@@ -1,3 +1,4 @@
+public import CmuxNextBrowserCore
 import Foundation; public import CmuxNextWakeups
 
 extension CEFEngine {
@@ -36,9 +37,7 @@ extension CEFEngine {
         try await runtime.start(layout: layout, trigger: "passwordImport")
         guard let shim = runtime.shim, runtime.canImportPasswords, shim.passwordReplaceAvailable() == 1 else { throw BrowserTabError.closed }
         let reply = try await runtime.profileWrite(profile, label: "password replace", timeout: CEFRuntime.passwordImportTimeout) { path, id in
-            let started = shim.replacePasswords(path, id, UnsafeRawPointer(rows.rows), Int32(rows.count))
-            rows.copied()
-            return started
+            return rows.withCopiedRows { ptr, count in shim.replacePasswords(path, id, ptr, count) }
         }
         return ChromiumPasswordReplaceResult.parse(reply.json)
             ?? ChromiumPasswordReplaceResult(updated: Int(reply.value), missing: 0, rejected: 0)

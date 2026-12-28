@@ -9,7 +9,11 @@ export function isPageHidden(
   doc: Document | null | undefined = typeof document === "undefined" ? undefined : document,
 ): boolean {
   if (!doc) return false;
-  if (doc.documentElement?.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return true;
+  if (
+    typeof doc.documentElement?.hasAttribute === "function" &&
+    doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)
+  )
+    return true;
   if (doc.visibilityState === "hidden") return true;
   if (Object.prototype.hasOwnProperty.call(doc, "hidden")) return Boolean(doc.hidden);
   return false;

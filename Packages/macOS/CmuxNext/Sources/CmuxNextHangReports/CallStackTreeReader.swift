@@ -26,33 +26,20 @@ public nonisolated struct CallStackTreeReader: Sendable {
         }
     }
 
+    private let validator = HangReportByteValidator()
+
     /// Makes the value from its parts.
     public init() {}
 
     /// The stack in `json`, innermost first and at most `limit` frames; empty when it does not parse.
     public func stack(_ json: Data, limit: Int = HangSample.maxFrames) -> [RawFrame] {
-        guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
-              let stacks = root["callStacks"] as? [[String: Any]], !stacks.isEmpty else { return [] }
-        let attributed = stacks.first { ($0["threadAttributed"] as? Bool) == true }
-        let roots = (attributed ?? stacks.first)?["callStackRootFrames"] as? [[String: Any]] ?? []
-        // A per-process tree (CPU exceptions) has several roots: the heaviest one.
-        let candidates = attributed == nil ? stacks.flatMap { $0["callStackRootFrames"] as? [[String: Any]] ?? [] } : roots
-        var frame = heaviest(candidates)
-        var frames: [RawFrame] = []
-        while let current = frame, frames.count < limit {
-            frames.append(RawFrame(binaryName: current["binaryName"] as? String, binaryUUID: current["binaryUUID"] as? String,
-                                   offset: Self.unsigned(current["offsetIntoBinaryTextSegment"])))
-            frame = heaviest(current["subFrames"] as? [[String: Any]] ?? [])
+        guard !json.isEmpty else { return [] }
+        let validator = self.validator
+        return json.withUnsafeBytes { raw -> [RawFrame] in
+            let buf = raw.bindMemory(to: UInt8.self)
+            guard let base = buf.baseAddress else { return [] }
+            var parser = CallStackTreeFastParser(base: base, count: buf.count, validator: validator)
+            return parser.parse(limit: limit)
         }
-        return frames
-    }
-
-    private func heaviest(_ frames: [[String: Any]]) -> [String: Any]? {
-        frames.max { Self.unsigned($0["sampleCount"]) ?? 0 < Self.unsigned($1["sampleCount"]) ?? 0 }
-    }
-
-    private static func unsigned(_ value: Any?) -> UInt64? {
-        guard let number = value as? NSNumber, number.doubleValue >= 0, number.doubleValue < 1.8e19 else { return nil }
-        return number.uint64Value
     }
 }

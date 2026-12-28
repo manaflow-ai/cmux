@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path, PurePosixPath
@@ -32,6 +33,7 @@ STEP = "cmux-next-daemon-crates"
 # added to the step (when its compile is small) or here.
 POST_MERGE = {
     "acpmux": "its lib and test targets compile most of the workspace; step cmux-next-acpmux (its own files)",
+    "cmux-tui-apps": "its own PR step runs its full lib unit suite (ci/steps.d/cmux-next-tui-apps.toml)",
     "cmux-tui-core": "its lib tests compile ghostty-vt with Zig and most of the workspace; step cmux-next-tui-core",
     "cmux-tui": "its test targets build the daemon binary over cmux-tui-core; step cmux-next-tui",
     "cmux-config": "its published_keys test is the settings-published-keys step's (named settings files)",
@@ -177,6 +179,32 @@ class DaemonPrCrateStep(unittest.TestCase):
         self.assertEqual(gate_members(by_dir) - stepped - set(POST_MERGE), set(),
                          f"a member the gate tests: add it to [step.{STEP}] or to POST_MERGE with why")
         self.assertEqual(stepped & set(POST_MERGE), set())
+
+
+class TargetRestoreConsumer(unittest.TestCase):
+    def test_optional_restore_fails_closed_before_cargo(self) -> None:
+        # Exercise the actual step command, including without implicit errexit. A normal
+        # cache miss returns 0; a killed/failed restore or busy lock must stop the consumer.
+        steps = tomllib.loads((ROOT / "ci/steps.toml").read_text(encoding="utf-8"))["step"]
+        for name in ("api-compat-surface", "cmux-next-daemon-crates",
+                     "settings-published-keys", "cmux-cloud-cli"):
+            commands = [line for line in steps[name]["run"].splitlines()
+                        if 'cmux-tui-test-target.sh" restore' in line]
+            self.assertEqual(len(commands), 1, name)
+            for flags in ([], ["-e"]):
+                for status in (None, 0, 75, 137, 1):
+                    with self.subTest(step=name, flags=flags, status=status), tempfile.TemporaryDirectory() as tmp:
+                        helper = Path(tmp) / "scripts/ci/cmux-tui-test-target.sh"
+                        helper.parent.mkdir(parents=True)
+                        if status is not None:
+                            helper.write_text(f"exit {status}\n", encoding="utf-8")
+                        result = subprocess.run(
+                            ["bash", *flags, "-c", 'root="$1"\n' + commands[0] +
+                             '\nprintf cargo-started', "fixture", tmp],
+                            capture_output=True, text=True,
+                        )
+                        self.assertEqual(result.returncode, status or 0, result.stderr)
+                        self.assertEqual(result.stdout, "" if status else "cargo-started")
 
 
 if __name__ == "__main__":

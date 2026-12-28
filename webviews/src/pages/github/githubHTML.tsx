@@ -14,6 +14,7 @@
 // - every attribute but those named here is dropped (no class, style, id or event handler), and
 //   script, style, forms, frames, embeds and SVG are dropped with their contents.
 import { Fragment, type ReactNode } from "react";
+import { sharedDOMParser } from "../../ui/domParser";
 import { TaskCheckMark } from "../../ui/TaskCheckbox";
 import { Link, openableLink, type Open } from "./githubLink";
 
@@ -323,7 +324,8 @@ function element(el: Element, key: number, open: Open, depth: number): ReactNode
 
 /** `html` (GitHub's rendering of a body) as React elements, or null when this page cannot parse it. */
 export function githubHTML(html: string, open: Open): ReactNode[] | null {
-  if (typeof DOMParser === "undefined") return null;
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  const parser = sharedDOMParser();
+  if (!parser) return null;
+  const doc = parser.parseFromString(`<body>${html}</body>`, "text/html");
   return children(doc.body, open, 0);
 }

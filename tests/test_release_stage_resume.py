@@ -290,6 +290,21 @@ class ReleaseStageResumeTests(unittest.TestCase):
                 rc = rsr.main(["resume", "--manifest", str(mpath), "--stage", "compile"])
             self.assertEqual(rc, 64)
 
+    def test_hex_digest_and_candidate_type_mismatch_precedence(self):
+        self.assertTrue(rsr._hex_digest("0123456789abcdef" * 4, 64))
+        self.assertFalse(rsr._hex_digest("0123456789abcdeF" * 4, 64))
+        self.assertFalse(rsr._hex_digest("", 0))
+        self.assertFalse(rsr._hex_digest(1234, 4))
+
+        candidate = make_candidate("release")
+        pins, recs = make_chain(candidate, "arm64", "compile", base_id=100)
+        # bool is a subclass of int; exact type mismatch on candidate.run must fail closed.
+        bad_cand = replace(candidate, run=True)
+        recs["compile"] = replace(recs["compile"], candidate=bad_cand)
+        plan = rsr.plan_resume(candidate, "assemble", {"arm64": (pins, recs)})
+        self.assertEqual(plan["arm64"]["next"], "blocked")
+        self.assertEqual(plan["arm64"]["error"], "arm64/compile/run")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@
 //! are stable: the API's own (`auth.forbidden`, `owner.unreachable`, `inference.keys_unreachable`, ...) or this
 //! CLI's (`cli.invalid_args`, `api.unreachable`, `api.bad_answer`, `machine.exec_failed`).
 
+use crate::block_on::BlockOnErased as _;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -483,7 +484,7 @@ pub(super) fn run_words(words: &[String], json_out: bool) -> i32 {
             return 1;
         }
     };
-    let (answer, code) = runtime.block_on(run(&common, &verb));
+    let (answer, code) = runtime.block_on_erased(run(&common, &verb));
     print(&answer, json_out);
     code
 }

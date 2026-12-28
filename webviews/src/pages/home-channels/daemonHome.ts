@@ -6,6 +6,7 @@
 // If the local conversations live on another daemon (Chief home's `owner` in `cmux.host.credential.load`),
 // local commands/events go to that socket and Cloud stays on the build daemon.
 // Slice 3 moves this projection into the daemon as `home.*` operations.
+import { utf8Encoder } from "../../ui/utf8";
 import { pageError, type PageClient, type PageCallOptions, type PageHandler } from "../shared/pageClient";
 import { PAGE_CONNECTION } from "../shared/pageStreams";
 import type { DaemonError, DaemonSocket } from "../shared/daemonSocket";
@@ -846,7 +847,7 @@ export class DaemonHomeClient implements PageClient {
    * already 128 bytes. The first message keeps the original key for the optimistic row. */
   private async groupKey(key: string, index: number): Promise<string> {
     if (index === 0) return key;
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+    const digest = await crypto.subtle.digest("SHA-256", utf8Encoder.encode(key));
     const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     return `home-${hash}-${index}`;
   }

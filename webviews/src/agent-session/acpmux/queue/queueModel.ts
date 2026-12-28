@@ -69,19 +69,52 @@ const ROW_READS: Record<Exclude<keyof QueueItem, "score" | "impact">, true> = {
   question: true,
   prUrl: true,
 };
+const ROW_READ_KEYS = Object.keys(ROW_READS) as (keyof typeof ROW_READS)[];
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) if (!sameValue(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  let aCount = 0;
+  for (const k in ao) {
+    if (!Object.hasOwn(ao, k) || ao[k] === undefined) continue;
+    aCount += 1;
+    if (!Object.hasOwn(bo, k) || !sameValue(ao[k], bo[k])) return false;
+  }
+  let bCount = 0;
+  for (const k in bo) if (Object.hasOwn(bo, k) && bo[k] !== undefined) bCount += 1;
+  return aCount === bCount;
+}
+
 // Left out: `score`, the sort key acpmux works out from the item's age at each read
 // (review_queue.rs `score`), and `impact`, its weight; the read has already sorted by them.
-const read = (item: QueueItem) =>
-  JSON.stringify(Object.keys(ROW_READS).map((key) => item[key as keyof typeof ROW_READS]));
+function sameRowReads(a: QueueItem, b: QueueItem): boolean {
+  for (let i = 0; i < ROW_READ_KEYS.length; i += 1) {
+    const k = ROW_READ_KEYS[i]!;
+    if (!sameValue(a[k], b[k])) return false;
+  }
+  return true;
+}
 
 /// A new read's items, each one the previous read's object when nothing its row reads changed, so a
 /// read that changes one item draws that row alone (acpmux sends every item on each read).
 export function keptItems(previous: readonly QueueItem[], next: readonly QueueItem[]): QueueItem[] {
-  const byId = new Map(previous.map((item) => [item.id, item]));
-  return next.map((item) => {
+  const byId = new Map<string, QueueItem>();
+  for (let i = 0; i < previous.length; i += 1) byId.set(previous[i]!.id, previous[i]!);
+  const out: QueueItem[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const item = next[i]!;
     const old = byId.get(item.id);
-    return old && read(old) === read(item) ? old : item;
-  });
+    out.push(old && sameRowReads(old, item) ? old : item);
+  }
+  return out;
 }
 
 /// Reads acpmux's answer; an item missing what it needs to be shown is dropped, never drawn half.

@@ -25,6 +25,17 @@ nonisolated struct SidebarFaviconInk: Equatable, Sendable {
     /// Share of ink pixels that must be within ``luminanceSpread`` of the median: "mostly one luminance".
     static let oneInkShare = 0.85
 
+    /// Precomputed WCAG sRGB linearization table for opaque 8-bit channels (`0...255`), avoiding
+    /// up to 3,072 `pow()` calls per favicon measurement on the main actor.
+    private static let sRGBLinearLUT: [Double] = (0..<256).map { value in
+        let channel = Double(value) / 255.0
+        return channel <= 0.03928 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+    }
+
+    /// `floor(colouredChroma * 255.0)`: for `alpha == 255`, `Double(hi - lo) / 255.0 > 0.18`
+    /// holds if and only if `hi - lo > 45` (`45 / 255 = 0.17647`, `46 / 255 = 0.18039`).
+    private static let opaqueColouredDelta: UInt8 = 45
+
     /// Measures `image`, or nil when it has no opaque pixel.
     static func measure(_ image: CGImage) -> SidebarFaviconInk? {
         let side = sampleSide
@@ -38,21 +49,45 @@ nonisolated struct SidebarFaviconInk: Equatable, Sendable {
         let pixels = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
         var luminances: [Double] = []
         luminances.reserveCapacity(side * side)
+        var luminanceSum = 0.0
         var coloured = 0
         for index in 0..<(side * side) {
-            let alpha = pixels[index * 4 + 3]
+            let offset = index * 4
+            let alpha = pixels[offset + 3]
             guard alpha >= opaque else { continue }
-            let a = Double(alpha)
-            // Premultiplied: divide the alpha back out.
-            let r = Double(pixels[index * 4]) / a, g = Double(pixels[index * 4 + 1]) / a, b = Double(pixels[index * 4 + 2]) / a
-            if max(r, g, b) - min(r, g, b) > colouredChroma { coloured += 1 }
-            luminances.append(relativeLuminance(r, g, b))
+            let rb = pixels[offset]
+            let gb = pixels[offset + 1]
+            let bb = pixels[offset + 2]
+            let lum: Double
+            if alpha == 255 {
+                let hi = max(rb, max(gb, bb))
+                let lo = min(rb, min(gb, bb))
+                if hi &- lo > opaqueColouredDelta { coloured += 1 }
+                lum = 0.2126 * sRGBLinearLUT[Int(rb)]
+                    + 0.7152 * sRGBLinearLUT[Int(gb)]
+                    + 0.0722 * sRGBLinearLUT[Int(bb)]
+            } else {
+                let a = Double(alpha)
+                // Premultiplied: divide the alpha back out.
+                let r = Double(rb) / a
+                let g = Double(gb) / a
+                let b = Double(bb) / a
+                if max(r, g, b) - min(r, g, b) > colouredChroma { coloured += 1 }
+                lum = relativeLuminance(r, g, b)
+            }
+            luminanceSum += lum
+            luminances.append(lum)
         }
         guard !luminances.isEmpty else { return nil }
         let count = Double(luminances.count)
-        let mean = luminances.reduce(0, +) / count
-        let median = luminances.sorted()[luminances.count / 2]
-        let oneInk = Double(luminances.filter { abs($0 - median) <= luminanceSpread }.count) / count
+        let mean = luminanceSum / count
+        luminances.sort()
+        let median = luminances[luminances.count / 2]
+        var oneInkCount = 0
+        for luminance in luminances where abs(luminance - median) <= luminanceSpread {
+            oneInkCount += 1
+        }
+        let oneInk = Double(oneInkCount) / count
         return SidebarFaviconInk(isMonochrome: Double(coloured) / count <= colouredShare && oneInk >= oneInkShare,
                                  luminance: mean)
     }

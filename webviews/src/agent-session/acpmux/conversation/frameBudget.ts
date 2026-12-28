@@ -22,6 +22,7 @@
 // hidden page counts no gap.
 
 import { slackTimersFor } from "../../../pages/shared/slackTimers";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { frameTally } from "./frameTally";
 
 /// The mark on the chat, or on any element over it (gallery variants, test pages).
@@ -77,6 +78,8 @@ export class FrameBudgetState {
   minimal = false;
   /// Each missed span (end time, ms missed), oldest first.
   private missed: { at: number; ms: number }[] = [];
+  private missedHead = 0;
+  private missedTotal = 0;
   private healthySince: number | undefined;
 
   /// A frame `gap` ms after the last, at `now`. Returns whether the mode changed.
@@ -98,28 +101,48 @@ export class FrameBudgetState {
   rested(): boolean {
     if (!this.minimal) return false;
     this.minimal = false;
-    this.missed = [];
+    this.missed.length = 0;
+    this.missedHead = 0;
+    this.missedTotal = 0;
     this.healthySince = undefined;
     return true;
   }
 
   private miss(ms: number, now: number): void {
     this.missed.push({ at: now, ms });
+    this.missedTotal += ms;
     this.healthySince = undefined;
   }
 
   private decide(now: number): boolean {
-    while (this.missed.length && this.missed[0]!.at < now - WINDOW) this.missed.shift();
-    const missed = this.missed.reduce((sum, span) => sum + span.ms, 0);
-    const spread = this.missed.length ? this.missed.at(-1)!.at - this.missed[0]!.at : 0;
-    if (!this.minimal && missed >= MISSED_ENTER_MS && spread >= SUSTAINED_MS) {
+    const cutoff = now - WINDOW;
+    while (this.missedHead < this.missed.length && this.missed[this.missedHead]!.at < cutoff) {
+      this.missedTotal -= this.missed[this.missedHead]!.ms;
+      this.missedHead += 1;
+    }
+    if (this.missedHead === this.missed.length) {
+      this.missed.length = 0;
+      this.missedHead = 0;
+      this.missedTotal = 0;
+    } else if (this.missedHead >= 32 && this.missedHead * 2 >= this.missed.length) {
+      this.missed = this.missed.slice(this.missedHead);
+      this.missedHead = 0;
+      let total = 0;
+      for (let i = 0; i < this.missed.length; i += 1) total += this.missed[i]!.ms;
+      this.missedTotal = total;
+    }
+    const active = this.missed.length - this.missedHead;
+    const spread = active > 0 ? this.missed[this.missed.length - 1]!.at - this.missed[this.missedHead]!.at : 0;
+    if (!this.minimal && this.missedTotal >= MISSED_ENTER_MS && spread >= SUSTAINED_MS) {
       this.minimal = true;
       this.healthySince = undefined;
       return true;
     }
     if (this.minimal && this.healthySince !== undefined && now - this.healthySince >= HEALTHY_FOR) {
       this.minimal = false;
-      this.missed = [];
+      this.missed.length = 0;
+      this.missedHead = 0;
+      this.missedTotal = 0;
       return true;
     }
     return false;
@@ -228,13 +251,14 @@ export function createFrameBudget(chat: Element, clock?: Clock): FrameBudget {
     handle = undefined;
     if (disposed) return;
     const now = time.now();
-    const gap = doc.visibilityState === "hidden" || last === undefined ? undefined : at - last;
+    const pageHidden = isPageHidden(doc);
+    const gap = pageHidden || last === undefined ? undefined : at - last;
     if (gap !== undefined) {
       // The always-on frame tally (frameTally.ts), read by `cmux debug perf frames` and the frame goal.
       frameTally.note(gap);
       if (state.frame(gap, now)) apply();
     }
-    last = doc.visibilityState === "hidden" ? undefined : at;
+    last = pageHidden ? undefined : at;
     quiet = !poked && gap !== undefined && gap <= 2 * FRAME ? quiet + 1 : 0;
     poked = false;
     // Idle: stop reading. Still minimal: healthy after HEALTHY_FOR with no work. Only a loop that stopped on

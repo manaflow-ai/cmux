@@ -1,5 +1,6 @@
 [package]
 name = "cmux-holder"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -21,3 +22,12 @@ libc.workspace = true
 [dev-dependencies]
 # The spawn-race test only: the holder binary stays std and libc.
 cmux-process.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Tears down the process bootstrap port on macOS; must run in its own binary.
+[[test]]
+name = "session_ended"
+path = "tests/session_ended.rs"

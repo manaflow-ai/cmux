@@ -24,9 +24,12 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+import functools
 import importlib.util
 import json
+import mmap
 from pathlib import Path
 import re
 import subprocess
@@ -38,12 +41,14 @@ REPO = "manaflow-ai/cmux"
 RELEASE_REF = "feat-cmux-next"  # releases and RCs run here, pinned by SHA; there is no rc/* branch
 TAG_RE = re.compile(r"^v[0-9]+(?:\.[0-9]+){2,3}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_PBX_BUILD_RE = re.compile(rb"CURRENT_PROJECT_VERSION\s*=\s*([0-9]+);")
 VALID_VARIANTS = ("all", "universal", "split", "arm64", "x86_64")
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import release_publish_preflight as publish_preflight  # noqa: E402
 
 
+@functools.lru_cache(maxsize=1)
 def _load_tag_module():
     path = ROOT / ".github/scripts/public_release_tag.py"
     spec = importlib.util.spec_from_file_location("public_release_tag", path)
@@ -155,11 +160,18 @@ def _resolve_tag_commit_sha(
 
 def _read_bundle_build_number(repo_root: Path = ROOT) -> str:
     pbx = repo_root / "cmux.xcodeproj/project.pbxproj"
-    if pbx.is_file():
-        m = re.search(r"CURRENT_PROJECT_VERSION\s*=\s*([0-9]+);", pbx.read_text(encoding="utf-8"))
-        if m:
-            return m.group(1)
-    return "1"
+    try:
+        with pbx.open("rb") as fh:
+            try:
+                with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                    m = _PBX_BUILD_RE.search(mm)
+                    if m:
+                        return m.group(1).decode("ascii")
+                    return "1"
+            except ValueError:
+                return "1"
+    except OSError:
+        return "1"
 
 
 def plan_prepare(
@@ -195,13 +207,27 @@ def plan_prepare(
             exit_code=2,
         )
 
-    try:
-        target_sha = _resolve_git_sha(from_ref, runner)
-    except ValueError as exc:
-        return ReleasePlan(action="prepare", status="FAIL", execute=execute, summary=str(exc), exit_code=2)
+    parallel_reads = api_call is default_gh_api and runner is default_exec
+    existing_tag_sha: str | None
+    if parallel_reads:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            sha_fut = pool.submit(_resolve_git_sha, from_ref, runner)
+            rel_fut = pool.submit(api_call, "releases?per_page=100", method="GET")
+            tag_fut = pool.submit(_resolve_tag_commit_sha, tag, api_call)
+            try:
+                target_sha = sha_fut.result()
+            except ValueError as exc:
+                return ReleasePlan(action="prepare", status="FAIL", execute=execute, summary=str(exc), exit_code=2)
+            rc_rel, releases_raw = rel_fut.result()
+            existing_tag_sha = tag_fut.result()
+    else:
+        try:
+            target_sha = _resolve_git_sha(from_ref, runner)
+        except ValueError as exc:
+            return ReleasePlan(action="prepare", status="FAIL", execute=execute, summary=str(exc), exit_code=2)
+        # 1. Inspect existing releases for this tag (published release is an unconditional hard stop).
+        rc_rel, releases_raw = api_call("releases?per_page=100", method="GET")
 
-    # 1. Inspect existing releases for this tag (published release is an unconditional hard stop).
-    rc_rel, releases_raw = api_call("releases?per_page=100", method="GET")
     if rc_rel != 0 or not isinstance(releases_raw, list):
         return ReleasePlan(
             action="prepare",
@@ -211,8 +237,19 @@ def plan_prepare(
             exit_code=2,
         )
 
-    matching_releases = [r for r in releases_raw if isinstance(r, dict) and r.get("tag_name") == tag]
-    published = [r for r in matching_releases if not r.get("draft")]
+    dict_releases: list[dict[str, Any]] = []
+    published: list[dict[str, Any]] = []
+    drafts: list[dict[str, Any]] = []
+    for rel in releases_raw:
+        if not isinstance(rel, dict):
+            continue
+        dict_releases.append(rel)
+        if rel.get("tag_name") == tag:
+            if rel.get("draft"):
+                drafts.append(rel)
+            else:
+                published.append(rel)
+
     if published:
         rel_id = published[0].get("id")
         return ReleasePlan(
@@ -230,7 +267,8 @@ def plan_prepare(
 
     # 2. Check existing git tag pointing elsewhere (stale unpublished tag footgun).
     commands: list[list[str]] = []
-    existing_tag_sha = _resolve_tag_commit_sha(tag, api_call)
+    if not parallel_reads:
+        existing_tag_sha = _resolve_tag_commit_sha(tag, api_call)
     tag_deleted = False
     stale_tag = existing_tag_sha is not None and existing_tag_sha != target_sha
     if stale_tag:
@@ -250,7 +288,6 @@ def plan_prepare(
             )
 
     # 3. Check existing draft releases for this tag (reuse exact-SHA draft, block mismatched drafts).
-    drafts = [r for r in matching_releases if r.get("draft")]
     if len(drafts) > 1:
         ids = sorted(int(d["id"]) for d in drafts if isinstance(d.get("id"), int))
         return ReleasePlan(
@@ -294,16 +331,6 @@ def plan_prepare(
     if not skip_preflight:
         build_num = target_build or _read_bundle_build_number(repo_root)
         existing_tags = [tag] if (existing_tag_sha is not None and not replace_unpublished_tag) else []
-        existing_rels = [
-            {
-                "tag_name": r.get("tag_name", ""),
-                "draft": bool(r.get("draft")),
-                "prerelease": bool(r.get("prerelease")),
-                "assets": [a.get("name", "") for a in (r.get("assets") or []) if isinstance(a, dict)],
-            }
-            for r in releases_raw
-            if isinstance(r, dict)
-        ]
         pf = publish_preflight.run_preflight(
             channel="stable",
             variants_mode=variants,
@@ -311,7 +338,7 @@ def plan_prepare(
             target_version=tag.lstrip("v"),
             target_build=build_num,
             existing_tags=existing_tags,
-            existing_releases=existing_rels,
+            existing_releases=dict_releases,
         )
         # Pre-build prepare runs before DMGs are built, so asset_completeness_and_channel_safety
         # is evaluated after build (in publish/check), while tag collision and Sparkle monotonicity

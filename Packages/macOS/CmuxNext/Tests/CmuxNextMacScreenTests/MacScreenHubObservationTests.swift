@@ -1,6 +1,6 @@
 import CmuxNextDevices
 @testable import CmuxNextMacScreen
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextWakeups
 import CryptoKit
 import Foundation

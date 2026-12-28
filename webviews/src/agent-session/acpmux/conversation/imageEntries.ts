@@ -1,19 +1,10 @@
-// The chat's images, kept so a re-render never blinks or reshapes one (Leo, 2026-10-21: chat
-// images kept blinking and turned from square to rectangle as they loaded).
-//
-// - Each image's box is known before it decodes: a data URL's size is read from its header (PNG,
-//   GIF, WebP, JPEG), and any image the pane has drawn keeps its measured size, so its frame is
-//   reserved at its own shape from the first frame and never snaps.
-// - A sent image (acpmux names it by the SHA-256 of its bytes) is read and decoded once, then
-//   served from here by the same entry, so a re-rendered or remounted bubble draws it at once with
-//   the same `src` and no placeholder in between. The pane primes the entry when it sends the
-//   image, so its bubble never waits on a read at all.
-// - An image fades in the first time it draws only: a row that remounts (the virtual transcript
-//   scrolling it back, a streaming turn) shows it as it was.
+// Sent and inline chat image cache: preserves measured/header sizes (LRU) so frames never snap,
+// reuses decoded sent image entries across remounts without placeholders, and fades in once only.
 
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { localImagePreview } from "../composer/imagePool";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { dataUrlSha256 } from "./sha256";
 import { withAttachmentRetries } from "../../../pages/shared/attachmentRetry";
 
@@ -26,8 +17,35 @@ export type ImageEntry = { src: string; size?: ImageSize; decoded?: boolean; thu
 /// Sent images by acpmux id, most recently drawn last, within a count and a total data URL length.
 const MAX_ENTRIES = 128;
 const MAX_CHARS = 48_000_000;
+/// Hidden-tab budget for sent image data URLs (matches `replyImageModel.ts`); measured `sizes` stay
+/// warm so returning to the tab never shifts layout while shedding up to ~46 MB of base64 strings.
+export const HIDDEN_SENT_IMAGE_MAX_ENTRIES = 8;
+export const HIDDEN_SENT_IMAGE_MAX_CHARS = 2_000_000;
 const entries = new Map<string, ImageEntry>();
 let entryChars = 0;
+
+/// Evicts oldest cached sent-image data URLs past the hidden budget while preserving `sizes` and `drawn`.
+export function trimSentImageCacheForHidden(
+  maxEntries = HIDDEN_SENT_IMAGE_MAX_ENTRIES,
+  maxChars = HIDDEN_SENT_IMAGE_MAX_CHARS,
+): number {
+  let evicted = 0;
+  while (entries.size > 0 && (entries.size > maxEntries || entryChars > maxChars)) {
+    const oldest = entries.entries().next().value;
+    if (oldest === undefined) break;
+    entries.delete(oldest[0]);
+    entryChars = Math.max(0, entryChars - oldest[1].src.length);
+    evicted += 1;
+  }
+  return evicted;
+}
+
+/// Current sent-image data URL cache occupancy (tests & benchmarks).
+export function sentImageCacheStats(): { entries: number; chars: number } {
+  return { entries: entries.size, chars: entryChars };
+}
+
+registerHiddenCacheTrimmer(() => trimSentImageCacheForHidden());
 /// Reads in flight, so two bubbles showing one image ask acpmux once.
 const reading = new Map<string, Promise<ImageEntry | undefined>>();
 // A sent file's existing worker job supplies its thumbnail even if the bubble mounts mid-decode.
@@ -78,6 +96,14 @@ export function sourceKey(src: string): string {
   return `${src.length}:${(first >>> 0).toString(36)}:${(second >>> 0).toString(36)}`;
 }
 
+function readSize(key: string): ImageSize | undefined {
+  const size = sizes.get(key);
+  if (size) {
+    sizes.delete(key);
+    sizes.set(key, size);
+  }
+  return size;
+}
 function remember(key: string, size: ImageSize) {
   sizes.delete(key);
   sizes.set(key, size);
@@ -94,7 +120,7 @@ export function rememberImageSize(key: { id: string } | { src: string }, size: I
 /// header (read once per image).
 export function knownImageSize(src: string): ImageSize | undefined {
   const key = sourceKey(src);
-  const known = sizes.get(`src:${key}`);
+  const known = readSize(`src:${key}`);
   if (known || headless.has(key)) return known;
   const header = dataUrlImageSize(src);
   if (header) remember(`src:${key}`, header);
@@ -107,7 +133,7 @@ export function knownImageSize(src: string): ImageSize | undefined {
 
 /// The size a sent image `id` drew at, or that the pane read when it sent it.
 export function knownSentImageSize(id: string): ImageSize | undefined {
-  return sizes.get(`id:${id}`) ?? entries.get(id)?.size;
+  return readSize(`id:${id}`) ?? entries.get(id)?.size;
 }
 
 /// Whether `src` has drawn in this pane before (it then draws without the fade-in).
@@ -419,36 +445,80 @@ export const IMAGE_READ_MS = 15_000;
 /// (`meta`, else a previous draw or its header), and whether it should fade in (its first draw only).
 /// The reader is held, not depended on: App rebuilds it whenever a turn moves, and an id names the
 /// image's bytes, so a new reader never means a new image.
+function createStableImageCache() {
+  let held: { id: string; entry: ImageEntry } | undefined;
+  let fade: { src: string; fresh: boolean } | undefined;
+  return {
+    resolveEntry(
+      id: string | undefined,
+      loadedEntry: ImageEntry | undefined,
+      cachedEntry: ImageEntry | undefined,
+    ): ImageEntry | undefined {
+      if (id === undefined) return undefined;
+      const entry = loadedEntry ?? cachedEntry ?? (held?.id === id ? held.entry : undefined);
+      if (entry && (held?.id !== id || held.entry !== entry)) held = { id, entry };
+      return entry;
+    },
+    matchesHeld(id: string, entry: ImageEntry): boolean {
+      return held?.id === id && held.entry === entry;
+    },
+    isFresh(src: string | undefined): boolean {
+      if (src !== undefined && fade?.src !== src) fade = { src, fresh: !hasDrawn(src) };
+      return fade?.fresh ?? true;
+    },
+  };
+}
+
+function resolveStableImageSize(
+  id: string | undefined,
+  src: string | undefined,
+  meta: { width?: number; height?: number } | undefined,
+  entry: ImageEntry | undefined,
+  _measuredTick: number,
+): ImageSize | undefined {
+  return (
+    (id !== undefined ? readSize(`id:${id}`) : undefined) ??
+    (src !== undefined ? readSize(`src:${sourceKey(src)}`) : undefined) ??
+    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
+    entry?.size ??
+    (src !== undefined ? knownImageSize(src) : undefined)
+  );
+}
+
+function isStableImageDecoded(entry: ImageEntry | undefined, src: string | undefined, _measuredTick: number): boolean {
+  return entry?.decoded === true || (src !== undefined && (hasDrawn(src) || decodedSrcs.has(sourceKey(src))));
+}
+
 export function useStableImage(source: StableImageSource, meta?: { width?: number; height?: number }): StableImage {
   const id = "id" in source ? source.id : undefined;
   const direct = "src" in source ? source.src : undefined;
   const read = "id" in source ? source.read : undefined;
   const reader = useRef(read);
-  reader.current = read;
+  useLayoutEffect(() => {
+    reader.current = read;
+  }, [read]);
   const canRead = read !== undefined;
   const [loaded, setLoaded] = useState<{ id: string; entry?: ImageEntry; failed?: boolean }>();
   /// Bumped by Retry: the read effect runs again.
   const [attempt, again] = useReducer((count: number) => count + 1, 0);
-  const [, measured] = useReducer((count: number) => count + 1, 0);
+  const [measuredTick, measured] = useReducer((count: number) => count + 1, 0);
   /// The id whose read passed IMAGE_READ_MS unanswered: its slot stops waiting and says so.
   const [late, setLate] = useState<string>();
   // The entry this image drew from stays with it: the cache may forget the image (other images
   // pushed it out) while the bubble is still on screen, and the effect below reads only on mount
   // or a new id, so the bubble must never depend on the cache still holding what it shows.
-  const held = useRef<{ id: string; entry: ImageEntry }>(undefined);
-  const entry =
-    id === undefined
-      ? undefined
-      : ((loaded?.id === id ? loaded.entry : undefined) ??
-        sentImageEntry(id) ??
-        (held.current?.id === id ? held.current.entry : undefined));
-  if (id !== undefined && entry && held.current?.entry !== entry) held.current = { id, entry };
+  const [cache] = useState(createStableImageCache);
+  const entry = cache.resolveEntry(
+    id,
+    loaded && loaded.id === id ? loaded.entry : undefined,
+    id !== undefined ? sentImageEntry(id) : undefined,
+  );
   useEffect(() => {
     if (id === undefined || !canRead) return;
     // Kept between this render and its effect (the pane's priming landed): draw it now.
     const kept = sentImageEntry(id);
     if (kept) {
-      if (held.current?.id !== id || held.current.entry !== kept) setLoaded({ id, entry: kept });
+      if (!cache.matchesHeld(id, kept)) setLoaded({ id, entry: kept });
       return;
     }
     let live = true;
@@ -472,17 +542,11 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
       clearTimeout(timer);
       stop();
     };
-  }, [id, canRead, attempt]);
+  }, [id, canRead, attempt, cache]);
   const src = direct ?? entry?.src;
-  const fade = useRef<{ src: string; fresh: boolean }>(undefined);
-  if (src !== undefined && fade.current?.src !== src) fade.current = { src, fresh: !hasDrawn(src) };
+  const fresh = cache.isFresh(src);
   // A size the pane measured wins, then the producer's metadata, then the image's header.
-  const size =
-    (id !== undefined ? sizes.get(`id:${id}`) : undefined) ??
-    (src !== undefined ? sizes.get(`src:${sourceKey(src)}`) : undefined) ??
-    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
-    entry?.size ??
-    (src !== undefined ? knownImageSize(src) : undefined);
+  const size = resolveStableImageSize(id, src, meta, entry, measuredTick);
   const status =
     src !== undefined
       ? "ready"
@@ -507,8 +571,8 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
     ...(entry?.thumbnail && { thumbnail: true }),
     ...(size && { width: size.width, height: size.height }),
     status,
-    fresh: fade.current?.fresh ?? true,
-    decoded: entry?.decoded === true || (src !== undefined && (hasDrawn(src) || decodedSrcs.has(sourceKey(src)))),
+    fresh,
+    decoded: isStableImageDecoded(entry, src, measuredTick),
     onLoad,
     retry: () => {
       setLoaded(undefined);

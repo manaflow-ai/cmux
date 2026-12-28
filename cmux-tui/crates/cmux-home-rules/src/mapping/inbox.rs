@@ -143,17 +143,26 @@ impl Pins {
     /// `HomePins.split`: the pinned rows (the user's order, then default pins in row order), and the
     /// others newest first (ties by id).
     pub fn split<'a>(&self, rows: &[&'a ListedRow]) -> (Vec<&'a ListedRow>, Vec<&'a ListedRow>) {
-        let mut order: HashMap<&str, usize> = HashMap::new();
+        let mut order: HashMap<&str, usize> = HashMap::with_capacity(self.pinned.len());
         for (index, id) in self.pinned.iter().enumerate() {
             order.entry(id.as_str()).or_insert(index);
         }
-        let mut pinned: Vec<(usize, &ListedRow)> =
-            rows.iter().copied().filter(|row| self.is_pinned(row)).enumerate().collect();
+        let mut pinned: Vec<(usize, &ListedRow)> = Vec::new();
+        let mut rest: Vec<&ListedRow> = Vec::with_capacity(rows.len());
+        for &row in rows {
+            let explicit = order.get(row.id.as_str()).copied();
+            let is_pin = explicit.is_some()
+                || (!self.unpinned.contains(&row.id) && (row.kind == "chief" || row.is_pinned));
+            if is_pin {
+                let offset = pinned.len();
+                pinned.push((offset, row));
+            } else {
+                rest.push(row);
+            }
+        }
         pinned.sort_by_key(|(offset, row)| {
             (order.get(row.id.as_str()).copied().unwrap_or(usize::MAX), *offset)
         });
-        let mut rest: Vec<&ListedRow> =
-            rows.iter().copied().filter(|row| !self.is_pinned(row)).collect();
         rest.sort_by(|a, b| b.timestamp.total_cmp(&a.timestamp).then_with(|| a.id.cmp(&b.id)));
         (pinned.into_iter().map(|(_, row)| row).collect(), rest)
     }
@@ -301,21 +310,29 @@ fn merged<T>(owned: Vec<(T, f64)>, others: Vec<(T, f64)>) -> Vec<T> {
 /// `HomeInboxMapping.ordered`: several owners' rows as one list. With one non-empty list, its own
 /// order; else pinned rows by pin position (none last, then id), then the rest newest first (id).
 pub fn ordered(lists: &[Vec<Row>]) -> Vec<Row> {
-    let all: Vec<Row> = lists.iter().flatten().cloned().collect();
-    if lists.iter().filter(|list| !list.is_empty()).count() <= 1 {
-        return all;
+    let mut non_empty = lists.iter().filter(|list| !list.is_empty());
+    let Some(first) = non_empty.next() else {
+        return Vec::new();
+    };
+    if non_empty.next().is_none() {
+        return first.clone();
     }
-    let mut pinned: Vec<Row> = all.iter().filter(|row| row.pinned).cloned().collect();
+    let total: usize = lists.iter().map(Vec::len).sum();
+    let mut pinned: Vec<Row> = Vec::new();
+    let mut rest: Vec<(String, Row)> = Vec::with_capacity(total);
+    for row in lists.iter().flatten() {
+        if row.pinned {
+            pinned.push(row.clone());
+        } else {
+            rest.push((time_key(&row.activity_at), row.clone()));
+        }
+    }
     pinned.sort_by(|a, b| {
         (a.pin_position.unwrap_or(u64::MAX), &a.id)
             .cmp(&(b.pin_position.unwrap_or(u64::MAX), &b.id))
     });
-    let mut rest: Vec<(String, Row)> = all
-        .into_iter()
-        .filter(|row| !row.pinned)
-        .map(|row| (time_key(&row.activity_at), row))
-        .collect();
     rest.sort_by(|(ka, a), (kb, b)| kb.cmp(ka).then_with(|| a.id.cmp(&b.id)));
+    pinned.reserve(rest.len());
     pinned.extend(rest.into_iter().map(|(_, row)| row));
     pinned
 }
@@ -325,25 +342,19 @@ pub fn ordered(lists: &[Vec<Row>]) -> Vec<Row> {
 pub fn time_key(time: &str) -> String {
     let plain = time.strip_suffix('Z').unwrap_or(time);
     // Swift's `split(separator: ".", maxSplits: 1)`: empty pieces dropped, at most one split made.
-    let mut parts: Vec<&str> = Vec::new();
-    let mut start = 0;
-    for (index, ch) in plain.char_indices() {
-        if ch == '.' {
-            if let Some(piece) = plain.get(start..index).filter(|piece| !piece.is_empty()) {
-                parts.push(piece);
-            }
-            start = index + 1;
-            if parts.len() == 1 {
-                break;
-            }
-        }
+    let trimmed = plain.trim_start_matches('.');
+    let (head, frac) = match trimmed.split_once('.') {
+        Some((head, frac)) => (head, frac),
+        None => (trimmed, ""),
+    };
+    let mut out = String::with_capacity(head.len() + 4);
+    out.push_str(head);
+    out.push('.');
+    let mut frac_chars = frac.chars();
+    for _ in 0..3 {
+        out.push(frac_chars.next().unwrap_or('0'));
     }
-    if let Some(piece) = plain.get(start..).filter(|piece| !piece.is_empty()) {
-        parts.push(piece);
-    }
-    let fraction: String = parts.get(1).map(|f| f.chars().take(3).collect()).unwrap_or_default();
-    let padded: String = fraction.chars().chain(std::iter::repeat('0')).take(3).collect();
-    format!("{}.{padded}", parts.first().copied().unwrap_or_default())
+    out
 }
 
 // MARK: HomeInboxSource

@@ -6,13 +6,16 @@
 //! `sidebar_bridge::link`). `state` is the same value folded to the five words an older app
 //! knows (`MachineLink::folded`).
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use super::require_all;
 
 /// A peer link's state, folded for older apps (`state`): read `link` for the whole of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum PeerLinkState {
     /// Not reached yet, this run or a saved one.
@@ -29,7 +32,8 @@ pub enum PeerLinkState {
 }
 
 /// A machine link's whole state (`link`): what every surface draws, from acpmux alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum MachineLink {
     /// The handshake finished and the peer answers.
@@ -106,7 +110,8 @@ impl MachineLink {
 }
 
 /// The carrier a live link runs over (`carrier`); null while no link is open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Carrier {
     /// Straight to the peer: its WebSocket URL, or the paired machines' WireGuard link.
@@ -121,7 +126,8 @@ pub enum Carrier {
 
 /// Why a link is down (`cause`), so a surface can tell this Mac's network apart from the
 /// machine. Null while the link is up or on its way the first time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum DownCause {
     /// This machine's own network is down: the last attempt failed before it left this host
@@ -140,9 +146,8 @@ pub enum DownCause {
 /// bar says it: `good`, `slow` or `poor`, from its measured round trip and late pings, with
 /// hysteresis so it does not flap (`peer_link_quality.rs`). Null until the link measured a
 /// round trip, and while it is not up.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LinkTier {
     /// Within 200 ms and 5 % late pings: typing feels local.
@@ -168,7 +173,8 @@ impl LinkTier {
 /// failure class), never guessed from its text. When every path of a cold connect failed with
 /// different kinds, the one a person can act on first is kept ([`DialFail::rank`]). Null
 /// before any route went down, or when no failure so far had a type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum DialFail {
     /// The dial or its upgrade ran past its deadline.
@@ -244,7 +250,8 @@ pub const CREDENTIAL_UNAVAILABLE: &str = "credential-unavailable:";
 /// `remote-cloud-durability.md` 4.3, handbook `connection-state-with-no-action-or-bound`).
 /// Attempts go on behind it (`nextRetryAt`, hourly once parked); the reason only makes the
 /// reported state true. Each has one [`OfflineAction`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum OfflineReason {
     /// No relay ticket or credential can be had: the ticket mint is down, or renewing an
@@ -261,7 +268,8 @@ pub enum OfflineReason {
 }
 
 /// The one thing a person does about an [`OfflineReason`] (`action`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum OfflineAction {
     /// Ask for a fresh ticket now (`_acpmux/peer_reconnect`).
@@ -312,9 +320,10 @@ impl OfflineReason {
 /// link changes (`link`, `carrier`, `cause`, `reason`, `downReason`, `nextRetryAt` or `quality`), never twice for the same one: a
 /// peer that is added sends its first state, and one that is removed a last `offline` with
 /// `error: "removed"`. Listed as the `peerStateEvents` feature.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct PeerStateChanged {
     /// The peer's name, as in `_acpmux/peers`.
     pub peer: String,

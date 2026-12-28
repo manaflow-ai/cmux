@@ -77,6 +77,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import lzma
 import zlib
 from datetime import datetime
 from pathlib import Path
@@ -247,6 +248,9 @@ def tag_page_file(path: Path, note: bytes) -> str:
         body = zlib.decompress(path.read_bytes(), -15) + note
         packer = zlib.compressobj(9, zlib.DEFLATED, -15)
         path.write_bytes(packer.compress(body) + packer.flush())
+    elif path.suffix == ".xz":
+        body = lzma.decompress(path.read_bytes()) + note
+        path.write_bytes(lzma.compress(body, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6))
     else:
         body = path.read_bytes() + note
         path.write_bytes(body)
@@ -269,12 +273,16 @@ def new_version_bundle(bundle: str, generation: int):
         if not css.is_file():
             css = page / "pane.css.deflate"
         if not css.is_file():
+            css = page / "pane.css.xz"
+        if not css.is_file():
             continue
         pages += 1
         css_hash = tag_page_file(css, note)
         # The app prefers a loose file when both copies are present.
         scripts = {path: path for path in page.rglob("*.js")}
         for path in page.rglob("*.js.deflate"):
+            scripts.setdefault(path.with_suffix(""), path)
+        for path in page.rglob("*.js.xz"):
             scripts.setdefault(path.with_suffix(""), path)
         script_hashes = {logical: tag_page_file(stored, note) for logical, stored in scripts.items()}
         index = page / "index.html"

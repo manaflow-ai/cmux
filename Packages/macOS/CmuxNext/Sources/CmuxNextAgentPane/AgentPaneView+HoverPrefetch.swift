@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDesignTokens
 import Foundation
 
@@ -28,9 +29,29 @@ extension AgentPaneView {
     }
 
     private func sendHover(_ session: String?, lowPower: Bool) {
-        var params: [String: Any] = ["hover": true, "lowPower": lowPower]
-        if let session { params["sessionId"] = session }
-        guard let data = try? JSONSerialization.data(withJSONObject: params) else { return }
-        evaluateScript("window.cmuxAcpmuxActions?.['chat.prefetch']?.(\(String(decoding: data, as: UTF8.self)));")
+        evaluateScript(hoverPrefetchScript(session: session, lowPower: lowPower))
     }
+}
+
+private nonisolated let hoverNoSessionStandardScript =
+    #"window.cmuxAcpmuxActions?.['chat.prefetch']?.({"hover":true,"lowPower":false});"#
+private nonisolated let hoverNoSessionLowPowerScript =
+    #"window.cmuxAcpmuxActions?.['chat.prefetch']?.({"hover":true,"lowPower":true});"#
+private nonisolated let hoverSessionStandardPrefix = Array(
+    #"window.cmuxAcpmuxActions?.['chat.prefetch']?.({"hover":true,"lowPower":false,"sessionId":"#.utf8
+)
+private nonisolated let hoverSessionLowPowerPrefix = Array(
+    #"window.cmuxAcpmuxActions?.['chat.prefetch']?.({"hover":true,"lowPower":true,"sessionId":"#.utf8
+)
+private nonisolated let hoverSessionSuffix = Array("});".utf8)
+
+private nonisolated func hoverPrefetchScript(session: String?, lowPower: Bool) -> String {
+    guard let session else { return lowPower ? hoverNoSessionLowPowerScript : hoverNoSessionStandardScript }
+    let prefix = lowPower ? hoverSessionLowPowerPrefix : hoverSessionStandardPrefix
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(prefix.count + session.utf8.count + 5)
+    bytes.append(contentsOf: prefix)
+    JSONCoders.appendJSONString(session, to: &bytes, escapeLineSeparators: true)
+    bytes.append(contentsOf: hoverSessionSuffix)
+    return String(decoding: bytes, as: UTF8.self)
 }

@@ -152,7 +152,18 @@ export function Notice({
   }));
   const role = noticeRole(kind);
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || !onDismiss || event.defaultPrevented) return;
+    if (
+      event.key !== "Escape" ||
+      !onDismiss ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     onDismiss();
@@ -169,8 +180,12 @@ export function Notice({
   const floats = hostGlass && placement === "stack";
   const card = useRef<HTMLElement>(null);
   // v2: a change of state or text moves the card's box from the old size to the new (noticeMorph.ts).
-  const plain = (value: ReactNode) => (typeof value === "string" ? value : "");
-  useNoticeMorph(card, v2 ? JSON.stringify([kind, state ?? "", plain(title), plain(message)]) : undefined);
+  const plainTitle = typeof title === "string" ? title : "";
+  const plainMsg = typeof message === "string" ? message : "";
+  const morphKey = v2
+    ? `${kind.length}:${kind}|${(state ?? "").length}:${state ?? ""}|${plainTitle.length}:${plainTitle}|${plainMsg}`
+    : undefined;
+  useNoticeMorph(card, morphKey);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the notice from its buttons, checkmark or field.
     <section

@@ -20,6 +20,9 @@
  * `dispose()` removes the listeners.
  */
 
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
+
 export type LaneName = "frame" | "idle";
 
 /** What a running task can ask of its slice. */
@@ -417,12 +420,26 @@ interface PostTaskScheduler {
 
 /** One channel for the page (as React's scheduler does): a channel per task would never be collected. */
 let channel: MessageChannel | null = null;
-const channelQueue: (() => void)[] = [];
+let channelQueue: ((() => void) | undefined)[] = [];
+let channelHead = 0;
 
 function messageTask(cb: () => void): void {
   if (channel == null) {
     channel = new MessageChannel();
-    channel.port1.onmessage = () => channelQueue.shift()?.();
+    channel.port1.onmessage = () => {
+      if (channelHead >= channelQueue.length) return;
+      const fn = channelQueue[channelHead];
+      channelQueue[channelHead] = undefined;
+      channelHead += 1;
+      if (channelHead === channelQueue.length) {
+        channelQueue.length = 0;
+        channelHead = 0;
+      } else if (channelHead >= 64 && channelHead * 2 >= channelQueue.length) {
+        channelQueue = channelQueue.slice(channelHead);
+        channelHead = 0;
+      }
+      fn?.();
+    };
   }
   channelQueue.push(cb);
   channel.port2.postMessage(undefined);
@@ -437,15 +454,11 @@ export function browserLanesEnv(win: Window = window): LanesEnv {
   ).scheduling;
   return {
     now: () => win.performance.now(),
-    requestFrame: (cb) => {
-      win.requestAnimationFrame(() => cb());
-    },
+    requestFrame: (cb) => void win.requestAnimationFrame(() => cb()),
     postTask: (cb, priority) => {
-      if (scheduler && typeof scheduler.postTask === "function") {
+      if (scheduler && typeof scheduler.postTask === "function")
         void scheduler.postTask(cb, { priority }).catch(() => undefined);
-      } else {
-        messageTask(cb);
-      }
+      else messageTask(cb);
     },
     setTimer: (cb, ms) => {
       const id = win.setTimeout(cb, ms);
@@ -455,12 +468,12 @@ export function browserLanesEnv(win: Window = window): LanesEnv {
       scheduling && typeof scheduling.isInputPending === "function"
         ? () => scheduling.isInputPending!({ includeContinuous: false })
         : undefined,
-    hidden: () => win.document.visibilityState === "hidden",
+    hidden: () => isPageHidden(win.document),
     listen: (type, cb) => {
-      const target: EventTarget = type === "visibilitychange" ? win.document : win;
+      if (type === "visibilitychange") return subscribePageVisibilityWake(cb, win.document);
       const options = { capture: true, passive: true } as const;
-      target.addEventListener(type, cb, options);
-      return () => target.removeEventListener(type, cb, options);
+      win.addEventListener(type, cb, options);
+      return () => win.removeEventListener(type, cb, options);
     },
     reportError: (error) => {
       if (typeof win.reportError === "function") win.reportError(error);

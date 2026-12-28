@@ -7,7 +7,8 @@ import { useMemo } from "react";
 import { offloadReasonsOf } from "../environments";
 import { useAutoCloudLab } from "../chatDisplay";
 import { useCloudV2Place } from "../cloudV2Place";
-import { useHeaderState } from "../header/headerState";
+import { callNative } from "../callNative";
+import { setHeaderState, useHeaderState } from "../header/headerState";
 import type { SessionInfoCloudControl } from "../hybrid/SessionInfoCloud";
 import { MachineChipView } from "./MachineChip";
 import { machineChipActions } from "./machineChipActions";
@@ -57,6 +58,9 @@ export function MachineRowMenu({
       machine={machine}
       localName={localName}
       place={place && (!place.move?.session || place.move.session === session) ? place : undefined}
+      onRefresh={() => {
+        void callNative("pane.tabState", { refresh: true }).then(setHeaderState, () => undefined);
+      }}
       offloads={offloads}
       offloadReasons={offloadReasons}
       targets={moveTargets}

@@ -1,3 +1,4 @@
+import CmuxNextTestSupport
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextActions

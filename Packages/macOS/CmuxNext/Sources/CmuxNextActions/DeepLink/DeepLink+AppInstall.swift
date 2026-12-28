@@ -20,14 +20,31 @@ nonisolated extension DeepLink {
               components.fragment == nil else { return nil }
         let query = components.queryItems ?? []
         // One value per name, so a link never has two readings; an empty value is no value.
-        func one(_ name: String) -> String?? {
-            let items = query.filter { $0.name == name }
-            guard items.count <= 1 else { return nil }
-            guard let value = items.first?.value, !value.isEmpty else { return .some(nil) }
-            return .some(value)
+        var repo: String?
+        var commit: String?
+        var ref: String?
+        var repoCount = 0
+        var commitCount = 0
+        var refCount = 0
+        for item in query {
+            switch item.name {
+            case "repo":
+                repoCount += 1
+                if repoCount > 1 { return nil }
+                if let value = item.value, !value.isEmpty { repo = value }
+            case "commit":
+                commitCount += 1
+                if commitCount > 1 { return nil }
+                if let value = item.value, !value.isEmpty { commit = value }
+            case "ref":
+                refCount += 1
+                if refCount > 1 { return nil }
+                if let value = item.value, !value.isEmpty { ref = value }
+            default:
+                break
+            }
         }
-        guard let repoItem = one("repo"), let repo = repoItem, isAppReferencePart(repo),
-              let commit = one("commit"), let ref = one("ref") else { return nil }
+        guard let repo, isAppReferencePart(repo) else { return nil }
         // A commit that is not 40 hex digits is read as a ref; the daemon resolves either.
         guard let version = commit ?? ref else {
             return SettingsLinkAction("app.install", arguments: ["app": .string(repo)])
@@ -43,7 +60,17 @@ nonisolated extension DeepLink {
     /// A repo or ref of an app install link: 1 to 512 characters, none of them whitespace or a
     /// control character.
     static func isAppReferencePart(_ text: String) -> Bool {
-        (1...appReferenceMaxLength).contains(text.count)
+        var copy = text
+        let asciiResult: Bool? = copy.withUTF8 { bytes in
+            guard !bytes.isEmpty else { return false }
+            for byte in bytes {
+                if byte >= 0x80 { return nil }
+                if byte <= 0x20 || byte == 0x7F { return false }
+            }
+            return bytes.count <= appReferenceMaxLength
+        }
+        if let asciiResult { return asciiResult }
+        return (1...appReferenceMaxLength).contains(text.count)
             && text.unicodeScalars.allSatisfy { !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.controlCharacters.contains($0) }
     }
 

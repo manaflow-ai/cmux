@@ -4,20 +4,12 @@
 //! the relay, the path is `turn_relay`, the allocation is refreshed, and bad
 //! credentials or a hostile server fail without bringing the driver down.
 
-// The in-process TURN server (support/fake_turn.rs) waits with poll(2).
-#![cfg(unix)]
-
-#[path = "support/fake_turn.rs"]
-mod fake_turn;
-#[path = "support/stun.rs"]
-mod stun;
-
+use crate::fake_turn::{FakeTurn, Options};
 use cmux_rd_link::net::{
     Candidate, CandidateKind, Net, NetConfig, NetEvent, TurnServer, TurnTransport,
 };
 use cmux_rd_link::{EndpointEvent, Event, KeyPair, Role};
 use cmux_transport::PathKind;
-use fake_turn::{FakeTurn, Options};
 use std::time::{Duration, Instant};
 
 fn start(role: Role, local: &KeyPair, remote: [u8; 32], turn: Vec<TurnServer>) -> Net {

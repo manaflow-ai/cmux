@@ -37,6 +37,28 @@ async function imageAction(method: "image.reveal" | "image.openInPane", image: C
   );
 }
 
+function runCopyImage(src: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copyImage(src)).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+function runImageAction(method: "image.reveal" | "image.openInPane", image: ChatImage): Promise<boolean> {
+  try {
+    return Promise.resolve(imageAction(method, image)).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 export function ImageViewer({
   images,
   index,
@@ -104,23 +126,31 @@ export function ImageViewer({
     };
   }, []);
 
-  const shownSrc = useRef(image?.src);
+  const mounted = useRef(true);
+  const copyGeneration = useRef(0);
+  const actionGeneration = useRef(0);
   useEffect(() => {
-    shownSrc.current = image?.src;
+    copyGeneration.current += 1;
+    actionGeneration.current += 1;
     clearTimeout(copyTimer.current);
     copyTimer.current = undefined;
+    stopPress.current?.();
+    stopPress.current = undefined;
+    drag.current = undefined;
     setView(FIT);
     setCopied(undefined);
     setFailed(undefined);
-  }, [image?.src]);
-  useEffect(
-    () => () => {
-      shownSrc.current = undefined;
+  }, [clampedIndex, image?.src]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      copyGeneration.current += 1;
+      actionGeneration.current += 1;
       clearTimeout(copyTimer.current);
       copyTimer.current = undefined;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const step = useCallback(
     (by: number) => {
@@ -176,13 +206,13 @@ export function ImageViewer({
   }, [stageElement]);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     // Space closes, as Quick Look does; on a bar button it presses that button instead.
-    if (key === " " && !(event.target as Element).closest?.("button")) onClose();
-    else if (key === "ArrowLeft") step(-1);
-    else if (key === "ArrowRight") step(1);
+    if (key === " " && !event.shiftKey && !(event.target as Element).closest?.("button")) onClose();
+    else if (key === "ArrowLeft" && !event.shiftKey) step(-1);
+    else if (key === "ArrowRight" && !event.shiftKey) step(1);
     else if (key === "+" || key === "=") setView((current) => zoomAbout(current, current.scale * STEP, { x: 0, y: 0 }));
     else if (key === "-") setView((current) => zoomAbout(current, current.scale / STEP, { x: 0, y: 0 }));
     else if (key === "0") setView(FIT);
@@ -221,12 +251,14 @@ export function ImageViewer({
   const actionLabel = (method: "image.reveal" | "image.openInPane") =>
     failed === method ? t("image.actionFailed") : t(method === "image.reveal" ? "image.reveal" : "image.openInTab");
   const act = (method: "image.reveal" | "image.openInPane") => {
-    // The result belongs to the image it acted on; the viewer may have moved on by then.
+    // The result belongs to the latest request on this image; a newer action or image switch wins.
     const acted = image;
-    void imageAction(method, acted).then(
-      () => shownSrc.current === acted.src && setFailed(undefined),
-      () => shownSrc.current === acted.src && setFailed(method),
-    );
+    const id = ++actionGeneration.current;
+    setFailed((current) => (current === method ? undefined : current));
+    void runImageAction(method, acted).then((ok) => {
+      if (!mounted.current || actionGeneration.current !== id) return;
+      setFailed(ok ? undefined : method);
+    });
   };
   // A browser tab never opens an SVG copy (the host refuses: it could run script).
   const opensInTab = !/^data:image\/svg\+xml/i.test(image.src);
@@ -262,24 +294,23 @@ export function ImageViewer({
               className="acpmux-image-viewer-action"
               aria-label={copyLabel}
               onClick={() => {
-                // The result belongs to the image copied; the viewer may have moved on by then.
+                // The result belongs to the latest copy request on this image; a newer copy or switch wins.
                 const copiedSrc = image.src;
-                const show = (result: "copied" | "failed") => {
-                  if (shownSrc.current !== copiedSrc) return;
+                const id = ++copyGeneration.current;
+                void runCopyImage(copiedSrc).then((ok) => {
+                  if (!mounted.current || copyGeneration.current !== id) return;
                   clearTimeout(copyTimer.current);
                   copyTimer.current = undefined;
-                  setCopied(result);
-                  if (result === "copied") {
-                    copyTimer.current = setTimeout(() => {
+                  setCopied(ok ? "copied" : "failed");
+                  if (ok) {
+                    const handle = setTimeout(() => {
+                      if (copyTimer.current !== handle) return;
                       copyTimer.current = undefined;
-                      if (shownSrc.current === copiedSrc) setCopied(undefined);
+                      if (mounted.current) setCopied(undefined);
                     }, COPIED_MS);
+                    copyTimer.current = handle;
                   }
-                };
-                void copyImage(copiedSrc).then(
-                  () => show("copied"),
-                  () => show("failed"),
-                );
+                });
               }}
             >
               {copied === "copied" ? <Check /> : <Copy />}

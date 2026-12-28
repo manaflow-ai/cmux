@@ -113,7 +113,18 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
   // card once the page has the keyboard (a click into it).
   if (kind === "updated") {
     document.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || latest === null) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        latest === null
+      )
+        return;
       event.preventDefault();
       actions.dismiss?.();
     });

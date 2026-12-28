@@ -35,20 +35,50 @@ public nonisolated struct FileDocument {
     /// The bytes git checks for a NUL to call a file binary.
     public static let binaryProbeBytes = 8000
 
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
     /// SHA-256 of the exact bytes.
     public func hash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: data)
+        return String(unsafeUninitializedCapacity: 64) { out in
+            Self.hexDigits.withUnsafeBufferPointer { hex in
+                guard let hexBase = hex.baseAddress else { return 0 }
+                var offset = 0
+                digest.withUnsafeBytes { raw in
+                    for byte in raw {
+                        out[offset] = hexBase[Int(byte >> 4)]
+                        out[offset &+ 1] = hexBase[Int(byte & 0x0F)]
+                        offset &+= 2
+                    }
+                }
+                return offset
+            }
+        }
     }
 
     /// Whether the initial probe contains a NUL byte.
     public func isBinary(_ bytes: Data) -> Bool {
-        bytes.prefix(Self.binaryProbeBytes).contains(0)
+        bytes.withUnsafeBytes { raw in
+            let probeCount = min(raw.count, Self.binaryProbeBytes)
+            guard probeCount > 0, let base = raw.baseAddress else { return false }
+            return memchr(base, 0, probeCount) != nil
+        }
     }
 
     /// The text and whether it is the bytes exactly (valid UTF-8).
     public func decode(_ bytes: Data) -> (text: String, exact: Bool) {
+        if #available(macOS 15.0, *), let valid = String(validating: bytes, as: UTF8.self) {
+            return (valid, true)
+        }
         let text = String(decoding: bytes, as: UTF8.self)
-        return (text, text.utf8.elementsEqual(bytes))
+        let exact = text.utf8.withContiguousStorageIfAvailable { utf8 -> Bool in
+            bytes.withUnsafeBytes { raw in
+                guard utf8.count == raw.count else { return false }
+                guard utf8.count > 0, let a = utf8.baseAddress, let b = raw.baseAddress else { return true }
+                return memcmp(a, b, utf8.count) == 0
+            }
+        } ?? text.utf8.elementsEqual(bytes)
+        return (text, exact)
     }
 
     /// Reads `url` (links resolved). `inWorkspace`: some workspace root contains it.

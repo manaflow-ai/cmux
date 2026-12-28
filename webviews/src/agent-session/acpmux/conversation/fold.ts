@@ -2,6 +2,8 @@
 // An open draws the body at full height and fades its ink in over the micro step (120 ms). A close fades the ink out over the exit lead (exitLead.ts, 40 ms) while keeping height, then removes the body in one frame.
 // Only opacity moves, so VirtualTranscript's observer places rows once before paint, not every frame. The chevron turns on the fold's token (conversation.css `.cv-rotor`).
 // Reduce Motion, host animation switches (`data-agent-motion="off"`, `data-cmux-motion` off or reduced, a 0 ms token) and pages without Web Animations skip the fade.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
@@ -16,14 +18,28 @@ export const FOLD_EASE_VAR = "--cv-fold-ease";
 export const FOLD_FALLBACK_MS = MOTION_SETTLE_MS;
 
 /// A CSS time ("190ms", ".19s") in ms; undefined if not one.
+const CSS_MIN_RE = /^\s*min\((.*)\)\s*$/;
+const CSS_TIME_RE = /^\s*(-?[\d.]+)(ms|s)\s*$/;
+
 export function cssTimeMs(value: string): number | undefined {
   // A token capped with `min()` (composerStates.css SEND-SLIM): the least time.
-  const capped = /^\s*min\((.*)\)\s*$/.exec(value);
+  const capped = CSS_MIN_RE.exec(value);
   if (capped) {
-    const times = capped[1]!.split(",").map(cssTimeMs);
-    return times.some((time) => time === undefined) ? undefined : Math.min(...(times as number[]));
+    const inner = capped[1]!;
+    let least = Infinity;
+    let start = 0;
+    while (start <= inner.length) {
+      const comma = inner.indexOf(",", start);
+      const part = comma === -1 ? inner.slice(start) : inner.slice(start, comma);
+      const time = cssTimeMs(part);
+      if (time === undefined) return undefined;
+      if (time < least) least = time;
+      if (comma === -1) break;
+      start = comma + 1;
+    }
+    return least;
   }
-  const match = /^\s*(-?[\d.]+)(ms|s)\s*$/.exec(value);
+  const match = CSS_TIME_RE.exec(value);
   if (!match) return undefined;
   const amount = Number(match[1]);
   if (!Number.isFinite(amount)) return undefined;
@@ -47,17 +63,15 @@ export function foldLook(node: Element): FoldLook {
 export const foldMotion = {
   /// The fold's duration on `node`, in ms.
   duration: (node: Element): number => {
-    const style = styleOf(node);
     // A host move duration of 0 (Reduce Motion, animation off) folds at once.
-    if (cssTimeMs(style?.getPropertyValue("--agent-motion-move") ?? "") === 0) return 0;
-    const ms = cssTimeMs(style?.getPropertyValue(FOLD_DURATION_VAR) ?? "") ?? FOLD_FALLBACK_MS;
+    if (cssTimeMs(motionToken(node, "--agent-motion-move")) === 0) return 0;
+    const ms = cssTimeMs(motionToken(node, FOLD_DURATION_VAR)) ?? FOLD_FALLBACK_MS;
     const look = foldLook(node);
     return look === "jump" ? 0 : look === "quick" ? Math.min(ms, MOTION_MS.quick) : ms;
   },
   /// The settle curve (`--cv-fold-ease`), or its generated copy.
-  easing: (node: Element): string => styleOf(node)?.getPropertyValue(FOLD_EASE_VAR).trim() || MOTION_SETTLE,
-  reducedMotion: (): boolean =>
-    typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true,
+  easing: (node: Element): string => motionToken(node, FOLD_EASE_VAR) || MOTION_SETTLE,
+  reducedMotion: (): boolean => typeof window !== "undefined" && prefersReducedMotion(window),
 };
 
 /// Whether a fold may move now: the pane's switch, Reduce Motion, and the app's motion gate (`data-cmux-motion`, as ui/motion/motionMode.ts reads it).
@@ -143,6 +157,21 @@ export type Fold = {
 /// A collapsible's body: `present` while open or closing, plus the ref for its `.cv-fold` box. Each `open` change after first render applies at once in layout; when `animates()` allows (a folded thought plays only the reader's toggle) the ink fades in over `fadeInMs`, out over the exit lead, from the current ink if a fold turns back midway.
 /// With `fadeIn` false an open draws at full ink (Leo, 2026-10-24: "No fade in. Just boom ... Fade
 /// out, yes"); it still fades out.
+function unwatchFoldMotion(stopMotionWatch: { current: (() => void) | undefined }) {
+  stopMotionWatch.current?.();
+  stopMotionWatch.current = undefined;
+}
+
+function cancelFoldRunning(ref: { current: HTMLDivElement | null }, running: { current: Animation | undefined }) {
+  const animation = running.current;
+  running.current = undefined;
+  if (ref.current) settling.delete(ref.current);
+  if (!animation) return;
+  animation.onfinish = null;
+  animation.oncancel = null;
+  animation.cancel();
+}
+
 export function useFold(open: boolean, animates: () => boolean = always, fadeIn = true): Fold {
   const ref = useRef<HTMLDivElement>(null);
   const [closing, setClosing] = useState(false);
@@ -155,35 +184,28 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
   const running = useRef<Animation | undefined>(undefined);
   /// Stops the active fade's policy observer. It lives only while a fade runs, so a settings change can land it without a page-wide observer per collapsible.
   const stopMotionWatch = useRef<(() => void) | undefined>(undefined);
-  const unwatchMotion = () => {
-    stopMotionWatch.current?.();
-    stopMotionWatch.current = undefined;
-  };
-  // A theme update can cancel Web Animations mid-fade (e.g. animations turned off). Detach handlers before replacing a running animation so a reversal can't finish the new fold early.
-  const cancelRunning = () => {
-    const animation = running.current;
-    running.current = undefined;
-    if (ref.current) settling.delete(ref.current);
-    if (!animation) return;
-    animation.onfinish = null;
-    animation.oncancel = null;
-    animation.cancel();
-  };
+  const foldConfig = useRef({ animates, fadeIn });
+  useLayoutEffect(() => {
+    foldConfig.current = { animates, fadeIn };
+  });
   // The `open` last drawn: the first render and a StrictMode re-run play nothing.
   const played = useRef(open);
   useLayoutEffect(() => {
     if (played.current === open) return;
     played.current = open;
-    unwatchMotion();
+    unwatchFoldMotion(stopMotionWatch);
     const node = ref.current;
     // The current ink: below 1 while a fade turns back midway.
     const turning = running.current !== undefined;
     const ink = node && turning ? Number(styleOf(node)?.opacity ?? 1) : 1;
-    cancelRunning();
+    cancelFoldRunning(ref, running);
     // A box a close left pinned shut reopens at its own size.
     if (node) pin(node, undefined);
     // A row a bottom fold slides as whole rows (App.tsx, `data-bottom-fold`: "Worked for", `data-bottom-stack-fold`: a bottom-pinned disclosure collapse) plays no fade; the thread's slide is the motion.
-    const full = node && !node.closest("[data-bottom-fold], [data-bottom-stack-fold]") && animates() ? foldMs(node) : 0;
+    const full =
+      node && !node.closest("[data-bottom-fold], [data-bottom-stack-fold]") && foldConfig.current.animates()
+        ? foldMs(node)
+        : 0;
     const shut = () => {
       if (node) pin(node, 0);
       setClosing(false);
@@ -197,7 +219,7 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
     let animation: Animation;
     if (open) {
       const start = turning ? from : 0;
-      const ms = fadeIn ? fadeInMs(full) * (1 - start) : 0;
+      const ms = foldConfig.current.fadeIn ? fadeInMs(full) * (1 - start) : 0;
       if (ms < 1) return;
       animation = node.animate([{ opacity: start }, { opacity: 1 }], { duration: ms, easing: MOTION_EASE_OUT });
     } else {
@@ -216,7 +238,7 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
       if (running.current !== animation) return;
       running.current = undefined;
       settling.delete(node);
-      unwatchMotion();
+      unwatchFoldMotion(stopMotionWatch);
       animation.onfinish = null;
       animation.oncancel = null;
       // Pinned shut before the fill lets go, in this task, so the body never flashes back.
@@ -235,12 +257,11 @@ export function useFold(open: boolean, animates: () => boolean = always, fadeIn 
         if (running.current === animation && foldMs(node) <= 0) land();
       },
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of `open` plays the fold
   }, [open]);
   useLayoutEffect(
     () => () => {
-      unwatchMotion();
-      cancelRunning();
+      unwatchFoldMotion(stopMotionWatch);
+      cancelFoldRunning(ref, running);
     },
     [],
   );

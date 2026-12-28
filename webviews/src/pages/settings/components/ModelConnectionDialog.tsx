@@ -42,6 +42,9 @@ import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
  * form below: it installs agy first when it is missing. */
 const SIGN_IN_STACKS = new Set(["grok", "copilot"]);
 
+const keyPart = (value: string | number | undefined) =>
+  value === undefined ? "-" : `${String(value).length}:${value}`;
+
 export function ModelConnectionDialog({
   visit,
   cloud,
@@ -253,14 +256,7 @@ export function ModelConnectionDialog({
     >
       {(provider || rowAction) && models && (
         <div
-          key={JSON.stringify([
-            visit,
-            provider?.id,
-            target,
-            edit?.id,
-            rowAction?.kind,
-            connection?.id ?? harnessAccount?.id,
-          ])}
+          key={`${visit}|${keyPart(provider?.id)}|${keyPart(target)}|${keyPart(edit?.id)}|${keyPart(rowAction?.kind)}|${keyPart(connection?.id ?? harnessAccount?.id)}`}
           className="models-dialog-content"
           data-models-dialog={provider?.id ?? rowAction?.kind}
         >

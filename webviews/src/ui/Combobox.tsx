@@ -297,7 +297,7 @@ export function Combobox({
   useLayoutEffect(() => {
     if (!keep) return;
     const reset = () => setTallest(0);
-    window.addEventListener("resize", reset);
+    window.addEventListener("resize", reset, { passive: true });
     return () => window.removeEventListener("resize", reset);
   }, [keep]);
   const held = keep && tallest > 0;
@@ -418,22 +418,25 @@ export function Combobox({
     return selected ?? completedKey ?? matchingCurrent ?? firstMatch ?? typed;
   };
   const onKeyDown = (event: BaseUIKeyEvent) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     onCommand?.(event);
     if (event.defaultPrevented) return;
-    if (
-      native &&
-      (event.key === "ArrowDown" ||
-        event.key === "ArrowUp" ||
-        (event.ctrlKey && (event.key === "n" || event.key === "p")))
-    )
-      setNativeSessionOpen(true);
+    const plainArrow =
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (event.key === "ArrowDown" || event.key === "ArrowUp");
+    const emacsNav =
+      event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && (event.key === "n" || event.key === "p");
+    if (native && (plainArrow || emacsNav)) setNativeSessionOpen(true);
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const typed = event.currentTarget.value;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       event.preventBaseUIHandler?.();
       submit(resolveSubmission(typed, highlightedRef.current, deliberatelyHighlighted.current));
-    } else if (event.key === "Escape") {
+    } else if (event.key === "Escape" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
       event.preventBaseUIHandler?.();

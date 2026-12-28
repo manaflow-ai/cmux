@@ -21,22 +21,37 @@ struct SidebarPendingChief: Hashable {
     /// The Chief's parent groups the same change adds, innermost first.
     var ancestors: [SidebarDocItem] = []
 
+    private nonisolated struct WireOp: Decodable {
+        struct Target: Decodable { let section: String?; let parent: String? }
+        let op: String
+        let section: SidebarDocWire.Section?
+        let item: SidebarDocWire.AnyJSON?
+        let to: Target?
+        enum CodingKeys: String, CodingKey { case op, section, item, to }
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            op = (try? c.decode(String.self, forKey: .op)) ?? ""
+            section = try? c.decodeIfPresent(SidebarDocWire.Section.self, forKey: .section)
+            item = try? c.decodeIfPresent(SidebarDocWire.AnyJSON.self, forKey: .item)
+            to = try? c.decodeIfPresent(Target.self, forKey: .to)
+        }
+    }
+
     /// The Chief's add in `ops` (an intent's ops, JSON); nil when they add no Chief.
     init?(ops: Data) {
-        guard let list = try? JSONSerialization.jsonObject(with: ops) as? [[String: Any]] else { return nil }
+        guard let list = try? JSONCoders.decode([WireOp].self, from: ops) else { return nil }
         // Each added item's wire record, by id; only the Chief's and its parents' are decoded.
         var items: [String: [String: Any]] = [:]
         var sections: [String: SidebarDocSection] = [:]
         for op in list {
-            switch op["op"] as? String {
+            switch op.op {
             // An add, or an undo's restore (`*.put`, the whole record).
             case "section.add", "section.put":
-                if let record = Self.decode(SidebarDocWire.Section.self, op["section"])?.record { sections[record.id] = record }
+                if let record = op.section?.record { sections[record.id] = record }
             case "item.add", "item.put":
-                guard var wire = op["item"] as? [String: Any], let id = wire["id"] as? String else { continue }
-                let to = op["to"] as? [String: Any]
-                if let section = to?["section"] as? String { wire["section"] = section }
-                if let parent = to?["parent"] as? String { wire["parent"] = parent }
+                guard var wire = op.item?.value as? [String: Any], let id = wire["id"] as? String else { continue }
+                if let section = op.to?.section { wire["section"] = section }
+                if let parent = op.to?.parent { wire["parent"] = parent }
                 items[id] = wire
             default:
                 continue
@@ -54,7 +69,7 @@ struct SidebarPendingChief: Hashable {
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, _ object: Any?) -> Value? {
-        guard let object, let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        guard let object, let data = JSONCoders.jsonData(foundation: object, fragmentsAllowed: false) else { return nil }
         return try? JSONCoders.decode(type, from: data)
     }
 }

@@ -212,6 +212,17 @@ fn successful_acp_auth_updates_health_without_a_cli_probe() {
     assert_eq!(moved[0].auth, Auth::Unknown, "a repointed id is not signed in");
 }
 
+/// A chat on Ollama's local models proves no ollama.com sign-in: read as one, Settings stopped
+/// offering the sign-in that adds the cloud models.
+#[test]
+fn an_ollama_chat_is_no_sign_in() {
+    let service = HealthService::new();
+    service.record_acp_auth_success("ollama", "ACP session/new authenticated the harness");
+    assert!(service.acp_auth.lock().unwrap().is_empty());
+    service.record_acp_auth_success("muse", "ACP session/new authenticated the harness");
+    assert!(service.acp_auth.lock().unwrap().contains_key("muse"));
+}
+
 fn home_with(n: usize, config: Option<&str>) -> (std::path::PathBuf, BTreeMap<String, String>) {
     let dir = std::env::temp_dir().join(format!("amx-codex-store-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

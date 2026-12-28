@@ -1,5 +1,6 @@
 [package]
 name = "cmux-cloud-client"
+autotests = false
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -60,25 +61,17 @@ tokio = { version = "1", default-features = false, features = ["io-util", "macro
 workspace = true
 
 [[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+# Sets a process-wide cmux_build_space::init_process(Ok(Some(...))) OnceLock; must run alone.
+[[test]]
 name = "build_space_dev"
+path = "tests/build_space_dev.rs"
 required-features = ["http"]
 
-[[test]]
-name = "build_space_nightly"
-required-features = ["http"]
-
-[[test]]
-name = "seeded_secret"
-required-features = ["http"]
-
-[[test]]
-name = "web_redeem"
-required-features = ["http"]
-
+# Sets a process-wide cmux_build_space::init_process(refused()) OnceLock; must run alone.
 [[test]]
 name = "build_space_refused"
-required-features = ["http"]
-
-[[test]]
-name = "lifecycle_types"
+path = "tests/build_space_refused.rs"
 required-features = ["http"]

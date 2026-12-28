@@ -15,7 +15,8 @@ public final class BackdropAdjustOverlay: NSView {
     private weak var backdrop: WindowMaterialView?
     private let image: CGSize
     private let onDone: @MainActor (_ pictureID: String, _ placement: BackdropPlacement) -> Void
-    private var lastPoint: NSPoint?
+    private(set) var lastPoint: NSPoint?
+    private var dragFocusObservers: [NSObjectProtocol] = []
     /// A plain dark bar like a player's controls: this is editing chrome over the picture for a
     /// moment, not a glass surface (design/surface-materials.md).
     private let bar = NSView()
@@ -64,20 +65,51 @@ public final class BackdropAdjustOverlay: NSView {
     // MARK: Gestures
 
     override public func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
         lastPoint = convert(event.locationInWindow, from: nil)
+        startDragWatch()
         NSCursor.closedHand.set()
     }
 
     override public func mouseDragged(with event: NSEvent) {
+        guard let lastPoint else { return }
         let point = convert(event.locationInWindow, from: nil)
-        defer { lastPoint = point }
-        guard let lastPoint, let view = backdrop?.bounds.size else { return }
+        self.lastPoint = point
+        guard let view = backdrop?.bounds.size else { return }
         show(Self.dragged(placement, image: image, view: view, from: lastPoint, to: point))
     }
 
     override public func mouseUp(with event: NSEvent) {
+        guard lastPoint != nil else { return }
+        endDrag()
+    }
+
+    private func endDrag() {
+        stopDragWatch()
         lastPoint = nil
         NSCursor.openHand.set()
+    }
+
+    private func startDragWatch() {
+        stopDragWatch()
+        let names: [Notification.Name] = [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification]
+        dragFocusObservers = names.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let target = note.object as? NSWindow, noteName = note.name
+                MainActor.assumeIsolated { // main-proof: observer on queue: .main
+                    guard let self, self.lastPoint != nil else { return }
+                    if noteName == NSApplication.didResignActiveNotification { self.endDrag(); return }
+                    guard let myWindow = self.window, let target else { return }
+                    let inFamily = target === myWindow || target.parent === myWindow || myWindow.parent === target
+                    if noteName == NSWindow.didResignKeyNotification ? inFamily : !inFamily { self.endDrag() }
+                }
+            }
+        }
+    }
+
+    private func stopDragWatch() {
+        for observer in dragFocusObservers { NotificationCenter.default.removeObserver(observer) }
+        dragFocusObservers.removeAll()
     }
 
     override public func scrollWheel(with event: NSEvent) {
@@ -89,9 +121,11 @@ public final class BackdropAdjustOverlay: NSView {
     }
 
     override public func keyDown(with event: NSEvent) {
-        // Return (36) and Enter (76) are Done; Esc (53) cancels.
-        if [36, 76].contains(event.keyCode) { return finish() }
-        if event.keyCode == 53 { return cancel() }
+        // Plain Return (36) and Enter (76) are Done; plain Esc (53) cancels.
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            if [36, 76].contains(event.keyCode) { return finish() }
+            if event.keyCode == 53 { return cancel() }
+        }
         super.keyDown(with: event)
     }
 
@@ -100,7 +134,13 @@ public final class BackdropAdjustOverlay: NSView {
     /// Closing the window, or the overlay leaving it any other way, cancels.
     override public func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil, !finished { end(saving: false) }
+        if newWindow == nil {
+            let wasDragging = lastPoint != nil
+            stopDragWatch()
+            lastPoint = nil
+            if wasDragging { NSCursor.arrow.set() }
+            if !finished { end(saving: false) }
+        }
     }
 
     /// The placement after the pointer moved `from` to `to` (this view's bottom-left points): the

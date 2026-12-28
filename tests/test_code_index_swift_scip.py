@@ -107,5 +107,64 @@ class SwiftScipTest(unittest.TestCase):
         self.assertEqual(stats["occurrences"], 10)
 
 
+    def test_varint_and_ident_edge_cases(self):
+        for n in (0, 1, 127, 128, 16383, 16384, 1 << 21, (1 << 32) - 1):
+            enc = S._varint(n)
+            dec, end = S._read_varint(enc, 0)
+            self.assertEqual((dec, end), (n, len(enc)))
+        self.assertEqual(S._ident("Foo_1+2-3$"), "Foo_1+2-3$")
+        self.assertEqual(S._ident("Foo\n"), "`Foo\n`")
+        self.assertEqual(S._ident("a`b"), "`a``b`")
+
+    def test_check_sweep_line_nested_and_unsorted_occurrences(self):
+        # Build a SCIP document with nested enclosing ranges and unsorted reference occurrences.
+        outer_sym = "scip-swift swift cmux . M/Outer#run()."
+        inner_sym = "scip-swift swift cmux . M/Outer#inner()."
+        callee_sym = "scip-swift swift cmux . M/Callee#ping()."
+        occs = [
+            S._ld(2, S._packed(1, [0, 0, 5]) + S._str(2, outer_sym) + S._int(3, 1) + S._packed(7, [0, 0, 20, 10])),
+            S._ld(2, S._packed(1, [5, 2, 7]) + S._str(2, inner_sym) + S._int(3, 1) + S._packed(7, [5, 2, 10, 8])),
+            # Deliberately out of line order: line 15 (outer) before line 7 (inner) before line 25 (no caller)
+            S._ld(2, S._packed(1, [15, 4, 8]) + S._str(2, callee_sym)),
+            S._ld(2, S._packed(1, [7, 4, 8]) + S._str(2, callee_sym)),
+            S._ld(2, S._packed(1, [25, 0, 4]) + S._str(2, callee_sym)),
+        ]
+        doc = S._ld(2, S._str(4, "swift") + S._str(1, "Sources/M/A.swift") + b"".join(occs) + S._int(6, 1))
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "unsorted.scip.gz"
+            out.write_bytes(gzip.compress(doc))
+            checked = S.check(out)
+        self.assertEqual(checked["definitions"], 2)
+        self.assertEqual(checked["references"], 3)
+        self.assertEqual(checked["references_with_caller"], 2)
+        # Preserves original occurrence order for sample_calls
+        self.assertEqual(
+            checked["sample_calls"],
+            [
+                f"Sources/M/A.swift:16 {outer_sym} -> {callee_sym}",
+                f"Sources/M/A.swift:8 {inner_sym} -> {callee_sym}",
+            ],
+        )
+
+    def test_find_lib_env_fast_path_and_unit_names_scandir(self):
+        import os
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fake_lib = root / "libIndexStore.dylib"
+            fake_lib.write_bytes(b"stub")
+            with mock.patch.dict(os.environ, {"CMUX_INDEXSTORE_LIB": str(fake_lib)}):
+                with mock.patch.object(S.subprocess, "run", side_effect=AssertionError("should not fork")):
+                    self.assertEqual(S.find_lib(), str(fake_lib))
+
+            (root / "v5/units").mkdir(parents=True)
+            (root / "v5/units/b.unit").write_bytes(b"")
+            (root / "v5/units/a.unit").write_bytes(b"")
+            (root / "v5/units/.hidden").write_bytes(b"")
+            store = object.__new__(S.IndexStore)
+            store.path = root
+            self.assertEqual(store.unit_names(), ["a.unit", "b.unit"])
+
+
 if __name__ == "__main__":
     unittest.main()

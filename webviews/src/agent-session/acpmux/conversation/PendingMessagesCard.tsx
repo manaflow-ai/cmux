@@ -7,7 +7,7 @@
 // while the page does (incomingOpened.ts), so it survives the virtualized list and new arrivals,
 // and the row estimator reads it; Find opens it for a match in one of its messages. It opens at
 // once, never fading in.
-import { useContext, useId, useLayoutEffect, useMemo, type ReactNode } from "react";
+import { useContext, useId, useLayoutEffect, useMemo, type ReactNode, useRef } from "react";
 import { usePaneLanguage, useT } from "../i18n";
 import { intl } from "../../../ui/intl";
 import type { AcpmuxRow } from "../model";
@@ -53,11 +53,15 @@ export function PendingMessagesCard({
   // Find names the group's row for a match in one of its messages: the group opens, and only the
   // message holding the match (`matchRowId`) is asked as its own row would be, so it opens too.
   const holdsMatch = Boolean(reveal && reveal.rowId === row.id);
+  const openStateRef = useRef({ open, show });
   useLayoutEffect(() => {
-    if (!holdsMatch || open) return;
-    show(true);
+    openStateRef.current = { open, show };
+  });
+  useLayoutEffect(() => {
+    const state = openStateRef.current;
+    if (!holdsMatch || state.open) return;
+    state.show(true);
     reveal?.repaint();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
   }, [holdsMatch, reveal]);
   if (!rows?.length) return null;
   const n = displayRows?.length ?? rows.length;

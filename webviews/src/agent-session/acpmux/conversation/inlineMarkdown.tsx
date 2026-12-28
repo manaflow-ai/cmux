@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { Fragment, type ReactNode } from "react";
 import { appHref, safeHref } from "../model";
 import { needsYouListOff, needsYouTarget, openNeedsYou } from "../needsYou/links";
@@ -531,6 +532,6 @@ function nearest(note: HTMLElement, scroller: HTMLElement): number {
 /// How a footnote reference scrolls to its note: a glide, or with cmux's animations off
 /// (ui.animations) or the system's Reduce Motion, in one frame, as Jump to latest does (hq#3581).
 function noteScroll(): ScrollBehavior {
-  const reduce = isAgentMotionOff() || globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const reduce = isAgentMotionOff() || prefersReducedMotion();
   return reduce ? "auto" : "smooth";
 }

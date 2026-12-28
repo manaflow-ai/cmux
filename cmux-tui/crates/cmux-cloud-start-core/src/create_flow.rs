@@ -39,7 +39,7 @@ pub enum Gate {
 pub fn gate(limits: Option<&Limits>, makes_room: bool) -> Gate {
     let Some(limits) = limits else { return Gate::Allowed };
     if limits.max_active_vms == Some(0)
-        || limits.plan_id.as_deref().is_some_and(|plan| plan.to_lowercase() == "free")
+        || limits.plan_id.as_deref().is_some_and(|plan| plan.eq_ignore_ascii_case("free"))
     {
         return Gate::FreePlan;
     }

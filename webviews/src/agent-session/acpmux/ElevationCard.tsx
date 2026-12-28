@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Input } from "../../ui/Input";
 import { Surface } from "../../ui/surface/Surface";
 import { toolIcon } from "./conversation/toolRowModel";
@@ -29,6 +29,22 @@ export function ElevationCard({
   const [value, setValue] = useState("");
   const [refused, setRefused] = useState(false);
   const [sending, setSending] = useState(false);
+  const mounted = useRef(true);
+  const request = useRef(0);
+  const inFlight = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    request.current += 1;
+    inFlight.current = false;
+    setValue("");
+    setRefused(false);
+    setSending(false);
+  }, [ask.secretId]);
   const elevation = ask.elevation;
   if (!elevation) return null;
   const title = t("elevation.ask", { agent, host: elevation.host });
@@ -38,21 +54,42 @@ export function ElevationCard({
   ]
     .filter(Boolean)
     .join(" · ");
+  const submitAnswer = (sent?: string) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const id = ++request.current;
+    if (sent !== undefined) {
+      setValue("");
+      setRefused(false);
+    }
+    setSending(true);
+    let reply: Promise<unknown>;
+    try {
+      reply = Promise.resolve(onAnswer(sent));
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
+      () => {
+        if (request.current === id) inFlight.current = false;
+        if (!mounted.current || request.current !== id) return;
+        setSending(false);
+      },
+      () => {
+        if (request.current === id) inFlight.current = false;
+        if (!mounted.current || request.current !== id) return;
+        setSending(false);
+        if (sent !== undefined) {
+          setRefused(true);
+          setValue((current) => current || sent);
+        }
+      },
+    );
+  };
   const approve = (event: React.FormEvent) => {
     event.preventDefault();
     if (!value || sending) return;
-    const sent = value;
-    setValue("");
-    setRefused(false);
-    setSending(true);
-    void Promise.resolve(onAnswer(sent)).then(
-      () => setSending(false),
-      () => {
-        setSending(false);
-        setRefused(true);
-        setValue((current) => current || sent);
-      },
-    );
+    submitAnswer(value);
   };
   return (
     <Surface
@@ -96,7 +133,7 @@ export function ElevationCard({
           }}
         />
         <Surface.Trailing>
-          <Surface.Action kind="secondary" disabled={sending} onClick={() => onAnswer()}>
+          <Surface.Action kind="secondary" disabled={sending} onClick={() => submitAnswer()}>
             {t("elevation.deny")}
           </Surface.Action>
           <Surface.Action kind="primary" type="submit" disabled={!value || sending}>

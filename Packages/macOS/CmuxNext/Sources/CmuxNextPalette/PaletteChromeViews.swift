@@ -6,7 +6,7 @@ import CmuxNextDesign
 final class PaletteClickView: NSView {
     var onClick: (() -> Void)?
     var fillsBackground = false {
-        didSet { needsDisplay = true }
+        didSet { if fillsBackground != oldValue { needsDisplay = true } }
     }
     /// Concentric fill radius supplied by an enclosing container (such as `PaletteScopeBarView`); nil uses `Metrics.buttonCornerRadius`.
     var fillCornerRadius: CGFloat? {

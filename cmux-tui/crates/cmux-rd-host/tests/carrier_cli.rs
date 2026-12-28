@@ -1,5 +1,4 @@
 //! Versioned worker commands must validate the same schema as legacy aliases.
-#![cfg(all(feature = "link", any(target_os = "linux", target_os = "macos")))]
 use std::io::Write;
 use std::process::{Command, Stdio};
 

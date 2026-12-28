@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextBookmarks
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Observation
 import Testing
@@ -93,7 +93,7 @@ struct BookmarkPageHostTests {
         host.mirror = try Self.tree("https://new.example/")
         host.owner = host.mirror
         let page = BookmarkPageHostProvider(host: host, tabKey: "t")
-        for (op, params) in [("cmux.bookmarkPage.open", ["bookmark": "bm_00000000000000000000000000000d01"] as CmuxNextSettings.JSONValue),
+        for (op, params) in [("cmux.bookmarkPage.open", ["bookmark": "bm_00000000000000000000000000000d01"] as CmuxNextPageContract.JSONValue),
                              ("cmux.bookmarkPage.openAll", ["folder": "bm_00000000000000000000000000000f01"])] {
             await #expect(throws: PageError.self) { _ = try await page.call(op, params: params, context: context) }
         }

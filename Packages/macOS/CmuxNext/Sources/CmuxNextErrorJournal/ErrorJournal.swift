@@ -1,3 +1,4 @@
+import CmuxNextErrorCapture
 public import Foundation
 import CmuxNextWakeups
 
@@ -25,6 +26,8 @@ public actor ErrorJournal {
     private let normalizer: ErrorNormalizer
     private let redactor: ErrorRedactor
     private var store: ErrorSegmentStore
+    private let cursorDecoder = JSONDecoder()
+    private let cursorEncoder = JSONEncoder()
     private var table: [String: ErrorEntry] = [:]
     /// Whether ``openIfNeeded()`` read what earlier launches kept.
     private var opened = false
@@ -343,13 +346,13 @@ public actor ErrorJournal {
 
     private func loadCursors() -> [String: String] {
         guard let data = try? Data(contentsOf: cursorsURL),
-              let cursors = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+              let cursors = try? cursorDecoder.decode([String: String].self, from: data) else { return [:] }
         return cursors
     }
 
     private func saveCursors(_ cursors: [String: String]) {
         try? ErrorSegmentStore.protectDirectory(directory)
-        if let data = try? JSONEncoder().encode(cursors),
+        if let data = try? cursorEncoder.encode(cursors),
            (try? data.write(to: cursorsURL, options: .atomic)) != nil {
             try? ErrorSegmentStore.protectFile(cursorsURL)
         }

@@ -1,7 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextCloud
 import CmuxNextHomeEngine
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import Testing
 

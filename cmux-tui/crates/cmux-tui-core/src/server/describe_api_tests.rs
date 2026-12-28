@@ -11,7 +11,7 @@ fn surface<'a>(reply: &'a Value, id: &str) -> &'a Value {
 fn every_served_surface_answers_its_range_capabilities_and_registry_digest() {
     let reply = describe_api().unwrap();
     assert_eq!(reply["registry"], "cmux.api-registry/1");
-    let registry: Value = serde_json::from_str(API_REGISTRY).unwrap();
+    let registry: Value = serde_json::from_str(&API_REGISTRY.inflate()).unwrap();
     for id in SURFACES {
         let row = surface(&reply, id);
         let (digest, counts) = registry_row(&registry, id);

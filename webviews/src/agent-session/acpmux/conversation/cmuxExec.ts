@@ -8,6 +8,7 @@
 //
 // What a call holds is read once per tool-call snapshot (`execView`, a WeakMap on the immutable
 // tool object), never per render or per streamed token; a title is that summary put into words.
+import { createTwoGenCache } from "./hiddenStringCache";
 import type { StringKey, Translate } from "../i18n";
 import { createStringLru } from "./jsonParseCache";
 import type { AcpmuxActivity } from "../model";
@@ -171,40 +172,16 @@ function nameWords(name: string): string[] {
 }
 
 type GenericInfo = { action: (typeof GENERIC)[string]; noun: string } | null;
-const NAME_CACHE_GEN_LIMIT = 256;
-let genericCacheCurrent = new Map<string, GenericInfo>();
-let genericCachePrevious = new Map<string, GenericInfo>();
-let spokenCacheCurrent = new Map<string, string>();
-let spokenCachePrevious = new Map<string, string>();
+const genericCache = createTwoGenCache<GenericInfo>(256);
+const spokenCache = createTwoGenCache<string>(256);
 
 /// A tool name's words: `tab_create_terminal` is "tab create terminal".
 function spoken(name: string): string {
-  const cur = spokenCacheCurrent.get(name);
-  if (cur !== undefined) return cur;
-  const prev = spokenCachePrevious.get(name);
-  if (prev !== undefined) {
-    setSpokenCache(name, prev);
-    return prev;
-  }
+  const hit = spokenCache.get(name);
+  if (hit !== undefined) return hit;
   const result = nameWords(name).join(" ") || name;
-  setSpokenCache(name, result);
+  spokenCache.set(name, result);
   return result;
-}
-
-function setSpokenCache(name: string, value: string): void {
-  if (spokenCacheCurrent.size >= NAME_CACHE_GEN_LIMIT) {
-    spokenCachePrevious = spokenCacheCurrent;
-    spokenCacheCurrent = new Map<string, string>();
-  }
-  spokenCacheCurrent.set(name, value);
-}
-
-function setGenericCache(name: string, value: GenericInfo): void {
-  if (genericCacheCurrent.size >= NAME_CACHE_GEN_LIMIT) {
-    genericCachePrevious = genericCacheCurrent;
-    genericCacheCurrent = new Map<string, GenericInfo>();
-  }
-  genericCacheCurrent.set(name, value);
 }
 
 /// Whether `call` is the cmux server's own: `cmux_exec`, `cmux_docs`, or one of its tools the
@@ -221,13 +198,8 @@ export function isCmuxExec(call: McpCall): boolean {
 }
 
 function genericOf(name: string): { action: (typeof GENERIC)[string]; noun: string } | undefined {
-  const cur = genericCacheCurrent.get(name);
-  if (cur !== undefined) return cur ?? undefined;
-  const prev = genericCachePrevious.get(name);
-  if (prev !== undefined) {
-    setGenericCache(name, prev);
-    return prev ?? undefined;
-  }
+  const hit = genericCache.get(name);
+  if (hit !== undefined) return hit ?? undefined;
   const words = nameWords(name);
   let found: GenericInfo = null;
   for (let at = words.length - 1; at > 0; at--) {
@@ -242,7 +214,7 @@ function genericOf(name: string): { action: (typeof GENERIC)[string]; noun: stri
       break;
     }
   }
-  setGenericCache(name, found);
+  genericCache.set(name, found);
   return found ?? undefined;
 }
 

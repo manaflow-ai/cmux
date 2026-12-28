@@ -1,9 +1,8 @@
 public import AppKit
 import CmuxNextCompat
 public import CmuxNextDaemon
-import CmuxNextDesign
+public import CmuxNextDesign
 import CmuxNextIcons
-public import CmuxNextSettings
 import ImageIO
 import QuartzCore
 import os
@@ -78,8 +77,8 @@ public final class ComputerUseFloatingPreview {
     /// Follows `store`'s `computer-use-preview` events (pushed, never polled), and the setting
     /// through `enabled` (re-read on each change of what it reads, Observation); `menu`'s Computer
     /// Use menu gets its Show/Hide Floating Preview row, and owns the panel's owner from then on.
-    public func follow(_ store: DaemonStore, menu: MenuBarExtra, enabled: @escaping @MainActor @Sendable () -> Bool) {
-        menu.floatingPreview = MenuBarExtra.FloatingPreview(
+    public func follow(_ store: DaemonStore, menu: any FloatingPreviewMenuHost, enabled: @escaping @MainActor @Sendable () -> Bool) {
+        menu.floatingPreview = MenuBarFloatingPreview(
             shown: { self.enabled ? self.isShown : nil },
             setShown: { self.setShown($0) })
         following?.cancel()

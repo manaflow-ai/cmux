@@ -11,7 +11,9 @@
 // loaded (doodleFont.ts), in about a second and a quarter; under Reduce Motion they are simply there, and
 // with the web animations switched off (`data-cmux-motion="off"`) the bootstrap ends them at once.
 // Every piece has its room from the first frame, so the card's height never changes as it draws.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { Strings } from "../../shared/i18n";
 import { getColorScheme, subscribeColorScheme } from "../colorScheme";
 import "./updateDoodle.css";
@@ -26,7 +28,7 @@ type Phase = "waiting" | "drawing" | "drawn";
 function motionIsReduced(): boolean {
   const motion = globalThis.document?.documentElement.getAttribute("data-cmux-motion");
   if (motion === "reduced" || motion === "off") return true;
-  return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  return prefersReducedMotion();
 }
 
 /** Draws once the page shows and the face loaded (or `FONT_WAIT_MS` passed); at once without motion.
@@ -43,7 +45,7 @@ function useDrawPhase(animate: boolean): Phase {
     let cancelled = false;
     let fontReady = false;
     const start = () => {
-      if (cancelled || !fontReady || globalThis.document?.visibilityState === "hidden") return;
+      if (cancelled || !fontReady || isPageHidden()) return;
       setPhase("drawing");
     };
     const ready = () => {
@@ -52,11 +54,11 @@ function useDrawPhase(animate: boolean): Phase {
     };
     const timer = setTimeout(ready, FONT_WAIT_MS);
     void import("./doodleFont").then(({ loadDoodleFont }) => loadDoodleFont()).then(ready, ready);
-    document.addEventListener("visibilitychange", start);
+    const stopVisibility = onPageVisibilityChange(start);
     return () => {
       cancelled = true;
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", start);
+      stopVisibility();
     };
   }, [phase]);
   return phase;

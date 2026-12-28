@@ -324,7 +324,6 @@ export function referenceScopes(
   if (cache.evidence?.key !== evidenceKey)
     cache.evidence = { key: evidenceKey, value: { chat, generation: cache.generation, version } };
   const evidence = cache.evidence.value;
-  if (cache.scopes.size > MAX_KEPT_TURNS) cache.scopes.clear();
 
   const { turns, headStarts, tailStarts } = reading;
   // A turn ends above the next one's start (found by halving: O(log turns) a row).
@@ -348,35 +347,35 @@ export function referenceScopes(
       else low = middle + 1;
     }
     if (low < tailStarts.length) return tailStarts[low]! - 1;
-    if (tailOverlayStarts) {
-      for (let i = 0; i < tailOverlayStarts.length; i++) {
+    if (tailOverlayStarts)
+      for (let i = 0; i < tailOverlayStarts.length; i++)
         if (tailOverlayStarts[i]! > logicalAt) return tailOverlayStarts[i]! - 1;
-      }
-    }
     return OPEN;
   };
 
   return (opener) => {
     let logicalAt: number | undefined;
     if (tailTurnIds) {
-      for (let i = tailTurnIds.length - 1; i >= 0; i--) {
+      for (let i = tailTurnIds.length - 1; i >= 0; i--)
         if (tailTurnIds[i] === opener) {
           logicalAt = tailTurnCoords![i]!;
           break;
         }
-      }
     }
     if (logicalAt === undefined) logicalAt = turns.get(opener) ?? origin;
     const logicalEnd = endOf(logicalAt);
     const at = logicalAt - origin;
     const turnEnd = logicalEnd === OPEN ? OPEN : logicalEnd - origin;
-    // A closed turn's links change only with a new reading (the generation clears these); the open
-    // one's with anything the chat names.
     const key =
       turnEnd === OPEN ? `${cache.generation}:${at}:${OPEN}:${version}` : `${cache.generation}:${at}:${turnEnd}`;
     const scope = cache.scopes.get(opener);
-    if (scope?.key === key) return scope.scope;
+    if (scope) cache.scopes.delete(opener);
+    if (scope?.key === key) {
+      cache.scopes.set(opener, scope);
+      return scope.scope;
+    }
     const next = { evidence, at, end: turnEnd };
+    if (cache.scopes.size >= MAX_KEPT_TURNS) cache.scopes.delete(cache.scopes.keys().next().value!);
     cache.scopes.set(opener, { key, scope: next });
     return next;
   };
@@ -387,7 +386,8 @@ export function referenceScopes(
  *  it that came from the client (a "Worked for" line, a date or a footer is the pane's own). */
 export function turnOpener(cache: ReferenceScopeCache, rows: readonly Pick<AcpmuxRow, "id">[], index: number): string {
   for (let at = index; at >= 0; at--) {
-    const turn = cache.rowTurn.get(rows[at]!.id.replace(/:fold$/, ""));
+    const id = rows[at]!.id;
+    const turn = cache.rowTurn.get(id.endsWith(":fold") ? id.slice(0, -5) : id);
     if (turn !== undefined) return turn;
   }
   return "";

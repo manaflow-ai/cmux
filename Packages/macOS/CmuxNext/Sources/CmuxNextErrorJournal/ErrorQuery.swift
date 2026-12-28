@@ -1,3 +1,4 @@
+import CmuxNextErrorCapture
 public import Foundation
 
 /// Which entries ``ErrorJournal/entries(_:)`` returns and in what order.

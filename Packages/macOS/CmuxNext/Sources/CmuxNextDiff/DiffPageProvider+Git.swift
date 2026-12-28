@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 public import CmuxNextSettings
 import Foundation
 
@@ -91,7 +91,7 @@ extension DiffPageProvider {
             throw remote ? remoteError(error) : Self.pageError(error)
         }
         guard context.userGesture else {
-            throw PageError(code: "transport.gesture_required", message: AgentPaneGitStage.needsGestureMessage)
+            throw PageError(code: "transport.gesture_required", message: "Staging needs a click or key press in the pane.")
         }
         var fields = (params.objectValue ?? [:]).mapValues(\.foundationObject)
         if method == "git.commit" || method == "git.push" {
@@ -109,7 +109,7 @@ extension DiffPageProvider {
         }
         fields["cwd"] = repository
         guard let request = AgentPaneGitStage(method: method, params: fields) else {
-            throw PageError.invalidParams(AgentPaneGitStage.invalidMessage)
+            throw PageError.invalidParams("The app refused the staging request.")
         }
         if let message = await git.stage(request, in: repository) {
             throw PageError(code: "git.failed", message: message)
@@ -163,9 +163,11 @@ extension DiffPageProvider {
 /// The running app's diff git: the agent pane's local git link and its staging.
 public final class DiffAgentGit: DiffGitRunning {
     let link: any DiffGitLink
+    let local: AgentPaneLocalGitRunner
 
-    public init(link: any DiffGitLink) {
+    public init(link: any DiffGitLink, local: AgentPaneLocalGitRunner = .unsupported) {
         self.link = link
+        self.local = local
     }
 
     public var isRemote: Bool { !link.isLocal }
@@ -194,7 +196,7 @@ public final class DiffAgentGit: DiffGitRunning {
     }
 
     public func stage(_ request: AgentPaneGitStage, in repository: String) async -> String? {
-        await AgentPaneGitStage.run(request, roots: [repository])
+        await local.stage(request, repository)
     }
 
     public func checkpointDiff(_ repository: String, from: String, to: String) async throws(AgentPaneGitFailure) -> JSONValue {

@@ -5,7 +5,7 @@
 // list reaches memoized rows. The prompt's first word lights for any command of the list, as the
 // composer lights it there (slashCommands.ts slashNames `leading`): a sent `/compact` or `/goal ship
 // it` keeps the rendering it had in the composer (Leo 2026-11-09).
-import { createContext, useRef } from "react";
+import { createContext, useState } from "react";
 import {
   commandWords,
   promptStart,
@@ -49,9 +49,13 @@ export function useSkillWords(commands: readonly SlashCommand[] | undefined): Sk
   const key = (commands ?? [])
     .map((command) => `${command.name}\u0000${command.source ?? ""}\u0000${command.description}`)
     .join("\n");
-  const kept = useRef<{ key: string; words: SkillWords }>(undefined);
-  if (kept.current?.key !== key) kept.current = { key, words: skillWords(commands) };
-  return kept.current.words;
+  const [kept, setKept] = useState<{ key: string; words: SkillWords }>(() => ({ key, words: skillWords(commands) }));
+  if (kept.key !== key) {
+    const next = { key, words: skillWords(commands) };
+    setKept(next);
+    return next.words;
+  }
+  return kept.words;
 }
 
 /// A piece of a prompt's text: its own text, or a skill word with its description.

@@ -1,7 +1,6 @@
 //! `cmux-projection git-mount` as `wt new --projected` runs it under a service manager: a stop
 //! (SIGTERM) unmounts before the process exits, and a mount whose server died anyway (SIGKILL, an
 //! OOM kill) is mounted over again by the next start at the same path, with the edits kept.
-#![cfg(target_os = "linux")]
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};

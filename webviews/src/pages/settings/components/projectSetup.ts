@@ -1,6 +1,7 @@
 // Settings > Cloud > Project & Setup's rules, apart from drawing: who may see the page, and the order of the
 // environments in its list.
 import { cloudGate } from "../../../agent-session/acpmux/cloudGate";
+import { compareLocale } from "../../../ui/compareLocale";
 import type { CloudEnvironment } from "../../cloud/environmentModel";
 import type { AccountsCmux } from "../ops";
 
@@ -40,7 +41,7 @@ export function projectSetupAccess(cmux: AccountsCmux | null | undefined, accoun
 /** The Default first, then personal before team, then by name. */
 export function orderedEnvironments(environments: readonly CloudEnvironment[]): CloudEnvironment[] {
   const rank = (row: CloudEnvironment) => (row.is_default ? 0 : 2) + (row.scope === "personal" ? 0 : 1);
-  return [...environments].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  return [...environments].sort((a, b) => rank(a) - rank(b) || compareLocale(a.name, b.name));
 }
 
 /** The environment to show: the one picked if it is still listed, else the Default, else the first. */

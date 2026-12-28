@@ -1,14 +1,14 @@
 //! One endpoint of one hop/1 leg: its egress queue (R5), the DATA it keeps
 //! for repair, the NACKs and parity it sends (R4), and RTT and loss.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::queue::EgressQueue;
+use super::queue::{EgressQueue, FastIntBuildHasher};
 use super::rx::{PendingParity, Rx, Seen};
 use super::{
     DATA_HEADER_LEN, HOP_MAGIC, HopClass, HopError, HopMsg, MAX_RECORD_BYTES, Record, StreamTag,
-    TYPE_DATA, is_hop,
+    TYPE_DATA, is_hop, validate_records, visit_records, xor_into,
 };
 
 /// The receiver waits at least this long for a reordered DATA before it
@@ -28,6 +28,9 @@ pub const FEC_FLUSH: Duration = Duration::from_millis(5);
 // A lost last DATA opens no gap the receiver can see, so the sender resends
 // it once `RTT + reorder guard` after it went out if nothing followed (a
 // tail-loss probe; a duplicate when nothing was lost).
+
+const INLINE_TAGS: usize = 4;
+const BUF_POOL_CAP: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegMode {
@@ -125,11 +128,43 @@ pub struct LegStats {
     pub malformed: u64,
 }
 
+struct SentTags {
+    inline: [StreamTag; INLINE_TAGS],
+    inline_len: u8,
+    extra: Vec<StreamTag>,
+}
+
+impl SentTags {
+    fn new() -> Self {
+        Self {
+            inline: [StreamTag { key: 0, seq: 0 }; INLINE_TAGS],
+            inline_len: 0,
+            extra: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, tag: StreamTag) {
+        if let Some(slot) = self.inline.get_mut(usize::from(self.inline_len)) {
+            *slot = tag;
+            self.inline_len = self.inline_len.saturating_add(1);
+        } else {
+            self.extra.push(tag);
+        }
+    }
+
+    fn all(&self, mut f: impl FnMut(StreamTag) -> bool) -> bool {
+        self.inline
+            .get(..usize::from(self.inline_len))
+            .is_none_or(|slice| slice.iter().copied().all(&mut f))
+            && self.extra.iter().copied().all(f)
+    }
+}
+
 struct Sent {
     seq: u64,
     at: Instant,
     bytes: Vec<u8>,
-    tags: Vec<StreamTag>,
+    tags: SentTags,
     /// Every record is tagged class 1.
     supersedable: bool,
 }
@@ -153,7 +188,9 @@ pub struct Leg {
     next_seq: u64,
     retain: VecDeque<Sent>,
     retain_bytes: usize,
+    buf_pool: Vec<Vec<u8>>,
     resend: VecDeque<u64>,
+    resend_set: HashSet<u64, FastIntBuildHasher>,
     fec: Option<FecGroup>,
     /// When to probe the tail, and the DATA to resend then.
     tail_probe: Option<(Instant, u64)>,
@@ -178,10 +215,12 @@ impl Leg {
             epoch: now,
             last_now: now,
             queue: EgressQueue::new(config.latest_wins),
-            next_seq: (1u64 << 32) + u64::from(initial_seq),
+            next_seq: (1u64 << 32).saturating_add(u64::from(initial_seq)),
             retain: VecDeque::new(),
             retain_bytes: 0,
+            buf_pool: Vec::new(),
             resend: VecDeque::new(),
+            resend_set: HashSet::with_hasher(FastIntBuildHasher::default()),
             fec: None,
             tail_probe: None,
             parity_out: VecDeque::new(),
@@ -214,13 +253,20 @@ impl Leg {
             srtt: self.rtt(),
             loss_permille: self.rx.loss_permille,
             peer_loss_permille: self.peer_loss,
-            dropped_overflow: self.stats.dropped_overflow + self.queue.media_expired,
+            dropped_overflow: self.stats.dropped_overflow.saturating_add(self.queue.media_expired),
             ..self.stats
         }
     }
 
     fn rtt(&self) -> Duration {
         self.srtt.unwrap_or(self.config.initial_rtt)
+    }
+
+    fn recycle_buf(&mut self, mut buf: Vec<u8>) {
+        if self.buf_pool.len() < BUF_POOL_CAP {
+            buf.clear();
+            self.buf_pool.push(buf);
+        }
     }
 
     /// Queues a record for this leg. A class-1 record replaces a queued
@@ -238,8 +284,9 @@ impl Leg {
         }
         self.last_now = now;
         let outcome = self.queue.push(record, now);
-        self.stats.dropped_superseded += outcome.superseded;
-        self.stats.dropped_overflow += outcome.overflow;
+        self.stats.dropped_superseded =
+            self.stats.dropped_superseded.saturating_add(outcome.superseded);
+        self.stats.dropped_overflow = self.stats.dropped_overflow.saturating_add(outcome.overflow);
         Ok(())
     }
 
@@ -283,7 +330,9 @@ impl Leg {
         }
         if self.hop {
             at(self.next_ping);
-            if let Some(next) = self.rx.missing.values().map(|m| m.next_at).min() {
+            if !self.rx.missing.is_empty()
+                && let Some(next) = self.rx.missing.values().map(|m| m.next_at).min()
+            {
                 at(next);
             }
             if let Some(group) = &self.fec {
@@ -303,15 +352,37 @@ impl Leg {
         let mut out = Vec::new();
         let Some(&first) = datagram.first() else { return out };
         if !is_hop(first) {
-            self.stats.delivered += 1;
+            self.stats.delivered = self.stats.delivered.saturating_add(1);
             out.push(Delivered {
                 record: Record::new(HopClass::of_wireguard(datagram), datagram.to_vec()),
                 repair: Repair::None,
             });
             return out;
         }
+        // Fast path for DATA datagrams: validate without allocating so duplicates
+        // never copy record payloads, and decode directly into `out`.
+        if datagram.get(1).copied() == Some(TYPE_DATA) {
+            let Some((header, body)) = datagram.split_first_chunk::<DATA_HEADER_LEN>() else {
+                self.stats.malformed = self.stats.malformed.saturating_add(1);
+                return out;
+            };
+            let wire_seq = u32::from_be_bytes([header[2], header[3], header[4], header[5]]);
+            let Ok(record_count) = validate_records(body) else {
+                self.stats.malformed = self.stats.malformed.saturating_add(1);
+                return out;
+            };
+            if !self.hop {
+                self.hop = true;
+                self.next_ping = now;
+            }
+            self.on_data_raw(wire_seq, body, record_count, datagram, now, false, &mut out);
+            if !self.rx.parities.is_empty() {
+                self.recover(now, &mut out);
+            }
+            return out;
+        }
         let Ok(msg) = HopMsg::decode(datagram) else {
-            self.stats.malformed += 1;
+            self.stats.malformed = self.stats.malformed.saturating_add(1);
             return out;
         };
         if !self.hop {
@@ -319,10 +390,7 @@ impl Leg {
             self.next_ping = now;
         }
         match msg {
-            HopMsg::Data { seq, records } => {
-                self.on_data(seq, records, datagram, now, false, &mut out);
-                self.recover(now, &mut out);
-            }
+            HopMsg::Data { .. } => {}
             HopMsg::Parity { first_seq, count, len_xor, xor } => {
                 if let Some(first) = self.rx.extend(first_seq).filter(|_| self.rx.highest.is_some())
                 {
@@ -365,10 +433,12 @@ impl Leg {
         (self.rtt() / 8).max(MIN_REORDER_GUARD)
     }
 
-    fn on_data(
+    #[allow(clippy::too_many_arguments)]
+    fn on_data_raw(
         &mut self,
         wire_seq: u32,
-        records: Vec<Record>,
+        body: &[u8],
+        record_count: usize,
         raw: &[u8],
         now: Instant,
         by_fec: bool,
@@ -376,19 +446,20 @@ impl Leg {
     ) {
         let Some(seq) = self.rx.extend(wire_seq) else { return };
         let guard = self.guard();
-        let was_missing = self.rx.missing.remove(&seq);
+        let was_missing =
+            if self.rx.missing.is_empty() { None } else { self.rx.missing.remove(&seq) };
         if self.rx.arrive(seq, now, guard) != Seen::Fresh {
-            self.stats.duplicates += 1;
+            self.stats.duplicates = self.stats.duplicates.saturating_add(1);
             return;
         }
         let repair = if by_fec {
             if !was_missing.as_ref().is_some_and(|m| m.counted) {
                 self.rx.note_lost();
             }
-            self.stats.repaired_by_fec += 1;
+            self.stats.repaired_by_fec = self.stats.repaired_by_fec.saturating_add(1);
             Repair::Fec
         } else if was_missing.is_some_and(|m| m.asks > 0) {
-            self.stats.repaired_by_nack += 1;
+            self.stats.repaired_by_nack = self.stats.repaired_by_nack.saturating_add(1);
             Repair::Nack
         } else {
             Repair::None
@@ -396,35 +467,48 @@ impl Leg {
         if self.rx.wants_raw(now) {
             self.rx.keep_raw(seq, raw);
         }
-        for record in records {
-            self.stats.delivered += 1;
-            out.push(Delivered { record, repair });
-        }
+        out.reserve(record_count);
+        let delivered = &mut self.stats.delivered;
+        let _ = visit_records(body, |rec| {
+            *delivered = delivered.saturating_add(1);
+            out.push(Delivered {
+                record: Record { class: rec.class, tag: rec.tag, bytes: rec.bytes.to_vec() },
+                repair,
+            });
+        });
     }
 
     fn recover(&mut self, now: Instant, out: &mut Vec<Delivered>) {
         while let Some((seq, datagram)) = self.rx.recover_one() {
-            if let Ok(HopMsg::Data { seq: wire, records }) = HopMsg::decode(&datagram)
-                && self.rx.extend(wire) == Some(seq)
+            if datagram.first().copied() == Some(HOP_MAGIC)
+                && datagram.get(1).copied() == Some(TYPE_DATA)
+                && let Some((header, body)) = datagram.split_first_chunk::<DATA_HEADER_LEN>()
             {
-                self.on_data(wire, records, &datagram, now, true, out);
+                let wire = u32::from_be_bytes([header[2], header[3], header[4], header[5]]);
+                if let Ok(record_count) = validate_records(body)
+                    && self.rx.extend(wire) == Some(seq)
+                {
+                    self.on_data_raw(wire, body, record_count, &datagram, now, true, out);
+                }
             }
         }
     }
 
-    fn on_nack(&mut self, base: u32, bitmap: u64) {
+    fn on_nack(&mut self, base: u32, mut bitmap: u64) {
+        if bitmap == 0 {
+            return;
+        }
         let Some(last) = self.next_seq.checked_sub(1) else { return };
         let delta = i64::from(base.wrapping_sub(last as u32) as i32);
         let Some(base) = i64::try_from(last).ok().and_then(|l| l.checked_add(delta)) else {
             return;
         };
         let Ok(base) = u64::try_from(base) else { return };
-        for bit in 0..64u64 {
-            if bitmap & (1 << bit) == 0 {
-                continue;
-            }
-            let seq = base + bit;
-            if seq < self.next_seq && !self.resend.contains(&seq) {
+        while bitmap != 0 {
+            let bit = u64::from(bitmap.trailing_zeros());
+            bitmap &= bitmap.wrapping_sub(1);
+            let seq = base.saturating_add(bit);
+            if seq < self.next_seq && self.resend_set.insert(seq) {
                 self.resend.push_back(seq);
             }
         }
@@ -439,18 +523,20 @@ impl Leg {
     fn superseded(&self, sent: &Sent) -> bool {
         self.config.latest_wins
             && sent.supersedable
-            && sent.tags.iter().all(|&tag| self.queue.strictly_superseded(tag))
+            && sent.tags.all(|tag| self.queue.strictly_superseded(tag))
     }
 
     fn next_paced(&mut self, now: Instant) -> Option<Vec<u8>> {
         while let Some(seq) = self.resend.pop_front() {
+            self.resend_set.remove(&seq);
             let Some(sent) = self.find_sent(seq) else { continue };
             if self.superseded(sent) {
-                self.stats.skipped_superseded_resend += 1;
+                self.stats.skipped_superseded_resend =
+                    self.stats.skipped_superseded_resend.saturating_add(1);
                 continue;
             }
             let bytes = sent.bytes.clone();
-            self.stats.resent += 1;
+            self.stats.resent = self.stats.resent.saturating_add(1);
             return Some(bytes);
         }
         if let Some(parity) = self.parity_out.pop_front() {
@@ -463,10 +549,11 @@ impl Leg {
     fn build_data(&mut self, now: Instant) -> Option<Vec<u8>> {
         let first = self.queue.pop()?;
         let seq = self.next_seq;
-        let mut datagram = Vec::with_capacity(self.config.mtu);
+        let cap = self.config.mtu.max(DATA_HEADER_LEN.saturating_add(first.encoded_len()));
+        let mut datagram = Vec::with_capacity(cap);
         datagram.extend_from_slice(&[HOP_MAGIC, TYPE_DATA]);
         datagram.extend_from_slice(&(seq as u32).to_be_bytes());
-        let mut tags = Vec::new();
+        let mut tags = SentTags::new();
         let mut supersedable = true;
         let mut record = Some(first);
         while let Some(next) = record.take() {
@@ -476,22 +563,30 @@ impl Leg {
             }
             // Records were checked in `send`; one that fails here is dropped.
             if next.encode_into(&mut datagram).is_err() {
-                self.stats.malformed += 1;
+                self.stats.malformed = self.stats.malformed.saturating_add(1);
             }
-            if self.queue.peek_len().is_some_and(|len| datagram.len() + len <= self.config.mtu) {
+            if self
+                .queue
+                .peek_len()
+                .is_some_and(|len| datagram.len().saturating_add(len) <= self.config.mtu)
+            {
                 record = self.queue.pop();
             }
         }
         if datagram.len() <= DATA_HEADER_LEN {
             return None;
         }
-        self.next_seq += 1;
-        self.stats.sent += 1;
-        self.retain_bytes += datagram.len();
-        self.retain.push_back(Sent { seq, at: now, bytes: datagram.clone(), tags, supersedable });
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.stats.sent = self.stats.sent.saturating_add(1);
+        self.retain_bytes = self.retain_bytes.saturating_add(datagram.len());
+        let mut retained = self.buf_pool.pop().unwrap_or_default();
+        retained.clear();
+        retained.extend_from_slice(&datagram);
+        self.retain.push_back(Sent { seq, at: now, bytes: retained, tags, supersedable });
         while self.retain_bytes > RETAIN_BYTES {
             let Some(old) = self.retain.pop_front() else { break };
             self.retain_bytes = self.retain_bytes.saturating_sub(old.bytes.len());
+            self.recycle_buf(old.bytes);
         }
         self.add_to_fec_group(seq, &datagram, now);
         if self.config.nack {
@@ -506,26 +601,31 @@ impl Leg {
             return;
         }
         let size = fec_group_size(self.peer_loss);
-        if self.fec.as_ref().is_some_and(|g| g.first + u64::from(g.count) != seq) {
+        if self.fec.as_ref().is_some_and(|g| g.first.saturating_add(u64::from(g.count)) != seq) {
             self.fec = None;
         }
         let group = self.fec.get_or_insert_with(|| FecGroup {
             first: seq,
             count: 0,
             size,
-            xor: Vec::new(),
+            xor: Vec::with_capacity(datagram.len()),
             len_xor: 0,
             first_at: now,
             last_at: now,
         });
-        if group.xor.len() < datagram.len() {
-            group.xor.resize(datagram.len(), 0);
-        }
-        for (out, byte) in group.xor.iter_mut().zip(datagram) {
-            *out ^= byte;
+        if group.count == 0 {
+            group.xor.extend_from_slice(datagram);
+        } else if group.xor.len() < datagram.len() {
+            let old_len = group.xor.len();
+            xor_into(&mut group.xor, datagram);
+            if let Some(tail) = datagram.get(old_len..) {
+                group.xor.extend_from_slice(tail);
+            }
+        } else {
+            xor_into(&mut group.xor, datagram);
         }
         group.len_xor ^= datagram.len() as u16;
-        group.count += 1;
+        group.count = group.count.saturating_add(1);
         group.last_at = now;
         if group.count >= group.size {
             self.close_fec_group();
@@ -547,7 +647,7 @@ impl Leg {
         };
         if let Ok(bytes) = parity.encode() {
             self.parity_out.push_back(bytes);
-            self.stats.parity_sent += 1;
+            self.stats.parity_sent = self.stats.parity_sent.saturating_add(1);
         }
     }
 
@@ -556,6 +656,7 @@ impl Leg {
         while self.retain.front().is_some_and(|s| now.saturating_duration_since(s.at) > keep) {
             if let Some(old) = self.retain.pop_front() {
                 self.retain_bytes = self.retain_bytes.saturating_sub(old.bytes.len());
+                self.recycle_buf(old.bytes);
             }
         }
         if self.fec.as_ref().is_some_and(|g| now >= self.fec_close_at(g)) {
@@ -565,9 +666,9 @@ impl Leg {
             && now >= probe_at
         {
             self.tail_probe = None;
-            if seq + 1 == self.next_seq && !self.resend.contains(&seq) {
+            if seq.saturating_add(1) == self.next_seq && self.resend_set.insert(seq) {
                 self.resend.push_back(seq);
-                self.stats.tail_probes += 1;
+                self.stats.tail_probes = self.stats.tail_probes.saturating_add(1);
             }
         }
         if now >= self.next_ping {
@@ -582,51 +683,76 @@ impl Leg {
     }
 
     fn make_nacks(&mut self, now: Instant) {
+        if self.rx.missing.is_empty() {
+            return;
+        }
         let reask = self.rtt() * 3 / 2;
-        let mut due = Vec::new();
-        let mut gone = Vec::new();
-        let mut newly_lost = 0;
-        for (&seq, missing) in &mut self.rx.missing {
+        let nack_enabled = self.config.nack;
+        let mut newly_lost = 0u64;
+        let mut stack_nacks = [(0u64, 0u64); 16];
+        let mut stack_len = 0usize;
+        let mut overflow_nacks: Vec<(u64, u64)> = Vec::new();
+        let mut pending: Option<(u64, u64)> = None;
+        self.rx.missing.retain(|&seq, missing| {
             if missing.next_at > now {
-                continue;
+                return true;
             }
             if !missing.counted {
                 missing.counted = true;
-                newly_lost += 1;
+                newly_lost = newly_lost.saturating_add(1);
             }
-            if !self.config.nack || missing.asks >= MAX_ASKS {
-                gone.push(seq);
-                continue;
+            if !nack_enabled || missing.asks >= MAX_ASKS {
+                return false;
             }
-            missing.asks += 1;
+            missing.asks = missing.asks.saturating_add(1);
             missing.next_at = after(now, reask);
-            due.push(seq);
+            match &mut pending {
+                Some((base, bitmap)) if seq.saturating_sub(*base) < 64 => {
+                    *bitmap |= 1u64 << seq.saturating_sub(*base);
+                }
+                _ => {
+                    if let Some(done) = pending.replace((seq, 1)) {
+                        if let Some(slot) = stack_nacks.get_mut(stack_len) {
+                            *slot = done;
+                            stack_len = stack_len.saturating_add(1);
+                        } else {
+                            overflow_nacks.push(done);
+                        }
+                    }
+                }
+            }
+            true
+        });
+        if let Some(done) = pending {
+            if let Some(slot) = stack_nacks.get_mut(stack_len) {
+                *slot = done;
+                stack_len = stack_len.saturating_add(1);
+            } else {
+                overflow_nacks.push(done);
+            }
         }
-        for _ in 0..newly_lost {
-            self.rx.note_lost();
+        if newly_lost > 0 {
+            self.rx.note_lost_n(newly_lost);
         }
-        for seq in gone {
-            self.rx.missing.remove(&seq);
+        if stack_len == 0 && overflow_nacks.is_empty() {
+            return;
         }
         let highest = self.rx.highest.unwrap_or(0) as u32;
         let loss_permille = self.rx.loss_permille;
-        let mut pending: Option<(u64, u64)> = None;
-        let mut nacks = Vec::new();
-        for seq in due {
-            match &mut pending {
-                Some((base, bitmap)) if seq - *base < 64 => *bitmap |= 1 << (seq - *base),
-                _ => {
-                    nacks.extend(pending.take());
-                    pending = Some((seq, 1));
+        if let Some(slice) = stack_nacks.get(..stack_len) {
+            for &(base, bitmap) in slice {
+                let nack = HopMsg::Nack { base: base as u32, bitmap, highest, loss_permille };
+                if let Ok(bytes) = nack.encode() {
+                    self.control_out.push_back(bytes);
+                    self.stats.nacks_sent = self.stats.nacks_sent.saturating_add(1);
                 }
             }
         }
-        nacks.extend(pending);
-        for (base, bitmap) in nacks {
+        for (base, bitmap) in overflow_nacks {
             let nack = HopMsg::Nack { base: base as u32, bitmap, highest, loss_permille };
             if let Ok(bytes) = nack.encode() {
                 self.control_out.push_back(bytes);
-                self.stats.nacks_sent += 1;
+                self.stats.nacks_sent = self.stats.nacks_sent.saturating_add(1);
             }
         }
     }
@@ -636,7 +762,7 @@ impl Leg {
         let nanos = |bytes: usize| {
             Duration::from_nanos((bytes as u64).saturating_mul(1_000_000_000) / rate)
         };
-        let burst = nanos(2 * self.config.mtu);
+        let burst = nanos(self.config.mtu.saturating_mul(2));
         let floor = now.checked_sub(burst).unwrap_or(now);
         self.pace_at = after(self.pace_at.max(floor), nanos(len));
     }

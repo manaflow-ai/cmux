@@ -4,6 +4,7 @@ import { expect, test } from "bun:test";
 import { placeOf, type MoveView, type PlaceState } from "../place/placeModel";
 import {
   anyMachineMenuRow,
+  hasMachineRowMenu,
   machineChipDot,
   machineChipState,
   machineChipStateWith,
@@ -296,4 +297,45 @@ test("another refusal says the far side's own words; an older app's bare reason 
   expect(failedLines(old, { thisMac: "Studio", cloud: "Cloud" })).toEqual({
     headline: { key: "machineChip.lastFailed", params: { reason: "The connection dropped" } },
   });
+});
+
+test("hasMachineRowMenu stays false for local-only and self-only targets so non-Cloud rows never open empty", () => {
+  expect(
+    hasMachineRowMenu({
+      machine: { kind: "local", name: "Studio Mac" },
+      shownName: "Studio Mac",
+      targets: [
+        { id: "local", label: "Studio Mac", kind: "local" },
+        { id: "Studio Mac", label: "Studio Mac", kind: "ssh" },
+      ],
+    }),
+  ).toBe(false);
+  expect(
+    hasMachineRowMenu({
+      machine: { kind: "ssh", name: "cloud-box" },
+      shownName: "cloud-box",
+      targets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh" }],
+    }),
+  ).toBe(false);
+  expect(
+    hasMachineRowMenu({
+      machine: { kind: "local", name: "Studio Mac" },
+      shownName: "Studio Mac",
+      targets: [{ id: "peer:cloud-box", label: "cloud-box", kind: "ssh" }],
+    }),
+  ).toBe(true);
+  expect(
+    hasMachineRowMenu({
+      machine: { kind: "ssh", name: "cloud-box" },
+      shownName: "cloud-box",
+      targets: [{ id: "local", label: "", kind: "local" }],
+    }),
+  ).toBe(true);
+  expect(
+    hasMachineRowMenu({
+      machine: { kind: "local", name: "Studio Mac" },
+      offloads: ["move"],
+    }),
+  ).toBe(true);
+  expect(hasMachineRowMenu({ machine: { kind: "cloud", name: "swift-otter" } })).toBe(true);
 });

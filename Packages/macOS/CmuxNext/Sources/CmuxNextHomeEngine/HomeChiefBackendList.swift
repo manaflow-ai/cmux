@@ -1,4 +1,4 @@
-package import CmuxNextSettings
+package import CmuxNextPageContract
 import Foundation
 
 /// Settings > Chief's Backend menu, for the popover's Harness row: the same rows, names, filter and
@@ -34,7 +34,7 @@ package nonisolated struct HomeChiefBackendList {
         "vercel-ai-gateway": "Vercel AI Gateway", "gemini": "Gemini CLI", "prime": "Prime Intellect",
         "omp": "oh-my-pi", "grok": "Grok", "cursor": "Cursor", "hermes": "Hermes Agent",
         "deepseek": "DeepSeek", "openclaw": "OpenClaw", "kiro": "Kiro",
-        "github-copilot": "GitHub Copilot", "openrouter": "OpenRouter",
+        "github-copilot": "GitHub Copilot", "openrouter": "OpenRouter", "ollama": "Ollama",
         "unii": "UniiChat", "antigravity": "Antigravity",
     ]
 

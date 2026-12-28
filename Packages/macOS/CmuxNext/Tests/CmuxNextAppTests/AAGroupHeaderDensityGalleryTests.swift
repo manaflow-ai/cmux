@@ -107,8 +107,6 @@ import Testing
     }
 
     static func write(_ image: CGImage, to url: URL) throws {
-        let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, image, nil)
-        #expect(CGImageDestinationFinalize(dest))
+        try GalleryTestSupport.write(image, to: url)
     }
 }

@@ -1,7 +1,7 @@
 import AppKit
 @testable import CmuxNextDaemon
 import CmuxNextHomeModel
-import CmuxNextSettings
+import CmuxNextPageContract
 @testable import CmuxNextHomeEngine
 import Testing
 
@@ -183,7 +183,7 @@ import Testing
         #expect(HomeChiefEngineTitles.listing(UnsetChief.start, catalog: catalog).models.map(\.id) == UnsetChief.start.models.map(\.id))
         #expect(HomeChiefEngineTitles.listing(starting, catalog: nil).models.isEmpty)
         // The app's catalog comes as the settings JSON type: the same value, case by case.
-        let settings: CmuxNextSettings.JSONValue = ["a": [1, "b", true, nil]]
+        let settings: CmuxNextPageContract.JSONValue = ["a": [1, "b", true, nil]]
         #expect(HomeChiefEngineTitles.daemonJSON(settings) == .object(["a": .array([.number(1), .string("b"), .bool(true), .null])]))
         let titles = HomeChiefEngineTitles(listed)
         guard titles.standingModel != nil else { return }

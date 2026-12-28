@@ -4,6 +4,9 @@
 // A switch is its existing setting, read and written by the daemon (cmux-tui server/app_features.rs):
 // this view only draws the list it returns, so Settings, the CLI and this tab always agree.
 import { useEffect, useMemo } from "react";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { isPageHidden } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { Switch } from "../../ui/Switch";
 import "../../ui/controls.css";
@@ -39,11 +42,13 @@ export function FeaturesView({
   useEffect(() => {
     void store.loadFeatures();
     const reread = () => {
-      if (document.visibilityState === "visible") void store.loadFeatures();
+      if (!isPageHidden(document)) void store.loadFeatures();
     };
     window.addEventListener("focus", reread);
     document.addEventListener("visibilitychange", reread);
+    const stopHidden = observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], reread);
     return () => {
+      stopHidden();
       window.removeEventListener("focus", reread);
       document.removeEventListener("visibilitychange", reread);
     };

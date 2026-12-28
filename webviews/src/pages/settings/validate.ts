@@ -28,11 +28,12 @@ const patternCache = new Map<string, RegExp>();
 
 function compiledPattern(source: string): RegExp {
   let re = patternCache.get(source);
-  if (!re) {
+  if (re) patternCache.delete(source);
+  else {
     re = new RegExp(source);
     if (patternCache.size >= 64) patternCache.delete(patternCache.keys().next().value!);
-    patternCache.set(source, re);
   }
+  patternCache.set(source, re);
   return re;
 }
 
@@ -42,12 +43,9 @@ function codePointCountExceeds(str: string, max: number): boolean {
   let count = 0;
   for (let i = 0; i < len; i += 1) {
     const c = str.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len) {
-      const next = str.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
-    }
-    count += 1;
-    if (count > max) return true;
+    if (c >= 0xd800 && c <= 0xdbff && i + 1 < len && str.charCodeAt(i + 1) >= 0xdc00 && str.charCodeAt(i + 1) <= 0xdfff)
+      i += 1;
+    if ((count += 1) > max) return true;
   }
   return false;
 }

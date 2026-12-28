@@ -62,6 +62,7 @@
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { flushSync } from "react-dom";
 import { HatChevron } from "./HatChevron";
 import {
   type CSSProperties,
@@ -201,6 +202,35 @@ const stopKey = (item: TrayItem): string | undefined =>
 
 /// A line's menu with nothing to stop.
 const NO_STOP: readonly ContextMenuItem[] = [];
+
+type TrayListTrack = {
+  readonly items: readonly TrayItem[];
+  readonly finished: readonly TrayItem[];
+  readonly seen: ReadonlySet<string>;
+  readonly baseCards: readonly TrayCard[];
+  readonly leaving: ReadonlyMap<string, Leaving>;
+  readonly drawn: readonly DrawnCard[];
+};
+
+class RunStartHolder {
+  value: number | undefined = undefined;
+
+  commit(next: number | undefined): void {
+    this.value = next;
+  }
+}
+
+class TrayListTrackHolder {
+  value: TrayListTrack;
+
+  constructor(initial: TrayListTrack) {
+    this.value = initial;
+  }
+
+  commit(next: TrayListTrack): void {
+    this.value = next;
+  }
+}
 
 export const SubagentTray = memo(function SubagentTray({
   items,
@@ -354,20 +384,26 @@ export const SubagentTray = memo(function SubagentTray({
   useLayoutEffect(() => {
     const node = trayNode.current;
     if (!node) return;
-    const update = (width: number) => {
-      setNarrow((current) => {
-        const next = width <= 400;
-        return current === next ? current : next;
-      });
-      setOneName((current) => {
-        const next = width > 0 && width <= 400;
-        return current === next ? current : next;
-      });
+    const applyWidth = (nextNarrow: boolean, nextOneName: boolean) => {
+      setNarrow((current) => (current === nextNarrow ? current : nextNarrow));
+      setOneName((current) => (current === nextOneName ? current : nextOneName));
     };
-    update(node.getBoundingClientRect().width);
-    return observeElementResize(node, (entry) =>
-      update(entry?.contentRect.width ?? node.getBoundingClientRect().width),
-    );
+    const initialWidth = node.getBoundingClientRect().width;
+    let lastNarrow = initialWidth <= 400;
+    let lastOneName = initialWidth > 0 && initialWidth <= 400;
+    applyWidth(lastNarrow, lastOneName);
+    return observeElementResize(node, (entry) => {
+      const width = entry?.contentRect.width ?? node.getBoundingClientRect().width;
+      if (width <= 0) return;
+      const nextNarrow = width <= 400;
+      const nextOneName = width <= 400;
+      if (nextNarrow === lastNarrow && nextOneName === lastOneName) return;
+      lastNarrow = nextNarrow;
+      lastOneName = nextOneName;
+      return () => {
+        flushSync(() => applyWidth(nextNarrow, nextOneName));
+      };
+    });
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -386,7 +422,7 @@ export const SubagentTray = memo(function SubagentTray({
   // The list folds on the shared fold, height only (no fade), from the header's chevron.
   // A fold while the page is away (hidden, or first frames back) applies at once: shared
   // page-reveal gate (shared/pageReveal.ts), read only when the fold changes.
-  const fold = useFold(open, entranceMayRun, false);
+  const { present: foldPresent, ref: foldRef } = useFold(open, entranceMayRun, false);
   // A fold makes the list inert under a focused line or Stop: focus moves to the header, never the
   // body. With no motion the focused line leaves in the same commit, so whether focus was in the
   // list is tracked as it moves (onFocus/onBlur below), not read after the commit.
@@ -449,47 +485,10 @@ export const SubagentTray = memo(function SubagentTray({
   // once. A burst (more than ARRIVALS_PER_UPDATE, e.g. a reconnect catch-up) is also instant, as the
   // transcript's live rows are, keeping the arrived and leaving sets small. Lines are compared only
   // when the lists change (an event), never per tick, so a long ended history costs nothing per second.
-  const seen = useRef<ReadonlySet<string> | null>(null);
-  const comparedFor = useRef<{ items: readonly TrayItem[]; finished: readonly TrayItem[] } | null>(null);
   const [arrived, setArrived] = useState<ReadonlySet<string>>(NO_ARRIVALS);
   // Leaving lines, each with its last card and drawn position; the open list's last drawn lines,
   // which a leaving line is taken from.
   const [leaving, setLeaving] = useState<ReadonlyMap<string, Leaving>>(NO_LEAVING);
-  const drawnCards = useRef<readonly DrawnCard[]>([]);
-  if (!fold.present && leaving.size > 0) setLeaving(NO_LEAVING);
-  if (comparedFor.current?.items !== items || comparedFor.current.finished !== finished) {
-    comparedFor.current = { items, finished };
-    // A Stop's state lasts one run: a line that ends or leaves drops it, so a run resuming under the
-    // same id can be stopped again (#28533's review).
-    if (stops.size > 0) {
-      const stoppable = new Set(items.map(stopKey).filter((key): key is string => key !== undefined));
-      if ([...stops.keys()].some((key) => !stoppable.has(key)))
-        setStops((current) => new Map([...current].filter(([key]) => stoppable.has(key))));
-    }
-    const keys = new Set([...items.map(itemKey), ...finished.map(itemKey)]);
-    const known = seen.current ?? keys;
-    seen.current = keys;
-    const fresh = [...keys].filter((key) => !known.has(key) && !leaving.has(key));
-    const moves = open && fold.present && !foldMotion.reducedMotion() && entranceMayRun();
-    if (fresh.length > 0 && fresh.length <= ARRIVALS_PER_UPDATE && moves)
-      setArrived((current) => new Set([...current, ...fresh]));
-    // A line returning while it leaves turns back in place; one that leaves keeps its node.
-    const back = [...leaving.keys()].filter((key) => keys.has(key));
-    const left = [...known].filter((key) => !keys.has(key));
-    const going =
-      left.length > 0 && left.length <= ARRIVALS_PER_UPDATE && moves
-        ? drawnCards.current.flatMap((drawn, index) =>
-            !drawn.leaving && left.includes(drawn.key) ? [[drawn.key, { card: drawn.card, index }] as const] : [],
-          )
-        : [];
-    if (back.length > 0 || going.length > 0)
-      setLeaving((current) => {
-        const next = new Map(current);
-        for (const key of back) next.delete(key);
-        for (const [key, value] of going) next.set(key, value);
-        return next;
-      });
-  }
   /// A leaving line folded away: it unmounts.
   const gone = useCallback(
     (key: string) =>
@@ -522,12 +521,22 @@ export const SubagentTray = memo(function SubagentTray({
   const [gutter, setGutter] = useState(0);
   const listRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return undefined;
-    const update = () => {
+    let lastGutter: number | undefined;
+    const initialWidth = node.offsetWidth;
+    if (initialWidth > 0) {
+      const initialGutter = Math.max(0, initialWidth - node.clientWidth);
+      lastGutter = initialGutter;
+      setGutter((current) => (current === initialGutter ? current : initialGutter));
+    }
+    const stopResize = observeElementResize(node, () => {
+      if (node.offsetWidth <= 0) return;
       const next = Math.max(0, node.offsetWidth - node.clientWidth);
-      setGutter((current) => (current === next ? current : next));
-    };
-    update();
-    const stopResize = observeElementResize(node, update);
+      if (next === lastGutter) return;
+      lastGutter = next;
+      return () => {
+        flushSync(() => setGutter((current) => (current === next ? current : next)));
+      };
+    });
     return () => {
       stopResize();
       setGutter(0);
@@ -538,11 +547,13 @@ export const SubagentTray = memo(function SubagentTray({
   // unintegrated").
   const leading = useMemo(() => longestRunningFirst(items), [items]);
   const newest = useMemo(() => leadNames(t, leading), [t, leading]);
-  // State, moved on during render when the list changes (React's "adjust state while rendering"),
-  // so a render reads the clock the last one drew.
-  const [runStart, setRunStart] = useState<number | undefined>(undefined);
-  const since = runSince(runStart, items);
-  if (since !== runStart) setRunStart(since);
+  // Commit-only holder for the run clock so a render reads the last committed clock without
+  // forcing a render-phase setState retry when a run starts or clears.
+  const [runStartHolder] = useState(() => new RunStartHolder());
+  const since = runSince(runStartHolder.value, items);
+  useLayoutEffect(() => {
+    runStartHolder.commit(since);
+  }, [runStartHolder, since]);
   // A header over several items: no time (`none`, each line has its own), the longest still-running
   // item's (`running`), or the run's (`run`, before). Leo, 2026-11-22, on "… 5 stopped 1h 23m 25s":
   // "what are you timing man" (trayHeadClock.experiment.ts).
@@ -587,6 +598,66 @@ export const SubagentTray = memo(function SubagentTray({
   const crownHead = foldHead === "crown";
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
+  const baseCards = foldPresent ? (crownHead && crown ? crown.flatList : ordered) : NO_CARDS;
+  const [listTrackHolder] = useState(
+    () =>
+      new TrayListTrackHolder({
+        items,
+        finished,
+        seen: new Set([...items.map(itemKey), ...finished.map(itemKey)]),
+        baseCards,
+        leaving: NO_LEAVING,
+        drawn: foldPresent ? withLeaving(baseCards, NO_LEAVING) : NO_DRAWN,
+      }),
+  );
+  const prevTrack = listTrackHolder.value;
+  let activeLeaving = leaving;
+  if (!foldPresent && activeLeaving.size > 0) {
+    activeLeaving = NO_LEAVING;
+    setLeaving(NO_LEAVING);
+  }
+  let nextTrack = prevTrack;
+  if (prevTrack.items !== items || prevTrack.finished !== finished) {
+    // A Stop's state lasts one run: a line that ends or leaves drops it, so a run resuming under the
+    // same id can be stopped again (#28533's review).
+    if (stops.size > 0) {
+      const stoppable = new Set(items.map(stopKey).filter((key): key is string => key !== undefined));
+      if ([...stops.keys()].some((key) => !stoppable.has(key)))
+        setStops((current) => new Map([...current].filter(([key]) => stoppable.has(key))));
+    }
+    const keys = new Set([...items.map(itemKey), ...finished.map(itemKey)]);
+    const known = prevTrack.seen;
+    const fresh = [...keys].filter((key) => !known.has(key) && !activeLeaving.has(key));
+    const moves = open && foldPresent && !foldMotion.reducedMotion() && entranceMayRun();
+    if (fresh.length > 0 && fresh.length <= ARRIVALS_PER_UPDATE && moves && fresh.some((key) => !arrived.has(key)))
+      setArrived((current) => new Set([...current, ...fresh]));
+    // A line returning while it leaves turns back in place; one that leaves keeps its node.
+    const back = [...activeLeaving.keys()].filter((key) => keys.has(key));
+    const left = [...known].filter((key) => !keys.has(key));
+    const going =
+      left.length > 0 && left.length <= ARRIVALS_PER_UPDATE && moves
+        ? prevTrack.drawn.flatMap((drawn, index) =>
+            !drawn.leaving && !activeLeaving.has(drawn.key) && left.includes(drawn.key)
+              ? [[drawn.key, { card: drawn.card, index }] as const]
+              : [],
+          )
+        : [];
+    if (back.length > 0 || going.length > 0) {
+      const next = new Map(activeLeaving);
+      for (const key of back) next.delete(key);
+      for (const [key, value] of going) next.set(key, value);
+      activeLeaving = next;
+      setLeaving(next);
+    }
+    const nextDrawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
+    nextTrack = { items, finished, seen: keys, baseCards, leaving: activeLeaving, drawn: nextDrawn };
+  } else if (prevTrack.baseCards !== baseCards || prevTrack.leaving !== activeLeaving) {
+    const nextDrawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
+    nextTrack = { ...prevTrack, baseCards, leaving: activeLeaving, drawn: nextDrawn };
+  }
+  useLayoutEffect(() => {
+    listTrackHolder.commit(nextTrack);
+  }, [listTrackHolder, nextTrack]);
   // The crown's bar gives things up in one order as it narrows, never drawing one over another (crownFit.ts).
   const [crownBar, setCrownBar] = useState<HTMLDivElement | null>(null);
   useCrownFit(crownBar);
@@ -683,12 +754,10 @@ export const SubagentTray = memo(function SubagentTray({
   // don't build hundreds of hidden rows per clock tick, but keep them while a close animation plays.
   // What waits on the person or failed leads (trayAttention.ts), so the cap never hides it. Leaving
   // lines stay where drawn until their fold ends.
-  const drawn = fold.present ? withLeaving(crownHead && crown ? crown.flatList : ordered, leaving) : NO_DRAWN;
-  drawnCards.current = drawn;
-  let firstFinished = true;
-  const cards = drawn.map(({ key, card: { item, finished: ended }, leaving: going }) => {
-    const first = ended && !going && firstFinished;
-    if (ended && !going) firstFinished = false;
+  const drawn = nextTrack.drawn;
+  const firstFinishedIndex = drawn.findIndex(({ card: { finished: ended }, leaving: going }) => ended && !going);
+  const cards = drawn.map(({ key, card: { item, finished: ended }, leaving: going }, index) => {
+    const first = index === firstFinishedIndex;
     return (
       <TrayRow
         key={key}
@@ -726,7 +795,7 @@ export const SubagentTray = memo(function SubagentTray({
   const onCrownPointer = (event: ReactPointerEvent<HTMLElement>) => {
     if (!headQuiet) return;
     const at = headQuietAt.current;
-    if (!at || (!open && fold.present)) {
+    if (!at || (!open && foldPresent)) {
       headQuietAt.current = { x: event.clientX, y: event.clientY };
       return;
     }
@@ -848,379 +917,25 @@ export const SubagentTray = memo(function SubagentTray({
   const carded = crownHead || items.length > 0 || surface !== "none";
   // `line` and `crown` arms: Esc tucks the open list to its header, focus on the header.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if ((!lineHead && !crownHead) || !open || !headed || event.key !== "Escape" || event.defaultPrevented) return;
+    if (
+      (!lineHead && !crownHead) ||
+      !open ||
+      !headed ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     toggle();
     focusRoute(headButton.current, "system", "the composer hat folded");
   };
-  return (
-    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape tucks the open list from anywhere inside it.
-    <section
-      ref={setTrayRef}
-      className={`acpmux-running-tray${carded && !crownHead ? " ui-glass ui-glass-floats acpmux-stack-material" : ""}`}
-      // It holds still while the chat streams, ticks and scrolls: only its times tick, in their own text
-      // (Elapsed.tsx). Dev budgets warn otherwise (devkit/perfBudgets.ts `still-surface`).
-      data-perf-still="hat"
-      aria-label={t("summary.subagents")}
-      data-open={open || undefined}
-      data-placement={placement}
-      data-look={look}
-      data-row={row}
-      // Nothing runs: the ended lines sit over the composer in the settled surface, joined to its top as
-      // one glass (Leo, 2026-10-31: "why is this still so bad").
-      data-settled={items.length === 0 || undefined}
-      // A headed tray keeps its own settled surface: slightly lighter or darker glass plus a hairline rim
-      // (Leo, 2026-11-01: "you can't just have it be the exact same glass as the background").
-      // traySurface.experiment.ts holds the arms.
-      data-headed={headed || undefined}
-      data-surface={surface}
-      // Draws a card (joined to the composer as one glass, bottomStack.css) while something runs, and
-      // settled in every arm with a surface, even a lone ended line, so the transcript never shows through
-      // (Leo, 2026-11-02: "this running thing now looks mildly awkward").
-      data-card={carded || undefined}
-      // The `line` arm: the hat is one plain sentence on its card, at the chat's text size.
-      data-line={lineHead || undefined}
-      // The `crown` arm: opaque recessed Leading Pair crown above the borderless composer.
-      data-crown={crownHead || undefined}
-      data-motion={motion}
-      data-narrow={narrow || undefined}
-      data-head={head}
-      data-head-height={headHeight}
-      data-stop={stopLook}
-      data-opens={(headed && opensPanel) || undefined}
-      data-tucks={onTuck ? tuckSide : undefined}
-      data-open-look={openLook}
-      data-header-look={headerLook === "today" ? undefined : headerLook}
-      data-hide-at={hideAt}
-      data-sized={(resizes && hatHeight !== undefined) || undefined}
-      style={
-        gutter > 0 || (resizes && hatHeight !== undefined)
-          ? ({
-              ...(gutter > 0 ? { "--acpmux-tray-gutter": `${gutter}px` } : {}),
-              ...(resizes && hatHeight !== undefined ? { "--acpmux-tray-list-height": `${hatHeight}px` } : {}),
-            } as CSSProperties)
-          : undefined
-      }
-      data-tuck-quiet={(onTuck && tuckQuiet) || undefined}
-      data-hover-quiet={(crownHead && headQuiet) || undefined}
-      onPointerEnter={(event) => {
-        setHovered(true);
-        setTuckQuiet(false);
-        if (crownHead) onCrownPointer(event);
-      }}
-      onPointerMove={crownHead ? onCrownPointer : undefined}
-      onPointerDown={crownHead ? endCrownRest : undefined}
-      onPointerLeave={() => {
-        setHovered(false);
-        setTuckQuiet(false);
-        headQuietAt.current = null;
-      }}
-      onKeyDown={onKeyDown}
-      onFocus={(event) => setKeyboardIn(focusVisible(event))}
-      onBlur={(event) => {
-        const to = event.relatedTarget as Node | null;
-        if (!to || !event.currentTarget.contains(to)) setKeyboardIn(false);
-      }}
-    >
-      {!crownHead && hideAt === "bar" && (
-        // The `bar` arm: a slim bar along the hat's top. A press hides the hat (a press that never dragged
-        // passes through the rim); its eye-slash shows on hover.
-        <Tooltip label={t("tray.tuck")}>
-          <Button bare type="button" className="acpmux-hat-hide-bar" aria-label={t("tray.tuck")} onClick={onTuck}>
-            {/* icon-scale-allow: the eye-slash rides inside the 10 px bar */}
-            <Icon name="action.hide" size={10} />
-          </Button>
-        </Tooltip>
-      )}
-      {crownHead && crown
-        ? renderCrownHead()
-        : headed && (
-            <button
-              type="button"
-              ref={headButton}
-              className="acpmux-summary-row acpmux-summary-link acpmux-running-tray__head"
-              data-lone={loneEnd ? "" : undefined}
-              aria-expanded={opensPanel === "header" ? undefined : open}
-              aria-controls={open && opensPanel !== "header" ? listId : undefined}
-              onClick={toggle}
-            >
-              {/* The `pill` arm: the hide pill's room, leading the bar (the pill lies over it, outside the
-              header's own button). */}
-              {hideAt === "pill" && <span className="acpmux-hat-hide-slot" data-at="pill" aria-hidden="true" />}
-              {lineHead ? (
-                deck && lineDeck !== "trail" && headDeck
-              ) : deck ? (
-                headDeck
-              ) : summaryHead ? (
-                <HeadSummary
-                  t={t}
-                  parts={headParts}
-                  separator={KIND_LINE_SEPARATOR[kindLine]}
-                  markSize={ROW_ICON}
-                  mark={(part) => <KindMark part={part} chatHarness={chatHarness} />}
-                  nameOf={(item) => itemName(t, item)}
-                  countOnly={foldHead === "group-marks"}
-                />
-              ) : kindsHead ? (
-                <HeadKinds
-                  t={t}
-                  parts={headParts}
-                  separator={KIND_LINE_SEPARATOR[kindLine]}
-                  chatHarness={chatHarness}
-                  tally={tallyHead}
-                  faces={
-                    !tallyHead && faces.length > 0 && facesArm !== "lead" ? (
-                      <GlideRow value={headGlide}>
-                        <HatFaces
-                          faces={faces}
-                          size={ROW_ICON}
-                          narrow={narrow}
-                          arm={facesArm}
-                          onOpen={onOpen}
-                          onOpenSession={onOpenSession}
-                        />
-                      </GlideRow>
-                    ) : undefined
-                  }
-                />
-              ) : (head === "stack" || lone) && drawnMarks.length > 0 ? (
-                // The lines' own marks side by side, each in its subagent's tone (trayHead.experiment.ts), as the
-                // sidebar's status row stacks them.
-                <span className="acpmux-running-tray__stack" data-tray-stack aria-hidden="true">
-                  {drawnMarks.map((mark) => (
-                    <AgentIdentity
-                      key={mark.key}
-                      className="acpmux-running-tray__stack-mark"
-                      harness={mark.harness}
-                      tone={mark.tone}
-                      size={ROW_ICON}
-                      fallback={mark.icon}
-                      plain
-                      blankUnknown={mark.tone !== undefined}
-                    />
-                  ))}
-                </span>
-              ) : (
-                // The `bare` arm: the blank slot stays so the counts keep the lines' text column
-                // (desktop.css --grid-tray-text).
-                <span
-                  className="acpmux-lineage__icon"
-                  data-state={runs ? "running" : "done"}
-                  // An empty stack keeps the slot blank, never the ring.
-                  data-blank={head === "bare" || head === "stack" || undefined}
-                  aria-hidden="true"
-                >
-                  <Icon name={head === "session" ? "agent.session" : HEAD_ICON} size={ROW_ICON} row />
-                </span>
-              )}
-              {/* Its words slide as a status line hands over: a new name joining, the lone item's task (Leo,
-              2026-11-07); its counts roll in place (trayMotion.tsx `Tick`). */}
-              {/* A deck takes the counts' place, so its words stay: the summary. */}
-              {(!kindsHead || deck) && (
-                // Held at least PHASE_DWELL_MS: twenty subagents joining in a burst is one change of words, not
-                // twenty (Leo, 2026-11-22: "huge churn in numbers"; feel-composer-hat.test.ts). A fold or unfold is
-                // the reader's own change, so the key makes the words change at once; it also separates them from
-                // the "+N more" count's Dwelt.
-                <Dwelt key={open ? "open:words" : "folded:words"} value={headText} dwellMs={PHASE_DWELL_MS}>
-                  {(text) => (
-                    <Tick className="acpmux-summary-text acpmux-running-tray__title" text={text} steadyCounts slide />
-                  )}
-                </Dwelt>
-              )}
-              {/* Kept while the hat is open, faded out in place (subagents.css), so it never leaves or comes
-              back at once; it gives way to the counts first, so its room costs them nothing. */}
-              {loneEnd?.agent && loneEnd.status === "running" && !loneEnd.retry && stepArm !== "exact"
-                ? showLatest &&
-                  agentStep(stepArm, loneEnd.agent, loneEnd.latest, loneEnd.status, "acpmux-running-tray__latest")
-                : loneEnd?.latest &&
-                  loneEnd.latest !== loneEnd.title && (
-                    <Tick
-                      className={`acpmux-running-tray__latest${loneEnd.latestCode ? " is-code" : ""}`}
-                      text={loneEnd.latest}
-                      slide
-                    />
-                  )}
-              {/* The one line's `trail` marks, after its words (hatLine.experiment.ts). */}
-              {lineDeck === "trail" && headDeck}
-
-              {loneHead?.agent && <LoneProgress agent={loneHead.agent} fallback={loneHead.progress} />}
-              {/* Open (or in the counts arm), what ended failed, in the danger colour, and a subagent of
-              another model family by its harness's mark, as its line draws it. */}
-              {!named && !loneEnd && !kindsHead && counts.failed > 0 && (
-                <span className="acpmux-running-tray__failed">
-                  {title && <span aria-hidden="true">· </span>}
-                  {t("summary.subagents.failed", { n: counts.failed })}
-                </span>
-              )}
-              {/* A family the stacked marks already draw is not drawn again here. The one line is words only
-                  (hatLine.experiment.ts `words`; its deck arms draw the marks), so it draws none. */}
-              {!named && !loneEnd && !kindsHead && !lineHead && trailingMarks.length > 0 && (
-                <span className="acpmux-running-tray__marks" data-tray-marks>
-                  {trailingMarks.map((harness) => (
-                    <AgentMark key={harness} agent={harness} size={ROW_ICON} label={harness} />
-                  ))}
-                </span>
-              )}
-              {/* The rest of the names, one word space after them (subagents.css); its count rolls in place
-              and its "+" sits on the figures' centre (Typography.tsx `Sign`). */}
-              {named && moreCount > 0 && (
-                <Dwelt key={open ? "open" : "folded"} value={moreCount} dwellMs={PHASE_DWELL_MS}>
-                  {(n) => (
-                    <Tick
-                      className="acpmux-summary-meta acpmux-running-tray__more"
-                      text={t("tools.more", { n })}
-                      steadyCounts
-                    />
-                  )}
-                </Dwelt>
-              )}
-              {/* Quiet meta right after the counts, never a column of its own far from them. */}
-              {loneEnd ? (
-                // A lone item's state and time end the row, as its line's would (AgentLine.tsx trail). A failed or
-                // waiting state word takes its line's tone (summary.css): folded, the header is all that says so.
-                <span className="acpmux-summary-meta acpmux-running-tray__time" data-lone data-status={loneEnd.status}>
-                  {loneEnd.status === "done" ? (
-                    <DoneMark state={loneEnd.state} time={loneEnd.time} look={doneLook} checkInSlot />
-                  ) : loneEnd.status === "running" && !loneEnd.retry && since !== undefined ? (
-                    // The run's clock, not the item's: if a longer one ended, the header's time must never go back
-                    // (trayHeadOrder.ts `runSince`; review of cmux#41078).
-                    <Elapsed since={since} />
-                  ) : loneEnd.status === "running" && !loneEnd.retry && loneEnd.time !== undefined ? (
-                    loneEnd.time
-                  ) : (
-                    <>
-                      <span className="acpmux-running-tray__lone-state">{loneEnd.state}</span>
-                      {loneEnd.time !== undefined && (
-                        <>
-                          {" · "}
-                          {loneEnd.time}
-                        </>
-                      )}
-                    </>
-                  )}
-                </span>
-              ) : lineHead ? null : headSince !== undefined ? ( // The clock is the time element itself, so a range over it holds only its text.
-                <Elapsed clock="acpmux-summary-meta acpmux-running-tray__time" since={headSince} />
-              ) : (
-                <span className="acpmux-summary-meta acpmux-running-tray__time" aria-hidden />
-              )}
-              {/* The panel button's room, in the lines' Stop column: the button lies over it, outside the
-              header's own button (a button holds no button). */}
-              {/* The `hide` arm (hatOpen.experiment.ts): the hide control's room in the header, one column
-              before the panel button's, so it never sits where the expand chevron is. */}
-              {hidesInHead && <span className="acpmux-running-tray__hide-slot" aria-hidden="true" />}
-              {hideAt === "eye" && <span className="acpmux-hat-hide-slot" data-at="eye" aria-hidden="true" />}
-              {opensPanel === "button" && (!lineHead || open) && (
-                <span className="acpmux-running-tray__open-slot" aria-hidden="true" />
-              )}
-              {/* The one trailing column every line's chevron ends in. */}
-              {!lineHead && (
-                <span className="acpmux-running-tray__status">
-                  {/* It points the way the hat goes, up while folded (the hat opens upward from the composer),
-                down while open, never a sideways arrow that reads as going somewhere (Leo, 2026-11-07,
-                on a lone line that navigated on its first click). It stays at the row's end, in the
-                lines' chevron column: a chevron centred on the hat's bottom edge (Leo, 2026-11-07: "I
-                feel like the chevron for the composer hat would maybe be nicer at the bottom. Do you
-                think? I'm not sure.") floated mid-row over the header in the gallery. */}
-                  <span className="acpmux-running-tray__chevron" data-open={open || undefined}>
-                    <HatChevron />
-                  </span>
-                </span>
-              )}
-            </button>
-          )}
-      {fold.present && (
-        // While it folds away its lines are out of reach: no focus, no reading.
-        <div
-          ref={fold.ref}
-          className="acpmux-running-tray__fold"
-          inert={!open || undefined}
-          aria-hidden={!open || undefined}
-          onFocus={() => {
-            focusInList.current = true;
-          }}
-          onBlur={(event) => {
-            // Only focus moving to another control leaves the list. A blur to nothing (focused line removed or
-            // made inert by the fold, window losing focus) keeps it, for the effect above to resolve.
-            const to = event.relatedTarget as Node | null;
-            if (to && !event.currentTarget.contains(to)) focusInList.current = false;
-          }}
-        >
-          <ul ref={listRef} id={listId} className="acpmux-running-tray__list">
-            {cards}
-          </ul>
-        </div>
-      )}
-      {resizes && (
-        // The rim's grabber: a thin band along the hat's top edge under the tuck chevron (later in order, so
-        // it keeps its clicks). Pointer only; the header stays the keyboard's.
-        <div
-          className="acpmux-running-tray__rim"
-          {...RESIZE_HANDLE_PROPS}
-          title={t("tray.resize")}
-          aria-hidden="true"
-          onPointerDown={onRimDown}
-          onDoubleClick={() => setHatHeight(undefined, true)}
-        />
-      )}
-      {!crownHead && hidesInHead && (
-        // The `hide` arm: the header's own hide button over its slot, shown on hat hover or keyboard focus;
-        // the top edge keeps only the resize rim.
-        <Tooltip label={t("tray.tuck")}>
-          <Button
-            bare
-            type="button"
-            className="acpmux-running-tray__hide"
-            data-with-panel={opensPanel === "button" || undefined}
-            aria-label={t("tray.tuck")}
-            onClick={onTuck}
-          >
-            <Icon name="action.hide" size={ROW_ICON} row />
-          </Button>
-        </Tooltip>
-      )}
-      {!crownHead && (hideAt === "eye" || hideAt === "pill") && (
-        // The `eye` arm: a small eye-slash circle in the bar's trailing controls, always shown in muted ink.
-        // The `pill` arm: a glass pill leading the bar, attached to the hat's edge. Each lies over its header
-        // slot, outside the header's own button.
-        <Tooltip label={t("tray.tuck")}>
-          <Button
-            bare
-            type="button"
-            className="acpmux-hat-hide"
-            data-at={hideAt}
-            data-with-panel={opensPanel === "button" || undefined}
-            aria-label={t("tray.tuck")}
-            onClick={onTuck}
-          >
-            <Icon name="action.hide" size={hideAt === "eye" ? 12 : ROW_ICON} row={hideAt !== "eye"} />
-          </Button>
-        </Tooltip>
-      )}
-      {!crownHead && onTuck && !hidesInHead && !hideAt && (
-        <Tooltip label={t("tray.tuck")}>
-          <Button bare type="button" className="acpmux-running-tray__tuck" aria-label={t("tray.tuck")} onClick={onTuck}>
-            <Icon name="disclosure.expanded" size={12} />
-          </Button>
-        </Tooltip>
-      )}
-      {!crownHead && headed && opensPanel === "button" && (!lineHead || open) && (
-        <Tooltip label={t("backgroundTasks.open")}>
-          <Button
-            bare
-            type="button"
-            className="acpmux-running-tray__open"
-            aria-label={t("backgroundTasks.open")}
-            onClick={onOpenPanel}
-          >
-            <Icon name="panel.right" size={ROW_ICON} row />
-          </Button>
-        </Tooltip>
-      )}
-    </section>
-  );
-
   /// Direct navigation for every Leading Pair crown item: never expands inline or subnests.
   function openCrownItem(item: TrayItem): (() => void) | undefined {
     if (item.kind === "agent") return () => onOpen(item.agent.id);
@@ -1948,6 +1663,373 @@ export const SubagentTray = memo(function SubagentTray({
       </>
     );
   }
+
+  return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape tucks the open list from anywhere inside it.
+    <section
+      ref={setTrayRef}
+      className={`acpmux-running-tray${carded && !crownHead ? " ui-glass ui-glass-floats acpmux-stack-material" : ""}`}
+      // It holds still while the chat streams, ticks and scrolls: only its times tick, in their own text
+      // (Elapsed.tsx). Dev budgets warn otherwise (devkit/perfBudgets.ts `still-surface`).
+      data-perf-still="hat"
+      aria-label={t("summary.subagents")}
+      data-open={open || undefined}
+      data-placement={placement}
+      data-look={look}
+      data-row={row}
+      // Nothing runs: the ended lines sit over the composer in the settled surface, joined to its top as
+      // one glass (Leo, 2026-10-31: "why is this still so bad").
+      data-settled={items.length === 0 || undefined}
+      // A headed tray keeps its own settled surface: slightly lighter or darker glass plus a hairline rim
+      // (Leo, 2026-11-01: "you can't just have it be the exact same glass as the background").
+      // traySurface.experiment.ts holds the arms.
+      data-headed={headed || undefined}
+      data-surface={surface}
+      // Draws a card (joined to the composer as one glass, bottomStack.css) while something runs, and
+      // settled in every arm with a surface, even a lone ended line, so the transcript never shows through
+      // (Leo, 2026-11-02: "this running thing now looks mildly awkward").
+      data-card={carded || undefined}
+      // The `line` arm: the hat is one plain sentence on its card, at the chat's text size.
+      data-line={lineHead || undefined}
+      // The `crown` arm: opaque recessed Leading Pair crown above the borderless composer.
+      data-crown={crownHead || undefined}
+      data-motion={motion}
+      data-narrow={narrow || undefined}
+      data-head={head}
+      data-head-height={headHeight}
+      data-stop={stopLook}
+      data-opens={(headed && opensPanel) || undefined}
+      data-tucks={onTuck ? tuckSide : undefined}
+      data-open-look={openLook}
+      data-header-look={headerLook === "today" ? undefined : headerLook}
+      data-hide-at={hideAt}
+      data-sized={(resizes && hatHeight !== undefined) || undefined}
+      style={
+        gutter > 0 || (resizes && hatHeight !== undefined)
+          ? ({
+              ...(gutter > 0 ? { "--acpmux-tray-gutter": `${gutter}px` } : {}),
+              ...(resizes && hatHeight !== undefined ? { "--acpmux-tray-list-height": `${hatHeight}px` } : {}),
+            } as CSSProperties)
+          : undefined
+      }
+      data-tuck-quiet={(onTuck && tuckQuiet) || undefined}
+      data-hover-quiet={(crownHead && headQuiet) || undefined}
+      onPointerEnter={(event) => {
+        setHovered(true);
+        setTuckQuiet(false);
+        if (crownHead) onCrownPointer(event);
+      }}
+      onPointerMove={crownHead ? onCrownPointer : undefined}
+      onPointerDown={crownHead ? endCrownRest : undefined}
+      onPointerLeave={() => {
+        setHovered(false);
+        setTuckQuiet(false);
+        headQuietAt.current = null;
+      }}
+      onKeyDown={onKeyDown}
+      onFocus={(event) => setKeyboardIn(focusVisible(event))}
+      onBlur={(event) => {
+        const to = event.relatedTarget as Node | null;
+        if (!to || !event.currentTarget.contains(to)) setKeyboardIn(false);
+      }}
+    >
+      {!crownHead && hideAt === "bar" && (
+        // The `bar` arm: a slim bar along the hat's top. A press hides the hat (a press that never dragged
+        // passes through the rim); its eye-slash shows on hover.
+        <Tooltip label={t("tray.tuck")}>
+          <Button bare type="button" className="acpmux-hat-hide-bar" aria-label={t("tray.tuck")} onClick={onTuck}>
+            {/* icon-scale-allow: the eye-slash rides inside the 10 px bar */}
+            <Icon name="action.hide" size={10} />
+          </Button>
+        </Tooltip>
+      )}
+      {crownHead && crown
+        ? renderCrownHead()
+        : headed && (
+            <button
+              type="button"
+              ref={headButton}
+              className="acpmux-summary-row acpmux-summary-link acpmux-running-tray__head"
+              data-lone={loneEnd ? "" : undefined}
+              aria-expanded={opensPanel === "header" ? undefined : open}
+              aria-controls={open && opensPanel !== "header" ? listId : undefined}
+              onClick={toggle}
+            >
+              {/* The `pill` arm: the hide pill's room, leading the bar (the pill lies over it, outside the
+              header's own button). */}
+              {hideAt === "pill" && <span className="acpmux-hat-hide-slot" data-at="pill" aria-hidden="true" />}
+              {lineHead ? (
+                deck && lineDeck !== "trail" && headDeck
+              ) : deck ? (
+                headDeck
+              ) : summaryHead ? (
+                <HeadSummary
+                  t={t}
+                  parts={headParts}
+                  separator={KIND_LINE_SEPARATOR[kindLine]}
+                  markSize={ROW_ICON}
+                  mark={(part) => <KindMark part={part} chatHarness={chatHarness} />}
+                  nameOf={(item) => itemName(t, item)}
+                  countOnly={foldHead === "group-marks"}
+                />
+              ) : kindsHead ? (
+                <HeadKinds
+                  t={t}
+                  parts={headParts}
+                  separator={KIND_LINE_SEPARATOR[kindLine]}
+                  chatHarness={chatHarness}
+                  tally={tallyHead}
+                  faces={
+                    !tallyHead && faces.length > 0 && facesArm !== "lead" ? (
+                      <GlideRow value={headGlide}>
+                        <HatFaces
+                          faces={faces}
+                          size={ROW_ICON}
+                          narrow={narrow}
+                          arm={facesArm}
+                          onOpen={onOpen}
+                          onOpenSession={onOpenSession}
+                        />
+                      </GlideRow>
+                    ) : undefined
+                  }
+                />
+              ) : (head === "stack" || lone) && drawnMarks.length > 0 ? (
+                // The lines' own marks side by side, each in its subagent's tone (trayHead.experiment.ts), as the
+                // sidebar's status row stacks them.
+                <span className="acpmux-running-tray__stack" data-tray-stack aria-hidden="true">
+                  {drawnMarks.map((mark) => (
+                    <AgentIdentity
+                      key={mark.key}
+                      className="acpmux-running-tray__stack-mark"
+                      harness={mark.harness}
+                      tone={mark.tone}
+                      size={ROW_ICON}
+                      fallback={mark.icon}
+                      plain
+                      blankUnknown={mark.tone !== undefined}
+                    />
+                  ))}
+                </span>
+              ) : (
+                // The `bare` arm: the blank slot stays so the counts keep the lines' text column
+                // (desktop.css --grid-tray-text).
+                <span
+                  className="acpmux-lineage__icon"
+                  data-state={runs ? "running" : "done"}
+                  // An empty stack keeps the slot blank, never the ring.
+                  data-blank={head === "bare" || head === "stack" || undefined}
+                  aria-hidden="true"
+                >
+                  <Icon name={head === "session" ? "agent.session" : HEAD_ICON} size={ROW_ICON} row />
+                </span>
+              )}
+              {/* Its words slide as a status line hands over: a new name joining, the lone item's task (Leo,
+              2026-11-07); its counts roll in place (trayMotion.tsx `Tick`). */}
+              {/* A deck takes the counts' place, so its words stay: the summary. */}
+              {(!kindsHead || deck) && (
+                // Held at least PHASE_DWELL_MS: twenty subagents joining in a burst is one change of words, not
+                // twenty (Leo, 2026-11-22: "huge churn in numbers"; feel-composer-hat.test.ts). A fold or unfold is
+                // the reader's own change, so the key makes the words change at once; it also separates them from
+                // the "+N more" count's Dwelt.
+                <Dwelt key={open ? "open:words" : "folded:words"} value={headText} dwellMs={PHASE_DWELL_MS}>
+                  {(text) => (
+                    <Tick className="acpmux-summary-text acpmux-running-tray__title" text={text} steadyCounts slide />
+                  )}
+                </Dwelt>
+              )}
+              {/* Kept while the hat is open, faded out in place (subagents.css), so it never leaves or comes
+              back at once; it gives way to the counts first, so its room costs them nothing. */}
+              {loneEnd?.agent && loneEnd.status === "running" && !loneEnd.retry && stepArm !== "exact"
+                ? showLatest &&
+                  agentStep(stepArm, loneEnd.agent, loneEnd.latest, loneEnd.status, "acpmux-running-tray__latest")
+                : loneEnd?.latest &&
+                  loneEnd.latest !== loneEnd.title && (
+                    <Tick
+                      className={`acpmux-running-tray__latest${loneEnd.latestCode ? " is-code" : ""}`}
+                      text={loneEnd.latest}
+                      slide
+                    />
+                  )}
+              {/* The one line's `trail` marks, after its words (hatLine.experiment.ts). */}
+              {lineDeck === "trail" && headDeck}
+
+              {loneHead?.agent && <LoneProgress agent={loneHead.agent} fallback={loneHead.progress} />}
+              {/* Open (or in the counts arm), what ended failed, in the danger colour, and a subagent of
+              another model family by its harness's mark, as its line draws it. */}
+              {!named && !loneEnd && !kindsHead && counts.failed > 0 && (
+                <span className="acpmux-running-tray__failed">
+                  {title && <span aria-hidden="true">· </span>}
+                  {t("summary.subagents.failed", { n: counts.failed })}
+                </span>
+              )}
+              {/* A family the stacked marks already draw is not drawn again here. The one line is words only
+                  (hatLine.experiment.ts `words`; its deck arms draw the marks), so it draws none. */}
+              {!named && !loneEnd && !kindsHead && !lineHead && trailingMarks.length > 0 && (
+                <span className="acpmux-running-tray__marks" data-tray-marks>
+                  {trailingMarks.map((harness) => (
+                    <AgentMark key={harness} agent={harness} size={ROW_ICON} label={harness} />
+                  ))}
+                </span>
+              )}
+              {/* The rest of the names, one word space after them (subagents.css); its count rolls in place
+              and its "+" sits on the figures' centre (Typography.tsx `Sign`). */}
+              {named && moreCount > 0 && (
+                <Dwelt key={open ? "open" : "folded"} value={moreCount} dwellMs={PHASE_DWELL_MS}>
+                  {(n) => (
+                    <Tick
+                      className="acpmux-summary-meta acpmux-running-tray__more"
+                      text={t("tools.more", { n })}
+                      steadyCounts
+                    />
+                  )}
+                </Dwelt>
+              )}
+              {/* Quiet meta right after the counts, never a column of its own far from them. */}
+              {loneEnd ? (
+                // A lone item's state and time end the row, as its line's would (AgentLine.tsx trail). A failed or
+                // waiting state word takes its line's tone (summary.css): folded, the header is all that says so.
+                <span className="acpmux-summary-meta acpmux-running-tray__time" data-lone data-status={loneEnd.status}>
+                  {loneEnd.status === "done" ? (
+                    <DoneMark state={loneEnd.state} time={loneEnd.time} look={doneLook} checkInSlot />
+                  ) : loneEnd.status === "running" && !loneEnd.retry && since !== undefined ? (
+                    // The run's clock, not the item's: if a longer one ended, the header's time must never go back
+                    // (trayHeadOrder.ts `runSince`; review of cmux#41078).
+                    <Elapsed since={since} />
+                  ) : loneEnd.status === "running" && !loneEnd.retry && loneEnd.time !== undefined ? (
+                    loneEnd.time
+                  ) : (
+                    <>
+                      <span className="acpmux-running-tray__lone-state">{loneEnd.state}</span>
+                      {loneEnd.time !== undefined && (
+                        <>
+                          {" · "}
+                          {loneEnd.time}
+                        </>
+                      )}
+                    </>
+                  )}
+                </span>
+              ) : lineHead ? null : headSince !== undefined ? ( // The clock is the time element itself, so a range over it holds only its text.
+                <Elapsed clock="acpmux-summary-meta acpmux-running-tray__time" since={headSince} />
+              ) : (
+                <span className="acpmux-summary-meta acpmux-running-tray__time" aria-hidden />
+              )}
+              {/* The panel button's room, in the lines' Stop column: the button lies over it, outside the
+              header's own button (a button holds no button). */}
+              {/* The `hide` arm (hatOpen.experiment.ts): the hide control's room in the header, one column
+              before the panel button's, so it never sits where the expand chevron is. */}
+              {hidesInHead && <span className="acpmux-running-tray__hide-slot" aria-hidden="true" />}
+              {hideAt === "eye" && <span className="acpmux-hat-hide-slot" data-at="eye" aria-hidden="true" />}
+              {opensPanel === "button" && (!lineHead || open) && (
+                <span className="acpmux-running-tray__open-slot" aria-hidden="true" />
+              )}
+              {/* The one trailing column every line's chevron ends in. */}
+              {!lineHead && (
+                <span className="acpmux-running-tray__status">
+                  {/* It points the way the hat goes, up while folded (the hat opens upward from the composer),
+                down while open, never a sideways arrow that reads as going somewhere (Leo, 2026-11-07,
+                on a lone line that navigated on its first click). It stays at the row's end, in the
+                lines' chevron column: a chevron centred on the hat's bottom edge (Leo, 2026-11-07: "I
+                feel like the chevron for the composer hat would maybe be nicer at the bottom. Do you
+                think? I'm not sure.") floated mid-row over the header in the gallery. */}
+                  <span className="acpmux-running-tray__chevron" data-open={open || undefined}>
+                    <HatChevron />
+                  </span>
+                </span>
+              )}
+            </button>
+          )}
+      {foldPresent && (
+        // While it folds away its lines are out of reach: no focus, no reading.
+        <div
+          ref={foldRef}
+          className="acpmux-running-tray__fold"
+          inert={!open || undefined}
+          aria-hidden={!open || undefined}
+          onFocus={() => {
+            focusInList.current = true;
+          }}
+          onBlur={(event) => {
+            // Only focus moving to another control leaves the list. A blur to nothing (focused line removed or
+            // made inert by the fold, window losing focus) keeps it, for the effect above to resolve.
+            const to = event.relatedTarget as Node | null;
+            if (to && !event.currentTarget.contains(to)) focusInList.current = false;
+          }}
+        >
+          <ul ref={listRef} id={listId} className="acpmux-running-tray__list">
+            {cards}
+          </ul>
+        </div>
+      )}
+      {resizes && (
+        // The rim's grabber: a thin band along the hat's top edge under the tuck chevron (later in order, so
+        // it keeps its clicks). Pointer only; the header stays the keyboard's.
+        <div
+          className="acpmux-running-tray__rim"
+          {...RESIZE_HANDLE_PROPS}
+          title={t("tray.resize")}
+          aria-hidden="true"
+          onPointerDown={onRimDown}
+          onDoubleClick={() => setHatHeight(undefined, true)}
+        />
+      )}
+      {!crownHead && hidesInHead && (
+        // The `hide` arm: the header's own hide button over its slot, shown on hat hover or keyboard focus;
+        // the top edge keeps only the resize rim.
+        <Tooltip label={t("tray.tuck")}>
+          <Button
+            bare
+            type="button"
+            className="acpmux-running-tray__hide"
+            data-with-panel={opensPanel === "button" || undefined}
+            aria-label={t("tray.tuck")}
+            onClick={onTuck}
+          >
+            <Icon name="action.hide" size={ROW_ICON} row />
+          </Button>
+        </Tooltip>
+      )}
+      {!crownHead && (hideAt === "eye" || hideAt === "pill") && (
+        // The `eye` arm: a small eye-slash circle in the bar's trailing controls, always shown in muted ink.
+        // The `pill` arm: a glass pill leading the bar, attached to the hat's edge. Each lies over its header
+        // slot, outside the header's own button.
+        <Tooltip label={t("tray.tuck")}>
+          <Button
+            bare
+            type="button"
+            className="acpmux-hat-hide"
+            data-at={hideAt}
+            data-with-panel={opensPanel === "button" || undefined}
+            aria-label={t("tray.tuck")}
+            onClick={onTuck}
+          >
+            <Icon name="action.hide" size={hideAt === "eye" ? 12 : ROW_ICON} row={hideAt !== "eye"} />
+          </Button>
+        </Tooltip>
+      )}
+      {!crownHead && onTuck && !hidesInHead && !hideAt && (
+        <Tooltip label={t("tray.tuck")}>
+          <Button bare type="button" className="acpmux-running-tray__tuck" aria-label={t("tray.tuck")} onClick={onTuck}>
+            <Icon name="disclosure.expanded" size={12} />
+          </Button>
+        </Tooltip>
+      )}
+      {!crownHead && headed && opensPanel === "button" && (!lineHead || open) && (
+        <Tooltip label={t("backgroundTasks.open")}>
+          <Button
+            bare
+            type="button"
+            className="acpmux-running-tray__open"
+            aria-label={t("backgroundTasks.open")}
+            onClick={onOpenPanel}
+          >
+            <Icon name="panel.right" size={ROW_ICON} row />
+          </Button>
+        </Tooltip>
+      )}
+    </section>
+  );
 });
 
 /// A subagent's state word is skipped when its glyph says it: done, or running under the spinner.
@@ -2289,6 +2371,7 @@ const NO_LEAVING: ReadonlyMap<string, Leaving> = new Map();
 /// A line as the open list draws it: key, card, and whether it is leaving.
 type DrawnCard = { readonly key: string; readonly card: TrayCard; readonly leaving: boolean };
 const NO_DRAWN: readonly DrawnCard[] = [];
+const NO_CARDS: readonly TrayCard[] = [];
 
 /// The list's lines with leaving ones back in place, so neighbors stay put while it folds away. A key
 /// in both (it came back) is drawn once, as itself.
@@ -2343,10 +2426,10 @@ function TrayRow({
     setShown(true);
     entered(rowKey);
   }, [shown, entered, rowKey]);
-  const fold = useFold(shown && !leaving, entranceMayRun);
+  const { present: foldPresent, ref: foldRef } = useFold(shown && !leaving, entranceMayRun);
   useLayoutEffect(() => {
-    if (leaving && !fold.present) gone(rowKey);
-  }, [leaving, fold.present, gone, rowKey]);
+    if (leaving && !foldPresent) gone(rowKey);
+  }, [leaving, foldPresent, gone, rowKey]);
   return (
     <li
       data-finished={finished ? "" : undefined}
@@ -2356,8 +2439,8 @@ function TrayRow({
       inert={leaving || undefined}
       aria-hidden={leaving || undefined}
     >
-      {fold.present && (
-        <div ref={fold.ref} className="acpmux-running-tray__row">
+      {foldPresent && (
+        <div ref={foldRef} className="acpmux-running-tray__row">
           {children}
         </div>
       )}

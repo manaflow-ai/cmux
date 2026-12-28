@@ -156,14 +156,23 @@ type FieldHandlers = Required<
 >;
 
 /// One function per handler for the field's whole life, each calling the box's latest.
-function stableFieldHandlers(latest: RefObject<FieldHandlers | null>): FieldHandlers {
+function createFieldHandlersBundle(): {
+  setFieldHandlers: (next: FieldHandlers) => void;
+  stableHandlers: FieldHandlers;
+} {
+  let latest: FieldHandlers | null = null;
   return {
-    onReady: () => latest.current?.onReady(),
-    onCopy: (copy, cut, commitCut, writeHtml) => latest.current?.onCopy(copy, cut, commitCut, writeHtml) ?? false,
-    onPasteFirst: (event) => latest.current?.onPasteFirst(event) ?? false,
-    onChange: (markdown, caret) => latest.current?.onChange(markdown, caret),
-    onBeforeInput: (data, state) => latest.current?.onBeforeInput(data, state) ?? false,
-    onKeyDown: (event) => latest.current?.onKeyDown(event),
+    setFieldHandlers: (next) => {
+      latest = next;
+    },
+    stableHandlers: {
+      onReady: () => latest?.onReady(),
+      onCopy: (copy, cut, commitCut, writeHtml) => latest?.onCopy(copy, cut, commitCut, writeHtml) ?? false,
+      onPasteFirst: (event) => latest?.onPasteFirst(event) ?? false,
+      onChange: (markdown, caret) => latest?.onChange(markdown, caret),
+      onBeforeInput: (data, state) => latest?.onBeforeInput(data, state) ?? false,
+      onKeyDown: (event) => latest?.onKeyDown(event),
+    },
   };
 }
 
@@ -227,8 +236,7 @@ export function ComposerBox({
   const bar = useRef<HTMLDivElement>(null);
   useRowFit(bar, `${plainFooter}:${rowInBox}`);
   const prompt = useRef<MarkdownFieldHandle>(null);
-  const fieldHandlers = useRef<FieldHandlers | null>(null);
-  const [stableHandlers] = useState(() => stableFieldHandlers(fieldHandlers));
+  const [{ setFieldHandlers, stableHandlers }] = useState(createFieldHandlersBundle);
   const setPrompt = useCallback(
     (next: MarkdownFieldHandle | null) => {
       prompt.current = next;
@@ -468,7 +476,7 @@ export function ComposerBox({
       // Backspace at the prompt's start takes back the last chip outside the text
       // (backspacedAttachment), in the inline view only: the strip's attachments go by their ×.
       const backspaced =
-        composing || strip
+        composing || strip || event.key !== "Backspace" || attachments.length === 0
           ? undefined
           : backspacedAttachment(
               event,
@@ -484,7 +492,7 @@ export function ComposerBox({
     },
   };
   useInsertionEffect(() => {
-    fieldHandlers.current = handlers;
+    setFieldHandlers(handlers);
   });
   return (
     <>

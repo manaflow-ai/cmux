@@ -21,8 +21,7 @@ import os
 /// its draft. Its last frame is drawn under the pane until the new page paints.
 ///
 /// Another machine's chat and pages with shell runs stay loaded. Untouched local New Tabs use
-/// the warm-page cap and keep their native context; edited New Tabs stay loaded. New Tabs,
-/// Chief chats and crashed pages do not freeze.
+/// the warm-page cap; hidden New Tabs freeze (except reserved Cmd-N); Chief and crashed stay awake.
 @MainActor
 final class AgentPageHibernation: HiddenChatPagesHost {
     static var minimumHidden: Double { HiddenChatPages<AgentPageHibernation>.minimumHidden }
@@ -199,19 +198,13 @@ final class AgentPageHibernation: HiddenChatPagesHost {
             && tabs.remoteSeeds[resolved] == nil && tabs.remoteCreations[resolved] == nil && tabs.remoteStarts[resolved] == nil
     }
 
-    /// A page in Chromium (or still making its browser), not a crashed or New Tab page, not a Chief chat.
+    /// A page in Chromium (or still making its browser), not crashed, Chief, or the reserved Cmd-N New Tab.
     func pageMayFreeze(_ key: String, onScreen: Bool) -> Bool {
         guard let tabs = store() else { return false }
-        let scoped = scopedKey(key, in: tabs)
-        let stored = tabs.resolvedKey(scoped)
+        let stored = tabs.resolvedKey(scopedKey(key, in: tabs))
         guard let view = tabs.existingView(stored.key, machine: stored.machine), freezer(view) != nil || waitsForFreezer(view) else { return false }
-        // A crashed page keeps its notice; a New Tab page follows its own parking (the spare pool).
-        if view.showsCrashNotice || view.model.newTab != nil || tabs.newTabPages[stored] != nil { return false }
-        // The Chief's own chats stay as they are.
-        if let (record, _) = tabs.record(for: stored),
-           tabs.hostKind(record, listedHere: true) == .chief {
-            return false
-        }
+        if view.showsCrashNotice || (tabs.tabStores[stored]?.reservedWorkspace?.tabKey == stored.key && view.isUntouchedNewTab) { return false }
+        if let (record, _) = tabs.record(for: stored), tabs.hostKind(record, listedHere: true) == .chief { return false }
         return !(onScreen && AgentPaneHibernationCapture(view: view).isOnScreen)
     }
 

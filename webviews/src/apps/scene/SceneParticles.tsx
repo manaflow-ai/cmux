@@ -1,4 +1,6 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useRef } from "react";
@@ -6,6 +8,17 @@ import { sceneMotionEnv } from "./motionProps";
 import { drawParticles, ParticleField, particlePreset } from "./particleField";
 import { sceneColor, sceneNumber } from "./sceneStyle";
 import type { SceneNode } from "./store";
+
+function particleColorsKey(colors: unknown): string {
+  if (!Array.isArray(colors)) return colors === undefined || colors === null ? "" : JSON.stringify(colors);
+  let key = `${colors.length}:`;
+  for (let i = 0; i < colors.length; i += 1) {
+    const item = colors[i];
+    if (typeof item !== "string") return JSON.stringify(colors);
+    key += `${item.length}:${item}|`;
+  }
+  return key;
+}
 
 /** The longest step one frame advances the field (a frame after a stall does not jump). */
 const MAX_FRAME_SECONDS = 0.05;
@@ -72,7 +85,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     // Read when the loop starts and when a switch changes, never per frame.
     let env = sceneMotionEnv(doc, canvas);
 
-    const allowed = () => onScreen && doc.visibilityState !== "hidden" && env.mode === "full";
+    const allowed = () => onScreen && !isPageHidden(doc) && env.mode === "full";
     const clear = () => context?.clearRect(0, 0, current.width, current.height);
     const stop = () => {
       if (frame) view.cancelAnimationFrame(frame);
@@ -132,16 +145,16 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       }
     };
     const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
-    const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const reduced = getMediaQuery(REDUCED_MOTION_QUERY, view);
     reduced?.addEventListener?.("change", recheck);
-    doc.addEventListener("visibilitychange", recheck);
+    const stopPageVisibility = onPageVisibilityChange(recheck, doc);
     return () => {
       stop();
       stopResize();
       stopVisibility();
       stopSwitches();
       reduced?.removeEventListener?.("change", recheck);
-      doc.removeEventListener("visibilitychange", recheck);
+      stopPageVisibility();
       kick.current = () => {};
       field.current = null;
     };
@@ -153,7 +166,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
     kick.current();
   }, [rate]);
 
-  const colorKey = JSON.stringify(colors ?? null);
+  const colorKey = particleColorsKey(colors);
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas && field.current) field.current.setColors(canvasColors(canvas, colors));

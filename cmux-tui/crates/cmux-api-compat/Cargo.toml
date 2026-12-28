@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "Forwards and backwards JSON API compatibility: per-revision change rules on JSON pointers, compiled lazily into a path trie and applied by a forward-only streaming JSON rewriter"
+autotests = false
 
 [lints]
 workspace = true
@@ -24,3 +25,7 @@ harness = false
 [[bench]]
 name = "version_pin"
 harness = false
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"

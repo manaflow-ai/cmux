@@ -1,5 +1,6 @@
 // A tool call's input as the opened call draws it (ToolDetail.tsx): one labeled field per argument,
 // each value as the text it draws, so Find (chatFind.ts) reads what the fields show.
+import { parseToolInputObject } from "../toolInputCache";
 import { cleanText, prettyValue } from "./mcpCalls";
 import { losesNumbers } from "./toolResult";
 
@@ -163,9 +164,13 @@ export function exactPretty(text: string): string {
     } else if (token === ",") out += `,${line()}`;
     else if (token === ":") out += ": ";
     else if (token.startsWith('"')) {
-      const value = JSON.parse(token) as string;
       // A key stays as it came; a value loses the injected context, as the fields show it.
-      out += next === ":" ? token : JSON.stringify(cleanText(value).replace(/\n$/, ""));
+      if (next === ":") {
+        out += token;
+      } else {
+        const value = JSON.parse(token) as string;
+        out += JSON.stringify(cleanText(value).replace(/\n$/, ""));
+      }
     } else out += token;
   });
   return out;
@@ -184,11 +189,7 @@ function parseJSONText(text: string): unknown {
 export function rawMembers(text: string): Map<string, string> | undefined {
   const source = text.trim();
   if (!source.startsWith("{")) return undefined;
-  try {
-    JSON.parse(source);
-  } catch {
-    return undefined;
-  }
+  if (parseToolInputObject(source) === undefined) return undefined;
   const members = new Map<string, string>();
   const len = source.length;
   let nextBackslash = source.indexOf("\\");
@@ -197,7 +198,17 @@ export function rawMembers(text: string): Map<string, string> | undefined {
   const take = (end: number) => {
     const member = source.slice(start, end);
     const colon = keyEnd(member);
-    if (colon > 0) members.set(JSON.parse(member.slice(0, colon).trim()) as string, member.slice(colon + 1).trim());
+    if (colon > 0) {
+      const rawKey = member.slice(0, colon).trim();
+      const key =
+        rawKey.length >= 2 &&
+        rawKey.charCodeAt(0) === 34 &&
+        rawKey.charCodeAt(rawKey.length - 1) === 34 &&
+        rawKey.indexOf("\\") < 0
+          ? rawKey.slice(1, -1)
+          : (JSON.parse(rawKey) as string);
+      members.set(key, member.slice(colon + 1).trim());
+    }
   };
   for (let index = 1; index < len; index += 1) {
     const code = source.charCodeAt(index);
@@ -240,15 +251,7 @@ function keyEnd(member: string): number {
   return -1;
 }
 
-function parseObject(text: string): unknown {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{")) return undefined;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return undefined;
-  }
-}
+const parseObject = parseToolInputObject;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

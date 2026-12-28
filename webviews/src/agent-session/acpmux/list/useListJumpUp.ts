@@ -238,7 +238,7 @@ export function useListJumpUp(
   useEffect(() => {
     if (!jumpBackHeld) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       pressUp();
     };

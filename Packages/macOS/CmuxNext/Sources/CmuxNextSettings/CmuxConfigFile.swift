@@ -202,25 +202,21 @@ public actor CmuxConfigFile {
 
     /// Reads and compares both documents on the file actor during a confirmed import. A key an
     /// earlier import brought into this file (``ClassicImportRecord``) is not missing: the person removed it.
+    /// Each setting is its own edit (``SettingsSchema/byOwnKey(_:at:)``), and one NEXT has a value for keeps it whole.
     func missingClassicSettings(from classic: URL) throws -> [(path: [String], value: JSONValue)] {
         let classicRoot = try classicSettings(from: classic)
         let record = classicImportRecord() ?? ClassicImportRecord()
         let nextRoot = try document()
         var edits: [(path: [String], value: JSONValue)] = []
         func missing(_ classic: JSONValue, _ next: JSONValue, at path: [String]) {
-            guard case .object(let classicObject) = classic else { return }
-            guard case .object(let nextObject) = next else {
-                if !path.isEmpty { edits.append((path, classic)) }
-                return
-            }
+            guard case .object(let classicObject) = classic, case .object(let nextObject) = next,
+                  SettingsSchema.descriptor(for: path) == nil else { return }
             for (key, value) in classicObject {
                 let childPath = path + [key]
-                guard let existing = nextObject[key] else {
-                    edits += record.pending(value, at: childPath, in: .config)
-                    continue
-                }
-                if case .object = value, case .object = existing {
+                if let existing = nextObject[key] {
                     missing(value, existing, at: childPath)
+                } else {
+                    edits += record.pending(value, at: childPath, in: .config).flatMap { SettingsSchema.byOwnKey($0.value, at: $0.path) }
                 }
             }
         }

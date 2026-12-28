@@ -57,14 +57,22 @@ package final class FileExplorerCell: NSTableCellView {
         onLayout?()
     }
 
+    private static let chevronDownImage = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
+    private static let chevronRightImage = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+    private static let folderImage = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+    private static let docImage = NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
+
     package func show(_ row: FileExplorerRow) {
-        indent?.constant = Metrics.space2 + CGFloat(row.depth) * 14
-        arrow.image = row.isFolder ? NSImage(systemSymbolName: row.isExpanded ? "chevron.down" : "chevron.right",
-                                             accessibilityDescription: nil) : nil
-        icon.image = NSImage(systemSymbolName: row.isFolder ? "folder" : "doc", accessibilityDescription: nil)
-        name.stringValue = row.name
+        let nextIndent = Metrics.space2 + CGFloat(row.depth) * 14
+        if indent?.constant != nextIndent { indent?.constant = nextIndent }
+        let nextArrow = row.isFolder ? (row.isExpanded ? Self.chevronDownImage : Self.chevronRightImage) : nil
+        if arrow.image !== nextArrow { arrow.image = nextArrow }
+        let nextIcon = row.isFolder ? Self.folderImage : Self.docImage
+        if icon.image !== nextIcon { icon.image = nextIcon }
+        if name.stringValue != row.name { name.stringValue = row.name }
         endEditing()
-        badge.stringValue = row.git?.badge ?? ""
+        let nextBadge = row.git?.badge ?? ""
+        if badge.stringValue != nextBadge { badge.stringValue = nextBadge }
         badge.textColor = row.git.map(Self.color) ?? .secondaryLabelColor
         setAccessibilityLabel(row.git.map { "\(row.name), \(FileExplorerStrings.gitState($0))" } ?? row.name)
     }

@@ -62,7 +62,7 @@ struct GhosttyKeyClaims {
     /// The triggers of `keybind = <trigger>=unbind` lines in config text.
     /// Sequences (`a>b`) and `catch_all` are left out: one key-down is never
     /// their whole trigger.
-    static func unbindTriggers(in text: String) -> [String] {
+    nonisolated static func unbindTriggers(in text: String) -> [String] {
         text.split(whereSeparator: \.isNewline).compactMap { raw in
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard line.hasPrefix("keybind"), let equals = line.firstIndex(of: "=") else { return nil }

@@ -8,6 +8,8 @@
 // the page a few messages, not one per frame.
 import { SwipeGesture, type SwipeEvent, type SwipeStep } from "./gesture";
 import { keepsSwipe } from "./probe";
+import { subscribePageVisibilityWake } from "../ui/pageVisibilityWake";
+import { isPageHidden } from "../ui/visibleInterval";
 import { SwipeVisuals } from "./visuals";
 
 export const PAGE_SWIPE_STREAM = "cmux.page.swipe";
@@ -54,9 +56,9 @@ export function installSwipeNavigation(client: SwipeClient, doc: Document = docu
     { capture: true, passive: true },
   );
   watchPreventedWheels(view, (at) => (preventedAt = at));
-  doc.addEventListener("visibilitychange", () => {
-    if (doc.visibilityState === "hidden") visuals.reset();
-  });
+  subscribePageVisibilityWake(() => {
+    if (isPageHidden(doc)) visuals.reset();
+  }, doc);
 
   const apply = (step: SwipeStep, g: number | undefined) => {
     switch (step.kind) {

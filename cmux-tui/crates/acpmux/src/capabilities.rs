@@ -43,6 +43,11 @@ pub const CONNECTIONS_EVENTS: &str = "connections-events-v1";
 /// Accounts with their lifecycle state, one account's models, and each account change pushed
 /// (`account_lifecycle.rs`, `server/account_sign_in/state.rs`).
 pub const ACCOUNTS_EVENTS: &str = "accounts-events-v1";
+/// Owner-forwarded account switching on a peer or Cloud V3 home (`server/routes.rs`,
+/// `server/fork_through.rs`, `server/peer_forward.rs`): `_acpmux/route/list` (scoped by
+/// `sessionId`), `_acpmux/chat/route.set`, and `acp.session.fork` / `session/fork` with `routeId`,
+/// strictly under `vm_boundary::owner`.
+pub const PEER_ACCOUNT_SWITCH: &str = "peer-account-switch-v1";
 /// The machine's fill on an attached chat (`_acpmux/fill`, `server/fill.rs`): only to a client
 /// that listed it, so nothing changes for any other.
 pub const AUTOCLOUD_FILL: &str = "autocloud-fill-v1";
@@ -777,6 +782,18 @@ pub const CAPABILITIES: &[Capability] = &[
             method::SESSION_DELETE,
             method::MUX_UNDELETE,
             method::MUX_DELETED,
+        ],
+    },
+    // Owner-forwarded account switching for peer and Cloud V3 home chats (`server/routes.rs`,
+    // `server/fork_through.rs`, `server/peer_forward.rs`). Older peers without it refuse route
+    // switching cleanly (`peer.account_switch_unsupported`).
+    Capability {
+        id: PEER_ACCOUNT_SWITCH,
+        wire: &[
+            method::MUX_ROUTE_LIST,
+            method::MUX_CHAT_ROUTE_SET,
+            method::ACP_SESSION_FORK,
+            method::SESSION_FORK,
         ],
     },
 ];

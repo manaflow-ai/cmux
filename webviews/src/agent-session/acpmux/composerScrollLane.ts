@@ -1,5 +1,6 @@
 import { SETTLING_SCROLLER_ATTRIBUTE, markScrolling } from "../../scrollers";
 import { createSharedResizeObserver, hasDeliveredInitialResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { growthPending } from "./composer/fieldGrowthEvent";
 
 // The composer box's trailing actions (Codex's bolt, steer's ↵, Stop, the mic and Send), measured
@@ -48,7 +49,13 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
     }
     apply(checkStyleAttr);
   };
+  const doc = box.ownerDocument;
+  let pendingFollow = false;
   const scheduleFollow = () => {
+    if (isPageHidden(doc)) {
+      pendingFollow = true;
+      return;
+    }
     if (mutationFrame) return;
     if (view?.requestAnimationFrame) {
       mutationFrame = view.requestAnimationFrame(() => {
@@ -69,8 +76,21 @@ export function followActionsWidth(field: HTMLElement): (() => void) | undefined
         })
       : undefined;
   mutations?.observe(box, { childList: true, subtree: true, attributes: true, attributeFilter: ["style"] });
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (mutationFrame) {
+        view?.cancelAnimationFrame?.(mutationFrame);
+        mutationFrame = 0;
+        pendingFollow = true;
+      }
+    } else if (pendingFollow) {
+      pendingFollow = false;
+      scheduleFollow();
+    }
+  }, doc);
   follow(true);
   return () => {
+    stopVisibility();
     if (mutationFrame) {
       view?.cancelAnimationFrame?.(mutationFrame);
       mutationFrame = 0;

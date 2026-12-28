@@ -60,9 +60,16 @@ const parse = (raw: string | null | undefined): BackgroundFocus | undefined => {
   }
 };
 
+let cachedRaw: string | null | undefined;
+let cachedParsed: BackgroundFocus | undefined;
+
 const stored = () => {
   try {
-    return parse(globalThis.localStorage?.getItem(KEY));
+    const raw = globalThis.localStorage?.getItem(KEY) ?? null;
+    if (raw === cachedRaw) return cachedParsed;
+    cachedRaw = raw;
+    cachedParsed = parse(raw);
+    return cachedParsed;
   } catch {
     return undefined;
   }
@@ -107,7 +114,13 @@ export function requestBackgroundFocus(sessionId: string, target: BackgroundTask
     at: Math.max(at, (current?.at ?? 0) + 1),
   };
   try {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify(current));
+    const storage = globalThis.localStorage;
+    if (storage) {
+      const serialized = JSON.stringify(current);
+      storage.setItem(KEY, serialized);
+      cachedRaw = serialized;
+      cachedParsed = current;
+    }
   } catch {
     // Same-page listeners still hear it.
   }
@@ -135,6 +148,12 @@ export function syncBackgroundFocus(): BackgroundFocus | undefined {
 const onStorage = (event: StorageEvent) => {
   if (event.key !== KEY && event.key !== null) return;
   const next = parse(event.newValue);
+  if (event.key === KEY && (typeof event.newValue === "string" || event.newValue === null)) {
+    cachedRaw = event.newValue;
+    cachedParsed = next;
+  } else {
+    cachedRaw = undefined;
+  }
   if (next && current && next.at <= current.at) return;
   current = next;
   notify();

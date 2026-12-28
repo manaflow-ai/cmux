@@ -6,6 +6,7 @@
 //! the recipient so one agent cannot acknowledge another agent's message.
 
 use anyhow::{Context, Result, bail};
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,14 +26,16 @@ const SCHEMA: &str = "acpmux.mailbox.v1";
 pub const MAX_ACKED: usize = 500;
 pub const MAX_KEPT: usize = 5_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryState {
     Queued,
     Acknowledged,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MailMessage {
     pub id: String,
@@ -42,11 +45,12 @@ pub struct MailMessage {
     pub body: String,
     pub created_at: u64,
     #[serde(default)]
-    #[schemars(with = "BTreeMap<String, Value>")]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(with = "BTreeMap<String, Value>"))]
     pub metadata: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DeliveryReceipt {
     pub message_id: String,

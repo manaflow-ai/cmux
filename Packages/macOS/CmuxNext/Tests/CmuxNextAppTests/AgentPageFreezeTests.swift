@@ -1,3 +1,4 @@
+@testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextBridge
 import CmuxNextBrowser
@@ -12,8 +13,10 @@ import Testing
 /// 2026-10-28 self-audit: with the person away, the renderer of hidden agent chat pages ran at
 /// 23-50 % CPU and 647 MB, because only browser tabs froze when hidden: a chat's page kept
 /// rendering every event of every session until its workspace hibernated. A hidden chat's
-/// Chromium page now freezes after `browser.freezeHiddenTabs` seconds, as a browser tab does, and
-/// thaws when it shows, when its turn starts or waits on the person, and before it is released.
+/// Chromium page (including a hidden working chat, whose agent runs in `acpmux` while
+/// `AcpmuxPaneSocket+Hidden` sheds stream frames, and hidden New Tab tabs in panes) freezes after
+/// `browser.freezeHiddenTabs` seconds, as a browser tab does, and thaws when it shows, when work
+/// it waits on reaches it (`beforePageWork`), and before it is released or recycled.
 @MainActor @Suite(.serialized)
 struct AgentPageFreezeTests {
     /// The Chromium page's freeze control: records every call, and refuses a freeze when told
@@ -79,25 +82,46 @@ struct AgentPageFreezeTests {
         #expect(rig.hibernation.frozen.isEmpty)
     }
 
-    @Test func aBusyChatStaysAwakeAndAFrozenChatThawsWhenItsTurnStarts() async throws {
+    /// A hidden working chat runs its agent in `acpmux`, not in the hidden CEF tab (`AcpmuxPaneSocket+Hidden`
+    /// sheds stream frames and `beforePageWork` thaws before any awaited frame). So it freezes after
+    /// `freezeHiddenTabs` while still refusing destructive release (`keepsPage == .agentBusy`), and thaws
+    /// immediately on show or awaited work.
+    @Test func aHiddenBusyChatFreezesWhileKeepingItsPageAndThawsOnWorkOrShow() async throws {
         let rig = Self.rig()
         rig.hibernation.update(setting: .fallback, pressure: .normal)
-        _ = try rig.hiddenChat("tab_busy", session: "s-busy")
+        let busyView = try rig.hiddenChat("tab_busy", session: "s-busy")
         _ = try rig.hiddenChat("tab_idle", session: "s-idle")
         rig.turns.setState(.working, session: "s-busy")
         advance(rig, seconds: 31)
-        #expect(page(rig, "tab_busy")?.frozen != true, "a chat whose agent works froze")
-        #expect(rig.hibernation.keepsAwake("tab_busy") == .agentBusy)
+        #expect(page(rig, "tab_busy")?.frozen == true, "a hidden working chat never froze")
+        #expect(rig.hibernation.keepsAwake("tab_busy") == nil)
+        #expect(rig.hibernation.keepsPage("tab_busy") == .agentBusy, "a working chat must still never release its page")
+        #expect(rig.tabs.existingView("tab_busy") === busyView)
         #expect(page(rig, "tab_idle")?.frozen == true)
 
-        // Its turn starts (or it waits on the person): the frozen page thaws without a show.
+        // Transitioning to needsInput keeps the hidden page frozen (native banners & sidebar badge read
+        // from AgentTurnStateStore, while any awaited JSON-RPC request wakes the page via beforePageWork).
         rig.turns.setState(.needsInput, session: "s-idle")
-        await rig.settle { self.page(rig, "tab_idle")?.frozen == false }
-        #expect(page(rig, "tab_idle")?.frozen == false, "a chat that waits on the person stayed frozen")
-        #expect(rig.hibernation.keepsAwake("tab_idle") == .agentBusy)
+        advance(rig, seconds: 1)
+        #expect(page(rig, "tab_idle")?.frozen == true)
+        #expect(rig.hibernation.keepsPage("tab_idle") == .agentBusy)
+
+        // Awaited work (e.g. turn_end, prompt_accepted, or permission request) thaws the busy chat first.
+        let wake = try #require(busyView.model.transport.beforePageWork)
+        wake()
+        #expect(page(rig, "tab_busy")?.frozen == false)
+        // Still hidden and working: re-freezes after freezeHiddenTabs.
+        advance(rig, seconds: 31)
+        #expect(page(rig, "tab_busy")?.frozen == true)
+
+        // Showing the working chat thaws it immediately before it draws.
+        rig.window.contentView?.addSubview(busyView)
+        rig.rendering.insert("tab_busy")
+        rig.hibernation.sync { rig.rendering.contains($0) }
+        #expect(page(rig, "tab_busy")?.frozen == false)
     }
 
-    @Test func offPinnedAndUnknownTurnsKeepAHiddenChatAwake() throws {
+    @Test func offAndPinnedKeepAHiddenChatAwakeWhileUnknownTurnsStillAllowNonDestructiveFreeze() throws {
         let rig = Self.rig()
         rig.hibernation.update(setting: BrowserHibernationSetting(mode: .off), pressure: .normal)
         _ = try rig.hiddenChat("tab_off", session: "s-off")
@@ -112,8 +136,62 @@ struct AgentPageFreezeTests {
         #expect(page(rig, "tab_pinned")?.frozen != true, "a pinned chat froze")
         #expect(rig.hibernation.keepsAwake("tab_pinned") == .pinned)
 
+        // Turn watch down still blocks destructive release (`keepsPage`), not non-destructive freeze.
         rig.turns.watching = false
-        #expect(rig.hibernation.keepsAwake("tab_off") == .agentTurnsUnknown)
+        #expect(rig.hibernation.keepsPage("tab_off") == .agentTurnsUnknown)
+        #expect(rig.hibernation.keepsAwake("tab_off") == nil)
+    }
+
+    /// Hidden New Tab tabs in panes freeze after `freezeHiddenTabs` and thaw before being shown or
+    /// recycled back into the spare pool on release.
+    @Test func aHiddenNewTabFreezesAndThawsOnReleaseBeforeRecycling() throws {
+        let rig = Self.rig()
+        rig.hibernation.update(setting: .fallback, pressure: .normal)
+        rig.hibernation.isRendering = { rig.rendering.contains($0) }
+        let key = "pending_tab_hidden"
+        rig.records[key] = AgentSessionRef(host: AgentPageHibernationTests.thisMac, hostName: "This Mac", harness: "claude")
+        let context = AgentPaneNewTab(kind: .agent, cwd: "/tmp/freeze-newtab")
+        rig.tabs.newTabPages[key] = (context, NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
+        let view = try #require(rig.tabs.view(for: key))
+        rig.hibernation.pages.pageBuilt(key)
+
+        advance(rig, seconds: 31)
+        let control = try #require(page(rig, key))
+        #expect(control.frozen, "a hidden New Tab tab never froze")
+        #expect(rig.hibernation.keepsAwake(key) == nil)
+
+        // Releasing the closed New Tab (including via releaseGoneTabs -> recycle) thaws it before recycle runs.
+        var thawedBeforeRecycle = false
+        rig.tabs.recycle = { recycled in
+            thawedBeforeRecycle = (recycled === view) && !control.frozen
+            return true
+        }
+        rig.tabs.release(key)
+        #expect(thawedBeforeRecycle, "a frozen New Tab entered the spare pool while still frozen")
+        #expect(!control.frozen)
+    }
+
+    /// Stealing a hidden untouched New Tab via `idlePage(take: true)` must thaw it before returning
+    /// it to `adoptSpare` / `adoptNewTab` / `adoptSession` / `recycle`.
+    @Test func aFrozenHiddenNewTabThawsWhenTakenByIdlePage() throws {
+        let rig = Self.rig()
+        rig.hibernation.update(setting: .fallback, pressure: .normal)
+        rig.hibernation.isRendering = { rig.rendering.contains($0) }
+        let key = "pending_tab_stolen"
+        rig.records[key] = AgentSessionRef(host: AgentPageHibernationTests.thisMac, hostName: "This Mac", harness: "claude")
+        let context = AgentPaneNewTab(kind: .agent, cwd: "/tmp/freeze-stolen")
+        rig.tabs.newTabPages[key] = (context, NewTabPageHandler(open: { _, _ in }, jump: { _, _ in }, editShortcut: { _ in }))
+        let view = try #require(rig.tabs.view(for: key))
+        rig.hibernation.pages.pageBuilt(key)
+
+        advance(rig, seconds: 31)
+        let control = try #require(page(rig, key))
+        #expect(control.frozen, "a hidden New Tab tab never froze")
+
+        let taken = try #require(rig.tabs.idlePage(take: true))
+        #expect(taken === view)
+        #expect(!control.frozen, "idlePage(take: true) returned a still-frozen New Tab")
+        #expect(view.model.transport.beforePageWork == nil)
     }
 
     /// The engine still counts the page visible: it stays awake and is asked again

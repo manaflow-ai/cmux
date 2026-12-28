@@ -1,3 +1,4 @@
+import CmuxNextDesignTestSupport
 import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp

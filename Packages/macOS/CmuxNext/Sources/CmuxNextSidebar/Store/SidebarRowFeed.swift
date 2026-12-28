@@ -47,71 +47,6 @@ fileprivate final class SidebarListingFlips {
 /// with its own observation, for a list that draws about 29: "changing spaces in sidebar also feels kinda slow").
 @MainActor
 public final class SidebarRowFeed {
-    /// Maps one row from its store; runs on the main actor (the feed and its callers are main-actor). A row in a
-    /// batch (``SidebarRowBatch``, the sidebar row face) maps in two steps around its batch's one call: `stage` adds
-    /// it and gives its slot, `finish` reads the reply's slot into the row. Every row the feed maps in one turn (a
-    /// pass's new rows, a flush's dirty ones) stages, each batch runs once, then the rows finish.
-    public struct Make {
-        /// The batch the row maps in; nil: `finish` maps it alone.
-        public let batch: (any SidebarRowBatch)?
-        let stage: () -> Int
-        let finish: (Int) -> SidebarWorkspace
-
-        /// A row mapped alone, with no batch.
-        public init(_ map: @escaping () -> SidebarWorkspace) {
-            batch = nil
-            stage = { 0 }
-            finish = { _ in map() }
-        }
-
-        /// A row of `batch`: `stage` adds it and returns its slot, `finish` maps it from the reply's slot.
-        public init(batch: any SidebarRowBatch, stage: @escaping () -> Int, finish: @escaping (Int) -> SidebarWorkspace) {
-            self.batch = batch
-            self.stage = stage
-            self.finish = finish
-        }
-
-        /// This make with `transform` run on its row (in the finish step, so what it reads is the row's to observe).
-        public func then(_ transform: @escaping (SidebarWorkspace) -> SidebarWorkspace) -> Self {
-            let stage = stage, finish = finish
-            guard let batch else { return Self { transform(finish(stage())) } }
-            return Self(batch: batch, stage: stage, finish: { transform(finish($0)) })
-        }
-
-        /// The row now, in a batch of one; nil when its batch could not run.
-        public func callAsFunction() -> SidebarWorkspace? { Self.rows([self]).first ?? nil }
-
-        /// The rows of `makes` in order: each batch begun, its rows staged, run once, then its rows finished, one
-        /// batch at a time (batches may share buffers). Nil for a row whose batch could not run. `observing` runs each
-        /// row's stage and finish (the feed observes each under the row's own observation).
-        public static func rows(_ makes: [Self], observing: (Int, () -> Void) -> Void = { _, body in body() }) -> [SidebarWorkspace?] {
-            SidebarPerfCounters.add(.rowsMade, makes.count)
-            var rows = [SidebarWorkspace?](repeating: nil, count: makes.count)
-            var batches: [(batch: any SidebarRowBatch, members: [Int])] = []
-            for (index, make) in makes.enumerated() {
-                guard let batch = make.batch else {
-                    observing(index) { rows[index] = make.finish(make.stage()) }
-                    continue
-                }
-                if let at = batches.firstIndex(where: { $0.batch === batch }) {
-                    batches[at].members.append(index)
-                } else {
-                    batches.append((batch, [index]))
-                }
-            }
-            for (batch, members) in batches {
-                batch.begin()
-                var slots: [Int] = []
-                slots.reserveCapacity(members.count)
-                for index in members { observing(index) { slots.append(makes[index].stage()) } }
-                SidebarPerfCounters.add(.rowBatchRuns)
-                guard batch.run() else { continue }
-                for (index, slot) in zip(members, slots) { observing(index) { rows[index] = makes[index].finish(slot) } }
-            }
-            return rows
-        }
-    }
-
     private final class Entry {
         var make: Make
         /// The last mapped row; each write moves `revision`.
@@ -123,9 +58,8 @@ public final class SidebarRowFeed {
         var namedRevision: UInt64 = .max
         /// The row's mapping has its observations armed (none fired since it mapped).
         var armed = false
-        /// One of its observations fired and another may still be registered (a batched row observes its stage
-        /// and its finish apart): the next `disarm` fires the cancel signal to drop it.
-        var lingering = false
+        /// Live observations still held by registrars for this row (0, 1, or 2).
+        var armedCount = 0
         /// The armed observation's generation; a callback of an older one is stale.
         var generation: UInt64 = 0
         let cancel = SidebarRowWatchCancel()
@@ -198,13 +132,15 @@ public final class SidebarRowFeed {
     private var parkedEntries: [WorkspaceID: Entry] = [:]
     private var parkedListings: [WorkspaceID: Listing] = [:]
     private var parkedCheckScheduled = false
+    private let pacer: SidebarRowFlushPacer
 
-    /// `schedule` defaults to the next main-actor turn. `keeps` defaults to no workspace: a row no pass names is
-    /// forgotten at once.
-    public init(schedule: Schedule? = nil, keeps: @escaping @MainActor (WorkspaceID) -> Bool = { _ in false }) {
+    /// `schedule` defaults to the next main-actor turn; `keeps` to none; `minFlushInterval` to `.zero` (no pacing).
+    public init(schedule: Schedule? = nil, keeps: @escaping @MainActor (WorkspaceID) -> Bool = { _ in false },
+                minFlushInterval: Duration = .zero, paceClock: any Clock<Duration> = ContinuousClock()) {
         // task-owner: the feed; one flush per main-actor turn after the store's batch applies
         self.schedule = schedule ?? { work in Task { @MainActor in work() } }
         self.keeps = keeps
+        self.pacer = SidebarRowFlushPacer(minInterval: minFlushInterval, clock: paceClock)
     }
 
     /// Starts a structural pass (call first in the pass's tracked closure).
@@ -231,6 +167,8 @@ public final class SidebarRowFeed {
     /// Forgets every row and stops reporting (the window closed).
     public func reset() {
         onChange = nil
+        pacer.reset()
+        flushScheduled = false
         for entry in entries.values { disarm(entry) }
         entries.removeAll()
         dirty.removeAll()
@@ -339,6 +277,10 @@ public final class SidebarRowFeed {
             entry.namedRevision = entry.revision
         }
         if remap { dirty.subtract(named) }
+        if dirty.isEmpty, pacer.isScheduled {
+            pacer.cancel()
+            flushScheduled = false
+        }
         return SidebarRowIndex.patching(rows, in: sections)
     }
 
@@ -362,6 +304,7 @@ public final class SidebarRowFeed {
             let (id, entry) = picked[index]
             let generation = entry.generation
             let cancel = entry.cancel
+            entry.armedCount += 1
             withObservationTracking {
                 _ = cancel.epoch
                 body()
@@ -379,9 +322,10 @@ public final class SidebarRowFeed {
     /// drops them) and the new generation makes their callbacks no-ops.
     private func disarm(_ entry: Entry) {
         entry.generation &+= 1
-        guard entry.armed || entry.lingering else { return }
+        let hadArmed = entry.armedCount > 0
         entry.armed = false
-        entry.lingering = false
+        entry.armedCount = 0
+        guard hadArmed else { return }
         entry.cancel.epoch &+= 1
     }
 
@@ -497,22 +441,24 @@ public final class SidebarRowFeed {
     }
 
     private func markDirty(_ id: WorkspaceID, generation: UInt64) {
-        // A batched row's other observation firing on the same change finds it already dirty.
-        guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation, entry.armed else { return }
+        guard let entry = entries[id] ?? parkedEntries[id], entry.generation == generation else { return }
+        if entry.armedCount > 0 { entry.armedCount -= 1 }
+        guard entry.armed else { return }
         entry.armed = false
-        entry.lingering = true
         SidebarPerfCounters.add(.rowInvalidations)
-        // Nothing draws a parked row: it maps when a pass names it again, and sends no patch before.
         guard !entry.parked else { return scheduleParkedCheck() }
         dirty.insert(id)
         guard !flushScheduled else { return }
         flushScheduled = true
-        schedule { [weak self] in self?.flush() }
+        pacer.requestFlush(scheduleFrame: { [weak self] in self?.schedule { [weak self] in self?.flush() } },
+                           hasDirty: { [weak self] in self?.dirty.isEmpty == false },
+                           clearScheduled: { [weak self] in self?.flushScheduled = false })
     }
 
     private func flush() {
         flushScheduled = false
         guard !dirty.isEmpty else { return }
+        pacer.recordFlush()
         let ids = dirty
         dirty.removeAll(keepingCapacity: true)
         var changed: [SidebarWorkspace] = []

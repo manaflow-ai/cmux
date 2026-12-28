@@ -4,6 +4,10 @@
 
 use super::*;
 
+#[path = "lifecycle_cold_start_guard.rs"]
+mod guard;
+pub(super) use guard::{ColdStartFailure, ColdStartGuard};
+
 impl Hub {
     /// Its starting harness while the start itself is not being polled: the start may hold the
     /// locks this reads, so a held one answers None (nothing known this tick) rather than waiting.
@@ -21,22 +25,6 @@ impl Hub {
         match child {
             Some(child) => child.harness_seen().await,
             None => crate::cpu_class::HarnessSeen::NotStarted,
-        }
-    }
-
-    /// End what a failed cold start left before it is retried: as `abandon_cold_start`, with no
-    /// event of its own (the retry logs one).
-    pub(super) async fn end_cold_start(self: &Arc<Self>, session: &Arc<Session>) {
-        let started = session.child.lock().await.take();
-        if let Some(child) = &started {
-            child.terminate(super::shutdown::SHUTDOWN_GRACE).await;
-        }
-        if Self::host_record_live(&session.id) {
-            self.end_unadopted_host(session).await;
-        }
-        session.loading.store(false, Ordering::SeqCst);
-        if session.status() != SessionStatus::Closed {
-            self.set_status(session, NotWaiting::Idle);
         }
     }
 
@@ -94,35 +82,20 @@ impl Hub {
         }
     }
 
-    /// End what a cold start that missed its budget left: the agent it
-    /// spawned (in `session.child` or only as a live host record) and its
-    /// half-way flags. The session stays open and idle; a later request
-    /// starts the agent again.
-    pub(super) async fn abandon_cold_start(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        budget: std::time::Duration,
-    ) {
-        self.end_cold_start(session).await;
-        self.append(
-            session,
-            "mux",
-            "agent_start_timed_out",
-            json!({"timeoutMs": u64::try_from(budget.as_millis()).unwrap_or(u64::MAX)}),
-        );
-    }
-
     /// The cold-start half of `ensure_child`, under `spawn_lock`: spawn the
     /// agent, initialize it, load or create its session, replay its config.
+    ///
+    /// Guarantees that any error returned after installing `child` into `session.child`
+    /// has already detached and terminated that child via `end_cold_start`.
     pub(super) async fn cold_start(
         self: &Arc<Self>,
         session: &Arc<Session>,
         profile: &HarnessProfile,
         stops: u64,
         off: &super::full_access_bound::OffLatch,
-    ) -> Result<Arc<ChildAgent>, RpcError> {
+    ) -> Result<Arc<ChildAgent>, ColdStartFailure> {
         // Its worktree back if cleanup reclaimed it, and reopened if stopped.
-        self.ready_to_start(session, stops).await?;
+        self.ready_to_start(session, stops).await.map_err(ColdStartFailure::before_child)?;
         let meta = session.meta();
         // Its requests say interactive (the person's chat, a coordinator) or background
         // (subrouter_priority.rs), so the gateways keep a share for the chats Leo talks to. A chat
@@ -299,7 +272,10 @@ impl Hub {
             }
             // A restricted chat's folder settings and MCP servers stay off (`restricted.rs`).
             plan.args.extend(super::restricted::claude_args(&meta));
-            let (plan, mut profile) = self.remote_chain_plan(session, profile, plan).await?;
+            let (plan, mut profile) = self
+                .remote_chain_plan(session, profile, plan)
+                .await
+                .map_err(ColdStartFailure::before_child)?;
             // The continuation of a turn a move cut at a tool boundary starts this process: it
             // goes on from its own transcript, once the Stop's line is out of it
             // (`claude_stdio/resume_cut.rs`). A transcript that does not end at a tool result
@@ -341,7 +317,8 @@ impl Hub {
                     Some(translator),
                     tap,
                 )
-                .await?
+                .await
+                .map_err(ColdStartFailure::before_child)?
             } else {
                 let tr = crate::claude_stdio::Translator::new(
                     session.id.clone(),
@@ -372,13 +349,15 @@ impl Hub {
                 )
                 .await
                 .map_err(|e| {
-                    crate::launch_policy::spawn_error(e, |e| {
+                    ColdStartFailure::before_child(crate::launch_policy::spawn_error(e, |e| {
                         crate::recovery::spawn_failed(&e, &meta.harness, &program, &meta.cwd)
-                    })
+                    }))
                 })?
             }
         } else if self.agent_hosts_enabled() {
-            self.spawn_hosted_child(session, profile, &meta, None, None, tap).await?
+            self.spawn_hosted_child(session, profile, &meta, None, None, tap)
+                .await
+                .map_err(ColdStartFailure::before_child)?
         } else {
             ChildAgent::spawn_with_codex(
                 &meta.harness,
@@ -393,10 +372,10 @@ impl Hub {
             )
             .await
             .map_err(|e| {
-                crate::launch_policy::spawn_error(e, |e| {
+                ColdStartFailure::before_child(crate::launch_policy::spawn_error(e, |e| {
                     let program = profile.argv.first().map(String::as_str).unwrap_or_default();
                     crate::recovery::spawn_failed(&e, &meta.harness, program, &meta.cwd)
-                })
+                }))
             })?
         };
         // An agent with no host ends with this run, so no earlier run's token is its own
@@ -419,10 +398,14 @@ impl Hub {
                 if child.host_record().is_some() {
                     self.end_unadopted_host(session).await;
                 }
-                return Err(super::shutdown::shutting_down_error());
+                return Err(ColdStartFailure::before_child(super::shutdown::shutting_down_error()));
             }
             session.set_child(&mut slot, child.clone());
         }
+        // Every post-install step runs inside this block so ANY early `Err` (including `?`)
+        // deterministically cleans up `session.child` via `end_cold_start` before `cold_start`
+        // returns. No half-initialized child can survive a failed start.
+        let init_result: Result<(), RpcError> = async {
         // A new harness runs none of the background subagents of one it replaced.
         self.end_background_subagents(session);
         // Nor has its sandbox refused anything yet (`harness_sandbox.rs`).
@@ -448,18 +431,7 @@ impl Hub {
                 // An agent CLI that refuses to start signed out exits before it answers
                 // `initialize` ("agent process closed (grok): Authentication required"): typed
                 // the same as a `session/new` auth_required, so the start names it (hq#11225).
-                let mut e = Self::explain_start_failure(session, e).await;
-                if !session
-                    .credential
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .as_ref()
-                    .and_then(crate::agent_credentials::AgentCredential::key_provider)
-                    .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
-                    && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
-                {
-                    self.record_start_refusal(&meta.harness, e.message.clone()).await;
-                }
+                let (e, _) = self.classify_start_auth_failure(session, &meta.harness, e).await;
                 return Err(e);
             }
         };
@@ -582,7 +554,7 @@ impl Hub {
             let meta_now = session.meta();
             self.clear_probe_error(&meta_now.harness).await;
             self.remember_models(&meta_now.harness, &meta_now);
-            return Ok(child);
+            return Ok(());
         }
         let existing = session.read_meta(|m| m.agent_session_id.clone());
         // This start's answer for the person's own `cmux` entry (`record_spawn_inputs`).
@@ -701,7 +673,6 @@ impl Hub {
                         tracing::warn!(session = %session.id, "{op} failed: {e}");
                         if let Some(e) = super::adoption::unavailable_resume(&e) {
                             self.note_load_failed(session, &e);
-                            self.end_cold_start(session).await;
                             return Err(e);
                         }
                         self.note_load_failed(session, &e);
@@ -709,8 +680,16 @@ impl Hub {
                             return Err(Self::explain_start_failure(session, e).await);
                         }
                         if family == "cloud-v2" && !cloud_v2_unstarted_missing(&meta, &e) {
-                            self.end_cold_start(session).await;
                             return Err(Self::explain_start_failure(session, e).await);
+                        }
+                        // An auth/sign-in refusal during `session/resume` or `session/load` is not
+                        // evidence that the conversation is gone: fail fast without falling
+                        // through to `session/new` so a brief sleep/wake or OAuth hiccup preserves
+                        // `agent_session_id` instead of creating a fresh session.
+                        let (explained, is_auth) =
+                            self.classify_start_auth_failure(session, &meta.harness, e).await;
+                        if is_auth {
+                            return Err(explained);
                         }
                         false
                     }
@@ -731,20 +710,7 @@ impl Hub {
                 Err(e) => {
                     // An agent with no sign-in answers with ACP's auth_required: typed, so the
                     // start names the agent and its sign-in, not a bare refusal (hq#11225).
-                    let mut e = Self::explain_start_failure(session, e).await;
-                    if !session
-                        .credential
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .as_ref()
-                        .and_then(crate::agent_credentials::AgentCredential::key_provider)
-                        .is_some_and(|provider| {
-                            crate::recovery::start_connection_key(&mut e, provider)
-                        })
-                        && Self::start_sign_in_or_ended(session, &mut e, &meta.harness).await
-                    {
-                        self.record_start_refusal(&meta.harness, e.message.clone()).await;
-                    }
+                    let (e, _) = self.classify_start_auth_failure(session, &meta.harness, e).await;
                     return Err(e);
                 }
             };
@@ -813,7 +779,10 @@ impl Hub {
         let meta_now = session.meta();
         self.clear_probe_error(&meta_now.harness).await;
         self.remember_models(&meta_now.harness, &meta_now);
-        Ok(child)
+        Ok(())
+        }
+        .await;
+        self.finish_cold_start_init(session, child, init_result).await
     }
 
     /// Marks `mode` as set by cmux again when it is the mode cmux had put the
@@ -994,3 +963,7 @@ fn attach_cloud_v2_chat_id(params: &mut Value, chat_id: &str, family: &str) {
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "lifecycle_cold_start_tests.rs"]
+mod tests;

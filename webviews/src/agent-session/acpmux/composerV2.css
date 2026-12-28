@@ -132,7 +132,7 @@
   justify-content: flex-start;
   margin-inline: var(--acpmux-composer-inset) var(--acpmux-v2-chip-gap);
 }
-.acpmux-composer[data-composer-look="codex"] > .acpmux-composer-box[data-composer-v2] > .acpmux-chrome-area > .acpmux-composer-inner > :not(.acpmux-composer-actions) {
+.acpmux-composer[data-composer-look="codex"] > .acpmux-composer-box[data-composer-v2] > .acpmux-chrome-area > .acpmux-composer-inner > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p):not(.acpmux-composer-actions) {
   grid-column: 2;
   margin-inline: 0 calc(var(--ds-space-fixed-1) * var(--acpmux-density, 1));
 }
@@ -148,7 +148,7 @@
 }
 /* A raised chip needs its own room: neighbours sit a small gap apart, no longer tucked under each
    other's pill padding (composerLocation.css). */
-.acpmux-composer[data-composer-look="codex"] > .acpmux-composer-box[data-composer-v2] > .acpmux-chrome-area > .acpmux-composer-foot .acpmux-chips > :not(.acpmux-access):not(:first-child) {
+.acpmux-composer[data-composer-look="codex"] > .acpmux-composer-box[data-composer-v2] > .acpmux-chrome-area > .acpmux-composer-foot .acpmux-chips > :where(span, div, button, svg, a, kbd, time, output, img, input, label, p):not(.acpmux-access):not(:first-child) {
   margin-inline-start: var(--acpmux-v2-chip-gap);
 }
 

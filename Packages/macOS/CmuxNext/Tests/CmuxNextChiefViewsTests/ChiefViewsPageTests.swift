@@ -1,6 +1,6 @@
 import CmuxNextAgentActivity
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextTestSupport
 import Foundation
 import Testing

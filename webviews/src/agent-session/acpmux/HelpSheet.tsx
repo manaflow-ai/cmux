@@ -42,7 +42,16 @@ export function HelpSheet({
     if (row?.kind === "command") onInsert(row.command);
   };
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!rows.length) return;
@@ -50,6 +59,7 @@ export function HelpSheet({
       setActive((at + step + rows.length) % rows.length);
     } else if (event.key === "Enter") {
       event.preventDefault();
+      event.stopPropagation();
       pick(rows[at]);
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -76,6 +86,7 @@ export function HelpSheet({
     [firstLabelById, t],
   );
   return (
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- keeps focus in the search input when clicking non-input popup chrome
     <div
       ref={settle}
       className="ui-popup ui-glass acpmux-slash-menu acpmux-help-sheet"

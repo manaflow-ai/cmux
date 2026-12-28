@@ -62,7 +62,7 @@ export function rememberApprovedPlanClosed(key: string): void {
     const raw = JSON.stringify(next);
     const storage = globalThis.localStorage;
     if (!storage) return;
-    storage.setItem(CLOSED, raw);
+    if (storage.getItem(CLOSED) !== raw) storage.setItem(CLOSED, raw);
     cachedClosed = { raw, list: next, set: new Set(next) };
   } catch {
     // Storage refused: the plan is closed in this view only.

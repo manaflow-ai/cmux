@@ -66,7 +66,7 @@ private func rectangleText(_ surface: ghostty_surface_t, from start: ghostty_poi
 
 /// The text side of a comment's scrollback anchor, no surface: which row holds a quote, and how
 /// many rows a quote covers.
-public struct TerminalCommentAnchor {
+public nonisolated struct TerminalCommentAnchor {
     public init() {}
     /// Characters of a quote's first line a row must contain: short enough to sit in one row of
     /// any terminal wider than it, long enough that a prompt or blank does not match by chance.
@@ -100,10 +100,21 @@ public struct TerminalCommentAnchor {
         let width = max(columns, 1)
         var body = Substring(quote)
         while body.hasSuffix("\n") || body.hasSuffix("\r") { body.removeLast() }
-        return lines(String(body)).enumerated().reduce(0) { total, line in
-            let used = line.element.count + (line.offset == 0 ? startColumn : 0)
-            return total + max(1, (used + width - 1) / width)
+        var total = 0, index = 0, start = body.startIndex, done = false
+        while !done {
+            let nl = body[start..<body.endIndex].firstIndex(of: "\n")
+            var line = body[start..<(nl ?? body.endIndex)]
+            if line.hasSuffix("\r") { line = line.dropLast() }
+            let used = line.count + (index == 0 ? startColumn : 0)
+            total += max(1, (used + width - 1) / width)
+            if let nl {
+                start = body.index(after: nl)
+                index += 1
+            } else {
+                done = true
+            }
         }
+        return total
     }
 
     private static func firstLine(of quote: String) -> Substring? {
@@ -119,7 +130,7 @@ public struct TerminalCommentAnchor {
 }
 
 private extension Substring {
-    func trimmingSuffix(_ suffix: String) -> Substring {
+    nonisolated func trimmingSuffix(_ suffix: String) -> Substring {
         hasSuffix(suffix) ? dropLast(suffix.count) : self
     }
 }

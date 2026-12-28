@@ -61,7 +61,10 @@ function isSizeLocked(spec: CloudMachineSizeSpec, plan: CloudPlanLimits | null):
   const maxCpu = typeof plan.max_cpu === "number" ? plan.max_cpu : planMaxCpu(id);
   if (maxCpu !== null && spec.cpu > maxCpu) return true;
   if (plan.memory_options_mb && plan.memory_options_mb.length > 0) {
-    const maxMem = Math.max(...plan.memory_options_mb);
+    let maxMem = plan.memory_options_mb[0]!;
+    for (let i = 1; i < plan.memory_options_mb.length; i += 1) {
+      if (plan.memory_options_mb[i]! > maxMem) maxMem = plan.memory_options_mb[i]!;
+    }
     if (spec.memoryMb > maxMem) return true;
   }
   return false;

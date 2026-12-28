@@ -118,6 +118,20 @@ class MergeTest(unittest.TestCase):
         self.assertEqual([k[1] for k in sorted(keys, key=mcl.package_sort_key)],
                          ["0.9.0", "0.10.0", "1.0.0-rc.1", "1.0.0"])
 
+    def test_check_handles_multi_version_deps_and_rejects_unqualified_ambiguity(self):
+        s1 = pkg("serde", "1.0.0", source=REG, checksum="aa")
+        s2 = pkg("serde", "2.0.0", source=REG, checksum="bb")
+        good = lock(pkg("app", deps=["serde 1.0.0", "serde 2.0.0"]), s1, s2)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "Cargo.lock")
+            path.write_text(good)
+            self.assertEqual(mcl.main(["--check", str(path)]), 0)
+            # Duplicate-name dep without version qualifier is not canonical.
+            bad = lock(pkg("app", deps=["serde"]), s1, s2)
+            path.write_text(bad)
+            with self.assertRaises(mcl.Unsupported):
+                mcl.main(["--check", str(path)])
+
 
 ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 

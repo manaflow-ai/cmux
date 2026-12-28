@@ -11,9 +11,8 @@ import Testing
 /// `nested-groups-gallery/` in the package and bundled to `nested-groups-gallery.tar` for `cmux-ci run
 /// --artifact`. The suite's file name sorts first so a 64-shard fleet step 1/64 runs it alone.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AANestedGroupsGalleryTests {
-    static let packageRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    static let repoRoot = packageRoot.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    static var packageRoot: URL { GalleryTestSupport.packageRoot }
+    static var repoRoot: URL { GalleryTestSupport.repoRoot }
 
     static func input(_ name: String) throws -> ThemeInput {
         // cmux's own themes, else Ghostty's bundled ones (Apple System Colors lives there, #30232's gallery).
@@ -78,7 +77,7 @@ import Testing
         return image
     }
 
-    static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+    static func all(_ view: NSView) -> [NSView] { GalleryTestSupport.all(view) }
 
     /// Runs only with `CMUX_TEST_REQUIRE_GUI` set (the fleet's opt-in for drawing tests): it writes files.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1"))

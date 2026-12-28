@@ -30,7 +30,7 @@ import {
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
+import { BrowserProxy, type BrowserRoute, streamDial, egressAsk } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
 import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
@@ -212,12 +212,16 @@ type Turn = {
    * at the same moment, and its prompt can be logged first.
    */
   promptId?: string;
+  /** This bridge created the thread and has not seen its first turn start yet. */
+  starting?: boolean;
   /** A prompt for a chat that runs, and Cloud has not answered it yet. */
   asking: boolean;
   /** The prompts the log showed since this one was sent, and how each that ended did: its own end may be among them. */
   logged: Set<string>;
   ends: Map<string, string>;
-  /** An end with neither a prompt nor a start before it in what the log showed. */
+  /** The machine's queue can empty both on Stop and when the next prompt is about to start. */
+  queue?: { ids: string[]; state: "waiting" | "cleared" | "cancelled"; missingSeq?: number };
+  /** An end whose start the bridge did not see. */
   loose?: string;
   /** A steer took over: the prompt ends with the steer's turn. */
   steered?: boolean;
@@ -247,7 +251,7 @@ type Session = SessionRecord & {
   tools: Set<string>;
   /** Prompts sent as a steer that have not started a turn of their own. */
   steers: Set<string>;
-  /** The machine turn under way: the id of its prompt, "" for one that names none. None is known: undefined. */
+  /** The id of the prompt whose turn is under way, when known. */
   running?: string;
   configuring?: Configuring;
   /** A `session/load` waiting for its snapshot. */
@@ -287,9 +291,6 @@ export class Bridge {
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
   private readonly browser: BrowserProxy | SharedBrowser;
-  /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
-  private readonly egress: Egress;
-  private readonly egressYes = new Set<string>();
   private browserPort: number | undefined;
   private readonly browserAsked = new Set<string>();
   /** The cmux account's latest token (sendAccountToken). */
@@ -309,8 +310,8 @@ export class Bridge {
     this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
     const dial = streamDial(opts);
-    this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
-    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
+    const egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
+    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, egress);
     this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
     this.store = new SessionStore(o.statePath);
     this.harnessFile = join(dirname(o.statePath), "harnesses.json");
@@ -649,25 +650,25 @@ export class Bridge {
    * on in a new thread on another machine, without its folder.
    */
   private async rejoin(s: Session, blocks: unknown): Promise<unknown> {
-    if (s.threadId || s.forkOf) return blocks;
-    const chat = s.chat ?? this.chat;
-    if (!chat) return blocks;
-    const rest = Array.isArray(blocks)
+    if (s.threadId) return blocks;
+    // A fork can rejoin its own session, never its parent's chat or a sibling.
+    const chat = s.forkOf ? undefined : s.chat ?? this.chat;
+    const rest = chat && Array.isArray(blocks)
       ? (blocks as Json[]).filter((b) => !(b.type === "text" && String(b.text ?? "").startsWith("<restored_transcript ")))
       : undefined;
     const hasRestored = rest !== undefined && rest.length < (blocks as Json[]).length;
-    // Without an explicit chat binding from acpmux (`_meta.acpmux.chatId`), only rejoin when
-    // `<restored_transcript>` marks a restored chat: multi-chat clients or tests spawned inside
-    // an agent shell can inherit an unrelated `ACPMUX_SESSION_ID` from `process.env`.
-    if (!s.chatBound && !hasRestored) return blocks;
-    const before = this.store.byChat(chat, s.id);
+    // A second start for this session's clientRef would replay the first answer and drop this prompt.
+    // Check the exact session even without a chat binding. Only fall back to another session when
+    // explicitly bound or restored: a shell can inherit an unrelated ACPMUX_SESSION_ID.
+    const before = this.store.started(s.id, s.chatBound || hasRestored ? chat : undefined);
     if (!before) return blocks;
     let thread: ThreadInfo;
     try {
       thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
     } catch (e) {
-      // A thread Cloud no longer has: the chat starts again, from its transcript.
-      if (e instanceof CloudError && e.status === 404 && !cloudOff(e)) return blocks;
+      // A restored chat can start from its transcript if the earlier session is gone.
+      // Never replace this session's own thread just because we could not open it.
+      if (before.id !== s.id && e instanceof CloudError && e.status === 404 && !cloudOff(e)) return blocks;
       throw e;
     }
     this.log(`rejoin: ${s.id} goes on in ${thread.id} (was ${before.id})`);
@@ -834,19 +835,20 @@ export class Bridge {
   /**
    * The route of the chat's Cloud browser (browser.ts): the proxy on this computer that reaches the machine's
    * localhost, for the app's Cloud browser tab. None until the thread has a machine; the first ask starts the
-   * proxy and announces the chat again once it listens.
+   * proxy and announces the chat again once it listens. Session Info must not probe the machine: even
+   * a capability probe wakes it. AgentPaneOpenTabMachine routes every host through the proxy, which
+   * checks support when a browser request needs it.
    */
   private browserRoute(s: Session): (BrowserRoute & { machine: string }) | null {
     const machine = s.thread?.machineId;
     if (!machine) return null;
     const known = this.browser.known(machine, this.browserPort);
-    if (known) return { ...known, machine, ...(this.egressYes.has(machine) ? { egress: true as const } : {}) };
+    if (known) return { ...known, machine };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void Promise.all([this.browser.route(machine), this.egress(machine)]).then(
-        ([route, egress]) => {
+      void this.browser.route(machine).then(
+        (route) => {
           this.browserPort = route.port;
-          if (egress) this.egressYes.add(machine);
           this.announce(s);
         },
         (e) => this.log(`browser: no proxy: ${(e as Error).message}`),
@@ -1157,6 +1159,7 @@ export class Bridge {
         void folder?.send();
         this.extras.started(thread, extra, s.repo);
         turn.sent = true;
+        turn.starting = true;
         s.threadId = thread.id;
         s.thread = thread;
         s.agent = thread.agent;
@@ -1176,7 +1179,20 @@ export class Bridge {
         const delivered = this.t.span("prompt.login", () => this.logins.deliver(s.id, s.threadId!, s.agent, s.model));
         if (seen) this.subscribe(s, await seen);
         await delivered;
-        const { promptId } = await this.within(this.client.prompt(s.threadId, text, content.length ? { content } : undefined), this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine");
+        const submissionId = obj(obj(p._meta)?.acpmux)?.promptId;
+        if (submissionId !== undefined && typeof submissionId !== "string") throw new Error("invalid prompt ID");
+        const { promptId, replayFrom } = await this.within(
+          this.client.prompt(s.threadId, text, { content: content.length ? content : undefined, submissionId }),
+          this.o.wakeWaitMs ?? WAKE_WAIT_MS, "the chat's machine",
+        );
+        if (replayFrom !== undefined) {
+          // Replay can lose both our end and the next turn's start. Adjacency
+          // (including the live cursor's inferred ends) cannot prove completion.
+          const history = await this.within(this.client.events(s.threadId, replayFrom), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's history");
+          const end = history.find(({ ev }) => ev.t === "turn_end" && ev.id === promptId)?.ev;
+          if (!promptId || end?.t !== "turn_end") throw new Error("Cloud already accepted this prompt. Reload the chat to check its outcome.");
+          turn.ends.set(promptId, end.stop);
+        }
         turn.asking = false;
         if (!turn.steered) turn.promptId = promptId;
         turn.sent = true;
@@ -1252,8 +1268,14 @@ export class Bridge {
   }
 
   /** Whose turn the log's prompts, starts and ends are, also where they come as history. */
-  private follow(s: Session, ev: Extract<ChatEvent, { t: "user" | "turn_start" | "turn_end" }>, live: boolean) {
+  private follow(s: Session, ev: Extract<ChatEvent, { t: "user" | "queue" | "turn_start" | "turn_end" }>, live: boolean) {
     const turn = s.turn;
+    if (ev.t === "queue") {
+      if (!turn) return;
+      if (ev.items.length) turn.queue = { ids: ev.items.map((item) => item.id), state: "waiting" };
+      else if (turn.queue?.state === "waiting") turn.queue.state = "cleared";
+      return;
+    }
     if (ev.t === "user") {
       if (!turn || !ev.id) return;
       if (ev.steer) {
@@ -1265,8 +1287,13 @@ export class Bridge {
       return;
     }
     if (ev.t === "turn_start") {
-      s.running = ev.id ?? "";
+      s.running = ev.id;
       if (!turn) return;
+      turn.starting = false;
+      if (turn.queue?.state !== "waiting") turn.queue = undefined;
+      // Older machines can omit the id. Take the first pending prompt at the start, before any
+      // more prompts can join the queue. Never assign an end to every prompt logged by then.
+      if (!s.running) s.running = [...turn.logged].find((id) => !turn.ends.has(id));
       turn.idle = false;
       turn.loose = undefined;
       // A steer the harness could not take into the turn now runs as the next one.
@@ -1276,16 +1303,22 @@ export class Bridge {
       }
       return;
     }
-    const ended = s.running;
+    // Stop during placement logs a cancelled end without a start. Only the bridge creating
+    // the thread knows that end belongs to its first logged prompt, never a queued follow-up.
+    const ended = ev.id ?? s.running ?? (turn?.starting && ev.stop === "cancelled" ? turn.promptId : undefined);
     s.running = undefined;
     // An end in the history that names no prompt may be any turn's.
     if (!turn || (!live && !ended)) return;
     if (live && turn.cancelled) return this.endTurn(s, ev.stop);
     turn.idle = false;
+    if (turn.queue?.state === "cleared") {
+      if (ev.stop === "cancelled") turn.queue.state = "cancelled";
+      else turn.queue = undefined;
+    }
     if (ended) turn.ends.set(ended, ev.stop);
-    else if (ended === undefined && !turn.logged.size) turn.loose = ev.stop;
-    // A machine that names no prompt: the end is this one's once the log has it.
-    else for (const id of turn.logged) turn.ends.set(id, ev.stop);
+    // Joining at the log tail can skip a running turn's start. Its end belongs to none of the
+    // prompts that arrived in the meantime, even if Cloud already logged them in the queue.
+    else turn.loose = ev.stop;
     this.settle(s);
   }
 
@@ -1297,8 +1330,9 @@ export class Bridge {
   private settle(s: Session) {
     const turn = s.turn;
     if (!turn || turn.asking) return;
-    // Where the log never showed the prompt, an end that says nothing of its own is taken once nothing runs any more.
-    const missed = turn.idle && !(turn.promptId && turn.logged.has(turn.promptId)) ? turn.loose : undefined;
+    // At idle an unmatched end can cover a missing prompt event or a harness that failed before
+    // turn_start. A logged prompt needs its own start and end to succeed.
+    const missed = turn.idle && (turn.loose === "error" || !(turn.promptId && turn.logged.has(turn.promptId))) ? turn.loose : undefined;
     const stop = (turn.promptId ? turn.ends.get(turn.promptId) : undefined) ?? missed;
     if (stop === undefined) return;
     turn.stop = stop;
@@ -1306,6 +1340,25 @@ export class Bridge {
     // steered one. Its `status: idle` ends the prompt if nothing follows after all.
     if (stop === "cancelled" && !turn.cancelled && s.steers.size && !turn.idle) return;
     this.endTurn(s, stop);
+  }
+
+  /** Only the four-event tail queue -> empty queue -> cancelled -> idle needs the unmerged log. */
+  private async recoverCancelledQueue(s: Session, turn: Turn, seq: number) {
+    const threadId = s.threadId!;
+    try {
+      const [queued, cleared, end, idle] = await this.within(this.client.events(threadId, seq - 1), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's queue");
+      if (s.turn !== turn || s.threadId !== threadId || s.lastSeq !== seq + 3) return;
+      if (queued?.seq !== seq || queued.ev.t !== "queue") return;
+      if (cleared?.seq !== seq + 1 || cleared.ev.t !== "queue" || cleared.ev.items.length) return;
+      if (end?.seq !== seq + 2 || end.ev.t !== "turn_end" || end.ev.stop !== "cancelled") return;
+      if (idle?.seq !== seq + 3 || idle.ev.t !== "status" || idle.ev.status !== "idle") return;
+      for (const { id } of queued.ev.items) {
+        if (turn.logged.has(id) && !turn.ends.has(id)) turn.ends.set(id, "cancelled");
+      }
+      this.settle(s);
+    } catch (e) {
+      this.log(`queue lookup failed for ${threadId}: ${(e as Error).message}`);
+    }
   }
 
   private endTurn(s: Session, stop: string) {
@@ -1472,7 +1525,14 @@ export class Bridge {
         const failed = m.thread.status === "error" && (loading ? s.turn?.sent : m.events.some((e) => e.ev.t === "error" && e.seq > s.lastSeq));
         // A load replays the log as history; any other snapshot (the first subscribe of a new
         // thread, a reconnect) only carries events that may not have been sent on yet.
-        for (const e of m.events) this.onEvent(s, e, loading ? (loading.replay ? "replay" : "skip") : "live");
+        for (const e of m.events) {
+          // Snapshots merge adjacent queue updates. A gap at an empty queue means the last
+          // membership is unknown, even if we saw an older queue before disconnecting.
+          if (s.turn && e.ev.t === "queue" && !e.ev.items.length && e.seq > s.lastSeq + 1) {
+            s.turn.queue = { ids: [], state: "cleared", missingSeq: e.seq - 1 };
+          }
+          this.onEvent(s, e, loading ? (loading.replay ? "replay" : "skip") : "live");
+        }
         loading?.resolve();
         if (failed && s.turn) this.endTurn(s, "error");
         return;
@@ -1525,7 +1585,7 @@ export class Bridge {
     if (e.seq <= s.lastSeq) return;
     s.lastSeq = e.seq;
     const ev = e.ev;
-    if (ev.t === "user") this.follow(s, ev, how === "live");
+    if (ev.t === "user" || ev.t === "queue") this.follow(s, ev, how === "live");
     if (how === "skip") {
       if (ev.t === "tool") s.tools.add(ev.id);
       else if (ev.t === "turn_start" || ev.t === "turn_end") this.follow(s, ev, false);
@@ -1686,13 +1746,27 @@ export class Bridge {
           this.announce(s);
         }
         if (live && ev.status === "idle" && s.turn) {
+          // Stop clears the queue before cancelling the running turn. Idle confirms no queued
+          // turn followed. Keep the exact ids in case the prompt's HTTP answer is still in flight.
+          if (s.turn.queue?.state === "cancelled") {
+            const { ids, missingSeq } = s.turn.queue;
+            for (const id of ids) if (s.turn.logged.has(id)) s.turn.ends.set(id, "cancelled");
+            if (missingSeq) {
+              // An unmatched end here belongs to the preceding turn. Only read the missing
+              // membership when it is just four events from the end of this snapshot.
+              s.turn.loose = undefined;
+              if (missingSeq + 3 === e.seq && s.thread?.lastSeq === e.seq && s.turn.logged.size) {
+                void this.recoverCancelledQueue(s, s.turn, missingSeq);
+              }
+            }
+          }
+          s.turn.queue = undefined;
           s.turn.idle = true;
           if (s.turn.stop !== undefined) this.endTurn(s, s.turn.stop);
           else this.settle(s);
         }
         return;
-      // `queue` is the machine's own queue (cmux queues before the bridge), `resolved` a card
-      // answered (cmux knows its own answer), `resumed` the agent coming back by itself.
+      // `resolved` is a card cmux answered, `resumed` the agent coming back by itself.
     }
   }
 

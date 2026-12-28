@@ -89,7 +89,10 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
     /// The bands' sections, with the workspace list's place.
     public var layout: SidebarLayoutDocument
     /// Each machine's nodes in order, by session id.
-    public var machines: [String: [Node]]
+    public var machines: [String: [Node]] { didSet { guests = Self.guests(machines) } }
+    /// The loose workspaces another machine's list holds (`cmux ssh` puts its workspace right below the current one, as
+    /// Cmd-N does), by the session they run on: each one's item and the session whose list holds it.
+    public private(set) var guests: [String: [Guest]] = [:]
     /// The item that places each workspace (any section).
     public var items: [SidebarDocWorkspaceRef: String] { didSet { placedBySession = Self.placedBySession(items) } }
     /// The workspace ids `items` places, by session id: made with the projection (off the main thread where the
@@ -154,8 +157,16 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         layout = SidebarLayoutDocument(revision: revision, sections: sections)
         bandOrder = orders
         machines = wire.machines.mapValues { $0.map(Self.node) }
-        items = Dictionary(wire.items.map { ($0.ref, $0.item) }, uniquingKeysWith: { _, last in last })
-        placedBySession = Self.placedBySession(items)
+        guests = Self.guests(machines)
+        var mappedItems: [SidebarDocWorkspaceRef: String] = [:]
+        mappedItems.reserveCapacity(wire.items.count)
+        var placed: [String: Set<String>] = [:]
+        for member in wire.items {
+            mappedItems[member.ref] = member.item
+            placed[member.ref.sessionID, default: []].insert(member.ref.workspaceID)
+        }
+        items = mappedItems
+        placedBySession = placed
         machineSections = wire.machineSections
         machineOrder = wire.machineOrder
         unplaced = wire.unplaced
@@ -201,7 +212,7 @@ public nonisolated struct SidebarDocProjection: Hashable, Sendable {
         let title = label(item) ?? ref.value // a built-in or app takes its own title on the main actor (`arrange`)
         var iconAddress = item.iconURL
         if iconAddress == nil, case .url(let page, _) = item.body, let url = URL(string: page), let host = url.host, let scheme = url.scheme,
-           ["http", "https"].contains(scheme.lowercased()) {
+           SidebarUTF8Helpers.isHTTPOrHTTPS(scheme) {
             let shownHost = host.contains(":") ? "[\(host)]" : host // an IPv6 host takes brackets
             iconAddress = "\(scheme)://\(shownHost)\(url.port.map { ":\($0)" } ?? "")/favicon.ico" // the site's own until the item stores one
         }

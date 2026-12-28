@@ -97,12 +97,14 @@ public final class SystemNowPlaying: NowPlayingSource {
     /// The names of the apps that played, by bundle identifier. An app not found is looked up again
     /// next time (it may be installed since).
     private static var appNames: [String: String] = [:]
+    private static let maxCachedAppNames = 128
 
     /// The app that plays as the New Tab player's Open in names it: a browser's media helper
     /// names its browser. Looked up once per app (one Launch Services read).
     static func app(_ bundleIdentifier: String) -> SidebarNowPlaying.App? {
         if appNames[bundleIdentifier] == nil,
            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
+            if appNames.count >= Self.maxCachedAppNames { appNames.removeAll(keepingCapacity: true) }
             appNames[bundleIdentifier] = appName(FileManager.default.displayName(atPath: url.path))
         }
         guard let name = appNames[bundleIdentifier], !name.isEmpty else { return nil }

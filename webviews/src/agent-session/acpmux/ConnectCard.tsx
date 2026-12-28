@@ -14,7 +14,7 @@
 // card with `provider` in place of `family` (its mark, name, line and button), a status `pill` in the
 // head (shared/connect/ConnectPill.tsx), `details` under the line and `extra` controls after the
 // button (Disconnect behind its confirm, a pasted-key form).
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AgentMark } from "../shared/AgentMark";
 import { normalizeClaudeToken } from "../shared/claudeSetupToken";
 import { checkToken, connectRequest, refusalText, type ConnectPhase, type ConnectProgress } from "./claudeConnect";
@@ -53,6 +53,22 @@ const CODEX_PHASE: Record<ConnectPhase, ConnectPhase> = {
   saving: "saving",
 };
 const STEP: Record<ConnectPhase, number> = { starting: 1, signing_in: 2, saving: 3 };
+
+function runConnectBegin(onBegin: () => void | Promise<void>): Promise<void> {
+  try {
+    return Promise.resolve(onBegin());
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+function runPasteSave(onSave: (value: string, label?: string) => Promise<void>, value: string): Promise<void> {
+  try {
+    return Promise.resolve(onSave(value));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
 
 export function ConnectCard({
   family,
@@ -98,15 +114,35 @@ export function ConnectCard({
   const t = useT();
   const line = provider ? provider.line : family && t(LINE[family]);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const beginning = useRef(false);
+  const beginAttempt = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      beginAttempt.current += 1;
+      beginning.current = false;
+    };
+  }, []);
   const shownPhase = progress.phase && family === "codex" ? CODEX_PHASE[progress.phase] : progress.phase;
   const running = !done && shownPhase !== null;
   const error = running || done ? null : (progress.error ?? refusal);
   const begin = () => {
-    if (!onBegin) return;
+    if (!onBegin || running || done || beginning.current) return;
+    beginning.current = true;
+    const attempt = ++beginAttempt.current;
     setRefusal(null);
-    void Promise.resolve()
-      .then(onBegin)
-      .catch((failure: unknown) => setRefusal(refusalText(failure, t("picker.connectClaude.refused"))));
+    void runConnectBegin(onBegin).then(
+      () => {
+        if (beginAttempt.current === attempt) beginning.current = false;
+      },
+      (failure: unknown) => {
+        if (beginAttempt.current === attempt) beginning.current = false;
+        if (!mounted.current || beginAttempt.current !== attempt) return;
+        setRefusal(refusalText(failure, t("picker.connectClaude.refused")));
+      },
+    );
   };
   const status = done ? (
     <output className="acpmux-connect-card__status" data-state="done">
@@ -223,20 +259,37 @@ function PasteField({
   const [value, setValue] = useState("");
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const saving = useRef(false);
+  const saveAttempt = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      saveAttempt.current += 1;
+      saving.current = false;
+    };
+  }, []);
   const check = kind === "token" ? checkToken(value) : value.trim() ? "valid" : "empty";
   const summary = kind === "token" ? t("connect.pasteToken") : t("connect.apiKey");
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (check !== "valid" || pending) return;
+    if (check !== "valid" || saving.current || pending) return;
+    saving.current = true;
+    const attempt = ++saveAttempt.current;
     setPending(true);
     setRefusal(null);
     const clean = kind === "token" ? connectRequest(value, "").token : value.trim();
-    onSave(clean).then(
+    void runPasteSave(onSave, clean).then(
       () => {
+        if (saveAttempt.current === attempt) saving.current = false;
+        if (!mounted.current || saveAttempt.current !== attempt) return;
         setPending(false);
         setValue("");
       },
       (failure: unknown) => {
+        if (saveAttempt.current === attempt) saving.current = false;
+        if (!mounted.current || saveAttempt.current !== attempt) return;
         setPending(false);
         setRefusal(refusalText(failure, t("picker.connectClaude.refused")));
       },

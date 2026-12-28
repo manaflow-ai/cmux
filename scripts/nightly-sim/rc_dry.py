@@ -191,17 +191,17 @@ def stub_main(tool: str, args: list[str]) -> int:
                     url = url or a.lstrip("/")
                     i += 1
             url = url or ""
-            m = re.match(r"repos/[^/]+/[^/]+/git/refs?/heads/(.+)$", url)
+            m = _API_REFS_HEADS_RE.match(url)
             if m and method in ("PATCH", "POST"):
                 return write_ref(token, fields.get("sha", ""), f"refs/heads/{m.group(1)}")
-            if re.match(r"repos/[^/]+/[^/]+/git/refs$", url) and method == "POST":
+            if _API_REFS_POST_RE.match(url) and method == "POST":
                 return write_ref(token, fields.get("sha", ""), fields.get("ref", ""))
             if m and method == "DELETE":
                 if take("push") != "ok":
                     return done(1, err=HTTP_500)
                 st["branch"] = None
                 return done(0)
-            m2 = re.match(r"repos/[^/]+/[^/]+/(?:commits|branches)/(.+)$", url)
+            m2 = _API_COMMITS_RE.match(url)
             if m2 and method == "GET":
                 sha = st["tip"] if m2.group(1) == "feat-cmux-next" else (st["branch"] if m2.group(1) == BRANCH else None)
                 if not sha:
@@ -212,7 +212,7 @@ def stub_main(tool: str, args: list[str]) -> int:
                 if not sha:
                     return done(1, err="gh: Not Found (HTTP 404)")
                 return done(0, sha + "\n" if query else json.dumps({"object": {"sha": sha, "type": "commit"}}) + "\n")
-            m = re.match(r"repos/[^/]+/[^/]+/contents/([^?]+)\?ref=(.+)$", url)
+            m = _API_CONTENTS_RE.match(url)
             if m:
                 if take("contents") == "rate-limited":
                     return done(1, err=RATE_LIMITED)
@@ -241,6 +241,11 @@ def on_of(wf: dict) -> dict:
     return on if isinstance(on, dict) else {k: {} for k in ([on] if isinstance(on, str) else on)}
 
 
+_API_REFS_HEADS_RE = re.compile(r"repos/[^/]+/[^/]+/git/refs?/heads/(.+)$")
+_API_REFS_POST_RE = re.compile(r"repos/[^/]+/[^/]+/git/refs$")
+_API_COMMITS_RE = re.compile(r"repos/[^/]+/[^/]+/(?:commits|branches)/(.+)$")
+_API_CONTENTS_RE = re.compile(r"repos/[^/]+/[^/]+/contents/([^?]+)\?ref=(.+)$")
+_SHA_MASK_RE = re.compile(r"[0-9a-f]{12,40}")
 _GIT_PUSH_RE = re.compile(r"\bgit\b[^\n]*\bpush\b")
 _GH_WORKFLOW_RUN_RE = re.compile(r"\bgh workflow run\b")
 _GH_WORKFLOW_RUN_ARGS_RE = re.compile(r"gh workflow run (\S+)([^\n]*)")
@@ -251,28 +256,54 @@ _YAML_TOP_NAME_RE = re.compile(r"(?m)^name\s*:\s*(.+?)$")
 
 
 def _fast_workflow_name(path: Path) -> str | None:
-    """Read only the head of a workflow YAML to extract its top-level `name:` scalar without full YAML parsing."""
+    """Read only the head of a workflow YAML via raw fd syscalls (no fstat/ioctl/lseek) to extract top-level `name:`."""
     try:
-        with open(path, "rb") as fh:
-            head = fh.read(4096).decode("utf-8", errors="replace")
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            raw = os.read(fd, 4096)
+            head = raw.decode("utf-8", errors="replace")
+            m = _YAML_TOP_NAME_RE.search(head)
+            if (not m or m.end() == len(head)) and len(raw) == 4096:
+                # Some workflows carry >4 KiB of header comments before `name:`; keep reading on the open fd.
+                chunks = [raw]
+                while True:
+                    more = os.read(fd, 16384)
+                    if not more:
+                        break
+                    chunks.append(more)
+                    head = b"".join(chunks).decode("utf-8", errors="replace")
+                    m = _YAML_TOP_NAME_RE.search(head)
+                    if m and m.end() < len(head):
+                        break
+        finally:
+            os.close(fd)
     except OSError:
         return None
-    m = _YAML_TOP_NAME_RE.search(head)
     if m:
         val = m.group(1).strip()
         if not val or val[0] in ("|", ">", "&", "*", "!", "{", "["):
             pass
-        elif val[0] == "'" and len(val) >= 2 and val.endswith("'") and "'" not in val[1:-1]:
-            return val[1:-1]
-        elif val[0] == '"' and len(val) >= 2 and val.endswith('"') and "\\" not in val[1:-1] and '"' not in val[1:-1]:
-            return val[1:-1]
-        elif val[0] not in ("'", '"'):
+        elif val[0] == "'":
+            end_q = val.find("'", 1)
+            if end_q != -1:
+                rest = val[end_q + 1:].strip()
+                if not rest or rest.startswith("#"):
+                    return val[1:end_q]
+        elif val[0] == '"':
+            end_q = val.find('"', 1)
+            if end_q != -1 and "\\" not in val[1:end_q]:
+                rest = val[end_q + 1:].strip()
+                if not rest or rest.startswith("#"):
+                    return val[1:end_q]
+        else:
             # Strip trailing inline comment (` # ...`) if present
             idx = val.find(" #")
             if idx != -1:
                 val = val[:idx].rstrip()
             if val and not any(ch in val for ch in (":", "\t")):
                 return val
+    elif "<<" not in head and '"name"' not in head and "'name'" not in head and "\nname:" not in head and not head.startswith("name:"):
+        return None
     try:
         loaded = sim.load_yaml(path) or {}
         got = loaded.get("name")
@@ -779,7 +810,7 @@ def run_all(root: Path, wf: dict, overlay_root: Path | None = None) -> tuple[lis
 
 
 def key_of(finding: dict) -> str:
-    return f"{finding['rule']}|{finding.get('where', '')}|{re.sub(r'[0-9a-f]{12,40}', 'SHA', finding['message'])}"
+    return f"{finding['rule']}|{finding.get('where', '')}|{_SHA_MASK_RE.sub('SHA', finding['message'])}"
 
 
 def main(argv: list[str] | None = None) -> int:

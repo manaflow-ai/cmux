@@ -13,6 +13,9 @@ import { Button } from "../../ui/Button";
 import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { useLasting } from "../../ui/lasting";
 import { intl } from "../../ui/intl";
+import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../../ui/spinnerClock";
+import { isPageHidden } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { ChiefUsagePage } from "./ChiefUsagePage";
 import { creditBalance, MODEL_METERS, type BillingMeter, type BillingStore, type BillingSummary } from "./billing";
@@ -36,17 +39,14 @@ export function UsageBillingPage({
   const chiefSnapshot = useSyncExternalStore(chief.subscribe, chief.getSnapshot, chief.getSnapshot);
   const [tab, setTab] = useState<"plan" | "models" | "cloud">("plan");
 
-  // Back from Stripe Checkout or the billing portal in the browser: read the plan again, once, and only after
-  // the page really was in the background or hidden (BillingStore.reloadIfAway throttles it to one in 30 s).
   useEffect(() => {
-    const changed = () => {
-      if (document.visibilityState === "hidden" || !document.hasFocus()) billing.leave();
-      else billing.reloadIfAway();
-    };
+    const changed = () => (isPageHidden(document) || !document.hasFocus() ? billing.leave() : billing.reloadIfAway());
     window.addEventListener("focus", changed);
     window.addEventListener("blur", changed);
     document.addEventListener("visibilitychange", changed);
+    const stopHidden = observeRootAttributes(document, [PAGE_HIDDEN_ATTRIBUTE], changed);
     return () => {
+      stopHidden();
       window.removeEventListener("focus", changed);
       window.removeEventListener("blur", changed);
       document.removeEventListener("visibilitychange", changed);

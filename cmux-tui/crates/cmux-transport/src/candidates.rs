@@ -31,7 +31,14 @@ pub enum CandidateError {
 /// address its family (4 or 6), its address bytes and its port.
 pub fn encode_candidates(addresses: &[SocketAddr]) -> Vec<u8> {
     let addresses = addresses.get(..MAX_CANDIDATES).unwrap_or(addresses);
-    let mut bytes = Vec::with_capacity(5 + addresses.len() * 19);
+    let total = addresses.iter().fold(5usize, |acc, addr| {
+        let addr_len = match addr.ip() {
+            IpAddr::V4(_) => 7usize,
+            IpAddr::V6(_) => 19usize,
+        };
+        acc.saturating_add(addr_len)
+    });
+    let mut bytes = Vec::with_capacity(total);
     bytes.extend_from_slice(&MAGIC);
     bytes.push(addresses.len() as u8);
     for address in addresses {

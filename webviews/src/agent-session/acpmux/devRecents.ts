@@ -13,9 +13,13 @@ const DEMO: Combo[] = [
   { harness: "codex", model: "qwen3-coder", effort: "low", effortName: "Low" },
 ];
 
+const DEMO_RAW = JSON.stringify(DEMO);
+
 export function seedDevRecents(): void {
   try {
-    localStorage.setItem("cmux.acpmux.recentModels", JSON.stringify(DEMO));
+    if (localStorage.getItem("cmux.acpmux.recentModels") !== DEMO_RAW) {
+      localStorage.setItem("cmux.acpmux.recentModels", DEMO_RAW);
+    }
   } catch {
     // Blocked storage: the picker opens without recents.
   }

@@ -1,3 +1,5 @@
+import { isPageHidden } from "../../ui/visibleInterval";
+
 /** The longest a page whose frames stall holds work for its next paint. */
 export const AFTER_PAINT_CAP_MS = 100;
 
@@ -18,7 +20,7 @@ export function afterNextPaint(run: () => void): () => void {
     cancel();
     run();
   };
-  const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+  const hidden = typeof document !== "undefined" && isPageHidden();
   if (typeof requestAnimationFrame === "undefined" || hidden) timers.push(setTimeout(finish, 0));
   else {
     frame = requestAnimationFrame(() => {

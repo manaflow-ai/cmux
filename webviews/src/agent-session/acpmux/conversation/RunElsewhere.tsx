@@ -79,14 +79,16 @@ function useOfferNow(runs: Runs | undefined, toolCallId: string, command: string
 
 /** Opens the panel: reads what would go, then shows it. */
 function openPanel(runs: Runs, toolCallId: string, command: string) {
-  runs.store.set(toolCallId, { phase: "loading" });
+  if (runs.store.get(toolCallId)?.phase === "loading") return;
+  const loadingState: RunState = { phase: "loading" };
+  runs.store.set(toolCallId, loadingState);
   runs.client.plan(command).then(
     (plan) => {
-      if (runs.store.get(toolCallId)?.phase !== "loading") return;
+      if (runs.store.get(toolCallId) !== loadingState) return;
       runs.store.set(toolCallId, afterPlan(plan, lastMachine));
     },
     (error: unknown) => {
-      if (runs.store.get(toolCallId)?.phase !== "loading") return;
+      if (runs.store.get(toolCallId) !== loadingState) return;
       runs.store.set(toolCallId, afterPlanError(runs, error));
     },
   );
@@ -142,6 +144,17 @@ export function RunElsewhereChip({
           data-find-skip
           onClick={open}
           onKeyDown={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            ) {
+              return;
+            }
             if (event.key === "Enter" || event.key === " ") open(event);
           }}
         >
@@ -192,29 +205,51 @@ function RunElsewherePanel({
   const t = useT();
   const { plan, machine, send } = run;
   const tree = plan.tree;
-  const update = (patch: Partial<typeof run>) => runs.store.set(toolCallId, { ...run, ...patch });
-  const close = () => runs.store.set(toolCallId, undefined);
+  const startingRef = useRef(false);
+  const update = (patch: Partial<typeof run>) => {
+    if (run.starting || startingRef.current) return;
+    runs.store.set(toolCallId, { ...run, ...patch });
+  };
+  const close = () => {
+    startingRef.current = false;
+    runs.store.set(toolCallId, undefined);
+  };
   const start = () => {
-    if (!machine || !tree || run.starting) return;
-    update({ starting: true, error: undefined });
+    const live = runs.store.get(toolCallId);
+    if (!machine || !tree || run.starting || startingRef.current || (live?.phase === "choosing" && live.starting)) {
+      return;
+    }
+    startingRef.current = true;
+    const nextChoosing: Extract<RunState, { phase: "choosing" }> = { ...run, starting: true, error: undefined };
+    runs.store.set(toolCallId, nextChoosing);
     lastMachine = machine;
     runs.client.start(command, machine, tree.digest, send).then(
-      (task) => runs.store.set(toolCallId, { phase: "running", machine, taskId: task.id, output: "" }),
-      (error: unknown) =>
-        runs.store.set(toolCallId, { ...run, starting: false, error: String((error as Error)?.message ?? error) }),
+      (task) => {
+        startingRef.current = false;
+        if (runs.store.get(toolCallId) !== nextChoosing) return;
+        runs.store.set(toolCallId, { phase: "running", machine, taskId: task.id, output: "" });
+      },
+      (error: unknown) => {
+        startingRef.current = false;
+        if (runs.store.get(toolCallId) !== nextChoosing) return;
+        runs.store.set(toolCallId, {
+          ...nextChoosing,
+          starting: false,
+          error: String((error as Error)?.message ?? error),
+        });
+      },
     );
   };
-  const going = tree?.files.filter((f) => !f.secret || send.includes(f.path)) ?? [];
+  const sendSet = send.length > 0 ? new Set(send) : undefined;
+  const going = tree?.files.filter((f) => !f.secret || sendSet?.has(f.path)) ?? [];
   const secrets = tree?.files.filter((f) => f.secret) ?? [];
   const ready = plan.eligible && Boolean(machine) && Boolean(tree) && !run.starting;
   // The chip that opened the panel is gone, so the focus moves in: Return and Escape work at once.
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    const form = formRef.current;
-    const first = ["input:checked:not(:disabled)", ".cv-run-elsewhere__run:not(:disabled)", "button:not(:disabled)"]
-      .map((selector) => form?.querySelector<HTMLElement>(selector))
-      .find(Boolean);
-    first?.focus({ preventScroll: true });
+    const pick = (s: string) => formRef.current?.querySelector<HTMLElement>(s);
+    const el = pick("input:checked:not(:disabled)") ?? pick(".cv-run-elsewhere__run:not(:disabled)");
+    (el ?? pick("button:not(:disabled)"))?.focus({ preventScroll: true });
   }, []);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from any of its controls.
@@ -227,7 +262,19 @@ function RunElsewherePanel({
         if (ready) start();
       }}
       onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        ) {
+          return;
+        }
         if (event.key === "Escape") {
+          event.preventDefault();
           event.stopPropagation();
           close();
         }
@@ -255,7 +302,7 @@ function RunElsewherePanel({
                 name={`run-elsewhere-${toolCallId}`}
                 value={m.name}
                 checked={m.name === machine}
-                disabled={!m.ok}
+                disabled={!m.ok || Boolean(run.starting)}
                 onChange={() => update({ machine: m.name })}
               />
               <Icon name="machine.remote" size={CHIP_ICON} row fit />
@@ -289,7 +336,8 @@ function RunElsewherePanel({
                   <input
                     type="checkbox"
                     aria-label={f.path}
-                    checked={send.includes(f.path)}
+                    checked={sendSet?.has(f.path) ?? false}
+                    disabled={Boolean(run.starting)}
                     onChange={(event) =>
                       update({
                         send: event.target.checked ? [...send, f.path] : send.filter((p) => p !== f.path),

@@ -1,6 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextControl
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 /// `agent.chat.perf` on the app control socket (`cmux app chat perf --tab <tab> --seconds <S>`,

@@ -1,6 +1,6 @@
 @testable import CmuxNextMacScreen
 import CmuxNextDevices
-import CmuxNextSettings
+import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 import Testing
@@ -18,7 +18,7 @@ struct MacScreenUnseenConnectTests {
         return MacScreenPages(store: MacScreenStore(file: file), work: BackgroundWork())
     }
 
-    private func row(_ pages: MacScreenPages, tab: String) throws -> [String: CmuxNextSettings.JSONValue] {
+    private func row(_ pages: MacScreenPages, tab: String) throws -> [String: CmuxNextPageContract.JSONValue] {
         let answer = pages.stateAnswer(["tab": .string(tab)])
         return try #require(answer.objectValue?["tabs"]?.arrayValue?.first?.objectValue)
     }
@@ -81,7 +81,7 @@ struct MacScreenUnseenConnectTests {
         let error = try #require(refused["error"]?.stringValue)
         #expect(error.contains("Not Signed In") && error.contains("Sign in to cmux"))
         // The frame size and time to first frame stay in the same row.
-        #expect(refused["frame"]?.stringValue != nil && refused["first_frame_ms"] == CmuxNextSettings.JSONValue.null)
+        #expect(refused["frame"]?.stringValue != nil && refused["first_frame_ms"] == CmuxNextPageContract.JSONValue.null)
         pages.tabClosed("a")
     }
 

@@ -1,5 +1,5 @@
 public import AppKit
-public import CmuxNextDaemon
+public import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextImportSuggestions
 import Foundation
@@ -59,13 +59,13 @@ extension CmuxToastCenter {
 extension ClassicImportPreview {
     /// What Leo's NIGHTLY found: 8 workspaces, 2 browser tabs and 1 agent chat, saved today at 1:47 PM.
     public static var leoGallery: ClassicImportPreview {
-        ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 8, browserTabs: 2, agentChats: 1),
+        ClassicImportPreview(counts: ClassicImportReplyPreview(workspaces: 8, browserTabs: 2, agentChats: 1),
                              bundleID: "com.cmuxterm.app", savedAt: todayAt(hour: 13, minute: 47), classicRunning: false)
     }
 
     /// Every caution at once: classic still open, Cloud VM workspaces left, an interrupted run's workspaces replaced.
     public static var cautionsGallery: ClassicImportPreview {
-        ClassicImportPreview(counts: ClassicImportReply.Preview(workspaces: 12, skippedCloudVMs: 2, cleanupWorkspaces: 3, browserTabs: 5,
+        ClassicImportPreview(counts: ClassicImportReplyPreview(workspaces: 12, skippedCloudVMs: 2, cleanupWorkspaces: 3, browserTabs: 5,
                                                                 localFilePages: 1, sshWorkspaces: 2, agentChats: 4),
                              bundleID: "com.cmuxterm.app.nightly", savedAt: todayAt(hour: 9, minute: 5), classicRunning: true)
     }

@@ -11,6 +11,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
 import { Disclosure } from "../../../ui/Disclosure";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
 import { useStore, useSettingsSelector } from "../context";
@@ -50,13 +52,13 @@ export function BillingCard() {
   useEffect(() => {
     if (explicitlySignedOut) return;
     const focused = () => {
-      if (document.visibilityState === "visible") void refetch();
+      if (!isPageHidden(document)) void refetch();
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [explicitlySignedOut, refetch]);
 

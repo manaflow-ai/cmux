@@ -275,6 +275,10 @@ impl Hub {
         paced: bool,
         hint: Option<u64>,
     ) -> bool {
+        // Starting the Ollama harness starts Ollama itself: only a chat the person sends does.
+        if spec.draft.family.as_deref() == Some(crate::ollama::PROFILE) {
+            return false;
+        }
         let harness_epoch =
             expected_epoch.unwrap_or_else(|| self.pool_harness_gen(&spec.key.harness));
         // MDM's off as this pooled start begins: its one read, first, before any await or pool

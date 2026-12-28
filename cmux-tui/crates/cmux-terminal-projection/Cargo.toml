@@ -43,13 +43,3 @@ path = "tests/feed_throughput.rs"
 [[test]]
 name = "instant_perf"
 path = "tests/instant_perf.rs"
-
-# referenced by --test in CI/scripts; owns submodule(s): resize
-[[test]]
-name = "parity"
-path = "tests/parity.rs"
-
-# referenced by --test in CI/scripts
-[[test]]
-name = "projection"
-path = "tests/projection.rs"

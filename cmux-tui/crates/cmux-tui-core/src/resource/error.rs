@@ -235,7 +235,7 @@ pub(crate) fn is_catalog_error_code(code: &str) -> bool {
 /// read. Its `operations` are most of its 1.2 MB, and as parsed values they took about
 /// 3.5 MB of every daemon's idle heap for nothing; of its 361 `types` the error
 /// contracts reach 5, and the others held another 2.5 MB.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(super) struct ErrorCatalog {
     pub(super) errors: Value,
     pub(super) types: Map<String, Value>,
@@ -279,10 +279,13 @@ fn collect_type_refs(value: &Value, names: &mut Vec<String>) {
 }
 
 fn parse_error_catalog() -> ErrorCatalog {
-    serde_json::from_str::<ErrorCatalog>(include_str!(
-        "../../../../spec/resource-operations-v2.json"
-    ))
-    .expect("checked-in resource operation catalog")
+    serde_json::from_str::<ErrorCatalog>(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "cmux-tui-core: embedded resource-operations-v2.json failed to parse: {error}"
+            );
+            ErrorCatalog::default()
+        })
 }
 
 pub(super) fn error_catalog() -> &'static ErrorCatalog {

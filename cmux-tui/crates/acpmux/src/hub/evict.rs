@@ -462,16 +462,13 @@ impl Hub {
         now: u64,
         after: u64,
     ) -> Option<&'static str> {
-        let checks: [(&'static str, &dyn Fn() -> bool); 24] = [
+        let checks: [(&'static str, &dyn Fn() -> bool); 25] = [
             ("recently active", &|| {
-                session.last_active.load(Ordering::SeqCst).saturating_add(after) > now
+                let last = session.last_active.load(Ordering::SeqCst);
+                last != 0 && last.saturating_add(after) > now
             }),
-            ("awake", &|| {
-                let status = session.status();
-                !(status == SessionStatus::Closed
-                    || (status == SessionStatus::Idle
-                        && session.hibernated_at.load(Ordering::SeqCst) != 0))
-            }),
+            ("loading logs", &|| !self.logs_loaded()),
+            ("awake", &|| !matches!(session.status(), SessionStatus::Closed | SessionStatus::Idle)),
             ("hub stopping", &|| self.stopping.load(Ordering::SeqCst)),
             ("has an agent", &|| !session.child.try_lock().is_ok_and(|c| c.is_none())),
             ("attached", &|| session.attached.load(Ordering::SeqCst) != 0),
@@ -492,14 +489,24 @@ impl Hub {
             ("secret wait", &|| self.secrets.waiting_in(&session.id)),
             ("work below", &|| self.holds_work_below_read(session)),
             ("continuation", &|| self.continuation_pending(session)),
-            ("moving", &|| !session.moving.lock().is_ok_and(|m| m.is_none())),
+            ("moving", &|| {
+                let marked = !session.moving.lock().is_ok_and(|m| m.is_none());
+                // A committed move closed the session and recorded `moved_to`; rehydration
+                // restores the `MOVED_AWAY` freeze from metadata (`hub/install.rs`).
+                marked
+                    && !(session.status() == SessionStatus::Closed
+                        && session.read_meta(|m| m.moved_to.is_some()))
+            }),
             ("loading", &|| session.loading.load(Ordering::SeqCst)),
             ("restoring", &|| session.restoring.load(Ordering::SeqCst)),
             ("closing", &|| session.closing.load(Ordering::SeqCst)),
             ("purging", &|| session.purging.load(Ordering::SeqCst)),
             ("unflushed", &|| !session.unflushed.lock().is_ok_and(|u| u.is_empty())),
             ("parked", &|| !session.parked.lock().is_ok_and(|p| p.is_none())),
-            ("watching", &|| session.read_meta(|m| m.watching.is_some())),
+            ("watching", &|| {
+                // `watch_tick` never watches closed sessions (`hub/watch_tick.rs`).
+                session.read_meta(|m| m.status != SessionStatus::Closed && m.watching.is_some())
+            }),
             ("tag expiry", &|| {
                 session.read_meta(|m| views::next_tag_expiry(m, crate::store::now_ms()).is_some())
             }),
@@ -516,13 +523,19 @@ impl Hub {
     /// wakeups/s idle in the n=100 bench). Only when the last pass stopped at [`EVICT_AT_ONCE`] do
     /// past deadlines wake it at once.
     pub(super) fn next_evict_deadline(&self) -> Option<std::time::Duration> {
-        let now = std::time::Duration::from_nanos(self.clock_now());
+        let now_ns = self.clock_now();
+        let now = std::time::Duration::from_nanos(now_ns);
         // With a cap set, look at the count every [`CAP_LOOK`].
         let cap_look = self.evicted.cap().map(|_| now + CAP_LOOK);
+        if !self.logs_loaded() {
+            return cap_look;
+        }
         let Some(after) = self.evicted.after() else { return cap_look };
+        let after_ns = u64::try_from(after.as_nanos()).unwrap_or(u64::MAX);
+        let overflow_retry = self.evicted.overflow_retry.load(Ordering::Relaxed);
         let retry = if self.evicted.more_due.load(Ordering::Relaxed) {
             now
-        } else if self.evicted.overflow_retry.load(Ordering::Relaxed) {
+        } else if overflow_retry {
             now + after.min(CAP_LOOK)
         } else {
             now + after
@@ -533,10 +546,16 @@ impl Hub {
             .filter(|s| s.attached.load(Ordering::Relaxed) == 0)
             .map(|s| {
                 let since = s.last_active.load(Ordering::Relaxed);
-                std::time::Duration::from_nanos(since.max(s.evict_tried_at.load(Ordering::Relaxed)))
-                    + after
+                let tried = s.evict_tried_at.load(Ordering::Relaxed);
+                if since == 0 && tried == 0 {
+                    // Untried startup-stale sessions leave immediately once evictable, without
+                    // spinning on kept sessions (e.g. open watches) or bypassing overflow pacing.
+                    if !overflow_retry && self.evictable(s, now_ns, after_ns) { now } else { retry }
+                } else {
+                    let due = std::time::Duration::from_nanos(since.max(tried)) + after;
+                    if due > now { due } else { retry }
+                }
             })
-            .map(|due| if due > now { due } else { retry })
             .chain(cap_look)
             .min()
     }
@@ -584,7 +603,10 @@ impl Hub {
         let mut due: Vec<Arc<Session>> = self
             .session_handles()
             .into_iter()
-            .filter(|s| s.evict_tried_at.load(Ordering::Relaxed).saturating_add(after) <= now)
+            .filter(|s| {
+                let tried = s.evict_tried_at.load(Ordering::Relaxed);
+                tried == 0 || tried.saturating_add(after) <= now
+            })
             .filter(|s| self.evictable(s, now, after))
             .collect();
         // The least recently tried go first (never tried: 0), so more than a batch of kept
@@ -601,7 +623,7 @@ impl Hub {
         let evicted = due
             .into_iter()
             .map(|s| {
-                s.evict_tried_at.store(now, Ordering::Relaxed);
+                s.evict_tried_at.store(now.max(1), Ordering::Relaxed);
                 let id = s.id.clone();
                 self.evict(s, now, after)
                     .inspect_err(|why| tracing::debug!(session = %id, %why, "kept in memory"))
@@ -654,8 +676,12 @@ impl Hub {
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.forget_read_profile(&id);
         self.store.forget_evicted(&id);
         self.chat_activity_cache.invalidate();
+        // Evicted rows are served from the packed `Evicted` tier; drop any uncompressed list/full
+        // copies `own_row_text` cached in `closed_summary_cache` / `live_row_cache`.
+        self.remove_cached_closed_summary(&id);
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");
         Ok(())

@@ -2,12 +2,9 @@
 //! clock: the long-term credential exchange, integrity checks, refresh
 //! before expiry, channels, and hostile input that must not panic or loop.
 
-#[path = "support/stun.rs"]
-mod stun;
-
+use crate::stun::*;
 use cmux_rd_link::turn::{TurnClient, TurnError, TurnEvent, TurnReceive};
 use std::net::SocketAddr;
-use stun::*;
 
 const USER: &str = "alice";
 const PASS: &str = "secret";

@@ -3,7 +3,7 @@
 // first arms the stop, and the composer's Stop keeps its glyph, takes the accent and is named
 // "Press Esc again to stop"; a second inside the window stops the turn. Any other key, a click, focus moving or the
 // window ending disarms it and puts Stop back.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /// How long after the first Esc a second one still stops the turn: browser focus mode's Esc Esc
 /// window (plans/cmux-next/focus.md, `KeyRouter.routesFocusModeEscape`).
@@ -70,7 +70,6 @@ export function useEscapeStop({
   const armedAt = useRef<number | undefined>(undefined);
   const [armed, setArmed] = useState<number | undefined>(undefined);
   const latest = useRef({ stoppable, onStop });
-  latest.current = { stoppable, onStop };
 
   const disarm = () => {
     if (armedAt.current === undefined) return;
@@ -85,9 +84,12 @@ export function useEscapeStop({
     if (result.stop) latest.current.onStop();
   };
   const pressRef = useRef(press);
-  pressRef.current = press;
   const disarmRef = useRef(disarm);
-  disarmRef.current = disarm;
+  useLayoutEffect(() => {
+    latest.current = { stoppable, onStop };
+    pressRef.current = press;
+    disarmRef.current = disarm;
+  });
 
   // A turn that ends (or a prompt typed, which hides Stop) takes the arm with it, and so does a
   // switch to another chat (the composer stays mounted across sessions).
@@ -115,7 +117,15 @@ export function useEscapeStop({
     if (armed === undefined) return;
     const doc = document;
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" && !MODIFIERS.has(event.key)) disarmRef.current();
+      const isPlainEscape =
+        event.key === "Escape" &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey;
+      if (!isPlainEscape && !MODIFIERS.has(event.key)) disarmRef.current();
     };
     const other = () => disarmRef.current();
     // ui-allow: any key between the two presses disarms the stop, wherever focus is; no src/ui widget watches the page's keys.

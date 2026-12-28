@@ -37,9 +37,13 @@ Needs fontTools and brotli. Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import io
 import json
+import multiprocessing
+import os
+import sys
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -75,27 +79,97 @@ class LineBox:
         return self.ascender - self.descender
 
 
-def load_source(source: dict) -> TTFont:
+_SOURCE_BYTES_CACHE: dict[tuple[str, str, str], bytes] = {}
+
+
+def _load_source_bytes(source: dict) -> bytes:
+    want = source.get("sha256") or ""
+    member = source.get("member") or ""
     if "path" in source:
-        data = (REPO / source["path"]).read_bytes()
-    else:
-        url = source["url"]
+        src_path = REPO / source["path"]
+        cache_key = (f"path:{src_path}", want, member)
+        data = _SOURCE_BYTES_CACHE.get(cache_key)
+        if data is None:
+            raw = src_path.read_bytes()
+            if want and hashlib.sha256(raw).hexdigest() != want:
+                raise SystemExit(f"{source}: sha256 does not match {want}")
+            if member:
+                with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                    raw = archive.read(member)
+            data = _SOURCE_BYTES_CACHE[cache_key] = raw
+        return data
+    url = source["url"]
+    cache_key = (f"url:{url}", want, member)
+    data = _SOURCE_BYTES_CACHE.get(cache_key)
+    if data is None:
         cache = CACHE / hashlib.sha256(url.encode()).hexdigest()[:16] / url.rsplit("/", 1)[1]
         if not cache.exists():
             cache.parent.mkdir(parents=True, exist_ok=True)
             request = urllib.request.Request(url, headers={"User-Agent": "cmux-fonts-build"})
             with urllib.request.urlopen(request) as response:
                 cache.write_bytes(response.read())
-        data = cache.read_bytes()
-    want = source.get("sha256")
-    if want and hashlib.sha256(data).hexdigest() != want:
-        raise SystemExit(f"{source}: sha256 does not match {want}")
-    if "member" in source:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            data = archive.read(source["member"])
-    font = TTFont(io.BytesIO(data), recalcTimestamp=False)  # reproducible files
+        raw = cache.read_bytes()
+        if want and hashlib.sha256(raw).hexdigest() != want:
+            raise SystemExit(f"{source}: sha256 does not match {want}")
+        if member:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                raw = archive.read(member)
+        data = _SOURCE_BYTES_CACHE[cache_key] = raw
+    return data
+
+
+def load_source(source: dict) -> TTFont:
+    font = TTFont(io.BytesIO(_load_source_bytes(source)), recalcTimestamp=False)  # reproducible files
     font.flavor = None
     return font
+
+
+def _save_face(face: dict, font: TTFont, info: dict, out: Path, ttf: bool) -> dict:
+    stem = info["ps"]
+    if ttf:
+        font.flavor = None
+        font.save(out / f"{stem}.ttf")
+    font.flavor = "woff2"
+    path = out / f"{stem}.woff2"
+    buf = io.BytesIO()
+    font.save(buf)
+    data = buf.getvalue()
+    path.write_bytes(data)
+    return {
+        "name": face["name"],
+        "role": face["role"],
+        "file": path.name,
+        "bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "base": face["base"],
+        "axes": [[a.axisTag, a.minValue, a.defaultValue, a.maxValue] for a in font["fvar"].axes]
+        if "fvar" in font
+        else [],
+        **info,
+    }
+
+
+def _worker_build_and_save(args: tuple) -> dict:
+    spec, face, box, family_x, out, ttf = args
+    font, info = build_face(spec, face, box, family_x)
+    return _save_face(face, font, info, out, ttf)
+
+
+def _worker_build_stage1(args: tuple) -> tuple[bytes, dict, tuple[int, int]]:
+    spec, face, family_x = args
+    font, info = build_face(spec, face, None, family_x)
+    bounds = ink_bounds(font)
+    buf = io.BytesIO()
+    font.flavor = None
+    font.save(buf)
+    return buf.getvalue(), info, bounds
+
+
+def _worker_finalize_face(args: tuple) -> dict:
+    face, ttf_bytes, info, box, out, ttf = args
+    font = TTFont(io.BytesIO(ttf_bytes), recalcTimestamp=False)
+    set_line_box(font, box)
+    return _save_face(face, font, info, out, ttf)
 
 
 def reload(font: TTFont) -> TTFont:
@@ -172,14 +246,19 @@ def ink_bounds(font: TTFont) -> tuple[int, int]:
     """Lowest and highest ink of the cut font at its default location, from the glyphs themselves (head's
     bounds are stale until the font is saved)."""
     glyf = font["glyf"]
-    lows, highs = [0], [0]
+    low = 0
+    high = 0
     for name in font.getGlyphOrder():
         glyph = glyf[name]
         glyph.recalcBounds(glyf)
         if glyph.numberOfContours:
-            lows.append(glyph.yMin)
-            highs.append(glyph.yMax)
-    return min(lows), max(highs)
+            ymin = glyph.yMin
+            ymax = glyph.yMax
+            if ymin < low:
+                low = ymin
+            if ymax > high:
+                high = ymax
+    return low, high
 
 
 def referenced_name_ids(font: TTFont) -> set[int]:
@@ -257,7 +336,10 @@ def rename(font: TTFont, family: str, face: dict, notice: str, reserved: list[st
 def build_face(spec: dict, face: dict, box: LineBox | None, family_x: float | None) -> tuple[TTFont, dict]:
     import vertical  # this directory
 
-    font = reload(limit_axes(load_source(face["source"]), face.get("axes", {})))
+    font = load_source(face["source"])
+    axes = face.get("axes", {})
+    if axes and "fvar" in font:
+        font = reload(limit_axes(font, axes))
     subset(font, face.get("extra_codepoints", []))
     scale = face.get("scale", 1.0)
     cap = face.get("cap")  # "uniform" or "vertical": reach the family's cap height (spec "cap_height")
@@ -268,13 +350,20 @@ def build_face(spec: dict, face: dict, box: LineBox | None, family_x: float | No
         scale = spec["cap_height"] / (vertical.match_cap(font) * 1000 / font["head"].unitsPerEm)
     to_em(font, scale)
     font = reload(font)
+    mutated = False
     if cap == "vertical":
         scale = spec["cap_height"] / vertical.match_cap(font)
         vertical.scale_vertical(font, scale)
+        mutated = True
     if face.get("lowercase"):
         vertical.set_lowercase(font, spec["x_height"], spec["ascender"], spec["descender"])
-    vertical.track(font, face.get("tracking", 0))
-    font = reload(font)
+        mutated = True
+    tracking = face.get("tracking", 0)
+    if tracking:
+        vertical.track(font, tracking)
+        mutated = True
+    if mutated:
+        font = reload(font)
     if spec.get("signature"):
         from signature import apply_signature  # this directory; a separate step so bases stay swappable
 
@@ -304,41 +393,47 @@ def build(spec_path: Path, out: Path, ttf: bool) -> dict:
         if face["role"] not in ROLES:
             raise SystemExit(f"{face['name']}: role {face['role']!r} is not one of {ROLES}")
     family_x = spec.get("x_height")
-    # Two passes: the first measures each face's ink after its scale and cut, the second sets the box the
-    # family agrees on (unless the spec fixes one).
-    box = None if "line_box" not in spec else family_line_box(spec, [])
-    if box is None:
-        box = family_line_box(spec, [build_face(spec, face, None, family_x)[0] for face in faces])
     out.mkdir(parents=True, exist_ok=True)
-    manifest = {"family": spec["family"], "line_box": [box.ascender, box.descender], "faces": []}
+    # Pre-warm shared source bytes before optional fork so workers share cached sources via COW.
     for face in faces:
-        font, info = build_face(spec, face, box, family_x)
-        stem = info["ps"]
-        written = []
-        if ttf:
-            font.flavor = None
-            font.save(out / f"{stem}.ttf")
-            written.append(f"{stem}.ttf")
-        font.flavor = "woff2"
-        path = out / f"{stem}.woff2"
-        font.save(path)
-        data = path.read_bytes()
-        manifest["faces"].append(
-            {
-                "name": face["name"],
-                "role": face["role"],
-                "file": path.name,
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "base": face["base"],
-                "axes": [
-                    [a.axisTag, a.minValue, a.defaultValue, a.maxValue] for a in font["fvar"].axes
-                ]
-                if "fvar" in font
-                else [],
-                **info,
-            }
-        )
+        _load_source_bytes(face["source"])
+
+    use_fork = (
+        len(faces) > 1
+        and hasattr(os, "fork")
+        and sys.platform != "darwin"
+        and os.environ.get("CMUX_FONTS_SERIAL") != "1"
+    )
+    workers = min(len(faces), os.cpu_count() or 1) if use_fork else 1
+    box = None if "line_box" not in spec else family_line_box(spec, [])
+
+    if workers > 1:
+        ctx = multiprocessing.get_context("fork")
+        with ProcessPoolExecutor(max_workers=workers, mp_context=ctx) as pool:
+            if box is None:
+                stage1 = list(pool.map(_worker_build_stage1, [(spec, face, family_x) for face in faces]))
+                box = LineBox(max(hi for _, _, (_, hi) in stage1), min(lo for _, _, (lo, _) in stage1))
+                face_entries = list(
+                    pool.map(
+                        _worker_finalize_face,
+                        [(face, ttf_bytes, info, box, out, ttf) for face, (ttf_bytes, info, _) in zip(faces, stage1)],
+                    )
+                )
+            else:
+                face_entries = list(
+                    pool.map(_worker_build_and_save, [(spec, face, box, family_x, out, ttf) for face in faces])
+                )
+    else:
+        if box is None:
+            built = [build_face(spec, face, None, family_x) for face in faces]
+            box = family_line_box(spec, [font for font, _info in built])
+            for font, _info in built:
+                set_line_box(font, box)
+        else:
+            built = [build_face(spec, face, box, family_x) for face in faces]
+        face_entries = [_save_face(face, font, info, out, ttf) for face, (font, info) in zip(faces, built)]
+
+    manifest = {"family": spec["family"], "line_box": [box.ascender, box.descender], "faces": face_entries}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     write_notice(spec, out)
     return manifest

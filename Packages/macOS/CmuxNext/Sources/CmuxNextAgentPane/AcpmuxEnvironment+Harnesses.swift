@@ -210,6 +210,23 @@ public nonisolated enum AcpmuxHarnessMethod: String, Sendable, CaseIterable {
 extension AcpmuxEnvironment {
     /// One harness operation. Throws ``AcpmuxRPCError``: a daemon refusal (an older daemon
     /// answers `isMethodMissing`), or `isUnreachable` when no daemon runs.
+    /// Runs `_acpmux/hunk_summary` and surfaces `AcpmuxRPCError` codes so callers outside `CmuxNextAgentPane`
+    /// do not need to import `AcpmuxRPCError`.
+    @concurrent public nonisolated func hunkSummary(_ params: [String: any Sendable]) async throws -> (data: Data?, errorCode: String?) {
+        let result: (data: Data?, errorCode: String?)
+        do {
+            result = (try await harness(.hunkSummary, params: params), nil)
+        } catch let error as AcpmuxRPCError {
+            result = (nil, error.name ?? "cmux.diff.summary_unavailable")
+        }
+        return result
+    }
+
+    /// Closure form of ``hunkSummary(_:)`` for callers injecting a summarizer without nested closure inference.
+    public nonisolated var hunkSummaryCall: @Sendable ([String: any Sendable]) async throws -> (data: Data?, errorCode: String?) {
+        { [self] params in try await self.hunkSummary(params) }
+    }
+
     @concurrent public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
         if method.requiresPersonProof {
             return try await personHarness(method, params: params)

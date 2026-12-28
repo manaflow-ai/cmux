@@ -1,6 +1,6 @@
 public import CmuxHomeCore
 import CmuxNextHomeModel
-public import CmuxNextSettings
+public import CmuxNextPageContract
 
 /// Domain-package policy helpers for Home messaging visibility and `cmux.chief.profile.*`
 /// page routes (`HomeTunables.multipleChiefs`, `HomeTunables.peopleMessaging`).
@@ -15,7 +15,7 @@ public struct ChiefProfilePagePolicy {
     }
 
     @MainActor
-    public static func filter(_ value: CmuxNextSettings.JSONValue, operation: String) -> CmuxNextSettings.JSONValue {
+    public static func filter(_ value: CmuxNextPageContract.JSONValue, operation: String) -> CmuxNextPageContract.JSONValue {
         guard !HomeTunables.multipleChiefs.value else { return value }
         if operation == "chief.profile.get" { return stripChiefsTool(value) }
         guard operation == "chief.profile.list", var object = value.objectValue else { return value }
@@ -31,7 +31,7 @@ public struct ChiefProfilePagePolicy {
         return .object(object)
     }
 
-    private static func stripChiefsTool(_ value: CmuxNextSettings.JSONValue) -> CmuxNextSettings.JSONValue {
+    private static func stripChiefsTool(_ value: CmuxNextPageContract.JSONValue) -> CmuxNextPageContract.JSONValue {
         guard var map = value.objectValue, let tools = map["tools"]?.arrayValue else { return value }
         map["tools"] = .array(tools.filter { $0.stringValue != "chiefs" })
         return .object(map)

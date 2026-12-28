@@ -11,6 +11,7 @@ import {
 } from "../../files-panel-motion";
 import { MOTION_EASE_OUT } from "../../motion/scale.generated";
 import { motionMode, springEasing, type MotionMode } from "../../ui/motion/motionMode";
+import { motionToken } from "../../ui/motion/motionTokens";
 import { sceneNumber, sceneRecord } from "./sceneStyle";
 
 /** A resolved motion: a spring sampled into a `linear()` easing, or a timed curve. Milliseconds. */
@@ -62,7 +63,11 @@ const springCache = new Map<string, { end: number; easing: string }>();
 export function springLinear(spring: SpringParameters): { end: number; easing: string } {
   const key = `${spring.response}/${spring.dampingFraction}`;
   const cached = springCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    springCache.delete(key);
+    springCache.set(key, cached);
+    return cached;
+  }
   const end = springVisibleEnd(spring);
   // About one point per 60 Hz frame, so an overshoot keeps its peak; at least 12, at most 120.
   const samples = clamp(Math.ceil(end * 60), 12, 120);
@@ -72,7 +77,7 @@ export function springLinear(spring: SpringParameters): { end: number; easing: s
     points.push(String(Math.round(value * 10_000) / 10_000));
   }
   const result = { end, easing: `linear(${points.join(", ")})` };
-  if (springCache.size > 64) springCache.clear();
+  if (springCache.size >= 64) springCache.delete(springCache.keys().next().value!);
   springCache.set(key, result);
   return result;
 }
@@ -91,7 +96,7 @@ export function sceneMotionEnv(
   const root = doc?.documentElement;
   const view = doc?.defaultView;
   if (root && view) {
-    const token = view.getComputedStyle(root).getPropertyValue("--agent-motion-in").trim();
+    const token = motionToken(root, "--agent-motion-in", doc);
     const value = Number.parseFloat(token);
     if (token && Number.isFinite(value) && value > 0) {
       const ms = token.endsWith("ms") ? value : value * 1000;

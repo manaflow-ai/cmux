@@ -15,8 +15,9 @@
 // Changes is folded, Session Info is closed or the page is hidden; the timers stop when it folds,
 // closes or unmounts, and a page shown again waits for the next minute. The header's pull request (the chat folder's, which the App reads live) wins over
 // the cache.
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { kindTotals } from "../../../fileKinds";
 import { callChipHost } from "../chips/host";
 import {
@@ -37,7 +38,7 @@ export const REGISTER_EVERY_MS = 60_000;
 const WAIT_MS = 1_500;
 const registered = new Map<string, number>();
 
-const hidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+const hidden = () => typeof document !== "undefined" && isPageHidden();
 
 /// Registers the links not registered in the last minute, REGISTER_BATCH to a call, then asks the host
 /// for each one's answer from its cache. Nothing while the page is hidden.
@@ -146,12 +147,21 @@ export function stableUrls(
   return list.map((pr) => pr.url);
 }
 
+class UrlsHolder {
+  value: readonly string[] = NO_URLS;
+
+  commit(next: readonly string[]): void {
+    this.value = next;
+  }
+}
+
 /// `pullRequests`' URLs, the same array while they name the same pull requests (``stableUrls``).
 export function useStableUrls(pullRequests: readonly { readonly url: string }[] | undefined): readonly string[] {
-  const [held, setHeld] = useState(NO_URLS);
-  const urls = stableUrls(held, pullRequests);
-  // Derived state: a new list replaces the held one in this render, before any effect reads it.
-  if (urls !== held) setHeld(urls);
+  const [holder] = useState(() => new UrlsHolder());
+  const urls = stableUrls(holder.value, pullRequests);
+  useLayoutEffect(() => {
+    holder.commit(urls);
+  }, [holder, urls]);
   return urls;
 }
 /// The last statuses built, so an unchanged list keeps the object React has, and a render is no

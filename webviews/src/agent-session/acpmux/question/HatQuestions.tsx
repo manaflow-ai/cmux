@@ -30,6 +30,7 @@
 // keeps the asker line above to itself, cut only where the pager and the × begin.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import React, { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
+import { flushSync } from "react-dom";
 import { experimentArm } from "../../../experiments/experiment";
 import { DismissButton } from "../../../ui/DismissButton";
 import { useAnswerHold } from "../answerHold";
@@ -98,11 +99,15 @@ function HatQuestionsView({
   const drawn = questions.length > 0 ? questions : kept;
   // The question shown, by id, so a list that changes around it keeps it.
   const [shownId, setShownId] = useState<string | undefined>(drawn[0]?.id);
-  const order = useRef<readonly string[]>(drawn.map((question) => question.id));
-  const index = keepShown(drawn, shownId, order.current);
+  const [order, setOrder] = useState<readonly string[]>(() => drawn.map((question) => question.id));
+  const index = keepShown(drawn, shownId, order);
   const shown = drawn[index];
   useLayoutEffect(() => {
-    order.current = drawn.map((question) => question.id);
+    setOrder((prev) =>
+      prev.length === drawn.length && drawn.every((question, at) => prev[at] === question.id)
+        ? prev
+        : drawn.map((question) => question.id),
+    );
     if (shown && shown.id !== shownId) setShownId(shown.id);
   }, [drawn, shown, shownId]);
   const [direction, setDirection] = useState<"next" | "previous">("next");
@@ -145,9 +150,22 @@ function HatQuestionsView({
     const element = promptRef.current;
     if (!element || whole) return;
     const question = element.closest<HTMLElement>(".acpmux-hat-questions__question") ?? element;
-    const measure = () => setOverflows(hasCutText(question));
-    measure();
-    return observeElementResize(question, measure);
+    let lastOverflows: boolean | null = null;
+    if (question.clientWidth > 0) {
+      lastOverflows = hasCutText(question);
+      setOverflows(lastOverflows);
+    }
+    return observeElementResize(question, () => {
+      if (question.clientWidth <= 0) return;
+      const next = hasCutText(question);
+      if (next === lastOverflows) return;
+      return () => {
+        flushSync(() => {
+          lastOverflows = next;
+          setOverflows(next);
+        });
+      };
+    });
   }, [shown?.id, shown?.prompt, shown?.detail, shown?.who, shown?.about, whole]);
 
   // The band's height follows its content's, eased; zero while leaving or before it arrives.
@@ -177,9 +195,22 @@ function HatQuestionsView({
   useLayoutEffect(() => {
     const element = inner.current;
     if (!present || !element) return;
-    const measure = () => setHeight(element.offsetHeight);
-    measure();
-    return observeElementResize(element, measure);
+    let lastHeight = 0;
+    const initial = element.offsetHeight;
+    if (initial > 0) {
+      lastHeight = initial;
+      setHeight(initial);
+    }
+    return observeElementResize(element, () => {
+      const next = element.offsetHeight;
+      if (next <= 0 || next === lastHeight) return;
+      return () => {
+        flushSync(() => {
+          lastHeight = next;
+          setHeight(next);
+        });
+      };
+    });
   }, [present]);
   // Its first frame draws at zero height, the next eases to the content's: it arrives, never pops.
   useEffect(() => {

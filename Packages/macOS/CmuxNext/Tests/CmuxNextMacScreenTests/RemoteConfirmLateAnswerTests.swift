@@ -1,7 +1,7 @@
 import CmuxNextCompat
 import CmuxNextControl
 @testable import CmuxNextMacScreen
-import CmuxNextSettings
+import CmuxNextPageContract
 import Testing
 
 /// `cmux remote-host share on` asks "Share This Mac?" in cmux and waits 130 s. The dialog stays

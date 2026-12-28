@@ -5,8 +5,18 @@ import { AGENT_SESSION_TOKEN } from "./links";
 /// the link opens exactly what was checked. Anything else draws as text: a relative target
 /// (`README.md`, `../`, `?x`, `#x`, `//host`) resolves against the pane's own page and would
 /// navigate it away, and a URL with credentials in it is a phishing shape.
+const HTTP_SCHEME_RE = /^https?:/i;
+const FAST_SAFE_HREF_RE =
+  /^https?:\/\/(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*\/[A-Za-z0-9\-._~/:]*(?:\?[A-Za-z0-9\-._~=&/+]*)?(?:#[A-Za-z0-9\-._~+/]*)?$/;
+const APP_AUTHORITY_RE = /^cmux(-[a-z0-9-]+)?:\/\//;
+const APP_ORDINARY_RE =
+  /^(workspace|pane|tab|session|chief|group)\/[A-Za-z0-9._~/-]+(\?[A-Za-z0-9._~=&-]+)?(#[A-Za-z0-9._~-]+)?$/;
+const APP_AGENT_RE = /^agent\/[a-z0-9-]{1,64}\/([^/?#]+)(\?[A-Za-z0-9._~=&%-]+)?$/;
+const APP_SETTINGS_RE = /^settings(\/[A-Za-z0-9._~/-]*)?(\?[A-Za-z0-9._~=&-]+)?$/;
+
 export function safeHref(href: string): string | undefined {
-  if (!/^https?:/i.test(href.trim())) return undefined;
+  if (FAST_SAFE_HREF_RE.test(href) && !href.includes("/.")) return href;
+  if (!HTTP_SCHEME_RE.test(href.trim())) return undefined;
   let url: URL;
   try {
     url = new URL(href);
@@ -30,15 +40,11 @@ export function safeHref(href: string): string | undefined {
 /// the link"); the host's settings router decides where it lands and says so when nothing matches.
 export function appHref(href: string): string | undefined {
   const text = href.trim();
-  const authority = /^cmux(-[a-z0-9-]+)?:\/\//;
+  if (!APP_AUTHORITY_RE.test(text)) return undefined;
   const rest = text.slice(text.indexOf("://") + 3);
-  const ordinary =
-    /^(workspace|pane|tab|session|chief|group)\/[A-Za-z0-9._~/-]+(\?[A-Za-z0-9._~=&-]+)?(#[A-Za-z0-9._~-]+)?$/;
-  const agent = /^agent\/[a-z0-9-]{1,64}\/([^/?#]+)(\?[A-Za-z0-9._~=&%-]+)?$/;
-  const settings = /^settings(\/[A-Za-z0-9._~/-]*)?(\?[A-Za-z0-9._~=&-]+)?$/;
-  const agentMatch = rest.match(agent);
-  const isAgent = agentMatch !== null && AGENT_SESSION_TOKEN.test(agentMatch[1]);
-  if (!authority.test(text) || !(ordinary.test(rest) || settings.test(rest) || isAgent)) return undefined;
+  const agentMatch = APP_AGENT_RE.exec(rest);
+  const isAgent = agentMatch !== null && AGENT_SESSION_TOKEN.test(agentMatch[1]!);
+  if (!(APP_ORDINARY_RE.test(rest) || APP_SETTINGS_RE.test(rest) || isAgent)) return undefined;
   let url: URL;
   try {
     url = new URL(text);

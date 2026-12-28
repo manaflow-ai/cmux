@@ -1,6 +1,5 @@
-public import CmuxNextPages
 public import CmuxNextResources
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import Foundation
 
 public extension PageDescriptor {

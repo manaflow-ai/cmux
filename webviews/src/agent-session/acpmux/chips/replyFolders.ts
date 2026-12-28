@@ -18,6 +18,17 @@ let bareFilePrev = new Map<string, { start: number; end: number; name: string }[
 let replyFoldersCurr = new Map<string, readonly string[]>();
 let replyFoldersPrev = new Map<string, readonly string[]>();
 
+/// Drops pure reply-folder and bare-filename scan memoization maps when a page hides.
+export function trimReplyFoldersCacheForHidden(): number {
+  const dropped = bareFileCurr.size + bareFilePrev.size + replyFoldersCurr.size + replyFoldersPrev.size;
+  if (dropped === 0) return 0;
+  bareFileCurr = new Map();
+  bareFilePrev = new Map();
+  replyFoldersCurr = new Map();
+  replyFoldersPrev = new Map();
+  return dropped;
+}
+
 export const ReplyFoldersContext = createContext<readonly string[]>(NONE);
 
 /// The folders the reply being drawn names (empty outside a reply).

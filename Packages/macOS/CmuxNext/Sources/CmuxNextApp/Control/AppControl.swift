@@ -155,7 +155,7 @@ final class AppControl {
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
         service.router.register([budget.method(registry: registry), .mainActor("debug.input_dispatch") { [weak services] _ in .value(services.flatMap(DebugNativeInput.report) ?? .null) }])  // + debug.input_dispatch: which input reached the app's dispatch
-        service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + debug.perf, and the CU floating preview for ui-proof looks
+        service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, .mainActor("debug.computer_use.floating_preview") { [toggle = services.computerUsePreviews.floatingPreviewDebugToggle(menu: services.menuBarExtra)] call in .value(["shown": toggle(call.params["shown"]?.boolValue ?? true).map { .bool($0) } ?? .null]) }])  // + debug.perf, and the CU floating preview for ui-proof looks
         service.router.register([services.personInput.actAsMe.debugMethod()])  // debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }
@@ -175,9 +175,8 @@ final class AppControl {
             .mainActor("debug.main_cpu") { [probe = mainCPUProbe] call in .value(probe.handle(call.params)) },
             // Main-thread time in Ghostty's display passes, and whether each shown terminal changes size with its pane in
             // every frame (bench-terminal-resize.py).
-            .mainActor("debug.terminal_display") { [probe = terminalDisplayProbe] call in
-                let report = probe.handle(action: call.params["action"]?.stringValue)
-                return .value((try? JSONDecoder().decode(CmuxNextSettings.JSONValue.self, from: JSONEncoder().encode(report))) ?? .null)
+            .async("debug.terminal_display") { [probe = terminalDisplayProbe] call in
+                await CmuxNextSettings.JSONValue.encodeOffMain(probe.handle(action: call.params["action"]?.stringValue))
             },
             // Measured animation spans (plans/cmux-next/motion.md).
             .mainActor("debug.motion") { [weak services, probe = motionCommitProbe] call in
@@ -345,9 +344,9 @@ final class AppControl {
                 guard let services else { return .value(.null) }
                 return .value(DebugHomeNativeFixture.drive(call.params, services: services))
             },
-            .mainActor("debug.window_record") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(services.windowRecord.start(call.params, services: services))
+            .async("debug.window_record") { [weak services] call in
+                guard let services else { return .null }
+                return await services.windowRecord.start(call.params, services: services)
             },
             .async("debug.shortcut_hints") { [weak services] call in
                 await DebugShortcutHintControl().handle(call.params, services: services)
@@ -370,10 +369,10 @@ final class AppControl {
                 return .value(DebugWebInspector.handle(call.params, services: services))
             },
             // Open popup panels (sized window.open popups).
-            .mainActor("debug.popups") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugPopups.report(call.params, services: services))
-            },
+            .async("debug.popups") { [weak services] call in
+                guard let services else { return .null }
+                return await DebugPopups.report(call.params, services: services)
+            }.withDeadline(.fixed(DebugWindowSnapshot.deadline)),
             // Scripted input into the real agent cursor stacks (visual checks).
             .mainActor("debug.agent_cursor.demo") { [weak services] call in
                 guard let services else { return .value(.null) }
@@ -404,10 +403,10 @@ final class AppControl {
             .mainActor("debug.page_reveal") { [probe = CEFPageRevealProbe()] call in
                 .value(CmuxNextSettings.JSONValue(foundation: probe.run(action: call.params["action"]?.stringValue ?? "samples")) ?? .null)
             },
-            .mainActor("debug.palette.capture") { [weak services] call in
-                guard let services else { return .value(.null) }
-                return .value(DebugPaletteCapture.capture(call.params, services: services))
-            },
+            .async("debug.palette.capture") { [weak services] call in
+                guard let services else { return .null }
+                return await DebugPaletteCapture.capture(call.params, services: services)
+            }.withDeadline(.fixed(DebugWindowSnapshot.deadline)),
             // `debug.palette.entries {scope?, path}`: writes the scope's ranker input (the
             // palette-ranking eval fixture, plans/cmux-next/palette-ranking.md) to `path`.
             .async("debug.palette.entries") { [weak services] call in

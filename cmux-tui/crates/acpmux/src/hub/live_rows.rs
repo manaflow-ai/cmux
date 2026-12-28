@@ -1,119 +1,144 @@
-//! Part of `Hub`; see `hub/mod.rs`. The live rows' cached bytes, kept between lists ("Root-fix
-//! anything slow, stalling, uncached, growing").
+//! Part of `Hub`; see `hub/mod.rs`. The live rows' cached bytes and values, kept between lists
+//! ("Root-fix anything slow, stalling, uncached, growing").
 //!
 //! A live row reads more than its metadata (its turn, queue, processes, subagents, inbox, the
 //! clock), so no stamp says it is unchanged. A list gathers each live row's inputs anew
-//! (`Hub::row_inputs`) and reuses the bytes kept for the same inputs; only a row whose inputs
-//! moved is rendered (`views::render_row`: the secret masking, the lane, the serialization). A
-//! kept row can never be stale: it is reused only for inputs equal to the ones it was rendered
+//! (`Hub::row_inputs`) and reuses the bytes or value kept for the same inputs; only a row whose
+//! inputs moved is rendered (`views::render_row`: the secret masking, the lane, the serialization).
+//! A kept row can never be stale: it is reused only for inputs equal to the ones it was rendered
 //! from.
 
 use super::views::{RowInputs, render_row};
 use super::*;
 
-/// One rendered form of a live session's row and the inputs it was rendered from: its bytes
-/// (a list page) or its value (a row a reply or a watcher's notice carries).
-struct Form<T> {
+/// One rendered form of a live session's row and the inputs it was rendered from: shares a single
+/// [`RowInputs`] between its serialized list bytes (`text`) and its JSON value (`value`, used by
+/// `Hub::summary_with_tools`: an attach, an info, a watcher's change row).
+struct Form {
     inputs: RowInputs,
-    kept: T,
+    text: Option<Arc<str>>,
+    value: Option<Arc<Value>>,
 }
 
 /// The list form and the full one (with tools). Each is boxed: a `Form` holds a whole session
 /// summary inline (kilobytes), and the map reserves slots past its length, so inline forms made
 /// the table about 9 KB per live session (2.8 MiB at 300, RFD 0231). Boxed, a slot is two
 /// pointers and a form costs memory only once rendered.
-struct Entry<T> {
-    list: Option<Box<Form<T>>>,
-    full: Option<Box<Form<T>>>,
+#[derive(Default)]
+struct Entry {
+    list: Option<Box<Form>>,
+    full: Option<Box<Form>>,
 }
 
-impl<T> Default for Entry<T> {
-    fn default() -> Self {
-        Self { list: None, full: None }
+impl Entry {
+    fn form(&self, with_tools: bool) -> Option<&Form> {
+        if with_tools { self.full.as_deref() } else { self.list.as_deref() }
     }
-}
 
-impl<T> Entry<T> {
-    fn form_mut(&mut self, with_tools: bool) -> &mut Option<Box<Form<T>>> {
+    fn form_mut(&mut self, with_tools: bool) -> &mut Option<Box<Form>> {
         if with_tools { &mut self.full } else { &mut self.list }
     }
 }
 
-/// What is kept for `id` when it was rendered from `inputs`.
-fn current<T: Clone>(
-    entries: &mut HashMap<String, Entry<T>>,
-    id: &str,
-    with_tools: bool,
-    inputs: &RowInputs,
-) -> Option<T> {
-    let form = entries.get_mut(id)?.form_mut(with_tools).as_ref()?;
-    (form.inputs == *inputs).then(|| form.kept.clone())
+enum TextLookup {
+    Hit(Arc<str>),
+    FromValue(Arc<Value>),
+    Miss,
 }
 
-fn store<T>(
-    entries: &mut HashMap<String, Entry<T>>,
-    id: &str,
-    with_tools: bool,
-    inputs: RowInputs,
-    kept: T,
-) {
-    let entry = match entries.get_mut(id) {
-        Some(entry) => entry,
-        None => entries.entry(id.to_owned()).or_default(),
-    };
-    *entry.form_mut(with_tools) = Some(Box::new(Form { inputs, kept }));
-}
-
-/// Every live session's last rendered rows: the list page's bytes, and the row value every
-/// other read takes (`Hub::summary_with_tools`: an attach, an info, a watcher's change row).
+/// Every live session's last rendered rows: a single map holding both the list page's serialized
+/// bytes and the row value every other read takes (`Hub::summary_with_tools`: attach, info,
+/// watcher notices), sharing one [`RowInputs`] per `(session, with_tools)` slot.
 #[derive(Default)]
 pub(crate) struct LiveRows {
-    entries: HashMap<String, Entry<Arc<str>>>,
-    values: HashMap<String, Entry<Arc<Value>>>,
+    entries: HashMap<String, Entry>,
 }
 
 impl LiveRows {
     #[cfg(test)]
     pub(super) fn contains_key(&self, id: &str) -> bool {
-        self.entries.contains_key(id) || self.values.contains_key(id)
+        self.entries.contains_key(id)
     }
 
-    /// The bytes kept for session `id` when they were rendered from `inputs`.
-    fn current(&mut self, id: &str, with_tools: bool, inputs: &RowInputs) -> Option<Arc<str>> {
-        current(&mut self.entries, id, with_tools, inputs)
+    fn lookup_text(&self, id: &str, with_tools: bool, inputs: &RowInputs) -> TextLookup {
+        let Some(form) = self.entries.get(id).and_then(|e| e.form(with_tools)) else {
+            return TextLookup::Miss;
+        };
+        if form.inputs != *inputs {
+            return TextLookup::Miss;
+        }
+        if let Some(bytes) = &form.text {
+            TextLookup::Hit(bytes.clone())
+        } else if let Some(value) = &form.value {
+            TextLookup::FromValue(value.clone())
+        } else {
+            TextLookup::Miss
+        }
     }
 
-    fn store(&mut self, id: &str, with_tools: bool, inputs: RowInputs, bytes: Arc<str>) {
-        store(&mut self.entries, id, with_tools, inputs, bytes);
+    fn lookup_value(&self, id: &str, with_tools: bool, inputs: &RowInputs) -> Option<Arc<Value>> {
+        let form = self.entries.get(id)?.form(with_tools)?;
+        (form.inputs == *inputs).then(|| form.value.clone()).flatten()
+    }
+
+    fn store_text(&mut self, id: &str, with_tools: bool, inputs: RowInputs, bytes: Arc<str>) {
+        let slot = match self.entries.get_mut(id) {
+            Some(entry) => entry.form_mut(with_tools),
+            None => self.entries.entry(id.to_owned()).or_default().form_mut(with_tools),
+        };
+        if let Some(form) = slot.as_deref_mut()
+            && form.inputs == inputs
+        {
+            form.text = Some(bytes);
+        } else {
+            *slot = Some(Box::new(Form { inputs, text: Some(bytes), value: None }));
+        }
+    }
+
+    fn store_value(&mut self, id: &str, with_tools: bool, inputs: RowInputs, value: Arc<Value>) {
+        let slot = match self.entries.get_mut(id) {
+            Some(entry) => entry.form_mut(with_tools),
+            None => self.entries.entry(id.to_owned()).or_default().form_mut(with_tools),
+        };
+        if let Some(form) = slot.as_deref_mut()
+            && form.inputs == inputs
+        {
+            form.value = Some(value);
+        } else {
+            *slot = Some(Box::new(Form { inputs, text: None, value: Some(value) }));
+        }
     }
 
     pub(super) fn remove(&mut self, id: &str) {
         self.entries.remove(id);
-        self.values.remove(id);
     }
 }
 
 impl Hub {
     /// A live `session`'s row as a list page sends it, serialized: the kept bytes when its
-    /// inputs gathered now equal the ones they were rendered from, else rendered and kept.
+    /// inputs gathered now equal the ones they were rendered from, else serialized from a kept
+    /// value for the same inputs (without re-running `render_row`), else rendered and kept.
     pub(super) fn live_row_text(&self, session: &Session, with_tools: bool) -> Arc<str> {
         let inputs = self.row_inputs(session, with_tools, None);
-        if let Some(bytes) = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner()).current(
+        let lookup = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner()).lookup_text(
             &session.id,
             with_tools,
             &inputs,
-        ) {
-            return bytes;
-        }
-        #[cfg(test)]
-        self.live_row_renders.fetch_add(1, Ordering::SeqCst);
-        let bytes: Arc<str> =
-            serde_json::to_string(&render_row(&inputs)).unwrap_or_default().into();
+        );
+        let bytes: Arc<str> = match lookup {
+            TextLookup::Hit(bytes) => return bytes,
+            TextLookup::FromValue(row) => serde_json::to_string(&*row).unwrap_or_default().into(),
+            TextLookup::Miss => {
+                #[cfg(test)]
+                self.live_row_renders.fetch_add(1, Ordering::SeqCst);
+                serde_json::to_string(&render_row(&inputs)).unwrap_or_default().into()
+            }
+        };
         let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
         // A row built while purge or close was dropping the entry: recheck under the cache lock
         // so a late reader does not keep a row nothing removes again.
         if !session.purged.load(Ordering::SeqCst) && session.status() != SessionStatus::Closed {
-            cache.store(&session.id, with_tools, inputs, bytes.clone());
+            cache.store_text(&session.id, with_tools, inputs, bytes.clone());
         }
         bytes
     }
@@ -130,10 +155,11 @@ impl Hub {
         change_row: Option<u64>,
     ) -> Value {
         let inputs = self.row_inputs(session, with_tools, change_row);
-        let kept = {
-            let mut cache = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner());
-            current(&mut cache.values, &session.id, with_tools, &inputs)
-        };
+        let kept = self.live_row_cache.lock().unwrap_or_else(|e| e.into_inner()).lookup_value(
+            &session.id,
+            with_tools,
+            &inputs,
+        );
         if let Some(row) = kept {
             return Value::clone(&row);
         }
@@ -146,7 +172,7 @@ impl Hub {
         // As `live_row_text`: recheck under the cache lock, so a row built while purge or close
         // was dropping the entry is not kept where nothing removes it again.
         if !session.purged.load(Ordering::SeqCst) && session.status() != SessionStatus::Closed {
-            store(&mut cache.values, &session.id, with_tools, inputs, Arc::new(row.clone()));
+            cache.store_value(&session.id, with_tools, inputs, Arc::new(row.clone()));
         }
         row
     }
@@ -170,9 +196,43 @@ mod slot_size {
     /// session kilobytes of table, kept or not (RFD 0231's 300-session heap profile).
     #[test]
     fn an_entry_is_two_pointers() {
-        assert_eq!(std::mem::size_of::<Entry<Arc<str>>>(), 2 * std::mem::size_of::<usize>());
-        assert!(
-            std::mem::size_of::<Form<Arc<str>>>() > 16 * std::mem::size_of::<Entry<Arc<str>>>()
+        assert_eq!(std::mem::size_of::<Entry>(), 2 * std::mem::size_of::<usize>());
+        assert!(std::mem::size_of::<Form>() > 16 * std::mem::size_of::<Entry>());
+    }
+
+    #[test]
+    fn unified_live_row_cache_shares_inputs_between_value_and_text() {
+        let cfg: Config = serde_json::from_value(json!({"store": {"mode": "memory"}})).unwrap();
+        let hub = Hub::new(
+            cfg.clone(),
+            crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap(),
         );
+        hub.insert_test_session(
+            serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": "live-u",
+                "name": "live-u", "harness": "claude", "family": "claude",
+                "cwd": "/w", "status": "idle", "createdAt": 1, "updatedAt": 1,
+            }))
+            .unwrap(),
+        );
+        let session = hub.resolve("live-u").unwrap();
+
+        // Rendering the value first lets live_row_text serialize it without calling render_row.
+        let val = hub.live_row_value(&session, false, None);
+        assert_eq!(hub.live_row_renders.load(Ordering::SeqCst), 0);
+        let text = hub.live_row_text(&session, false);
+        assert_eq!(hub.live_row_renders.load(Ordering::SeqCst), 0);
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), val);
+        let text2 = hub.live_row_text(&session, false);
+        assert!(Arc::ptr_eq(&text, &text2));
+
+        // Rendering text first then value preserves text in the same unified slot.
+        let full_text = hub.live_row_text(&session, true);
+        assert_eq!(hub.live_row_renders.load(Ordering::SeqCst), 1);
+        let full_val = hub.live_row_value(&session, true, None);
+        assert_eq!(serde_json::from_str::<Value>(&full_text).unwrap(), full_val);
+        let full_text2 = hub.live_row_text(&session, true);
+        assert!(Arc::ptr_eq(&full_text, &full_text2));
+        assert_eq!(hub.live_row_renders.load(Ordering::SeqCst), 1);
     }
 }

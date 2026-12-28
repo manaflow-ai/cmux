@@ -11,6 +11,9 @@
 // what it targets (and a menu, and the composer's growth). Everything else must be declared by the code that
 // moves it (`declareMove`) - including a scroll the layout writes itself, which fires the same native `scroll`
 // event as the reader's and is only `user-scroll` when the reader's own input just caused it.
+import { observeRootAttributes } from "../ui/rootAttributeObserver";
+import { PAGE_HIDDEN_ATTRIBUTE } from "../ui/spinnerClock";
+import { isPageHidden } from "../ui/visibleInterval";
 import { MEDIA_SELECTOR, sampleBoxes } from "./boxSample";
 import { declareMove, openDeclarations, type MotionEvent } from "./motionContract";
 import { judgeMotion, type JudgeFrame, type UndeclaredMove } from "./motionJudge";
@@ -111,7 +114,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
   };
 
   const arm = () => {
-    if (stopped || handle || doc.visibilityState !== "visible") return;
+    if (stopped || handle || isPageHidden(doc)) return;
     started = win.performance.now();
     quiet = 0;
     handle = win.requestAnimationFrame(tick);
@@ -161,7 +164,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
     frames = [];
     arm();
   };
-  win.addEventListener("resize", onResize);
+  win.addEventListener("resize", onResize, { passive: true });
   win.addEventListener("wheel", onInput, { capture: true, passive: true });
   win.addEventListener("scroll", onScroll, { capture: true, passive: true });
   win.addEventListener("pointermove", onDrag, { capture: true, passive: true });
@@ -172,6 +175,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
   win.addEventListener("drop", onPress, { capture: true, passive: true });
   win.addEventListener("paste", onPress, { capture: true, passive: true });
   doc.addEventListener("visibilitychange", onVisible);
+  const stopHidden = observeRootAttributes(doc, [PAGE_HIDDEN_ATTRIBUTE], onVisible);
   let shifts: PerformanceObserver | undefined;
   try {
     if (
@@ -207,6 +211,7 @@ export function startMotionAudit(win: Window, record: (move: UndeclaredMove) => 
       win.removeEventListener("keydown", onPress, { capture: true });
       win.removeEventListener("drop", onPress, { capture: true });
       win.removeEventListener("paste", onPress, { capture: true });
+      stopHidden();
       doc.removeEventListener("visibilitychange", onVisible);
     },
     report: () => [...kept],

@@ -320,6 +320,8 @@ export function afterFrame(done: () => void): void {
 /**
  * Process-wide recorder. VirtualTranscript reports layout, render time and mounted range; the fling marks each frame.
  */
+const EMPTY_SPAN_MAP: ReadonlyMap<string, number> = new Map();
+
 export class AcpmuxPerf {
   enabled = false;
   readonly ring = new FrameRing();
@@ -328,7 +330,9 @@ export class AcpmuxPerf {
   private reactSinceMark = 0;
   /** Named spans since the last frame mark (`span`), and each recorded frame's, oldest first. */
   private spansSinceMark = new Map<string, number>();
-  private spanFrames: Map<string, number>[] = [];
+  private spanFrames: (ReadonlyMap<string, number> | undefined)[] = [];
+  private spanHead = 0;
+  private spanCount = 0;
   private lastMark: number | undefined;
   /** Pixel extent of each mounted run at the last commit. */
   mounted: MountedSpan[] = [];
@@ -654,21 +658,26 @@ export class AcpmuxPerf {
     this.lastMark = undefined;
     this.layoutSinceMark = 0;
     this.reactSinceMark = 0;
-    this.spansSinceMark = new Map();
-    this.spanFrames = [];
+    if (this.spansSinceMark.size > 0) this.spansSinceMark = new Map();
+    this.spanFrames.length = 0;
+    this.spanHead = 0;
+    this.spanCount = 0;
   }
 
   /** One display frame at `now`; `blank` means the viewport shows past the mounted rows. */
   markFrame(now: number, blank: boolean): void {
     if (this.lastMark !== undefined) {
       this.ring.push(now - this.lastMark, this.layoutSinceMark, this.reactSinceMark, blank);
-      this.spanFrames.push(this.spansSinceMark);
-      if (this.spanFrames.length > this.ring.capacity) this.spanFrames.shift();
+      const cap = Math.max(1, this.ring.capacity);
+      const frameSpans = this.spansSinceMark.size > 0 ? this.spansSinceMark : EMPTY_SPAN_MAP;
+      this.spanFrames[this.spanHead] = frameSpans;
+      this.spanHead = (this.spanHead + 1) % cap;
+      if (this.spanCount < cap) this.spanCount += 1;
     }
     this.lastMark = now;
     this.layoutSinceMark = 0;
     this.reactSinceMark = 0;
-    this.spansSinceMark = new Map();
+    if (this.spansSinceMark.size > 0) this.spansSinceMark = new Map();
   }
 
   /** The per-frame breakdown of the last recording. */
@@ -682,8 +691,16 @@ export class AcpmuxPerf {
       react: summary(samples.map((sample) => sample.react)),
       other: summary(samples.map((sample) => sample.other)),
     };
-    const spanFrames = this.spanFrames.slice(-samples.length);
-    const names = new Set(spanFrames.flatMap((frame) => [...frame.keys()]));
+    const cap = Math.max(1, this.ring.capacity);
+    const take = Math.min(samples.length, this.spanCount);
+    const start = (this.spanHead - take + cap) % cap;
+    const spanFrames: ReadonlyMap<string, number>[] = new Array(take);
+    const names = new Set<string>();
+    for (let i = 0; i < take; i += 1) {
+      const frame = this.spanFrames[(start + i) % cap] ?? EMPTY_SPAN_MAP;
+      spanFrames[i] = frame;
+      for (const name of frame.keys()) names.add(name);
+    }
     result.spans = Object.fromEntries(
       [...names].map((name) => [name, summary(spanFrames.map((frame) => frame.get(name) ?? 0))]),
     );

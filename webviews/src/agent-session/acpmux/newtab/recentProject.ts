@@ -21,12 +21,13 @@ function storage(): Storage | undefined {
   }
 }
 
-let lastWritten: string | undefined;
 /// The last list read: a streaming turn emits a snapshot per row with the same `sessions` array.
 let lastSessions: AcpmuxSnapshot["sessions"] | undefined;
 /// This Mac's folders kept as the list changes: a chat's change moves its folder, not a sort of every chat's
 /// (RFD 0199 section 7; `recentLocalFolders` read the whole list on each change of a chat here).
 let recency = new FolderRecency(localFolder);
+
+const recentFoldersCache = new WeakMap<object, { raw: string | null; list: readonly string[] }>();
 
 /// Keeps the newest chat folders of `snapshot`, a list this Mac's daemon sent (`origin` local).
 /// An empty list keeps the last one: a connection lists nothing before its first answer.
@@ -36,10 +37,14 @@ export function rememberRecentFolders(snapshot: Pick<AcpmuxSnapshot, "origin" | 
   const folders = recency.of(snapshot.sessions).slice(0, KEPT);
   if (folders.length === 0) return;
   const text = JSON.stringify(folders);
-  if (text === lastWritten) return;
-  lastWritten = text;
   try {
-    storage()?.setItem(KEY, text);
+    const store = storage();
+    if (!store) return;
+    if (store.getItem(KEY) !== text) store.setItem(KEY, text);
+    recentFoldersCache.set(store, {
+      raw: text,
+      list: folders.filter((cwd) => typeof cwd === "string" && cwd !== ""),
+    });
   } catch {
     // A full or blocked store: the next page waits for its own list.
   }
@@ -48,8 +53,17 @@ export function rememberRecentFolders(snapshot: Pick<AcpmuxSnapshot, "origin" | 
 /// The folders a page of this run kept last, newest first.
 export function rememberedRecentFolders(): string[] {
   try {
-    const value = JSON.parse(storage()?.getItem(KEY) ?? "null") as unknown;
-    return Array.isArray(value) ? value.filter((cwd): cwd is string => typeof cwd === "string" && cwd !== "") : [];
+    const store = storage();
+    if (!store) return [];
+    const raw = store.getItem(KEY);
+    const cached = recentFoldersCache.get(store);
+    if (cached && cached.raw === raw) return cached.list.slice();
+    const value = raw ? (JSON.parse(raw) as unknown) : null;
+    const list = Array.isArray(value)
+      ? value.filter((cwd): cwd is string => typeof cwd === "string" && cwd !== "")
+      : [];
+    recentFoldersCache.set(store, { raw, list });
+    return list.slice();
   } catch {
     return [];
   }
@@ -72,7 +86,6 @@ export function initialRecentProject(
 
 /// A new page's start (tests).
 export function resetRecentProjectForTests(): void {
-  lastWritten = undefined;
   lastSessions = undefined;
   recency = new FolderRecency(localFolder);
 }

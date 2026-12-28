@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { holdFirstPaint } from "../shared/paintGate";
 import { renderLocalized } from "../shared/localizedRoot";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import table from "./generated/strings.json";
 import { ArtifactsPage } from "./ArtifactsPage";
 import { MockArtifactsProvider } from "./mockProvider";
@@ -27,8 +29,8 @@ export function mountArtifactsPage(
   const started = store.start();
   if (options?.holdPaint) void holdFirstPaint(started);
   // Coming back to the tab reads the tree again: agents kept saving meanwhile.
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void store.start();
+  subscribePageVisibilityWake(() => {
+    if (!isPageHidden(document)) void store.start();
   });
   return store;
 }

@@ -1,3 +1,4 @@
+import CmuxNextAgentGit
 import Foundation
 
 /// Whole-file Revert (``AgentPaneGitDiscard``), in this order so a failure part way leaves as little

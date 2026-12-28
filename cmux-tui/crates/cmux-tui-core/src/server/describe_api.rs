@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 /// Advertised in `identify` when the daemon answers `describe-api`.
 pub const API_DESCRIBE_CAPABILITY: &str = "api-describe-v1";
 
-/// The committed registry (cmux-tui/spec/api-registry.json).
-static API_REGISTRY: &str = include_str!("../../../../spec/api-registry.json");
+/// The committed registry (cmux-tui/spec/api-registry.json), compressed and inflated once on build.
+static API_REGISTRY: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../../spec/api-registry.json"));
 
 /// The registry surfaces this daemon serves.
 pub(crate) const SURFACES: [&str; 2] = ["mux", "resource-api-v2"];
@@ -35,7 +36,7 @@ fn field(value: &Value, key: &str) -> Value {
 }
 
 fn build() -> Value {
-    let registry: Value = serde_json::from_str(API_REGISTRY).unwrap_or(Value::Null);
+    let registry: Value = serde_json::from_str(&API_REGISTRY.inflate()).unwrap_or(Value::Null);
     let (revision, min_revision) = crate::server::api_revision_wire::identify_fields();
     let (api_version, min_api_version) = crate::server::api_revision_wire::identify_versions();
     let (mux_digest, mux_counts) = registry_row(&registry, SURFACES[0]);

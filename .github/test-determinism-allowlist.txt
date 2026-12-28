@@ -117,7 +117,7 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneVideoInfoTests.swi
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/ChatOpenTraceTests.swift	assert-on-duration	feat-cmux-next debt while the gate was red (added in 6827b78865d5); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AASidebarFooterGalleryTests.swift	yield-count-poll	feat-cmux-next debt while the gate was red (added in 2feeb4f780e9); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BrowserNeverReloadsByItselfTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in 54184fbb9108); determinize, then remove
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefBrainWatchShutdownTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in 54a3f33d4843); determinize, then remove
+Packages/macOS/CmuxNext/Tests/CmuxNextHomeEngineTests/ChiefBrainWatchShutdownTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in 54a3f33d4843); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloseTabKeepsPaneTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in 422fbe401c39); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClosedTerminalKeepsRunningTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in e3009959aa2e); determinize, then remove
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudRequestAskerGoneTests.swift	sleep-then-assert	feat-cmux-next debt while the gate was red (added in 69367a1599c0); determinize, then remove
@@ -256,7 +256,7 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudMachineUpdateTargetTests.swi
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudOpenMachineWaitsForLinkTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudResumingStartTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CrashWatcherTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/DaemonRecoveryAfterFailedStartsTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
+Packages/macOS/CmuxNext/Tests/CmuxNextMacScreenTests/DaemonRecoveryAfterFailedStartsTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/HomeSheetOpensInstantlyTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/HoverWakeTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabPrewarmStallTests.swift	assert-on-duration	debt the widened gate first saw; remove once determinized

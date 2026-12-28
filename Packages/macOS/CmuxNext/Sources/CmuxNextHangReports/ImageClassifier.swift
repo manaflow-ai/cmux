@@ -29,8 +29,6 @@ public nonisolated struct ImageClassifier: Sendable {
     public static let ownNamePrefixes = ["cmux", "Cmux", "GhosttyKit", "Chromium Embedded Framework", "Sparkle", "Sentry"]
     /// The characters and length a sent image name may have.
     public static let namePattern = #"^[A-Za-z0-9 ._+()\-]{1,64}$"#
-    private static let nameRegex = try? NSRegularExpression(pattern: namePattern)
-    private static let uuidRegex = try? NSRegularExpression(pattern: #"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"#)
     /// The largest offset a frame may name (the server's limit, 2^40).
     public static let maxOffset: UInt64 = 1 << 40
     /// The folders whose images are Apple's (minus ``notApplePathPrefixes``).
@@ -49,8 +47,9 @@ public nonisolated struct ImageClassifier: Sendable {
     ]
 
     private let appBundlePath: String?
-    private let forbiddenTerms: @Sendable () -> [String]
+    private let rawForbiddenTerms: @Sendable () -> [String]
     private let systemImageExists: @Sendable (String) -> Bool
+    private let validator = HangReportByteValidator()
 
     /// - Parameters:
     ///   - appBundlePath: The running app's bundle (`Bundle.main.bundlePath`); images inside it are ours.
@@ -64,36 +63,51 @@ public nonisolated struct ImageClassifier: Sendable {
     public init(appBundlePath: String?, forbiddenTerms: @autoclosure @escaping @Sendable () -> [String],
                 systemImageExists: @escaping @Sendable (String) -> Bool = { ImageClassifier.systemImageOnDisk($0) }) {
         self.appBundlePath = appBundlePath.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-        self.forbiddenTerms = { Self.normalizedTerms(forbiddenTerms()) }
+        self.rawForbiddenTerms = forbiddenTerms
         self.systemImageExists = systemImageExists
     }
 
     /// The frame for an address in `image` (from ``ImageResolving``), or ``HangReportFrame/other``.
     public func frame(image: LoadedImage?, address: UInt64) -> HangReportFrame {
-        guard let image, image.contains(address) else { return .other }
-        return frame(image: image, offset: address - image.base)
+        var cached: PreparedForbiddenTerms?
+        return frame(image: image, address: address, preparedTerms: &cached)
     }
 
     /// The frame at `offset` into a loaded image, or ``HangReportFrame/other``.
     public func frame(image: LoadedImage, offset: UInt64) -> HangReportFrame {
-        guard offset <= Self.maxOffset, owner(path: image.path) != .other, let name = sendableName(image.path) else { return .other }
-        return HangReportFrame(image: name, uuid: image.uuid, offset: offset)
+        var cached: PreparedForbiddenTerms?
+        return frame(image: image, offset: offset, preparedTerms: &cached)
     }
 
     /// The frame of a MetricKit call stack frame: `loaded` is the image with its UUID in this
     /// process (nil when none matches, for example after an update), `name` MetricKit's
     /// `binaryName`.
     public func frame(metricKitName name: String?, uuid: String?, offset: UInt64?, loaded: LoadedImage?) -> HangReportFrame {
+        var cached: PreparedForbiddenTerms?
+        return frame(metricKitName: name, uuid: uuid, offset: offset, loaded: loaded, preparedTerms: &cached)
+    }
+
+    func frame(image: LoadedImage?, address: UInt64, preparedTerms: inout PreparedForbiddenTerms?) -> HangReportFrame {
+        guard let image, image.contains(address) else { return .other }
+        return frame(image: image, offset: address - image.base, preparedTerms: &preparedTerms)
+    }
+
+    func frame(image: LoadedImage, offset: UInt64, preparedTerms: inout PreparedForbiddenTerms?) -> HangReportFrame {
+        guard offset <= Self.maxOffset, owner(path: image.path) != .other,
+              let name = sendableName(image.path, preparedTerms: &preparedTerms) else { return .other }
+        return HangReportFrame(image: name, uuid: image.uuid, offset: offset)
+    }
+
+    func frame(metricKitName name: String?, uuid: String?, offset: UInt64?, loaded: LoadedImage?,
+               preparedTerms: inout PreparedForbiddenTerms?) -> HangReportFrame {
         guard let uuid, Self.isUUID(uuid), let offset, offset <= Self.maxOffset else { return .other }
-        if let loaded { return frame(image: loaded, offset: offset) }
+        if let loaded { return frame(image: loaded, offset: offset, preparedTerms: &preparedTerms) }
         guard let name, !name.isEmpty else { return .other }
-        // A name that is a path is judged as a path; a bare name is ours by prefix or Apple's
-        // when that framework or library exists in an Apple folder.
-        let who: Owner = name.contains("/") ? owner(path: name)
+        let who: Owner = name.utf8.contains(0x2F) ? owner(path: name)
             : Self.ownNamePrefixes.contains { name.hasPrefix($0) } ? .ours
             : systemImageExists(name) ? .apple : .other
-        guard who != .other, let sent = sendableName(name) else { return .other }
-        return HangReportFrame(image: sent, uuid: uuid.uppercased(), offset: offset)
+        guard who != .other, let sent = sendableName(name, preparedTerms: &preparedTerms) else { return .other }
+        return HangReportFrame(image: sent, uuid: validator.uppercasedASCIIHexIfNeeded(uuid), offset: offset)
     }
 
     /// Who `path` belongs to.
@@ -110,23 +124,68 @@ public nonisolated struct ImageClassifier: Sendable {
     /// Whether `path` is absolute with no empty, `.` or `..` component (dyld reports a path as it
     /// was given, for example through `DYLD_INSERT_LIBRARIES`).
     static func isPlainAbsolutePath(_ path: String) -> Bool {
-        guard path.hasPrefix("/") else { return false }
-        return !path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-            .contains { $0.isEmpty || $0 == "." || $0 == ".." }
+        HangReportByteValidator().isPlainAbsolutePath(path)
     }
 
     /// The last path component of `path` when it may be sent, else nil.
     func sendableName(_ path: String) -> String? {
-        let name = path.split(separator: "/").last.map(String.init) ?? ""
-        guard Self.nameRegex?.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil else { return nil }
-        let lowered = name.lowercased()
-        guard !forbiddenTerms().contains(where: { lowered.contains($0) }) else { return nil }
-        return name
+        let validator = self.validator
+        func extract(_ buf: UnsafeBufferPointer<UInt8>) -> String? {
+            guard let base = buf.baseAddress else { return nil }
+            var end = buf.count
+            while end > 0 && base[end &- 1] == 0x2F { end &-= 1 }
+            guard end > 0 else { return nil }
+            var start = end
+            while start > 0 && base[start &- 1] != 0x2F { start &-= 1 }
+            let slice = UnsafeBufferPointer(start: base.advanced(by: start), count: end &- start)
+            guard validator.isValidImageName(utf8: slice) else { return nil }
+            guard !validator.containsForbiddenTerm(asciiUTF8: slice, rawTerms: rawForbiddenTerms()) else { return nil }
+            if start == 0 && end == buf.count { return path }
+            return String(decoding: slice, as: UTF8.self)
+        }
+        if let fast = path.utf8.withContiguousStorageIfAvailable(extract) { return fast }
+        var copy = path
+        return copy.withUTF8(extract)
+    }
+
+    func sendableName(_ path: String, preparedTerms: inout PreparedForbiddenTerms?) -> String? {
+        let validator = self.validator
+        func extract(_ buf: UnsafeBufferPointer<UInt8>) -> String? {
+            guard let base = buf.baseAddress else { return nil }
+            var end = buf.count
+            while end > 0 && base[end &- 1] == 0x2F { end &-= 1 }
+            guard end > 0 else { return nil }
+            var start = end
+            while start > 0 && base[start &- 1] != 0x2F { start &-= 1 }
+            let slice = UnsafeBufferPointer(start: base.advanced(by: start), count: end &- start)
+            guard validator.isValidImageName(utf8: slice) else { return nil }
+            let terms: PreparedForbiddenTerms
+            if let existing = preparedTerms {
+                terms = existing
+            } else {
+                terms = PreparedForbiddenTerms(rawTerms: rawForbiddenTerms())
+                preparedTerms = terms
+            }
+            guard !terms.containsForbiddenTerm(asciiUTF8: slice) else { return nil }
+            if start == 0 && end == buf.count { return path }
+            return String(decoding: slice, as: UTF8.self)
+        }
+        if let fast = path.utf8.withContiguousStorageIfAvailable(extract) { return fast }
+        var copy = path
+        return copy.withUTF8(extract)
     }
 
     /// `terms` lowercased, without the short ones and our own words.
     static func normalizedTerms(_ terms: [String]) -> [String] {
-        terms.map { $0.lowercased() }.filter { $0.count >= minimumTermLength && !isOwnWord($0) }
+        var out: [String] = []
+        out.reserveCapacity(terms.count)
+        for term in terms {
+            let lowered = term.lowercased()
+            if lowered.count >= minimumTermLength && !isOwnWord(lowered) {
+                out.append(lowered)
+            }
+        }
+        return out
     }
 
     /// Shorter personal terms are ignored: a three-letter name ("max") would refuse common words.
@@ -136,12 +195,11 @@ public nonisolated struct ImageClassifier: Sendable {
     /// ("cmux", "nightly", "apple", "stall") says nothing a report does not already say, and must
     /// not refuse every report.
     static func isOwnWord(_ term: String) -> Bool {
-        ["cmux next nightly", "ghosttykit", "chromium embedded framework", "metrickit", "watchdog", "stall", "hang",
-         "release", "apple", "intel", "ultra", "other", "arm64", "x86_64"].contains { $0.contains(term) }
+        HangReportByteValidator().isOwnWord(term)
     }
 
     static func isUUID(_ value: String) -> Bool {
-        uuidRegex?.firstMatch(in: value, range: NSRange(value.startIndex..., in: value)) != nil
+        HangReportByteValidator().isUUID(value)
     }
 
     /// Whether `/System/Library/{Frameworks,PrivateFrameworks}/<name>.framework` exists on disk,
@@ -151,13 +209,16 @@ public nonisolated struct ImageClassifier: Sendable {
     /// `libsystem_kernel.dylib` and `libobjc.A.dylib` frames `other` once their UUID is no
     /// longer loaded (after an update).
     public static func systemImageOnDisk(_ name: String) -> Bool {
-        guard !name.isEmpty, !name.contains("/"), !name.hasPrefix(".") else { return false }
+        guard !name.isEmpty, !name.utf8.contains(0x2F), !name.hasPrefix(".") else { return false }
         let manager = FileManager.default
-        if ["/System/Library/Frameworks/\(name).framework", "/System/Library/PrivateFrameworks/\(name).framework"]
-            .contains(where: { manager.fileExists(atPath: $0) }) { return true }
-        return ["/usr/lib/\(name)", "/usr/lib/system/\(name)"].contains {
-            _dyld_shared_cache_contains_path($0) || manager.fileExists(atPath: $0)
+        if manager.fileExists(atPath: "/System/Library/Frameworks/\(name).framework")
+            || manager.fileExists(atPath: "/System/Library/PrivateFrameworks/\(name).framework") {
+            return true
         }
+        let usrLib = "/usr/lib/\(name)"
+        if _dyld_shared_cache_contains_path(usrLib) || manager.fileExists(atPath: usrLib) { return true }
+        let usrLibSys = "/usr/lib/system/\(name)"
+        return _dyld_shared_cache_contains_path(usrLibSys) || manager.fileExists(atPath: usrLibSys)
     }
 
     /// The user's short name, the words of their full name and the host name's labels: words a

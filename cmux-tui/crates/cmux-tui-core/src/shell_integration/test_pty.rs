@@ -28,7 +28,7 @@ const CARRY: usize = 3;
 
 /// A spawned shell, its output stream, and its input.
 pub(super) struct TestPty {
-    pub(super) spawned: cmux_pty::SpawnedPty,
+    pub spawned: cmux_pty::SpawnedPty,
     received: Receiver<Vec<u8>>,
     writer: Box<dyn Write + Send>,
     /// The last `CARRY` bytes of the previous chunk, already scanned.

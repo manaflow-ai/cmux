@@ -258,7 +258,13 @@ const phases = new Map<string, GitHubConnectPhase>();
 const PHASES_KEPT = 64;
 
 export function cardPhase(key: string): GitHubConnectPhase {
-  return phases.get(key) ?? { kind: "idle" };
+  const hit = phases.get(key);
+  if (hit) {
+    phases.delete(key);
+    phases.set(key, hit);
+    return hit;
+  }
+  return { kind: "idle" };
 }
 
 export function setCardPhase(key: string, phase: GitHubConnectPhase): void {

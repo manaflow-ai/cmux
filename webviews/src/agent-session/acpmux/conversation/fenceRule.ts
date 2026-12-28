@@ -4,57 +4,64 @@
 // many. A reply that quotes Markdown opens with four to show its own three, so a line of three
 // inside it is code, and "```x``` y" opens nothing.
 
-const OPENER = /^\s*(`{3,})([^\s`]*)[^`]*$/;
-const CLOSE_FALLBACK_CACHE_LIMIT = 64;
-const CLOSE_FALLBACK_CACHE = new Map<number, RegExp>();
-
-function closeFallbackRegex(open: number): RegExp {
-  const existing = CLOSE_FALLBACK_CACHE.get(open);
-  if (existing !== undefined) {
-    CLOSE_FALLBACK_CACHE.delete(open);
-    CLOSE_FALLBACK_CACHE.set(open, existing);
-    return existing;
-  }
-  const re = new RegExp("^\\s*`{" + open + ",}\\s*$");
-  if (CLOSE_FALLBACK_CACHE.size >= CLOSE_FALLBACK_CACHE_LIMIT) {
-    const oldest = CLOSE_FALLBACK_CACHE.keys().next().value;
-    if (oldest !== undefined) CLOSE_FALLBACK_CACHE.delete(oldest);
-  }
-  CLOSE_FALLBACK_CACHE.set(open, re);
-  return re;
+/** Exact match for JavaScript RegExp `\s` across all BMP code points. */
+export function isJsWhitespace(code: number): boolean {
+  if (code <= 32) return code === 32 || (code >= 9 && code <= 13);
+  if (code < 160) return false;
+  return (
+    code === 0x00a0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
 }
 
-function isAsciiWs(code: number): boolean {
-  return code === 32 || code === 9 || code === 10 || code === 13 || code === 11 || code === 12;
-}
-
-function closesBacktickFence(open: number, line: string): boolean {
-  const len = line.length;
-  let i = 0;
-  while (i < len) {
-    const c = line.charCodeAt(i);
-    if (c >= 128) return closeFallbackRegex(open).test(line);
-    if (!isAsciiWs(c)) break;
+/** Zero-allocation span variant of `fenceStep` operating on `source.slice(start, end)`. */
+export function fenceStepSpan(open: number, source: string, start: number, end: number): number {
+  let i = start;
+  while (i < end) {
+    const c = source.charCodeAt(i);
+    if (c === 32 || c === 9) {
+      i += 1;
+      continue;
+    }
+    if (c > 32 && c < 160) break;
+    if (!isJsWhitespace(c)) break;
     i += 1;
   }
+  if (open === 0) {
+    if (i + 2 >= end || source.charCodeAt(i) !== 96) return 0;
+    if (source.charCodeAt(i + 1) !== 96 || source.charCodeAt(i + 2) !== 96) return 0;
+    const tickStart = i;
+    i += 3;
+    while (i < end && source.charCodeAt(i) === 96) i += 1;
+    const nextTick = source.indexOf("`", i);
+    return nextTick >= 0 && nextTick < end ? 0 : i - tickStart;
+  }
+  if (i + open > end || source.charCodeAt(i) !== 96) return open;
   const tickStart = i;
-  while (i < len && line.charCodeAt(i) === 96) i += 1;
-  if (i - tickStart < open) return false;
-  while (i < len) {
-    const c = line.charCodeAt(i);
-    if (c >= 128) return closeFallbackRegex(open).test(line);
-    if (!isAsciiWs(c)) return false;
+  while (i < end && source.charCodeAt(i) === 96) i += 1;
+  if (i - tickStart < open) return open;
+  while (i < end) {
+    const c = source.charCodeAt(i);
+    if (c !== 32 && c !== 9 && !isJsWhitespace(c)) return open;
     i += 1;
   }
-  return true;
+  return 0;
 }
 
 /** The fence after `line`: `open` is the length of the fence the line starts in (0 outside one),
  * and the result is the length of the fence it leaves open (0 outside one). */
 export function fenceStep(open: number, line: string): number {
-  if (open === 0) {
-    if (line.indexOf("```") < 0) return 0;
-    return OPENER.exec(line)?.[1]!.length ?? 0;
-  }
-  return closesBacktickFence(open, line) ? 0 : open;
+  const len = line.length;
+  if (len < 3) return open;
+  // Fast reject when the first character is non-whitespace and not a backtick.
+  const c0 = line.charCodeAt(0);
+  if (c0 > 32 && c0 < 160 && c0 !== 96) return open;
+  return fenceStepSpan(open, line, 0, len);
 }

@@ -41,7 +41,8 @@ function DeviceSignInCard(props: React.ComponentProps<typeof DeviceSignInCardTyp
 }
 import type { AccountFamily } from "../../../pages/shared/signIn/accountSignIn";
 import { useT, type StringKey } from "../i18n";
-import { copyText, copyTextResult } from "./clipboard";
+import { copyTextResult } from "./clipboard";
+import { COPIED_MS } from "./copyButtonModel";
 import {
   LoginStepError,
   signsInByPage,
@@ -141,10 +142,13 @@ export function CloudSignIn({
   const [code, setCode] = useState("");
   const [key, setKey] = useState("");
   const [copied, setCopied] = useState(false);
+  const [buttonCopied, setButtonCopied] = useState(false);
   // The login this card started and has not finished: cancelled when the card goes away.
   const open = useRef<string | undefined>(undefined);
   // A step that lands after the person moved on (Cancel, another try) is dropped.
   const generation = useRef(0);
+  const copyRequest = useRef(0);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The generation whose pasted code signed in: the approve's wait, ending after it, changes nothing.
   const pastedIn = useRef(-1);
   // The chat's actions are rebuilt as it changes; the card cancels through the newest, and only when
@@ -157,15 +161,65 @@ export function CloudSignIn({
   useEffect(
     () => () => {
       generation.current++;
+      copyRequest.current++;
+      if (copyTimer.current !== undefined) {
+        clearTimeout(copyTimer.current);
+        copyTimer.current = undefined;
+      }
       if (open.current) latest.current.cancel(open.current);
       open.current = undefined;
     },
     [],
   );
+  const clearCopy = () => {
+    copyRequest.current++;
+    if (copyTimer.current !== undefined) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    }
+    setCopied(false);
+    setButtonCopied(false);
+  };
+  const copyUserCode = (userCode: string, expectedGen: number, autoResetButton: boolean) => {
+    const id = ++copyRequest.current;
+    if (copyTimer.current !== undefined) {
+      clearTimeout(copyTimer.current);
+      copyTimer.current = undefined;
+    }
+    if (autoResetButton) setButtonCopied(false);
+    let reply: Promise<boolean>;
+    try {
+      reply = Promise.resolve(copyTextResult(userCode));
+    } catch {
+      reply = Promise.resolve(false);
+    }
+    void reply.then(
+      (done) => {
+        if (generation.current !== expectedGen || copyRequest.current !== id) return;
+        setCopied(done);
+        if (!autoResetButton) return;
+        if (!done) {
+          setButtonCopied(false);
+          return;
+        }
+        setButtonCopied(true);
+        copyTimer.current = setTimeout(() => {
+          copyTimer.current = undefined;
+          if (generation.current === expectedGen && copyRequest.current === id) setButtonCopied(false);
+        }, COPIED_MS);
+      },
+      () => {
+        if (generation.current !== expectedGen || copyRequest.current !== id) return;
+        setCopied(false);
+        if (autoResetButton) setButtonCopied(false);
+      },
+    );
+  };
   const resendable = rowId !== undefined && prompt !== undefined;
 
   const signedIn = () => {
     open.current = undefined;
+    clearCopy();
     setCode("");
     setKey("");
     setStage({ at: "signedIn" });
@@ -222,7 +276,7 @@ export function CloudSignIn({
           return;
         }
         open.current = login.loginId;
-        setCopied(false);
+        clearCopy();
         const auto = login.autoUrl;
         if (auto) {
           // The Sign in click opens Claude's automatic page on the machine; a host that cannot opens
@@ -247,8 +301,7 @@ export function CloudSignIn({
         }
         setStage({ at: "device", login });
         // Codex's page asks for the code the card shows: it is on the clipboard already.
-        if (login.userCode)
-          void copyTextResult(login.userCode).then((done) => mine === generation.current && setCopied(done));
+        if (login.userCode) copyUserCode(login.userCode, mine, !cardFamily(signIn.agent));
         waitFor(login, mine);
       },
       (error) => {
@@ -324,6 +377,7 @@ export function CloudSignIn({
     generation.current++;
     if (open.current) signIn.cancel(open.current);
     open.current = undefined;
+    clearCopy();
     setCode("");
     setKey("");
     setStage({ at: "idle" });
@@ -509,12 +563,7 @@ export function CloudSignIn({
               look="inline"
               view={{ state: "waiting", way: { kind: "code", code: userCode }, copied, url: stage.login.url }}
               onCancel={cancel}
-              onCopy={() =>
-                void copyText(userCode).then(
-                  () => setCopied(true),
-                  () => setCopied(false),
-                )
-              }
+              onCopy={() => copyUserCode(userCode, generation.current, false)}
             />
           </div>
         );
@@ -533,14 +582,9 @@ export function CloudSignIn({
               <button
                 type="button"
                 className="cv-turn-auth-action"
-                onClick={() =>
-                  void copyText(stage.login.userCode!).then(
-                    () => setCopied(true),
-                    () => setCopied(false),
-                  )
-                }
+                onClick={() => copyUserCode(stage.login.userCode!, generation.current, true)}
               >
-                {copied ? t("turn.copied") : t("turn.signIn.copyCode")}
+                {buttonCopied ? t("turn.copied") : t("turn.signIn.copyCode")}
               </button>
             )}
           </span>

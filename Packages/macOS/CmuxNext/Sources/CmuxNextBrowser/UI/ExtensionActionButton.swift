@@ -89,6 +89,10 @@ final class ExtensionActionButton: ClickableButton, PointerHoverReporting {
     /// A click runs the action; a horizontal drag past 3 pt reorders the
     /// pinned buttons.
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
         guard isEnabled, let window else { return super.mouseDown(with: event) }
         let start = event.locationInWindow
         var dragging = false

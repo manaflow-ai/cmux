@@ -56,7 +56,7 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
         delegate = self
         // A click outside: the keyboard left the window and its own popups and sheets (its key family) for another
         // window or app. The watcher judges once the keys land, so a popup of its own taking them keeps it open.
-        watchKeyFamily { [weak self] left in if left { self?.requestDismiss() } }
+        watchKeyFamily { [weak self] left in if left { self?.cancelDrag(); self?.requestDismiss() } }
     }
 
     override public var canBecomeKey: Bool { true }
@@ -88,7 +88,7 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
 
     /// Orders the window out (the owner hid the Chief); no ``onDismiss``.
     public func dismiss() {
-        drag = nil
+        cancelDrag()
         guard isVisible else { return }
         dismissing = true // ordering out gives up the keys: not a click outside
         defer { dismissing = false }
@@ -128,11 +128,24 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
         if isVisible { makeKey() }
     }
 
-    override public func cancelOperation(_ sender: Any?) { requestDismiss() }
+    override public func cancelOperation(_ sender: Any?) {
+        if cancelDrag() { return }
+        requestDismiss()
+    }
+
+    /// Cancels an active window-owned drag, restoring its starting origin without saving the cancelled move.
+    @discardableResult
+    func cancelDrag() -> Bool {
+        guard let drag else { return false }
+        if drag.moved { setFrameOrigin(drag.origin) } // drag?.moved stays true during restore so windowDidMove does not save
+        self.drag = nil
+        return true
+    }
 
     /// Cmd-W dismisses the window; every other key goes on as usual (Cmd-I reaches the menu and hides it).
     override public func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function])
+        if event.type == .keyDown, event.keyCode == 53, flags.isEmpty, cancelDrag() { return true }
         if event.type == .keyDown, flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
             requestDismiss()
             return true
@@ -165,10 +178,14 @@ public final class ChiefLauncherPanel: NSPanel, NSWindowDelegate, WindowMovesByB
     /// moves it from anywhere and the view never sees that press.
     override public func sendEvent(_ event: NSEvent) {
         switch event.type {
+        case .keyDown:
+            if event.keyCode == 53, Self.flags(event).isEmpty, cancelDrag() { return }
         case .leftMouseDown:
             drag = nil
+            let flags = Self.flags(event)
+            if flags.contains(.control) { break }
             let point = convertPoint(toScreen: event.locationInWindow)
-            if Self.flags(event) == .command {
+            if flags == .command {
                 drag = (point, frame.origin, false, true)
                 return
             }

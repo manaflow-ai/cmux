@@ -96,7 +96,7 @@ export function QueueScreen({
   const { draft: comment, unsent } = useComments(comments);
   const setComment = comments.setDraft;
   const [notice, setNotice] = useState<Notice | undefined>();
-  const lastIndex = useRef(0);
+  const [lastIndex, setLastIndex] = useState(0);
   const list = useRef<HTMLDivElement>(null);
 
   // The actions History hands in are new on each of the pane's renders: the rows get stable ones
@@ -110,8 +110,11 @@ export function QueueScreen({
   const all = useMemo(() => reply?.items ?? NO_ITEMS, [reply]);
   const items = useMemo(() => all.filter((item) => !answered.has(item.id)), [all, answered]);
   // The rows the first read listed are there at once; a row that arrives later enters.
-  const firstRead = useRef<ReadonlySet<string> | undefined>(undefined);
-  if (reply && !firstRead.current) firstRead.current = new Set(reply.items.map((item) => item.id));
+  const [firstRead, setFirstRead] = useState<ReadonlySet<string> | undefined>(() =>
+    reply ? new Set(reply.items.map((item) => item.id)) : undefined,
+  );
+  const settledFirstRead = firstRead ?? (reply ? new Set(reply.items.map((item) => item.id)) : undefined);
+  if (reply && !firstRead) setFirstRead(settledFirstRead);
   // A read that no longer lists an answered item lets it go from the hidden set.
   useEffect(() => {
     if (!reply) return;
@@ -124,11 +127,9 @@ export function QueueScreen({
   }, [reply]);
 
   const found = items.findIndex((item) => item.id === selected);
-  const index = items.length === 0 ? -1 : found >= 0 ? found : Math.min(lastIndex.current, items.length - 1);
+  const index = items.length === 0 ? -1 : found >= 0 ? found : Math.min(lastIndex, items.length - 1);
   const current = index >= 0 ? items[index] : undefined;
-  useLayoutEffect(() => {
-    if (index >= 0) lastIndex.current = index;
-  });
+  if (index >= 0 && index !== lastIndex) setLastIndex(index);
   useEffect(() => {
     list.current?.focus({ preventScroll: true });
   }, []);
@@ -208,7 +209,7 @@ export function QueueScreen({
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (event.target !== event.currentTarget || event.nativeEvent.isComposing) return;
+    if (event.target !== event.currentTarget || event.nativeEvent.isComposing || event.keyCode === 229) return;
     const command = queueCommand(event);
     if (!command) return;
     const handled = (() => {
@@ -230,23 +231,25 @@ export function QueueScreen({
   // The app's permission shortcuts reach the page as events once the host counted the key as the
   // person's (AgentPaneView+Commands `runPermissionAction`); they answer the selected row.
   const shortcut = useRef<(kind: "allow" | "deny") => void>(() => undefined);
-  shortcut.current = (kind) => {
-    if (!current || current.host) return;
-    if (current.kind === "pr") {
-      if (kind === "allow") sendVerdict(current, "accept");
-      else comments.open(current.id);
-      return;
-    }
-    // An ask with no single-use answer of that kind (only a lasting grant, or a question) is
-    // answered in its chat: the shortcut opens it rather than doing nothing.
-    if (
-      !give(
-        current,
-        queueAnswers(current).find((each) => each.tone === kind),
+  useLayoutEffect(() => {
+    shortcut.current = (kind) => {
+      if (!current || current.host) return;
+      if (current.kind === "pr") {
+        if (kind === "allow") sendVerdict(current, "accept");
+        else comments.open(current.id);
+        return;
+      }
+      // An ask with no single-use answer of that kind (only a lasting grant, or a question) is
+      // answered in its chat: the shortcut opens it rather than doing nothing.
+      if (
+        !give(
+          current,
+          queueAnswers(current).find((each) => each.tone === kind),
+        )
       )
-    )
-      openItem(current);
-  };
+        openItem(current);
+    };
+  });
   useEffect(() => {
     const events = [
       ["cmux-acpmux-permissionAllowOnce", () => shortcut.current("allow")],
@@ -312,7 +315,7 @@ export function QueueScreen({
                 key={item.id}
                 item={item}
                 leaving={answered.has(item.id)}
-                enters={!firstRead.current?.has(item.id)}
+                enters={!settledFirstRead?.has(item.id)}
                 look={look}
                 selected={item === current}
                 failure={failures.get(item.id)}
@@ -594,8 +597,9 @@ function CommentBox({
         aria-label={t("waiting.pr.changes")}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey) return;
           event.stopPropagation();
-          if (event.nativeEvent.isComposing) return;
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape") {
             event.preventDefault();
             onCancel();

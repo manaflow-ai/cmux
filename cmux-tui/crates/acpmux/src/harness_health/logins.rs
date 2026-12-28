@@ -29,6 +29,8 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "antigravity" => "agy acp --login",
         // The bundled CLI's own sign-in: a clean Mac has no `unii` (first-run finding 2).
         "unii" => crate::uniichat_endpoint::LOGIN,
+        // Starts Ollama when needed, then runs its own `ollama signin`.
+        "ollama" => crate::ollama::LOGIN,
         "hermes" => "hermes model",
         "openclaw" => "openclaw onboard",
         "deepseek" => "dsh web --port 0",

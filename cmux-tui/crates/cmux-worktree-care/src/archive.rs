@@ -54,7 +54,7 @@ pub fn trim_guarded(
 ) -> Result<u64, String> {
     let before = available(&worktree.path);
     let processes = uses()?;
-    let deadline = std::time::Instant::now() + crate::inventory::DATA_WALK;
+    let deadline = crate::inventory_fs::deadline_after(crate::inventory::DATA_WALK);
     for entry in &facts.build_output {
         let path = worktree.path.join(entry.trim_end_matches('/'));
         if !path.starts_with(&worktree.path) || procs::inside(&processes, &path).is_some() {
@@ -411,16 +411,16 @@ fn commit(
 /// Paths in groups whose bytes stay inside one command line.
 fn chunks(paths: &[String]) -> Vec<&[String]> {
     let mut groups = Vec::new();
-    let (mut start, mut bytes) = (0, 0);
+    let (mut start, mut bytes) = (0usize, 0usize);
     for (index, path) in paths.iter().enumerate() {
-        if bytes + path.len() + 1 > MAX_ARGUMENT_BYTES
+        if bytes.saturating_add(path.len()).saturating_add(1) > MAX_ARGUMENT_BYTES
             && index > start
             && let Some(group) = paths.get(start..index)
         {
             groups.push(group);
             (start, bytes) = (index, 0);
         }
-        bytes += path.len() + 1;
+        bytes = bytes.saturating_add(path.len()).saturating_add(1);
     }
     if let Some(group) = paths.get(start..).filter(|rest| !rest.is_empty()) {
         groups.push(group);

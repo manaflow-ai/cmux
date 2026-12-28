@@ -1,7 +1,6 @@
 //! The `cmux-app-host` binary: fd 3 protocol end to end, and the OS sandbox.
-#![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;

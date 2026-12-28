@@ -113,8 +113,14 @@ export function setHatHeight(next: number | undefined, keep: boolean): void {
   }
   if (!keep) return;
   try {
-    if (next === undefined) storage()?.removeItem(STORAGE_KEY);
-    else storage()?.setItem(STORAGE_KEY, String(next));
+    const store = storage();
+    if (!store) return;
+    if (next === undefined) {
+      if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
+    } else {
+      const raw = String(next);
+      if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
+    }
   } catch {
     // A full or refused store keeps the height for this page only.
   }

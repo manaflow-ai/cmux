@@ -17,7 +17,7 @@
 //! `CMUX_APP_FUZZ_SEED=<n>` replays one seed; `CMUX_APP_FUZZ_ITERS=<n>` runs more. A failure
 //! prints the seed and the case.
 
-mod common;
+use crate::common;
 
 use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};

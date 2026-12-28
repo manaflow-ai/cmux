@@ -42,7 +42,7 @@ nonisolated enum HomeFixtureMedia {
     /// A file's SHA-256 (hex) and byte count, read off the main actor.
     @concurrent static func digest(_ url: URL) async -> (String, Int)? {
         guard let data = try? Data(blockingContentsOf: url) else { return nil }
-        return (SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(), data.count)
+        return (HexEncoding.lowercase(SHA256.hash(data: data)), data.count)
     }
 
     static func writePNG(width: Int, height: Int, to url: URL, hue: CGFloat) throws {

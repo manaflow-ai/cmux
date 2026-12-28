@@ -145,7 +145,7 @@ type PersistedRun = { phase: "tried" | "kept" | "reverted" | "went"; target?: st
 
 const MAX_MEMORY_RUNS = 200;
 
-let persistedRuns: Record<string, PersistedRun> | undefined;
+let persistedRuns: Map<string, PersistedRun> | undefined;
 const memoryRuns = new Map<string, RunState>();
 const runListeners = new Map<string, Set<() => void>>();
 
@@ -169,22 +169,23 @@ function isPersistedRun(value: unknown): value is PersistedRun {
   return true;
 }
 
-function readPersistedRuns(): Record<string, PersistedRun> {
+function readPersistedRuns(): Map<string, PersistedRun> {
   if (persistedRuns) return persistedRuns;
+  const clean = new Map<string, PersistedRun>();
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(RUNS_STORAGE_KEY) ?? "{}");
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const clean: Record<string, PersistedRun> = {};
-      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-        if (isPersistedRun(value)) clean[key] = value;
+    const raw = globalThis.localStorage?.getItem(RUNS_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+          if (isPersistedRun(value)) clean.set(key, value);
+        }
       }
-      persistedRuns = clean;
-      return persistedRuns;
     }
   } catch {
     // Storage unavailable or corrupt: fall back to memory only.
   }
-  persistedRuns = {};
+  persistedRuns = clean;
   return persistedRuns;
 }
 
@@ -192,17 +193,25 @@ function persistRun(key: string, state: RunState): void {
   if (state.phase !== "tried" && state.phase !== "kept" && state.phase !== "reverted" && state.phase !== "went") {
     return;
   }
-  const current = { ...readPersistedRuns() };
-  delete current[key];
+  const runs = readPersistedRuns();
+  runs.delete(key);
   const entry: PersistedRun = {
     phase: state.phase,
     ...(state.target === undefined ? {} : { target: state.target }),
     ...(state.pr === undefined ? {} : { pr: state.pr }),
   };
-  const trimmed = Object.entries(current).slice(-(RUNS_CAP - 1));
-  persistedRuns = Object.fromEntries([...trimmed, [key, entry]]);
+  runs.set(key, entry);
+  while (runs.size > RUNS_CAP) {
+    const oldest = runs.keys().next().value;
+    if (oldest === undefined) break;
+    runs.delete(oldest);
+  }
   try {
-    globalThis.localStorage?.setItem(RUNS_STORAGE_KEY, JSON.stringify(persistedRuns));
+    const store = globalThis.localStorage;
+    if (store) {
+      const raw = JSON.stringify(Object.fromEntries(runs));
+      if (store.getItem(RUNS_STORAGE_KEY) !== raw) store.setItem(RUNS_STORAGE_KEY, raw);
+    }
   } catch {
     // Full or blocked storage keeps the state for this page only.
   }
@@ -215,7 +224,7 @@ export function customizeRunState(key: string): RunState {
     memoryRuns.set(key, live);
     return live;
   }
-  const saved = readPersistedRuns()[key];
+  const saved = readPersistedRuns().get(key);
   if (!saved) return idleRun;
   const hydrated: RunState = {
     phase: saved.phase,

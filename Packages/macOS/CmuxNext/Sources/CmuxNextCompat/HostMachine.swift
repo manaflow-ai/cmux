@@ -37,7 +37,7 @@ public struct HostMachine: Sendable, Equatable {
     /// the hardware id cannot be read back from it.
     public func stamp(purpose: String) -> String {
         let tag = HMAC<SHA256>.authenticationCode(for: uuid, using: SymmetricKey(data: Data(purpose.utf8)))
-        return Data(tag).prefix(16).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(Data(tag).prefix(16))
     }
 }
 #endif

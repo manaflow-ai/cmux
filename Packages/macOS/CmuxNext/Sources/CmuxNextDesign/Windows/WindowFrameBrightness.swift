@@ -36,29 +36,37 @@ public nonisolated final class WindowFrameBrightness: Sendable {
         }
     }
 
+    @inline(__always)
+    private nonisolated static func hexDigit(_ nibble: UInt8) -> UInt8 {
+        nibble < 10 ? 48 &+ nibble : 87 &+ nibble
+    }
+
     /// `image` resampled to 16x16 cells, each its Rec. 709 luminance as two hex digits, row by row ("" when the
     /// draw fails). A launch bench compares frames cell by cell (scripts/cmux-next/launch_shift.py).
     public nonisolated static func cells(of image: CGImage) -> String {
         let side = 16
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let cellCount = side * side
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return "" }
-        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: cellCount * 4) { pixels in
+            pixels.initialize(repeating: 0)
+            guard let context = CGContext(data: pixels.baseAddress, width: side, height: side, bitsPerComponent: 8,
                                           bytesPerRow: side * 4, space: space,
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return "" }
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
+            return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: cellCount * 2) { hex in
+                for cell in 0..<cellCount {
+                    let off = cell * 4
+                    let luminance = 0.2126 * Double(pixels[off])
+                        + 0.7152 * Double(pixels[off + 1])
+                        + 0.0722 * Double(pixels[off + 2])
+                    let value = UInt8(min(255, max(0, Int(luminance.rounded()))))
+                    hex[cell * 2] = hexDigit(value >> 4)
+                    hex[cell * 2 + 1] = hexDigit(value & 0x0F)
+                }
+                return String(decoding: hex, as: UTF8.self)
+            }
         }
-        guard drawn else { return "" }
-        var text = ""
-        text.reserveCapacity(side * side * 2)
-        for cell in 0..<(side * side) {
-            let luminance = 0.2126 * Double(pixels[cell * 4]) + 0.7152 * Double(pixels[cell * 4 + 1]) + 0.0722 * Double(pixels[cell * 4 + 2])
-            let value = Int(min(255, max(0, luminance.rounded())))
-            text += String(format: "%02x", value)
-        }
-        return text
     }
 
     /// How bright `image` is: `mean`, its mean Rec. 709 luminance, and
@@ -68,25 +76,28 @@ public nonisolated final class WindowFrameBrightness: Sendable {
     /// cell. Both are 0...1, and 0 when the draw fails.
     public nonisolated static func brightness(of image: CGImage) -> (mean: Double, peak: Double) {
         let side = 8
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        let cellCount = side * side
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return (0, 0) }
-        let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
-            guard let context = CGContext(data: bytes.baseAddress, width: side, height: side, bitsPerComponent: 8,
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: cellCount * 4) { pixels in
+            pixels.initialize(repeating: 0)
+            guard let context = CGContext(data: pixels.baseAddress, width: side, height: side, bitsPerComponent: 8,
                                           bytesPerRow: side * 4, space: space,
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return (0, 0) }
             context.interpolationQuality = .high
             context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            return true
+            var total = 0.0
+            var peak = 0.0
+            let inv255 = 1.0 / 255.0
+            for cell in 0..<cellCount {
+                let off = cell * 4
+                let luminance = (0.2126 * Double(pixels[off])
+                    + 0.7152 * Double(pixels[off + 1])
+                    + 0.0722 * Double(pixels[off + 2])) * inv255
+                total += luminance
+                peak = max(peak, luminance)
+            }
+            return (total / Double(cellCount), peak)
         }
-        guard drawn else { return (0, 0) }
-        var total = 0.0, peak = 0.0
-        for cell in 0..<(side * side) {
-            func channel(_ offset: Int) -> Double { Double(pixels[cell * 4 + offset]) / 255 }
-            let luminance = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2)
-            total += luminance
-            peak = max(peak, luminance)
-        }
-        return (total / Double(side * side), peak)
     }
 }
 #endif

@@ -2,18 +2,28 @@
 
 #[cfg(test)]
 use super::Events;
-use crate::hub::HubEvent;
+use crate::hub::{HubEvent, SharedSessionId};
+use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use tokio::sync::broadcast;
 
-/// Control-plane broadcast channel carrying every non-streaming-chunk [`HubEvent`]
-/// ([`is_control_event`]), isolating internal lifecycle/state watchers from high-frequency
-/// streaming token firehoses so they never lag during multi-subagent token storms.
+/// Upper bound on the [`ControlBus`] broadcast ring buffer.
+///
+/// The raw event channel uses 8,192 slots to absorb multi-subagent streaming token bursts, whereas
+/// [`ControlBus`] filters out streaming chunks and heavy inbound tool payloads. Matching the raw
+/// 8,192-slot ring causes `tokio::sync::broadcast` to retain 8,192 multi-KB non-streaming
+/// `EventRecord`s (tens of MB of unpacked `serde_json::Value` trees) in memory for hours until
+/// overwritten; all control-plane subscribers are fast in-process tasks that also handle lag.
+pub(crate) const CONTROL_BUS_CAPACITY: usize = 1024;
+
+/// Control-plane broadcast channel carrying lifecycle/state [`HubEvent`]s
+/// ([`is_control_event`]), isolating internal watchers from high-frequency streaming token
+/// firehoses and heavy inbound tool-call payloads so they neither lag nor pin large event trees.
 pub(crate) struct ControlBus(broadcast::Sender<HubEvent>);
 
 impl ControlBus {
     pub(super) fn new(capacity: usize) -> Self {
-        Self(broadcast::channel(capacity).0)
+        Self(broadcast::channel(capacity.clamp(1, CONTROL_BUS_CAPACITY)).0)
     }
 
     pub(super) fn publish(&self, event: &HubEvent) {
@@ -27,12 +37,113 @@ impl ControlBus {
     }
 }
 
+/// Upper bound on the [`ActivityBus`] broadcast ring buffer.
+pub(crate) const ACTIVITY_BUS_CAPACITY: usize = 512;
+
+/// Compact parsed `status` field from a local inbound `tool_call` / `tool_call_update` record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) enum ToolPhaseStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Failed,
+    /// Any unrecognized string status (distinguished from absent/`None`, which behaves as
+    /// `Pending` on `tool_call`).
+    Other,
+}
+
+impl ToolPhaseStatus {
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn parse(status: &str) -> Self {
+        match status {
+            "pending" => Self::Pending,
+            "in_progress" => Self::InProgress,
+            "completed" => Self::Completed,
+            "failed" => Self::Failed,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Lightweight local activity event published on [`ActivityBus`] so `daemon/cloud_activity.rs`
+/// tracks turn and tool phases without subscribing to the raw 8,192-slot `Events.tx` firehose or
+/// pinning multi-KB `EventRecord` JSON payloads in memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) enum ActivityEvent {
+    /// A local `dir == "mux"` record (`action` is true for `turn_started`, `turn_result`, and
+    /// `permission_request`; `turn_ended` is true for `turn_result`).
+    LocalMux { session_id: SharedSessionId, at: u64, action: bool, turn_ended: bool },
+    /// A local `dir == "in"` `tool_call` or `tool_call_update` record with only the phase fields
+    /// extracted (no unpacked `serde_json::Value` payload retained).
+    ToolPhase {
+        session_id: SharedSessionId,
+        at: u64,
+        is_call: bool,
+        tool_call_id: Option<String>,
+        status: Option<ToolPhaseStatus>,
+    },
+}
+
+/// Lightweight broadcast channel carrying local `mux` lifecycle signals and compact inbound
+/// tool-phase summaries for `daemon/cloud_activity.rs`.
+///
+/// Costs a single atomic `receiver_count()` check when unused (e.g. macOS or tests without
+/// `cloud_activity`), keeping `Events.tx` at zero steady-state daemon subscribers.
+pub(crate) struct ActivityBus(broadcast::Sender<ActivityEvent>);
+
+impl ActivityBus {
+    pub(super) fn new(capacity: usize) -> Self {
+        Self(broadcast::channel(capacity.clamp(1, ACTIVITY_BUS_CAPACITY)).0)
+    }
+
+    pub(super) fn publish(&self, event: &HubEvent) {
+        if self.0.receiver_count() == 0 || event.remote.is_some() {
+            return;
+        }
+        let (dir, kind) = (event.record.dir.as_str(), event.record.kind.as_str());
+        let out = match dir {
+            "mux" => ActivityEvent::LocalMux {
+                session_id: event.session_id.clone(),
+                at: event.record.at,
+                action: matches!(kind, "turn_started" | "turn_result" | "permission_request"),
+                turn_ended: kind == "turn_result",
+            },
+            "in" if matches!(kind, "tool_call" | "tool_call_update") => {
+                let msg = &event.record.msg;
+                let update = msg.pointer("/params/update").unwrap_or(msg);
+                let tool_call_id =
+                    update.get("toolCallId").and_then(Value::as_str).map(str::to_owned);
+                let status =
+                    update.get("status").and_then(Value::as_str).map(ToolPhaseStatus::parse);
+                ActivityEvent::ToolPhase {
+                    session_id: event.session_id.clone(),
+                    at: event.record.at,
+                    is_call: kind == "tool_call",
+                    tool_call_id,
+                    status,
+                }
+            }
+            _ => return,
+        };
+        let _ = self.0.send(out);
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<ActivityEvent> {
+        self.0.subscribe()
+    }
+}
+
 /// Whether `ev` belongs on the control-plane broadcast channel ([`ControlBus`]).
 ///
-/// Everything except high-frequency local streaming delta chunks (`agent_message_chunk`,
-/// `agent_thought_chunk`, `user_message_chunk`, their `.replay` variants,
-/// `claude.system.thinking_tokens`, and `claude.stream_event`) is delivered to control-plane
-/// subscribers.
+/// Excludes high-frequency local streaming delta chunks (`agent_message_chunk`,
+/// `agent_thought_chunk`, `user_message_chunk`, `claude.system.thinking_tokens`,
+/// `claude.stream_event`) and heavy inbound tool/protocol payloads that no control-plane
+/// subscriber consumes (`tool_call`, `tool_call_update`, `available_commands_update`,
+/// `claude.control_response`, `session/request_permission` — permission state is observed via
+/// `mux` `permission_request` / `permission_decision` records), plus their `.replay` variants.
 pub(crate) fn is_control_event(ev: &HubEvent) -> bool {
     if ev.remote.is_some() || ev.record.dir != "in" {
         return true;
@@ -46,6 +157,11 @@ pub(crate) fn is_control_event(ev: &HubEvent) -> bool {
             | "user_message_chunk"
             | "claude.system.thinking_tokens"
             | "claude.stream_event"
+            | "tool_call"
+            | "tool_call_update"
+            | "available_commands_update"
+            | "claude.control_response"
+            | "session/request_permission"
     )
 }
 

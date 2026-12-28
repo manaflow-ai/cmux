@@ -50,4 +50,17 @@ export class DataUrlCache {
       this.onEvict(oldest);
     }
   }
+
+  /// Evicts least-recently-used entries until within `maxEntries` and `maxChars` (used when a page hides).
+  trimTo(maxEntries: number, maxChars: number): number {
+    let evicted = 0;
+    while (this.entries.size > 0 && (this.entries.size > maxEntries || this.chars > maxChars)) {
+      const [oldest, value] = this.entries.entries().next().value!;
+      this.entries.delete(oldest);
+      this.chars -= value.length;
+      this.onEvict(oldest);
+      evicted += 1;
+    }
+    return evicted;
+  }
 }

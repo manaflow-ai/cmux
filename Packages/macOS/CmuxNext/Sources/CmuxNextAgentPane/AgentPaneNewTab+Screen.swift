@@ -19,6 +19,31 @@ extension AgentPaneNewTab {
         return then.drawsSameScreen(as: now)
     }
 
+    /// Whether `other` starts in the same folder (`cwd` and `start?.cwd`) as this page: when true,
+    /// the folder's trust read has not changed, so an owed frame skips `afterTrustRead` and needs one frame.
+    func hasSameFolder(as other: AgentPaneNewTab) -> Bool {
+        cwd == other.cwd && start?.cwd == other.start?.cwd
+    }
+
+    /// Whether `other` draws the same base screen when a split's inherited chat pick (`startAs`) is ignored:
+    /// differs at most in `inputToken`, `warm`, `omnibar`, and `startAs`.
+    public func drawsSameBaseScreen(as other: AgentPaneNewTab) -> Bool {
+        var (mine, theirs) = (self, other)
+        (mine.inputToken, theirs.inputToken, mine.warm, theirs.warm, mine.startAs, theirs.startAs) = (nil, nil, nil, nil, nil, nil)
+        mine.omnibar = theirs.omnibar
+        return mine == theirs
+    }
+
+    /// Whether a picture of `self` can stand in as the interim cover for `other`: true when they differ at
+    /// most in `inputToken`, `warm`, `omnibar`, and (when `self` had no `startAs`) `startAs`. A split-width
+    /// cover prefetched for a parked spare (`startAs == nil`) covers a Cmd-D split (`startAs != nil`) until
+    /// the live page paints its updated chips; a page that already drew a split's `startAs` drops its cover
+    /// when `startAs` clears or changes.
+    func keepsCoverScreen(for other: AgentPaneNewTab) -> Bool {
+        if startAs != nil, startAs != other.startAs { return false }
+        return drawsSameBaseScreen(as: other)
+    }
+
     /// What ``drawsSameScreen(as:)`` compares, less what it skips (the input token, the warm chat list, the bar's
     /// places): what a kept picture of this screen is kept with (``AgentPaneNewTabFrame``), so a picture holds no
     /// chat list and no history of the bar.

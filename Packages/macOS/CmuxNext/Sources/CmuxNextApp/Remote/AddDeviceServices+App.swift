@@ -73,7 +73,7 @@ extension DeviceDirectory {
                                    return await line.call("_acpmux/pair_set", ["id": id, "fullAccess": on]) != nil
                                },
                                // A removed peer's SSH machine leaves the sidebar too (HQ #4877 break 8).
-                               peerRemoved: { [weak services] peer in await services?.ssh.forgetMachines(reachingPeer: peer) })
+                               peerRemoved: { [weak services] peer in await services?.ssh.forgetMachines(reachingPeer: peer) }, shouldRefreshForPeerChange: { [weak services] in services?.pageIsOpen(.settings) == true })
     }
 }
 

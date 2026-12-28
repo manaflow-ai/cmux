@@ -106,8 +106,14 @@ export function usageLimitsLabel(value: unknown, t: Translate, locale?: string):
 /// The share of the plan the ring draws: the window closest to its cap, since that one stops the
 /// chat first. Unset with no window (credits alone fill no ring).
 export function planUsedFraction(limits: AcpmuxUsageLimits | undefined): number | undefined {
-  if (!limits?.windows.length) return undefined;
-  return Math.max(...limits.windows.map((limit) => limit.usedPercent)) / 100;
+  const windows = limits?.windows;
+  if (!windows?.length) return undefined;
+  let maxUsed = windows[0]!.usedPercent;
+  for (let i = 1; i < windows.length; i += 1) {
+    const used = windows[i]!.usedPercent;
+    if (used > maxUsed) maxUsed = used;
+  }
+  return maxUsed / 100;
 }
 
 /// A window's name as the references write it: "5-hour limit", "Weekly limit", "Weekly · Opus"; a

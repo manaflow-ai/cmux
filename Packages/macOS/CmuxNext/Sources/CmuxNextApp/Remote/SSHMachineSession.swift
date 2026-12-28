@@ -1,3 +1,4 @@
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
@@ -59,6 +60,8 @@ final class SSHMachineSession {
     @ObservationIgnored var offersInstall = false
     /// The window whose action connected it, where its "Connecting to…" row lists (#31490).
     @ObservationIgnored var connectingWindow: String?
+    /// Where the workspace that connect opens goes (`workspaces.newPlacement` as of the request): its "Connecting to…" row lists there.
+    var connectingPlace: NewWorkspaceDefaultSlot?
     /// A person's connect is under way (until its daemon connects or gives up): only it lists a "Connecting to…" row.
     var personConnectPending = false
     @ObservationIgnored var onStatusChange: ((SSHMachineSession, SSHConnectionMachine.Status) -> Void)?

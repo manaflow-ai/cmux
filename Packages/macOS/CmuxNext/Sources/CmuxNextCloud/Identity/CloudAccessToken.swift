@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -123,7 +124,7 @@ public struct CloudAccessToken: Sendable, Equatable {
     /// the pinned app FFI.
     public static func backendUserID(stackProjectID: String, stackUserID: String) -> String {
         let digest = SHA256.hash(data: Data("stack:\(stackProjectID):\(stackUserID)".utf8))
-        return "user_" + digest.map { String(format: "%02x", $0) }.joined().prefix(20)
+        return "user_" + HexEncoding.lowercase(digest.prefix(10))
     }
 
     /// The failure an install mint threw, as one of ours. Every other error is ``Failure/local(_:)`` naming its cause

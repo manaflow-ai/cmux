@@ -52,8 +52,15 @@ PBX_SOURCE_TREE_RE = re.compile(r"\bsourceTree\s*=\s*([^;]+);")
 PBX_COMMENT_RE = re.compile(r"^\s*[0-9A-Za-z]+ /\* (.*?) \*/")
 
 
+_MERGERS_CACHE = None
+_LOGICAL_SECTIONS_NO_ARRAY = frozenset(("PBXBuildFile", "PBXFileReference"))
+
+
 def load_mergers():
     """Load the trusted merge-main helpers."""
+    global _MERGERS_CACHE
+    if _MERGERS_CACHE is not None:
+        return _MERGERS_CACHE
     spec = importlib.util.spec_from_file_location("merge_main_resolver", MERGE_RESOLVER)
     if spec is None or spec.loader is None:
         raise ImportError(f"cannot load {MERGE_RESOLVER}")
@@ -63,48 +70,70 @@ def load_mergers():
     # execution or the decorator raises.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    _MERGERS_CACHE = module
     return module
+
+
+class _ProjectState:
+    """O(1)-update parser state tracking section, dictionary depth, and innermost array."""
+
+    __slots__ = ("section", "stack", "dict_depth", "array_stack", "assigned_key", "previous_token")
+
+    def __init__(self) -> None:
+        self.section: str | None = None
+        self.stack: list[tuple[str, str | None]] = []
+        self.dict_depth: int = 0
+        self.array_stack: list[str | None] = []
+        self.assigned_key: str | None = None
+        self.previous_token: str | None = None
+
+    def consume(self, match: re.Match[str]) -> None:
+        token = match.group()
+        if match.lastgroup == "comment":
+            stack = self.stack
+            if len(stack) == 2 and stack[0] == ("dictionary", None) and stack[1] == ("dictionary", "objects"):
+                if token.startswith("/* Begin "):
+                    if begin := SECTION_BEGIN_RE.fullmatch(token.strip()):
+                        self.section = begin.group(1)
+                elif token.startswith("/* End "):
+                    if end := SECTION_END_RE.fullmatch(token.strip()):
+                        if self.section == end.group(1):
+                            self.section = None
+            return
+        if token == "=":
+            if self.previous_token is not None:
+                self.assigned_key = self.previous_token.strip("\"'")
+        elif token == "{":
+            self.stack.append(("dictionary", self.assigned_key))
+            self.dict_depth += 1
+            self.assigned_key = None
+        elif token == "(":
+            self.stack.append(("array", self.assigned_key))
+            self.array_stack.append(self.assigned_key)
+            self.assigned_key = None
+        elif token == "}" or token == ")":
+            if self.stack:
+                kind, _ = self.stack.pop()
+                if kind == "dictionary":
+                    self.dict_depth -= 1
+                else:
+                    self.array_stack.pop()
+            self.assigned_key = None
+        elif token != "," and token != ";":
+            self.assigned_key = None
+        self.previous_token = token
+
+    def location(self) -> tuple[str | None, int, str | None]:
+        return self.section, self.dict_depth, (self.array_stack[-1] if self.array_stack else None)
 
 
 def project_location(module, text: str) -> tuple[str | None, int, str | None]:
     """The trusted section, dictionary depth and innermost array at text's end."""
-    section: str | None = None
-    stack: list[tuple[str, str | None]] = []
-    assigned_key: str | None = None
-    previous_token: str | None = None
+    state = _ProjectState()
+    consume = state.consume
     for match in module.PBX_TOKEN_RE.finditer(text):
-        token = match.group()
-        if match.lastgroup == "comment":
-            # Section comments have meaning only between entries in the root
-            # objects dictionary. In particular, marker-shaped text inside a
-            # quoted shell script is part of one string token, never a comment.
-            in_objects = stack == [("dictionary", None), ("dictionary", "objects")]
-            if in_objects:
-                stripped = token.strip()
-                if begin := SECTION_BEGIN_RE.fullmatch(stripped):
-                    section = begin.group(1)
-                elif end := SECTION_END_RE.fullmatch(stripped):
-                    if section == end.group(1):
-                        section = None
-            continue
-        if token == "=" and previous_token is not None:
-            assigned_key = previous_token.strip("\"'")
-        elif token == "{":
-            stack.append(("dictionary", assigned_key))
-            assigned_key = None
-        elif token == "(":
-            stack.append(("array", assigned_key))
-            assigned_key = None
-        elif token in "})":
-            if stack:
-                stack.pop()
-            assigned_key = None
-        elif token not in {",", ";"}:
-            assigned_key = None
-        previous_token = token
-    dictionary_depth = sum(kind == "dictionary" for kind, _ in stack)
-    array = next((name for kind, name in reversed(stack) if kind == "array"), None)
-    return section, dictionary_depth, array
+        consume(match)
+    return state.location()
 
 
 def safe_source_line(
@@ -170,76 +199,130 @@ def logical_source_entries(module, text: str) -> dict[tuple[str, str, str], set[
     """
     section: str | None = None
     stack: list[tuple[str, str | None]] = []
+    array_stack: list[str | None] = []
     assigned_key: str | None = None
     previous_token: str | None = None
+    in_objects = False
     matches = iter(module.PBX_TOKEN_RE.finditer(text))
     current = next(matches, None)
     entries: dict[tuple[str, str, str], set[str]] = {}
-
-    def consume(match) -> None:
-        nonlocal section, assigned_key, previous_token
-        token = match.group()
-        if match.lastgroup == "comment":
-            if stack == [("dictionary", None), ("dictionary", "objects")]:
-                stripped = token.strip()
-                if begin := SECTION_BEGIN_RE.fullmatch(stripped):
-                    section = begin.group(1)
-                elif end := SECTION_END_RE.fullmatch(stripped):
-                    if section == end.group(1):
-                        section = None
-            return
-        if token == "=" and previous_token is not None:
-            assigned_key = previous_token.strip("\"'")
-        elif token == "{":
-            stack.append(("dictionary", assigned_key))
-            assigned_key = None
-        elif token == "(":
-            stack.append(("array", assigned_key))
-            assigned_key = None
-        elif token in "})":
-            if stack:
-                stack.pop()
-            assigned_key = None
-        elif token not in {",", ";"}:
-            assigned_key = None
-        previous_token = token
+    begin_match = SECTION_BEGIN_RE.fullmatch
+    end_match = SECTION_END_RE.fullmatch
+    no_array_sections = _LOGICAL_SECTIONS_NO_ARRAY
+    obj_root = ("dictionary", None)
+    obj_dict = ("dictionary", "objects")
 
     offset = 0
     for line in text.splitlines(keepends=True):
         while current is not None and current.end() <= offset:
-            consume(current)
+            token = current.group()
+            if current.lastgroup == "comment":
+                if in_objects:
+                    if token.startswith("/* Begin "):
+                        m = begin_match(token.strip())
+                        if m is not None:
+                            section = m.group(1)
+                    elif token.startswith("/* End "):
+                        m = end_match(token.strip())
+                        if m is not None and section == m.group(1):
+                            section = None
+            else:
+                if token == "=":
+                    if previous_token is not None:
+                        assigned_key = previous_token.strip("\"'")
+                elif token == "{":
+                    stack.append(("dictionary", assigned_key))
+                    in_objects = len(stack) == 2 and stack[0] == obj_root and stack[1] == obj_dict
+                    assigned_key = None
+                elif token == "(":
+                    stack.append(("array", assigned_key))
+                    array_stack.append(assigned_key)
+                    in_objects = False
+                    assigned_key = None
+                elif token == "}" or token == ")":
+                    if stack:
+                        kind, _ = stack.pop()
+                        if kind != "dictionary":
+                            array_stack.pop()
+                    in_objects = len(stack) == 2 and stack[0] == obj_root and stack[1] == obj_dict
+                    assigned_key = None
+                elif token != "," and token != ";":
+                    assigned_key = None
+                previous_token = token
             current = next(matches, None)
-        inside_multiline_token = (
-            current is not None and current.start() < offset < current.end()
-        )
-        if not inside_multiline_token:
-            array = next((name for kind, name in reversed(stack) if kind == "array"), None)
-            if key := logical_source_key(line, section, array):
-                entries.setdefault(key, set()).add(line.strip())
+        if not (current is not None and current.start() < offset < current.end()):
+            array = array_stack[-1] if array_stack else None
+            if (
+                (array is None and section in no_array_sections)
+                or (section == "PBXGroup" and array == "children")
+                or (section == "PBXSourcesBuildPhase" and array == "files")
+            ):
+                if key := logical_source_key(line, section, array):
+                    bucket = entries.get(key)
+                    if bucket is None:
+                        entries[key] = {line.strip()}
+                    else:
+                        bucket.add(line.strip())
         offset += len(line)
     return entries
 
 
 def source_entry_union(module, base: str, ours: str, theirs: str) -> str:
     """Union only source-file entries in their known order-insensitive containers."""
-    merged = module.union_pbxproj(base, ours, theirs)
-    base_entries = logical_source_entries(module, base)
-    ours_entries = logical_source_entries(module, ours)
-    theirs_entries = logical_source_entries(module, theirs)
-    for key in ours_entries.keys() & theirs_entries.keys():
-        base_lines = base_entries.get(key, set())
-        ours_added = ours_entries[key] - base_lines
-        theirs_added = theirs_entries[key] - base_lines
-        if ours_added and theirs_added and ours_added != theirs_added:
-            raise ValueError(
-                "both sides added the same logical file with different Xcode object IDs"
-            )
-    prefix = ""
-    for part in module.split_conflicts(module.merge_file(base, ours, theirs)):
+    if any(module.marker_line(line) for text in (base, ours, theirs) for line in text.splitlines()):
+        raise ValueError("a side has conflict-marker lines")
+
+    # Run git merge-file + split_conflicts ONCE instead of twice (once inside
+    # union_pbxproj and again here).
+    parts = module.split_conflicts(module.merge_file(base, ours, theirs))
+    out: list[str] = []
+    has_conflicts = False
+    for part in parts:
         if isinstance(part, str):
-            prefix += part
+            out.append(part)
+            continue
+        has_conflicts = True
+        unioned = module.union_hunk(*part)
+        if unioned is None:
+            raise ValueError(
+                "both sides changed the same lines or added the same entry differently;"
+                " only distinct added lines can be merged"
+            )
+        out.extend(unioned)
+    merged = "".join(out)
+    if duplicates := module.duplicate_keys(merged):
+        raise ValueError("the union repeats a key: " + ", ".join(sorted(set(duplicates))[:5]))
+
+    if ours != base and theirs != base:
+        base_entries = logical_source_entries(module, base)
+        ours_entries = logical_source_entries(module, ours)
+        theirs_entries = logical_source_entries(module, theirs)
+        for key in ours_entries.keys() & theirs_entries.keys():
+            base_lines = base_entries.get(key, set())
+            ours_added = ours_entries[key] - base_lines
+            theirs_added = theirs_entries[key] - base_lines
+            if ours_added and theirs_added and ours_added != theirs_added:
+                raise ValueError(
+                    "both sides added the same logical file with different Xcode object IDs"
+                )
+    if not has_conflicts:
+        return merged
+
+    # Single forward token pass across the reconstructed base stream instead of
+    # re-tokenizing from byte 0 on every conflict hunk and insertion slot.
+    full_base = "".join(part if isinstance(part, str) else "".join(part[1]) for part in parts)
+    state = _ProjectState()
+    consume = state.consume
+    matches = iter(module.PBX_TOKEN_RE.finditer(full_base))
+    current = next(matches, None)
+    offset = 0
+
+    for part in parts:
+        if isinstance(part, str):
+            offset += len(part)
             continue
         ours_lines, base_lines, theirs_lines = part
+        side_slots = []
         for side in (ours_lines, theirs_lines):
             slots = module.insertions(base_lines, side)
             if slots is None:
@@ -247,16 +330,44 @@ def source_entry_union(module, base: str, ours: str, theirs: str) -> str:
                     "automatic union is limited to source-file project entries;"
                     " order-sensitive or unknown insertions need a person"
                 )
+            side_slots.append(slots)
+
+        # Evaluate slots in monotonically non-decreasing offset order so the
+        # forward token scanner advances once per base line.
+        slot_offsets = [offset]
+        running = offset
+        for bl in base_lines:
+            running += len(bl)
+            slot_offsets.append(running)
+
+        slot_locations: dict[int, tuple[str | None, int, str | None]] = {}
+        needed_slots = sorted({
+            slot
+            for slots in side_slots
+            for slot, lines in enumerate(slots)
+            if lines
+        })
+        for slot in needed_slots:
+            target = slot_offsets[slot]
+            while current is not None and current.end() <= target:
+                consume(current)
+                current = next(matches, None)
+            if current is not None and current.start() < target < current.end():
+                slot_locations[slot] = project_location(module, full_base[:target])
+            else:
+                slot_locations[slot] = state.location()
+
+        for slots in side_slots:
             for slot, lines in enumerate(slots):
-                section, depth, array = project_location(
-                    module, prefix + "".join(base_lines[:slot])
-                )
+                if not lines:
+                    continue
+                section, depth, array = slot_locations[slot]
                 if any(not safe_source_line(line, section, depth, array) for line in lines):
                     raise ValueError(
                         "automatic union is limited to source-file project entries;"
                         " order-sensitive or unknown insertions need a person"
                     )
-        prefix += "".join(base_lines)
+        offset = slot_offsets[-1]
     return merged
 
 

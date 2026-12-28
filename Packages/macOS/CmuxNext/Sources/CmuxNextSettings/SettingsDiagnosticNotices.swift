@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Foundation
 
@@ -40,7 +41,7 @@ public struct SettingsDiagnosticNotices: Sendable {
             if kind == .unreadableFile {
                 fingerprint = ([file, kind.rawValue] as [String?]).compactMap(\.self).joined(separator: "\u{0}")
             } else {
-                let digest = value.map { SHA256.hash(data: Data($0.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() } ?? ""
+                let digest = value.map { HexEncoding.lowercase(SHA256.hash(data: Data($0.utf8)).prefix(12)) } ?? ""
                 fingerprint = ([file, path, digest, message] as [String?]).compactMap(\.self).joined(separator: "\u{0}")
             }
         }

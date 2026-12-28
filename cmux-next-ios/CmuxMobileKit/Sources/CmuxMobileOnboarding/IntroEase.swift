@@ -1,5 +1,5 @@
-#if os(iOS)
-import SwiftUI
+import CoreGraphics
+import Foundation
 
 /// Easing helpers for onboarding's motion: the welcome intro, setup's pages and
 /// Connect your Mac's art. Every value is a pure function of the time since its
@@ -31,4 +31,3 @@ enum IntroEase {
         CGPoint(x: lerp(a.x, b.x, x), y: lerp(a.y, b.y, x))
     }
 }
-#endif

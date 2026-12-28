@@ -10,11 +10,18 @@ struct PagePackedFileTests {
     /// `export const settings = "packed by node";\n` as node's `deflateRawSync(level: 9)` writes it
     /// (pack-pages.mjs), so the format the builder writes is the one the app reads.
     static let nodeDeflated = "S60oyC8qUUjOzysuUShOLSnJzEsvVrBVUCpITM5OTVFIqlTIy09JVbLmAgA="
+    /// `export const packed = "xz by python";\n` as Python's `lzma.FORMAT_XZ` writes it.
+    static let pythonXZ = "/Td6WFoAAATm1rRGAgAhAQAAAAA3J5fWAQAlZXhwb3J0IGNvbnN0IHBhY2tlZCA9ICJ4eiBieSBweXRob24iOwoAAABlhfo+8XFEVAABPiarK06zH7bzfQEAAAAABFla"
 
     @Test func inflatesWhatTheBuilderWrites() throws {
         let stored = try #require(Data(base64Encoded: Self.nodeDeflated))
         #expect(PagePackedFile.inflate(stored) == Data("export const settings = \"packed by node\";\n".utf8))
         #expect(PagePackedFile.inflate(Data([0xff, 0xff, 0xff, 0xff])) == nil)
+
+        let xzStored = try #require(Data(base64Encoded: Self.pythonXZ))
+        #expect(PagePackedFile.decompressXZ(xzStored) == Data("export const packed = \"xz by python\";\n".utf8))
+        #expect(PagePackedFile.decompressXZ(Data()) == nil)
+        #expect(PagePackedFile.decompressXZ(Data([0xfd, 0x37, 0x7a, 0x58, 0xff])) == nil)
     }
 
     @Test @MainActor func opensSettingsFromItsPackedFormColdThenWarm() async throws {
@@ -117,5 +124,152 @@ struct PagePackedFileTests {
         #expect(dePaneAnswer.status == 200)
         #expect(dePaneAnswer.mimeType == "text/javascript")
         #expect(dePaneAnswer.body == dePane)
+    }
+
+    private static func makeArchive(_ entries: [(String, Data)]) -> Data {
+        let sorted = entries.sorted { $0.0.utf8.lexicographicallyPrecedes($1.0.utf8) }
+        let tableEnd = 12 + sorted.count * 16
+        let namesTotal = sorted.reduce(0) { $0 + $1.0.utf8.count }
+        var out = Data("CMUXPK01".utf8)
+        func appendLE32(_ value: Int) {
+            var le = UInt32(value).littleEndian
+            withUnsafeBytes(of: &le) { out.append(contentsOf: $0) }
+        }
+        appendLE32(sorted.count)
+        var nameCursor = tableEnd
+        var dataCursor = tableEnd + namesTotal
+        for (name, payload) in sorted {
+            appendLE32(nameCursor)
+            appendLE32(name.utf8.count)
+            appendLE32(dataCursor)
+            appendLE32(payload.count)
+            nameCursor += name.utf8.count
+            dataCursor += payload.count
+        }
+        for (name, _) in sorted { out.append(Data(name.utf8)) }
+        for (_, payload) in sorted { out.append(payload) }
+        return out
+    }
+
+    @Test @MainActor func servesSharedChunksFromIndexedArchiveAndEnforcesPrecedence() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let pages = temp.appendingPathComponent("pages", isDirectory: true)
+        let root = pages.appendingPathComponent("settings", isDirectory: true)
+        let shared = pages.appendingPathComponent("__shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+
+        let jsBody = Data("export const archived = 42;\n".utf8)
+        let cssBody = Data(".settings-card{display:flex}\n".utf8)
+        let jsDeflated = try (jsBody as NSData).compressed(using: .zlib) as Data
+        let cssDeflated = try (cssBody as NSData).compressed(using: .zlib) as Data
+        let staleDeflated = try (Data("stale".utf8) as NSData).compressed(using: .zlib) as Data
+
+        let archive = Self.makeArchive([
+            ("page-settings.js", jsDeflated),
+            ("page-settings.css", cssDeflated),
+            ("override.js", staleDeflated),
+            ("raw.js", staleDeflated),
+            ("corrupt.js", Data([0xff, 0xff, 0xff, 0xff])),
+        ])
+        try archive.write(to: shared.appendingPathComponent(PagePackedFile.archiveName))
+        let freshDeflated = try (Data("export const fromDeflate = 1;".utf8) as NSData).compressed(using: .zlib) as Data
+        try freshDeflated.write(to: shared.appendingPathComponent("override.js" + PagePackedFile.suffix))
+        try Data("export const fromRaw = 1;".utf8).write(to: shared.appendingPathComponent("raw.js"))
+
+        let handler = PageSchemeHandler(page: .settings, root: root, devServer: nil)
+        handler.liveOverride = { .init(server: nil, overlay: nil) }
+
+        let jsURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/page-settings.js"))
+        let jsReply = try #require(await handler.reply(to: jsURL))
+        #expect(jsReply.body == jsBody)
+        #expect(jsReply.response.value(forHTTPHeaderField: "Content-Type") == "text/javascript")
+
+        let cssURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/page-settings.css"))
+        let cssReply = try #require(await handler.reply(to: cssURL))
+        #expect(cssReply.body == cssBody)
+        #expect(cssReply.response.value(forHTTPHeaderField: "Content-Type") == "text/css")
+
+        // Precedence: raw > sibling .deflate > chunks.pack
+        let overrideURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/override.js"))
+        let overrideReply = try #require(await handler.reply(to: overrideURL))
+        #expect(overrideReply.body == Data("export const fromDeflate = 1;".utf8))
+        let rawURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/raw.js"))
+        let rawReply = try #require(await handler.reply(to: rawURL))
+        #expect(rawReply.body == Data("export const fromRaw = 1;".utf8))
+
+        // Direct archive requests, missing entries, and corrupt payloads are refused.
+        let archiveURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/chunks.pack"))
+        #expect(PageSchemeHandler.route(for: archiveURL, page: .settings, root: root) == nil)
+        #expect(PagePackedFile.read(shared.appendingPathComponent(PagePackedFile.archiveName)) == nil)
+        let missingURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/missing.js"))
+        #expect(await handler.reply(to: missingURL)?.response.statusCode != 200)
+        let corruptURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/corrupt.js"))
+        #expect(await handler.reply(to: corruptURL)?.response.statusCode != 200)
+    }
+
+    @Test func rejectsCorruptAndEscapingChunkArchives() throws {
+        #expect(PagePackedFile.lookupArchive(Data(), name: "a.js") == nil)
+        #expect(PagePackedFile.lookupArchive(Data("BADMAGIC0000".utf8), name: "a.js") == nil)
+        var zeroCount = Data("CMUXPK01".utf8)
+        zeroCount.append(contentsOf: [0, 0, 0, 0])
+        #expect(PagePackedFile.lookupArchive(zeroCount, name: "a.js") == nil)
+
+        // Symlinked chunks.pack pointing outside __shared must never be followed.
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let shared = temp.appendingPathComponent("__shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let secretPayload = try (Data("secret".utf8) as NSData).compressed(using: .zlib) as Data
+        let outsideArchive = temp.appendingPathComponent("outside.pack")
+        try Self.makeArchive([("secret.js", secretPayload)]).write(to: outsideArchive)
+        try FileManager.default.createSymbolicLink(
+            at: shared.appendingPathComponent(PagePackedFile.archiveName),
+            withDestinationURL: outsideArchive
+        )
+        #expect(PagePackedFile.read(shared.appendingPathComponent("secret.js")) == nil)
+    }
+
+    @Test @MainActor func servesXZPackedSiblingsAndArchiveEntriesAndRefusesDirectXZ() async throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let pages = temp.appendingPathComponent("pages", isDirectory: true)
+        let root = pages.appendingPathComponent("settings", isDirectory: true)
+        let shared = pages.appendingPathComponent("__shared", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+
+        let siblingBody = Data(".pane{color:green}\n".utf8)
+        let siblingXZ = try (siblingBody as NSData).compressed(using: .lzma) as Data
+        try siblingXZ.write(to: shared.appendingPathComponent("sibling.css" + PagePackedFile.xzSuffix))
+
+        let archiveBody = Data("export const packed = \"xz by python\";\n".utf8)
+        let archiveXZ = try #require(Data(base64Encoded: Self.pythonXZ))
+        let archive = Self.makeArchive([
+            ("page-xz.js" + PagePackedFile.xzSuffix, archiveXZ),
+            ("corrupt-xz.js" + PagePackedFile.xzSuffix, Data([0xfd, 0x37, 0x7a, 0x58, 0xff])),
+        ])
+        try archive.write(to: shared.appendingPathComponent(PagePackedFile.archiveName))
+
+        let handler = PageSchemeHandler(page: .settings, root: root, devServer: nil)
+        handler.liveOverride = { .init(server: nil, overlay: nil) }
+
+        let cssURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/sibling.css"))
+        let cssReply = try #require(await handler.reply(to: cssURL))
+        #expect(cssReply.body == siblingBody)
+        #expect(cssReply.response.value(forHTTPHeaderField: "Content-Type") == "text/css")
+
+        let jsURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/page-xz.js"))
+        let jsReply = try #require(await handler.reply(to: jsURL))
+        #expect(jsReply.body == archiveBody)
+        #expect(jsReply.response.value(forHTTPHeaderField: "Content-Type") == "text/javascript")
+
+        let directXZ = try #require(URL(string: "cmux-page://cmux.settings/__shared/sibling.css.xz"))
+        #expect(PageSchemeHandler.route(for: directXZ, page: .settings, root: root) == nil)
+        #expect(PagePackedFile.read(shared.appendingPathComponent("sibling.css" + PagePackedFile.xzSuffix)) == nil)
+
+        let corruptURL = try #require(URL(string: "cmux-page://cmux.settings/__shared/corrupt-xz.js"))
+        #expect(await handler.reply(to: corruptURL)?.response.statusCode != 200)
     }
 }

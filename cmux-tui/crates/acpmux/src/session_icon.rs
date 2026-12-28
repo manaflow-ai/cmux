@@ -11,6 +11,7 @@
 //! an SVG mark fits. The CLI reads a file or fetches a URL and sends the bytes.
 
 use base64::Engine as _;
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +22,8 @@ use crate::config::harness_icon::{self, IconValue};
 pub const MAX_IMAGE_BYTES: usize = 6 * 1024;
 
 /// The icon clients draw for one chat.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SessionIcon {
     /// An agent mark id from design/agent-icons (`claude`, `gemini`, ...).

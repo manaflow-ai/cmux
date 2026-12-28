@@ -25,6 +25,7 @@ chromium.json is out of date.
 import argparse
 import importlib.util
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -58,13 +59,43 @@ NEW_PATH = "NEW_PATH"
 IGNORED = {"FLIPS_IN_RTL"}
 
 
+_COMMENT_RE = re.compile(r"//[^\n]*")
+_SPLIT_RE = re.compile(r"[,\s]+")
+_BEZIER_WEIGHTS = tuple(
+    ((1.0 - i / 32.0) ** 3, 3.0 * (1.0 - i / 32.0) ** 2 * (i / 32.0), 3.0 * (1.0 - i / 32.0) * (i / 32.0) ** 2, (i / 32.0) ** 3)
+    for i in range(1, 33)
+)
+_BUILD_PACK_MOD = None
+
+
+def _read_text_raw(path: Path | str) -> str:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        chunk = os.read(fd, 65536)
+        if len(chunk) < 65536:
+            text = chunk.decode("utf-8")
+        else:
+            chunks = [chunk]
+            while True:
+                more = os.read(fd, 65536)
+                if not more:
+                    break
+                chunks.append(more)
+            text = b"".join(chunks).decode("utf-8")
+    finally:
+        os.close(fd)
+    if "\r" in text:
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return text
+
+
 def strip_comments(text):
-    return re.sub(r"//[^\n]*", "", text)
+    return _COMMENT_RE.sub("", text) if "//" in text else text
 
 
 def representations(text):
     """Splits an .icon file into {canvas: (tokens)}, one per CANVAS_DIMENSIONS block."""
-    tokens = [t for t in re.split(r"[,\s]+", strip_comments(text)) if t]
+    tokens = [t for t in _SPLIT_RE.split(strip_comments(text)) if t]
     reps, current, canvas = {}, None, None
     for token in tokens:
         if token == "CANVAS_DIMENSIONS":
@@ -115,8 +146,15 @@ def to_svg_paths(tokens):
 
 
 def fmt(v):
-    s = f"{round(v, 4):.4f}".rstrip("0").rstrip(".")
-    return "0" if s in ("-0", "") else s
+    r = round(v, 4)
+    if r == 0.0:
+        return "0"
+    s = f"{r:.4f}"
+    if s[-1] == "0":
+        s = s.rstrip("0")
+        if s[-1] == ".":
+            return s[:-1]
+    return s
 
 
 def svg(paths, canvas, fit=None):
@@ -135,48 +173,61 @@ def svg(paths, canvas, fit=None):
 
 
 def _build_pack():
-    spec = importlib.util.spec_from_file_location("build_pack", Path(__file__).with_name("build_pack.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    global _BUILD_PACK_MOD
+    if _BUILD_PACK_MOD is None:
+        spec = importlib.util.spec_from_file_location("build_pack", Path(__file__).with_name("build_pack.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _BUILD_PACK_MOD = module
+    return _BUILD_PACK_MOD
 
 
 def ink_box(paths):
     """The filled outline's bounds on the icon's own canvas: every segment's end points and its
     curves sampled, so a control point outside the ink does not count."""
     parse = _build_pack().parse_path
-    xs, ys = [], []
+    min_x = min_y = float("inf")
+    max_x = max_y = float("-inf")
     for d, _ in paths:
         cur = (0.0, 0.0)
         start = cur
         for seg in parse(d):
-            if seg[0] == "Z":
+            kind = seg[0]
+            if kind == "Z":
                 cur = start
                 continue
-            if seg[0] == "M":
+            if kind == "M":
                 cur = start = seg[1]
-                xs.append(cur[0])
-                ys.append(cur[1])
+                x, y = cur
+                if x < min_x: min_x = x
+                if x > max_x: max_x = x
+                if y < min_y: min_y = y
+                if y > max_y: max_y = y
                 continue
-            if seg[0] == "C":
+            if kind == "C":
                 (x0, y0), (x1, y1), (x2, y2), (x3, y3) = cur, seg[1], seg[2], seg[3]
-                for i in range(1, 33):
-                    t = i / 32
-                    u = 1 - t
-                    xs.append(u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3)
-                    ys.append(u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3)
+                for w0, w1, w2, w3 in _BEZIER_WEIGHTS:
+                    px = w0 * x0 + w1 * x1 + w2 * x2 + w3 * x3
+                    py = w0 * y0 + w1 * y1 + w2 * y2 + w3 * y3
+                    if px < min_x: min_x = px
+                    if px > max_x: max_x = px
+                    if py < min_y: min_y = py
+                    if py > max_y: max_y = py
             cur = seg[-1]
-            xs.append(cur[0])
-            ys.append(cur[1])
-    return min(xs), min(ys), max(xs), max(ys)
+            x, y = cur
+            if x < min_x: min_x = x
+            if x > max_x: max_x = x
+            if y < min_y: min_y = y
+            if y > max_y: max_y = y
+    return min_x, min_y, max_x, max_y
 
 
 def build():
-    manifest = json.loads((VENDOR / "manifest.json").read_text())
+    manifest = json.loads(_read_text_raw(VENDOR / "manifest.json"))
     icons = []
     for entry in manifest["icons"]:
         source = VENDOR / "src" / entry["file"]
-        reps = representations(source.read_text())
+        reps = representations(_read_text_raw(source))
         canvas = entry["canvas"]
         if canvas not in reps:
             raise ValueError(f"{entry['file']} has no {canvas} dp representation (has {sorted(reps)})")

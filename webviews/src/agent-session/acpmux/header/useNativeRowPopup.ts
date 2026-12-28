@@ -44,7 +44,17 @@ export function useNativeRowPopupClose(request: NativeRowPopupRequest | null | u
     if (!request) return;
     escaped.current = false;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") escaped.current = true;
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey
+      )
+        escaped.current = true;
     };
     const onBlur = () => closeNativeRowPopup("outside");
     window.addEventListener("keydown", onKey, true);

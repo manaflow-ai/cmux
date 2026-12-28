@@ -31,11 +31,25 @@ export function previewsOf(processes: readonly SessionInfoProcess[]): {
   return { byTool: byTool ?? NONE, ...(latest ? { latest: latest.preview } : {}) };
 }
 
+const TRAILING_SLASH_RE = /\/$/;
+const FAST_PREVIEW_URL_RE =
+  /^https?:\/\/((?:localhost|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::([1-9]\d{0,4}))?)(\/[A-Za-z0-9\-_~/:]*)?(?:[?#].*)?$/;
+
 /// What the chip reads: `localhost:5173`, with the path when it is not the root (`localhost:3000/admin`).
 export function previewAddress(url: string): string {
+  const fast = FAST_PREVIEW_URL_RE.exec(url);
+  if (fast) {
+    const portStr = fast[2];
+    const port = portStr ? Number(portStr) : 0;
+    if (port <= 65535 && port !== 80 && port !== 443) {
+      const rawPath = fast[3] ?? "";
+      const path = rawPath === "" || rawPath === "/" ? "" : rawPath.replace(TRAILING_SLASH_RE, "");
+      return `${fast[1]!}${path}`;
+    }
+  }
   try {
     const parsed = new URL(url);
-    const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/$/, "");
+    const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(TRAILING_SLASH_RE, "");
     return `${parsed.host}${path}`;
   } catch {
     return url;

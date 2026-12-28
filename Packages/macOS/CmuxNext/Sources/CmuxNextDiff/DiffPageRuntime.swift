@@ -1,4 +1,4 @@
-public import CmuxNextAgentPane
+public import CmuxNextAgentGit
 import CmuxNextSettings
 public import Foundation
 import CmuxNextCompat

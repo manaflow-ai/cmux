@@ -11,6 +11,8 @@ import { useEffect, useRef, useState } from "react";
 import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
 import { Button } from "../../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../../ui/Dialog";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { deepEqual, useStore, useSettingsSelector, useRowState } from "../context";
 import type { TailnetVMReply } from "../ops";
 import { TAILNET_KEY, tailnetQuery } from "../sectionQueries";
@@ -144,25 +146,23 @@ export function TailnetCard() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
-  const state = query.data ?? null;
-  const view = state ? tailnetView(state) : null;
+    };
+  }, []);
+  const view = query.data ? tailnetView(query.data) : null;
   const waits = view !== null && tailnetWaits(view);
   useEffect(() => {
     if (!waits) return;
     const refresh = () => {
-      if (document.visibilityState === "visible") void client.invalidateQueries({ queryKey: TAILNET_KEY });
+      if (!isPageHidden(document)) void client.invalidateQueries({ queryKey: TAILNET_KEY });
     };
     window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
+    const stop = subscribePageVisibilityWake(refresh);
     return () => {
       window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
+      stop();
     };
   }, [waits, client]);
   if (!view && !enabled) return null;

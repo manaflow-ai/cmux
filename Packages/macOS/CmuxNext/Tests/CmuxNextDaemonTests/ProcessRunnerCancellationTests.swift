@@ -33,11 +33,11 @@ import Testing
         let box = ProcessBox(process)
         box.cancel()
         #expect(try box.launch() == false)
-        #expect(!process.isRunning)
+        #expect(!box.isRunning)
         #expect(!FileManager.default.fileExists(atPath: marker.path))
     }
 
-    @Test func aLaunchBeforeAnyCancelStartsTheChildAndCancelKillsIt() throws {
+    @Test func aLaunchBeforeAnyCancelStartsTheChildAndCancelKillsIt() async throws {
         let sent = Sent()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
@@ -45,8 +45,10 @@ import Testing
         let box = ProcessBox(process, signal: { pid, signal in sent.pids.append(pid); Darwin.kill(pid, signal) })
         #expect(try box.launch())
         box.cancel()
-        process.waitUntilExit()
-        #expect(sent.pids == [process.processIdentifier])
+        let deadline = ContinuousClock.now + .seconds(5)
+        while box.isRunning, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(!box.isRunning)
+        #expect(sent.pids == [box.processIdentifier])
     }
 
     @Test func aCallerThatIsAlreadyCancelledNeverStartsTheChild() async {

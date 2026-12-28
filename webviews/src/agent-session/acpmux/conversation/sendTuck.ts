@@ -18,7 +18,9 @@
 import { MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 import { INLINE_TOKEN } from "../attachments";
@@ -133,15 +135,13 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
     const shift = fieldNow === undefined ? now - edge : fieldNow - mainTop - placed;
     for (const copy of [ghost, lower]) copy.style.top = `${top + shift}px`;
   });
-  const away = () => {
-    if (doc.visibilityState === "hidden") end();
-  };
+  let stopVisibility: (() => void) | undefined;
   // Stops on the clock's end or cancel, or when the page goes away; every path removes both layers.
   const end = () => {
     if (running !== end) return;
     running = undefined;
     stopMoved();
-    doc.removeEventListener("visibilitychange", away);
+    stopVisibility?.();
     view.removeEventListener("pagehide", end);
     upper.cancel();
     fall.cancel();
@@ -149,7 +149,7 @@ export function tuckSent(box: HTMLElement | null | undefined, sent: HTMLElement 
     under.remove();
   };
   running = end;
-  doc.addEventListener("visibilitychange", away);
+  stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && end(), doc);
   view.addEventListener("pagehide", end);
   fall.onfinish = end;
   fall.oncancel = end;

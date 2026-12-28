@@ -35,10 +35,12 @@ export function splitWheel(
 
 /// The transcript the stack lies in: its nearest ancestor that scrolls vertically.
 function transcriptOf(stack: HTMLElement): HTMLElement | null {
+  const own = stack.closest<HTMLElement>(".acpmux-scroll");
+  if (own && own !== stack && own.scrollHeight > own.clientHeight) return own;
+  const view = stack.ownerDocument.defaultView;
   for (let at = stack.parentElement; at; at = at.parentElement) {
-    if (at.scrollHeight <= at.clientHeight) continue;
-    const overflow = getComputedStyle(at).overflowY;
-    if (overflow === "auto" || overflow === "scroll") return at;
+    const overflow = view?.getComputedStyle(at).overflowY;
+    if ((overflow === "auto" || overflow === "scroll") && at.scrollHeight > at.clientHeight) return at;
   }
   return null;
 }
@@ -64,14 +66,26 @@ function wheelFor(event: WheelEvent, deltaY?: number): WheelEvent {
 /// `forwardWheel`, as a wheel over it, so the reader's scroll, the glide and the bottom stack's room all
 /// see it. A pinch or a mostly sideways wheel (a code row's) is left alone. Returns the remover.
 export function installStackWheel(stack: HTMLElement): () => void {
+  let cachedTranscript: HTMLElement | null = null;
+  let cachedCard: HTMLElement | null = null;
   const onWheel = (event: WheelEvent) => {
     if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    const transcript = transcriptOf(stack);
+    const transcript =
+      cachedTranscript &&
+      cachedTranscript.isConnected &&
+      cachedTranscript.contains(stack) &&
+      cachedTranscript.scrollHeight > cachedTranscript.clientHeight
+        ? cachedTranscript
+        : (cachedTranscript = transcriptOf(stack));
     if (!transcript) return;
     const delta = wheelPixels(event, stack.clientHeight);
     const room = delta > 0 ? stack.scrollHeight - stack.clientHeight - stack.scrollTop : stack.scrollTop;
-    const card = (stack.closest(".acpmux-edited") ?? stack).getBoundingClientRect();
+    const cardEl =
+      cachedCard && cachedCard.isConnected && cachedCard.contains(stack)
+        ? cachedCard
+        : (cachedCard = stack.closest<HTMLElement>(".acpmux-edited") ?? stack);
+    const card = cardEl.getBoundingClientRect();
     const box = transcript.getBoundingClientRect();
     const dock = Number.parseFloat(transcript.style.getPropertyValue("--acpmux-dock-space")) || 0;
     const view = { top: box.top, bottom: Math.max(box.top, box.bottom - dock) };

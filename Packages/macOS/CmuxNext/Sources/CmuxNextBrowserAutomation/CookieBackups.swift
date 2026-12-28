@@ -82,7 +82,7 @@ public nonisolated struct CookieBackups: Sendable {
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
             throw CookieBackupError("no random bytes for a backup id")
         }
-        let hex = bytes.map { String(format: "%02x", $0) }.joined()
+        let hex = HexEncoding.lowercase(bytes)
         let id = Self.restorePrefix + hex
         let key = try keySource.key()
         let sealed: Data

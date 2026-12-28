@@ -25,12 +25,15 @@ Outputs crisp machine-readable JSON (schema: cmux-release-publish-preflight/v1) 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 from typing import Any, Callable, Mapping, Sequence
@@ -41,6 +44,11 @@ import xml.etree.ElementTree as ET
 
 SCHEMA_VERSION = "cmux-release-publish-preflight/v1"
 SPARKLE_NS = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+_TAG_SHORT_VER = f"{SPARKLE_NS}shortVersionString"
+_TAG_VER = f"{SPARKLE_NS}version"
+_TAG_CHANNEL = f"{SPARKLE_NS}channel"
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_HEX_LOWER = "0123456789abcdef"
 
 DEFAULT_BUDGET_SECONDS = 4.5
 DEFAULT_MIN_ASSET_BYTES = 1024 * 1024  # 1 MiB minimum for a real signed DMG
@@ -60,6 +68,9 @@ REQUIRED_ARCH_SLICES: dict[str, tuple[str, ...]] = {
     "arm64": ("arm64",),
     "x86_64": ("x86_64",),
     "universal": ("arm64", "x86_64"),
+}
+_REQUIRED_ARCH_SETS: dict[str, frozenset[str]] = {
+    variant: frozenset(slices) for variant, slices in REQUIRED_ARCH_SLICES.items()
 }
 
 VARIANT_DMG_NAME: dict[str, str] = {
@@ -156,9 +167,13 @@ def parse_version_tuple(version: str) -> tuple[tuple[int, ...], int, str]:
     return (nums, 0 if pre else 1, pre)
 
 
+def _is_sha256_hex(value: str) -> bool:
+    return len(value) == 64 and not value.strip(_HEX_LOWER)
+
+
 def parse_build_number(raw: Any) -> int:
     text = str(raw).strip()
-    if not re.fullmatch(r"[1-9][0-9]*", text):
+    if not text or text[0] == "0" or not (text.isascii() and text.isdigit()):
         raise ValueError(f"invalid Sparkle CFBundleVersion: {raw!r}")
     return int(text)
 
@@ -167,26 +182,40 @@ def parse_appcast_items(xml_text: str) -> list[dict[str, Any]]:
     """Extract Sparkle items (shortVersionString, version/build, url, channel) from appcast XML."""
     root = ET.fromstring(xml_text)
     items: list[dict[str, Any]] = []
-    for item in root.findall(".//item"):
-        enclosure = item.find("enclosure")
+    for item in root.iter("item"):
+        if item is root:
+            continue
+        enclosure = None
+        short_el: str | None = None
+        ver_el: str | None = None
+        channel_el: str | None = None
+        for child in item:
+            tag = child.tag
+            if tag == "enclosure" and enclosure is None:
+                enclosure = child
+            elif tag == _TAG_SHORT_VER and short_el is None:
+                short_el = child.text or ""
+            elif tag == _TAG_VER and ver_el is None:
+                ver_el = child.text or ""
+            elif tag == _TAG_CHANNEL and channel_el is None:
+                channel_el = child.text or ""
         short_ver = (
-            item.findtext(f"{SPARKLE_NS}shortVersionString")
-            or (enclosure.attrib.get(f"{SPARKLE_NS}shortVersionString") if enclosure is not None else None)
+            short_el
+            or (enclosure.attrib.get(_TAG_SHORT_VER) if enclosure is not None else None)
             or ""
         ).strip()
         build_ver = (
-            item.findtext(f"{SPARKLE_NS}version")
-            or (enclosure.attrib.get(f"{SPARKLE_NS}version") if enclosure is not None else None)
+            ver_el
+            or (enclosure.attrib.get(_TAG_VER) if enclosure is not None else None)
             or ""
         ).strip()
         url = (enclosure.attrib.get("url") if enclosure is not None else "") or ""
-        channel_el = item.findtext(f"{SPARKLE_NS}channel") or ""
         items.append(
             {
                 "short_version": short_ver,
                 "build": build_ver,
                 "url": url.strip(),
-                "channel": channel_el.strip(),
+                "channel": (channel_el or "").strip(),
             }
         )
     return items
@@ -240,7 +269,7 @@ def check_version_monotonicity(
 
     normalized_tag = target_tag.strip()
     if normalized_tag:
-        if normalized_tag in set(existing_tags):
+        if normalized_tag in existing_tags:
             errors.append(f"tag {normalized_tag!r} already exists in repository")
         for rel in existing_releases:
             rel_tag = str(rel.get("tag_name") or rel.get("tagName") or "").strip()
@@ -321,11 +350,18 @@ def check_version_monotonicity(
 
 
 def _compute_file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
     with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+        if _HAS_FILE_DIGEST:
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        h = hashlib.sha256()
+        buf = bytearray(1024 * 1024)
+        view = memoryview(buf)
+        while True:
+            n = fh.readinto(buf)
+            if not n:
+                break
+            h.update(view[:n])
+        return h.hexdigest()
 
 
 def check_asset_completeness_and_channel_safety(
@@ -369,13 +405,11 @@ def check_asset_completeness_and_channel_safety(
         errors.append("release_notes is empty")
 
     source_branch = str(manifest.get("source_branch") or "").strip()
-    if source_branch:
-        for forbidden_prefix in contract["forbidden_branch_prefixes"]:
-            if source_branch.startswith(forbidden_prefix):
-                errors.append(
-                    f"channel cross-contamination: source_branch {source_branch!r} is forbidden for {channel!r} publish"
-                )
-                break
+    forbidden_branch_prefixes = contract["forbidden_branch_prefixes"]
+    if source_branch and forbidden_branch_prefixes and source_branch.startswith(forbidden_branch_prefixes):
+        errors.append(
+            f"channel cross-contamination: source_branch {source_branch!r} is forbidden for {channel!r} publish"
+        )
 
     manifest_channel = str(manifest.get("channel") or "").strip()
     if manifest_channel and manifest_channel != channel:
@@ -387,6 +421,41 @@ def check_asset_completeness_and_channel_safety(
     if not isinstance(assets, Mapping):
         errors.append("manifest.assets must be a mapping keyed by variant name")
         assets = {}
+
+    # Pre-stat local files once (1 lstat instead of is_file + is_symlink + stat) and hash
+    # multiple local release artifacts concurrently (hashlib.file_digest releases the GIL in C).
+    local_meta: dict[str, tuple[Path, int | None]] = {}
+    hash_jobs: list[tuple[str, Path]] = []
+    for variant in expected_variants:
+        entry = assets.get(variant)
+        if not isinstance(entry, Mapping):
+            continue
+        local_path_raw = entry.get("path")
+        if not local_path_raw:
+            continue
+        local_path = Path(str(local_path_raw))
+        try:
+            st = os.lstat(local_path)
+        except OSError:
+            local_meta[variant] = (local_path, None)
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            local_meta[variant] = (local_path, None)
+            continue
+        local_meta[variant] = (local_path, st.st_size)
+        declared_sha = str(entry.get("sha256") or "").strip().lower().removeprefix("sha256:")
+        if _is_sha256_hex(declared_sha):
+            hash_jobs.append((variant, local_path))
+
+    computed_hashes: dict[str, str] = {}
+    if len(hash_jobs) >= 2:
+        with ThreadPoolExecutor(max_workers=len(hash_jobs)) as pool:
+            futures = [(variant, pool.submit(_compute_file_sha256, path)) for variant, path in hash_jobs]
+            for variant, fut in futures:
+                computed_hashes[variant] = fut.result()
+    elif len(hash_jobs) == 1:
+        variant, path = hash_jobs[0]
+        computed_hashes[variant] = _compute_file_sha256(path)
 
     for variant in expected_variants:
         entry = assets.get(variant)
@@ -434,22 +503,21 @@ def check_asset_completeness_and_channel_safety(
         # SHA-256 digest contract (plus optional local file hash verification)
         declared_sha = str(entry.get("sha256") or "").strip().lower().removeprefix("sha256:")
         expected_sha = str(entry.get("expected_sha256") or declared_sha).strip().lower().removeprefix("sha256:")
-        if not SHA256_RE.fullmatch(declared_sha):
+        declared_sha_ok = _is_sha256_hex(declared_sha)
+        if not declared_sha_ok:
             errors.append(f"{variant}: invalid or missing sha256 digest {entry.get('sha256')!r}")
         elif expected_sha and declared_sha != expected_sha:
             errors.append(f"{variant}: sha256 mismatch (got {declared_sha[:12]}, expected {expected_sha[:12]})")
 
-        local_path_raw = entry.get("path")
-        if local_path_raw:
-            local_path = Path(str(local_path_raw))
-            if not local_path.is_file() or local_path.is_symlink():
+        if variant in local_meta:
+            local_path, actual_size = local_meta[variant]
+            if actual_size is None:
                 errors.append(f"{variant}: local asset path missing or symlink: {local_path}")
             else:
-                actual_size = local_path.stat().st_size
                 if isinstance(size_bytes, int) and actual_size != size_bytes:
                     errors.append(f"{variant}: local file size {actual_size} != declared {size_bytes}")
-                if SHA256_RE.fullmatch(declared_sha):
-                    actual_sha = _compute_file_sha256(local_path)
+                if declared_sha_ok:
+                    actual_sha = computed_hashes[variant]
                     if actual_sha != declared_sha:
                         errors.append(
                             f"{variant}: local file sha256 {actual_sha[:12]} != declared {declared_sha[:12]}"
@@ -457,8 +525,8 @@ def check_asset_completeness_and_channel_safety(
 
         # Mach-O slices contract
         raw_slices = entry.get("macho_slices")
-        actual_slices = set(str(s).strip() for s in raw_slices) if isinstance(raw_slices, list) else set()
-        required_slices = set(REQUIRED_ARCH_SLICES[variant])
+        actual_slices = {str(s).strip() for s in raw_slices} if isinstance(raw_slices, list) else set()
+        required_slices = _REQUIRED_ARCH_SETS[variant]
         missing_slices = sorted(required_slices - actual_slices)
         extra_slices = sorted(actual_slices - required_slices)
         if missing_slices:

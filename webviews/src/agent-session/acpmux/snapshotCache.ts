@@ -3,6 +3,8 @@
 // exports only components (a component module with other exports can't take a hot update).
 import type { AcpmuxSnapshot } from "./model";
 import type { AcpmuxSessionEntry } from "./sessionList";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { acpmuxPerf } from "./perf";
 
 export function emptySnapshot(): AcpmuxSnapshot {
@@ -81,7 +83,7 @@ function writeOne(key: string, next: AcpmuxSnapshot): void {
         if (count === 0) break;
         continue;
       }
-      sessionStorage.setItem(key, value);
+      if (sessionStorage.getItem(key) !== value) sessionStorage.setItem(key, value);
       return;
     } catch {
       // Storage full: try a smaller tail.
@@ -174,7 +176,7 @@ export function saveSnapshot(next: AcpmuxSnapshot, view: string | null = null): 
   if (!snapshotSave.hooked && typeof window !== "undefined") {
     snapshotSave.hooked = true;
     window.addEventListener("pagehide", writeSnapshot);
-    document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && writeSnapshot());
+    subscribePageVisibilityWake(() => isPageHidden(document) && writeSnapshot());
   }
   snapshotSave.timer ??= setTimeout(writeSnapshot, SNAPSHOT_SAVE_MS);
 }

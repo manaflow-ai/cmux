@@ -39,6 +39,7 @@ exits 1 when a conflict remains.
 """
 from __future__ import annotations
 
+from collections import Counter
 import json
 import os
 import re
@@ -72,14 +73,28 @@ def merge_file(ours: str, base: str, theirs: str, path: str, size: int) -> tuple
 # (a Markdown `=======` underline) is never read as one.
 MIN_PARSE_MARKER = 51
 MARKER_RUN = re.compile(rb"^([<|=>])\1*", re.MULTILINE)
+_TOML_LINE_RE = re.compile(r"\(at line (\d+)")
+_IMPORT_TAIL_QUOTE_RE = re.compile(r"[\"'];?\s*$")
+_IMPORT_END_RE = re.compile(r"(?:from\s*|^import\s*)[\"'][^\"']+[\"'];?\s*$")
+_BODY_IMPORT_RE = re.compile(r"^import[\s{*\"']", re.MULTILINE)
+
+
+def _longest_marker_in_bytes(raw: bytes) -> int:
+    longest = 0
+    for match in MARKER_RUN.finditer(raw):
+        run = match.end() - match.start()
+        if run > longest:
+            longest = run
+    return longest
 
 
 def parse_marker_size(*paths: str) -> int:
     longest = 0
     for path in paths:
         with open(path, "rb") as handle:
-            for match in MARKER_RUN.finditer(handle.read()):
-                longest = max(longest, len(match.group(0)))
+            run = _longest_marker_in_bytes(handle.read())
+            if run > longest:
+                longest = run
     return max(MIN_PARSE_MARKER, longest + 1)
 
 
@@ -118,10 +133,11 @@ SAME_CHANGE_SHARE = 0.3
 
 
 def same_change(ours: list[bytes], theirs: list[bytes], common: frozenset[bytes] = frozenset()) -> bool:
-    def substantive(block):
-        return {line.strip() for line in block if len(line.strip()) > 3} - common
-    a, b = substantive(ours), substantive(theirs)
-    return bool(a and b) and len(a & b) >= SAME_CHANGE_SHARE * min(len(a), len(b))
+    a = {s for line in ours if len(s := line.strip()) > 3} - common
+    if not a:
+        return False
+    b = {s for line in theirs if len(s := line.strip()) > 3} - common
+    return bool(b) and len(a & b) >= SAME_CHANGE_SHARE * min(len(a), len(b))
 
 
 def settle(text: bytes, size: int, marker: int, toml: bool = False,
@@ -130,63 +146,79 @@ def settle(text: bytes, size: int, marker: int, toml: bool = False,
     markers; return the text (remaining conflicts rewritten with `size` markers), how many
     conflicts remain, and how many hunks were read."""
     start, mid_base, mid, end = (c * marker for c in (b"<", b"|", b"=", b">"))
-    out_start, out_mid, out_end = (c * size for c in (b"<", b"=", b">"))
+    start_sp = start + b" "
+    if start_sp not in text:
+        return text, 0, 0
+    mid_base_sp = mid_base + b" "
+    end_sp = end + b" "
+    out_start_line = (b"<" * size) + b" ours\n"
+    out_mid_line = (b"=" * size) + b"\n"
+    out_end_line = (b">" * size) + b" theirs\n"
     out: list[bytes] = []
     remaining = hunks = 0
     lines = text.splitlines(keepends=True)
+    n_lines = len(lines)
     i = 0
-    while i < len(lines):
+    while i < n_lines:
         line = lines[i]
-        if not line.startswith(start + b" "):
+        if not line.startswith(start_sp):
             out.append(line)
             i += 1
             continue
         # One diff3 hunk: <<< ours ||| base === theirs >>>.
-        sections: dict[str, list[bytes]] = {"ours": [], "base": [], "theirs": []}
-        part, j, closed = "ours", i + 1, False
-        while j < len(lines):
+        ours_sec: list[bytes] = []
+        base_sec: list[bytes] = []
+        theirs_sec: list[bytes] = []
+        part = 0  # 0=ours, 1=base, 2=theirs
+        j = i + 1
+        closed = False
+        while j < n_lines:
             current = lines[j]
-            if part == "ours" and current.startswith(mid_base + b" "):
-                part = "base"
-            elif part == "base" and current.rstrip(b"\r\n") == mid:
-                part = "theirs"
-            elif part == "theirs" and current.startswith(end + b" "):
+            if part == 0 and current.startswith(mid_base_sp):
+                part = 1
+            elif part == 1 and current.rstrip(b"\r\n") == mid:
+                part = 2
+            elif part == 2 and current.startswith(end_sp):
                 closed = True
                 break
+            elif part == 0:
+                ours_sec.append(current)
+            elif part == 1:
+                base_sec.append(current)
             else:
-                sections[part].append(current)
+                theirs_sec.append(current)
             j += 1
         if not closed:  # not a hunk git wrote; the caller falls back to the plain merge
             out.extend(lines[i:])
             remaining += 1
             break
         hunks += 1
-        if sections["base"]:
+        if base_sec:
             # Something both sides changed: keep git's conflict, without the base section.
-            out.append(out_start + b" ours\n")
-            out.extend(sections["ours"])
-            out.append(out_mid + b"\n")
-            out.extend(sections["theirs"])
-            out.append(out_end + b" theirs\n")
+            out.append(out_start_line)
+            out.extend(ours_sec)
+            out.append(out_mid_line)
+            out.extend(theirs_sec)
+            out.append(out_end_line)
             remaining += 1
         else:
             # Every line of both insertions, ours first. Lines both sides inserted
             # alike are not merged into one: two appended functions both end in `}`,
             # and each needs its own.
-            for block in (sections["ours"], sections["theirs"]):
+            for block in (ours_sec, theirs_sec):
                 if block and not block[-1].endswith(b"\n"):
                     block[-1] += b"\n"
-            if same_change(sections["ours"], sections["theirs"], common):
+            if same_change(ours_sec, theirs_sec, common):
                 joined = None
             else:
-                joined = (toml_union(sections["ours"], sections["theirs"]) if toml
-                          else sections["ours"] + sections["theirs"])
+                joined = (toml_union(ours_sec, theirs_sec) if toml
+                          else ours_sec + theirs_sec)
             if joined is None:
-                out.append(out_start + b" ours\n")
-                out.extend(sections["ours"])
-                out.append(out_mid + b"\n")
-                out.extend(sections["theirs"])
-                out.append(out_end + b" theirs\n")
+                out.append(out_start_line)
+                out.extend(ours_sec)
+                out.append(out_mid_line)
+                out.extend(theirs_sec)
+                out.append(out_end_line)
                 remaining += 1
             else:
                 out.extend(joined)
@@ -195,10 +227,12 @@ def settle(text: bytes, size: int, marker: int, toml: bool = False,
 
 
 def unique_keys(pairs):
-    keys = [key for key, _ in pairs]
-    if len(keys) != len(set(keys)):
-        raise ValueError("duplicate key")
-    return dict(pairs)
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError("duplicate key")
+        seen[key] = value
+    return seen
 
 
 def parse_error(path: str, text: bytes) -> tuple[str, int | None] | None:
@@ -222,7 +256,7 @@ def parse_error(path: str, text: bytes) -> tuple[str, int | None] | None:
     except (ValueError, UnicodeDecodeError) as error:
         line = getattr(error, "lineno", None)
         if line is None:
-            named = re.search(r"\(at line (\d+)", str(error))  # tomllib says it only in the message
+            named = _TOML_LINE_RE.search(str(error))  # tomllib says it only in the message
             line = int(named.group(1)) if named else None
         return str(error), line
     return None
@@ -244,7 +278,8 @@ def mark_unparsed(merged: bytes, ours: bytes, theirs: bytes, line: int | None, s
     if line is None or not 1 <= line <= len(lines):
         return b"".join(block(ours.splitlines(keepends=True), theirs.splitlines(keepends=True)))
     bad = lines[line - 1]
-    sides = [[bad] if bad.strip() in {row.strip() for row in side.splitlines()} else [] for side in (ours, theirs)]
+    bad_stripped = bad.strip()
+    sides = [[bad] if any(row.strip() == bad_stripped for row in side.splitlines()) else [] for side in (ours, theirs)]
     return b"".join(lines[:line - 1] + block(*sides) + lines[line:])
 
 
@@ -322,7 +357,7 @@ def split_imports(text: str) -> tuple[list[Import], str] | None:
         if not line.startswith("import ") or line.startswith("import ("):
             break
         j = i
-        while not re.search(r"[\"'];?\s*$", lines[j]) or not re.search(r"(from\s*|^import\s*)[\"'][^\"']+[\"'];?\s*$", lines[j]):
+        while not _IMPORT_TAIL_QUOTE_RE.search(lines[j]) or not _IMPORT_END_RE.search(lines[j]):
             j += 1
             if j == len(lines) or j - i > 400:
                 return None
@@ -331,17 +366,19 @@ def split_imports(text: str) -> tuple[list[Import], str] | None:
         except ValueError:
             return None
         lead, i = [], j + 1
-    if any(re.match(r"import[\s{*\"']", line) for line in lines[i:]):
+    rest = "".join(lines[i:])
+    if rest and _BODY_IMPORT_RE.search(rest):
         return None
-    return imports, "".join(lead) + "".join(lines[i:])
+    return imports, "".join(lead) + rest
 
 
 def keyed(imports: list[Import]) -> dict[tuple, Import]:
     seen: dict[tuple, int] = {}
     out = {}
     for statement in imports:
-        ordinal = seen.get((statement.module, statement.kind), 0)
-        seen[(statement.module, statement.kind)] = ordinal + 1
+        pair = (statement.module, statement.kind)
+        ordinal = seen.get(pair, 0)
+        seen[pair] = ordinal + 1
         out[(statement.module, statement.kind, ordinal)] = statement
     return out
 
@@ -361,59 +398,75 @@ def merge_imports(base: list[Import], ours: list[Import], theirs: list[Import]) 
     b, o, t = (keyed(side) for side in (base, ours, theirs))
     # A module imported by more than one statement is matched by its place among them; a
     # side that adds or drops one of them would shift that, so the file takes the line merge.
-    for key in set(b) | set(o) | set(t):
-        module, kind, _ = key
-        counts = {sum(1 for k in side if k[:2] == (module, kind)) for side in (b, o, t)}
-        if len(counts) > 1 and max(counts) > 1:
+    b_counts = Counter((k[0], k[1]) for k in b)
+    o_counts = Counter((k[0], k[1]) for k in o)
+    t_counts = Counter((k[0], k[1]) for k in t)
+    for pair in set(b_counts) | set(o_counts) | set(t_counts):
+        c_b, c_o, c_t = b_counts[pair], o_counts[pair], t_counts[pair]
+        if (c_b != c_o or c_b != c_t) and max(c_b, c_o, c_t) > 1:
             return None
     # The statements' order is a three-way merge too (side-effect imports run in it): the side
     # that moved statements sets it, and both moving them is a conflict.
-    shared = [k for k in b if k in o and k in t]
-    sequence = {name: [k for k in side if k in shared] for name, side in (("b", b), ("o", o), ("t", t))}
-    if sequence["o"] == sequence["b"]:
+    shared_set = b.keys() & o.keys() & t.keys()
+    seq_b = [k for k in b if k in shared_set]
+    seq_o = [k for k in o if k in shared_set]
+    seq_t = [k for k in t if k in shared_set]
+    if seq_o == seq_b:
         first, second = t, o
-    elif sequence["t"] in (sequence["b"], sequence["o"]):
+    elif seq_t == seq_b or seq_t == seq_o:
         first, second = o, t
     else:
         return None
     order = list(first)
-    for index, key in enumerate(second):
-        if key in first:
+    in_order = set(order)
+    last_present = None
+    for key in second:
+        if key in in_order:
+            last_present = key
             continue
-        before = [k for k in list(second)[:index] if k in order]
-        order.insert(order.index(before[-1]) + 1 if before else 0, key)
+        insert_at = order.index(last_present) + 1 if last_present is not None else 0
+        order.insert(insert_at, key)
+        in_order.add(key)
+        last_present = key
     # A statement each side added under the same comment or blank line would carry it twice.
-    added_leads = [any(k not in b and side[k].lead for k in side) for side in (o, t)]
-    if all(added_leads):
+    if any(k not in b and o[k].lead for k in o) and any(k not in b and t[k].lead for k in t):
         return None
     out = []
     binds: list[str] = []
     try:
         for key in order:
-            sides = [side.get(key) for side in (b, o, t)]
-            if sides[0] and (not sides[1] or not sides[2]):
-                kept_side = sides[1] or sides[2]
-                if kept_side is None or (kept_side.lead + kept_side.text == sides[0].lead + sides[0].text):
+            s_b, s_o, s_t = b.get(key), o.get(key), t.get(key)
+            if s_b and (not s_o or not s_t):
+                kept_side = s_o or s_t
+                if kept_side is None or (kept_side.lead + kept_side.text == s_b.lead + s_b.text):
                     continue  # removed by one side (or both), left as it was by the other
                 raise ValueError("removed by one side, changed by the other")
-            names = [set(s.names) if s else set() for s in sides]
-            dropped = (names[0] - names[1]) | (names[0] - names[2])
-            kept = [n for n in (sides[1].names if sides[1] else []) + (sides[2].names if sides[2] else []) if n not in dropped]
-            kept = list(dict.fromkeys(kept))
-            default = three_way(*(s.default if s else None for s in sides))
-            namespace = three_way(*(s.namespace if s else None for s in sides))
-            lead = three_way(*(s.lead if s else None for s in sides)) or ""
-            shape = next(s for s in (sides[1], sides[2]) if s)
+            names_b = set(s_b.names) if s_b else set()
+            names_o = set(s_o.names) if s_o else set()
+            names_t = set(s_t.names) if s_t else set()
+            dropped = (names_b - names_o) | (names_b - names_t)
+            kept = list(dict.fromkeys(
+                n for n in (s_o.names if s_o else []) + (s_t.names if s_t else []) if n not in dropped
+            ))
+            default = three_way(s_b.default if s_b else None, s_o.default if s_o else None, s_t.default if s_t else None)
+            namespace = three_way(s_b.namespace if s_b else None, s_o.namespace if s_o else None, s_t.namespace if s_t else None)
+            lead = three_way(s_b.lead if s_b else None, s_o.lead if s_o else None, s_t.lead if s_t else None) or ""
+            shape = s_o if s_o is not None else s_t
             if not kept and not default and not namespace and shape.kind != "side":
                 continue
-            for side in (sides[1], sides[2]):
+            reused_side = None
+            for side in (s_o, s_t):
                 if side and side.names == kept and side.default == default and side.namespace == namespace:
-                    statement = side.text
+                    reused_side = side
                     break
+            if reused_side is not None:
+                statement = reused_side.text
+                out.append(lead + statement)
+                binds.extend(reused_side.binds())
             else:
                 statement = shape.render(default, namespace, kept)
-            out.append(lead + statement)
-            binds += Import(lead, statement).binds()
+                out.append(lead + statement)
+                binds.extend(Import(lead, statement).binds())
     except ValueError:
         return None
     # Both sides importing one name (`B` and `type B`, or from two modules) declares it twice.
@@ -460,12 +513,19 @@ def merge_typescript(base: str, ours: str, theirs: str, path: str, size: int) ->
 
 
 def merge_lines(ours: str, base: str, theirs: str, path: str, size: int) -> tuple[bytes, int]:
-    marker = parse_marker_size(base, ours, theirs)
+    with open(base, "rb") as handle:
+        base_raw = handle.read()
+    longest = _longest_marker_in_bytes(base_raw)
+    for other_path in (ours, theirs):
+        with open(other_path, "rb") as handle:
+            run = _longest_marker_in_bytes(handle.read())
+            if run > longest:
+                longest = run
+    marker = max(MIN_PARSE_MARKER, longest + 1)
     merged, status = merge_file(ours, base, theirs, path, marker)
     if status == 0:
         return merged, 0
-    with open(base, "rb") as handle:
-        common = frozenset(line.strip() for line in handle.read().splitlines())
+    common = frozenset(line.strip() for line in base_raw.splitlines())
     result, remaining, hunks = settle(merged, size, marker, toml=path.endswith(".toml"), common=common)
     # git's exit status is its conflict count: a parse that read a different number
     # of hunks keeps git's own conflict instead.
@@ -508,7 +568,7 @@ def sort_rust_mods(text: str) -> str:
     keep += pending
     if first is None:
         return text
-    units.sort(key=lambda unit: re.sub(r"^.*mod ", "", unit[-1]))
+    units.sort(key=lambda unit: unit[-1].partition("mod ")[2])
     return "\n".join(keep[:first] + [line for unit in units for line in unit] + keep[first:])
 
 

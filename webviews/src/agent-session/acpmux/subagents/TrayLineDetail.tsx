@@ -13,10 +13,10 @@ import { Icon } from "../icons/Icon";
 /// The fold around a line's detail: drawn while open and while it folds away, so a detail that polls
 /// (BackgroundTaskTail.tsx) runs only then.
 export function TrayLineFold({ open, children }: { open: boolean; children: ReactNode }) {
-  const fold = useFold(open, entranceAllowed);
-  if (!fold.present) return null;
+  const { present, ref } = useFold(open, entranceAllowed);
+  if (!present) return null;
   return (
-    <div ref={fold.ref} className="acpmux-running-tray__line-detail" data-line-detail inert={!open || undefined}>
+    <div ref={ref} className="acpmux-running-tray__line-detail" data-line-detail inert={!open || undefined}>
       {children}
     </div>
   );

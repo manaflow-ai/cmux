@@ -1,3 +1,4 @@
+import { useLayoutEffect, useState } from "react";
 import type { AcpmuxSnapshot } from "./model";
 
 type LocationState = Pick<AcpmuxSnapshot, "sessionId" | "summary" | "rows" | "queue" | "isWorking" | "canLoadOlder"> &
@@ -78,4 +79,39 @@ export function stripSlot(
   const held = !now.stackAbove && now.session !== undefined && slot.session === now.session;
   if (!held) return { slot: {}, keep: false };
   return { slot, keep: !now.visible && !now.queued };
+}
+
+class StripSlotHolder {
+  value: StripSlot = {};
+
+  commit(next: StripSlot): void {
+    this.value = next;
+  }
+}
+
+/// Commit-only hook around `stripSlot` so `Composer` computes whether to reserve the location strip
+/// slot on Pass 1 without forcing a render-phase `setState` retry on chat switches or first send.
+export function useStripSlot(now: {
+  visible: boolean;
+  session?: string;
+  queued: boolean;
+  stackAbove: boolean;
+  readRestored?: () => boolean;
+}): boolean {
+  const [holder] = useState(() => new StripSlotHolder());
+  // Clear a previous chat's held slot before checking `readRestored` so switching directly from
+  // a held chat A to a restored chat B preserves B's restored 46px slot on Pass 1.
+  const currentSlot = holder.value.session !== undefined && holder.value.session !== now.session ? {} : holder.value;
+  const restored = currentSlot.session === undefined && !now.visible && now.readRestored ? now.readRestored() : false;
+  const stripNow = stripSlot(currentSlot, {
+    visible: now.visible,
+    session: now.session,
+    queued: now.queued,
+    stackAbove: now.stackAbove,
+    restored,
+  });
+  useLayoutEffect(() => {
+    holder.commit(stripNow.slot);
+  }, [holder, stripNow.slot]);
+  return stripNow.keep;
 }

@@ -1,6 +1,6 @@
 import AppKit
 public import CmuxNextDaemon
-public import CmuxNextTerminal
+public import CmuxNextDesign
 import os
 
 private let logger = Logger(subsystem: "com.cmuxterm.next", category: "computer-use-preview")
@@ -28,11 +28,9 @@ public final class ComputerUsePreviewRouter {
     private let controls: @MainActor () -> Bool
     /// The terminal view of the tab whose terminal is `terminal` (`CMUX_TUI_TERMINAL_ID`), with the
     /// tab's id, if it has a surface.
-    private let terminal: @MainActor (_ terminal: String) -> (tab: String, host: TerminalHostView)?
+    private let terminal: @MainActor (_ terminal: String) -> (tab: String, host: any ComputerUsePreviewTerminalHost)?
     /// Sessions whose card the person hid (a few per launch).
     private var hidden: Set<String> = []
-    /// The terminal cards made, by tab id.
-    private var terminalCards: [String: TerminalComputerUsePreview] = [:]
     private var subscription: UInt64?
     /// The session each surface's card shows (`chat:<id>`, `terminal:<tab>`): a surface shows one
     /// card, so a line of another session that ended (its card done or gone) leaves it alone.
@@ -43,10 +41,12 @@ public final class ComputerUsePreviewRouter {
     /// What the last line of each session did, so the log says each change once.
     private var outcomes: [String: String] = [:]
 
-    public init(showChat: @escaping @MainActor (_ chat: String, _ card: ComputerUseChatPreview?, _ onAction: @escaping @MainActor (String, ComputerUseChatPreview.Action) -> Void) -> Bool,
-                terminal: @escaping @MainActor (String) -> (tab: String, host: TerminalHostView)?,
-                place: @escaping @MainActor (_ session: String, _ update: [String: JSONValue]) -> Void = { _, _ in },
-                controls: @escaping @MainActor () -> Bool = { true }) {
+    public init(
+        showChat: @escaping @MainActor (_ chat: String, _ card: ComputerUseChatPreview?, _ onAction: @escaping @MainActor (String, ComputerUseChatPreview.Action) -> Void) -> Bool,
+        terminal: @escaping @MainActor (String) -> (tab: String, host: any ComputerUsePreviewTerminalHost)?,
+        place: @escaping @MainActor (_ session: String, _ update: [String: JSONValue]) -> Void = { _, _ in },
+        controls: @escaping @MainActor () -> Bool = { true }
+    ) {
         self.showChat = showChat
         self.terminal = terminal
         self.place = place
@@ -134,22 +134,15 @@ public final class ComputerUsePreviewRouter {
         return update
     }
 
-    private func show(_ card: TerminalComputerUsePreview.Card?, tab: String, host: TerminalHostView) {
-        let view: TerminalComputerUsePreview
-        if let made = terminalCards[tab], host.computerUsePreview === made {
-            view = made
-        } else {
-            guard card != nil else { return }
-            view = TerminalComputerUsePreview()
-            view.onClose = { [weak self] session in self?.hide(session) }
-            view.onMove = { [weak self] session, move in
+    private func show(_ card: ComputerUseTerminalCard?, tab: String, host: any ComputerUsePreviewTerminalHost) {
+        host.showComputerUsePreview(
+            card,
+            movable: controls(),
+            onClose: { [weak self] session in self?.hide(session) },
+            onMove: { [weak self] session, move in
                 self?.place(session, Self.update(.init(x: move.x, y: move.y, size: move.size.flatMap { .init(rawValue: $0.rawValue) })))
             }
-            terminalCards[tab] = view
-            host.computerUsePreview = view
-        }
-        view.movable = controls()
-        view.show(card)
+        )
     }
 
     private func hide(_ session: String) {
@@ -186,11 +179,11 @@ public final class ComputerUsePreviewRouter {
     }
 
     /// The terminal pane's card of a preview line's `card`.
-    static func terminalCard(_ card: [String: JSONValue]?) -> TerminalComputerUsePreview.Card? {
+    static func terminalCard(_ card: [String: JSONValue]?) -> ComputerUseTerminalCard? {
         guard let chat = chatCard(card) else { return nil }
-        let place = chat.place.map { TerminalComputerUsePreview.Place(x: $0.x, y: $0.y, size: .init(rawValue: $0.size.rawValue) ?? .small) }
-        return TerminalComputerUsePreview.Card(session: chat.session, app: chat.app, done: chat.done, frame: chat.frame ?? "",
-                                               pointer: chat.pointer.map { CGPoint(x: $0.x, y: $0.y) }, clicks: Int(chat.pointer?.click ?? 0),
-                                               place: place, hidden: chat.hidden)
+        let place = chat.place.map { ComputerUseTerminalCard.Place(x: $0.x, y: $0.y, size: .init(rawValue: $0.size.rawValue) ?? .small) }
+        return ComputerUseTerminalCard(session: chat.session, app: chat.app, done: chat.done, frame: chat.frame ?? "",
+                                       pointer: chat.pointer.map { CGPoint(x: $0.x, y: $0.y) }, clicks: Int(chat.pointer?.click ?? 0),
+                                       place: place, hidden: chat.hidden)
     }
 }

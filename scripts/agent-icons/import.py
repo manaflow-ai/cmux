@@ -27,6 +27,7 @@ Needs network, bun and python3. Usage:
 Then run scripts/agent-icons/generate.py.
 """
 import argparse
+import concurrent.futures
 import gzip
 import importlib.util
 import io
@@ -91,12 +92,24 @@ def fetch(spec, cache):
         cache[spec["url"]] = download(spec["url"])
     data = cache[spec["url"]]
     if "zip" in spec:
-        data = zipfile.ZipFile(io.BytesIO(data)).read(spec["zip"])
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            data = zf.read(spec["zip"])
     return data.decode()
 
 
+_ATTR_RE_CACHE = {}
+_TAG_KIND_RE = re.compile(r"<(\w+)")
+_SHAPES_RE = re.compile(r"<(?:path|rect|circle)\b[^>]*?/?>", re.S)
+_PATHS_RE = re.compile(r"<path\b[^>]*?/?>", re.S)
+_SVG_TAG_RE = re.compile(r"<svg\b[^>]*>")
+
+
 def attr(tag, name):
-    m = re.search(r'\s%s=(["\'])(.*?)\1' % re.escape(name), tag, re.S)
+    rx = _ATTR_RE_CACHE.get(name)
+    if rx is None:
+        rx = re.compile(r'\s%s=(["\'])(.*?)\1' % re.escape(name), re.S)
+        _ATTR_RE_CACHE[name] = rx
+    m = rx.search(tag)
     return m.group(2) if m else None
 
 
@@ -106,7 +119,7 @@ def num(tag, name, default=0.0):
 
 
 def shape_path(tag):
-    kind = re.match(r"<(\w+)", tag).group(1)
+    kind = _TAG_KIND_RE.match(tag).group(1)
     if kind == "path":
         return attr(tag, "d")
     if kind == "rect":
@@ -124,9 +137,8 @@ def shape_path(tag):
 
 def build(brand, recipe, cache):
     text = fetch(recipe["fetch"], cache)
-    pattern = r"<(?:path|rect|circle)\b[^>]*?/?>" if recipe.get("shapes") else r"<path\b[^>]*?/?>"
-    tags = re.findall(pattern, text, re.S)
-    view_box = recipe.get("viewBox") or attr(re.search(r"<svg\b[^>]*>", text).group(0), "viewBox")
+    tags = (_SHAPES_RE if recipe.get("shapes") else _PATHS_RE).findall(text)
+    view_box = recipe.get("viewBox") or attr(_SVG_TAG_RE.search(text).group(0), "viewBox")
     groups = recipe.get("paths") or [{"from": [i], "fillRule": attr(t, "fill-rule")} for i, t in enumerate(tags)]
     body = []
     for group in groups:
@@ -147,11 +159,17 @@ def build(brand, recipe, cache):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}" fill="currentColor">{inner}</svg>'
 
 
+_PARSE_PATH = None
+
+
 def load_path_tools():
-    spec = importlib.util.spec_from_file_location("build_pack", REPO / "scripts/icons/build_pack.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.parse_path
+    global _PARSE_PATH
+    if _PARSE_PATH is None:
+        spec = importlib.util.spec_from_file_location("build_pack", REPO / "scripts/icons/build_pack.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _PARSE_PATH = module.parse_path
+    return _PARSE_PATH
 
 
 def simplify(d, tolerance, transform=None):
@@ -161,28 +179,48 @@ def simplify(d, tolerance, transform=None):
     steps smaller than `tolerance` view-box units cannot show at small sizes.
     """
     parse_path = load_path_tools()
-
-    def rdp(points):
-        if len(points) < 3:
-            return points
-        (x1, y1), (x2, y2) = points[0], points[-1]
-        dx, dy = x2 - x1, y2 - y1
-        norm = (dx * dx + dy * dy) ** 0.5 or 1e-9
-        index, worst = 0, -1.0
-        for i in range(1, len(points) - 1):
-            px, py = points[i]
-            distance = abs(dy * px - dx * py + x2 * y1 - y2 * x1) / norm
-            if distance > worst:
-                index, worst = i, distance
-        if worst <= tolerance:
-            return [points[0], points[-1]]
-        return rdp(points[:index + 1])[:-1] + rdp(points[index:])
-
     out, run = [], []
 
     def flush():
-        if len(run) > 1:
-            out.extend(f"L{x:g} {y:g}" for x, y in rdp(run)[1:])
+        n = len(run)
+        if n <= 1:
+            run.clear()
+            return
+        if n == 2:
+            x, y = run[1]
+            out.append(f"L{x:g} {y:g}")
+            run.clear()
+            return
+        keep = bytearray(n)
+        keep[0] = 1
+        keep[n - 1] = 1
+        stack = [(0, n - 1)]
+        while stack:
+            lo, hi = stack.pop()
+            if hi - lo < 2:
+                continue
+            x1, y1 = run[lo]
+            x2, y2 = run[hi]
+            dx = x2 - x1
+            dy = y2 - y1
+            norm = (dx * dx + dy * dy) ** 0.5 or 1e-9
+            index = lo
+            worst = -1.0
+            for i in range(lo + 1, hi):
+                px, py = run[i]
+                # Preserve the recursive implementation's evaluation order at tolerance boundaries.
+                num_d = abs(dy * px - dx * py + x2 * y1 - y2 * x1)
+                if num_d > worst:
+                    index = i
+                    worst = num_d
+            if worst / norm > tolerance:
+                keep[index] = 1
+                stack.append((index, hi))
+                stack.append((lo, index))
+        for i in range(1, n):
+            if keep[i]:
+                x, y = run[i]
+                out.append(f"L{x:g} {y:g}")
         run.clear()
 
     for seg in parse_path(d):
@@ -206,9 +244,9 @@ def simplify(d, tolerance, transform=None):
     return "".join(out)
 
 
-def minimize(raw, precision, workdir):
-    source = workdir / "in.svg"
-    target = workdir / "out.svg"
+def minimize(raw, precision, workdir, slot=0):
+    source = workdir / f"in-{slot}.svg"
+    target = workdir / f"out-{slot}.svg"
     source.write_text(raw)
     subprocess.run(["bunx", SVGO, "--config", str(workdir / "svgo.config.mjs"), str(source), "-o", str(target)],
                    check=True, stdout=subprocess.DEVNULL, env={**os.environ, "SVGO_PRECISION": str(precision)})
@@ -225,22 +263,32 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         workdir = Path(tmp)
         (workdir / "svgo.config.mjs").write_text(SVGO_CONFIG)
+        all_jobs = []
         for brand in manifest["brands"]:
             if args.brand and brand["id"] not in args.brand:
                 continue
-            jobs = [(brand["id"], brand["import"], f"{brand['id']}.svg")]
+            all_jobs.append((brand["id"], brand["import"], f"{brand['id']}.svg"))
             if "small" in brand:
-                jobs.append((brand["id"] + " small", brand["small"]["import"], f"{brand['id']}.small.svg"))
-            for label, recipe, filename in jobs:
-                svg = minimize(build(label, recipe, cache), recipe.get("precision", 2), workdir)
-                path = SOURCE / "svg" / filename
-                if args.check:
-                    if not path.exists() or path.read_text() != svg:
-                        differs.append(label)
-                    print(f"{label:18} {len(svg.encode()):6d} B {'differs' if label in differs else 'same'}")
-                else:
-                    path.write_text(svg)
-                    print(f"{label:18} {len(svg.encode()):6d} B")
+                all_jobs.append((brand["id"] + " small", brand["small"]["import"], f"{brand['id']}.small.svg"))
+        built = [(label, recipe, filename, build(label, recipe, cache)) for label, recipe, filename in all_jobs]
+        if len(built) > 1:
+            workers = min(8, len(built))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                svgs = list(pool.map(
+                    lambda item: minimize(item[1][3], item[1][1].get("precision", 2), workdir, item[0]),
+                    enumerate(built),
+                ))
+        else:
+            svgs = [minimize(raw, recipe.get("precision", 2), workdir, 0) for _, recipe, _, raw in built]
+        for (label, _, filename, _), svg in zip(built, svgs):
+            path = SOURCE / "svg" / filename
+            if args.check:
+                if not path.exists() or path.read_text() != svg:
+                    differs.append(label)
+                print(f"{label:18} {len(svg.encode()):6d} B {'differs' if label in differs else 'same'}")
+            else:
+                path.write_text(svg)
+                print(f"{label:18} {len(svg.encode()):6d} B")
     if differs:
         print("re-import differs for: " + ", ".join(differs), file=sys.stderr)
         return 1

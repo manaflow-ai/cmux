@@ -27,26 +27,39 @@ function storage(): Storage | undefined {
   }
 }
 
-function read<T>(key: string): T | undefined {
-  try {
-    const raw = storage()?.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : undefined;
-  } catch {
-    return undefined;
-  }
+const chatsCache = new WeakMap<object, { raw: string; value: SettledChats | undefined }>();
+
+function cloneJsonValue(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(cloneJsonValue);
+  const copy: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>))
+    if (v !== undefined) copy[k] = cloneJsonValue(v);
+  return copy;
 }
 
-function write(key: string, value: unknown): void {
-  try {
-    storage()?.setItem(key, JSON.stringify(value));
-  } catch {
-    // Storage unavailable: the next page reads its first page as before.
-  }
+function cloneSettledChats(entry: SettledChats): SettledChats {
+  return cloneJsonValue(entry) as SettledChats;
+}
+
+function validSettledChats(value: unknown): SettledChats | undefined {
+  const candidate = value as SettledChats | null | undefined;
+  return candidate && Array.isArray(candidate.rows) && candidate.rows.length > 0 ? candidate : undefined;
 }
 
 export function settledChats(): SettledChats | undefined {
-  const value = read<SettledChats>(CHATS_KEY);
-  return value && Array.isArray(value.rows) && value.rows.length > 0 ? value : undefined;
+  try {
+    const store = storage();
+    const raw = store?.getItem(CHATS_KEY);
+    if (!store || !raw) return undefined;
+    const cached = chatsCache.get(store);
+    if (cached && cached.raw === raw) return cached.value ? cloneSettledChats(cached.value) : undefined;
+    const parsed = validSettledChats(JSON.parse(raw));
+    chatsCache.set(store, { raw, value: parsed });
+    return parsed ? cloneSettledChats(parsed) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /// Keeps a first page read when the push count was `atPush` (taken as the read went out, so a push
@@ -54,7 +67,16 @@ export function settledChats(): SettledChats | undefined {
 export function rememberChats(value: SettledChats, atPush: number): void {
   reflected = Math.max(reflected, atPush);
   readHere = true;
-  write(CHATS_KEY, value);
+  try {
+    const store = storage();
+    if (!store) return;
+    const raw = JSON.stringify(value);
+    if (store.getItem(CHATS_KEY) !== raw) store.setItem(CHATS_KEY, raw);
+    const valid = validSettledChats(value);
+    chatsCache.set(store, { raw, value: valid ? cloneSettledChats(valid) : undefined });
+  } catch {
+    // Storage unavailable: the next page reads its first page as before.
+  }
 }
 
 /// True when this page has not read the first page yet (the stored one is another page's, maybe

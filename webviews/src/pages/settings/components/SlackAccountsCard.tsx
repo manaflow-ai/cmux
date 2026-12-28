@@ -1,5 +1,7 @@
 // Slack is an invariant product name; all connection copy uses the Settings catalog.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { useSearch } from "@tanstack/react-router";
 import { shallowEqual, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { stringifySettingsSearch, type SettingsSearch } from "../router";
@@ -37,17 +39,15 @@ function SlackMark() {
 
 export function SlackAccountsCard() {
   // Remount for account/team changes so late replies cannot cross identities.
-  const { scope, cmuxSignedOut } = useSettingsSelector(
-    (state) => ({
-      scope: JSON.stringify([
-        state.accounts?.cmux.detail,
-        state.accounts?.cmux.statusKind,
-        state.accounts?.teams?.options.find((option) => option.active)?.id,
-      ]),
+  const { scope, cmuxSignedOut } = useSettingsSelector((state) => {
+    const d = state.accounts?.cmux.detail;
+    const k = state.accounts?.cmux.statusKind;
+    const team = state.accounts?.teams?.options.find((option) => option.active)?.id;
+    return {
+      scope: `${d == null ? "-" : `${d.length}:${d}`},${k ?? "-"},${team === undefined ? "-" : `${team.length}:${team}`}`,
       cmuxSignedOut: state.accounts ? state.accounts.cmux.statusKind !== "success" : false,
-    }),
-    shallowEqual,
-  );
+    };
+  }, shallowEqual);
   return <SlackAccountConnection key={scope} cmuxSignedOut={cmuxSignedOut} />;
 }
 
@@ -62,14 +62,14 @@ function SlackAccountConnection({ cmuxSignedOut }: { cmuxSignedOut: boolean }) {
     if (cmuxSignedOut) return;
     void controller.refresh();
     const focused = () => {
-      if (document.visibilityState === "visible") void controller.refresh();
+      if (!isPageHidden(document)) void controller.refresh();
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       controller.dispose();
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [cmuxSignedOut, controller, store]);
   useEffect(() => {
@@ -104,14 +104,14 @@ function SlackAwakeSection() {
   useEffect(() => {
     void controller.refresh();
     const focused = () => {
-      if (document.visibilityState === "visible") void controller.refresh();
+      if (!isPageHidden(document)) void controller.refresh();
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       controller.dispose();
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [controller]);
   if (!state.awake) {

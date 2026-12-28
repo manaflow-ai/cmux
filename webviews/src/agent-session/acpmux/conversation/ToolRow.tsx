@@ -5,6 +5,7 @@ import { useToolRowCount } from "./toolRowCount";
 // read or file search found (FileResultCard.tsx) below once opened.
 import { useFindReveal } from "./chatFind";
 import { memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { toolFiles } from "../diff";
 import { useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
@@ -175,13 +176,12 @@ export const ToolRow = memo(function ToolRow({
   useLayoutEffect(() => {
     const node = labelRef.current;
     if (hasDetails || open || !node) return;
-    const measure = () => setClipped(node.clientWidth > 0 && node.scrollWidth > node.clientWidth);
-    measure();
-    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
-    if (!Observer) return;
-    const observer = new Observer(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
+    const readClipped = () => node.clientWidth > 0 && node.scrollWidth > node.clientWidth;
+    setClipped(readClipped());
+    return observeElementResize(node, () => {
+      const next = readClipped();
+      return () => setClipped(next);
+    });
   }, [hasDetails, open, label, expandable]);
   // Any other call opens to its input, one labeled field per argument, over its output
   // (ToolDetail.tsx); read only while drawn, as the diff is.

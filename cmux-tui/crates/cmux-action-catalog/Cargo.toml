@@ -10,10 +10,12 @@ description = "cmux NEXT's action catalog: every action descriptor (id, title in
 
 [dependencies]
 serde_json.workspace = true
+zstd.workspace = true
 
-# build.rs turns strings.json into a static table.
+# build.rs packs strings.json into per-locale zstd-19 tables.
 [build-dependencies]
 serde_json.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

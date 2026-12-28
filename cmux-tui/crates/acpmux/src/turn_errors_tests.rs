@@ -386,3 +386,48 @@ fn cloud_v2_timeouts_and_outages_are_transport_errors() {
         assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
     }
 }
+
+#[test]
+fn missing_agent_session_matches_only_acp_session_not_found_errors() {
+    use crate::rpc::RpcError;
+    for msg in [
+        "Session not found: 01a2b2b3-7c60-7454-9cd3-71222281c4a0",
+        "session not found",
+        "no session cv2_1234",
+        "unknown session id",
+        "Session does not exist",
+    ] {
+        assert!(is_missing_agent_session(&RpcError::new(-32002, msg)), "{msg}");
+        assert!(!is_missing_agent_session(&RpcError::new(-32000, msg)), "{msg}");
+        assert!(!is_missing_agent_session(&RpcError::new(-32603, msg)), "{msg}");
+    }
+    for msg in [
+        "file not found",
+        "resource not found",
+        "not initialized",
+        "no prompt waits for the owner under this id",
+        "Authentication required",
+    ] {
+        assert!(!is_missing_agent_session(&RpcError::new(-32002, msg)), "{msg}");
+    }
+}
+
+#[test]
+fn gateway_unreachable_and_refused_429_are_transport_outages_not_rate_limits() {
+    for m in [
+        "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)",
+        "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (i/o timeout)",
+        "API Error: Request rejected (429) · connect: connection refused",
+        "HTTP 429 ECONNREFUSED",
+    ] {
+        assert!(!is_usage_limit_error(m), "{m}");
+        assert!(!is_limit_error(m), "{m}");
+        assert!(!is_capacity_error(m), "{m}");
+        assert!(is_transport_error(m), "{m}");
+        assert!(is_transport_outage(m), "{m}");
+        assert!(says_unreachable(m), "{m}");
+        assert_eq!(transient_cause(m), Some("transport"), "{m}");
+        assert_eq!(resume_cause(m, m), Some("transport"), "{m}");
+        assert_eq!(failure_cause(m), "transport", "{m}");
+    }
+}

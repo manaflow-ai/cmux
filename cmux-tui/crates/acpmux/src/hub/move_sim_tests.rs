@@ -1059,7 +1059,7 @@ impl World {
         }
         let c = &self.store.copies[&key()];
         (c.head.generation == Some(self.machine.generation))
-            .then(|| (c.head.since, c.records.clone().unwrap_or_default()))
+            .then(|| (c.head.since, disk::values_of(&c.records)))
     }
 
     /// The owner reads a page of the machine's journal on the current link and writes it.
@@ -1324,7 +1324,7 @@ impl World {
                 && let Some(proof) = &d.proof
                 && proof.incarnation != od::incarnation()
                 && pin.generation == self.machine.generation
-                && proof.records.iter().all(|r| {
+                && proof.records.to_vec().iter().all(|r| {
                     let found =
                         self.machine.journal.iter().find(|h| Some(h.seq) == r["seq"].as_u64());
                     od::same_record(r, found.map(Rec::json).as_ref())
@@ -1358,7 +1358,7 @@ impl World {
                             return;
                         }
                         od::Step::Check => {
-                            let records = d.proof.as_ref().map_or(&[][..], |p| &p.records[..]);
+                            let records = d.proof.as_ref().map_or(vec![], |p| p.records.to_vec());
                             let held = records.iter().all(|r| {
                                 let at = r["seq"].as_u64();
                                 let found = self.machine.journal.iter().find(|h| Some(h.seq) == at);

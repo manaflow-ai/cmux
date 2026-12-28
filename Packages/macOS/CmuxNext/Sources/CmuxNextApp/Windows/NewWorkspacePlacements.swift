@@ -12,11 +12,13 @@ enum NewWorkspacePlacements {
     /// `workspaces.newPlacement` for a new workspace of window `windowID` (nil: the window reconcile gives it, the most
     /// recent open one), with the workspace that window shows now: none under a top page such as Home, which parks the
     /// last one and keeps `workspaceID` (#32731). Read it before the claim selects the new workspace.
-    static func rule(for windowID: String?, in windows: WindowManager) -> NewWorkspaceDefaultSlot {
+    /// `caller`: the workspace a command ran in (`cmux ssh`), which stands for the shown one while the window lists it.
+    static func rule(for windowID: String?, in windows: WindowManager, caller: String? = nil) -> NewWorkspaceDefaultSlot {
         let placement = windows.services.settings?.snapshot.newWorkspacePlacement ?? CmuxConfigSnapshot.newWorkspacePlacementDefault
         let window = windowID ?? windows.registry.value.mostRecentOpen()
-        let current = window.flatMap { windows.states[$0] }.flatMap { $0.page == nil ? $0.workspaceID : nil }
         let model = window.flatMap { windows.controller(for: $0)?.sidebar.model }
+        let listed = caller.flatMap { id in model?.sections.contains { $0.workspaces.contains { $0.id.rawValue == id } } == true ? id : nil }
+        let current = listed ?? window.flatMap { windows.states[$0] }.flatMap { $0.page == nil ? $0.workspaceID : nil }
         let currentMachine = current.flatMap { id in
             model.map { shownInBand(id, layout: $0.layout, room: $0.activeProfileID?.rawValue,
                                    legacy: windows.services.sidebarLayout.unavailableReason != nil, machines: windows.services.machines) } == true
@@ -64,6 +66,11 @@ enum NewWorkspacePlacements {
         let key = WorkspaceKey.generate()
         expect(key.rawValue, in: nil, byDefault: rule(for: nil, in: windows), windows: windows)
         return key
+    }
+
+    /// Whether the sidebar document can list another machine's workspace among this Mac's rows.
+    static func mixesMachines(_ services: AppServices) -> Bool {
+        services.sidebarDoc.isActive && services.machines.local.supports(DaemonCapability.sidebarMixedMachines.rawValue)
     }
 
     /// The local home workspace (`workspace-kind-v1`), whose row `top` stays below.

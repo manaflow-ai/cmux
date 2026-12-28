@@ -2,7 +2,7 @@
 // scaled down in the page to at most MAX_IMAGE_SIDE pixels (an icon never draws larger), so the
 // stored asset stays far below the owner's size limit; SVG text is sanitized for the preview and
 // sanitized again by the owner. The host stores the asset (`IconAssetSink`) and returns the value.
-import { useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Strings } from "../pages/shared/i18n";
 import type { IconValue } from "./iconValue";
 import { sanitizeSVG } from "./svgSanitize";
@@ -57,16 +57,45 @@ export function AssetTab({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const mountedRef = useRef(true);
+  const requestRef = useRef(0);
+  const busyRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!dragging) return;
+    const clear = () => setDragging(false);
+    window.addEventListener("dragend", clear);
+    window.addEventListener("blur", clear);
+    return () => {
+      window.removeEventListener("dragend", clear);
+      window.removeEventListener("blur", clear);
+    };
+  }, [dragging]);
 
   const run = async (work: () => Promise<IconValue>) => {
     onTry?.();
-    if (!sink) return setError(t("iconPicker.error.unavailable"));
+    const request = ++requestRef.current;
+    if (!sink) {
+      busyRef.current = false;
+      setBusy(false);
+      return setError(t("iconPicker.error.unavailable"));
+    }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
     const outcome = await work().then(
       (value) => ({ value }),
       (cause: unknown) => ({ error: cause instanceof RefusalError ? t(cause.key) : t("iconPicker.error.failed") }),
     );
+    if (!mountedRef.current || request !== requestRef.current) return;
+    busyRef.current = false;
     setBusy(false);
     if ("value" in outcome) onPicked(outcome.value);
     else setError(outcome.error);
@@ -102,6 +131,7 @@ export function AssetTab({
     accept(file);
   };
   const submitURL = () => {
+    if (busyRef.current) return;
     const text = url.trim();
     if (!/^https:\/\//i.test(text)) {
       onTry?.();
@@ -131,7 +161,11 @@ export function AssetTab({
             hidden
             aria-label={t("iconPicker.asset.choose")}
             accept={kind === "svg" ? "image/svg+xml,.svg" : IMAGE_TYPES.join(",")}
-            onChange={(event) => accept(event.target.files?.[0])}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.currentTarget.value = "";
+              accept(file);
+            }}
           />
         </label>
       </div>

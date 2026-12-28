@@ -20,6 +20,8 @@ import { watchLaunchSettle } from "../launchSettle";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { dropSkeleton, followLivePrompt, skeletonField } from "./skeleton";
 import { focusRoute } from "../../../ui/focusRoute";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { LIVE_THINKING } from "../conversation/turns";
 
 /// `hold`: how the wait for the chat's draft ran out (draftSettleHold.ts), when, and at a `cap`
@@ -143,8 +145,27 @@ export function chatSnapshotTimes():
 /// `sizes`: the last few writes' viewport, page visibility and cause ("868x712 visible quiet"), newest
 /// last, so a copy refused on size at the next launch names which write left it. `skipped`: hides whose
 /// copy was already kept (no capture).
-const writes = { count: 0, skipped: 0, last: "none" as string, sizes: [] as string[] };
 const WRITE_SIZES_KEPT = 6;
+const writes = { count: 0, skipped: 0, last: "none" as string };
+const writeSizes: string[] = [];
+let writeSizesHead = 0;
+let writeSizesCount = 0;
+
+function recordWriteSize(entry: string): void {
+  writeSizes[writeSizesHead] = entry;
+  writeSizesHead = (writeSizesHead + 1) % WRITE_SIZES_KEPT;
+  if (writeSizesCount < WRITE_SIZES_KEPT) writeSizesCount += 1;
+}
+
+function orderedWriteSizes(): string[] {
+  if (writeSizesCount === 0) return [];
+  const out = new Array<string>(writeSizesCount);
+  const start = (writeSizesHead - writeSizesCount + WRITE_SIZES_KEPT) % WRITE_SIZES_KEPT;
+  for (let i = 0; i < writeSizesCount; i += 1) {
+    out[i] = writeSizes[(start + i) % WRITE_SIZES_KEPT]!;
+  }
+  return out;
+}
 
 /// The chat's copy as this document saw it, for `debug.agent_pane layout_watch` and the chat-open
 /// trace: when it drew and the live page took over, else why nothing drew and why the host served
@@ -157,7 +178,7 @@ export function chatSnapshotReport(): Record<string, unknown> {
     miss: globals[SNAPSHOT_MISS_GLOBAL] ?? null,
     served: globals[`${SNAPSHOT_GLOBAL}Why`] ?? null,
     served_cause: (globals[SNAPSHOT_GLOBAL] as { cause?: unknown } | undefined)?.cause ?? null,
-    writes: { ...writes, sizes: [...writes.sizes] },
+    writes: { ...writes, sizes: orderedWriteSizes() },
     view: typeof window === "undefined" ? null : `${Math.round(window.innerWidth)}x${Math.round(window.innerHeight)}`,
     swap_diff: swapDiff() ?? null,
   };
@@ -492,7 +513,7 @@ function waitForSwapChange(doc: Document, root: HTMLElement, step: () => void, c
   };
   const observer = new view.MutationObserver(again);
   observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
-  view.addEventListener("resize", again);
+  view.addEventListener("resize", again, { passive: true });
   if (capMs === undefined) {
     answerLanded = again;
   } else {
@@ -591,7 +612,7 @@ export function swapChatSnapshot(doc: Document = document, final: () => boolean 
     const resized = () => {
       frame ??= view.requestAnimationFrame(check);
     };
-    view.addEventListener("resize", resized);
+    view.addEventListener("resize", resized, { passive: true });
     stopCoverWait = () => {
       observer.disconnect();
       view.removeEventListener("resize", resized);
@@ -858,15 +879,13 @@ export function watchChatSnapshot(
     // Too large to keep (or no chat drawn): the host forgets the older one, which no longer shows
     // what this chat is, and keeps why, which the next document's record reads.
     writes.count += 1;
-    writes.sizes.push(`${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)} ${doc.visibilityState} ${cause}`);
-    if (writes.sizes.length > WRITE_SIZES_KEPT) writes.sizes.shift();
+    const sizeEntry = `${Math.round(view.innerWidth)}x${Math.round(view.innerHeight)} ${doc.visibilityState} ${cause}`;
+    recordWriteSize(sizeEntry);
     const miss = captureMiss();
     // A miss carries when it was taken too, so the host orders it with the copies (`savedAt`).
     // `cause` rides along (the host keeps the copy opaque) so the next document's record names the
     // write that left the copy it got.
-    void put(
-      snapshot ? { sessionId, ...snapshot, cause: writes.sizes.at(-1) } : { sessionId, miss, savedAt: Date.now() },
-    ).then(
+    void put(snapshot ? { sessionId, ...snapshot, cause: sizeEntry } : { sessionId, miss, savedAt: Date.now() }).then(
       (reply) => {
         const kept = (reply as { kept?: unknown } | null)?.kept;
         writes.last = !snapshot ? `forgot: ${miss}` : kept === true ? "kept" : "refused";
@@ -885,13 +904,23 @@ export function watchChatSnapshot(
   // followed the first idle write by 20 ms), so up to IDLE_WRITES_PER_GAP such writes per WRITE_GAP_MS;
   // a turn streaming into a resting page then writes on the timer as before.
   let idleWrite = false;
-  const idleWrites: number[] = [];
+  let idleWrites: number[] = [];
+  let idleWritesHead = 0;
   const idle = (view as { requestIdleCallback?: (run: () => void) => number }).requestIdleCallback;
   const schedule = () => {
     if (timer !== undefined || idleWrite || stopped) return;
     const now = performance.now();
-    while (idleWrites.length > 0 && now - idleWrites[0]! >= WRITE_GAP_MS) idleWrites.shift();
-    if (idle && slackTimers.resting && idleWrites.length < IDLE_WRITES_PER_GAP) {
+    while (idleWritesHead < idleWrites.length && now - idleWrites[idleWritesHead]! >= WRITE_GAP_MS) {
+      idleWritesHead += 1;
+    }
+    if (idleWritesHead === idleWrites.length) {
+      idleWrites.length = 0;
+      idleWritesHead = 0;
+    } else if (idleWritesHead >= 16 && idleWritesHead * 2 >= idleWrites.length) {
+      idleWrites = idleWrites.slice(idleWritesHead);
+      idleWritesHead = 0;
+    }
+    if (idle && slackTimers.resting && idleWrites.length - idleWritesHead < IDLE_WRITES_PER_GAP) {
       idleWrite = true;
       idle.call(view, () => {
         if (!idleWrite) return;
@@ -950,7 +979,7 @@ export function watchChatSnapshot(
       write("resize");
     }, RESIZE_QUIET_MS);
   };
-  view.addEventListener("resize", resized);
+  view.addEventListener("resize", resized, { passive: true });
   const now = (cause: string) => {
     idleWrite = false;
     slackTimers.cancel(timer);
@@ -968,11 +997,8 @@ export function watchChatSnapshot(
     }
     now(cause);
   };
-  const hidden = () => {
-    if (doc.visibilityState === "hidden") nowUnlessKept("hidden");
-  };
   const asked = () => nowUnlessKept("asked");
-  doc.addEventListener("visibilitychange", hidden);
+  const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && nowUnlessKept("hidden"), doc);
   view.addEventListener(SNAPSHOT_WRITE_EVENT, asked);
   // A web swap reloads the page next (pages/shared/swapHandoff.ts): the copy the reload paints first is this one.
   const swapping = () => now("swap");
@@ -986,7 +1012,7 @@ export function watchChatSnapshot(
     view.removeEventListener("resize", resized);
     view.clearTimeout(resizeTimer);
     slackTimers.cancel(timer);
-    doc.removeEventListener("visibilitychange", hidden);
+    stopVisibility();
     view.removeEventListener(SNAPSHOT_WRITE_EVENT, asked);
     view.removeEventListener(SWAP_PREPARE_EVENT, swapping);
   };

@@ -169,12 +169,24 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
         aria-label={strings.t("create.placeholder")}
         onChange={(event) => setTitle(event.target.value)}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
           if (event.key === "Enter") {
             event.preventDefault();
             if (unsentKey) store.retry(unsentKey);
             else if (!busy) setSent(store.createTask(title));
           } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
             if (unsentKey) store.discard(unsentKey);
             setSent(undefined);
             setTitle("");
@@ -799,6 +811,12 @@ function BoardLayout({ store, state, strings }: LayoutProps) {
   const sessions = useMemo(() => sessionsByTask(state.mirror.sessions), [state.mirror.sessions]);
   const { shared, marks, menu } = useRows({ store, state, strings });
   const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (target === null) return;
+    const clear = () => setTarget(null);
+    window.addEventListener("blur", clear);
+    return () => window.removeEventListener("blur", clear);
+  }, [target]);
   const onDrop = (status: string) => (event: DragEvent) => {
     event.preventDefault();
     setTarget(null);
@@ -807,7 +825,7 @@ function BoardLayout({ store, state, strings }: LayoutProps) {
   };
   return (
     <MenuSourceContext value={menu}>
-      <div className="tasks-board">
+      <div className="tasks-board" onDragEnd={() => setTarget(null)}>
         {groups.map(({ status, tasks }) => (
           <section
             key={status.id}

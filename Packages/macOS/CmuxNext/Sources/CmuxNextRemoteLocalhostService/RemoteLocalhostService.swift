@@ -323,7 +323,7 @@ public final class RemoteLocalhostService {
 
     /// 16 hex digits of SHA-256 over the daemon `registry_id`.
     public static func machineKey(registryID: String) -> String {
-        SHA256.hash(data: Data(registryID.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: Data(registryID.utf8)).prefix(8))
     }
 
     /// The same short name as the machine badge of the machine's terminal

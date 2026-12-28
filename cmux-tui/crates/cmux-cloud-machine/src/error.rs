@@ -6,6 +6,8 @@
 //! (`{"http": {"status": 409, "code": "…", "message": "…", "action": null, "traceId": null}}`,
 //! `{"timedOut": {"_0": "/api/vm"}}`, `{"notSignedIn": {}}`).
 
+use std::fmt::Write as _;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -117,11 +119,15 @@ fn upgrade_url(object: &Map<String, Value>) -> Option<String> {
     let rest = text.strip_prefix("https://")?;
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     let (host, port) = authority.split_once(':').unwrap_or((authority, "0"));
-    let host = host.to_ascii_lowercase();
     let host_ok = host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
     let port_ok = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
-    (host_ok && port_ok && (host == "cmux.com" || host.ends_with(".cmux.com")))
-        .then(|| text.to_owned())
+    let is_cmux_host = host.eq_ignore_ascii_case("cmux.com")
+        || host
+            .len()
+            .checked_sub(".cmux.com".len())
+            .and_then(|start| host.as_bytes().get(start..))
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(b".cmux.com"));
+    (host_ok && port_ok && is_cmux_host).then(|| text.to_owned())
 }
 
 /// The text a person reads. An HTTP failure reads as the server's message, then its next step,
@@ -134,12 +140,32 @@ pub fn text(error: &ApiError, trace_format: &str) -> String {
         ApiError::TimedOut { path } => format!("{path} timed out"),
         ApiError::Transport { text } => text.clone(),
         ApiError::Http { status, code, message, action, trace_id } => {
-            let first = message
-                .clone()
-                .or_else(|| code.clone())
-                .unwrap_or_else(|| format!("HTTP {status}"));
-            let trace = trace_id.as_ref().map(|id| trace_format.replace("%@", id));
-            [Some(first), action.clone(), trace].into_iter().flatten().collect::<Vec<_>>().join(" ")
+            let mut out = String::with_capacity(
+                message.as_deref().or(code.as_deref()).map_or(16, str::len)
+                    + action.as_deref().map_or(0, |a| a.len() + 1)
+                    + trace_id.as_deref().map_or(0, |id| trace_format.len() + id.len() + 1),
+            );
+            if let Some(first) = message.as_deref().or(code.as_deref()) {
+                out.push_str(first);
+            } else {
+                let _ = write!(out, "HTTP {status}");
+            }
+            if let Some(action) = action {
+                out.push(' ');
+                out.push_str(action);
+            }
+            if let Some(id) = trace_id {
+                out.push(' ');
+                let mut parts = trace_format.split("%@");
+                if let Some(first_part) = parts.next() {
+                    out.push_str(first_part);
+                }
+                for part in parts {
+                    out.push_str(id);
+                    out.push_str(part);
+                }
+            }
+            out
         }
         ApiError::PlanRequired { message, plan, .. } => message.clone().unwrap_or_else(|| {
             if plan == "pro" {
@@ -154,15 +180,32 @@ pub fn text(error: &ApiError, trace_format: &str) -> String {
 
 /// Each word's first letter upper case, the rest lower (as Foundation's `capitalized`).
 fn capitalized(text: &str) -> String {
-    text.split(' ')
-        .map(|word| {
-            let mut chars = word.chars();
-            chars.next().map_or_else(String::new, |first| {
-                first.to_uppercase().chain(chars.flat_map(char::to_lowercase)).collect()
-            })
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut out = String::with_capacity(text.len());
+    for (index, word) in text.split(' ').enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            if first.is_ascii() {
+                out.push(first.to_ascii_uppercase());
+            } else {
+                for ch in first.to_uppercase() {
+                    out.push(ch);
+                }
+            }
+            for ch in chars {
+                if ch.is_ascii() {
+                    out.push(ch.to_ascii_lowercase());
+                } else {
+                    for lc in ch.to_lowercase() {
+                        out.push(lc);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A stable code for a caller that maps failures to its own text: the server's error code

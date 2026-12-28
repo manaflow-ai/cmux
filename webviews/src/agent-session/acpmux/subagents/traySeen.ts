@@ -10,6 +10,8 @@
 // a tab switch, a window switch), never per frame or per token. With no IntersectionObserver (a test
 // DOM) the hat counts as on screen.
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Reports through `onSeen` whether `node`'s hat could be seen, on each change, and false when it
 /// unmounts or stops drawing (`drawn` false). Reads `node` when the hat starts drawing (its root keeps
@@ -32,28 +34,22 @@ export function useTraySeen(
     let onScreen = true;
     let last: boolean | undefined;
     const update = () => {
-      const seen = onScreen && doc.visibilityState !== "hidden" && (doc.hasFocus?.() ?? true);
+      const seen = onScreen && !isPageHidden(doc) && (doc.hasFocus?.() ?? true);
       if (seen === last) return;
       last = seen;
       report.current?.(seen);
     };
-    const Observer = view?.IntersectionObserver;
-    const observer = Observer
-      ? new Observer((entries) => {
-          const entry = entries.at(-1);
-          if (!entry) return;
-          onScreen = entry.isIntersecting;
-          update();
-        })
-      : undefined;
-    observer?.observe(element);
-    doc.addEventListener("visibilitychange", update);
+    const stopIntersection = observeElementIntersection(element, (entry) => {
+      onScreen = entry.isIntersecting;
+      update();
+    });
+    const stopVisibility = onPageVisibilityChange(update, doc);
     view?.addEventListener("focus", update);
     view?.addEventListener("blur", update);
     update();
     return () => {
-      observer?.disconnect();
-      doc.removeEventListener("visibilitychange", update);
+      stopIntersection();
+      stopVisibility();
       view?.removeEventListener("focus", update);
       view?.removeEventListener("blur", update);
       report.current?.(false);

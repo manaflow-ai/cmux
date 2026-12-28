@@ -119,7 +119,7 @@ impl Hub {
 
     /// Something happened in `session`: its idle period starts again.
     pub(super) fn touch(&self, session: &Session) {
-        session.last_active.store(self.clock_now(), Ordering::SeqCst);
+        session.last_active.store(self.clock_now().max(1), Ordering::SeqCst);
     }
 
     /// Unused right now, read while the caller holds its `turn_lock`, `harness_use` and
@@ -450,7 +450,7 @@ impl Hub {
             .min()
     }
 
-    async fn stop_idle_children(&self) {
+    pub(in crate::hub) async fn stop_idle_children(&self) {
         // Shutdown owns every child from its first step: hosted ones are
         // handed off or ended there, never terminated here meanwhile.
         let _pass = self.idle_pass.lock().await;

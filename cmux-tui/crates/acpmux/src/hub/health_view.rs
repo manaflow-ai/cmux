@@ -381,7 +381,11 @@ impl Hub {
         let mut to_probe = std::collections::BTreeSet::new();
         let failed = self.probe_failures_raw();
         for row in rows {
+            let ollama = row.id == crate::ollama::PROFILE;
             if row.auth != crate::harness_health::Auth::SignedIn || !self.probes(&row.id) {
+                if ollama {
+                    self.model_lists.claim_ollama_sign_in(&row.id, false);
+                }
                 continue;
             }
             let (_, _, checking) = self.probe_view(&row.id);
@@ -395,7 +399,8 @@ impl Hub {
             let missing_acp_without_error = !failed.contains_key(&row.id)
                 && self.live_models_for(&row.id).is_none()
                 && self.model_lists.acp_list(&row.id).is_none();
-            if stale_sign_in_refusal || missing_acp_without_error {
+            let signed_in_now = ollama && self.model_lists.claim_ollama_sign_in(&row.id, true);
+            if stale_sign_in_refusal || missing_acp_without_error || signed_in_now {
                 to_probe.insert(row.id.clone());
             }
         }

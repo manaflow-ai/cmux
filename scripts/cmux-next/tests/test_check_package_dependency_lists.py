@@ -211,6 +211,15 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("CmuxNextDaemonTests: imports CmuxNextCompat but does not declare it", problems[0])
 
+    def test_a_scoped_symbol_import_fails_when_undeclared(self):
+        # Wave 8 moved CloudPathNoFollowTests (`import enum CmuxNextDaemon.DaemonError`,
+        # `import class CmuxNextDaemonService.RemoteFilePageFiles`) into CmuxNextFilesUITests
+        # without declaring either target; SwiftBuild then failed to link CmuxNextFilesUITests.xctest.
+        for kind in ("enum", "struct", "class", "protocol", "typealias", "func", "let", "var"):
+            problems = self.problems('"CmuxNextDaemon"', f"import {kind} CmuxNextCompat.Something\n")
+            self.assertEqual(len(problems), 1, (kind, problems))
+            self.assertIn("CmuxNextDaemonTests: imports CmuxNextCompat but does not declare it", problems[0])
+
     def test_a_declared_import_and_a_system_import_pass(self):
         self.assertEqual(self.problems('"CmuxNextCompat", "CmuxNextDaemon"',
                                        "import Foundation\nimport CmuxNextCompat\n@testable import CmuxNextDaemon\n"), [])

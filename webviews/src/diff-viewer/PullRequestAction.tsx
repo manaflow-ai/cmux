@@ -32,7 +32,7 @@ export function usePullRequestAction(source: ChangesSource | undefined): PullReq
     inFlight.current = true;
     const request = generation.current;
     setState({ busy: true });
-    void pullRequest()
+    void runPullRequest(pullRequest)
       .then(
         () => {
           if (generation.current === request) setState({ busy: false });
@@ -89,6 +89,14 @@ export function PullRequestActionStatus({ action }: { action: PullRequestAction 
       )}
     </div>
   );
+}
+
+function runPullRequest(pullRequest: () => Promise<unknown>): Promise<unknown> {
+  try {
+    return Promise.resolve(pullRequest());
+  } catch (error) {
+    return Promise.reject(error);
+  }
 }
 
 function pullRequestErrorMessage(error: unknown): string {

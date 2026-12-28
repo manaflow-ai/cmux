@@ -66,6 +66,14 @@ fn sweep_grace() -> std::time::Duration {
     if test_sizes() { std::time::Duration::ZERO } else { std::time::Duration::from_secs(3600) }
 }
 
+/// Minimum time between unnamed-chunk sweeps of the same chat's pack store. With a 1-hour
+/// [`sweep_grace`], walking all 256 chunk shard directories on every 4 MiB seal cannot delete
+/// recent tails and only burns directory-scan syscalls; once per 15 minutes bounds orphan growth
+/// while cutting seal filesystem work. Zero under test so tests observe immediate sweeps.
+pub(super) fn sweep_interval() -> std::time::Duration {
+    sweep_grace() / 4
+}
+
 /// What one seal of a chat did.
 #[derive(Debug)]
 pub(in crate::hub) struct Sealed {
@@ -204,15 +212,26 @@ impl Hub {
         let sealed = sealed?;
         self.trust_pack(id, &store, stamp, &sealed.manifest);
         // The tails earlier seals encoded and this manifest no longer names (module docs).
-        match store.sweep_unnamed(std::time::SystemTime::now() - sweep_grace()) {
-            Ok(swept) if swept.chunks > 0 => tracing::debug!(
-                session = %id,
-                "chat pack: {} unnamed chunks removed ({} bytes)",
-                swept.chunks,
-                swept.bytes
-            ),
-            Ok(_) => {}
-            Err(error) => tracing::warn!(session = %id, "chat pack not swept: {error}"),
+        // Throttled to `sweep_interval()` so every 4 MiB seal does not walk all 256 chunk shard
+        // dirs when `sweep_grace()` is 1 hour; also reuses `&sealed.manifest` in memory.
+        if pack_sweep_due(store.root(), sweep_interval()) {
+            match store.sweep_unnamed_with_manifest(
+                std::time::SystemTime::now() - sweep_grace(),
+                &sealed.manifest,
+            ) {
+                Ok(swept) => {
+                    note_pack_swept(store.root());
+                    if swept.chunks > 0 {
+                        tracing::debug!(
+                            session = %id,
+                            "chat pack: {} unnamed chunks removed ({} bytes)",
+                            swept.chunks,
+                            swept.bytes
+                        );
+                    }
+                }
+                Err(error) => tracing::warn!(session = %id, "chat pack not swept: {error}"),
+            }
         }
         Ok(Some(sealed))
     }
@@ -270,4 +289,28 @@ pub(super) fn test_sizes() -> bool {
 #[cfg(not(test))]
 pub(super) fn test_sizes() -> bool {
     false
+}
+
+/// When each chat's pack store root was last swept for unnamed tail chunks.
+static PACK_SWEPT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, std::time::Instant>>,
+> = std::sync::LazyLock::new(Default::default);
+
+pub(super) fn pack_sweep_due(root: &Path, interval: std::time::Duration) -> bool {
+    if interval.is_zero() {
+        return true;
+    }
+    let swept = PACK_SWEPT.lock().unwrap_or_else(|e| e.into_inner());
+    swept.get(root).is_none_or(|at| at.elapsed() >= interval)
+}
+
+pub(super) fn note_pack_swept(root: &Path) {
+    PACK_SWEPT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_path_buf(), std::time::Instant::now());
+}
+
+pub(super) fn forget_pack_swept(root: &Path) {
+    PACK_SWEPT.lock().unwrap_or_else(|e| e.into_inner()).remove(root);
 }

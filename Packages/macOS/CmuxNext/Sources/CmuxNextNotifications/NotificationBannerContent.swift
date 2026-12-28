@@ -1,5 +1,5 @@
 /// One system banner's three text lines (``NotificationBannerFormatter``).
-package struct NotificationBannerContent: Hashable {
+package nonisolated struct NotificationBannerContent: Hashable, Sendable {
     /// Where: `workspace › tab [· machine]`.
     package var title: String
     /// Who and what state, then the poster's own subtitle; nil when there is neither.

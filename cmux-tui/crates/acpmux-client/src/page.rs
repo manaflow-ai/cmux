@@ -5,186 +5,20 @@
 //! the list cursor, edition, credit, or continuation token. A batch is held until [`ListDriver::taken`]
 //! acknowledges it, so the daemon's byte credit reaches the page end to end.
 
+use crate::frame_hints::{ChangeCredit, json_encoded_len, origin_state_str};
+pub use crate::page_types::{
+    CloseRequest, DriverError, HEAD_WINDOW, InvalidCode, ListBatch, ListEvent, MAX_BATCH_BYTES,
+    MAX_QUESTIONS, MAX_REPLY_BYTES, MAX_REQUEST_BYTES, MAX_ROWS, MAX_WANTED_KEYS, NextRequest,
+    OpenRequest, PageKind, PageRequest, RowRef, error_code,
+};
 use crate::wire::{
     Anchor, FrameError, ListFilter, ListKey, ListView, Page, Position, Stream, Sub, identifier_fits,
 };
-use crate::{Change, Client, QueuedChange};
+use crate::{Change, Client};
 use acpmux_list_types::{FolderKey, RowKey};
-use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::cmp::Reverse;
+use serde_json::Value;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet, VecDeque};
-
-/// The page-host batch limit. A single change larger than this is allowed to travel alone so it
-/// cannot be split in the middle of a row.
-pub const MAX_BATCH_BYTES: usize = 64 * 1024;
-/// Maximum encoded page reply, including its event envelope.
-pub const MAX_REPLY_BYTES: usize = 256 * 1024;
-/// Maximum wanted keys, including parent keys added by the v1 projection.
-pub const MAX_WANTED_KEYS: usize = 4_096;
-/// Maximum encoded page-driver request accepted at the ABI door.
-pub const MAX_REQUEST_BYTES: usize = 1 << 20;
-/// Maximum active page questions on one list handle.
-/// Measured: each reply is up to MAX_REPLY_BYTES (256 KiB) held until read: 4 MiB a handle.
-pub const MAX_QUESTIONS: usize = 16;
-/// Maximum rows in a head or question slot.
-pub const MAX_ROWS: usize = 200;
-pub const HEAD_WINDOW: u16 = 20;
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OpenRequest {
-    pub sid: String,
-    pub view: ListView,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PageRequest {
-    pub sid: String,
-    pub kind: PageKind,
-    #[serde(default)]
-    pub key: Option<ListKey>,
-    #[serde(default)]
-    pub folder: Option<String>,
-    #[serde(default)]
-    pub cold: bool,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum PageKind {
-    Older,
-    Family,
-    Forks,
-    Folder,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NextRequest {
-    pub sid: String,
-    pub id: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CloseRequest {
-    pub sid: String,
-    #[serde(default)]
-    pub id: Option<String>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum DriverError {
-    Invalid(InvalidCode),
-    Busy,
-    Limit(&'static str),
-    MissingQuestion,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum InvalidCode {
-    Sid,
-    Request,
-    Page,
-    Unsupported,
-    Protocol(String),
-}
-
-impl InvalidCode {
-    pub fn text(&self) -> String {
-        match self {
-            Self::Sid => "list.sid".into(),
-            Self::Request => "list.request".into(),
-            Self::Page => "list.page".into(),
-            Self::Unsupported => "list.unsupported".into(),
-            Self::Protocol(_) => "list.protocol".into(),
-        }
-    }
-}
-
-pub fn error_code(error: &DriverError) -> String {
-    match error {
-        DriverError::Invalid(code) => code.text(),
-        DriverError::Busy => "list.busy".into(),
-        DriverError::Limit(code) => (*code).into(),
-        DriverError::MissingQuestion => "list.question".into(),
-    }
-}
-
-/// The page-facing event. The fields deliberately contain no protocol cursor, edition, or
-/// continuation value. `complete` is true only after a walk has no next page.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum ListEvent {
-    Rows {
-        sid: String,
-        slot: String,
-        upserts: Vec<Value>,
-        remove: Vec<RowRef>,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        complete: bool,
-    },
-    Page {
-        sid: String,
-        id: String,
-        rows: Vec<Value>,
-        #[serde(rename = "hasBefore")]
-        has_before: bool,
-        #[serde(rename = "hasAfter")]
-        has_after: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        complete: bool,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        #[serde(rename = "coldUnread")]
-        cold_unread: bool,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        deeper: Vec<RowRef>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        missing: Vec<RowRef>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        unknown: Vec<RowRef>,
-    },
-    Origin {
-        sid: String,
-        origin: String,
-        state: String,
-    },
-    On {
-        sid: String,
-    },
-    Off {
-        sid: Option<String>,
-        code: String,
-    },
-    Error {
-        sid: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        code: String,
-    },
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RowRef {
-    pub origin: String,
-    pub chat_id: String,
-}
-
-/// An event batch. The number is opaque to the page and is echoed to [`ListDriver::taken`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct ListBatch {
-    pub number: u64,
-    pub events: Vec<ListEvent>,
-}
-
-impl ListBatch {
-    pub fn json(&self) -> Result<Vec<u8>, serde_json::Error> {
-        serde_json::to_vec(&json!({"batch": self.number, "changes": &self.events}))
-    }
-}
 
 #[derive(Clone, Debug)]
 struct Question {
@@ -209,13 +43,14 @@ struct Head {
 }
 
 struct DeferredChange {
-    change: QueuedChange<Value>,
+    credit: ChangeCredit,
+    sid: Option<String>,
     event: ListEvent,
 }
 
 struct HeldBatch {
     number: u64,
-    changes: Vec<QueuedChange<Value>>,
+    credits: Vec<ChangeCredit>,
 }
 
 /// A page host's list handle. It owns one [`Client`] and never shares its queue with a chat
@@ -597,22 +432,22 @@ impl ListDriver {
         {
             return Ok(None);
         }
-        let mut changes = Vec::new();
+        let mut credits = Vec::new();
         let mut events = Vec::new();
         let mut bytes = 0usize;
-        while let Some(event) = self.synthetic.front().cloned() {
-            let event_bytes = match serde_json::to_vec(&event) {
-                Ok(bytes) => bytes,
+        while let Some(event) = self.synthetic.front() {
+            let event_len = match json_encoded_len(event) {
+                Ok(len) => len,
                 Err(_) => {
                     self.synthetic.pop_front();
                     continue;
                 }
             };
-            if !events.is_empty() && bytes.saturating_add(event_bytes.len()) > MAX_BATCH_BYTES {
+            if !events.is_empty() && bytes.saturating_add(event_len) > MAX_BATCH_BYTES {
                 break;
             }
-            self.synthetic.pop_front();
-            bytes = bytes.saturating_add(event_bytes.len());
+            let Some(event) = self.synthetic.pop_front() else { break };
+            bytes = bytes.saturating_add(event_len);
             events.push(event);
             if bytes >= MAX_BATCH_BYTES {
                 break;
@@ -623,19 +458,21 @@ impl ListDriver {
         if self.synthetic.is_empty() {
             while bytes < MAX_BATCH_BYTES {
                 let next = if let Some(deferred) = self.deferred.pop_front() {
-                    Some((deferred.change, deferred.event))
+                    Some((deferred.credit, deferred.sid, deferred.event))
                 } else {
-                    let Some(change) = self.client.next_change_uncredited() else { break };
-                    match self.project(change.change.clone()) {
-                        Ok(Some(event)) => Some((change, event)),
+                    let Some(queued) = self.client.next_change_uncredited() else { break };
+                    let sid = change_sid(&queued.change);
+                    let credit = queued.credit;
+                    match self.project(queued.change) {
+                        Ok(Some(event)) => Some((credit, sid, event)),
                         Ok(None) => {
-                            self.client.acknowledge_change(&change);
+                            self.client.acknowledge_change(&credit);
                             continue;
                         }
                         Err(error) => {
-                            self.client.acknowledge_change(&change);
+                            self.client.acknowledge_change(&credit);
                             self.synthetic.push_back(ListEvent::Error {
-                                sid: change_sid(&change.change),
+                                sid,
                                 id: None,
                                 code: error_code(&error),
                             });
@@ -643,34 +480,34 @@ impl ListDriver {
                         }
                     }
                 };
-                let Some((change, event)) = next else { break };
-                let event_bytes = match serde_json::to_vec(&event) {
-                    Ok(bytes) => bytes,
+                let Some((credit, sid, event)) = next else { break };
+                let event_len = match json_encoded_len(&event) {
+                    Ok(len) => len,
                     Err(_) => {
-                        self.client.acknowledge_change(&change);
+                        self.client.acknowledge_change(&credit);
                         self.synthetic.push_back(ListEvent::Error {
-                            sid: change_sid(&change.change),
+                            sid,
                             id: None,
                             code: "list.protocol".into(),
                         });
                         break;
                     }
                 };
-                if event_bytes.len() > MAX_REPLY_BYTES {
-                    self.client.acknowledge_change(&change);
+                if event_len > MAX_REPLY_BYTES {
+                    self.client.acknowledge_change(&credit);
                     self.synthetic.push_back(ListEvent::Error {
-                        sid: change_sid(&change.change),
+                        sid,
                         id: None,
                         code: "list.reply".into(),
                     });
                     break;
                 }
-                if !events.is_empty() && bytes.saturating_add(event_bytes.len()) > MAX_BATCH_BYTES {
-                    self.deferred.push_front(DeferredChange { change, event });
+                if !events.is_empty() && bytes.saturating_add(event_len) > MAX_BATCH_BYTES {
+                    self.deferred.push_front(DeferredChange { credit, sid, event });
                     break;
                 }
-                bytes = bytes.saturating_add(event_bytes.len());
-                changes.push(change);
+                bytes = bytes.saturating_add(event_len);
+                credits.push(credit);
                 events.push(event);
                 if bytes >= MAX_BATCH_BYTES {
                     break;
@@ -682,7 +519,7 @@ impl ListDriver {
         }
         let batch = ListBatch { number: self.next_batch, events };
         self.next_batch = self.next_batch.saturating_add(1);
-        self.held = Some(HeldBatch { number: batch.number, changes });
+        self.held = Some(HeldBatch { number: batch.number, credits });
         Ok(Some(batch))
     }
 
@@ -693,8 +530,8 @@ impl ListDriver {
             self.held = Some(held);
             return Err(DriverError::Invalid(InvalidCode::Protocol("list.taken".into())));
         }
-        for change in &held.changes {
-            self.client.acknowledge_change(change);
+        for credit in &held.credits {
+            self.client.acknowledge_change(credit);
         }
         Ok(())
     }
@@ -769,9 +606,11 @@ impl ListDriver {
                     return Ok(None);
                 };
                 question.in_flight = false;
+                let mut page = page;
                 let remaining = MAX_ROWS.saturating_sub(question.rows);
                 let overflow = page.rows.len() > remaining;
-                let rows: Vec<Value> = page.rows.iter().take(remaining).cloned().collect();
+                page.rows.truncate(remaining);
+                let mut rows = page.rows;
                 question.rows = question.rows.saturating_add(rows.len());
                 let kind = question.kind;
                 let continuation = page.before_key.clone().map(|key| Page {
@@ -794,11 +633,13 @@ impl ListDriver {
                     question.request = next;
                 }
                 let complete = question.complete;
+                let is_older = matches!(kind, PageKind::Older);
                 let page_sid = page.sid.clone();
+                let page_rows = if is_older { Vec::new() } else { std::mem::take(&mut rows) };
                 let page_event = ListEvent::Page {
                     sid: page.sid,
                     id: id.clone(),
-                    rows: if matches!(kind, PageKind::Older) { Vec::new() } else { rows.clone() },
+                    rows: page_rows,
                     has_before: page.has_before,
                     has_after: page.has_after,
                     complete,
@@ -807,7 +648,7 @@ impl ListDriver {
                     missing: page.missing.into_iter().map(row_ref_key).collect(),
                     unknown: page.unknown.into_iter().map(row_ref_key).collect(),
                 };
-                if matches!(kind, PageKind::Older) {
+                if is_older {
                     let sid = page_sid;
                     let slot = self
                         .heads
@@ -817,14 +658,14 @@ impl ListDriver {
                     let mut remove = Vec::new();
                     let mut accepted = Vec::new();
                     if let Some(head) = self.heads.get_mut(&sid) {
-                        for row in &rows {
-                            if let Some(key) = row_ref(row) {
+                        for row in rows {
+                            if let Some(key) = row_ref(&row) {
                                 self.row_values.insert(key.clone(), row.clone());
                                 if !head.rows.contains(&key) {
                                     head.rows.push(key.clone());
                                     self.members.entry(sid.clone()).or_default().insert(key);
                                 }
-                                accepted.push(row.clone());
+                                accepted.push(row);
                             }
                         }
                         if overflow || head.rows.len() >= MAX_ROWS {
@@ -833,8 +674,8 @@ impl ListDriver {
                         } else {
                             head.before_key = page.before_key;
                         }
-                        head.rows.sort_by_key(|key| Reverse(list_key_for(key, &self.row_values)));
                         if head.rows.len() > MAX_ROWS {
+                            head.rows.sort_by(|a, b| cmp_row_key(b, a, &self.row_values));
                             remove = head.rows.split_off(MAX_ROWS);
                             accepted.retain(|row| {
                                 row_ref(row).is_some_and(|key| !remove.contains(&key))
@@ -879,7 +720,7 @@ impl ListDriver {
             Change::Origin { sid, origin, .. } => ListEvent::Origin {
                 sid,
                 origin: origin.id,
-                state: format!("{:?}", origin.state).to_lowercase(),
+                state: origin_state_str(origin.state).to_owned(),
             },
             Change::Whole { .. } => return Ok(None),
             Change::Fallback(_) => ListEvent::Off { sid: None, code: "unsupported".into() },
@@ -953,25 +794,52 @@ impl ListDriver {
                 let mut rejected = false;
                 let trimmed_head = if let Some(head) = self.heads.get_mut(&sid) {
                     let held = head.rows.contains(row);
-                    if !held && head.slot != "live" && head.rows.len() >= MAX_ROWS {
-                        head.rows.sort_by_key(|key| Reverse(list_key_for(key, &self.row_values)));
-                        if head.rows.last().is_some_and(|last| {
-                            list_key_for(row, &self.row_values)
-                                <= list_key_for(last, &self.row_values)
-                        }) {
-                            rejected = true;
+                    if !held && head.slot != "live" && head.rows.len() == MAX_ROWS {
+                        let min_idx = head
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .min_by(|(_, a), (_, b)| cmp_row_key(a, b, &self.row_values))
+                            .map(|(idx, _)| idx);
+                        if let Some(min_idx) = min_idx {
+                            if head.rows.get(min_idx).is_some_and(|min_row| {
+                                cmp_row_key(row, min_row, &self.row_values) != Ordering::Greater
+                            }) {
+                                rejected = true;
+                                None
+                            } else {
+                                let evicted = head.rows.swap_remove(min_idx);
+                                head.rows.push(row.clone());
+                                Some((head.slot.clone(), vec![evicted]))
+                            }
                         } else {
                             head.rows.push(row.clone());
+                            None
                         }
-                    } else if !held {
-                        head.rows.push(row.clone());
-                    }
-                    if !rejected && head.slot != "live" && head.rows.len() > MAX_ROWS {
-                        head.rows.sort_by_key(|key| Reverse(list_key_for(key, &self.row_values)));
-                        let trimmed = head.rows.split_off(MAX_ROWS);
-                        Some((head.slot.clone(), trimmed))
+                    } else if !held && head.slot != "live" && head.rows.len() > MAX_ROWS {
+                        head.rows.sort_by(|a, b| cmp_row_key(b, a, &self.row_values));
+                        if head.rows.last().is_some_and(|last| {
+                            cmp_row_key(row, last, &self.row_values) != Ordering::Greater
+                        }) {
+                            rejected = true;
+                            None
+                        } else {
+                            head.rows.push(row.clone());
+                            head.rows.sort_by(|a, b| cmp_row_key(b, a, &self.row_values));
+                            let trimmed = head.rows.split_off(MAX_ROWS);
+                            Some((head.slot.clone(), trimmed))
+                        }
                     } else {
-                        None
+                        if !held {
+                            head.rows.push(row.clone());
+                        }
+                        if head.slot != "live" && head.rows.len() > MAX_ROWS {
+                            head.rows.sort_by(|a, b| cmp_row_key(b, a, &self.row_values));
+                            let trimmed = head.rows.split_off(MAX_ROWS);
+                            Some((head.slot.clone(), trimmed))
+                        } else {
+                            None
+                        }
                     }
                 } else {
                     None
@@ -1034,19 +902,19 @@ fn row_ref_key(key: ListKey) -> RowRef {
     RowRef { origin: key.origin, chat_id: key.chat_id }
 }
 
-fn list_key_for(row: &RowRef, values: &HashMap<RowRef, Value>) -> ListKey {
-    let activity = values
-        .get(row)
-        .and_then(|value| {
-            value.get("updatedMs").or_else(|| value.get("lastActivity")).and_then(Value::as_u64)
-        })
-        .unwrap_or_default();
-    ListKey {
-        last_activity: activity,
-        chat_id: row.chat_id.clone(),
-        origin: row.origin.clone(),
-        past: false,
-    }
+fn cmp_row_key(a: &RowRef, b: &RowRef, values: &HashMap<RowRef, Value>) -> Ordering {
+    let activity = |row: &RowRef| {
+        values
+            .get(row)
+            .and_then(|value| {
+                value.get("updatedMs").or_else(|| value.get("lastActivity")).and_then(Value::as_u64)
+            })
+            .unwrap_or_default()
+    };
+    activity(a)
+        .cmp(&activity(b))
+        .then_with(|| a.chat_id.cmp(&b.chat_id))
+        .then_with(|| a.origin.cmp(&b.origin))
 }
 
 fn change_sid(change: &Change<Value>) -> Option<String> {

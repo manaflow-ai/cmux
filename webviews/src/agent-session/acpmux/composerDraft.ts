@@ -377,18 +377,19 @@ export function readPersistedDraft(sessionId: string | undefined): string | unde
   }
 }
 
-/// Stores text typed before the chat's acpmux draft was read in the remount cache only: a remount
-/// (the composer swapped out while the chat loads or reconnects) brings it back, and the read
-/// merges it with acpmux's draft before anything goes to acpmux.
+/// Stores text typed before the chat's acpmux draft was read in the remount cache so a remount
+/// brings it back and the read merges it with acpmux's draft before anything goes to acpmux.
 export function cachePersistedDraft(sessionId: string | undefined, text: string): void {
   const key = persistedDraftKey(sessionId);
   if (!key) return;
   try {
-    if (text.trim()) globalThis.localStorage?.setItem(key, text);
-    else globalThis.localStorage?.removeItem(key);
-  } catch {
-    // A storage failure must never interrupt typing or sending.
-  }
+    const store = globalThis.localStorage;
+    if (!store) return;
+    const next = text.trim() ? text : null;
+    if (store.getItem(key) === next) return;
+    if (next !== null) store.setItem(key, next);
+    else store.removeItem(key);
+  } catch {}
 }
 
 function cancelScheduledDraftWrite(sessionId: string): void {

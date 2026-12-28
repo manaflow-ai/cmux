@@ -59,7 +59,7 @@ export class EchoHost implements AgentHost {
         if (w) emit({ t: "text", text: w });
         if (tokMs) await Bun.sleep(tokMs);
       }
-      emit({ t: "turn_end", stop: cancelled ? "cancelled" : "end_turn" });
+      emit({ t: "turn_end", id: item.id, stop: cancelled ? "cancelled" : "end_turn" });
     };
     const session: AgentSession = {
       cwd,

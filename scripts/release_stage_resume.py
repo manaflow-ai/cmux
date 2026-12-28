@@ -18,12 +18,23 @@ from typing import Any, Mapping, Sequence
 
 SCHEMA = "cmux-release-stage-resume/1"
 STAGES = ("compile", "assemble", "sign", "notarize", "verify", "publish")
+_STAGES_SET = frozenset(STAGES)
+_STAGE_INDEX = {stage: idx for idx, stage in enumerate(STAGES)}
+_STAGES_AFTER = tuple(STAGES[idx + 1 :] for idx in range(len(STAGES)))
 STAGE_ALIASES = {
     "prepare": "assemble",
     "smoke": "verify",
 }
 ARCHES = ("arm64", "x86_64", "universal")
+_ARCHES_SET = frozenset(ARCHES)
+_EXPECTED_SLICES: dict[str, tuple[str, ...]] = {
+    "universal": ("arm64", "x86_64"),
+    "arm64": ("arm64",),
+    "x86_64": ("x86_64",),
+}
 TRACKS = ("nightly-next", "rc", "stable-next", "release")
+_TRACKS_SET = frozenset(TRACKS)
+_HEX_LOWER = "0123456789abcdef"
 
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:[-.][0-9A-Za-z.-]+)?$")
 BUILD_RE = re.compile(r"^[1-9][0-9]*$")
@@ -104,7 +115,7 @@ def normalize_stage(stage: str) -> str:
     if not isinstance(stage, str):
         raise ValueError("stage must be a string")
     canonical = STAGE_ALIASES.get(stage, stage)
-    if canonical not in STAGES:
+    if canonical not in _STAGES_SET:
         raise ValueError(f"unknown stage: {stage!r}")
     return canonical
 
@@ -114,13 +125,13 @@ def _positive(value: Any) -> bool:
 
 
 def _hex_digest(value: Any, length: int = 64) -> bool:
-    return type(value) is str and len(value) == length and bool(re.fullmatch(r"[0-9a-f]+", value))
+    return type(value) is str and len(value) == length and bool(value) and not value.strip(_HEX_LOWER)
 
 
 def validate_candidate(candidate: Candidate) -> None:
     if not isinstance(candidate, Candidate):
         raise ValueError("invalid candidate")
-    if candidate.track not in TRACKS:
+    if candidate.track not in _TRACKS_SET:
         raise ValueError(f"invalid release track: {candidate.track!r}")
     if not (
         _hex_digest(candidate.source, 40)
@@ -144,11 +155,10 @@ def validate_candidate(candidate: Candidate) -> None:
 
 
 def expected_slices(arch: str) -> tuple[str, ...]:
-    if arch == "universal":
-        return ("arm64", "x86_64")
-    if arch in ("arm64", "x86_64"):
-        return (arch,)
-    raise ValueError(f"unknown architecture: {arch!r}")
+    slices = _EXPECTED_SLICES.get(arch)
+    if slices is None:
+        raise ValueError(f"unknown architecture: {arch!r}")
+    return slices
 
 
 def checkpoint_artifact_name(
@@ -194,6 +204,37 @@ def _normalize_stage_map(mapping: Mapping[str, Any], arch: str) -> dict[str, Any
     return normalized
 
 
+def _blocked(
+    arch: str,
+    stage: str,
+    field_name: str,
+    reuse: list[str],
+    previous: Pin | None,
+) -> dict[str, Any]:
+    return {
+        "next": "blocked",
+        "reuse": list(reuse),
+        "input": previous,
+        "error": f"{arch}/{stage}/{field_name}",
+    }
+
+
+def _candidate_mismatch_field(want: Candidate, got: Candidate) -> str | None:
+    if type(got.source) is not type(want.source) or got.source != want.source:
+        return "source"
+    if type(got.track) is not type(want.track) or got.track != want.track:
+        return "track"
+    if type(got.tag) is not type(want.tag) or got.tag != want.tag:
+        return "tag"
+    if type(got.version) is not type(want.version) or got.version != want.version:
+        return "version"
+    if type(got.build) is not type(want.build) or got.build != want.build:
+        return "build"
+    if type(got.run) is not type(want.run) or got.run != want.run:
+        return "run"
+    return None
+
+
 def _plan_lane(
     candidate: Candidate,
     start_index: int,
@@ -207,18 +248,9 @@ def _plan_lane(
     slices_needed = expected_slices(arch)
 
     for index, stage in enumerate(STAGES):
-
-        def blocked(field_name: str, cur_stage: str = stage) -> dict[str, Any]:
-            return {
-                "next": "blocked",
-                "reuse": list(reuse),
-                "input": previous,
-                "error": f"{arch}/{cur_stage}/{field_name}",
-            }
-
         if stage not in pins and stage not in records:
-            if index < start_index or any(s in pins or s in records for s in STAGES[index + 1 :]):
-                return blocked("pin")
+            if index < start_index or any(s in pins or s in records for s in _STAGES_AFTER[index]):
+                return _blocked(arch, stage, "pin", reuse, previous)
             action = stage
             if stage == "publish":
                 action = "publisher-review" if start_index == index else "verified"
@@ -227,57 +259,60 @@ def _plan_lane(
         pin = pins.get(stage)
         receipt = records.get(stage)
         if not isinstance(pin, Pin):
-            return blocked("pin")
+            return _blocked(arch, stage, "pin", reuse, previous)
         if not isinstance(receipt, Receipt):
-            return blocked(f"receipt/{pin.id}")
-        if not isinstance(receipt.candidate, Candidate):
-            return blocked("candidate")
-        for field in fields(candidate):
-            want = getattr(candidate, field.name)
-            got = getattr(receipt.candidate, field.name)
-            if type(got) is not type(want) or got != want:
-                return blocked(field.name)
+            return _blocked(arch, stage, f"receipt/{pin.id}", reuse, previous)
+        rc = receipt.candidate
+        if rc is not candidate:
+            if not isinstance(rc, Candidate):
+                return _blocked(arch, stage, "candidate", reuse, previous)
+            bad_field = _candidate_mismatch_field(candidate, rc)
+            if bad_field is not None:
+                return _blocked(arch, stage, bad_field, reuse, previous)
         try:
             receipt_stage = normalize_stage(receipt.stage)
         except ValueError:
-            return blocked("stage")
+            return _blocked(arch, stage, "stage", reuse, previous)
         if receipt.arch != arch or receipt_stage != stage:
-            return blocked("arch" if receipt.arch != arch else "stage")
+            return _blocked(arch, stage, "arch" if receipt.arch != arch else "stage", reuse, previous)
         if receipt.slices != slices_needed and not (
             stage == "compile" and receipt.slices == ("arm64", "x86_64")
         ):
-            return blocked("slices")
+            return _blocked(arch, stage, "slices", reuse, previous)
         if receipt.valid is not True:
-            return blocked("trust-or-expiry")
-        if not isinstance(receipt.pin, Pin):
-            return blocked("pin")
-        for field in fields(pin):
-            want = getattr(pin, field.name)
-            got = getattr(receipt.pin, field.name)
-            ok = _positive(want) if field.name in ("id", "attempt") else _hex_digest(want)
-            if not ok or type(got) is not type(want) or got != want:
-                return blocked(field.name)
+            return _blocked(arch, stage, "trust-or-expiry", reuse, previous)
+        rpin = receipt.pin
+        if not isinstance(rpin, Pin):
+            return _blocked(arch, stage, "pin", reuse, previous)
+        if not _positive(pin.attempt) or type(rpin.attempt) is not int or rpin.attempt != pin.attempt:
+            return _blocked(arch, stage, "attempt", reuse, previous)
+        if not _positive(pin.id) or type(rpin.id) is not int or rpin.id != pin.id:
+            return _blocked(arch, stage, "id", reuse, previous)
+        if not _hex_digest(pin.archive) or type(rpin.archive) is not str or rpin.archive != pin.archive:
+            return _blocked(arch, stage, "archive", reuse, previous)
+        if not _hex_digest(pin.payload) or type(rpin.payload) is not str or rpin.payload != pin.payload:
+            return _blocked(arch, stage, "payload", reuse, previous)
         if pin.id in seen_ids:
-            return blocked("id")
+            return _blocked(arch, stage, "id", reuse, previous)
         if previous != receipt.parent:
-            return blocked("parent")
+            return _blocked(arch, stage, "parent", reuse, previous)
         if previous is not None and pin.attempt < previous.attempt:
-            return blocked("attempt")
+            return _blocked(arch, stage, "attempt", reuse, previous)
         if receipt.name != checkpoint_artifact_name(candidate, arch, stage, pins):
-            return blocked("name")
+            return _blocked(arch, stage, "name", reuse, previous)
         if stage == "notarize":
             if pin.attempt != pins["sign"].attempt:
-                return blocked("signer-attempt")
+                return _blocked(arch, stage, "signer-attempt", reuse, previous)
             if not isinstance(receipt.submission, str) or not receipt.submission.strip():
-                return blocked("submission")
+                return _blocked(arch, stage, "submission", reuse, previous)
             if receipt.status != "accepted":
-                return blocked("submission-status")
+                return _blocked(arch, stage, "submission-status", reuse, previous)
         elif receipt.status != "success":
-            return blocked("status")
+            return _blocked(arch, stage, "status", reuse, previous)
         if stage in ("verify", "publish") and (previous is None or pin.payload != previous.payload):
-            return blocked("payload")
+            return _blocked(arch, stage, "payload", reuse, previous)
         if stage == "verify" and receipt.launches != slices_needed:
-            return blocked("launches")
+            return _blocked(arch, stage, "launches", reuse, previous)
 
         seen_ids.add(pin.id)
         previous = pin
@@ -293,7 +328,7 @@ def plan_resume(
 ) -> dict[str, dict[str, Any]]:
     """Plan per-architecture resume from any verified stage prefix, failing closed on drift."""
     canonical_start = normalize_stage(resume_from)
-    if not lanes or set(lanes) - set(ARCHES):
+    if not lanes or not _ARCHES_SET.issuperset(lanes):
         raise ValueError("explicit architecture set required")
     validate_candidate(candidate)
 
@@ -301,16 +336,19 @@ def plan_resume(
     out: dict[str, dict[str, Any]] = {}
     owners: dict[int, list[tuple[str, str]]] = {}
 
-    start_index = STAGES.index(canonical_start)
+    start_index = _STAGE_INDEX[canonical_start]
     for arch, (raw_pins, raw_records) in lanes.items():
         pins = _normalize_stage_map(raw_pins, arch)
         records = _normalize_stage_map(raw_records, arch)
         normalized_lanes[arch] = (pins, records)
-        out[arch] = _plan_lane(candidate, start_index, arch, pins, records)
-        for stage in out[arch]["reuse"]:
+        lane_plan = _plan_lane(candidate, start_index, arch, pins, records)
+        out[arch] = lane_plan
+        for stage in lane_plan["reuse"]:
             owners.setdefault(pins[stage].id, []).append((arch, stage))
 
     for entries in owners.values():
+        if len(entries) <= 1:
+            continue
         # One verified fat unsigned archive can supply multiple lanes before assembly.
         if (
             all(stage == "compile" for _, stage in entries)
@@ -323,14 +361,13 @@ def plan_resume(
             == 1
         ):
             continue
-        if len(entries) > 1:
-            for arch, stage in entries:
-                out[arch] = {
-                    "next": "blocked",
-                    "reuse": [],
-                    "input": None,
-                    "error": f"{arch}/{stage}/duplicate-id",
-                }
+        for arch, stage in entries:
+            out[arch] = {
+                "next": "blocked",
+                "reuse": [],
+                "input": None,
+                "error": f"{arch}/{stage}/duplicate-id",
+            }
 
     if canonical_start == "publish" and any(plan["next"] == "blocked" for plan in out.values()):
         for plan in out.values():
@@ -347,7 +384,7 @@ def plan_warm(
 ) -> dict[str, dict[str, Any]]:
     """Plan credential-free pre-warming ahead of any arbitrary target stage per architecture."""
     canonical_target = normalize_stage(target_stage)
-    target_index = STAGES.index(canonical_target)
+    target_index = _STAGE_INDEX[canonical_target]
     resumed = plan_resume(candidate, canonical_target, lanes)
     out: dict[str, dict[str, Any]] = {}
 
@@ -377,7 +414,7 @@ def plan_warm(
         # Only stages strictly at or after the first unfinished stage need warming.
         next_stage = lane_plan["next"]
         effective_stage = canonical_target if next_stage in ("publisher-review", "verified", "hold") else next_stage
-        effective_index = STAGES.index(effective_stage)
+        effective_index = _STAGE_INDEX[effective_stage]
         stage_actions = list(WARM_ACTIONS[canonical_target])
         out[arch] = {
             "target_stage": canonical_target,
@@ -455,7 +492,7 @@ def load_manifest(
     selected = list(archs) if archs else list(raw_lanes.keys())
     lanes: dict[str, tuple[dict[str, Pin], dict[str, Receipt]]] = {}
     for arch in selected:
-        if arch not in ARCHES:
+        if arch not in _ARCHES_SET:
             raise ValueError(f"unknown architecture: {arch!r}")
         if arch not in raw_lanes:
             raise ValueError(f"architecture {arch!r} absent from manifest")
@@ -474,7 +511,12 @@ def load_manifest(
 
 def _serialize(obj: Any) -> Any:
     if isinstance(obj, Pin):
-        return asdict(obj)
+        return {
+            "attempt": obj.attempt,
+            "id": obj.id,
+            "archive": obj.archive,
+            "payload": obj.payload,
+        }
     if isinstance(obj, dict):
         return {k: _serialize(v) for k, v in obj.items()}
     if isinstance(obj, list):

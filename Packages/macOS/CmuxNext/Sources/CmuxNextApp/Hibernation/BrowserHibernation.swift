@@ -117,7 +117,7 @@ final class BrowserHibernation {
     /// needs their room, they are discarded again.
     var hoverRestores = HoverRestores()
     /// The tabs a workspace row's click would show in a window (`WindowController.shownTabsIfSelected`); injected by the App.
-    var workspaceTabs: (_ workspace: String, _ window: String) -> [String] = { _, _ in [] }
+    var workspaceTabs: (_ workspace: String, _ window: String) -> [String] = { _, _ in [] }; var screenTabs: (_ screen: String, _ window: String) -> [String] = { _, _ in [] }
     /// Seconds a hovered tab stays awake after the hover, as for an agent's call.
     static let hoverGrace: Double = 30
     /// Pages woken early (neighbors and hovers): `debug.surfaces` and the bench read it.
@@ -186,8 +186,7 @@ final class BrowserHibernation {
         lowPowerObservation = nil
         deadline.cancel()
         freezeDeadline.cancel()
-        tabHover.cancel()
-        workspaceHover.cancel()
+        tabHover.cancel(); workspaceHover.cancel(); screenHover.cancel()
     }
 
     /// Applies every loaded cmux.json snapshot's `browser.hibernation`.
@@ -352,9 +351,8 @@ final class BrowserHibernation {
 
     /// The pointer moved onto the sidebar row of workspace `id` in `window` (nil: off every row). As for
     /// a tab: the row's pages wake only after the dwell.
-    func noteWorkspaceHover(_ id: String?, window: String) {
-        workspaceHover.note(setting.wakesOnHover ? id.map { .workspace($0, window: window) } : nil)
-    }
+    func noteWorkspaceHover(_ id: String?, window: String) { workspaceHover.note(setting.wakesOnHover ? id.map { .workspace($0, window: window) } : nil) }
+    func noteScreenHover(_ id: String?, window: String) { screenHover.note(setting.wakesOnHover ? id.map { .screen($0, window: window) } : nil) }
 
     /// The dwell held: wake what the click would show, at most `hoverBudget.pages` pages. A frozen page
     /// thaws (one message); a hibernated one restores in the background. At most
@@ -364,7 +362,7 @@ final class BrowserHibernation {
         guard let cache else { return }
         let budget = hoverBudget
         guard budget.pages > 0 else { return }
-        let keys = target.pages(workspaceTabs)
+        let keys = target.pages(workspaceTabs, screenTabs: screenTabs)
         let hidden = Array(keys.filter { cache.browsers[$0] != nil && cache.lifecycle.phase($0) != .mountedVisible }.prefix(budget.pages))
         guard !hidden.isEmpty else { return }
         let now = self.now()
@@ -400,7 +398,7 @@ final class BrowserHibernation {
     /// How long the pointer stays on a tab or row before its pages wake (tests give the gates a `ManualClock`).
     static let hoverDwellDelay: Duration = HoverWakeIntent.dwell
     lazy var tabHover = HoverWakeGate(owner: "BrowserHoverTab") { [weak self] in self?.hoverIntent($0) }
-    lazy var workspaceHover = HoverWakeGate(owner: "BrowserHoverWorkspace") { [weak self] in self?.hoverIntent($0) }
+    lazy var workspaceHover = HoverWakeGate(owner: "BrowserHoverWorkspace") { [weak self] in self?.hoverIntent($0) }; lazy var screenHover = HoverWakeGate(owner: "BrowserHoverScreen") { [weak self] in self?.hoverIntent($0) }
 
     /// Recomputes the awake neighbors; a new neighbor wakes now (thaws, or
     /// restores in the background), and one that stops being a neighbor
@@ -858,8 +856,7 @@ final class BrowserHibernation {
             let (value, busy) = try await ControlDeadline.shared.run(method: "hibernation.probe", deadline: .now + limit) { @MainActor in
                 (try await tab.evaluate(BrowserPageBusy.fieldProbeScript, world: .isolated, gesture: .cmux), try await tab.pageBusy())
             }
-            guard case .string(let json) = value, let data = json.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Bool] else { return unanswered(tab) }
+            guard case .string(let json) = value, let object = await BrowserPageBusy.decodeFieldProbe(json) else { return unanswered(tab) }
             // The recorder knows the person's edits (`BrowserPageBusy`); a page loaded before it compares every field.
             return PageProbe(playingMedia: PageProbe.tabPlays(tab.state.media, muted: tab.state.isAudioMuted) || (object["media"] ?? true), mediaSession: PageProbe.resumable(tab.state.media), editedForm: busy.editedForm ?? object["form"] ?? true,
                              mediaPlays: PageProbe.plays(tab.state.media) || (object["plays"] ?? false), capturing: busy.capturing, webAudio: busy.audio, beforeUnload: busy.beforeUnload,

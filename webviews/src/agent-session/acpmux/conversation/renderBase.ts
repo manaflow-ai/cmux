@@ -7,7 +7,9 @@
 // page writes wins.
 // The `render` tool's description (cmux-tui/.../mcp/render_tool.rs) lists the same variables.
 
+import { getMediaQuery } from "../../../ui/mediaQuery";
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 
 /// The variables a page can use, each read from the pane's theme (or the pane's fixed scale) with
 /// a fallback for a pane that has not themed yet.
@@ -37,13 +39,41 @@ export const RENDER_TOKENS: ReadonlyArray<readonly [name: string, source: string
   ["--cmux-space-4", null, "16px"],
 ];
 
-/// The pane's theme as variables, then the base stylesheet.
+const FRAME_THEME_ATTRS = ["class", "style", "data-theme", "data-cmux-theme"] as const;
+const frameCssCache = new WeakMap<Document, { epoch: number; sig: string; css: string }>();
+const frameCssEpochs = new WeakMap<Document, { epoch: number }>();
+
+function frameThemeEpoch(doc: Document): number {
+  let state = frameCssEpochs.get(doc);
+  if (state) return state.epoch;
+  state = { epoch: 0 };
+  frameCssEpochs.set(doc, state);
+  const bump = () => {
+    state!.epoch += 1;
+  };
+  observeRootAttributes(doc, FRAME_THEME_ATTRS, bump);
+  const view = doc.defaultView;
+  view?.addEventListener("cmux-theme", bump);
+  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", bump);
+  return state.epoch;
+}
+
+/// The pane's theme as variables, then the base stylesheet. Cached per document & theme epoch so
+/// mounting multiple preview/artifact frames avoids redundant 23-property getComputedStyle reads.
 export function renderFrameCSS(): string {
-  const style = getComputedStyle(document.body);
+  const doc = document;
+  const root = doc.documentElement;
+  const epoch = frameThemeEpoch(doc);
+  const sig = `${root?.className ?? ""}${root?.getAttribute("data-theme") ?? ""} ${root?.getAttribute("data-cmux-theme") ?? ""}${root?.getAttribute("style") ?? ""}${doc.body?.getAttribute("style") ?? ""}`;
+  const cached = frameCssCache.get(doc);
+  if (cached && cached.epoch === epoch && cached.sig === sig) return cached.css;
+  const style = getComputedStyle(doc.body);
   const read = (name: string | null, fallback: string) => (name && style.getPropertyValue(name).trim()) || fallback;
   const scheme = style.colorScheme.includes("dark") ? "dark" : "light";
   const tokens = RENDER_TOKENS.map(([name, source, fallback]) => `${name}:${read(source, fallback)}`);
-  return `:where(:root){color-scheme:${scheme};${tokens.join(";")}}${BASE}`;
+  const css = `:where(:root){color-scheme:${scheme};${tokens.join(";")}}${BASE}`;
+  frameCssCache.set(doc, { epoch, sig, css });
+  return css;
 }
 
 // The base sets colors, fonts and sizes only where the page leaves them to the browser, and

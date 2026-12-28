@@ -3,7 +3,7 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextPages
 import CmuxNextSettings
-import Foundation
+import CmuxNextCompat; import Foundation
 
 extension PageDescriptor {
     /// The memory inspector of a Chief on a paired server
@@ -91,6 +91,6 @@ final class ChiefInspectorPageProvider: PageProvider {
         guard answer.status == 200, let body = answer.body else {
             throw PageError(code: "cmux.chief_inspector.status_\(answer.status)", message: answer.error ?? "HTTP \(answer.status)")
         }
-        return try CmuxNextSettings.JSONValue.parse(JSONEncoder().encode(body))
+        return try CmuxNextSettings.JSONValue.parse(JSONCoders.encode(body))
     }
 }

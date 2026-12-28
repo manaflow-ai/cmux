@@ -886,8 +886,10 @@ function lastMentionedRepoFromHash(prose: string): { at: number; repo: string } 
   return lastRepo !== undefined ? { at: lastAt, repo: lastRepo } : undefined;
 }
 
+const MENTIONED_REPO_HASH_HINT = /#[1-9]/;
+
 function scanMentionedRepository(text: string): string | undefined {
-  if (!text.includes("#") && !text.includes("github.com")) return undefined;
+  if (!MENTIONED_REPO_HASH_HINT.test(text) && !text.includes("github.com/")) return undefined;
   const prose = stripCodeForMentionedRepo(text);
   const hashHit = lastMentionedRepoFromHash(prose);
   let at = hashHit ? hashHit.at : -1;
@@ -950,20 +952,11 @@ function scanMentionedRepository(text: string): string | undefined {
 
 /** The repository `text` mentions last in prose (`owner/repo#N` or a github.com address). */
 export function mentionedRepository(text: string): string | undefined {
-  if (!text.includes("#") && !text.includes("github.com")) return undefined;
+  if (!MENTIONED_REPO_HASH_HINT.test(text) && !text.includes("github.com/")) return undefined;
   if (text.length <= MAX_MENTIONED_REPO_CHARS && machineRepositories.size === 0) {
     const hit = mentionedRepoCurr.get(text);
     if (hit !== undefined || mentionedRepoCurr.has(text)) return hit;
-    const prevHit = mentionedRepoPrev.get(text);
-    if (prevHit !== undefined || mentionedRepoPrev.has(text)) {
-      if (mentionedRepoCurr.size >= MAX_MENTIONED_REPO_CACHE) {
-        mentionedRepoPrev = mentionedRepoCurr;
-        mentionedRepoCurr = new Map();
-      }
-      mentionedRepoCurr.set(text, prevHit);
-      return prevHit;
-    }
-    const result = scanMentionedRepository(text);
+    const result = mentionedRepoPrev.has(text) ? mentionedRepoPrev.get(text) : scanMentionedRepository(text);
     if (mentionedRepoCurr.size >= MAX_MENTIONED_REPO_CACHE) {
       mentionedRepoPrev = mentionedRepoCurr;
       mentionedRepoCurr = new Map();
@@ -972,6 +965,15 @@ export function mentionedRepository(text: string): string | undefined {
     return result;
   }
   return scanMentionedRepository(text);
+}
+
+/** Releases retained prose strings from `mentionedRepository` when a chat tab hides. */
+export function trimGithubReferencesForHidden(): number {
+  const dropped = mentionedRepoCurr.size + mentionedRepoPrev.size;
+  if (dropped === 0) return 0;
+  mentionedRepoCurr = new Map();
+  mentionedRepoPrev = new Map();
+  return dropped;
 }
 
 /** The repository the latest of `texts` that mentions one mentions (mentionedRepository). */

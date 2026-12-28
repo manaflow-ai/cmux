@@ -5,7 +5,7 @@ import Foundation
 /// (`Claude finished`, `Needs input`) and the poster's subtitle, body = the message as plain text.
 /// The app writes the title, so a terminal program cannot pose as another terminal.
 /// (~/fun/cmux-prompts/logs/notifications-DESIGN.md)
-package struct NotificationBannerFormatter {
+package nonisolated struct NotificationBannerFormatter {
     /// The body's length limit: about four banner lines.
     package var maxBodyCharacters = 240
     /// A workspace or tab name's length limit in the title.
@@ -56,8 +56,11 @@ package struct NotificationBannerFormatter {
     }
 
     package func plainText(_ markdown: String) -> String {
-        var lines: [String] = []
-        for raw in markdown.split(separator: "\n", omittingEmptySubsequences: false) {
+        var lines: [String] = [], totalChars = 0, cursor = markdown.startIndex
+        while cursor < markdown.endIndex {
+            let nl = markdown[cursor...].firstIndex(of: "\n") ?? markdown.endIndex
+            let raw = markdown[cursor..<nl]
+            cursor = nl < markdown.endIndex ? markdown.index(after: nl) : markdown.endIndex
             var line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("```") || line.hasPrefix("~~~") || line.isEmpty { continue }
             if line.utf8.first == UInt8(ascii: "#") { Self.replace(&line, with: Self.headingRegex, template: "") }
@@ -76,7 +79,10 @@ package struct NotificationBannerFormatter {
             if line.utf8.contains(UInt8(ascii: "~")) { Self.replace(&line, with: Self.strikeRegex, template: "$1") }
             if line.utf8.contains(UInt8(ascii: "`")) { line = line.replacingOccurrences(of: "`", with: "") }
             line = line.trimmingCharacters(in: .whitespaces)
-            if !line.isEmpty { lines.append(line) }
+            if !line.isEmpty {
+                totalChars += line.count + (lines.isEmpty ? 0 : 1); lines.append(line)
+                if totalChars > maxBodyCharacters { break }
+            }
         }
         return clip(lines.joined(separator: "\n"), to: maxBodyCharacters, onWord: true)
     }
@@ -99,7 +105,7 @@ package struct NotificationBannerFormatter {
 }
 
 /// `text` without surrounding whitespace, nil when nothing is left.
-private func nonEmpty(_ text: String) -> String? {
+private nonisolated func nonEmpty(_ text: String) -> String? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
 }

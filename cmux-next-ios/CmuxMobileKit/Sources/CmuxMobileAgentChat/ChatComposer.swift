@@ -12,13 +12,21 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The composer picker's other agents (``AgentChatStore/harnessChoices``) and what a pick of one
-/// does: before the first message it becomes the chat's agent; in a started chat it opens a new
-/// chat on it (`opensNewChat`).
+/// does: before the first message it becomes the chat's agent; in a started chat it is held for the
+/// next message, which takes the chat there (``HeldAgentPick``).
 struct ChatAgentSwitch {
     var agents: [AgentHarnessChoice]
-    var opensNewChat: Bool
+    /// The pick the next message takes; nil: it goes to the chat as it is.
+    var held: HeldAgentPick?
+    /// That message is on its way to the Mac.
+    var switching = false
     /// The agent's id and the model picked (nil: its own start model).
     var pick: @MainActor (_ harness: String, _ model: String?) -> Void
+    /// Back to the chat's own agent.
+    var drop: @MainActor () -> Void = {}
+    var setEffort: @MainActor (_ level: String) -> Void = { _ in }
+    /// Sends the draft on the held pick, with its attachments as uploaded.
+    var send: @MainActor (_ attachments: [AgentAttachment]) -> Void = { _ in }
 }
 
 /// SPEC 4.3 composer for agent chat: glass card with a text row over a
@@ -503,6 +511,11 @@ struct ChatComposer: View {
     private var pickers: some View {
         let actions = pickerActions
         actions.pick.run = { pick in agentSwitch?.pick(pick.harness, pick.model) }
+        actions.own.run = { [store] model in
+            agentSwitch?.drop()
+            if model != store.currentModelID { store.setModel(model) }
+        }
+        actions.heldEffort.run = { level in agentSwitch?.setEffort(level) }
         return ChatPickerMenu(store: store,
                               model: ChatPickerModel(store, agentSwitch: agentSwitch, ownRow: pillOwnRow, markScale: glyph.scale, dark: appearance == .dark),
                               actions: actions)
@@ -553,6 +566,7 @@ struct ChatComposer: View {
     }
 
     private var primaryState: PrimaryState {
+        if agentSwitch?.switching == true { return .waiting }
         // Held through the gap between back-to-back turns: Stop does not come and go with each.
         if store.isRunningSteady { return hasContent && !uploadsHoldSend ? .queue : .stop }
         if uploadsHoldSend { return .waiting }
@@ -625,7 +639,8 @@ struct ChatComposer: View {
         .disabled(state == .empty || state == .waiting)
         .animation(.cmuxMobileSnap.unlessReduceMotion, value: state)
         .contextMenu {
-            if state == .queue {
+            // A held pick's message starts the fork: it neither waits for this turn nor steers it.
+            if state == .queue, agentSwitch?.held == nil || denyingPermission {
                 Button("Queue (send after this turn)", systemImage: "text.line.last.and.arrowtriangle.forward") {
                     send(steer: CmuxMobilePreferences.steersMidTurn(queue: true))
                 }
@@ -634,7 +649,8 @@ struct ChatComposer: View {
         }
         .accessibilityLabel(state == .stop ? "Stop" : "Send")
         .accessibilityIdentifier("agentChat.composer.send")
-        .accessibilityValue(state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
+        .accessibilityValue(agentSwitch?.switching == true ? Text(String(localized: "mobile.agentChat.composer.switching", defaultValue: "Switching agents", bundle: .module))
+                            : state == .waiting ? (store.uploads.isUploading ? Text("Waiting for attachments to upload")
                                                  : Text("An attachment didn't upload")) : Text(""))
     }
 
@@ -667,7 +683,7 @@ struct ChatComposer: View {
         let origin = fieldProbe.textOrigin()
         let opensTurn = !store.isRunningSteady && store.turns.last?.status != .running
         // Uploads hold the send (the button is off meanwhile); a hardware Return can't slip past.
-        guard !uploadsHoldSend else { return }
+        guard !uploadsHoldSend, agentSwitch?.switching != true else { return }
         let hadAttachments = !attachments.isEmpty
         let sentBefore = store.lastSent?.serial
         // Each file the composer uploaded goes as its link on the Mac, not uploaded again.
@@ -675,6 +691,13 @@ struct ChatComposer: View {
             var attachment = attachment
             if let path = store.uploads.path(attachment.id) { attachment.macPath = path }
             return attachment
+        }
+        // Another agent's model is held: this message takes the chat there. The draft stays until
+        // the Mac's fork took it. A denial answers this chat's agent, so it goes here.
+        if let agentSwitch, agentSwitch.held != nil, !denyingPermission {
+            agentSwitch.send(sending)
+            sendCount += 1
+            return
         }
         store.send(prompt: text, attachments: sending, steer: steer, denyingPermission: denyingPermission)
         text = ""

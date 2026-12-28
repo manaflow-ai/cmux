@@ -251,7 +251,8 @@ public final class SendFeedbackView: NSView {
     /// Command-Return sends (or closes Done) from any field in the composer, including Reply to and Message.
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, [36, 76].contains(event.keyCode) {
+        if flags == .command, [36, 76].contains(event.keyCode),
+           (window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
             if didSend { closePressed() } else { submit() }
             return true
         }
@@ -260,7 +261,8 @@ public final class SendFeedbackView: NSView {
 
     /// Return presses Done once sent, and Send while a button has the keyboard.
     public override func keyDown(with event: NSEvent) {
-        if [36, 76].contains(event.keyCode), window?.firstResponder is NSButton {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if plain, [36, 76].contains(event.keyCode), window?.firstResponder is NSButton {
             if didSend { closePressed() } else { submit() }
         } else {
             super.keyDown(with: event)

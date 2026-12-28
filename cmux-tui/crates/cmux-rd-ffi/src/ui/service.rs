@@ -13,17 +13,32 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, args_value: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, args_value: RawArgs<'_>) -> Answer {
     Some(match name {
-        "capture" => args::<CaptureArgs>(args_value).map(|a| capture(&a)),
-        "hostStatus" => Ok(host_status(args_value.get("host").filter(|v| !v.is_null()))),
-        "approvals" => answer(&approvals(args_value.get("answer"))),
-        "workerLabel" => Ok(json!(worker_label(args_value.get("state").and_then(Value::as_str)))),
-        "channelOpen" => args::<ChannelOpenArgs>(args_value).map(|a| json!(channel_open(&a))),
-        "channelAnswer" => args::<ChannelAnswerArgs>(args_value).and_then(|a| channel_answer(&a)),
-        "answerResult" => Ok(answer_result(args_value.get("line").and_then(Value::as_str))),
+        "capture" => args::<CaptureArgs>(args_value).and_then(|a| answer(&capture(&a))),
+        "hostStatus" => {
+            let v = args_value.to_value();
+            answer(&host_status(v.get("host").filter(|x| !x.is_null())))
+        }
+        "approvals" => {
+            let v = args_value.to_value();
+            answer(&approvals(v.get("answer")))
+        }
+        "workerLabel" => {
+            let v = args_value.to_value();
+            answer(&worker_label(v.get("state").and_then(Value::as_str)))
+        }
+        "channelOpen" => {
+            args::<ChannelOpenArgs>(args_value).and_then(|a| answer(&channel_open(&a)))
+        }
+        "channelAnswer" => args::<ChannelAnswerArgs>(args_value)
+            .and_then(|a| channel_answer(&a).and_then(|v| answer(&v))),
+        "answerResult" => {
+            let v = args_value.to_value();
+            answer(&answer_result(v.get("line").and_then(Value::as_str)))
+        }
         _ => return None,
     })
 }

@@ -9,13 +9,15 @@ final class FileSidebarCell: NSTableCellView {
     private let symbol = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let ejectButton = NSButton()
+    private static let ejectImage = NSImage(systemSymbolName: "eject", accessibilityDescription: FilesStrings.eject)
+    private var currentSymbolName: String?
     private var onEject: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
         label.lineBreakMode = .byTruncatingMiddle
-        ejectButton.image = NSImage(systemSymbolName: "eject", accessibilityDescription: FilesStrings.eject)
+        ejectButton.image = Self.ejectImage
         ejectButton.isBordered = false
         ejectButton.setAccessibilityLabel(FilesStrings.eject)
         ejectButton.target = self
@@ -60,9 +62,12 @@ final class FileSidebarCell: NSTableCellView {
 
     private func show(_ name: String, symbolName: String) {
         symbol.isHidden = false
-        symbol.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        if currentSymbolName != symbolName {
+            currentSymbolName = symbolName
+            symbol.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        }
         symbol.contentTintColor = .secondaryLabelColor
-        label.stringValue = name
+        if label.stringValue != name { label.stringValue = name }
         label.font = Typography.system(size: TypeScale.body)
         label.textColor = .labelColor
     }

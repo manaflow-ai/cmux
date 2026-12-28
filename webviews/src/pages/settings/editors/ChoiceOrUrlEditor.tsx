@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Input } from "../../../ui/Input";
-import { useStore } from "../context";
+import { deepEqual, useStore } from "../context";
 import { t, text } from "../strings";
 import { isHttpOrigin } from "../validate";
 import { Select } from "./Select";
@@ -28,9 +28,9 @@ export function ChoiceOrUrlEditor({ row, value, disabled, labelId }: EditorProps
   const [problem, setProblem] = useState<string | null>(null);
   // A new stored value (a Reset, a host update) ends the address being typed and the pick of the
   // address field that went with the old one.
-  const [seen, setSeen] = useState(JSON.stringify(value ?? null));
-  if (seen !== JSON.stringify(value ?? null)) {
-    setSeen(JSON.stringify(value ?? null));
+  const [seen, setSeen] = useState<unknown>(value ?? null);
+  if (!deepEqual(seen, value ?? null)) {
+    setSeen(value ?? null);
     setAddressPicked(false);
     setDraft(null);
     setProblem(null);

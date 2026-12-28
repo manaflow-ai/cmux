@@ -13,6 +13,7 @@
 // editor is up (live.ts `handOverSkeleton`). Shared by the boot script and the bundle: it imports
 // only shared.ts and the focus route (which imports nothing).
 import { focusRoute } from "../../../ui/focusRoute";
+import { createSharedResizeObserver } from "../../../ui/sharedResizeObserver";
 import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "./shared";
 
 /// The copy's prompt: the editor's editable as the page drew it, else its root (an editor not yet up),
@@ -176,8 +177,10 @@ const followers = new WeakMap<HTMLElement, { live: () => void; stop: () => void 
 function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy: HTMLElement, caret: string): void {
   let live = false;
   let watched: HTMLElement | null | undefined;
-  const Observer = (view as Window & typeof globalThis).ResizeObserver;
-  const observer = typeof Observer === "function" ? new Observer(() => fit()) : undefined;
+  const observer =
+    typeof (view as Window & typeof globalThis).ResizeObserver === "function"
+      ? createSharedResizeObserver(() => fit())
+      : undefined;
   const watch = (target: HTMLElement | undefined) => {
     if (target === watched) return;
     watched = target;
@@ -213,7 +216,7 @@ function followShownPrompt(view: Window, doc: Document, field: HTMLElement, copy
     },
     stop,
   });
-  view.addEventListener("resize", fit);
+  view.addEventListener("resize", fit, { passive: true });
   watch(copy);
 }
 

@@ -551,3 +551,59 @@ fn unwrap_json_string_handles_escapes_surrogates_mid_escape_truncation_and_norma
     // Valid complete JSON string still unwraps via serde_json.
     assert_eq!(unwrap_json_string("\"Line 1\\nLine 2\""), "Line 1\nLine 2");
 }
+
+#[test]
+fn strip_leaked_system_message_cuts_hallucinated_turn_but_keeps_fenced_and_inline_mentions() {
+    let real = "Routed `CAP_SYS_ADMIN` `exportd` probe back for v2.";
+    let leaked = format!(
+        "{real}\n\nuser\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-26T15:15:39Z sender=11111111-2222-3333-4444-555555555555 priority=MESSAGE_PRIORITY_HIGH content=Wave 265B complete\n</SYSTEM_MESSAGE>"
+    );
+    assert_eq!(strip_leaked_system_message(&leaked), real);
+
+    let only_leak = "user\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-26T15:20:49Z sender=task-449 content=done\n</SYSTEM_MESSAGE>";
+    assert_eq!(strip_leaked_system_message(only_leak), "");
+
+    let inline = "Leaked raw as `user\\nThe following is a <SYSTEM_MESSAGE>...` inside the block.";
+    assert_eq!(strip_leaked_system_message(inline), inline);
+
+    let fenced = "Example:\n```\nuser\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] sender=abc content=hi\n</SYSTEM_MESSAGE>\n```\nDone.";
+    assert_eq!(strip_leaked_system_message(fenced), fenced);
+}
+
+#[test]
+fn replay_and_tail_strip_leaked_system_message_from_planner_response() {
+    let leaked_content = "PR #5266 v2 is back in re-review + CI!\n\nuser\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-26T15:20:49Z sender=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/task-449 priority=MESSAGE_PRIORITY_HIGH content=Task finished\n</SYSTEM_MESSAGE>";
+    let only_leak = "user\nThe following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-26T15:20:49Z sender=task-449 content=Task finished\n</SYSTEM_MESSAGE>";
+
+    let lines = vec![
+        json!({
+            "step_index": 0,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": leaked_content
+        }),
+        json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "content": only_leak
+        }),
+    ];
+
+    let replayed = replay(&lines, 0);
+    assert_eq!(replayed.len(), 2);
+    assert_eq!(replayed[0].len(), 1);
+    assert_eq!(replayed[0][0]["sessionUpdate"], json!("agent_message_chunk"));
+    assert_eq!(replayed[0][0]["content"]["text"], json!("PR #5266 v2 is back in re-review + CI!"));
+    assert!(
+        replayed[1].is_empty(),
+        "all-leaked PLANNER_RESPONSE should emit no agent_message_chunk"
+    );
+
+    let mut tail = TranscriptTail::default();
+    tail.ingest_line(&lines[0], None);
+    assert_eq!(
+        tail.snapshot().last_message.as_deref(),
+        Some("PR #5266 v2 is back in re-review + CI!")
+    );
+}

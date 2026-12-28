@@ -163,10 +163,24 @@ pub(crate) fn byte_page<K: PageRow, R>(
     row: impl Fn(usize) -> R,
     size: impl Fn(&R) -> usize,
 ) -> Result<(Vec<R>, Option<String>), RpcError> {
+    byte_page_in(keys, cursor, budget, row, size, false)
+}
+
+/// [`byte_page`] that emits own-only cursors (`ho<32 hex>`) when `own_only` is set, so follow-up
+/// `_acpmux/sessions {cursor}` pages keep reading only this daemon's own rows.
+pub(crate) fn byte_page_in<K: PageRow, R>(
+    keys: &[K],
+    cursor: Option<&str>,
+    budget: usize,
+    row: impl Fn(usize) -> R,
+    size: impl Fn(&R) -> usize,
+    own_only: bool,
+) -> Result<(Vec<R>, Option<String>), RpcError> {
     let after = match cursor {
         None => None,
         Some(text) => Some(
-            text.strip_prefix('h')
+            text.strip_prefix("ho")
+                .or_else(|| text.strip_prefix('h'))
                 .filter(|hex| hex.len() == 32)
                 .and_then(|hex| u128::from_str_radix(hex, 16).ok())
                 .ok_or_else(|| {
@@ -196,7 +210,9 @@ pub(crate) fn byte_page<K: PageRow, R>(
         (used, last) = (total, Some(hash));
         page.push(value);
     }
-    let next = (page.len() < order.len()).then(|| format!("h{:032x}", last.unwrap_or_default()));
+    let prefix = byte_cursor_prefix(own_only);
+    let next =
+        (page.len() < order.len()).then(|| format!("{prefix}{:032x}", last.unwrap_or_default()));
     Ok((page, next))
 }
 
@@ -409,10 +425,34 @@ pub(crate) fn page_key_of(id: &str, peer: Option<&str>) -> u128 {
 
 /// The page key after which an `h` cursor of [`byte_page`] starts, with nothing after it (no
 /// `~k` filter); None for any other cursor.
+pub(crate) const fn byte_cursor_prefix(own_only: bool) -> &'static str {
+    if own_only { "ho" } else { "h" }
+}
+
 pub(crate) fn hash_cursor(params: &Value) -> Option<u128> {
     let text = params.get("cursor")?.as_str()?;
     let hex = text.strip_prefix('h').filter(|hex| hex.len() == 32)?;
     u128::from_str_radix(hex, 16).ok()
+}
+
+/// An own-only byte-page cursor (`ho<32 hex>`), emitted for a peer link's multi-page watch list so
+/// follow-up `_acpmux/sessions {cursor}` pages never serialize or transmit mirrored peer rows.
+pub(crate) fn own_hash_cursor(params: &Value) -> Option<u128> {
+    let text = params.get("cursor")?.as_str()?;
+    let hex = text.strip_prefix("ho").filter(|hex| hex.len() == 32)?;
+    u128::from_str_radix(hex, 16).ok()
+}
+
+/// Whether `params` carries an own-only byte-page cursor (`ho<32 hex>` or `ho<32 hex>~...`).
+pub(crate) fn is_own_byte_cursor(params: &Value) -> bool {
+    let Some(text) = params.get("cursor").and_then(Value::as_str) else {
+        return false;
+    };
+    let head = text.split_once('~').map_or(text, |(h, _)| h);
+    head.strip_prefix("ho")
+        .filter(|hex| hex.len() == 32)
+        .and_then(|hex| u128::from_str_radix(hex, 16).ok())
+        .is_some()
 }
 
 /// FNV-1a of the session id, then, for a peer's row, a NUL and the peer's name: the same in

@@ -62,9 +62,15 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
         var scheduled = false
     }
     private let state = Mutex(State())
+    /// Serializes disk writes and deep equality across detached saves and synchronous quit flushes
+    /// without ever blocking `@MainActor` `save(_:)`.
+    private let writeLock = Mutex(())
+    /// Cached once per cache instance so `load` and `flush` do not re-run `Mirror` reflection and FFI.
+    private let schema: String
 
     public init(url: URL) {
         self.url = url
+        self.schema = HomeSidebarLaunchSnapshot.schema
     }
 
     /// `Caches/cmux-home/<owner>/sidebar.json` in the user's Caches folder, beside the conversations'
@@ -105,22 +111,22 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
     public func load(account: String) -> HomeSidebarLaunchSnapshot? {
         guard let data = try? Data(contentsOf: url),
               let file = try? JSONCoders.decode(File.self, from: data),
-              Self.accepts(file, account: account) else { return nil }
+              Self.accepts(file, schema: schema, account: account) else { return nil }
         let snapshot = file.snapshot
         state.withLock { $0.written = snapshot }
         return snapshot
     }
 
     /// Whether a read file is used: its schema and account are this build's and `account`.
-    private static func accepts(_ file: File, account: String) -> Bool {
-        let request = ["schema": HomeSidebarLaunchSnapshot.schema, "fileSchema": file.schema, "account": account, "fileAccount": file.snapshot.account]
+    private static func accepts(_ file: File, schema: String, account: String) -> Bool {
+        let request = ["schema": schema, "fileSchema": file.schema, "account": account, "fileAccount": file.snapshot.account]
         return dockRule("dock.launch_cache_load_accepts", request, fallback: false)
     }
 
-    /// Keeps `snapshot`, written by one background write (the last one wins); an unchanged one is not written.
+    /// Keeps `snapshot`, written by one background write (the last one wins); deep equality against
+    /// the last written snapshot runs off the main actor inside ``flush()`` so `@MainActor` saves stay O(1).
     public func save(_ snapshot: HomeSidebarLaunchSnapshot) {
         let schedule: Bool = state.withLock { state in
-            guard snapshot != state.written else { state.pending = nil; return false }
             state.pending = snapshot
             if state.scheduled { return false }
             state.scheduled = true
@@ -131,15 +137,28 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
         Task.detached(priority: .utility) { [self] in flush() }
     }
 
-    /// Writes the pending snapshot now (app quit, tests). The file is written outside the lock.
+    /// Writes pending snapshots now (app quit, tests). Serialized by `writeLock` so a synchronous
+    /// quit flush waits for any in-flight detached write and never writes snapshots out of order,
+    /// while `@MainActor` `save(_:)` only touches `state` and never blocks on disk I/O.
     public func flush() {
-        let snapshot: HomeSidebarLaunchSnapshot? = state.withLock { state in
-            state.scheduled = false
-            defer { state.pending = nil }
-            return state.pending
+        writeLock.withLock { _ in
+            while let work = nextPending() {
+                guard work.snapshot != work.written else { continue }
+                guard let data = try? JSONCoders.encode(File(schema: schema, snapshot: work.snapshot)) else { continue }
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if (try? data.write(to: url, options: .atomic)) != nil { state.withLock { $0.written = work.snapshot } }
+            }
         }
-        guard let snapshot, let data = try? JSONCoders.encode(File(schema: HomeSidebarLaunchSnapshot.schema, snapshot: snapshot)) else { return }
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if (try? data.write(to: url, options: .atomic)) != nil { state.withLock { $0.written = snapshot } }
+    }
+
+    private func nextPending() -> (snapshot: HomeSidebarLaunchSnapshot, written: HomeSidebarLaunchSnapshot?)? {
+        state.withLock { state in
+            guard let pending = state.pending else {
+                state.scheduled = false
+                return nil
+            }
+            state.pending = nil
+            return (pending, state.written)
+        }
     }
 }

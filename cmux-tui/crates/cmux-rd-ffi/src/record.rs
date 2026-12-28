@@ -9,17 +9,20 @@
 
 use std::io::{self, Write};
 
-use crate::h264::{NAL_AUD, NAL_IDR, NAL_PPS, NAL_SPS, nal_type, nal_units, parse_sps};
-use crate::mp4;
+use crate::h264::{NAL_AUD, NAL_IDR, NAL_PPS, NAL_SPS, nal_type, nal_units_iter, parse_sps};
+use crate::mp4::{self, FRAGMENT_HEADER_LEN};
 
 /// The duration of the last frame when nothing follows it (30 fps).
 const LAST_FRAME_US: u32 = 33_333;
 
 /// A frame waiting for the next one, which fixes its duration.
+/// `buf` holds a reserved `FRAGMENT_HEADER_LEN`-byte prefix followed by the
+/// length-prefixed AVCC sample so `write()` stamps `moof`+`mdat` in-place
+/// with zero payload copy and zero allocation.
 #[derive(Debug)]
 struct Held {
     t_us: u64,
-    sample: Vec<u8>,
+    buf: Vec<u8>,
     sync: bool,
 }
 
@@ -29,6 +32,8 @@ pub struct Recorder<W: Write> {
     out: W,
     started: bool,
     held: Option<Held>,
+    /// Recycled fragment buffer swapped with `held.buf` across frames.
+    spare: Vec<u8>,
     /// Decode time of the held frame (media time, from 0).
     dts: u64,
     seq: u32,
@@ -43,6 +48,7 @@ impl<W: Write> Recorder<W> {
             out,
             started: false,
             held: None,
+            spare: Vec::new(),
             dts: 0,
             seq: 0,
             last_duration: LAST_FRAME_US,
@@ -70,40 +76,61 @@ impl<W: Write> Recorder<W> {
     }
 
     fn try_push(&mut self, t_us: u64, au: &[u8]) -> io::Result<()> {
-        let nals = nal_units(au);
-        let sync = nals.iter().any(|n| nal_type(n) == NAL_IDR);
         if !self.started {
-            let sps = nals.iter().find(|n| nal_type(n) == NAL_SPS);
-            let pps = nals.iter().find(|n| nal_type(n) == NAL_PPS);
+            let mut sps: Option<&[u8]> = None;
+            let mut pps: Option<&[u8]> = None;
+            let mut sync = false;
+            for nal in nal_units_iter(au) {
+                match nal_type(nal) {
+                    NAL_SPS if sps.is_none() => sps = Some(nal),
+                    NAL_PPS if pps.is_none() => pps = Some(nal),
+                    NAL_IDR => sync = true,
+                    _ => {}
+                }
+            }
             let (Some(sps), Some(pps)) = (sps, pps) else { return Ok(()) };
             let Some(info) = parse_sps(sps).filter(|_| sync) else { return Ok(()) };
             self.out.write_all(&mp4::init_segment(&info, sps, pps))?;
             self.started = true;
         }
-        let mut sample = Vec::with_capacity(au.len() + 4 * nals.len());
-        for nal in nals.iter().filter(|n| nal_type(n) != NAL_AUD) {
-            sample.extend_from_slice(&u32::try_from(nal.len()).unwrap_or(u32::MAX).to_be_bytes());
-            sample.extend_from_slice(nal);
+        let mut buf = std::mem::take(&mut self.spare);
+        buf.clear();
+        buf.reserve(FRAGMENT_HEADER_LEN + au.len() + 16);
+        buf.extend_from_slice(&[0u8; FRAGMENT_HEADER_LEN]);
+        let mut sync = false;
+        for nal in nal_units_iter(au) {
+            let kind = nal_type(nal);
+            if kind == NAL_IDR {
+                sync = true;
+            }
+            if kind != NAL_AUD {
+                buf.extend_from_slice(&u32::try_from(nal.len()).unwrap_or(u32::MAX).to_be_bytes());
+                buf.extend_from_slice(nal);
+            }
         }
         if let Some(prev) = self.held.take() {
             // A clock that steps back still gives a positive duration.
             let gap = t_us.saturating_sub(prev.t_us).clamp(1, u64::from(u32::MAX));
             self.write(prev, u32::try_from(gap).unwrap_or(u32::MAX))?;
         }
-        self.held = Some(Held { t_us, sample, sync });
+        self.held = Some(Held { t_us, buf, sync });
         Ok(())
     }
 
-    fn write(&mut self, frame: Held, duration: u32) -> io::Result<()> {
+    fn write(&mut self, mut frame: Held, duration: u32) -> io::Result<()> {
         self.seq += 1;
-        self.out.write_all(&mp4::fragment(
-            self.seq,
-            self.dts,
-            duration,
-            &frame.sample,
-            frame.sync,
-        ))?;
-        self.out.flush()?;
+        let sample_len = frame.buf.len().saturating_sub(FRAGMENT_HEADER_LEN);
+        if let Some(header_slice) = frame.buf.get_mut(..FRAGMENT_HEADER_LEN)
+            && let Ok(header) = <&mut [u8; FRAGMENT_HEADER_LEN]>::try_from(header_slice)
+        {
+            mp4::write_fragment_header(
+                header, self.seq, self.dts, duration, sample_len, frame.sync,
+            );
+        }
+        let res = self.out.write_all(&frame.buf).and_then(|()| self.out.flush());
+        frame.buf.clear();
+        self.spare = frame.buf;
+        res?;
         self.dts += u64::from(duration);
         self.last_duration = duration;
         self.frames += 1;

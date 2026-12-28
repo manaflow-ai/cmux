@@ -229,7 +229,10 @@ function startWire(connection: number, ready: Record<string, unknown>, now: () =
             params: plainAttach(sessionId!, {
               settled: capabilities.includes(SETTLED_ATTACH_CAPABILITY),
               // direct.ts `readerHere`: the page shows; the reader counts as here until two idle minutes pass.
-              visible: typeof document === "undefined" || document.visibilityState !== "hidden",
+              visible:
+                typeof document === "undefined" ||
+                (document.visibilityState !== "hidden" &&
+                  !document.documentElement?.hasAttribute?.("data-cmux-page-hidden")),
               local: meta?.origin === "local",
               maxBytes: OPEN_PAGE_BYTES,
             }) as unknown as Record<string, unknown>,

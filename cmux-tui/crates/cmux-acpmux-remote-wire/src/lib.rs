@@ -8,6 +8,11 @@
 //! app's own closures, note a link, close). Its C ABI ([`ffi`], `include/cmux_acpmux_remote_wire.h`,
 //! Swift module `CCmuxAcpmuxRemoteWireFFI`) is linked through cmux-app-ffi.
 
+mod event_serde;
 pub mod ffi;
+pub(crate) mod json_emit;
+pub(crate) mod json_fast;
 pub mod parse;
 pub mod wire;
+mod wire_answers;
+mod wire_frames;

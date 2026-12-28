@@ -2,8 +2,10 @@
 // smooth scroll cannot take a curve), the landing highlight on a prompt's bubble, and the Reduce
 // Motion check both use. One scroll runs per scroller; the reader's own wheel, touch, pointer or key
 // ends it where it is.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { bezierAt, type CubicBezier } from "../../../ui/cubicBezier";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { HIGHLIGHT_EASING, HIGHLIGHT_MS } from "./model";
 import { railOwnsWheel } from "./railWheel";
@@ -111,7 +113,7 @@ export const MAX_FRAME_STEP_MS = 1000 / 30;
 /// Reduce Motion: the system's, or the app's (its motion tokens are 0 when Reduce Motion is on or
 /// ui.animationSpeed is off; AgentPaneTheme.motion).
 export function reducedMotion(): boolean {
-  if (globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;
+  if (prefersReducedMotion()) return true;
   try {
     const root = document.documentElement;
     if (!root) return false;
@@ -304,15 +306,13 @@ function runScroll(
   let frame = 0;
   let active = true;
   let unsubscribeIntent: (() => void) | undefined;
+  let stopVisibility: (() => void) | undefined;
   let heightTrack: { state: ScrollerHeightState; release(): void } | undefined;
-  const hidden = () => {
-    if (doc.hidden) end();
-  };
   const cleanup = () => {
     active = false;
     cancelAnimationFrame(frame);
     for (const name of inputs) owner.removeEventListener(name, end, wheel);
-    if (wheel) doc.removeEventListener("visibilitychange", hidden);
+    stopVisibility?.();
     heightTrack?.release();
     unsubscribeIntent?.();
     if (running.get(node) === end) running.delete(node);
@@ -350,7 +350,8 @@ function runScroll(
   const step = (now: number) => {
     if (
       wheel &&
-      (doc.hidden || (heightTrack ? !node.isConnected || heightTrack.state.height <= 0 : node.clientHeight === 0))
+      (isPageHidden(doc) ||
+        (heightTrack ? !node.isConnected || heightTrack.state.height <= 0 : node.clientHeight === 0))
     ) {
       end();
       return;
@@ -372,7 +373,9 @@ function runScroll(
   };
   for (const name of inputs) owner.addEventListener(name, end, { capture: wheel, passive: true });
   if (wheel) {
-    doc.addEventListener("visibilitychange", hidden);
+    stopVisibility = onPageVisibilityChange((isHidden) => {
+      if (isHidden) end();
+    }, doc);
     activeWheelRides.set(node, wheelHandle);
   }
   running.set(node, end);

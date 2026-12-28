@@ -6,7 +6,7 @@
 // Export saves what the view shows: CSV through acpmux to Downloads, JSON (the answer on screen)
 // through the host's save panel. Every number is the platform's; the page formats and orders them.
 // Built like History > Costs (ledger/LedgerScreen.tsx) and with its formatters; spend reads as time.
-import { useState, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Select } from "../../../ui/Select";
 import { Tabs, TabsList, TabsTrigger } from "../../../ui/Tabs";
@@ -85,6 +85,27 @@ const VIEW_KEY: Record<TeamAuditView, StringKey> = {
 const whereOf = (drill: readonly UsageDrillStep[]) =>
   drill.length > 0 ? Object.fromEntries(drill.map((step) => [step.group, step.key])) : undefined;
 
+function runAuditExport(read: Load, params: Record<string, unknown>): Promise<unknown> {
+  try {
+    return Promise.resolve(read(params));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+function runAuditSave(
+  save: NonNullable<Props["save"]>,
+  text: string,
+  name: string,
+  kind: LedgerExportKind,
+): Promise<LedgerSaveOutcome> {
+  try {
+    return Promise.resolve(save(text, name, kind));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function TeamAuditScreen({
   load,
   loadUsage,
@@ -109,9 +130,19 @@ export function TeamAuditScreen({
   // A pick counts at once in `picks` and in the next render's `drawn`: an export clicked between the
   // two (the old render's handler) holds a reply for what is no longer picked, so it saves nothing.
   const picks = useRef(0);
+  const exportRequest = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      exportRequest.current += 1;
+    };
+  }, []);
   const [drawn, setDrawn] = useState(0);
   const moved = () => {
     picks.current += 1;
+    exportRequest.current += 1;
     setDrawn(picks.current);
   };
   const read = loadUsage ?? load;
@@ -139,9 +170,12 @@ export function TeamAuditScreen({
     const params = { ...primary, format: "csv" };
     // The reply's own days: the file holds what the page holds.
     if (shown.range.since && shown.range.until) Object.assign(params, shown.range);
+    const id = ++exportRequest.current;
+    const pick = picks.current;
     setNotice(undefined);
-    read(params).then(
+    void runAuditExport(read, params).then(
       (value) => {
+        if (!mounted.current || exportRequest.current !== id || picks.current !== pick) return;
         const answer = readTeamAuditSaved(value);
         setNotice(
           answer.kind === "saved"
@@ -149,19 +183,28 @@ export function TeamAuditScreen({
             : { text: t(REASON_KEY[answer.kind]), tone: "error" },
         );
       },
-      () => setNotice({ text: t("teamAudit.failed"), tone: "error" }),
+      () => {
+        if (!mounted.current || exportRequest.current !== id || picks.current !== pick) return;
+        setNotice({ text: t("teamAudit.failed"), tone: "error" });
+      },
     );
   };
-  const json = async () => {
+  const json = () => {
     if (!shown || !save || picks.current !== drawn) return;
+    const id = ++exportRequest.current;
+    const pick = picks.current;
     setNotice(undefined);
     const name = `cmux-usage-${shown.range.since}-${shown.range.until}-${shown.groupBy}.json`;
-    try {
-      const outcome = await save(`${JSON.stringify(shown, null, 2)}\n`, name, "json");
-      if (outcome !== "cancelled") setNotice({ text: t(`ledger.export.${outcome}`), tone: "ok" });
-    } catch {
-      setNotice({ text: t("ledger.export.failed"), tone: "error" });
-    }
+    void runAuditSave(save, `${JSON.stringify(shown, null, 2)}\n`, name, "json").then(
+      (outcome) => {
+        if (!mounted.current || exportRequest.current !== id || picks.current !== pick) return;
+        if (outcome !== "cancelled") setNotice({ text: t(`ledger.export.${outcome}`), tone: "ok" });
+      },
+      () => {
+        if (!mounted.current || exportRequest.current !== id || picks.current !== pick) return;
+        setNotice({ text: t("ledger.export.failed"), tone: "error" });
+      },
+    );
   };
 
   const pick = (next: { range?: TeamAuditRange; group?: UsageGroup; view?: TeamAuditView }) => {
@@ -248,7 +291,7 @@ export function TeamAuditScreen({
               {t("teamAudit.export")}
             </MenuItem>
             {save && (
-              <MenuItem className="acpmux-quick-item" onSelect={() => void json()}>
+              <MenuItem className="acpmux-quick-item" onSelect={json}>
                 {t("teamAudit.exportJson")}
               </MenuItem>
             )}

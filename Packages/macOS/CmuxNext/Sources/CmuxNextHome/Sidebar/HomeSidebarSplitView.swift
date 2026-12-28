@@ -182,7 +182,7 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
 
     override public func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if event.clickCount == 2, !list.isHidden, dividerRect.insetBy(dx: -Self.grab, dy: 0).contains(point) {
+        if event.clickCount >= 2, event.clickCount.isMultiple(of: 2), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, !list.isHidden, dividerRect.insetBy(dx: -Self.grab, dy: 0).contains(point) {
             resetWidth()
             return
         }

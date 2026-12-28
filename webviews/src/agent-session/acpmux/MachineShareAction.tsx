@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { copyTextResult } from "./conversation/clipboard";
 import { useT } from "./i18n";
 import { askOwnerRequest, type MachineShareOutcome, offersMachineShare, shareMachineWithMe } from "./machineShare";
@@ -30,12 +30,35 @@ export function useMachineShare(
   const t = useT();
   const key = `${refusal?.code ?? ""}\n${refusal?.error ?? ""}`;
   const [state, setState] = useState<{ key: string; phase: Phase }>({ key, phase: { kind: "idle" } });
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
+  const shareGeneration = useRef(0);
+  const copyGeneration = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      inFlight.current = false;
+      shareGeneration.current += 1;
+      copyGeneration.current += 1;
+    };
+  }, []);
+  useEffect(() => {
+    inFlight.current = false;
+    shareGeneration.current += 1;
+    copyGeneration.current += 1;
+  }, [key]);
   if (!share || !offersMachineShare(refusal?.code)) return {};
   const phase: Phase = state.key === key ? state.phase : { kind: "idle" };
   const set = (next: Phase) => setState({ key, phase: next });
   const run = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const gen = ++shareGeneration.current;
     set({ kind: "sharing" });
     const outcome = await shareMachineWithMe(share.call);
+    if (shareGeneration.current === gen) inFlight.current = false;
+    if (!mounted.current || shareGeneration.current !== gen) return;
     if (outcome.kind === "shared") {
       set({ kind: "idle" });
       onShared();
@@ -43,14 +66,21 @@ export function useMachineShare(
     else set({ kind: "failed", outcome });
   };
   const ask = async () => {
+    const gen = ++copyGeneration.current;
     const copied = await copyTextResult(askOwnerRequest(t, share.machine));
+    if (!mounted.current || copyGeneration.current !== gen) return;
     set(copied ? { kind: "copied" } : { kind: "forbidden" });
   };
   const asking = phase.kind === "forbidden" || phase.kind === "copied";
   // Once the owner was asked, Retry first checks for their share (the app renews the machine's link
   // when the person is on its grants), then starts again either way.
   const recheck = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const gen = ++shareGeneration.current;
     const outcome = await shareMachineWithMe(share.call);
+    if (shareGeneration.current === gen) inFlight.current = false;
+    if (!mounted.current || shareGeneration.current !== gen) return;
     if (outcome.kind !== "shared") return onRetry();
     set({ kind: "idle" });
     onShared();

@@ -19,6 +19,7 @@
 // not held; cleared on every change, on hold, and on unmount. A toast with `duration: 0` never
 // times out and arms nothing. With no toasts there is no timer and no listener but visibilitychange.
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { createPortal } from "react-dom";
 import { Notice, type NoticeAction, type NoticeKind, type NoticeProps } from "./Notice";
 import { Slot } from "../slots/Slot";
@@ -74,16 +75,16 @@ export interface NoticeEntry {
 }
 
 /** A toast's group: what its anchor is remembered under. */
-export function toastGroup(spec: ToastSpec): string {
-  return spec.group ?? spec.kind ?? "toast";
-}
+export const toastGroup = (spec: ToastSpec): string => spec.group ?? spec.kind ?? "toast";
 
 /** Two toasts are the same one when their kind, title and message are the same plain text. */
 export function toastKey(spec: ToastSpec): string | undefined {
   const { title, message } = spec;
-  const plain = (value: ReactNode) => value === undefined || value === null || typeof value === "string";
+  const plain = (v: ReactNode) => v == null || typeof v === "string";
   if (!plain(title) || !plain(message) || (!title && !message)) return undefined;
-  return JSON.stringify([spec.kind ?? "toast", title ?? "", message ?? ""]);
+  const k = spec.kind ?? "toast";
+  const t = title ?? "";
+  return `${k.length}:${k}|${t.length}:${t}|${message ?? ""}`;
 }
 
 /** A promise toast's three faces: what shows while the work runs, and what replaces it in the same
@@ -223,11 +224,8 @@ const systemTimer: ArmTimer = (fire, ms) => {
   return () => clearTimeout(timer);
 };
 
-const subscribeVisibility = (listener: () => void) => {
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
-};
-const pageVisible = () => document.visibilityState !== "hidden";
+const subscribeVisibility = (listener: () => void) => onPageVisibilityChange(listener);
+const pageVisible = () => !isPageHidden();
 const visibleOnServer = () => true;
 
 function usePageVisible(): boolean {

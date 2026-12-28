@@ -56,7 +56,7 @@ impl Program {
         if self.is_identity() {
             return Ok(Cow::Borrowed(input));
         }
-        let mut out = Vec::with_capacity(input.len() + 64);
+        let mut out = Vec::with_capacity(input.len().saturating_add(64));
         stream::rewrite(&self.root, input, &mut out)?;
         Ok(Cow::Owned(out))
     }
@@ -157,6 +157,9 @@ impl Compat {
                 });
             }
         }
+        if from == to {
+            return Ok(self.identity.clone());
+        }
         let Some(entry) = self.kinds.get(kind) else {
             return Ok(self.identity.clone());
         };
@@ -181,13 +184,17 @@ impl Compat {
         {
             return Ok(program.clone());
         }
-        let ops = steps
-            .iter()
-            .map(|&(index, up)| self.changes[index as usize].to_op(up))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut ops = Vec::with_capacity(steps.len());
+        for &(index, up) in &steps {
+            let idx = usize::try_from(index)
+                .map_err(|_| CompatError::InvalidSchema("change index out of range".to_string()))?;
+            let change = self.changes.get(idx).ok_or_else(|| {
+                CompatError::InvalidSchema("change index out of bounds".to_string())
+            })?;
+            if let Some(op) = change.to_op(up)? {
+                ops.push(op);
+            }
+        }
         let program = Arc::new(Program::compile(ops));
         Ok(self
             .interned
@@ -220,7 +227,15 @@ impl Compat {
         from: u32,
         input: &'a [u8],
     ) -> Broadcast<'c, 'a> {
-        Broadcast { compat: self, kind, from, input, done: Vec::new(), translations: 0 }
+        Broadcast {
+            compat: self,
+            kind,
+            from,
+            input,
+            by_rev: Vec::new(),
+            done: Vec::new(),
+            translations: 0,
+        }
     }
 }
 
@@ -249,6 +264,7 @@ pub struct Broadcast<'c, 'a> {
     kind: &'c str,
     from: u32,
     input: &'a [u8],
+    by_rev: Vec<(u32, Arc<[u8]>)>,
     done: Vec<(Arc<Program>, Arc<[u8]>)>,
     translations: usize,
 }
@@ -256,15 +272,20 @@ pub struct Broadcast<'c, 'a> {
 impl Broadcast<'_, '_> {
     /// The bytes for a peer at revision `to`.
     pub fn for_peer(&mut self, to: u32) -> Result<Arc<[u8]>, CompatError> {
+        if let Some((_, bytes)) = self.by_rev.iter().find(|(rev, _)| *rev == to) {
+            return Ok(bytes.clone());
+        }
         let program = self.compat.program(self.kind, self.from, to)?;
         if let Some((_, bytes)) = self.done.iter().find(|(p, _)| Arc::ptr_eq(p, &program)) {
+            self.by_rev.push((to, bytes.clone()));
             return Ok(bytes.clone());
         }
         let bytes: Arc<[u8]> = Arc::from(program.rewrite(self.input)?.as_ref());
         if !program.is_identity() {
-            self.translations += 1;
+            self.translations = self.translations.saturating_add(1);
         }
         self.done.push((program, bytes.clone()));
+        self.by_rev.push((to, bytes.clone()));
         Ok(bytes)
     }
 

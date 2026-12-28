@@ -27,18 +27,29 @@ extension KeyBindingTable {
                      isRunnable: (ActionID) -> Bool) -> SequenceStep {
         // A bare sequence goes on only while the context still owns bare
         // keys: focus that moved into a text field mid-sequence types the key.
-        if let first = keys.first, first.isBare, !context.ownsBareKeys { return .none }
-        if keys.count + 1 < Self.maxSequenceLength,
-           let longer = readings.first(where: {
-               (!keys.isEmpty || !$0.isBare || context.ownsBareKeys) && continues(keys + [$0], in: context, isRunnable: isRunnable)
-           }) {
-            return .extend(longer)
+        var cachedOwnsBareKeys: Bool?
+        func ownsBareKeys() -> Bool {
+            if let cached = cachedOwnsBareKeys { return cached }
+            let value = context.ownsBareKeys
+            cachedOwnsBareKeys = value
+            return value
         }
-        if keys.isEmpty, readings.contains(LeaderLayer.prefix), !entries(after: [LeaderLayer.prefix]).isEmpty {
+        if let first = keys.first, first.isBare, !ownsBareKeys() { return .none }
+        if keys.count + 1 < Self.maxSequenceLength {
+            for reading in readings {
+                if (!keys.isEmpty || !reading.isBare || ownsBareKeys())
+                    && continues(after: keys, reading: reading, in: context, isRunnable: isRunnable) {
+                    return .extend(reading)
+                }
+            }
+        }
+        if keys.isEmpty, readings.contains(LeaderLayer.prefix), hasEntries(after: LeaderLayer.prefix) {
             return .extend(LeaderLayer.prefix)
         }
         for reading in readings {
-            if let winner = resolve(keys + [reading], in: context, isRunnable: isRunnable).winner { return .run(winner) }
+            if let winner = resolveWinner(after: keys, reading: reading, in: context, isRunnable: isRunnable) {
+                return .run(winner)
+            }
         }
         return .none
     }

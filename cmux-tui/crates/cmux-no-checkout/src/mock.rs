@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
+use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -28,7 +29,7 @@ struct State {
 
 impl State {
     fn id(&mut self, seed: &[u8]) -> String {
-        self.next += 1;
+        self.next = self.next.saturating_add(1);
         let mut h = std::collections::hash_map::DefaultHasher::new();
         seed.hash(&mut h);
         self.next.hash(&mut h);
@@ -122,14 +123,14 @@ impl Mock {
     pub fn branch(&self, branch: &str) -> Option<BTreeMap<String, (Vec<u8>, String)>> {
         let state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
         let commit = state.refs.get(branch)?;
-        let tree = &state.trees[&state.commits[commit].0];
-        Some(
-            tree.iter()
-                .map(|(path, (blob, mode))| {
-                    (path.clone(), (state.blobs[blob].clone(), mode.clone()))
-                })
-                .collect(),
-        )
+        let tree_sha = &state.commits.get(commit)?.0;
+        let tree = state.trees.get(tree_sha)?;
+        let mut out = BTreeMap::new();
+        for (path, (blob, mode)) in tree {
+            let bytes = state.blobs.get(blob)?.clone();
+            out.insert(path.clone(), (bytes, mode.clone()));
+        }
+        Some(out)
     }
 
     /// The pull requests opened so far.
@@ -140,13 +141,16 @@ impl Mock {
 }
 
 async fn serve(stream: TcpStream, shared: &Shared) {
+    let _ = stream.set_nodelay(true);
     let (read, mut writer) = stream.into_split();
     let mut reader = BufReader::new(read);
+    let mut line = String::new();
+    let mut head = String::new();
     loop {
-        let mut head = String::new();
+        head.clear();
         let mut length = 0usize;
         loop {
-            let mut line = String::new();
+            line.clear();
             match reader.read_line(&mut line).await {
                 Ok(0) | Err(_) => return,
                 Ok(n) => shared.up.fetch_add(n as u64, Ordering::Relaxed),
@@ -160,7 +164,7 @@ async fn serve(stream: TcpStream, shared: &Shared) {
                 length = v.trim().parse().unwrap_or(0);
             }
             if head.is_empty() {
-                head = line;
+                head.push_str(&line);
             }
         }
         let mut body = vec![0u8; length];
@@ -170,7 +174,11 @@ async fn serve(stream: TcpStream, shared: &Shared) {
         shared.up.fetch_add(length as u64, Ordering::Relaxed);
         let mut parts = head.split_whitespace();
         let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-        let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let body: Value = if body.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&body).unwrap_or(Value::Null)
+        };
         let (status, bytes, kind) = {
             let mut state = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
             route(
@@ -180,25 +188,44 @@ async fn serve(stream: TcpStream, shared: &Shared) {
                 &body,
             )
         };
-        let reply = format!(
-            "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n",
-            bytes.len()
+        let mut packet = Vec::with_capacity(96usize.saturating_add(bytes.len()));
+        let _ = std::io::Write::write_fmt(
+            &mut packet,
+            format_args!(
+                "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n",
+                bytes.len()
+            ),
         );
-        shared.down.fetch_add((reply.len() + bytes.len()) as u64, Ordering::Relaxed);
-        if writer.write_all(reply.as_bytes()).await.is_err()
-            || writer.write_all(&bytes).await.is_err()
-        {
+        packet.extend_from_slice(&bytes);
+        shared.down.fetch_add(packet.len() as u64, Ordering::Relaxed);
+        if writer.write_all(&packet).await.is_err() {
             return;
         }
     }
 }
 
 fn ok(v: &Value) -> (u16, Vec<u8>, &'static str) {
-    (200, v.to_string().into_bytes(), "application/json")
+    (200, serde_json::to_vec(v).unwrap_or_default(), "application/json")
 }
 
 fn missing() -> (u16, Vec<u8>, &'static str) {
     (404, br#"{"message":"Not Found"}"#.to_vec(), "application/json")
+}
+
+#[derive(Serialize)]
+struct MockTreeEntry<'a> {
+    path: &'a str,
+    mode: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    sha: &'a str,
+    size: usize,
+}
+
+#[derive(Serialize)]
+struct MockTreeReply<'a> {
+    tree: Vec<MockTreeEntry<'a>>,
+    truncated: bool,
 }
 
 fn route(
@@ -215,7 +242,9 @@ fn route(
             else {
                 return missing();
             };
-            let tree = &state.commits[commit].0;
+            let Some((tree, _, _)) = state.commits.get(commit) else {
+                return missing();
+            };
             ok(&json!({"commit": {"sha": commit, "commit": {"tree": {"sha": tree}}}}))
         }
         ("GET", p) if p.starts_with("/git/trees/") => {
@@ -223,14 +252,14 @@ fn route(
             else {
                 return missing();
             };
-            let entries: Vec<Value> = tree
-                .iter()
-                .map(|(path, (blob, mode))| {
-                    let size = state.blobs[blob].len();
-                    json!({"path": path, "mode": mode, "type": "blob", "sha": blob, "size": size})
-                })
-                .collect();
-            ok(&json!({"tree": entries, "truncated": false}))
+            let mut entries = Vec::with_capacity(tree.len());
+            for (path, (blob, mode)) in tree {
+                let size = state.blobs.get(blob).map_or(0, Vec::len);
+                entries.push(MockTreeEntry { path, mode, kind: "blob", sha: blob, size });
+            }
+            let bytes = serde_json::to_vec(&MockTreeReply { tree: entries, truncated: false })
+                .unwrap_or_default();
+            (200, bytes, "application/json")
         }
         ("GET", p) if p.starts_with("/git/blobs/") => {
             match state.blobs.get(p.strip_prefix("/git/blobs/").unwrap_or_default()) {
@@ -239,7 +268,7 @@ fn route(
             }
         }
         ("POST", "/git/blobs") => {
-            let content = body["content"].as_str().unwrap_or_default();
+            let content = body.get("content").and_then(Value::as_str).unwrap_or_default();
             let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(content) else {
                 return (422, b"{}".to_vec(), "application/json");
             };
@@ -248,16 +277,23 @@ fn route(
             ok(&json!({"sha": id}))
         }
         ("POST", "/git/trees") => {
-            let Some(mut tree) =
-                body["base_tree"].as_str().and_then(|b| state.trees.get(b)).cloned()
+            let Some(mut tree) = body
+                .get("base_tree")
+                .and_then(Value::as_str)
+                .and_then(|b| state.trees.get(b))
+                .cloned()
             else {
                 return (422, b"{}".to_vec(), "application/json");
             };
-            for entry in body["tree"].as_array().into_iter().flatten() {
-                let path = entry["path"].as_str().unwrap_or_default().to_owned();
-                match entry["sha"].as_str() {
+            for entry in body.get("tree").and_then(Value::as_array).into_iter().flatten() {
+                let path = entry.get("path").and_then(Value::as_str).unwrap_or_default().to_owned();
+                match entry.get("sha").and_then(Value::as_str) {
                     Some(sha) if state.blobs.contains_key(sha) => {
-                        let mode = entry["mode"].as_str().unwrap_or("100644").to_owned();
+                        let mode = entry
+                            .get("mode")
+                            .and_then(Value::as_str)
+                            .unwrap_or("100644")
+                            .to_owned();
                         tree.insert(path, (sha.to_owned(), mode));
                     }
                     Some(_) => return (422, b"{}".to_vec(), "application/json"),
@@ -271,18 +307,24 @@ fn route(
             ok(&json!({"sha": id}))
         }
         ("POST", "/git/commits") => {
-            let tree = body["tree"].as_str().unwrap_or_default().to_owned();
-            let parent = body["parents"][0].as_str().map(str::to_owned);
+            let tree = body.get("tree").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let parent = body
+                .get("parents")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             if !state.trees.contains_key(&tree) {
                 return (422, b"{}".to_vec(), "application/json");
             }
             let id = state.id(b"commit");
-            let message = body["message"].as_str().unwrap_or_default().to_owned();
+            let message =
+                body.get("message").and_then(Value::as_str).unwrap_or_default().to_owned();
             state.commits.insert(id.clone(), (tree, parent, message));
             ok(&json!({"sha": id}))
         }
         ("POST", "/git/refs") => {
-            let name = body["ref"].as_str().unwrap_or_default();
+            let name = body.get("ref").and_then(Value::as_str).unwrap_or_default();
             let Some(branch) = name.strip_prefix("refs/heads/") else {
                 return (422, b"{}".to_vec(), "application/json");
             };
@@ -293,13 +335,13 @@ fn route(
                     "application/json",
                 );
             }
-            let sha = body["sha"].as_str().unwrap_or_default().to_owned();
+            let sha = body.get("sha").and_then(Value::as_str).unwrap_or_default().to_owned();
             state.refs.insert(branch.to_owned(), sha);
             ok(&json!({"ref": name}))
         }
         ("PATCH", p) if p.starts_with("/git/refs/heads/") => {
             let branch = p.strip_prefix("/git/refs/heads/").unwrap_or_default();
-            let sha = body["sha"].as_str().unwrap_or_default().to_owned();
+            let sha = body.get("sha").and_then(Value::as_str).unwrap_or_default().to_owned();
             // Fast-forward only: the new commit's parent is the branch's head.
             let head = state.refs.get(branch).cloned();
             if head.is_none() || state.commits.get(&sha).and_then(|c| c.1.clone()) != head {
@@ -319,11 +361,16 @@ fn route(
             }
         }
         ("POST", "/pulls") => {
-            let number = state.pulls.len() as u64 + 1;
+            let number = (state.pulls.len() as u64).saturating_add(1);
             let mut pull = body.clone();
-            pull["number"] = json!(number);
-            pull["state"] = json!("open");
-            pull["html_url"] = json!(format!("https://github.invalid/pull/{number}"));
+            if let Some(obj) = pull.as_object_mut() {
+                obj.insert("number".to_owned(), json!(number));
+                obj.insert("state".to_owned(), json!("open"));
+                obj.insert(
+                    "html_url".to_owned(),
+                    json!(format!("https://github.invalid/pull/{number}")),
+                );
+            }
             state.pulls.push(pull.clone());
             ok(&pull)
         }
@@ -331,7 +378,12 @@ fn route(
             let number: usize = p.strip_prefix("/pulls/").unwrap_or_default().parse().unwrap_or(0);
             match state.pulls.get_mut(number.wrapping_sub(1)) {
                 Some(pull) => {
-                    pull["state"] = body["state"].clone();
+                    if let Some(obj) = pull.as_object_mut() {
+                        obj.insert(
+                            "state".to_owned(),
+                            body.get("state").cloned().unwrap_or(Value::Null),
+                        );
+                    }
                     ok(pull)
                 }
                 None => missing(),

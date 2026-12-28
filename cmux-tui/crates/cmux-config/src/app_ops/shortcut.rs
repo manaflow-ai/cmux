@@ -109,7 +109,7 @@ pub fn parse(value: &Value) -> Option<Binding> {
     match value {
         Value::Null => Some(Binding::Unbound),
         Value::String(text) => {
-            if UNBOUND_TOKENS.contains(&trim_spaces(text).to_lowercase().as_str()) {
+            if is_unbound_token(trim_spaces(text)) {
                 return Some(Binding::Unbound);
             }
             parse_stroke(text).map(Binding::Stroke)
@@ -178,25 +178,51 @@ pub fn config_value(binding: &Binding) -> Value {
     }
 }
 
+fn is_unbound_token(trimmed: &str) -> bool {
+    UNBOUND_TOKENS.iter().any(|token| trimmed.eq_ignore_ascii_case(token))
+}
+
 /// Parses `cmd+shift+p` (or `⌘⇧`-style modifier tokens) joined by `+`.
 pub fn parse_stroke(text: &str) -> Option<Stroke> {
-    let mut parts: Vec<&str> = text.split('+').collect();
-    let mut key_token = *parts.last()?;
-    // `cmd++` means the plus key.
-    if key_token.is_empty() && parts.len() >= 2 && parts[parts.len() - 2].is_empty() {
-        parts.pop();
-        key_token = "+";
-    }
+    let (modifiers_text, key_token) = if text == "+" {
+        ("", "+")
+    } else if let Some(head) = text.strip_suffix("++") {
+        (head, "+")
+    } else if let Some((head, key)) = text.rsplit_once('+') {
+        (head, key)
+    } else {
+        ("", text)
+    };
     let mut stroke =
         Stroke { key: String::new(), command: false, shift: false, option: false, control: false };
-    for modifier in &parts[..parts.len() - 1] {
-        match trim_spaces(modifier).to_lowercase().as_str() {
-            "cmd" | "command" | "⌘" => stroke.command = true,
-            "shift" | "⇧" => stroke.shift = true,
-            "opt" | "option" | "alt" | "⌥" => stroke.option = true,
-            "ctrl" | "control" | "ctl" | "⌃" => stroke.control = true,
-            "" => {}
-            _ => return None,
+    if !modifiers_text.is_empty() {
+        for modifier in modifiers_text.split('+') {
+            let trimmed = trim_spaces(modifier);
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.eq_ignore_ascii_case("cmd")
+                || trimmed.eq_ignore_ascii_case("command")
+                || trimmed == "⌘"
+            {
+                stroke.command = true;
+            } else if trimmed.eq_ignore_ascii_case("shift") || trimmed == "⇧" {
+                stroke.shift = true;
+            } else if trimmed.eq_ignore_ascii_case("opt")
+                || trimmed.eq_ignore_ascii_case("option")
+                || trimmed.eq_ignore_ascii_case("alt")
+                || trimmed == "⌥"
+            {
+                stroke.option = true;
+            } else if trimmed.eq_ignore_ascii_case("ctrl")
+                || trimmed.eq_ignore_ascii_case("control")
+                || trimmed.eq_ignore_ascii_case("ctl")
+                || trimmed == "⌃"
+            {
+                stroke.control = true;
+            } else {
+                return None;
+            }
         }
     }
     stroke.key = key_equivalent(key_token)?;
@@ -228,52 +254,134 @@ pub fn key_equivalent(raw_token: &str) -> Option<String> {
     if trimmed.is_empty() {
         return (raw_token == " ").then(|| " ".to_owned());
     }
-    let lowered = trimmed.to_lowercase();
-    let named = match lowered.as_str() {
-        "left" | "arrowleft" | "leftarrow" | "←" => function_key(LEFT),
-        "right" | "arrowright" | "rightarrow" | "→" => function_key(RIGHT),
-        "up" | "arrowup" | "uparrow" | "↑" => function_key(UP),
-        "down" | "arrowdown" | "downarrow" | "↓" => function_key(DOWN),
-        "tab" | "⇥" => "\t".to_owned(),
-        "return" | "enter" | "↩" => "\r".to_owned(),
-        "escape" | "esc" | "⎋" => "\u{1B}".to_owned(),
-        "delete" | "backspace" | "⌫" => "\u{8}".to_owned(),
-        "space" | "spacebar" | "<space>" => " ".to_owned(),
-        "comma" => ",".to_owned(),
-        "period" | "dot" => ".".to_owned(),
-        "slash" => "/".to_owned(),
-        "backslash" => "\\".to_owned(),
-        "semicolon" => ";".to_owned(),
-        "quote" | "apostrophe" => "'".to_owned(),
-        "backtick" | "grave" => "`".to_owned(),
-        "minus" | "hyphen" => "-".to_owned(),
-        "plus" | "equals" => "=".to_owned(),
-        "leftbracket" | "openbracket" => "[".to_owned(),
-        "rightbracket" | "closebracket" => "]".to_owned(),
-        "home" => function_key(HOME),
-        "end" => function_key(END),
-        "pageup" => function_key(PAGE_UP),
-        "pagedown" => function_key(PAGE_DOWN),
-        _ => {
-            if let Some(number) = lowered.strip_prefix('f').and_then(swift_int)
-                && (1..=20).contains(&number)
-            {
-                return Some(function_key(F1 + number - 1));
-            }
-            // One character as a person sees it (Swift's `count`: grapheme clusters).
-            if lowered.graphemes(true).count() != 1 {
-                return None;
-            }
-            return Some(lowered);
+    if let Some(named) = named_key_equivalent(trimmed) {
+        return Some(named);
+    }
+    if trimmed.is_ascii() {
+        if let Some(digits) = trimmed.strip_prefix(['f', 'F'])
+            && let Some(number) = swift_int(digits)
+            && (1..=20).contains(&number)
+        {
+            return Some(function_key(F1 + number - 1));
         }
-    };
-    Some(named)
+        return (trimmed.len() == 1).then(|| trimmed.to_ascii_lowercase());
+    }
+    let lowered = trimmed.to_lowercase();
+    if let Some(named) = named_key_equivalent(&lowered) {
+        return Some(named);
+    }
+    if let Some(number) = lowered.strip_prefix('f').and_then(swift_int)
+        && (1..=20).contains(&number)
+    {
+        return Some(function_key(F1 + number - 1));
+    }
+    // One character as a person sees it (Swift's `count`: grapheme clusters).
+    (lowered.graphemes(true).count() == 1).then_some(lowered)
+}
+
+fn named_key_equivalent(token: &str) -> Option<String> {
+    if token.eq_ignore_ascii_case("left")
+        || token.eq_ignore_ascii_case("arrowleft")
+        || token.eq_ignore_ascii_case("leftarrow")
+        || token == "←"
+    {
+        return Some(function_key(LEFT));
+    }
+    if token.eq_ignore_ascii_case("right")
+        || token.eq_ignore_ascii_case("arrowright")
+        || token.eq_ignore_ascii_case("rightarrow")
+        || token == "→"
+    {
+        return Some(function_key(RIGHT));
+    }
+    if token.eq_ignore_ascii_case("up")
+        || token.eq_ignore_ascii_case("arrowup")
+        || token.eq_ignore_ascii_case("uparrow")
+        || token == "↑"
+    {
+        return Some(function_key(UP));
+    }
+    if token.eq_ignore_ascii_case("down")
+        || token.eq_ignore_ascii_case("arrowdown")
+        || token.eq_ignore_ascii_case("downarrow")
+        || token == "↓"
+    {
+        return Some(function_key(DOWN));
+    }
+    if token.eq_ignore_ascii_case("tab") || token == "⇥" {
+        return Some("\t".to_owned());
+    }
+    if token.eq_ignore_ascii_case("return") || token.eq_ignore_ascii_case("enter") || token == "↩"
+    {
+        return Some("\r".to_owned());
+    }
+    if token.eq_ignore_ascii_case("escape") || token.eq_ignore_ascii_case("esc") || token == "⎋" {
+        return Some("\u{1B}".to_owned());
+    }
+    if token.eq_ignore_ascii_case("delete")
+        || token.eq_ignore_ascii_case("backspace")
+        || token == "⌫"
+    {
+        return Some("\u{8}".to_owned());
+    }
+    if token.eq_ignore_ascii_case("space")
+        || token.eq_ignore_ascii_case("spacebar")
+        || token.eq_ignore_ascii_case("<space>")
+    {
+        return Some(" ".to_owned());
+    }
+    if token.eq_ignore_ascii_case("comma") {
+        return Some(",".to_owned());
+    }
+    if token.eq_ignore_ascii_case("period") || token.eq_ignore_ascii_case("dot") {
+        return Some(".".to_owned());
+    }
+    if token.eq_ignore_ascii_case("slash") {
+        return Some("/".to_owned());
+    }
+    if token.eq_ignore_ascii_case("backslash") {
+        return Some("\\".to_owned());
+    }
+    if token.eq_ignore_ascii_case("semicolon") {
+        return Some(";".to_owned());
+    }
+    if token.eq_ignore_ascii_case("quote") || token.eq_ignore_ascii_case("apostrophe") {
+        return Some("'".to_owned());
+    }
+    if token.eq_ignore_ascii_case("backtick") || token.eq_ignore_ascii_case("grave") {
+        return Some("`".to_owned());
+    }
+    if token.eq_ignore_ascii_case("minus") || token.eq_ignore_ascii_case("hyphen") {
+        return Some("-".to_owned());
+    }
+    if token.eq_ignore_ascii_case("plus") || token.eq_ignore_ascii_case("equals") {
+        return Some("=".to_owned());
+    }
+    if token.eq_ignore_ascii_case("leftbracket") || token.eq_ignore_ascii_case("openbracket") {
+        return Some("[".to_owned());
+    }
+    if token.eq_ignore_ascii_case("rightbracket") || token.eq_ignore_ascii_case("closebracket") {
+        return Some("]".to_owned());
+    }
+    if token.eq_ignore_ascii_case("home") {
+        return Some(function_key(HOME));
+    }
+    if token.eq_ignore_ascii_case("end") {
+        return Some(function_key(END));
+    }
+    if token.eq_ignore_ascii_case("pageup") {
+        return Some(function_key(PAGE_UP));
+    }
+    if token.eq_ignore_ascii_case("pagedown") {
+        return Some(function_key(PAGE_DOWN));
+    }
+    None
 }
 
 /// The config string for a stroke (`cmd+shift+p`), as the Settings writer
 /// stores it.
 pub fn config_string(stroke: &Stroke) -> String {
-    let mut parts: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(24);
     for (on, name) in [
         (stroke.command, "cmd"),
         (stroke.shift, "shift"),
@@ -281,15 +389,16 @@ pub fn config_string(stroke: &Stroke) -> String {
         (stroke.control, "ctrl"),
     ] {
         if on {
-            parts.push(name.to_owned());
+            out.push_str(name);
+            out.push('+');
         }
     }
-    parts.push(config_token(&stroke.key));
-    parts.join("+")
+    push_config_token(&stroke.key, &mut out);
+    out
 }
 
-/// The config token for a key-equivalent character.
-pub fn config_token(key: &str) -> String {
+fn push_config_token(key: &str, out: &mut String) {
+    use std::fmt::Write as _;
     let named = match key {
         "\t" => Some("tab"),
         "\r" => Some("return"),
@@ -300,7 +409,8 @@ pub fn config_token(key: &str) -> String {
         _ => None,
     };
     if let Some(name) = named {
-        return name.to_owned();
+        out.push_str(name);
+        return;
     }
     let mut chars = key.chars();
     if let (Some(scalar), None) = (chars.next(), chars.next()) {
@@ -317,13 +427,22 @@ pub fn config_token(key: &str) -> String {
             _ => None,
         };
         if let Some(name) = name {
-            return name.to_owned();
+            out.push_str(name);
+            return;
         }
         if (F1..=F1 + 19).contains(&code) {
-            return format!("f{}", code - F1 + 1);
+            let _ = write!(out, "f{}", code - F1 + 1);
+            return;
         }
     }
-    key.to_owned()
+    out.push_str(key);
+}
+
+/// The config token for a key-equivalent character.
+pub fn config_token(key: &str) -> String {
+    let mut out = String::new();
+    push_config_token(key, &mut out);
+    out
 }
 
 /// A stroke as its wire object.

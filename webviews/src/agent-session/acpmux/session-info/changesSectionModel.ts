@@ -1,3 +1,4 @@
+import { intl } from "../../../ui/intl";
 import { pullRequestStateSince, type HeaderPullRequest } from "../header/headerState";
 import type { SummaryPullRequest } from "../summary/sessionSummary";
 import type { PullRequestGlyphState } from "./pullRequestGlyphModel";
@@ -54,7 +55,7 @@ export const ABBREVIATE_FROM = 10_000;
 /** A row count (lines, comments, failing checks) short enough for a narrow row: 1,284, then 12.3K,
  *  4.6M ... 9Q. Below 10,000 the number is exact; above it, screen readers get the exact one. */
 export function formatCount(count: number): string {
-  if (count < ABBREVIATE_FROM) return count.toLocaleString();
+  if (count < ABBREVIATE_FROM) return intl.NumberFormat().format(count);
   const units = ["K", "M", "B", "T", "Q"];
   let value = count;
   let unit = "";

@@ -66,7 +66,9 @@ function save(all: Record<string, StartMode | null>): void {
   memory = all;
   version += 1;
   try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(all));
+    const store = globalThis.localStorage;
+    const raw = JSON.stringify(all);
+    if (store && store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // Storage unavailable: this page keeps them.
   }

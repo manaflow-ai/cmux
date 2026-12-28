@@ -128,7 +128,7 @@ pub async fn move_now(session: &str, to: Place) -> Value {
         .args(crate::tool_env::chief_move_args(&words))
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null());
-    let output = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {
+    let output = match crate::timeout(MOVE_LIMIT, command.output()).await {
         Err(_) => return failed(format!("`cmux {}` took over 21 minutes", words.join(" "))),
         Ok(Err(e)) => return failed(format!("could not run cmux: {e}")),
         Ok(Ok(output)) => output,

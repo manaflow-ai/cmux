@@ -43,7 +43,11 @@ pub(super) struct Deframer {
 impl Deframer {
     pub(super) fn push(&mut self, bytes: &[u8]) {
         if self.start > 0 {
-            self.buf.drain(..self.start);
+            if self.start >= self.buf.len() {
+                self.buf.clear();
+            } else {
+                self.buf.drain(..self.start);
+            }
             self.start = 0;
         }
         self.buf.extend_from_slice(bytes);

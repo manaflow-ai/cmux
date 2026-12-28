@@ -26,8 +26,8 @@ enum SettingsHandlers {
             try context.services.settingsWindow.show(section: nil, focus: focus, route: route)
             return .done
         }, refuse: { [weak registry] in registry?.refuse(thrown: $0) })
-        registry.bind("palette.openCmuxSettingsFile", run: { _ in try openCmuxConfig(context) })
-        registry.bind("palette.openGhosttySettings", run: { _ in try openGhosttyConfig(context) })
+        registry.bind("palette.openCmuxSettingsFile", run: { _ in openCmuxConfig(context) })
+        registry.bind("palette.openGhosttySettings", run: { _ in openGhosttyConfig(context) })
         // R92: Settings > Terminal shows the Ghostty config diagnostics.
         registry.bind("ghostty.showDiagnostics", run: { invocation in
             try context.services.settingsWindow.show(section: .terminal, focus: invocation.allowsViewChange)
@@ -137,42 +137,36 @@ enum SettingsHandlers {
         return settings
     }
 
-    /// Opens cmux-next.json in the default editor, creating an empty one first.
-    static func openCmuxConfig(_ context: AppActionContext) throws {
+    /// Opens cmux-next.json in the default editor, creating an empty one off the main actor first.
+    static func openCmuxConfig(_ context: AppActionContext) {
         let url = context.services.settings?.file.url ?? CmuxConfigFile.defaultURL()
-        try openCreatingIfMissing(url, contents: "{\n}\n", context)
+        context.services.registry.trackOrRefuse(Task {
+            do { try await Self.ensureFileExists(url, contents: "{\n}\n"); try context.open(url); return nil }
+            catch { return ActionWorkFailure(RefusalStrings.describe(error)) }
+        })
     }
 
-    /// Opens Ghostty's config (terminal fonts, colors, keybinds), which cmux
-    /// reads for every terminal: the file Ghostty.app would open
-    /// (`GhosttyRuntime.editableConfigPath`), so a user whose config is
-    /// `config.ghostty` or in Application Support gets that file, not a new
-    /// empty `~/.config/ghostty/config` (R92). It opens in cmux's code editor,
-    /// editable: no app may claim a `.ghostty` file, and then the system open
-    /// refused it ("Could not open file").
-    private static func openGhosttyConfig(_ context: AppActionContext) throws {
+    /// Opens Ghostty's config (`GhosttyRuntime.editableConfigPath`, R92) in cmux's code editor, creating it off-main if missing.
+    private static func openGhosttyConfig(_ context: AppActionContext) {
         let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config")
-        let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
-            ?? base.appending(path: "ghostty/config")
-        try createIfMissing(url, contents: "")
-        let urls = GhosttyRuntime.configFilesToOpen(own: url, loaded: GhosttyRuntime.shared.loadedConfigFiles) // and the classic layer (R92)
-        // With no window to open it in (or a top page covering the panes), the system open is the only way.
-        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try urls.forEach { try context.open($0) } }
-        urls.forEach { context.services.linkOpener.openFile($0, from: pane, asText: true, besideChat: true) }
+        let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) } ?? base.appending(path: "ghostty/config")
+        context.services.registry.trackOrRefuse(Task {
+            do { try await Self.ensureFileExists(url, contents: "") } catch { return ActionWorkFailure(RefusalStrings.describe(error)) }
+            let urls = GhosttyRuntime.configFilesToOpen(own: url, loaded: GhosttyRuntime.shared.loadedConfigFiles)
+            guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else {
+                do { try urls.forEach { try context.open($0) }; return nil } catch { return ActionWorkFailure(RefusalStrings.describe(error)) }
+            }
+            urls.forEach { context.services.linkOpener.openFile($0, from: pane, asText: true, besideChat: true) }
+            return nil
+        })
     }
 
-    private static func openCreatingIfMissing(_ url: URL, contents: String, _ context: AppActionContext) throws {
-        try createIfMissing(url, contents: contents)
-        try context.open(url)
-    }
-
-    private static func createIfMissing(_ url: URL, contents: String) throws {
-        let manager = FileManager.default
-        if !manager.fileExists(atPath: url.path) {
-            try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(contents.utf8).write(to: url, options: .withoutOverwriting)
-        }
+    @concurrent private nonisolated static func ensureFileExists(_ url: URL, contents: String) async throws {
+        let manager = FileManager.checked
+        guard !manager.fileExists(atPath: url.path) else { return }
+        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(contents.utf8).blockingWrite(to: url, options: .withoutOverwriting)
     }
 
     /// Writes a boolean setting at a dotted cmux-next.json path. Without `on`,

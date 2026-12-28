@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use cmux_forum_hosted::{FeedEvent, StateFilter, Thread, ThreadCache, ThreadState};
 use common::event;

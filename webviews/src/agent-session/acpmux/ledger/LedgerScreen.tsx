@@ -16,7 +16,7 @@
 // `acpmux ledger --csv` prints, for an audit or a spreadsheet. Save writes the same range and
 // grouping to a file through the host's save panel, as that CSV or as JSON (`ledgerJson`): every
 // session, read again at acpmux's most when the page holds only the top ones.
-import React, { memo, useCallback, useEffect, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../../ui/Menu";
 import { Select } from "../../../ui/Select";
 import { Tabs, TabsList, TabsTrigger } from "../../../ui/Tabs";
@@ -92,6 +92,40 @@ type Props = {
   cache?: LedgerCache;
 };
 
+function runCopyText(copy: (text: string) => Promise<boolean>, text: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copy(text));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+async function runLedgerSave(
+  fetchAll: (() => Promise<unknown>) | undefined,
+  fallback: LedgerReply,
+  kind: LedgerExportKind,
+  range: LedgerRange,
+  group: LedgerGroup,
+  save: NonNullable<Props["save"]>,
+  isCurrent: () => boolean,
+): Promise<{ outcome: SaveWord | undefined; shortfall?: { shown: number; total: number } } | null> {
+  try {
+    const data = fetchAll ? readLedger(await fetchAll()) : fallback;
+    if (!isCurrent()) return null;
+    const text = kind === "csv" ? ledgerCsv(data, group) : ledgerJson(data, range, group);
+    const outcome = await save(text, ledgerFileName(data, range, group), kind);
+    if (!isCurrent()) return null;
+    const shortfall = ledgerShortfall(data, group);
+    return {
+      outcome: outcome === "cancelled" ? undefined : outcome,
+      ...(shortfall ? { shortfall } : {}),
+    };
+  } catch {
+    if (!isCurrent()) return null;
+    return { outcome: "failed" };
+  }
+}
+
 export function LedgerScreen({
   load,
   openSession,
@@ -124,8 +158,25 @@ export function LedgerScreen({
     shortfall?: { shown: number; total: number };
   }>();
   const request = useRef(0);
+  const copyRequest = useRef(0);
+  const saveRequest = useRef(0);
+  const mounted = useRef(true);
   const loadRef = useRef(load);
-  loadRef.current = load;
+  useLayoutEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      copyRequest.current += 1;
+      saveRequest.current += 1;
+    };
+  }, []);
+  useEffect(() => {
+    copyRequest.current += 1;
+    saveRequest.current += 1;
+  }, [range, group]);
 
   const read = useCallback(
     (which: LedgerRange) => {
@@ -172,9 +223,16 @@ export function LedgerScreen({
   const copyCsv =
     copy && state.phase === "ready" && reply && lines.length > 0
       ? () => {
-          copy(ledgerCsv(reply, group)).then(
-            (ok) => setCopied({ ok, of: reply, group }),
-            () => setCopied({ ok: false, of: reply, group }),
+          const id = ++copyRequest.current;
+          void runCopyText(copy, ledgerCsv(reply, group)).then(
+            (ok) => {
+              if (!mounted.current || copyRequest.current !== id) return;
+              setCopied({ ok, of: reply, group });
+            },
+            () => {
+              if (!mounted.current || copyRequest.current !== id) return;
+              setCopied({ ok: false, of: reply, group });
+            },
           );
         }
       : undefined;
@@ -185,25 +243,21 @@ export function LedgerScreen({
   const saveFile =
     save && state.phase === "ready" && reply && lines.length > 0
       ? async (kind: LedgerExportKind) => {
-          const done = (outcome: SaveWord | undefined, shortfall?: { shown: number; total: number }) =>
-            setLastSave(outcome ? { range, group, outcome, ...(shortfall ? { shortfall } : {}) } : undefined);
-          try {
-            // The page holds the top sessions only: the file reads them all, for the same range.
-            const data =
-              group === "session" && reply.totals.sessions > reply.rows.length
-                ? readLedger(
-                    await loadRef.current(
-                      ledgerParams(range, reply.range.until ?? now ?? Date.now(), LEDGER_EXPORT_LIMIT),
-                    ),
-                  )
-                : reply;
-            const text = kind === "csv" ? ledgerCsv(data, group) : ledgerJson(data, range, group);
-            const outcome = await save(text, ledgerFileName(data, range, group), kind);
-            // A file short of sessions says so, saved or copied: its rows are not the whole range.
-            done(outcome === "cancelled" ? undefined : outcome, ledgerShortfall(data, group));
-          } catch {
-            done("failed");
-          }
+          const id = ++saveRequest.current;
+          const isCurrent = () => mounted.current && saveRequest.current === id;
+          // The page holds the top sessions only: the file reads them all, for the same range.
+          const fetchAll =
+            group === "session" && reply.totals.sessions > reply.rows.length
+              ? () => loadRef.current(ledgerParams(range, reply.range.until ?? now ?? Date.now(), LEDGER_EXPORT_LIMIT))
+              : undefined;
+          const result = await runLedgerSave(fetchAll, reply, kind, range, group, save, isCurrent);
+          if (!result || !isCurrent()) return;
+          // A file short of sessions says so, saved or copied: its rows are not the whole range.
+          setLastSave(
+            result.outcome
+              ? { range, group, outcome: result.outcome, ...(result.shortfall ? { shortfall: result.shortfall } : {}) }
+              : undefined,
+          );
         }
       : undefined;
   const fromCache = reply ? cacheShare(reply.totals) : undefined;
@@ -251,13 +305,23 @@ export function LedgerScreen({
         </Tabs>
         <span className="cst-fill" />
         {copy && (
-          <button type="button" className="cst-link" disabled={!copyCsv} onClick={copyCsv}>
+          <button
+            type="button"
+            className="cst-link"
+            disabled={!(state.phase === "ready" && reply && lines.length > 0)}
+            onClick={copyCsv}
+          >
             {t("ledger.copyCsv")}
           </button>
         )}
         {save && (
           <Menu {...(initialSaveOpen ? { open: true } : {})}>
-            <MenuButton className="cst-link" data-menu="costs-save" label={t("ledger.export")} disabled={!saveFile}>
+            <MenuButton
+              className="cst-link"
+              data-menu="costs-save"
+              label={t("ledger.export")}
+              disabled={!(state.phase === "ready" && reply && lines.length > 0)}
+            >
               {t("ledger.export")}
             </MenuButton>
             <MenuPopup side="bottom" align="end" className="acpmux-quick-menu" label={t("ledger.export")}>

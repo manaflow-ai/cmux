@@ -275,6 +275,37 @@ struct BackdropPlacementMathTests {
         #expect(backdrop.previewPlacement == nil && backdrop.placement == nil)
         #expect(overlay.superview == nil)
 
+        // Modified Return/Esc do not finish or cancel; focus loss ends an active drag cleanly.
+        overlay = try open()
+        let cmdRet = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                                                   windowNumber: shown.window.windowNumber, context: nil, characters: "",
+                                                   charactersIgnoringModifiers: "", isARepeat: false, keyCode: 36))
+        let optEsc = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.option], timestamp: 0,
+                                                   windowNumber: shown.window.windowNumber, context: nil, characters: "",
+                                                   charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53))
+        overlay.keyDown(with: cmdRet)
+        overlay.keyDown(with: optEsc)
+        #expect(overlay.superview != nil && saved.isEmpty)
+
+        let downPt = CGPoint(x: 40, y: 40)
+        let ctrlDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: downPt, modifierFlags: [.control], timestamp: 0,
+                                                       windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        overlay.mouseDown(with: ctrlDown)
+        #expect(overlay.lastPoint == nil)
+
+        let plainDown = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: downPt, modifierFlags: [], timestamp: 0,
+                                                        windowNumber: shown.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        overlay.mouseDown(with: plainDown)
+        #expect(overlay.lastPoint != nil)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        #expect(overlay.lastPoint == nil)
+
+        // Detaching mid-drag clears drag state and cancels.
+        overlay.mouseDown(with: plainDown)
+        #expect(overlay.lastPoint != nil)
+        overlay.removeFromSuperview()
+        #expect(overlay.lastPoint == nil)
+
         // Return: written once, even pressed again.
         overlay = try open()
         overlay.show(fit)

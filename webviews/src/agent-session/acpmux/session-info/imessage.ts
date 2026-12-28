@@ -68,25 +68,30 @@ export function useIMessage(enabled = true): IMessageView | undefined {
     live.current = false;
     revision.current++;
   }, []);
-  const request = useCallback(async (action: IMessageAction | "status") => {
+  const request = useCallback((action: IMessageAction | "status") => {
     const id = ++revision.current;
-    try {
-      let next = await postNative<IMessageData>(`imessage.${action}`);
-      if (!live.current || id !== revision.current) return;
-      if (next.status === "connected" && opened.current && action !== "threads")
-        next = await postNative<IMessageData>("imessage.threads");
-      if (live.current && id === revision.current) {
-        // Messages has not made its database yet ("missing"): the list is read again on its own, so
-        // opening Messages is all the person does; no Retry.
-        setReadFailed(next.status === "connected" && next.error && opened.current ? { action: "threads" } : undefined);
-        setData(next);
-      }
-    } catch {
-      if (!live.current || id !== revision.current) return;
-      // A read keeps what it showed (a thread list a moment old beats an empty one) and asks again.
-      if (action === "status" || action === "threads") setReadFailed({ action });
-      else setData((was) => ({ ...was, threads: [], error: "unavailable" }));
-    }
+    return runIMessageRequest(
+      async () => {
+        let next = await postNative<IMessageData>(`imessage.${action}`);
+        if (!live.current || id !== revision.current) return;
+        if (next.status === "connected" && opened.current && action !== "threads")
+          next = await postNative<IMessageData>("imessage.threads");
+        if (live.current && id === revision.current) {
+          // Messages has not made its database yet ("missing"): the list is read again on its own, so
+          // opening Messages is all the person does; no Retry.
+          setReadFailed(
+            next.status === "connected" && next.error && opened.current ? { action: "threads" } : undefined,
+          );
+          setData(next);
+        }
+      },
+      () => {
+        if (!live.current || id !== revision.current) return;
+        // A read keeps what it showed (a thread list a moment old beats an empty one) and asks again.
+        if (action === "status" || action === "threads") setReadFailed({ action });
+        else setData((was) => ({ ...was, threads: [], error: "unavailable" }));
+      },
+    );
   }, []);
   useEffect(() => {
     if (!enabled || !supported) return;
@@ -107,11 +112,7 @@ export function useIMessage(enabled = true): IMessageView | undefined {
       opened.current = action !== "disconnect";
       setExpanded(opened.current);
       setBusy(true);
-      try {
-        await request(action);
-      } finally {
-        setBusy(false);
-      }
+      await request(action).finally(() => setBusy(false));
     },
     [request],
   );
@@ -136,4 +137,12 @@ export function useIMessage(enabled = true): IMessageView | undefined {
     () => (enabled && supported ? { data, busy, expanded, toggle, perform, stillTrying } : undefined),
     [enabled, supported, data, busy, expanded, toggle, perform, stillTrying],
   );
+}
+
+async function runIMessageRequest(work: () => Promise<void>, onError: () => void): Promise<void> {
+  try {
+    await work();
+  } catch {
+    onError();
+  }
 }

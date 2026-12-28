@@ -217,6 +217,7 @@ export const MessageRow = memo(
       <RevealedMarkdown
         text={row.text ?? ""}
         streaming={row.streaming === true}
+        allowShrink={row.trimmed === true}
         githubRepository={githubRepository}
         messageAt={row.at}
         artifactIdentity={row.id}

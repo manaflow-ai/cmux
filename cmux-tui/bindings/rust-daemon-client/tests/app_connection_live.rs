@@ -9,7 +9,6 @@
 //! `cmux-tui-sdks.yml` live conformance job sets it). Without the variable the
 //! test reports the skip and passes.
 // The install key reaches the owner only on Unix (cmux-tui local_owner.rs).
-#![cfg(unix)]
 
 use cmux_daemon_client::cmux;
 use cmux_daemon_client::launcher::Launcher;

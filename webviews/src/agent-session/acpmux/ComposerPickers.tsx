@@ -16,10 +16,10 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
+import { canShowQuickAccount } from "./peerAccountSwitch";
 import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
-import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
@@ -48,12 +48,12 @@ import { useCloudModePick } from "./cloudModePick";
 import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "./model";
 import { useComposerContribution } from "./composer/extensionCommands";
 import { modelPickerLayoutFrom } from "./composer/modelPickerLayoutFrom";
-import { EffortPicker, type SpeedSection } from "./EffortPicker";
+import { EffortPicker } from "./EffortPicker";
 import { useComposerLook } from "./composerLook";
 import { pendingSpeed } from "./pendingSpeed";
 import { fastModeIsOn, nextFastModeValue } from "./fastModeState";
 import { type StringKey, useT } from "./i18n";
-import { ModelPicker } from "./ModelPicker";
+import { LazyModelPicker } from "./LazyModelPicker";
 import { CLAUDE_STDIO_KIND, pickerFaceHarness } from "./modelPickerModel";
 import { AgentOptionsMenu } from "./AgentOptionsMenu";
 import { OnNewTab } from "./newTabComposer";
@@ -132,6 +132,7 @@ import {
   useStartMode,
 } from "./startMode";
 import { chipProbe } from "./chipProbe";
+
 import { rememberNewChatMode, useNewChatModes } from "./newChatMode";
 import { modeBucket } from "./pane/modeBucket";
 import { harnessAccess, harnessModeRows } from "./harnessAccess";
@@ -266,6 +267,14 @@ type Props = {
   startLevel?: { harness: string; value: string };
 };
 
+function useTargetSet(key: string): ReadonlySet<string> {
+  return useMemo(() => new Set(key ? key.split("\u0000") : []), [key]);
+}
+
+function recordChipProbe(last: Record<string, unknown>): void {
+  chipProbe.last = last;
+}
+
 /// The composer bar's controls after +: one model button naming model and effort (tooltip shows context used; menu holds Effort, More models, Account, Fast mode), the permission mode (warning color when it skips approvals) and a Plan/Build toggle. Each shows only when the agent offers it.
 /// No context ring (hq#1957 item 15): running state shows on Send/Stop alone.
 export function ComposerPickers({
@@ -322,7 +331,8 @@ export function ComposerPickers({
       ),
     [pickerCatalogIn, t, v2Agent, v2Model, includedAll],
   );
-  const lastFastValue = useRef<{ scope: string; value: string } | undefined>(undefined);
+  const [lastFastValue, setLastFastValue] = useState<{ scope: string; value: string } | undefined>(undefined);
+  const [heldPick, setHeldPick] = useState<{ harness: string; value: string }>();
   // Context usage rides on the model chip's tooltip unless hidden (composerSettings.ts).
   // The model button is the row's one model control (Leo 2026-10-20; Austin 2026-12-21, after cmux#82027 split effort out to match the iPhone: one picker on the Mac, never two): it names model and effort ("Opus 5.5  Medium") and opens the compact menu (Effort, More models, Account, and Fast mode when freely toggleable). Paid or non-toggleable Fast stays in the model menu.
   const { showContextUsage, harnessSwitch, reasoningSlider, reasoningSliderStyle } = useComposerSettings();
@@ -497,10 +507,18 @@ export function ComposerPickers({
   const currentId = summary?.modes?.currentModeId;
   const planning = plan !== undefined && currentId === plan.id;
   // Leaving Plan returns to this session's previous permission mode, never another session's.
-  const lastMode = useRef<{ sessionId?: string; mode?: string }>({});
-  if (lastMode.current.sessionId !== summary?.sessionId) lastMode.current = { sessionId: summary?.sessionId };
-  if (currentId && !planning) lastMode.current.mode = currentId;
-  const mode = modes.find((choice) => choice.id === (planning ? lastMode.current.mode : currentId));
+  const [lastMode, setLastMode] = useState<{ sessionId?: string; mode?: string }>(() => ({
+    sessionId: summary?.sessionId,
+    ...(currentId && !planning ? { mode: currentId } : {}),
+  }));
+  const nextLastMode =
+    lastMode.sessionId !== summary?.sessionId
+      ? { sessionId: summary?.sessionId, ...(currentId && !planning ? { mode: currentId } : {}) }
+      : currentId && !planning && lastMode.mode !== currentId
+        ? { sessionId: summary?.sessionId, mode: currentId }
+        : lastMode;
+  if (nextLastMode !== lastMode) setLastMode(nextLastMode);
+  const mode = modes.find((choice) => choice.id === (planning ? nextLastMode.mode : currentId));
   // With no Plan toggle drawn (the app's composer: + menu's Plan row, /plan, Toggle Plan Mode), the Mode chip is the only place saying the chat runs Plan, so it names Plan.
   const planFace = planning && !showPlan ? plan : undefined;
   const effort = summary?.configOptions?.find(isEffortOption);
@@ -585,19 +603,7 @@ export function ComposerPickers({
   // session offers the switch (heldOptions.ts `heldOptionPick`); the row shows where the harness's last
   // session listed it or a pick holds it (harnessSwitch.ts).
   const ultracodeOption = summary?.configOptions?.find((option) => option.id === ULTRACODE);
-  const ultracode: SpeedSection | undefined =
-    ultracodeOption && efforts.some((choice) => choice.id === "xhigh")
-      ? {
-          title: t("effort.level.ultracode"),
-          choices: [
-            { id: "on", name: t("picker.on"), description: t("effort.ultracodeDetail") },
-            { id: "off", name: t("picker.off") },
-          ],
-          current: ultracodeOption.currentValue,
-          on: "on",
-          onPick: (value) => onEffort(effort?.id ?? "effort", value === "on" ? "ultracode" : "xhigh"),
-        }
-      : undefined;
+  const ultracodeOffered = ultracodeOption !== undefined && efforts.some((choice) => choice.id === "xhigh");
   const fastOption = snapshot.summary?.configOptions?.find(isFastModeOption) ?? pendingSpeed(snapshot, catalogModel);
   const fastOn =
     fastOption?.options.find((option) => /^(on|true|enabled)$/i.test(option.value)) ?? fastOption?.options[1];
@@ -727,7 +733,7 @@ export function ComposerPickers({
   const forkTargets = forks ? switchTargets(snapshot.catalog, summary?.harness) : [];
   // One set per target list, so the menus' lists are not rebuilt every render.
   const targetsKey = forkTargets.map((target) => target.id).join("\u0000");
-  const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\u0000") : []), [targetsKey]);
+  const targetSet = useTargetSet(targetsKey);
   useEffect(() => {
     if (!forks || !sessionId) return;
     return () => clearHeldFork(sessionId);
@@ -1059,10 +1065,14 @@ export function ComposerPickers({
   // Keep an on tier only for this chat and option: ComposerPickers stays mounted across chat
   // switches, so a plain/off chat must not inherit another's tier.
   const fastScope = `${summary?.sessionId ?? `new:${chipHarness ?? ""}`}\u0000${chipHarness ?? ""}\u0000${fastOption?.id ?? ""}`;
-  const rememberedFastValue = lastFastValue.current?.scope === fastScope ? lastFastValue.current.value : undefined;
+  const rememberedFastValue = lastFastValue?.scope === fastScope ? lastFastValue.value : undefined;
   useEffect(() => {
     if (fastCurrentValue === undefined || fastCurrentValue === fastOffValue) return;
-    lastFastValue.current = { scope: fastScope, value: fastCurrentValue };
+    setLastFastValue((prev) =>
+      prev?.scope === fastScope && prev.value === fastCurrentValue
+        ? prev
+        : { scope: fastScope, value: fastCurrentValue },
+    );
   }, [fastScope, fastCurrentValue, fastOffValue]);
   const chipEntry = pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness);
   const unreported = shown === undefined && chipHarness !== undefined && (!summary?.sessionId || switching);
@@ -1224,7 +1234,7 @@ export function ComposerPickers({
   const effortDefaulted = effort?.currentValue === "default";
   const effortValue = effort && (effortDefaulted ? defaultEffort : effort.currentValue);
   const effortChoice = efforts.find((choice) => choice.id === effortValue);
-  const ultracodeOn = ultracode !== undefined && ultracode.current === ultracode.on;
+  const ultracodeOn = ultracodeOffered && ultracodeOption?.currentValue === "on";
   // The owning daemon carries the resolved start effort across the attach gap; it clears once
   // options arrive.
   // A Cloud v2 chat whose open session reports no options yet waits the same way: its level is the one Cloud
@@ -1297,7 +1307,6 @@ export function ComposerPickers({
   // catalog levels under acpmux's generic `effort` id, which it resolves to the harness's own option
   // (model_options.rs). A pick goes through `onEffort`; the pane holds it for the session it starts
   // (harnessSwitch.ts pickConfig).
-  const [heldPick, setHeldPick] = useState<{ harness: string; value: string }>();
   useEffect(() => {
     if (!effortAwaited) setHeldPick(undefined);
   }, [effortAwaited]);
@@ -1676,7 +1685,7 @@ export function ComposerPickers({
   })();
   // The access chip's render inputs, for the debug `chat_state` verb (chipProbe.ts).
   useEffect(() => {
-    chipProbe.last = {
+    recordChipProbe({
       chipHarness: chipHarness ?? null,
       summaryHarness: harness ?? null,
       faceHarness: pickerFaceHarness(pickerEntries) ?? null,
@@ -1703,7 +1712,7 @@ export function ComposerPickers({
       startModeName: startModeName ?? null,
       accessModes: accessModes.map((choice) => choice.id),
       pendingAccessModes: pendingAccessModes.map((choice) => choice.id),
-    };
+    });
   });
   // Each side keeps its own (chipMemory.ts `ChipPlace`, cmux#63719): a Cloud chat's level is Cloud's,
   // never the one this Mac's next chat draws. A Cloud start's chips draw Cloud's pick (cloudStartChip
@@ -1742,29 +1751,37 @@ export function ComposerPickers({
       : effortLabel && shortLevelName(effortLabel, t);
   // Compact menu Effort rows: reported levels (Ultracode last where offered), else the held ones
   // before the session reports, picked as their chips pick them.
-  const quickEffort: QuickMenuExtras["effort"] =
+  const quickEffortKind: "reported" | "held" | undefined =
     effort && efforts.length > 1
-      ? {
-          levels: ultracode ? [...efforts, { id: "ultracode", name: ultracode.title }] : efforts,
-          current: ultracodeOn ? "ultracode" : effortValue,
-          onPick: (value) => {
-            pending.current = undefined;
-            onEffort(effort.id, value);
-          },
-          ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
-        }
+      ? "reported"
       : heldLevels.length > 1 && chipHarness && !profileDeclaresNoEffort
-        ? {
-            levels: heldLevels,
-            current: heldValue,
-            onPick: (value) => {
-              pending.current = undefined;
-              setHeldPick({ harness: chipHarness, value });
-              onEffort(heldOption?.id ?? "effort", value);
-            },
-            ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
-          }
+        ? "held"
         : undefined;
+  const quickEffortLevels =
+    quickEffortKind === "reported"
+      ? ultracodeOffered
+        ? [...efforts, { id: "ultracode", name: t("effort.level.ultracode") }]
+        : efforts
+      : quickEffortKind === "held"
+        ? heldLevels
+        : undefined;
+  const quickEffortCurrent =
+    quickEffortKind === "reported"
+      ? ultracodeOn
+        ? "ultracode"
+        : effortValue
+      : quickEffortKind === "held"
+        ? heldValue
+        : undefined;
+  const onPickQuickEffort = (value: string) => {
+    pending.current = undefined;
+    if (quickEffortKind === "reported" && effort) {
+      onEffort(effort.id, value);
+    } else if (quickEffortKind === "held" && chipHarness) {
+      setHeldPick({ harness: chipHarness, value });
+      onEffort(heldOption?.id ?? "effort", value);
+    }
+  };
   // Accounts are this Mac's acpmux routes: another machine's chat or a Cloud chat has none here.
   // Before a session starts (New Tab / fresh chat), `listFamily` / `add` still let the picker list,
   // switch, and add family accounts without colliding on existing route ids.
@@ -1773,23 +1790,19 @@ export function ComposerPickers({
     chipEntry?.family ??
     snapshot.catalog.find((entry) => entry.id === chipHarness)?.family ??
     (chipHarness ? agentKey(chipHarness) : undefined);
-  const quickAccount: QuickMenuExtras["account"] =
-    menuAccountRow &&
-    chatAccounts &&
-    !summary?.host &&
-    summary?.hostKind !== "cloud" &&
-    !onCloud &&
-    snapshot.origin !== "remote" &&
-    snapshot.origin !== "peer" &&
-    // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary) &&
-    (Boolean(summary?.sessionId) || Boolean(chatAccounts.listFamily || chatAccounts.add))
-      ? {
-          ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
-          ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
-          accounts: chatAccounts,
-        }
-      : undefined;
+  const quickAccount: QuickMenuExtras["account"] = canShowQuickAccount({
+    menuAccountRow,
+    chatAccounts,
+    origin: snapshot.origin,
+    onCloud,
+    summary,
+  })
+    ? {
+        ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
+        ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
+        accounts: chatAccounts!,
+      }
+    : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.
   const quickFast: QuickMenuExtras["fast"] =
@@ -1801,7 +1814,16 @@ export function ComposerPickers({
         }
       : undefined;
   const quick: QuickMenuExtras = {
-    ...(quickEffort ? { effort: quickEffort } : {}),
+    ...(quickEffortLevels
+      ? {
+          effort: {
+            levels: quickEffortLevels,
+            current: quickEffortCurrent,
+            onPick: onPickQuickEffort,
+            ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
+          },
+        }
+      : {}),
     ...(quickAccount ? { account: quickAccount } : {}),
     // The sign-in the chat's agent runs on, this Mac or Cloud (cmux#63167).
     ...(summary?.authSource ? { signIn: summary.authSource } : {}),
@@ -1812,14 +1834,16 @@ export function ComposerPickers({
   // The button names the effort after the model ("Opus 5.5  Medium"), short for a narrow row ("Med");
   // before the session reports, the held pick. Studio's look (composerLook.ts) draws effort as its own
   // chip, so the model chip names only the model there.
-  const studioEffort = studio && !held ? quickEffort : undefined;
+  const hasStudioEffort = studio && !held && quickEffortLevels !== undefined;
   // The person's level (Settings row, else saved pick) that the starting model does not offer (acpmux
   // `start.effortUnfit`, hub/start_defaults.rs): the chip keeps naming it, marked, its title naming
   // the level the chat starts on, until they pick or the chat reports (Leo 2026-11-28: "Never silently
   // change the model when reasoning effort is unsupported; show the incompatibility and keep the
   // human's choice."). Cloud's chip names Cloud's level, never this Mac's.
   const startUnfit =
-    awaiting && !opensListed && !effortLabel && !cloudStartChip && !studioEffort ? effortStart?.effortUnfit : undefined;
+    awaiting && !opensListed && !effortLabel && !cloudStartChip && !hasStudioEffort
+      ? effortStart?.effortUnfit
+      : undefined;
   const unfitShown =
     startUnfit &&
     named.id === startUnfit.model &&
@@ -1838,10 +1862,10 @@ export function ComposerPickers({
           start: heldChoice?.name ?? pendingEffort ?? startEffort ?? "",
         })
       : undefined;
-  const quickDetail = studioEffort
+  const quickDetail = hasStudioEffort
     ? undefined
     : (unfitName ?? effortLabel ?? (effortAwaited ? (heldChoice?.name ?? pendingEffort) : undefined));
-  const quickShort = studioEffort
+  const quickShort = hasStudioEffort
     ? undefined
     : unfitName
       ? unfitShortKey
@@ -1893,7 +1917,7 @@ export function ComposerPickers({
   // The chip's logo, name and effort, made once (chipFace.ts): a held other-harness model with its
   // level; else the model this chat runs or starts on, with this chat's level.
   // A Cloud v2 chat's mark is its agent's, never the bridge profile's monogram.
-  const chipMark = isCloudV2Chat({ ...(chipHarness ? { harness: chipHarness } : {}) })
+  const chipMark = isCloudV2Chat(chipHarness ? { harness: chipHarness } : {})
     ? (v2Chip?.mark ?? cloudV2Agent(shown))
     : chipHarness;
   const chipFace = held
@@ -1939,7 +1963,7 @@ export function ComposerPickers({
     <div className="acpmux-chips">
       {claudeConnect.card}
       {picksModel ? (
-        <ModelPicker
+        <LazyModelPicker
           catalog={pickerEntries}
           {...(pickerCatalog?.searchWords ? { searchWords: pickerCatalog.searchWords } : {})}
           harness={pickerHarness}
@@ -2000,7 +2024,7 @@ export function ComposerPickers({
           // Studio's look draws effort as its own chip (studioEffort below); a profile's separate reasoning
           // menu would draw a second ("Medium Medium").
           quick={
-            reasoningMenu && (held || switching || (reasoningMenu === "separate" && studioEffort))
+            reasoningMenu && (held || switching || (reasoningMenu === "separate" && hasStudioEffort))
               ? { ...quick, effort: undefined }
               : quick
           }
@@ -2026,16 +2050,16 @@ export function ComposerPickers({
           </span>
         )
       )}
-      {studioEffort && (
+      {hasStudioEffort && quickEffortLevels && (
         <EffortPicker
           label={t(PICKER_LABELS.effort)}
-          efforts={studioEffort.levels}
-          {...(studioEffort.current ? { current: studioEffort.current } : {})}
-          onPick={studioEffort.onPick}
+          efforts={quickEffortLevels}
+          {...(quickEffortCurrent ? { current: quickEffortCurrent } : {})}
+          onPick={onPickQuickEffort}
           defaulted={effortDefaulted}
           chevron={<ChevronIcon />}
           {...(effortShort ? { short: effortShort } : {})}
-          {...(studioEffort.slider ? { slider: true, sliderStyle: reasoningSliderStyle } : {})}
+          {...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {})}
         />
       )}
       {/* With no harness installed (the Add harness chip above) there is nothing to set a mode for:
@@ -2109,14 +2133,14 @@ export function ComposerPickers({
               id: "build",
               label: t(PICKER_LABELS.build),
               disabled: !planning,
-              onSelect: () => void settle(() => onMode(lastMode.current.mode ?? modes[0]?.id ?? plan.id)),
+              onSelect: () => void settle(() => onMode(nextLastMode.mode ?? modes[0]?.id ?? plan.id)),
             },
           ]}
         >
           <PlanToggle
             planning={planning}
             label={planning ? t(PICKER_LABELS.plan) : t(PICKER_LABELS.build)}
-            onToggle={() => onMode(planning ? (lastMode.current.mode ?? modes[0]?.id ?? plan.id) : plan.id)}
+            onToggle={() => onMode(planning ? (nextLastMode.mode ?? modes[0]?.id ?? plan.id) : plan.id)}
           />
         </ContextMenu>
       )}
@@ -2172,7 +2196,7 @@ function settle(run: () => void | Promise<unknown>): Promise<boolean> {
   }
 }
 
-function AccessMenu({
+export function AccessMenu({
   label,
   modes,
   current,
@@ -2372,6 +2396,7 @@ function AccessMenu({
           className="acpmux-access-menu"
           // ui-allow: 1-9 pick the mode in that place while the menu is open, as in Claude's.
           onKeyDown={(event) => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) {
               menu?.keyDown(event);
               return;
@@ -2553,6 +2578,11 @@ export function ContextRing({
   const [pinned, setPinned] = useState(false);
   const wrapper = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const [triggerEl, setTriggerEl] = useState<HTMLButtonElement | null>(null);
+  const setTriggerRef = useCallback((el: HTMLButtonElement | null) => {
+    trigger.current = el;
+    setTriggerEl(el);
+  }, []);
   const card = useRef<HTMLDivElement>(null);
   const contextKnown = used !== undefined && size !== undefined && size > 0;
   const known = planShown || contextKnown;
@@ -2597,7 +2627,8 @@ export function ContextRing({
     // Escape closes the card however it opened and takes the press from the composer.
     if (!shown) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       event.preventDefault();
       event.stopPropagation();
       // Move focus to the ring before closing, or the ring's focus would reopen the card.
@@ -2633,9 +2664,9 @@ export function ContextRing({
     closeCard();
   };
   // Tab in the open card: Shift-Tab off the first button goes to the ring, Tab off the last goes past it. A document listener like Escape's, since the card is a portal.
-  const tabFromCard = useRef<(event: KeyboardEvent) => void>(() => {});
-  tabFromCard.current = (event) => {
-    if (event.key !== "Tab") return;
+  const onTabFromCard = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Tab" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     const buttons = cardButtons();
     const at = buttons.indexOf(event.target as HTMLElement);
     if (at < 0) return;
@@ -2646,10 +2677,10 @@ export function ContextRing({
       event.preventDefault();
       tabPastCard();
     }
-  };
+  });
   useEffect(() => {
     if (!shown) return;
-    const onKey = (event: KeyboardEvent) => tabFromCard.current(event);
+    const onKey = (event: KeyboardEvent) => onTabFromCard(event);
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
   }, [shown]);
@@ -2657,7 +2688,7 @@ export function ContextRing({
     // Inert ring before any usage has no tooltip (Lucas 2026-11-11); once known the card shows.
     <span ref={wrapper} className="acpmux-picker acpmux-context">
       <button
-        ref={trigger}
+        ref={setTriggerRef}
         type="button"
         className="acpmux-context-ring"
         data-menu={t("context.title")}
@@ -2674,7 +2705,18 @@ export function ContextRing({
         }}
         onKeyDown={(event) => {
           // Tab enters the open card (a portal, outside the page's tab order).
-          if (event.key !== "Tab" || event.shiftKey || !shown) return;
+          if (
+            event.key !== "Tab" ||
+            event.shiftKey ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            !shown
+          )
+            return;
           const first = cardButtons()[0];
           if (!first) return;
           event.preventDefault();
@@ -2735,7 +2777,7 @@ export function ContextRing({
         </span>
       )}
       <AnchoredCard
-        anchor={shown ? trigger.current : null}
+        anchor={shown ? triggerEl : null}
         // AnchoredCard makes it the shared glass hover card.
         className={`acpmux-context-card acpmux-context-pop${planShown ? " acpmux-plan-pop" : breakdown ? " acpmux-context-pop--breakdown" : " acpmux-context-pop--compact"}`}
         side="top"
@@ -2792,12 +2834,24 @@ export function ContextRing({
 function useRingMotion(chat: string | undefined, source: "context" | "plan" | undefined, fraction: number) {
   const motion = experimentArm(contextRingMotion);
   const reading = source && `${chat ?? ""}:${source}`;
-  const held = useRef<{ key: string; fraction: number } | undefined>(undefined);
-  // During render, so the first render with a reading already has its key and value.
-  if (reading) held.current = { key: reading, fraction };
-  else if (held.current && !held.current.key.startsWith(`${chat ?? ""}:`)) held.current = undefined;
-  const key = held.current?.key ?? "none";
-  const shown = held.current?.fraction ?? 0;
+  const [held, setHeld] = useState<{ key: string; fraction: number } | undefined>(() =>
+    reading ? { key: reading, fraction } : undefined,
+  );
+  // Adjust state during render so the first render with a reading already has its key and value.
+  const nextHeld = reading
+    ? { key: reading, fraction }
+    : held && !held.key.startsWith(`${chat ?? ""}:`)
+      ? undefined
+      : held;
+  const heldChanged =
+    nextHeld === undefined
+      ? held !== undefined
+      : held === undefined || nextHeld.key !== held.key || !Object.is(nextHeld.fraction, held.fraction);
+  if (heldChanged) {
+    setHeld(nextHeld);
+  }
+  const key = nextHeld?.key ?? "none";
+  const shown = nextHeld?.fraction ?? 0;
   const style = { "--acpmux-ring-used": shown } as React.CSSProperties;
   return { key, motion, style };
 }

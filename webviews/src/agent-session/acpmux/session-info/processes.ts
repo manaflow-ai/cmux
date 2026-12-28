@@ -11,7 +11,7 @@
 // The registry wins: a transcript task whose call started a listed process is that process.
 import { acpmuxSend } from "../conversation/acpmuxSends";
 import type { Translate } from "../i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SummaryBackgroundTask } from "../summary/sessionSummary";
 import { replayProcessUpdates } from "./processUpdateReplay";
 import { commandWorkLabel } from "./commandWorkLabel";
@@ -504,17 +504,22 @@ export function useProcessRegistry(
   // thousands of finished commands up front; fetches one lightweight page on demand as the user
   // scrolls near the end of the loaded finished list.
   const finishedCursorRef = useRef<{ sessionId?: string; cursor?: string; exhausted: boolean; inflight: boolean }>({
+    sessionId,
     exhausted: false,
     inflight: false,
   });
+  const [exhaustedSession, setExhaustedSession] = useState<string | undefined>(undefined);
+  if (exhaustedSession !== undefined && exhaustedSession !== sessionId) setExhaustedSession(undefined);
   const [loadingMoreFinished, setLoadingMoreFinished] = useState(false);
-  if (finishedCursorRef.current.sessionId !== sessionId) {
-    finishedCursorRef.current = { sessionId, cursor: undefined, exhausted: false, inflight: false };
-  }
+  useLayoutEffect(() => {
+    if (finishedCursorRef.current.sessionId !== sessionId) {
+      finishedCursorRef.current = { sessionId, cursor: undefined, exhausted: false, inflight: false };
+    }
+  }, [sessionId]);
   const hasMoreFinished =
     state.sessionId === sessionId &&
     (state.omitted ?? 0) > 0 &&
-    !finishedCursorRef.current.exhausted &&
+    exhaustedSession !== sessionId &&
     source?.listFinishedPage !== undefined;
   const loadMoreFinished = useCallback(() => {
     if (!source?.listFinishedPage || !sessionId) return;
@@ -547,7 +552,9 @@ export function useProcessRegistry(
           typeof reply.nextCursor === "string" && reply.nextCursor.length > 0 ? reply.nextCursor : undefined;
         const more = reply.hasMore === true || nextCursor !== undefined;
         finishedCursorRef.current.cursor = nextCursor ?? page.at(-1)?.id ?? cursor;
-        finishedCursorRef.current.exhausted = !more || page.length === 0;
+        const exhausted = !more || page.length === 0;
+        finishedCursorRef.current.exhausted = exhausted;
+        if (exhausted) setExhaustedSession(sessionId);
         if (page.length > 0) {
           setState((known) => {
             if (known.sessionId !== sessionId) return known;

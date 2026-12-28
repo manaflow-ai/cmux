@@ -6,7 +6,8 @@
 /// read) on a short poll, when the window gets focus back (Settings or the Connect dialog closed) and when the
 /// page shows again; a family that was not served at the first read and is now ends the wait.
 
-import { startVisibleInterval } from "../../ui/visibleInterval";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden, startVisibleInterval } from "../../ui/visibleInterval";
 
 /// The poll's period while the card shows.
 export const CLOUD_V2_SETUP_POLL_MS = 3000;
@@ -32,13 +33,13 @@ export type CloudV2SetupWatchPort = {
 function listenPage(check: () => void): () => void {
   if (typeof window === "undefined" || typeof document === "undefined") return () => {};
   const shown = () => {
-    if (document.visibilityState === "visible") check();
+    if (!isPageHidden(document)) check();
   };
-  window.addEventListener("focus", check);
-  document.addEventListener("visibilitychange", shown);
+  window.addEventListener("focus", shown);
+  const stopVisibility = subscribePageVisibilityWake(shown);
   return () => {
-    window.removeEventListener("focus", check);
-    document.removeEventListener("visibilitychange", shown);
+    window.removeEventListener("focus", shown);
+    stopVisibility();
   };
 }
 

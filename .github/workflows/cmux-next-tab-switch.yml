@@ -118,8 +118,10 @@ on:
 permissions: {}
 
 concurrency:
-  # One run per pull request, or per feat-cmux-next commit: a newer push never cancels a merged commit's measure.
-  group: cmux-next-tab-switch-${{ github.event.pull_request.number || github.sha }}
+  # One run per pull request, or one active + one pending per branch ref: a started push run on feat-cmux-next
+  # always finishes (cancel-in-progress is false on base branches), and a burst of merges collapses to the newest
+  # pending tip instead of spawning concurrent frames jobs that all sit waiting on exclusive display Macs.
+  group: cmux-next-tab-switch-${{ github.event.pull_request.number || github.ref }}
   # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
   cancel-in-progress: ${{ (startsWith(github.event_name, 'pull_request') || !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next' || startsWith(github.ref, 'refs/tags/'))) }}
 
@@ -137,11 +139,13 @@ env:
   # tab-switch.sh exits 1 on a budget miss and 3 when it cannot measure (no Screen Recording grant, say): 3 is no
   # report, never a pass, whatever file it left.
   CANNOT_MEASURE_EXIT: "3"
-  # The longest the frames job waits for its background step to leave the fleet queue (cmux-ci --queue-timeout). The
-  # step is submitted only when the queue says it would start by then (ADMIT in the frames job).
-  QUEUE_WAIT_S: "1200"
+  # The longest the frames job waits for its idle-priority step to leave the fleet queue (cmux-ci --queue-timeout).
+  # Bounded to 180 s (matching ui-shells gallery-shots on push) so a packed slot does not sit idle for 20 min when
+  # measure_hosts reports online non-display hosts while no display Mac is free (exit 75 -> verdict "not measured").
+  QUEUE_WAIT_S: "180"
   # The check run a detached window step's display Mac posts on the measured commit (the frames job's WINDOW_H).
-  REPORT_CHECK: cmux-next tab switch (measured, report-only)
+  # Must match cmux-ci --report-check charset (letters, digits, spaces or ._()/:+-; no commas).
+  REPORT_CHECK: cmux-next tab switch (measured / report-only)
 
 jobs:
   scope:
@@ -188,7 +192,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
     container: ubuntu:24.04
     # The job holds one of the gateway runner's two tokens while it waits, so it waits only when the queue is short
-    # (ADMIT), at most QUEUE_WAIT_S (20 min) for a display worker, and an hour for the build and the measure. Past
+    # (ADMIT), at most QUEUE_WAIT_S (3 min) for a display worker, and an hour for the build and the measure. Past
     # QUEUE_WAIT_S in the queue the client stops waiting (exit 75), the job cancels the step and the verdict reads not measured
     # (green in either GATE_MODE: a missing measurement is not a budget miss).
     timeout-minutes: 90
@@ -251,8 +255,11 @@ jobs:
           import json, sys
           try:
               with open(sys.argv[1]) as f:
-                  hosts = [h for h in json.load(f).get("measure_hosts") or [] if h.get("online")]
-          except (OSError, ValueError, AttributeError) as e:
+                  all_hosts = json.load(f).get("measure_hosts") or []
+              hosts = [h for h in all_hosts if h.get("online")]
+              if any("display" in h for h in all_hosts):
+                  hosts = [h for h in hosts if h.get("display")]
+          except (OSError, ValueError, AttributeError, TypeError) as e:
               print(f"admit: the measure-host table could not be read ({e}); submitting")
               raise SystemExit
           queued = max((int(h.get("queued_eligible") or 0) for h in hosts), default=0)

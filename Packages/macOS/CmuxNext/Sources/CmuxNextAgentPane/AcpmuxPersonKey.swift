@@ -37,6 +37,9 @@ nonisolated enum AcpmuxPersonKey {
         /// The instance that took this key (``EnrollOutcome/delivered``): a pane proves under it
         /// without asking for another enroll (``deliveredKey(for:)``).
         var delivered: Int32?
+        /// The kernel process identity (start time + audit token) of ``delivered``, so a reused
+        /// pid after a daemon restart is never treated as already enrolled.
+        var deliveredProcess: AcpmuxDaemonStop.Daemon?
     }
 
     /// Keys by daemon socket path, and who hears of each key a daemon takes
@@ -67,6 +70,21 @@ nonisolated enum AcpmuxPersonKey {
         keys.withLock { keys in keys[socketPath].flatMap { $0.delivered == nil ? nil : $0.key } }
     }
 
+    /// True when this launch already delivered its person key to the exact live daemon process
+    /// (`pid`, start time and audit token) on `socketPath`. A subsequent handshake or reconnect
+    /// to the same running daemon skips opening a redundant `_acpmux/person_enroll` socket, while
+    /// a restarted daemon (new pid, or reused pid with a different start time or audit token) enrolls.
+    static func alreadyDelivered(socketPath: String, pid: Int32,
+                                 process: (Int32) -> AcpmuxDaemonStop.Daemon? = AcpmuxDaemonStop.kernelProcess(pid:)) -> Bool {
+        guard let live = process(pid) else { return false }
+        return keys.withLock { keys in
+            guard let entry = keys[socketPath], entry.delivered == pid, entry.deliveredProcess == live else {
+                return false
+            }
+            return true
+        }
+    }
+
     /// Calls `notify` with each key a daemon on `socketPath` takes from now on, until
     /// ``stopWatching(_:)``: a pane whose pending proof names an earlier key proves the new one.
     static func whenDelivered(socketPath: String, _ notify: @escaping @Sendable (String) -> Void) -> UUID {
@@ -88,7 +106,7 @@ nonisolated enum AcpmuxPersonKey {
     /// kernel's cryptographic generator (`arc4random_buf`).
     static func newKey() -> String {
         var generator = SystemRandomNumberGenerator()
-        return (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
+        return HexEncoding.lowercase((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
     }
 
     /// A new key for the daemon this app is about to start on `socketPath`.
@@ -158,7 +176,7 @@ nonisolated enum AcpmuxPersonKey {
         message.append(0)
         message.append(Data(connection.utf8))
         let mac = HMAC<SHA256>.authenticationCode(for: message, using: SymmetricKey(data: keyBytes))
-        return mac.map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(mac)
     }
 
     private static func hexBytes(_ text: String) -> Data? {
@@ -218,7 +236,11 @@ nonisolated enum AcpmuxPersonKey {
     /// ``enroll(_:environment:mayHandOff:daemons:retryDelays:)`` that says whether the key reached the daemon.
     static func enrollOutcome(_ status: AcpmuxStatus, environment: AcpmuxEnvironment, mayHandOff: Bool = true,
                               daemons: AcpmuxLocalDaemons? = nil,
-                              retryDelays: [Duration] = enrollRetryDelays) async -> EnrollOutcome {
+                              retryDelays: [Duration] = enrollRetryDelays,
+                              force: Bool = false) async -> EnrollOutcome {
+        if !force, let pid = status.pid, alreadyDelivered(socketPath: environment.socketPath, pid: pid) {
+            return .delivered
+        }
         let key = enrollKey(for: environment.socketPath, pid: status.pid)
         var delays = retryDelays[...]
         // One attempt, then one more per delay: every pass returns or uses up a delay.
@@ -228,7 +250,13 @@ nonisolated enum AcpmuxPersonKey {
                 _ = try await AcpmuxServerPeer.call(socketPath: environment.socketPath, method: "_acpmux/person_enroll",
                                                     params: ["key": key], executable: environment.executable,
                                                     deadline: .seconds(5))
-                if let pid = status.pid { keys.withLock { $0[environment.socketPath]?.delivered = pid } }
+                if let pid = status.pid {
+                    let process = AcpmuxDaemonStop.kernelProcess(pid: pid)
+                    keys.withLock {
+                        $0[environment.socketPath]?.delivered = pid
+                        $0[environment.socketPath]?.deliveredProcess = process
+                    }
+                }
                 announceDelivery(socketPath: environment.socketPath, key: key)
                 return .delivered
             } catch let refusal as AcpmuxServerPeer.Refusal {

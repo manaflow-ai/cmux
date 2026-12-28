@@ -44,7 +44,7 @@ public final class PageTabDocumentTitles {
     private func heading(of path: String) -> String? {
         if let known = headings[path] { return known.isEmpty ? nil : known }
         guard !unreadable.contains(path) else { return nil }
-        let closedWith = closed.last { $0.path == path }?.heading
+        let closedWith = closed.isEmpty ? nil : closed.last { $0.path == path }?.heading
         guard reading[path] == nil else { return closedWith }
         generation += 1
         let queue = readQueue, started = generation
@@ -100,9 +100,24 @@ public nonisolated struct DocumentTitleRule {
     public static let titleLimit = 200
 
     /// The last component of `path` (`/` for the root).
+    /// Pure UTF-8 slicing avoids Objective-C `NSPathStore2` bridging and autorelease churn on the main thread.
     public static func fileName(_ path: String) -> String {
-        let name = (path as NSString).lastPathComponent
-        return name.isEmpty ? path : name
+        guard !path.isEmpty else { return "" }
+        let utf8 = path.utf8
+        var end = utf8.endIndex
+        while end > utf8.startIndex {
+            let prev = utf8.index(before: end)
+            if utf8[prev] != UInt8(ascii: "/") { break }
+            end = prev
+        }
+        if end == utf8.startIndex { return "/" }
+        var start = end
+        while start > utf8.startIndex {
+            let prev = utf8.index(before: start)
+            if utf8[prev] == UInt8(ascii: "/") { break }
+            start = prev
+        }
+        return String(path[start..<end])
     }
 
     /// `name`, with as much of `path`'s folder as tells it apart from every other path in `paths`.
@@ -112,8 +127,8 @@ public nonisolated struct DocumentTitleRule {
         let mine = folders(path, named: name), theirs = others.map { folders($0, named: name) }
         guard !mine.isEmpty else { return name }
         for depth in 1...mine.count {
-            let end = Array(mine.prefix(depth))
-            if theirs.allSatisfy({ Array($0.prefix(depth)) != end }) {
+            let end = mine.prefix(depth)
+            if theirs.allSatisfy({ !$0.prefix(depth).elementsEqual(end) }) {
                 return disambiguatedTitle(name, folder: end.reversed().joined(separator: "/"))
             }
         }

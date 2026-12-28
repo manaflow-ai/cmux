@@ -4,6 +4,7 @@
 // metrics (12px on 20px lines), so its height is final as it grows; when it closes, Pierre renders
 // it once underneath, and the highlighted card fades in over the plain one only after Pierre has
 // painted its lines. Same metrics, so nothing moves; only the colors arrive.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
@@ -200,12 +201,7 @@ function CodeHandoffFade({ code, lang, actions, artifactIdentity, artifactRevisi
       if (host?.shadowRoot?.querySelector("[data-line]") || performance.now() - started > HANDOFF_LIMIT_MS)
         // Under Reduce Motion nothing fades: the highlighted card replaces the plain one at once.
         setStage(
-          isAgentMotionOff() ||
-            closedAway ||
-            !entranceAllowed() ||
-            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-            ? "done"
-            : "fading",
+          isAgentMotionOff() || closedAway || !entranceAllowed() || prefersReducedMotion(window) ? "done" : "fading",
         );
       else frame = requestAnimationFrame(check);
     };

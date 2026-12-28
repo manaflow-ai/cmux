@@ -165,19 +165,21 @@ final class MotionFrameTrace {
         if stopping { stop() }
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
         let handed = Handed(report)
-        writer.async {
-            guard let data = try? JSONSerialization.data(withJSONObject: handed.value) else { return }
-            let temporary = url.appendingPathExtension("tmp")
-            do {
-                try data.blockingWrite(to: temporary)
-                try? FileManager.checked.removeItem(at: url)
-                try FileManager.checked.moveItem(at: temporary, to: url)
-            } catch {
-                try? FileManager.checked.removeItem(at: temporary)
-            }
-        }
+        writer.async { Self.writeJSON(handed, to: url) }
         return ["path": url.path, "writing": true, "samples": samples.count, "refresh_ms": report["refresh_ms"] ?? 0,
                 "t0_s": first, "running": client?.isActive == true]
+    }
+
+    private nonisolated static func writeJSON(_ handed: Handed, to url: URL) {
+        guard let data = try? JSONSerialization.data(withJSONObject: handed.value) else { return }
+        let temporary = url.appendingPathExtension("tmp")
+        do {
+            try data.blockingWrite(to: temporary)
+            try? FileManager.checked.removeItem(at: url)
+            try FileManager.checked.moveItem(at: temporary, to: url)
+        } catch {
+            try? FileManager.checked.removeItem(at: temporary)
+        }
     }
 
     /// The report handed to the writer queue once; the main actor never touches it again.

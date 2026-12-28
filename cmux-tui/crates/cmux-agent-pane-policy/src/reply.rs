@@ -59,13 +59,27 @@ pub fn filtered_reply(object: &Map<String, Value>, shape: &ReplyShape, page_id: 
 
 fn sort(v: Value) -> Value {
     match v {
-        Value::Object(o) => {
-            let mut entries: Vec<(String, Value)> =
-                o.into_iter().map(|(k, v)| (k, sort(v))).collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            Value::Object(entries.into_iter().collect())
+        Value::Object(mut o) => {
+            if o.keys().is_sorted() {
+                for val in o.values_mut() {
+                    let owned = std::mem::replace(val, Value::Null);
+                    *val = sort(owned);
+                }
+                Value::Object(o)
+            } else {
+                let mut entries: Vec<(String, Value)> =
+                    o.into_iter().map(|(k, v)| (k, sort(v))).collect();
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
+                Value::Object(entries.into_iter().collect())
+            }
         }
-        Value::Array(a) => Value::Array(a.into_iter().map(sort).collect()),
+        Value::Array(mut a) => {
+            for item in &mut a {
+                let owned = std::mem::replace(item, Value::Null);
+                *item = sort(owned);
+            }
+            Value::Array(a)
+        }
         other => other,
     }
 }
@@ -118,8 +132,7 @@ pub fn reported_scheme(value: &Value) -> Option<&'static str> {
     if !uri_chars(path, b":@/") || !query_ok(query) || !query_ok(fragment) {
         return None;
     }
-    let lower = scheme.to_ascii_lowercase();
-    REPORTED_SCHEMES.into_iter().find(|s| *s == lower)
+    REPORTED_SCHEMES.into_iter().find(|s| scheme.eq_ignore_ascii_case(s))
 }
 
 /// An RFC 3986 authority: `[userinfo@]host[:port]`.

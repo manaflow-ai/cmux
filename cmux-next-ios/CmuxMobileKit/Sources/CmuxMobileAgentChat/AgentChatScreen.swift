@@ -203,18 +203,53 @@ public final class AgentChatSurface {
         editingEarlier = EarlierPromptEdit(turnID: turn.id, throughSeq: seq, original: turn.prompt)
     }
 
+    /// The pick held for the chat's next message (``HeldAgentPick``).
+    private var heldPick: HeldAgentPick?
+    /// The message that switches the chat is on its way: the composer keeps it until the fork took it.
+    private(set) var switchingAgent = false
+
     /// The picker's other agents and what a pick of one does: before the first message it becomes
-    /// the chat's agent (the first message starts it); in a started chat it opens a new chat on it
-    /// beside this one, when the tab can (a pushed chat outside a workspace lists only its own).
+    /// the chat's agent (the first message starts it); in a started chat it is held, and the next
+    /// message takes the chat there in this same tab, when the tab can (a pushed chat outside a
+    /// workspace lists only its own).
     func agentSwitch(_ store: AgentChatStore) -> ChatAgentSwitch? {
         if store.newChatHarness != nil, !store.hasTurns {
-            return ChatAgentSwitch(agents: store.harnessChoices, opensNewChat: false) { [store] harness, model in
+            return ChatAgentSwitch(agents: store.harnessChoices) { [store] harness, model in
                 store.setHarness(harness, model: model)
             }
         }
-        guard let newChat = tabActions?.newChat else { return nil }
-        return ChatAgentSwitch(agents: store.harnessChoices, opensNewChat: true) { harness, model in
-            newChat(AgentChatStart(harness: harness, model: model == "default" ? nil : model))
+        guard let switchAgent = tabActions?.switchAgent else { return nil }
+        // A pick made in the chat this tab showed before is not this one's.
+        let held = heldPick.flatMap { $0.chatID == store.source.boundSessionID ? $0 : nil }
+        return ChatAgentSwitch(
+            agents: store.harnessChoices, held: held, switching: switchingAgent,
+            pick: { [weak self, store] harness, model in
+                guard let self, !switchingAgent, let agent = store.harnessChoices.first(where: { $0.id == harness }) else { return }
+                heldPick = HeldAgentPick(chatID: store.source.boundSessionID, agent: agent, model: model, effort: store.effortOption?.currentValue)
+            },
+            drop: { [weak self] in if self?.switchingAgent == false { self?.heldPick = nil } },
+            setEffort: { [weak self] level in if self?.switchingAgent == false { self?.heldPick?.effort = level } },
+            send: { [weak self, store] attachments in
+                guard let self, var held, !switchingAgent else { return }
+                held.sending(at: .init(turn: store.turns.last?.id, running: store.turns.last?.status == .running))
+                heldPick = held
+                send(on: held, attachments: attachments, through: switchAgent)
+            })
+    }
+
+    /// Sends the draft on `held`. The draft and the pick stay until the fork took the message, and
+    /// stay after a refusal, as the Mac's composer keeps both.
+    private func send(on held: HeldAgentPick, attachments sending: [AgentAttachment],
+                      through switchAgent: @escaping @MainActor (AgentChatStart, String, String, [AgentAttachment]) async -> Bool) {
+        let sent = text
+        switchingAgent = true
+        Task { @MainActor in
+            defer { switchingAgent = false }
+            guard await switchAgent(held.start, held.request, sent, sending) else { return }
+            heldPick = nil
+            // Typed meanwhile: that stays as the next draft.
+            text = text.hasPrefix(sent) ? String(text.dropFirst(sent.count)) : text
+            attachments.removeAll { own in sending.contains { $0.id == own.id } }
         }
     }
 

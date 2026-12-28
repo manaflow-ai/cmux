@@ -8,6 +8,7 @@ final class HomeChiefActionButton: HomeChiefCardButton {
         didSet { if isPrimary != oldValue { applyTheme() } }
     }
     private var plainTitle = ""
+    private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
 
     override var title: String {
         get { plainTitle }
@@ -38,7 +39,13 @@ final class HomeChiefActionButton: HomeChiefCardButton {
 
     override var intrinsicContentSize: NSSize {
         let font = titleFont
-        let width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+        let width: CGFloat
+        if let cached = cachedTitleWidth, cached.title == plainTitle, cached.font == font {
+            width = cached.width
+        } else {
+            width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+            cachedTitleWidth = (plainTitle, font, width)
+        }
         return NSSize(width: width + 22, height: bounds.height > 0 ? bounds.height : 28)
     }
 
@@ -111,6 +118,7 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
         }
     }
     private var plainTitle: String
+    private var cachedTitleWidth: (title: String, font: NSFont, width: CGFloat)?
 
     init(title: String, destructive: Bool = false, target: AnyObject? = nil, action: Selector? = nil) {
         plainTitle = title
@@ -127,7 +135,13 @@ final class HomeChiefQuietActionButton: HomeChiefCardButton {
 
     override var intrinsicContentSize: NSSize {
         let font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
-        let width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+        let width: CGFloat
+        if let cached = cachedTitleWidth, cached.title == plainTitle, cached.font == font {
+            width = cached.width
+        } else {
+            width = ceil((plainTitle as NSString).size(withAttributes: [.font: font]).width)
+            cachedTitleWidth = (plainTitle, font, width)
+        }
         return NSSize(width: width + 14, height: 24)
     }
 

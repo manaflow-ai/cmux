@@ -2,14 +2,14 @@
 // core, CPU, free memory, busy runners and how many of the person's agents run on each, with the
 // runner and queue totals on top. Without a dashboard named, or when it does not answer, the view
 // says so and offers a field to name one.
-import { memo, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { agentsOnHost, fleetTotals, loadPerCore } from "../model";
 import { agentsOf, Loaded } from "../parts";
 import type { ChiefViewProps } from "../registry";
 import type { FleetMachine } from "../types";
-import { intl } from "../../../ui/intl";
+import { formatDate, intl } from "../../../ui/intl";
 
 const percent = (value: number | null | undefined, language: string) =>
   value == null ? "–" : intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 0 }).format(value / 100);
@@ -57,7 +57,10 @@ export function FleetView({ data, strings, placement, onSetFleetURL }: ChiefView
         </ul>
         {reply?.updated && (
           <p className="cv-caption">
-            {strings.format("chiefViews.fleet.updated", new Date(reply.updated).toLocaleTimeString(strings.language))}
+            {strings.format(
+              "chiefViews.fleet.updated",
+              formatDate(Date.parse(reply.updated), strings.language, { timeStyle: "medium" }),
+            )}
           </p>
         )}
         <table className="cv-table" data-compact={compact ? "" : undefined}>
@@ -172,12 +175,32 @@ function FleetSetup({
   const [url, setURL] = useState("");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
+  const mountedRef = useRef(true);
+  const savingRef = useRef(false);
+  const attemptRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!url.trim() || busy) return;
+    if (!url.trim() || busy || savingRef.current) return;
+    savingRef.current = true;
+    const attempt = ++attemptRef.current;
     setBusy(true);
-    setRefused(!(await onSave(url)));
-    setBusy(false);
+    try {
+      const ok = await onSave(url);
+      if (mountedRef.current && attempt === attemptRef.current) setRefused(!ok);
+    } catch {
+      if (mountedRef.current && attempt === attemptRef.current) setRefused(true);
+    } finally {
+      savingRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
   return (
     <form className="cv-setup" onSubmit={submit}>
@@ -196,6 +219,7 @@ function FleetSetup({
           aria-label={strings.t("chiefViews.fleet.url.label")}
           aria-invalid={refused || undefined}
           onChange={(event) => {
+            attemptRef.current += 1;
             setURL(event.currentTarget.value);
             setRefused(false);
           }}

@@ -10,10 +10,12 @@ extension HostBudgetVerdict {
                                         swapMBPerMin: critical ? 410 : 0)
         verdict.localTurns = critical ? 39 : 14
         verdict.backgroundProcesses = critical ? 1298 : 212
-        let top = critical
-            ? #"[{"session_id":"s1","name":"app-efficiency","turns":9,"processes":410},{"session_id":"s2","name":"chief-fix","turns":7,"processes":302},{"session_id":"s3","name":"gui-push","turns":5,"processes":188}]"#
-            : #"[{"session_id":"s1","name":"app-efficiency","turns":4,"processes":80},{"session_id":"s2","name":"chief-fix","turns":3,"processes":61}]"#
-        verdict.top = try? JSONDecoder().decode([HostBudgetSession].self, from: Data(top.utf8))
+        verdict.top = critical
+            ? [HostBudgetSession(sessionId: "s1", name: "app-efficiency", turns: 9, processes: 410),
+               HostBudgetSession(sessionId: "s2", name: "chief-fix", turns: 7, processes: 302),
+               HostBudgetSession(sessionId: "s3", name: "gui-push", turns: 5, processes: 188)]
+            : [HostBudgetSession(sessionId: "s1", name: "app-efficiency", turns: 4, processes: 80),
+               HostBudgetSession(sessionId: "s2", name: "chief-fix", turns: 3, processes: 61)]
         verdict.gauges = critical
             ? [HostPressureGauge(kind: "cpu", percent: 1216.7, level: "critical", detail: "load 146 / 12 P-cores"),
                HostPressureGauge(kind: "memory", percent: 46.2, level: "critical", detail: "stalled 46.2% of 10 s"),

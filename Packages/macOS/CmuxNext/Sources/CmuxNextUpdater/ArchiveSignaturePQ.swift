@@ -1,4 +1,5 @@
 public import CmuxUpdater
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -120,7 +121,7 @@ public nonisolated struct ArchiveSignaturePQ: Sendable {
 
     /// Computes lowercase 64-hex SHA-256 of `data`.
     public static func sha256Hex(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: data))
     }
 
     /// Overflow-safe timestamp freshness validation (never converts untrusted `Int64` differences via `Int(Double)`).

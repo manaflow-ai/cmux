@@ -446,8 +446,8 @@ fn run_inner(config: &Config, look: Option<&Look>) -> Result<Report, String> {
         }
     }
     let families = summarize(&worktrees, &cache_report, &cache_options, config);
-    let freed = worktrees.freed + cache_report.freed;
-    let reclaimable = worktrees.reclaimable + cache_report.reclaimable;
+    let freed = worktrees.freed.saturating_add(cache_report.freed);
+    let reclaimable = worktrees.reclaimable.saturating_add(cache_report.reclaimable);
     Ok(Report {
         disk: look.usage.into(),
         budget: plan,

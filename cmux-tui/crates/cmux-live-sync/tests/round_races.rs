@@ -1,7 +1,6 @@
 //! What happens in the middle of a round: saves on the VM, reported while the leader waits for an
 //! answer, and saves on the Mac meanwhile. The VM's side is a script on the wire, so
 //! each case falls at exactly the same point every time.
-#![cfg(unix)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

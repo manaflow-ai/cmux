@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { resolve } from "node:path";
 import { RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
+import { CloudClient } from "../packages/client/src/index.ts";
+import { compact } from "../server/control/src/db.ts";
 import { start } from "../server/control/src/main.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
@@ -239,3 +241,37 @@ test("a new chat is loaded again while its first turn runs", async () => {
   expect((await within("the first prompt", first)).stopReason).toBe("end_turn");
   expect(said.endsWith(words)).toBe(true);
 }, 60_000);
+
+for (const method of ["session/resume", "session/load"]) {
+  test(`${method}: Stop clears a queued prompt while its bridge is disconnected`, async () => {
+    const other = new CloudClient({ baseUrl: app.url, token: "tok-test" });
+    const sessionId = `cv2_${crypto.randomUUID()}`;
+    // Keep the first turn active at a question until the second prompt is in the queue.
+    const { id } = await other.createThread({ clientRef: sessionId, agent: "echo", prompt: "Ask question: first" });
+    await until("the first turn", () => app.store.events(id).some(({ ev }) => ev.t === "question"));
+    await peer.request(method, { sessionId, cwd: "/tmp", mcpServers: [] });
+    const { lastSeq, machineId } = await other.thread(id);
+    const send = (text: string) => peer.request<Answer>("session/prompt", { sessionId, prompt: [{ type: "text", text }] });
+    deaf = true;
+    const pending = send("two");
+    try {
+      await until("the second prompt in the queue", () => app.store.events(id, lastSeq).some(({ ev }) => ev.t === "queue" && ev.items.length === 1));
+      await other.cancel(id);
+      await until("idle", () => app.store.events(id, lastSeq).some(({ ev }) => ev.t === "status" && ev.status === "idle"));
+    } finally {
+      cut();
+    }
+    const raw = await other.events(id, lastSeq);
+    const ids = raw.flatMap(({ ev }) => (ev.t === "user" ? [ev.id] : []));
+    expect(ids).toHaveLength(1);
+    expect(ids[0]).toBeTruthy();
+    const queues = (log: typeof raw) => log.flatMap(({ ev }) => (ev.t === "queue" ? [ev.items.map((item) => item.id)] : []));
+    expect(queues(raw)).toEqual([[ids[0]!], []]);
+    expect(queues(compact(raw))).toEqual([[]]);
+    const answer = await Promise.race([pending, Bun.sleep(4000).then(() => "still waiting")]);
+    expect(answer).toMatchObject({ stopReason: "cancelled" });
+    expect(await send("three")).toMatchObject({ stopReason: "end_turn", _meta: { "cmux.cloud": { threadId: id, machineId } } });
+    expect(said).toBe("echo: three");
+    expect(app.store.events(id).flatMap(({ ev }) => (ev.t === "user" ? [ev.text] : []))).toEqual(["Ask question: first", "two", "three"]);
+  }, 30_000);
+}

@@ -9,7 +9,6 @@
 //! daemon keeps keybindings.json beside it). Without both the test reports
 //! the skip and passes, so it never edits the user's own keybindings.json.
 // The install key reaches the owner only on Unix (cmux-tui local_owner.rs).
-#![cfg(unix)]
 
 use cmux_daemon_client::launcher::Launcher;
 use cmux_daemon_client::{AppConnection, DaemonClient, DaemonConfig, DaemonEvent};

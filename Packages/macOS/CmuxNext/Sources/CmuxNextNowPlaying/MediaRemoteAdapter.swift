@@ -49,12 +49,14 @@ public protocol SystemNowPlayingAdapter: AnyObject {
 public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     /// Spawns and stops the adapter's children off the main thread, in call order (a fork can take hundreds of ms).
     private let launcher = ProcessLauncher(label: "com.cmuxterm.next.now-playing", priority: .userVisible)
+    private let factory: MediaRemoteProcessFactory
     public let script: URL
     public let framework: URL
-    private static let perl = URL(fileURLWithPath: "/usr/bin/perl")
+    private nonisolated static let perl = URL(fileURLWithPath: "/usr/bin/perl")
     private var process: Process?
     /// The write end of the stream's stdin: open while cmux lives, so the watch shell waits.
     private var lifeline: Pipe?
+    private var streamBatch: MainActorLineBatch<SystemNowPlayingFeed.Update>?
     private var onUpdate: (@MainActor (SystemNowPlayingFeed.Update) -> Void)?
     /// Bumped by each launch, so a late line or exit of an earlier stream is ignored.
     private var run = 0
@@ -71,7 +73,7 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     /// first). The adapter's own exit ends the shell with its status, so a stream that dies is seen
     /// and restarted. `read` is a builtin: the watch is no extra process. cmux keeps its pipe ends
     /// close-on-exec, so no other process it spawns holds the pipe open.
-    static let parentWatch = """
+    nonisolated static let parentWatch = """
         exec 3<&0
         child= watch=
         trap '[ -n "$child" ] && kill "$child" 2>/dev/null; [ -n "$watch" ] && kill "$watch" 2>/dev/null; exit 143' TERM
@@ -88,6 +90,7 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     public init(script: URL, framework: URL) {
         self.script = script
         self.framework = framework
+        factory = MediaRemoteProcessFactory(perl: Self.perl, script: script, framework: framework, launcher: launcher)
     }
 
     /// The adapter cmux bundles: the script in Resources/MediaRemoteAdapter and
@@ -100,7 +103,7 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     }
 
     /// `executable arguments…` under ``parentWatch``: what cmux launches for a stream.
-    static func watched(_ executable: URL, _ arguments: [String]) -> (URL, [String]) {
+    nonisolated static func watched(_ executable: URL, _ arguments: [String]) -> (URL, [String]) {
         (URL(fileURLWithPath: "/bin/sh"), ["-c", parentWatch, executable.path] + arguments)
     }
 
@@ -113,6 +116,8 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     public func stop() {
         onUpdate = nil
         restart.cancel()
+        streamBatch?.close()
+        streamBatch = nil
         let running = process
         process = nil
         running?.terminationHandler = nil
@@ -123,70 +128,30 @@ public final class MediaRemoteAdapterProcess: SystemNowPlayingAdapter {
     }
 
     public func send(_ command: SystemNowPlayingCommand) {
-        let once = Process()
-        once.executableURL = Self.perl
-        once.arguments = [script.path, framework.path] + command.arguments
-        once.standardInput = FileHandle.nullDevice
-        once.standardOutput = FileHandle.nullDevice
-        once.standardError = FileHandle.nullDevice
-        launcher.launch(once)
+        launcher.launch(factory.makeCommand(arguments: command.arguments))
     }
 
     private func launch() {
         guard onUpdate != nil, process == nil else { return }
         run &+= 1
         let current = run
-        let stream = Process()
-        let (shell, arguments) = Self.watched(Self.perl, [script.path, framework.path] + Self.streamArguments)
-        stream.executableURL = shell
-        stream.arguments = arguments
-        let stdin = Pipe()
-        // Close-on-exec: only the stream gets the read end (as its stdin); a shell or helper cmux
-        // spawns later must not inherit the write end and keep the pipe open past a crash.
-        for handle in [stdin.fileHandleForWriting, stdin.fileHandleForReading] {
-            _ = fcntl(handle.fileDescriptor, F_SETFD, FD_CLOEXEC)
+        let batch = MainActorLineBatch<SystemNowPlayingFeed.Update> { [weak self] drain in
+            guard let self, self.run == current, self.process != nil, let onUpdate = self.onUpdate else { return }
+            for update in drain.values { onUpdate(update) }
         }
-        stream.standardInput = stdin
-        stream.standardError = FileHandle.nullDevice
-        let stdout = Pipe()
-        stream.standardOutput = stdout
-        let splitter = AdapterLineSplitter()
-        stdout.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data: Data
-            switch handle.readReady() {
-            case .bytes(let ready): data = ready
-            case .retry: return
-            case .end:
-                handle.readabilityHandler = nil
-                try? handle.close()
-                return
-            }
-            // Decoded here, on the pipe's queue: an artwork line is megabytes of JSON.
-            let updates = splitter.append(data).compactMap(SystemNowPlayingFeed.Update.decode)
-            guard !updates.isEmpty else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.run == current, self.process != nil, let onUpdate = self.onUpdate else { return }
-                for update in updates { onUpdate(update) }
-            }
-        }
-        let started = Date()
-        let reader = stdout.fileHandleForReading
-        stream.terminationHandler = { [weak self] _ in
-            // An orphaned perl that kept stdout would hold this pipe open across every restart.
-            ChildOutputEnds.closeAfterExit(reading: [reader])
-            Task { @MainActor [weak self] in self?.exited(run: current, after: Date().timeIntervalSince(started)) }
+        let (stream, stdin, stdout) = factory.makeStream(arguments: Self.streamArguments, batch: batch) { [weak self] elapsed in
+            Task { @MainActor [weak self] in self?.exited(run: current, after: elapsed) }
         }
         process = stream
         lifeline = stdin
+        streamBatch = batch
         // The spawn runs off main; a launch failure clears this run's state back on main.
-        launcher.launch(stream) { _ in
-            stdout.fileHandleForReading.readabilityHandler = nil
-            Task { @MainActor [weak self] in
-                guard let self, self.run == current else { return }
-                self.process = nil
-                try? self.lifeline?.fileHandleForWriting.close()
-                self.lifeline = nil
-            }
+        factory.launch(stream, stdout: stdout, batch: batch) { [weak self] in
+            guard let self, self.run == current else { return }
+            self.process = nil
+            self.streamBatch = nil
+            try? self.lifeline?.fileHandleForWriting.close()
+            self.lifeline = nil
         }
     }
 
@@ -212,12 +177,15 @@ nonisolated final class AdapterLineSplitter: Sendable {
         buffer.withLock { buffer in
             buffer.append(data)
             var lines: [Data] = []
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                lines.append(Data(buffer[buffer.startIndex..<newline]))
-                buffer.removeSubrange(buffer.startIndex...newline)
+            var offset = buffer.startIndex
+            while let newline = buffer[offset...].firstIndex(of: 0x0A) {
+                lines.append(Data(buffer[offset..<newline]))
+                offset = buffer.index(after: newline)
             }
+            if offset > buffer.startIndex { buffer.removeSubrange(buffer.startIndex..<offset) }
             if buffer.count > Self.maximumLine { buffer.removeAll() }
             return lines
         }
     }
 }
+

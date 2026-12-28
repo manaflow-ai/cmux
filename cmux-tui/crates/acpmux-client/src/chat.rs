@@ -12,6 +12,7 @@ use crate::wire::{
 use crate::{Change, Client, Phase};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
+use std::borrow::Cow;
 
 /// The most rows a chat's window or page holds, a refused row counted as one.
 pub const MAX_CHAT_ROWS: usize = 400;
@@ -147,11 +148,11 @@ pub(crate) struct PendingBlob {
 }
 
 #[derive(Deserialize)]
-struct Hint {
-    #[serde(default)]
-    sid: Option<String>,
-    #[serde(default)]
-    id: Option<String>,
+struct Hint<'a> {
+    #[serde(default, borrow)]
+    sid: Option<Cow<'a, str>>,
+    #[serde(default, borrow)]
+    id: Option<Cow<'a, str>>,
 }
 
 /// A delta whose ops are kept as their bytes until each is read, so one op the core does not know
@@ -478,7 +479,9 @@ where
         ) {
             return Some(frame);
         }
-        let Ok(hint) = frame.decode_json::<Hint>() else { return Some(frame) };
+        let Ok(hint) = serde_json::from_slice::<Hint<'_>>(frame.payload()) else {
+            return Some(frame);
+        };
         let chat = hint.sid.as_deref().is_some_and(|sid| self.chats.contains_key(sid));
         let blob = frame.kind == FrameKind::Error
             && hint.id.as_deref().is_some_and(|id| self.blobs.iter().any(|b| b.request.id == id));

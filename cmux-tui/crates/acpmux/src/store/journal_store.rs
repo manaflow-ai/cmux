@@ -1353,6 +1353,7 @@ impl Store for JournalStore {
             self.inner.local.parts.forget(id);
         }
         self.inner.local.forget_stamp(id);
+        self.inner.local.forget_log_caches(id);
     }
     /// The `forget` record under the appends' lock, then the folder's removal off it, without a
     /// wait for the record: the replay never makes a folder that is gone again. Then the chat's

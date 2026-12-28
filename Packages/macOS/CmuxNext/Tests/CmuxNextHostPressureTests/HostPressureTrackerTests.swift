@@ -257,6 +257,15 @@ struct HostBudgetFormulaTests {
         #expect(rate.feed(bytes: 32 << 20, seconds: 15) == 128)
         #expect(rate.feed(bytes: 0, seconds: 30) == nil)
     }
+
+    @Test func sampleVerdictsCarryTopSessionsWithoutJSONDecoding() {
+        let critical = HostBudgetVerdict.sample(critical: true)
+        #expect(critical.top?.map(\.sessionId) == ["s1", "s2", "s3"])
+        #expect(critical.top?.map(\.processes) == [410, 302, 188])
+        let warn = HostBudgetVerdict.sample(critical: false)
+        #expect(warn.top?.map(\.sessionId) == ["s1", "s2"])
+        #expect(warn.top?.map(\.processes) == [80, 61])
+    }
 }
 
 private actor Counter {

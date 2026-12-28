@@ -1,4 +1,6 @@
 import { CLOUD_CHAT_NOT_SHOWN, type CloudStartProgress } from "./cloudStartProgress";
+import { subscribePageVisibilityWake } from "../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { translate } from "./i18n";
 
 /// A Cloud start the host opened, until its chat shows (Austin, 2026-11-27: "the initial chat loads and then when we
@@ -90,12 +92,8 @@ export function cloudChatNotShown(
 /// The page as the show timer reads it: whether it is hidden, and a call when that changes (returns its removal).
 export type CloudChatShowPage = { hidden(): boolean; onChange(run: () => void): () => void };
 const documentPage: CloudChatShowPage = {
-  hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
-  onChange: (run) => {
-    if (typeof document === "undefined") return () => undefined;
-    document.addEventListener("visibilitychange", run);
-    return () => document.removeEventListener("visibilitychange", run);
-  },
+  hidden: () => typeof document !== "undefined" && isPageHidden(document),
+  onChange: (run) => subscribePageVisibilityWake(run),
 };
 
 /// Arms the show timer for an opened start: `fire(key)` runs CLOUD_CHAT_SHOW_MS after the open (`advancedAt`). Any

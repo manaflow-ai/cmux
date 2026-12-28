@@ -43,13 +43,22 @@ export function rememberPick(
   return [current, ...recents.filter((id) => id !== current)].slice(0, MAX_REMEMBERED);
 }
 
+let cachedRecentWallpapers: { raw: string | null; list: readonly string[] } | undefined;
+
 export function readRecentWallpapers(): string[] {
   try {
     const raw = window.localStorage.getItem(RECENT_WALLPAPERS_STORAGE_KEY);
-    if (raw === null) return [];
+    if (cachedRecentWallpapers && cachedRecentWallpapers.raw === raw) return cachedRecentWallpapers.list.slice();
+    if (raw === null) {
+      cachedRecentWallpapers = { raw, list: [] };
+      return [];
+    }
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((id): id is string => typeof id === "string" && isPickedPicture(id)).slice(0, MAX_REMEMBERED);
+    const list = Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === "string" && isPickedPicture(id)).slice(0, MAX_REMEMBERED)
+      : [];
+    cachedRecentWallpapers = { raw, list };
+    return list.slice();
   } catch {
     return [];
   }
@@ -57,7 +66,14 @@ export function readRecentWallpapers(): string[] {
 
 export function writeRecentWallpapers(recents: readonly string[]): void {
   try {
-    window.localStorage.setItem(RECENT_WALLPAPERS_STORAGE_KEY, JSON.stringify(recents));
+    const serialized = JSON.stringify(recents);
+    const list = recents.filter((id) => isPickedPicture(id)).slice(0, MAX_REMEMBERED);
+    if (window.localStorage.getItem(RECENT_WALLPAPERS_STORAGE_KEY) === serialized) {
+      cachedRecentWallpapers = { raw: serialized, list };
+      return;
+    }
+    window.localStorage.setItem(RECENT_WALLPAPERS_STORAGE_KEY, serialized);
+    cachedRecentWallpapers = { raw: serialized, list };
   } catch {
     // Ignore storage failures in restricted contexts.
   }

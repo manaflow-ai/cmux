@@ -39,7 +39,7 @@ public nonisolated struct PackedResource: Sendable {
     }
 
     private static func sha256(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: data))
     }
 
     /// Whether `url` or its packed copy exists.

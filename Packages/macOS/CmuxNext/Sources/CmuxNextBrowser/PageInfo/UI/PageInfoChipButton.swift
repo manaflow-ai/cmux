@@ -175,9 +175,21 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     private var pressLocation: NSPoint?
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) {
+            super.mouseDown(with: event)
+            return
+        }
         guard indicator.isTriggerable else { return }
         isPressed = true
         pressLocation = event.locationInWindow
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            isPressed = false
+            pressLocation = nil
+        }
     }
 
     /// Chrome: dragging the location icon drags the page out as a link.
@@ -213,7 +225,8 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     override var canBecomeKeyView: Bool { acceptsFirstResponder }
 
     override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == " " || event.keyCode == 36 || event.keyCode == 76 {
+        let plain = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if plain, event.charactersIgnoringModifiers == " " || event.keyCode == 36 || event.keyCode == 76 {
             onPress?()
         } else {
             super.keyDown(with: event)

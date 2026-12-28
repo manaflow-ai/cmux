@@ -4,6 +4,8 @@
 //! row), never moves the viewport, and consumes no render damage.
 
 use super::*;
+use crate::render::read_graphemes;
+use crate::render_cells::CellBitLayout;
 use crate::screen_text::{ScreenRowText, ScreenSearch, ScreenTextCell};
 
 /// Owns one `GhosttySearch` for the length of a single read. Dropping it
@@ -32,11 +34,12 @@ impl Terminal {
         // reflow not done yet) takes the checked lookup for each cell.
         let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
         let first = self.grid_ref(tag, 0, row)?;
+        let last_col = cols.saturating_sub(1);
         let whole_row = cols == 1
-            || self.grid_ref(tag, cols - 1, row).is_some_and(|last| {
-                last.node == first.node && last.y == first.y && last.x == cols - 1
+            || self.grid_ref(tag, last_col, row).is_some_and(|last| {
+                last.node == first.node && last.y == first.y && last.x == last_col
             });
-        self.screen_row_at(row, first, whole_row, &mut Vec::new())
+        self.screen_row_at(row, first, whole_row, CellBitLayout::get(), &mut Vec::new())
     }
 
     /// Screen rows `first..last`, as [`Self::screen_row_text`] reads each,
@@ -63,12 +66,14 @@ impl Terminal {
         };
         let mut rows = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
         let mut codepoints = Vec::new();
+        let layout = CellBitLayout::get();
         for run in runs {
             for offset in 0..run.len {
                 let row = u64::from(run.start.saturating_add(u32::from(offset)));
                 let first =
                     sys::GhosttyGridRef { y: run.first.y.saturating_add(offset), ..run.first };
-                let Some(text) = self.screen_row_at(row, first, run.wide, &mut codepoints) else {
+                let Some(text) = self.screen_row_at(row, first, run.wide, layout, &mut codepoints)
+                else {
                     return rows;
                 };
                 rows.push(text);
@@ -84,22 +89,64 @@ impl Terminal {
         row: u64,
         first: sys::GhosttyGridRef,
         whole_row: bool,
+        layout: Option<&CellBitLayout>,
         codepoints: &mut Vec<u32>,
     ) -> Option<ScreenRowText> {
         let cols = self.cols();
         let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
         let mut cells = Vec::with_capacity(usize::from(cols));
-        for column in 0..cols {
-            let grid_ref = if whole_row {
-                sys::GhosttyGridRef { x: column, ..first }
-            } else {
-                self.grid_ref(tag, column, row)?
-            };
-            let mut raw = sys::GhosttyCell::default();
-            check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
-            let width = crate::render::cell_width(raw);
-            let text = grid_ref_text(&grid_ref, codepoints)?;
-            cells.push(ScreenTextCell { text, width });
+        if let Some(layout) = layout {
+            for column in 0..cols {
+                let grid_ref = if whole_row {
+                    sys::GhosttyGridRef { x: column, ..first }
+                } else {
+                    self.grid_ref(tag, column, row)?
+                };
+                let mut raw = sys::GhosttyCell::default();
+                check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
+                if layout.is_blank_zero(raw) {
+                    cells.push(ScreenTextCell { text: String::new(), width: CellWidth::Narrow });
+                    continue;
+                }
+                let decoded = layout.decode(raw);
+                let text = if decoded.tag == sys::GHOSTTY_CELL_CONTENT_CODEPOINT {
+                    if decoded.codepoint == 0 {
+                        String::new()
+                    } else if decoded.codepoint < 0x80 {
+                        let mut s = String::with_capacity(1);
+                        s.push(char::from(decoded.codepoint.to_le_bytes()[0]));
+                        s
+                    } else {
+                        let ch = char::from_u32(decoded.codepoint)
+                            .unwrap_or(char::REPLACEMENT_CHARACTER);
+                        let mut s = String::with_capacity(ch.len_utf8());
+                        s.push(ch);
+                        s
+                    }
+                } else if decoded.tag == sys::GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME
+                    && decoded.codepoint != 0
+                {
+                    let mut s = String::new();
+                    read_graphemes(&grid_ref, codepoints, &mut s).ok()?;
+                    s
+                } else {
+                    String::new()
+                };
+                cells.push(ScreenTextCell { text, width: decoded.wide });
+            }
+        } else {
+            for column in 0..cols {
+                let grid_ref = if whole_row {
+                    sys::GhosttyGridRef { x: column, ..first }
+                } else {
+                    self.grid_ref(tag, column, row)?
+                };
+                let mut raw = sys::GhosttyCell::default();
+                check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
+                let width = crate::render::cell_width(raw);
+                let text = grid_ref_text(&grid_ref, codepoints)?;
+                cells.push(ScreenTextCell { text, width });
+            }
         }
         // The wrap flag is the row's, read from the first cell's ref: no third walk.
         // A failed read is no wrap, as `row_flag` reads it.
@@ -128,9 +175,10 @@ impl Terminal {
         let palette = terminal_palette(self.raw, sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE).ok()?;
         // One page-list walk for the row when both ends land on the same
         // page row (see `styled_history_rows`).
+        let last_col = cols.saturating_sub(1);
         let whole_row = cols == 1
-            || self.grid_ref(tag, cols - 1, row).is_some_and(|last| {
-                last.node == first.node && last.y == first.y && last.x == cols - 1
+            || self.grid_ref(tag, last_col, row).is_some_and(|last| {
+                last.node == first.node && last.y == first.y && last.x == last_col
             });
         let mut reader = GridCellReader::new(&palette);
         let mut cells = Vec::with_capacity(usize::from(cols));
@@ -141,9 +189,8 @@ impl Terminal {
             } else {
                 self.grid_ref(tag, x, row)?
             };
-            cells.push(reader.read(&grid_ref).ok()?);
-            let mut raw = sys::GhosttyCell::default();
-            check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
+            let (cell, raw) = reader.read_with_raw(&grid_ref).ok()?;
+            cells.push(cell);
             let mut link = false;
             let read = unsafe {
                 sys::ghostty_cell_get(

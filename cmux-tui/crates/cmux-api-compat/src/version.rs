@@ -34,20 +34,22 @@ impl ApiDate {
     /// day that exists in that month).
     pub fn parse(text: &str) -> Result<Self, CompatError> {
         let bad = || CompatError::BadVersion(text.to_owned());
-        let bytes = text.as_bytes();
-        if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        let Ok([y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1]) =
+            <[u8; 10]>::try_from(text.as_bytes())
+        else {
             return Err(bad());
-        }
-        let number = |range: std::ops::Range<usize>| -> Result<u16, CompatError> {
-            let digits = text.get(range).ok_or_else(bad)?;
-            if !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return Err(bad());
-            }
-            digits.parse().map_err(|_| bad())
         };
-        let year = number(0..4)?;
-        let month = u8::try_from(number(5..7)?).map_err(|_| bad())?;
-        let day = u8::try_from(number(8..10)?).map_err(|_| bad())?;
+        let digit = |b: u8| -> Result<u8, CompatError> {
+            let d = b.wrapping_sub(b'0');
+            if d <= 9 { Ok(d) } else { Err(bad()) }
+        };
+        let year = u16::from(digit(y0)?)
+            .wrapping_mul(1000)
+            .wrapping_add(u16::from(digit(y1)?).wrapping_mul(100))
+            .wrapping_add(u16::from(digit(y2)?).wrapping_mul(10))
+            .wrapping_add(u16::from(digit(y3)?));
+        let month = digit(m0)?.wrapping_mul(10).wrapping_add(digit(m1)?);
+        let day = digit(d0)?.wrapping_mul(10).wrapping_add(digit(d1)?);
         let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
         let days = match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -84,6 +86,13 @@ impl Schema {
         if revision == self.base {
             return self.base_date.as_deref();
         }
+        if let Some(offset) = revision.checked_sub(self.base.saturating_add(1))
+            && let Ok(index) = usize::try_from(offset)
+            && let Some(entry) = self.revisions.get(index)
+            && entry.rev == revision
+        {
+            return entry.date.as_deref();
+        }
         self.revisions.iter().find(|r| r.rev == revision).and_then(|r| r.date.as_deref())
     }
 
@@ -106,23 +115,24 @@ impl Schema {
                 self.protocol
             )));
         };
-        let unsupported = || CompatError::UnsupportedVersion {
-            version: pin.to_owned(),
-            oldest: base_date.to_owned(),
-            newest: self.current_version().unwrap_or(base_date).to_owned(),
-        };
         if wanted < ApiDate::parse(base_date)? {
-            return Err(unsupported());
+            return Err(CompatError::UnsupportedVersion {
+                version: pin.to_owned(),
+                oldest: base_date.to_owned(),
+                newest: self.current_version().unwrap_or(base_date).to_owned(),
+            });
         }
-        let mut resolved = Resolved { revision: self.base, served: base_date.to_owned() };
+        let mut best_rev = self.base;
+        let mut best_date = base_date;
         for revision in &self.revisions {
             let Some(date) = revision.date.as_deref() else { break };
             if ApiDate::parse(date)? > wanted {
                 break;
             }
-            resolved = Resolved { revision: revision.rev, served: date.to_owned() };
+            best_rev = revision.rev;
+            best_date = date;
         }
-        Ok(resolved)
+        Ok(Resolved { revision: best_rev, served: best_date.to_owned() })
     }
 }
 

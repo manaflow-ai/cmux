@@ -408,7 +408,11 @@ const parseCache = new Map<string, Query>();
 
 function parse(text: string): Query {
   const cached = parseCache.get(text);
-  if (cached) return cached;
+  if (cached) {
+    parseCache.delete(text);
+    parseCache.set(text, cached);
+    return cached;
+  }
   const folded = foldFind(text).trim();
   const seen = new Set<string>();
   const words: Word[] = [];
@@ -416,26 +420,22 @@ function parse(text: string): Query {
     if (part === "" || seen.has(part)) continue;
     seen.add(part);
     const { flat, mask } = flatOf(part);
-    const firstCodePoint = part.codePointAt(0)!;
-    const maxFuzzy = Math.min(IN_ORDER + 6 * Math.max(0, flat.length - 1), FLAT_INSIDE - 1);
     words.push({
       text: part,
       flat,
       mask,
       first: flat === "" ? 0 : bit(flat.codePointAt(0)!),
       firstCode: part.charCodeAt(0),
-      textStartsAlnum: isAlnum(firstCodePoint),
-      maxFuzzy,
+      textStartsAlnum: isAlnum(part.codePointAt(0)!),
+      maxFuzzy: Math.min(IN_ORDER + 6 * Math.max(0, flat.length - 1), FLAT_INSIDE - 1),
     });
   }
   // Longer words first: they reject sooner.
   if (words.length > 1) words.sort((a, b) => b.text.length - a.text.length);
   const phrase = words.length > 1 ? folded.replace(/\s+/g, " ") : "";
   // The phrase is in the key: "opus 5" and "5 opus" have the same words and rank apart.
-  let key: string;
-  if (words.length === 0) key = "\u0001";
-  else if (words.length === 1) key = `${words[0]!.text}\u0001`;
-  else {
+  let key = words.length === 1 ? `${words[0]!.text}\u0001` : "\u0001";
+  if (words.length > 1) {
     let joined = words[0]!.text;
     for (let i = 1; i < words.length; i += 1) joined += ` ${words[i]!.text}`;
     key = `${joined}\u0001${phrase}`;

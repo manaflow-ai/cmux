@@ -204,7 +204,7 @@ nonisolated public struct ReleaseMediaStore: Sendable {
     }
 
     static func sha256(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        HexEncoding.lowercase(SHA256.hash(data: data))
     }
 
     /// Inlined media by source key; a nil value is a failure remembered for this store's life.

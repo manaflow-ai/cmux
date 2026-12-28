@@ -113,7 +113,7 @@ final class PageInfoWindows {
         let text = chain.map(\.pem).joined()
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let url = panel.url else { return }
-            try? text.write(to: url, atomically: true, encoding: .utf8)
+            Task.detached(priority: .userInitiated) { try? text.write(to: url, atomically: true, encoding: .utf8) }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: finish) } else { panel.begin(completionHandler: finish) }
     }

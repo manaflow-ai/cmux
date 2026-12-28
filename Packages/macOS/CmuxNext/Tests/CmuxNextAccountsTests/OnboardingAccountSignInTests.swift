@@ -2,7 +2,7 @@
 @testable import CmuxNextAgentPane
 @testable import CmuxNextOnboarding
 import CmuxNextPages
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 import os
 import Testing

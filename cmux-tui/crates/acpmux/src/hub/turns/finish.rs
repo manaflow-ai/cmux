@@ -3,6 +3,31 @@
 
 use super::*;
 
+/// Clears `Session::ending` once `finish_turn` leaves, however it leaves, and wakes a shutdown
+/// waiting for ends under way (`shutdown.rs` `settle_ends`).
+struct EndUnderWay<'a> {
+    hub: &'a Hub,
+    session: &'a Session,
+    turn_id: &'a str,
+}
+
+impl EndUnderWay<'_> {
+    fn clear(&self) {
+        let mut ending = self.session.ending.lock().unwrap_or_else(|e| e.into_inner());
+        if ending.as_ref().is_some_and(|t| t.turn_id == self.turn_id) {
+            *ending = None;
+        }
+        drop(ending);
+        self.hub.ends_moved.notify_waiters();
+    }
+}
+
+impl Drop for EndUnderWay<'_> {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// Clears `slot` when it names `turn_id`; whether it did.
 fn take_if_turn(slot: &crate::fast_mutex::FastMutex<Option<String>>, turn_id: &str) -> bool {
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());

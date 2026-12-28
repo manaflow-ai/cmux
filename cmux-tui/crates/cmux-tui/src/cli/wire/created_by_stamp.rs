@@ -52,7 +52,7 @@ fn session_facts(id: &str) -> SessionFacts {
         .build()
         .ok()
         .and_then(|runtime| {
-            runtime.block_on(async {
+            crate::block_on::run(&runtime, async {
                 tokio::time::timeout(std::time::Duration::from_millis(800), read)
                     .await
                     .ok()

@@ -12,7 +12,12 @@ import { watchPress } from "./pressRelease";
 /// (another chat's tab, the New Tab page) follows a change through the storage event.
 export function sizeStore(key: string, least: number, retired: readonly string[] = []) {
   try {
-    for (const old of retired) globalThis.localStorage?.removeItem(old);
+    const store = globalThis.localStorage;
+    if (store) {
+      for (const old of retired) {
+        if (store.getItem(old) !== null) store.removeItem(old);
+      }
+    }
   } catch {
     // A blocked store has nothing to drop.
   }
@@ -34,27 +39,35 @@ export function sizeStore(key: string, least: number, retired: readonly string[]
     if (value === size) return;
     size = value;
     try {
-      if (value === undefined) globalThis.localStorage?.removeItem(key);
-      else globalThis.localStorage?.setItem(key, String(value));
+      const store = globalThis.localStorage;
+      const raw = value === undefined ? null : String(value);
+      if (store && store.getItem(key) !== raw) {
+        if (raw === null) store.removeItem(key);
+        else store.setItem(key, raw);
+      }
     } catch {
       // A blocked store keeps the size for this page only.
     }
     for (const listener of listeners) listener();
   };
+  // One shared storage listener per store (avoids N listeners each notifying all N subscribers).
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== key && event.key !== null) return;
+    const next = stored();
+    if (next === size) return;
+    size = next;
+    for (const each of listeners) each();
+  };
   const subscribe = (listener: () => void) => {
+    if (listeners.size === 0) {
+      globalThis.addEventListener?.("storage", onStorage);
+    }
     listeners.add(listener);
-    // Another page (another chat's tab, the New Tab page) changed it.
-    const changed = (event: StorageEvent) => {
-      if (event.key !== key && event.key !== null) return;
-      const next = stored();
-      if (next === size) return;
-      size = next;
-      for (const each of listeners) each();
-    };
-    globalThis.addEventListener?.("storage", changed);
     return () => {
       listeners.delete(listener);
-      globalThis.removeEventListener?.("storage", changed);
+      if (listeners.size === 0) {
+        globalThis.removeEventListener?.("storage", onStorage);
+      }
     };
   };
   return { get, set, subscribe };

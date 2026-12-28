@@ -15,7 +15,8 @@ use crate::rpc::RpcError;
 /// The envelope shared by every daemon's registry response.
 pub const API_ENVELOPE: &str = "cmux.api/1";
 
-const API_REGISTRY: &str = include_str!("../../../spec/api-registry.json");
+static API_REGISTRY: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../spec/api-registry.json"));
 const SURFACE_ID: &str = "acpmux";
 const SURFACE_PROTOCOL: &str = "ACP JSON-RPC";
 
@@ -24,7 +25,7 @@ pub const API_DESCRIBE: &str = "api.describe";
 pub const API_LLMS: &str = "api.llms";
 
 fn registry_name() -> Value {
-    serde_json::from_str::<Value>(API_REGISTRY)
+    serde_json::from_str::<Value>(&API_REGISTRY.inflate())
         .ok()
         .and_then(|registry| registry.get("registry").cloned())
         .unwrap_or_else(|| json!("cmux.api-registry/1"))

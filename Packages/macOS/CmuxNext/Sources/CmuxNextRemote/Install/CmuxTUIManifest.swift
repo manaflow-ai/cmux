@@ -35,7 +35,7 @@ public struct SHA256File {
         while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
             hasher.update(data: chunk)
         }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(hasher.finalize())
     }
 
     public static func verify(_ file: URL, expected: String) throws {

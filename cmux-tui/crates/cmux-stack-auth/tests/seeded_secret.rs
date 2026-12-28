@@ -4,7 +4,7 @@
 //! password only in their sign-in bodies. tests/egress_seeded.json names this test for the
 //! `cmux_stack_auth::wire` gate site.
 
-mod fake;
+use crate::fake;
 
 use cmux_egress::capture;
 use cmux_stack_auth::{CmuxApi, CmuxApiConfig, Session, StackClient, StackConfig};

@@ -2,6 +2,7 @@
 // with Rich preview on a Markdown file shows its new version rendered. Both sides come from the
 // host's `fileContents` (session.ts), the read Load full files uses. This file is the pure part:
 // which files preview, and how a side's bytes become what the preview shows.
+import { utf8Decoder, utf8Encoder } from "../ui/utf8";
 import type { FileContents, FileSide } from "./session";
 
 export type { FileContents, FileSide };
@@ -50,7 +51,7 @@ export function previewEncodingOf(kind: PreviewKind): "text" | "base64" {
 }
 
 function base64OfText(text: string): string {
-  const bytes = new TextEncoder().encode(text);
+  const bytes = utf8Encoder.encode(text);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
@@ -60,7 +61,7 @@ function textOfBase64(base64: string): string {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return new TextDecoder().decode(bytes);
+  return utf8Decoder.decode(bytes);
 }
 
 /** An image side as a `data:` URL; undefined when the side is missing or the type unknown. */

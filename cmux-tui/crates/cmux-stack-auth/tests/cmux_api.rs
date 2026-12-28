@@ -1,7 +1,7 @@
 //! The cmux account calls against a fake backend: account deletion's every reading, the
 //! recovery posts, and the team list with roles.
 
-mod fake;
+use crate::fake;
 
 use std::time::Duration;
 

@@ -9,6 +9,7 @@
 // It replaces nothing: the permission cards, Needs you and the sidebar dots stay as they are.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../i18n";
 import type { NeedsYouAnswer, NeedsYouItem } from "../needsYou/model";
 import { askText } from "../needsYou/needsYouModel";
@@ -67,12 +68,24 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   useLayoutEffect(() => {
     const inner = content.current;
     if (!inner) return;
-    const measure = () => {
-      const next = { width: inner.offsetWidth, height: inner.offsetHeight };
-      setSize((last) => (last && last.width === next.width && last.height === next.height ? last : next));
-    };
-    measure();
-    return observeElementResize(inner, measure);
+    const readSize = () => ({ width: inner.offsetWidth, height: inner.offsetHeight });
+    let last: { width: number; height: number } | undefined;
+    const initial = readSize();
+    if (initial.width > 0 && initial.height > 0) {
+      last = initial;
+      setSize((prev) => (prev && prev.width === initial.width && prev.height === initial.height ? prev : initial));
+    }
+    return observeElementResize(inner, () => {
+      const next = readSize();
+      if (next.width <= 0 || next.height <= 0) return;
+      if (last && last.width === next.width && last.height === next.height) return;
+      last = next;
+      return () => {
+        flushSync(() =>
+          setSize((prev) => (prev && prev.width === next.width && prev.height === next.height ? prev : next)),
+        );
+      };
+    });
     // The content remounts between the pill and the card (its `key`): observe the new one.
   }, [expanded]);
 
@@ -102,18 +115,37 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
     const box = island.current;
     const pane = box?.offsetParent;
     if (!box || !(pane instanceof HTMLElement)) return;
-    const measure = () => {
+    let last: number | undefined;
+    if (pane.clientHeight > 0) {
+      const initial = Math.max(0, pane.clientHeight - box.offsetTop);
+      last = initial;
+      setRoom((prev) => (prev === initial ? prev : initial));
+    }
+    return observeElementResize(pane, () => {
+      if (pane.clientHeight <= 0) return;
       const next = Math.max(0, pane.clientHeight - box.offsetTop);
-      setRoom((last) => (last === next ? last : next));
-    };
-    measure();
-    return observeElementResize(pane, measure);
+      if (last === next) return;
+      last = next;
+      return () => {
+        flushSync(() => setRoom((prev) => (prev === next ? prev : next)));
+      };
+    });
   }, []);
   const focusKey = state.focus;
   useEffect(() => {
     if (!expanded || !focusKey) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
       const inIsland = Boolean(target && island.current?.contains(target));
       const nowhere = !target || target === document.body || target === document.documentElement;
@@ -132,18 +164,42 @@ export function StatusIsland({ state, actions }: { state: IslandState; actions: 
   // while it is still the one on show: a newer ask that lands mid-press gets a fresh card (IslandAsk
   // is keyed by the request), and a click that still arrives for the old one sends nothing.
   const current = useRef(state.attention?.id);
+  const mounted = useRef(true);
+  const attempt = useRef(0);
+  const inFlightItem = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useLayoutEffect(() => {
     current.current = state.attention?.id;
   });
   const answer = (item: NeedsYouItem, choice: NeedsYouAnswer) => {
-    if (item.id !== current.current) return;
+    if (item.id !== current.current || inFlightItem.current === item.id) return;
+    const focusAtSend = state.focus;
+    const id = ++attempt.current;
+    inFlightItem.current = item.id;
     setSending(item.id);
     setFailedFocus(undefined);
-    actions.answer(item, choice).then(
-      () => setSending(undefined),
+    let reply: Promise<unknown>;
+    try {
+      reply = Promise.resolve(actions.answer(item, choice));
+    } catch (error) {
+      reply = Promise.reject(error);
+    }
+    void reply.then(
       () => {
-        setSending(undefined);
-        setFailedFocus(state.focus);
+        if (inFlightItem.current === item.id && attempt.current === id) inFlightItem.current = undefined;
+        if (!mounted.current || attempt.current !== id) return;
+        setSending((now) => (now === item.id ? undefined : now));
+      },
+      () => {
+        if (inFlightItem.current === item.id && attempt.current === id) inFlightItem.current = undefined;
+        if (!mounted.current || attempt.current !== id) return;
+        setSending((now) => (now === item.id ? undefined : now));
+        if (current.current === item.id) setFailedFocus(focusAtSend);
       },
     );
   };

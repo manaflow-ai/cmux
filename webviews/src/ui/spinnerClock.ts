@@ -116,10 +116,16 @@ const queued = new WeakMap<Document, Set<Element>>();
 /** Gives the loops under each queued element their exact start time, in one animation frame for every
  * element queued before it: the frame's style is flushed here once, just before the frame does it anyway,
  * instead of once in each row's mount, mid-commit. A hidden page's loops are left to the realign on show. */
+function isSpinnerDocHidden(doc: Document): boolean {
+  if (doc.documentElement?.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return true;
+  if (doc.visibilityState === "hidden") return true;
+  return Object.prototype.hasOwnProperty.call(doc, "hidden") && Boolean(doc.hidden);
+}
+
 function alignQueued(doc: Document): void {
   const elements = queued.get(doc);
   queued.delete(doc);
-  if (!elements || doc.documentElement.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+  if (!elements || isSpinnerDocHidden(doc)) return;
   const now = doc.timeline?.currentTime;
   const origin = doc.defaultView?.performance.timeOrigin;
   if (typeof now !== "number" || typeof origin !== "number") return;
@@ -133,6 +139,8 @@ function alignQueued(doc: Document): void {
 /** Has the loops under `element` take their exact start in the next animation frame (`alignQueued`). */
 function queueAlign(element: Element): void {
   const doc = element.ownerDocument;
+  // A hidden page's loops stay paused; scheduling a rAF here wakes the hidden page only to bail in alignQueued.
+  if (isSpinnerDocHidden(doc)) return;
   const view = doc.defaultView;
   if (!view?.requestAnimationFrame) return;
   let elements = queued.get(doc);
@@ -183,7 +191,7 @@ export function installSpinnerClock(doc: Document = document): void {
       if (phased) return queueAlign(phased);
       // A hidden page's loops stay paused: giving one a start time would run it unseen. They take
       // the shared phase when the page shows (below).
-      if (root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE)) return;
+      if (isSpinnerDocHidden(doc)) return;
       const now = doc.timeline?.currentTime;
       const origin = doc.defaultView?.performance.timeOrigin;
       if (typeof now !== "number" || typeof origin !== "number") return;
@@ -194,10 +202,19 @@ export function installSpinnerClock(doc: Document = document): void {
     },
     true,
   );
+  let wasHidden = isSpinnerDocHidden(doc);
+  const syncVisibility = () => {
+    const hidden = isSpinnerDocHidden(doc);
+    if (wasHidden && !hidden) realignSpinners(doc);
+    wasHidden = hidden;
+  };
+  doc.addEventListener("visibilitychange", syncVisibility);
   const MutationObserverClass = doc.defaultView?.MutationObserver;
   if (!MutationObserverClass) return;
   new MutationObserverClass((records) => {
-    const shown = records.some((record) => record.oldValue !== null) && !root.hasAttribute(PAGE_HIDDEN_ATTRIBUTE);
+    const hidden = isSpinnerDocHidden(doc);
+    const shown = records.some((record) => record.oldValue !== null) && !hidden;
+    wasHidden = hidden;
     if (shown) realignSpinners(doc);
   }).observe(root, { attributes: true, attributeFilter: [PAGE_HIDDEN_ATTRIBUTE], attributeOldValue: true });
 }

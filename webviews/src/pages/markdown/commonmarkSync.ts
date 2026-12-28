@@ -14,7 +14,7 @@
 // Milkdown's plugins beside these over the same edits. Two deliberate divergences: `milkdownIds`
 // for ids that are Object.prototype keys, and `listOrderPlugin` for an ordered list's bullet item
 // whose label is already right; see each.
-import type { Node as ProseNode } from "@milkdown/kit/prose/model";
+import { Fragment, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, type Transaction } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
@@ -33,6 +33,74 @@ import { BlockIndex, changedSpan, headingsIn, type Entry } from "./headingIndex"
 /** Documents whose heading ids are Milkdown's: an edit of one needs only the ids it touched checked. */
 const headingIdsSynced = new WeakSet<ProseNode>();
 const headingIdKey = new PluginKey("cmuxMarkdownHeadingId");
+
+/** True when `tr` only updates heading `id` attributes (no content, text, or position changes). */
+export function isHeadingIdSync(tr: Transaction): boolean {
+  return Boolean(tr.getMeta(headingIdKey));
+}
+
+/** Updates `counts` for every heading inside `node` by `delta` (+1 or -1). */
+export function adjustHeadingCounts(
+  node: ProseNode,
+  getId: (heading: ProseNode) => string,
+  counts: Map<string, number>,
+  delta: 1 | -1,
+): void {
+  if (node.type.name === "heading") {
+    if (!node.textContent.trim().length) return;
+    const base = getId(node);
+    const next = (counts.get(base) ?? 0) + delta;
+    if (next <= 0) counts.delete(base);
+    else counts.set(base, next);
+    return;
+  }
+  if (node.isTextblock || node.childCount === 0) return;
+  for (let i = 0; i < node.childCount; i++) adjustHeadingCounts(node.child(i), getId, counts, delta);
+}
+
+/**
+ * Stamps Milkdown heading `attrs.id` values onto `node` (and any nested headings) in place of
+ * letting `headingIdPlugin` dispatch per-heading `setNodeMarkup` steps after a bulk load.
+ */
+export function stampHeadingIds(
+  node: ProseNode,
+  getId: (heading: ProseNode) => string,
+  counts: Map<string, number>,
+): ProseNode {
+  if (node.type.name === "heading") {
+    if (!node.textContent.trim().length) return node;
+    const base = getId(node);
+    const count = (counts.get(base) ?? 0) + 1;
+    counts.set(base, count);
+    const id = count === 1 ? base : `${base}-#${count}`;
+    if (node.attrs.id === id) return node;
+    return node.type.create({ ...node.attrs, id }, node.content, node.marks);
+  }
+  if (node.isTextblock || node.childCount === 0) return node;
+  let changed = false;
+  let nextChildren: ProseNode[] | null = null;
+  for (let i = 0; i < node.childCount; i++) {
+    const child = node.child(i);
+    const stamped = stampHeadingIds(child, getId, counts);
+    if (stamped !== child && !changed) {
+      changed = true;
+      nextChildren = [];
+      for (let j = 0; j < i; j++) nextChildren.push(node.child(j));
+    }
+    if (changed) nextChildren!.push(stamped);
+  }
+  return changed ? node.copy(Fragment.from(nextChildren!)) : node;
+}
+
+/** Whether `node` is or contains any heading node. */
+export function containsHeading(node: ProseNode): boolean {
+  if (node.type.name === "heading") return true;
+  if (node.isTextblock || node.childCount === 0) return false;
+  for (let i = 0; i < node.childCount; i++) {
+    if (containsHeading(node.child(i))) return true;
+  }
+  return false;
+}
 
 /**
  * Milkdown's ids for headings with these ids from their text, in order (its `updateId`): the first

@@ -221,7 +221,7 @@ private struct WireEntry: Decodable {
         let kind: FileKind
         switch k {
         case "dir":
-            let ext = (n as NSString).pathExtension
+            let ext = FilePathFastScanner().pathExtension(of: n)
             if ext.isEmpty {
                 kind = .folder
             } else if let cached = packages[ext] {

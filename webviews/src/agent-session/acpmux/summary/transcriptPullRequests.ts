@@ -1,25 +1,8 @@
-// Every pull request a chat created, changed or named, across repositories, read from its transcript.
-// Changes consumes the created/mutated rows; read-only references feed Session Info's Sources. The
-// findings are collected in transcript order:
-//
-// - a `gh pr create` or `glaeda-gh post pr` call: the pull request URL it printed, which the chat
-//   opened, with the `--title` it gave;
-// - any other successful shell call: the pull request URLs it names; the pull request a `gh pr`
-//   verb, `gh-merge-green` or `glaeda-gh … pr` names (its first argument, by URL, `owner/repo#N`, or
-//   a number in its `-R owner/repo`, else the chat folder's repository). Quoted text and heredoc
-//   bodies are data, not the command: a comment's body names other pull requests;
-// - mentions, which may be issues (`owner/repo#N` in any other command; with `replies`, the agent's
-//   replies: URLs, `owner/repo#N`, `repo #N` for a repository the transcript or folder names, and a
-//   bare `#N` in the folder's repository). Changes lists a mention once the App reads it as a pull
-//   request.
-//
-// A successful merge (`gh pr merge`, `gh-merge-green`), `gh pr close` or `gh pr reopen` sets the
-// state of the pull request it names. Each one keeps where the chat last touched or named it, so
-// Changes lists the most recent first. A row's findings are kept per row object, so a transcript
-// that grows re-reads only its new and changed rows.
+// Pull requests created, mutated, settled, or mentioned across a chat transcript (cached per row).
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { LayeredMap } from "../conversation/layeredMap";
 import { noteKeptPrefix, notedKeptPrefix, PrefixFlatCache } from "../conversation/prefixFlatMap";
+import { isPureTextAppend, markPureTextAppend } from "../rowChanges";
 import { shellCommands, isPullRequestCommand } from "./shellCommands";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
@@ -458,6 +441,18 @@ function activityFindings(row: AcpmuxRow, previous: AcpmuxRow | undefined): Find
   return findings;
 }
 
+/// Returns true if the trailing non-whitespace token of `text` contains `#`, `/`, or `` ` ``
+/// (characters that can participate in a PR/issue URL, `#N` reference, or fenced code block when
+/// extended by a subsequent streaming chunk). Runs in O(trailing token length).
+function trailingTokenHasPrMarker(text: string): boolean {
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    const c = text.charCodeAt(i);
+    if (c === 32 || (c >= 9 && c <= 13)) return false;
+    if (c === 35 || c === 47 || c === 96) return true;
+  }
+  return false;
+}
+
 const replyCache = new WeakMap<AcpmuxRow, Finding[]>();
 
 function cachedReplyFindings(row: AcpmuxRow, previous?: AcpmuxRow): Finding[] {
@@ -469,14 +464,20 @@ function cachedReplyFindings(row: AcpmuxRow, previous?: AcpmuxRow): Finding[] {
     if (prevFindings !== undefined) {
       const prevText = previous.text ?? "";
       if (text === prevText) {
+        markPureTextAppend(row, previous);
         replyCache.set(row, prevFindings);
         return prevFindings;
       }
-      if (text.length > prevText.length && text.startsWith(prevText) && SAFE_BOUNDARY_END.test(prevText)) {
-        const delta = text.slice(prevText.length);
-        if (!delta.includes("#") && !delta.includes("/") && !delta.includes("`")) {
-          replyCache.set(row, prevFindings);
-          return prevFindings;
+      const pureAppend =
+        text.length > prevText.length && (isPureTextAppend(row, previous) || text.startsWith(prevText));
+      if (pureAppend) {
+        markPureTextAppend(row, previous);
+        if (SAFE_BOUNDARY_END.test(prevText) || !trailingTokenHasPrMarker(prevText)) {
+          const delta = text.slice(prevText.length);
+          if (!delta.includes("#") && !delta.includes("/") && !delta.includes("`")) {
+            replyCache.set(row, prevFindings);
+            return prevFindings;
+          }
         }
       }
     }
@@ -511,6 +512,20 @@ export const markTranscriptSummaryVersion = (rows: readonly AcpmuxRow[], version
   summaryVersions.set(rows, version);
 };
 export const transcriptSummaryVersion = (rows: readonly AcpmuxRow[]): object | undefined => summaryVersions.get(rows);
+const sf = (v: string | undefined) => (v === undefined ? "-" : `${v.length}:${v}`);
+const refKey = (r: Ref) =>
+  r.kind === "full" ? `F:${sf(r.repo)}` : r.kind === "name" ? `N:${sf(r.name)},${r.orFolder ? 1 : 0}` : "D";
+const findingKey = (f: Finding): string =>
+  f.how === "opened"
+    ? `O:${sf(f.repo)},${f.number},${sf(f.title)},${sf(f.kind)}`
+    : f.how === "settle"
+      ? `S:${refKey(f.ref)},${f.number},${f.state},${f.at ?? "-"}`
+      : `${f.how === "touched" ? "T" : "M"}:${refKey(f.ref)},${f.number},${f.changed === undefined ? "-" : f.changed ? 1 : 0},${sf(f.title)},${sf(f.kind)}`;
+function findingsFingerprint(streaming: boolean, findings: readonly Finding[]): string {
+  let out = `${streaming ? 1 : 0}|${findings.length}`;
+  for (let i = 0; i < findings.length; i += 1) out += `|${findingKey(findings[i]!)}`;
+  return out;
+}
 const fingerprints = new WeakMap<AcpmuxRow, string>();
 
 // The producer asks only about the row it changed. A reply chunk with the same PR references
@@ -528,7 +543,7 @@ export function pullRequestRowKey(row: AcpmuxRow | undefined, replies = true, pr
   if (findings.length === 0) return "";
   let fingerprint = fingerprints.get(row);
   if (fingerprint === undefined) {
-    fingerprint = JSON.stringify([row.streaming === true, findings]);
+    fingerprint = findingsFingerprint(row.streaming === true, findings);
     fingerprints.set(row, fingerprint);
   }
   return fingerprint;

@@ -1,14 +1,47 @@
 import AppKit
 
-/// Tinted SF Symbol images, cached per name, tint, and scale.
+/// Tinted SF Symbol images and layer contents, cached per name, tint, weight, and scale.
 final class TabSymbolCache {
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     static let shared = TabSymbolCache()
-    private var cache: [String: CGImage] = [:]
+
+    private struct ImageKey: Hashable {
+        let name: String
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+        let pointSize: CGFloat
+        let size: CGFloat
+        let scale: CGFloat
+    }
+
+    private struct LayerKey: Hashable {
+        let name: String
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+        let pointSize: CGFloat
+        let weight: CGFloat
+        let scale: CGFloat
+    }
+
+    private var cache: [ImageKey: CGImage] = [:]
+    private var layerCache: [LayerKey: Any] = [:]
 
     func image(named name: String, tint: NSColor, pointSize: CGFloat, size: CGFloat, scale: CGFloat) -> CGImage? {
         let resolved = tint.usingColorSpace(.sRGB) ?? tint
-        let key = "\(name)|\(resolved.redComponent)|\(resolved.greenComponent)|\(resolved.blueComponent)|\(resolved.alphaComponent)|\(pointSize)|\(size)|\(scale)"
+        let key = ImageKey(
+            name: name,
+            red: resolved.redComponent,
+            green: resolved.greenComponent,
+            blue: resolved.blueComponent,
+            alpha: resolved.alphaComponent,
+            pointSize: pointSize,
+            size: size,
+            scale: scale
+        )
         if let cached = cache[key] { return cached }
         let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
             .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))
@@ -29,9 +62,42 @@ final class TabSymbolCache {
         let drawSize = CGSize(width: symbolSize.width * ratio, height: symbolSize.height * ratio)
         symbol.draw(in: CGRect(x: (size - drawSize.width) / 2, y: (size - drawSize.height) / 2, width: drawSize.width, height: drawSize.height))
         NSGraphicsContext.restoreGraphicsState()
-        let image = context.makeImage()
-        if cache.count > 256 { cache.removeAll() }
+        guard let image = context.makeImage() else { return nil }
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
         cache[key] = image
         return image
+    }
+
+    /// Cached `CALayer.contents` for a tinted SF Symbol (`layerContents(forContentsScale:)`),
+    /// avoiding CoreUI catalog lookups on every tab presence or `updateLayer()` pass.
+    func layerContents(
+        named name: String,
+        tint: NSColor,
+        pointSize: CGFloat,
+        weight: NSFont.Weight,
+        scale: CGFloat
+    ) -> Any? {
+        let resolved = tint.usingColorSpace(.sRGB) ?? tint
+        let key = LayerKey(
+            name: name,
+            red: resolved.redComponent,
+            green: resolved.greenComponent,
+            blue: resolved.blueComponent,
+            alpha: resolved.alphaComponent,
+            pointSize: pointSize,
+            weight: weight.rawValue,
+            scale: scale
+        )
+        if let cached = layerCache[key] { return cached }
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [resolved]))
+        guard let contents = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)?
+            .layerContents(forContentsScale: scale) else {
+            return nil
+        }
+        if layerCache.count > 256 { layerCache.removeAll(keepingCapacity: true) }
+        layerCache[key] = contents
+        return contents
     }
 }

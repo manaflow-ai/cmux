@@ -134,7 +134,7 @@ impl FinishedMemo {
         }
         memo.insert(Self::key(root, head, base), answer);
         drop(memo);
-        let pending = self.pending.fetch_add(1, Ordering::Relaxed) + 1;
+        let pending = self.pending.fetch_add(1, Ordering::Relaxed).saturating_add(1);
         // Keep the first answer durable for restart safety, then amortize the
         // bounded whole-file rewrite while a large pass is in progress.
         if pending == 1 || pending.is_multiple_of(FLUSH_INTERVAL) {

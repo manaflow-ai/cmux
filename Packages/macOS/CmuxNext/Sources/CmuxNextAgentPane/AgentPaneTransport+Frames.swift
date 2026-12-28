@@ -14,7 +14,7 @@ extension AgentPaneTransport {
         /// The local daemon's unix socket. Read-only status requests use this
         /// path so the page can receive the cached peer health that the app's
         /// sidebar already reads; it is never sent to the page.
-        var socketPath: String?
+        var socketPath: String?; var statusCall: AcpmuxStatusClient.StatusCaller?
         var modeFields: Set<String>?
         var sessions: AcpmuxPaneSessions
         var options: AcpmuxPermissionOptions
@@ -132,8 +132,8 @@ extension AgentPaneTransport {
             // The page's first frame goes alone: the person proof is the connection's second request.
             let wasFirst = !sentFirst
             if wasFirst { texts = Array(texts.prefix(1)) }
-            let snapshot = Snapshot(isFirst: !sentFirst, localAppToken: localAppToken, socketPath: socketPath, modeFields: modeFields,
-                                    sessions: sessions, options: permissionOptions, remoteWire: remoteWire)
+            let snapshot = Snapshot(isFirst: !sentFirst, localAppToken: localAppToken, socketPath: socketPath, statusCall: hostStatusCall ?? AcpmuxStatusClient.hostStatusCaller(socketPath: socketPath, pool: fallbackStatusPool),
+                                    modeFields: modeFields, sessions: sessions, options: permissionOptions, remoteWire: remoteWire)
             let batch = await Self.analyze(texts, snapshot, socket: socket, ids: ids)
             await afterAnalyze?()
             if batch.firstSent {
@@ -250,10 +250,7 @@ extension AgentPaneTransport {
                                                     connection: challenge.connection) else { return }
             let id = ids.hostID()
             personProofID = id
-            let frame: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": "_acpmux/person_prove",
-                                        "params": ["proof": proof]]
-            guard let data = try? JSONSerialization.data(withJSONObject: frame),
-                  let text = String(data: data, encoding: .utf8) else { return }
+            let text = AcpmuxProveRace.personProveFrame(id: id, proof: proof)
             let answer = await AcpmuxProveRace.first(
                 proved: key, socketPath: challenge.reprove ? socketPath : nil,
                 send: { done in

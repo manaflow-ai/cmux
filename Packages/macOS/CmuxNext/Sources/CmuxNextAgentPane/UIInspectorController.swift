@@ -130,7 +130,7 @@ public final class UIInspectorController {
     /// own): over an app-owned web page it drives the page's own picker; anywhere else (native
     /// UI) it returns `event` untouched.
     public func handle(_ event: NSEvent, window: NSWindow?, point: NSPoint?) -> NSEvent? {
-        if event.type == .keyDown, event.keyCode == 53 { stop(); return nil }
+        if event.type == .keyDown, event.keyCode == 53, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty { stop(); return nil }
         // A native pick is being captured: nothing reaches the views and nothing outlines until it lands.
         if nativeSelecting { return event.type == .mouseMoved ? event : nil }
         if event.type == .leftMouseUp || event.type == .rightMouseUp {

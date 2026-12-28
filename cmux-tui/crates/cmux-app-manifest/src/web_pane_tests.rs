@@ -25,3 +25,14 @@ fn host_maps_the_id_slash() {
                    "implements": {"cmux.pane/1": {"web": "web/x/i.html"}}});
     assert_eq!(web_pages(&m)[0].url, "cmux-app://a.b/x/i.html");
 }
+
+#[test]
+fn effective_csp_case_duplicates_comma_and_none_precedence() {
+    assert_eq!(effective_csp(Some("  ;  ")), effective_csp(None));
+    assert_eq!(
+        effective_csp(Some(
+            "DEFAULT-SRC 'SELF'; SCRIPT-SRC 'Self' 'NONE'; script-src 'self' 'unsafe-inline'; IMG-SRC DATA: 'self', script-src 'unsafe-inline'"
+        )),
+        "default-src 'none'; script-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"
+    );
+}

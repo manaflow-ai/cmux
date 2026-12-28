@@ -2,8 +2,6 @@
 //! per terminal, input written to the custody dup, exits reported, and the
 //! lost-link callback when the holder dies.
 
-#![cfg(unix)]
-
 use std::io::Write;
 use std::os::fd::OwnedFd;
 use std::sync::mpsc::{Sender, channel};
@@ -67,7 +65,7 @@ fn request(chan: u32, script: &str) -> SpawnRequest {
     }
 }
 
-mod support;
+use crate::support;
 
 #[test]
 fn eight_threads_spawn_at_once_and_each_terminal_gets_only_its_own_output() {

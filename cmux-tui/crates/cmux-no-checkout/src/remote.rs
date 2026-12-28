@@ -2,7 +2,8 @@
 //! first use, edits held in memory, a commit made through the git data API, and a projection of
 //! only the paths a command must run.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -57,53 +58,159 @@ pub fn check_path(path: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[inline]
+fn next_segment(s: &str) -> Option<(&str, Option<&str>)> {
+    match s.split_once('/') {
+        Some((head, tail)) => Some((head, Some(tail))),
+        None => Some((s, None)),
+    }
+}
+
 /// Whether `path` matches `pattern`: a path, a folder (`dir`, `dir/` or `dir/**`: everything
 /// under it), or a glob where `*` stays within one part and `**` spans parts.
+/// Zero-allocation, O(N+M) iterative matching (no exponential backtracking).
 #[must_use]
 pub fn matches(pattern: &str, path: &str) -> bool {
     let folder = pattern.trim_end_matches("/**").trim_end_matches('/');
-    if !folder.contains('*') && (path == folder || path.starts_with(&format!("{folder}/"))) {
-        return true;
+    if !folder.as_bytes().contains(&b'*') {
+        if let Some(rest) = path.strip_prefix(folder)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return true;
+        }
+        if !pattern.as_bytes().contains(&b'*') {
+            return false;
+        }
     }
-    let pattern: Vec<&str> = pattern.split('/').collect();
-    let path: Vec<&str> = path.split('/').collect();
-    glob(&pattern, &path)
+    glob_iter(pattern, path)
 }
 
+/// Iterative two-pointer glob matcher over `/`-separated path segments.
+fn glob_iter(pattern: &str, path: &str) -> bool {
+    let mut pat_rem = Some(pattern);
+    let mut path_rem = Some(path);
+    let mut star_pat: Option<Option<&str>> = None;
+    let mut star_path: Option<Option<&str>> = None;
+
+    loop {
+        match (pat_rem, path_rem) {
+            (Some(p_str), Some(t_str)) => {
+                let Some((p_seg, p_next)) = next_segment(p_str) else { return false };
+                if p_seg == "**" {
+                    star_pat = Some(p_next);
+                    star_path = Some(path_rem);
+                    pat_rem = p_next;
+                    continue;
+                }
+                let Some((t_seg, t_next)) = next_segment(t_str) else { return false };
+                if part_matches(p_seg.as_bytes(), t_seg.as_bytes()) {
+                    pat_rem = p_next;
+                    path_rem = t_next;
+                    continue;
+                }
+            }
+            (Some(p_str), None) => {
+                let Some((p_seg, p_next)) = next_segment(p_str) else { return false };
+                if p_seg == "**" {
+                    pat_rem = p_next;
+                    continue;
+                }
+            }
+            (None, None) => return true,
+            (None, Some(_)) => {}
+        }
+
+        if let (Some(sp), Some(Some(t_str))) = (star_pat, star_path) {
+            let Some((_, t_next)) = next_segment(t_str) else { return false };
+            star_path = Some(t_next);
+            pat_rem = sp;
+            path_rem = t_next;
+        } else {
+            return false;
+        }
+    }
+}
+
+#[cfg(test)]
 fn glob(pattern: &[&str], path: &[&str]) -> bool {
-    match (pattern, path) {
-        ([], []) => true,
-        (["**", rest @ ..], _) => {
-            glob(rest, path) || path.split_first().is_some_and(|(_, tail)| glob(pattern, tail))
+    let (mut pi, mut ti) = (0usize, 0usize);
+    let mut star_p: Option<usize> = None;
+    let mut star_t = 0usize;
+    while ti < path.len() {
+        match pattern.get(pi).copied() {
+            Some("**") => {
+                pi = pi.saturating_add(1);
+                star_p = Some(pi);
+                star_t = ti;
+            }
+            Some(p_seg)
+                if path
+                    .get(ti)
+                    .is_some_and(|t_seg| part_matches(p_seg.as_bytes(), t_seg.as_bytes())) =>
+            {
+                pi = pi.saturating_add(1);
+                ti = ti.saturating_add(1);
+            }
+            _ => {
+                if let Some(sp) = star_p {
+                    star_t = star_t.saturating_add(1);
+                    ti = star_t;
+                    pi = sp;
+                } else {
+                    return false;
+                }
+            }
         }
-        ([part, rest @ ..], [name, tail @ ..]) => {
-            part_matches(part.as_bytes(), name.as_bytes()) && glob(rest, tail)
-        }
-        _ => false,
     }
+    while pattern.get(pi).copied() == Some("**") {
+        pi = pi.saturating_add(1);
+    }
+    pi == pattern.len()
 }
 
+/// Iterative two-pointer wildcard matcher within a single path segment (`*` matches any bytes).
 fn part_matches(pattern: &[u8], name: &[u8]) -> bool {
-    match (pattern, name) {
-        ([], []) => true,
-        ([b'*', rest @ ..], _) => {
-            part_matches(rest, name)
-                || name.split_first().is_some_and(|(_, tail)| part_matches(pattern, tail))
+    let (mut pi, mut ni) = (0usize, 0usize);
+    let mut star_p: Option<usize> = None;
+    let mut star_n = 0usize;
+
+    while ni < name.len() {
+        match pattern.get(pi) {
+            Some(&b'*') => {
+                pi = pi.saturating_add(1);
+                star_p = Some(pi);
+                star_n = ni;
+            }
+            Some(&pb) if name.get(ni) == Some(&pb) => {
+                pi = pi.saturating_add(1);
+                ni = ni.saturating_add(1);
+            }
+            _ => {
+                if let Some(sp) = star_p {
+                    star_n = star_n.saturating_add(1);
+                    ni = star_n;
+                    pi = sp;
+                } else {
+                    return false;
+                }
+            }
         }
-        ([p, rest @ ..], [n, tail @ ..]) => p == n && part_matches(rest, tail),
-        _ => false,
     }
+    while pattern.get(pi) == Some(&b'*') {
+        pi = pi.saturating_add(1);
+    }
+    pi == pattern.len()
 }
 
 /// A link's target that stays inside the folder it is in.
 fn link_stays_inside(path: &str, target: &[u8]) -> bool {
     let Ok(target) = std::str::from_utf8(target) else { return false };
-    let mut depth = path.matches('/').count() as i64;
+    let mut depth = i64::try_from(path.bytes().filter(|&b| b == b'/').count()).unwrap_or(i64::MAX);
     for part in Path::new(target).components() {
         match part {
-            Component::Normal(_) => depth += 1,
+            Component::Normal(_) => depth = depth.saturating_add(1),
             Component::CurDir => {}
-            Component::ParentDir => depth -= 1,
+            Component::ParentDir => depth = depth.saturating_sub(1),
             Component::RootDir | Component::Prefix(_) => return false,
         }
         if depth < 0 {
@@ -155,12 +262,13 @@ impl Remote {
     async fn entries(&mut self) -> anyhow::Result<&[Entry]> {
         if self.tree.is_none() {
             let tree = self.gh.tree(&self.head.tree).await?;
-            self.index = tree
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e.is_file())
-                .map(|(i, e)| (e.path.clone(), i))
-                .collect();
+            let mut index = HashMap::with_capacity(tree.len());
+            for (i, e) in tree.iter().enumerate() {
+                if e.is_file() {
+                    index.insert(e.path.clone(), i);
+                }
+            }
+            self.index = index;
             self.tree = Some(tree);
         }
         Ok(self.tree.as_deref().unwrap_or_default())
@@ -175,8 +283,67 @@ impl Remote {
     /// The files whose path matches any of `patterns`, edits applied (deleted ones gone, new ones
     /// there), in path order.
     pub async fn files(&mut self, patterns: &[String]) -> anyhow::Result<Vec<File>> {
+        if patterns.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.entries().await?;
+        // Fast path: when every pattern names an exact known file (a blob in the base tree
+        // or a `Put` edit — which in git cannot also be a directory prefix), look each up
+        // directly in O(|patterns|) instead of scanning the entire repository tree.
+        let all_exact_files = patterns.iter().all(|p| {
+            !p.as_bytes().contains(&b'*')
+                && !p.ends_with('/')
+                && (self.index.contains_key(p.as_str())
+                    || matches!(self.edits.get(p.as_str()), Some(Edit::Put(_, _))))
+        });
+        if all_exact_files {
+            let mut out: Vec<File> = Vec::with_capacity(patterns.len());
+            let mut seen: HashSet<&str> = HashSet::with_capacity(patterns.len());
+            for p in patterns {
+                if !seen.insert(p.as_str()) {
+                    continue;
+                }
+                match self.edits.get(p.as_str()) {
+                    Some(Edit::Put(bytes, mode)) => out.push(File {
+                        path: p.clone(),
+                        mode: mode.clone(),
+                        size: bytes.len() as u64,
+                    }),
+                    Some(Edit::Delete) => {}
+                    None => {
+                        if let Some(&idx) = self.index.get(p.as_str())
+                            && let Some(e) = self.tree.as_ref().and_then(|t| t.get(idx))
+                        {
+                            out.push(File {
+                                path: e.path.clone(),
+                                mode: e.mode.clone(),
+                                size: e.size.unwrap_or(0),
+                            });
+                        }
+                    }
+                }
+            }
+            out.sort_by(|a, b| a.path.cmp(&b.path));
+            return Ok(out);
+        }
+
+        if self.edits.is_empty() {
+            let mut out = Vec::new();
+            for e in self.tree.as_deref().unwrap_or_default() {
+                if e.is_file() && patterns.iter().any(|p| matches(p, &e.path)) {
+                    out.push(File {
+                        path: e.path.clone(),
+                        mode: e.mode.clone(),
+                        size: e.size.unwrap_or(0),
+                    });
+                }
+            }
+            out.sort_by(|a, b| a.path.cmp(&b.path));
+            return Ok(out);
+        }
+
         let mut out: BTreeMap<String, File> = BTreeMap::new();
-        for e in self.entries().await? {
+        for e in self.tree.as_deref().unwrap_or_default() {
             if e.is_file() && patterns.iter().any(|p| matches(p, &e.path)) {
                 let file =
                     File { path: e.path.clone(), mode: e.mode.clone(), size: e.size.unwrap_or(0) };
@@ -258,13 +425,31 @@ impl Remote {
             bytes: 0,
             links: BTreeMap::new(),
             pending_links: BTreeMap::new(),
+            verified_dirs: HashSet::new(),
+            fresh_dir: true,
         };
-        self.project_into(patterns, &mut projected).await?;
+        self.project_into_inner(patterns, &mut projected).await?;
+        projected.fresh_dir = false;
+        projected.verified_dirs.clear();
         Ok(projected)
     }
 
     /// [`Self::project`] into an existing projection (more paths for the same run).
     pub async fn project_into(
+        &mut self,
+        patterns: &[String],
+        projected: &mut Projected,
+    ) -> anyhow::Result<()> {
+        // Re-verify every directory and target path on follow-up projections because
+        // external commands may have modified the folder since the previous projection.
+        projected.fresh_dir = false;
+        projected.verified_dirs.clear();
+        let res = self.project_into_inner(patterns, projected).await;
+        projected.verified_dirs.clear();
+        res
+    }
+
+    async fn project_into_inner(
         &mut self,
         patterns: &[String],
         projected: &mut Projected,
@@ -349,6 +534,10 @@ pub struct Projected {
     dir: tempfile::TempDir,
     links: BTreeMap<String, PathBuf>,
     pending_links: BTreeMap<String, PathBuf>,
+    /// Parent directories already verified/created during the current batch.
+    verified_dirs: HashSet<String>,
+    /// True only while populating a brand-new `TempDir` before exposing it to callers.
+    fresh_dir: bool,
     pub files: u64,
     pub bytes: u64,
 }
@@ -359,21 +548,54 @@ impl Projected {
         self.dir.path()
     }
 
-    fn put(&mut self, path: &str, bytes: &[u8], mode: &str) -> anyhow::Result<()> {
-        check_path(path)?;
-        let at = self.dir.path().join(path);
+    fn ensure_parent_dirs(&mut self, path: &str) -> anyhow::Result<()> {
+        let Some((parent_rel, _)) = path.rsplit_once('/') else {
+            return Ok(());
+        };
+        if self.verified_dirs.contains(parent_rel) {
+            return Ok(());
+        }
         // Never let an earlier projection (or a command run in it) redirect a write.
         let mut parent = self.dir.path().to_owned();
-        for part in path.split('/').take(path.split('/').count() - 1) {
-            parent.push(part);
-            match std::fs::symlink_metadata(&parent) {
-                Ok(meta) if meta.is_dir() => {}
-                Ok(_) => bail!("{path}: projection parent is not a directory"),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&parent)?,
-                Err(e) => return Err(e.into()),
+        let mut prefix_end = 0usize;
+        for part in parent_rel.split('/') {
+            if prefix_end > 0 {
+                prefix_end = prefix_end.saturating_add(1);
             }
+            prefix_end = prefix_end.saturating_add(part.len());
+            parent.push(part);
+            let rel_prefix = parent_rel.get(..prefix_end).unwrap_or(parent_rel);
+            if self.verified_dirs.contains(rel_prefix) {
+                continue;
+            }
+            if self.fresh_dir {
+                match std::fs::create_dir(&parent) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.into()),
+                }
+            } else {
+                match std::fs::symlink_metadata(&parent) {
+                    Ok(meta) if meta.is_dir() => {}
+                    Ok(_) => bail!("{path}: projection parent is not a directory"),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        std::fs::create_dir(&parent)?;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            self.verified_dirs.insert(rel_prefix.to_owned());
         }
-        if std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        Ok(())
+    }
+
+    fn put(&mut self, path: &str, bytes: &[u8], mode: &str) -> anyhow::Result<()> {
+        check_path(path)?;
+        self.ensure_parent_dirs(path)?;
+        let at = self.dir.path().join(path);
+        if !self.fresh_dir
+            && std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_symlink())
+        {
             bail!("{path}: projection would overwrite a symbolic link");
         }
         match mode {
@@ -387,21 +609,31 @@ impl Projected {
                 self.pending_links.insert(path.to_owned(), PathBuf::from(target));
                 return Ok(());
             }
-            "100644" | "100755" => {
+            "100644" => {
                 std::fs::write(&at, bytes)?;
-                if mode == "100755" {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755))?;
-                }
+            }
+            "100755" => {
+                use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o755)
+                    .open(&at)?;
+                file.write_all(bytes)?;
+                file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
             }
             _ => return Ok(()),
         }
-        self.files += 1;
-        self.bytes += bytes.len() as u64;
+        self.files = self.files.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(bytes.len() as u64);
         Ok(())
     }
 
     fn finish_links(&mut self) -> anyhow::Result<()> {
+        if self.pending_links.is_empty() {
+            return Ok(());
+        }
         let pending = std::mem::take(&mut self.pending_links);
         for path in self.links.keys() {
             if !self.link_resolves_inside(path, &pending) {
@@ -415,8 +647,8 @@ impl Projected {
             .collect();
         for (path, target) in safe {
             std::os::unix::fs::symlink(&target, self.dir.path().join(&path))?;
-            self.files += 1;
-            self.bytes += target.as_os_str().len() as u64;
+            self.files = self.files.saturating_add(1);
+            self.bytes = self.bytes.saturating_add(target.as_os_str().len() as u64);
             self.links.insert(path, target);
         }
         Ok(())
@@ -426,7 +658,7 @@ impl Projected {
         let mut todo: VecDeque<_> =
             Path::new(path).components().map(|c| c.as_os_str().to_owned()).collect();
         let mut resolved = PathBuf::new();
-        let mut followed = 0;
+        let mut followed = 0usize;
         while let Some(part) = todo.pop_front() {
             if part == "." {
                 continue;
@@ -457,7 +689,7 @@ impl Projected {
             };
             if let Some(target) = target {
                 // Match the kernel's symlink traversal limit, including cycles.
-                followed += 1;
+                followed = followed.saturating_add(1);
                 if followed > 40 || target.is_absolute() {
                     return false;
                 }

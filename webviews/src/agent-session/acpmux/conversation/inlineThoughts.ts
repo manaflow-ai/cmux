@@ -47,10 +47,12 @@ const CLOSE_TAG_PATTERNS: Readonly<Record<string, RegExp>> = {
   reasoning: /<(\/?)reasoning>/gi,
 };
 
+const REASONING_TAG_HINT = /<\/?(?:think|thinking|thought|reasoning)>/i;
+
 /// `text` as its reasoning and its reply, in order; undefined when it holds no reasoning block. An
 /// opening tag never closed (yet) makes the rest reasoning: the model is still thinking.
 export function inlineParts(text: string): InlinePart[] | undefined {
-  if (!text.includes("<")) return undefined;
+  if (!text.includes("<") || !REASONING_TAG_HINT.test(text)) return undefined;
   const parts: InlinePart[] = [];
   const push = (thought: boolean, part: string) => {
     if (!part) return;

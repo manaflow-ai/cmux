@@ -11,6 +11,8 @@
 // list of prompt ids and their tops. Read once per chat; written in idle time after the chat was
 // placed whole.
 
+import { getLru, writeStorageIfChanged } from "../../../ui/runtimeCache";
+
 const STORAGE_KEY = "cmux.agentPane.promptTops.v1";
 /// Chats kept; the least recently used goes first.
 const MAX_CHATS = 8;
@@ -61,7 +63,8 @@ function save() {
     tops: [...tops.values()].map((top) => Math.round(top)),
   }));
   try {
-    store.setItem(STORAGE_KEY, JSON.stringify(out));
+    const raw = JSON.stringify(out);
+    if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
   } catch {
     // Full or refused storage keeps the in-memory copy only.
   }
@@ -70,7 +73,7 @@ function save() {
 /// A prompt's top from the chat's start, from when the chat was last held whole at `width`.
 export function knownPromptTop(sessionId: string | undefined, width: number, rowId: string): number | undefined {
   if (!sessionId) return undefined;
-  const entry = load().get(sessionId);
+  const entry = getLru(load(), sessionId);
   if (!entry || Math.abs(entry.width - width) > 0.5) return undefined;
   return entry.tops.get(rowId);
 }
@@ -109,7 +112,7 @@ export function keepPromptTops(
 export function resetPromptTops(): void {
   chats = new Map();
   try {
-    storage()?.removeItem(STORAGE_KEY);
+    writeStorageIfChanged(storage(), STORAGE_KEY, null);
   } catch {
     // Nothing kept.
   }

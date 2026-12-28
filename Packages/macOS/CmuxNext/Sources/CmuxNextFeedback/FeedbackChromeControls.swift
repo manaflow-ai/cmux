@@ -58,6 +58,7 @@ final class FeedbackSendButtonSlot: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.control) { return super.mouseDown(with: event) }
         if !button.isEnabled {
             onDisabledClick?()
             return

@@ -1,4 +1,5 @@
 import { pageClocks } from "./pageClock";
+import { isPageHidden } from "./visibleInterval";
 
 export type PageLoops = {
   visibilityState: DocumentVisibilityState;
@@ -28,7 +29,7 @@ export function pageLoops(doc: Document = document): PageLoops {
     );
   });
   const parked = (doc.defaultView as DebugWindow | null)?.__cmuxPageParked === true;
-  const hidden = doc.visibilityState === "hidden";
+  const hidden = isPageHidden(doc);
   const clocks = pageClocks(doc);
   // Only registered clocks and running infinite animations are counted; this is not a
   // global interception of every timer in the page.

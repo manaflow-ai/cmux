@@ -22,10 +22,25 @@ function readList(value: unknown): readonly string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : EMPTY;
 }
 
+let cachedStored: { raw: string | null; list: readonly string[] } | undefined;
+
 /// This launch's copy in storage.
 function stored(): readonly string[] {
   try {
-    return readList(JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "null"));
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+    if (cachedStored && cachedStored.raw === raw) return cachedStored.list;
+    if (raw === null) {
+      cachedStored = { raw: null, list: EMPTY };
+      return EMPTY;
+    }
+    let list: readonly string[] = EMPTY;
+    try {
+      list = readList(JSON.parse(raw));
+    } catch {
+      list = EMPTY;
+    }
+    cachedStored = { raw, list };
+    return list;
   } catch {
     return EMPTY;
   }
@@ -55,8 +70,17 @@ export function setModelPickerOrder(order: readonly string[]) {
   if (same(next, modelPickerOrder())) return;
   local = next;
   try {
-    if (next.length === 0) globalThis.localStorage?.removeItem(STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
+    const storage = globalThis.localStorage;
+    if (storage) {
+      if (next.length === 0) {
+        storage.removeItem(STORAGE_KEY);
+        cachedStored = { raw: null, list: EMPTY };
+      } else {
+        const serialized = JSON.stringify(next);
+        storage.setItem(STORAGE_KEY, serialized);
+        cachedStored = { raw: serialized, list: next };
+      }
+    }
   } catch {
     // A blocked store keeps the order for this page only.
   }
@@ -65,22 +89,27 @@ export function setModelPickerOrder(order: readonly string[]) {
   for (const listener of listeners) listener();
 }
 
+// One shared storage listener across all mounted subscribers so cross-tab changes parse JSON once.
+function onStorage(event: StorageEvent) {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  local = stored();
+  // Another page's order is the newest: it stands over the host's last value until the host's push.
+  if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
+  for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void) {
+  if (listeners.size === 0) {
+    globalThis.addEventListener?.("storage", onStorage);
+  }
   listeners.add(listener);
-  // Another page (another chat's tab, the New Tab page) changed it in this launch.
-  const changed = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    local = stored();
-    // Another page's order is the newest: it stands over the host's last value until the host's push.
-    if (event.key === STORAGE_KEY) notePickedElsewhere(MODEL_PICKER_ORDER_KEY, local.length ? [...local] : null);
-    listener();
-  };
-  globalThis.addEventListener?.("storage", changed);
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
     listeners.delete(listener);
-    globalThis.removeEventListener?.("storage", changed);
+    if (listeners.size === 0) {
+      globalThis.removeEventListener?.("storage", onStorage);
+    }
     unfollow();
   };
 }

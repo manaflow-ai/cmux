@@ -12,6 +12,7 @@
 // Then the page runs on the daemon's real conversations. A dropped connection reconnects with capped backoff and the same
 // credential; each connection gets a fresh store (spec transports.md "Reconnect").
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { isPageHidden } from "../../ui/visibleInterval";
 import { DaemonSocket, type DaemonAuth } from "../shared/daemonSocket";
 import type { Strings } from "../shared/i18n";
 import { OWNER_SENTENCE, userMessage } from "../shared/userMessage";
@@ -181,7 +182,8 @@ function DaemonGateConnection({
     // A host reconnect may hand us a different daemon or Chief owner. Do not keep presenting
     // the previous endpoint's cached Home while that replacement handshakes; same endpoints
     // retain the last frame until HomeStorePresentation receives fresh data.
-    const endpointKey = JSON.stringify([endpoint, ownerCredential?.url]);
+    const ownerUrl = ownerCredential?.url;
+    const endpointKey = `${endpoint.length}:${endpoint},${ownerUrl === undefined ? "-" : `${ownerUrl.length}:${ownerUrl}`}`;
     if (live.current.endpointKey && live.current.endpointKey !== endpointKey) setPhase({ kind: "connecting" });
     const opening = [
       open(endpoint, auth),
@@ -206,7 +208,8 @@ function DaemonGateConnection({
           owner?.close();
           return daemon.close();
         }
-        if (remember) sessionStorage.setItem(storageKey(endpoint), remember);
+        if (remember && sessionStorage.getItem(storageKey(endpoint)) !== remember)
+          sessionStorage.setItem(storageKey(endpoint), remember);
         live.current.attempt = 0;
         live.current.daemon = daemon;
         live.current.owner = owner ?? null;
@@ -220,7 +223,7 @@ function DaemonGateConnection({
           daemon.close();
           owner?.close();
           if (reason === "authentication failed" && source.kind === "url") {
-            sessionStorage.removeItem(storageKey(url));
+            if (sessionStorage.getItem(storageKey(url)) !== null) sessionStorage.removeItem(storageKey(url));
             setPhase({ kind: "form", error: t("connect.authRejected") });
           } else retry();
         };
@@ -232,14 +235,14 @@ function DaemonGateConnection({
           owner,
           generation,
           pages,
-          endpoint: JSON.stringify([endpoint, ownerCredential?.url]),
+          endpoint: endpointKey,
         });
       })
       .catch((error: Error & { code?: string }) => {
         if (!live.current.mounted) return;
         const next = afterConnectFailure(error.code, source.kind);
         if (next === "forget") {
-          sessionStorage.removeItem(storageKey(url));
+          if (sessionStorage.getItem(storageKey(url)) !== null) sessionStorage.removeItem(storageKey(url));
           setPhase({ kind: "form", error: say(error) });
         } else if (next === "retry") retry(say(error));
         else setPhase({ kind: "form", error: say(error) });
@@ -281,7 +284,7 @@ function DaemonGateConnection({
       previous: previous.kind === "ready" ? previous : previous.kind === "connecting" ? previous.previous : undefined,
     }));
     const step = live.current.attempt++;
-    const max = document.visibilityState === "visible" ? SHOWN_BACKOFF_MAX_MS : BACKOFF_MAX_MS;
+    const max = !isPageHidden(document) ? SHOWN_BACKOFF_MAX_MS : BACKOFF_MAX_MS;
     const delay = Math.min(max, BACKOFF_MIN_MS * 2 ** step) * (0.5 + Math.random() / 2);
     clearTimeout(live.current.timer);
     live.current.timer = setTimeout(resume, delay);
@@ -374,7 +377,9 @@ function DaemonGateConnection({
                 connect(url, {
                   pair: {
                     onChallenge: (code) => setPhase({ kind: "pairing", code }),
-                    onCredential: (value) => sessionStorage.setItem(storageKey(url), value),
+                    onCredential: (value) =>
+                      sessionStorage.getItem(storageKey(url)) !== value &&
+                      sessionStorage.setItem(storageKey(url), value),
                   },
                 });
               }}

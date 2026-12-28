@@ -9,6 +9,7 @@
 // it takes the caret, the typing and the clicks, while the transcript above stays the copy. Only when
 // the live box sits where the copy's does and says the same words, so nothing the person sees moves or
 // changes as it happens; otherwise nothing is done and the copy stays whole, as before.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { SNAPSHOT_HOST_TAG, SNAPSHOT_SHOWN_GLOBAL } from "./shared";
 
 const BOX = ".acpmux-composer .acpmux-composer-box";
@@ -186,7 +187,7 @@ export function watchLiveComposer(doc: Document = document): () => void {
     if (!stopped) fitLiveComposer(doc);
   };
   const ask = () => {
-    if (frame === undefined && !stopped) frame = view.requestAnimationFrame(check);
+    if (frame === undefined && !stopped && !isPageHidden(doc)) frame = view.requestAnimationFrame(check);
   };
   // A change that makes the live box other than the copy's closes the hole here, before the frame
   // that would have shown it; the fit itself waits for the frame (it reads layout).
@@ -195,12 +196,23 @@ export function watchLiveComposer(doc: Document = document): () => void {
     ask();
   });
   observer.observe(root, { subtree: true, childList: true, characterData: true });
-  view.addEventListener("resize", ask);
+  view.addEventListener("resize", ask, { passive: true });
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame !== undefined) {
+        view.cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+    } else {
+      ask();
+    }
+  }, doc);
   // If React already mounted the composer on render 1, carve the live hole immediately without waiting a frame.
   if (!fitLiveComposer(doc)) ask();
   return () => {
     if (stopped) return;
     stopped = true;
+    stopVisibility();
     observer.disconnect();
     view.removeEventListener("resize", ask);
     if (frame !== undefined) view.cancelAnimationFrame(frame);

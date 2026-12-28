@@ -2,6 +2,7 @@
 // the active row (`activeIndex`), so `aria-activedescendant` never names a missing element, and the
 // list scrolls to the active row (only if it is out of view) when it changes. Each row gets
 // `aria-posinset`/`aria-setsize` from the caller's renderRow (it receives the index and the count).
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "./sharedResizeObserver";
 import {
   isValidElement,
@@ -109,25 +110,33 @@ export function VirtualList(props: VirtualListProps) {
   // whose size can move its origin, and measure after parent renders too (skipping scroll-only
   // re-renders from useVirtualizer so scrolling never forces synchronous layout). No animation
   // loop; all observers disconnect.
-  const measureMargin = useCallback(() => {
-    if (!scrollParent || !space.current) return;
+  const lastMarginRef = useRef<number | null>(null);
+  const readMargin = useCallback((): number | undefined => {
+    if (!scrollParent || !space.current) return undefined;
     const viewport = parent();
-    if (!viewport) {
-      setMeasuredMargin((previous) => (previous === 0 ? previous : 0));
-      return;
-    }
-    const next =
+    if (!viewport) return 0;
+    if (viewport.clientHeight <= 0) return undefined;
+    return (
       space.current.getBoundingClientRect().top -
       viewport.getBoundingClientRect().top +
       viewport.scrollTop -
-      viewport.clientTop;
-    setMeasuredMargin((previous) => (previous === next ? previous : next));
+      viewport.clientTop
+    );
   }, [parent, scrollParent]);
+  const measureMargin = useCallback(() => {
+    const next = readMargin();
+    if (next === undefined) return;
+    lastMarginRef.current = next;
+    setMeasuredMargin((previous) => (previous === next ? previous : next));
+  }, [readMargin]);
   const prevProps = useRef<VirtualListProps | null>(null);
   useLayoutEffect(() => {
     const sameProps = prevProps.current === props;
     prevProps.current = props;
-    if (!scrollParent) return;
+    if (!scrollParent) {
+      lastMarginRef.current = null;
+      return;
+    }
     if (sameProps && measuredMargin !== null) return;
     measureMargin();
   });
@@ -151,8 +160,19 @@ export function VirtualList(props: VirtualListProps) {
         pushSibling(prev);
       }
     }
-    return observeElementsResize(targets, measureMargin);
-  }, [measureMargin, parent, scrollParent]);
+    let observing = false;
+    const stop = observeElementsResize(targets, () => {
+      const next = readMargin();
+      if (next === undefined || next === lastMarginRef.current) return;
+      const commit = () => {
+        lastMarginRef.current = next;
+        setMeasuredMargin((previous) => (previous === next ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
+  }, [parent, readMargin, scrollParent]);
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: parent,
@@ -251,7 +271,11 @@ const rowStyles = new Map<string, CSSProperties>();
 export function virtualRowStyle(offset: number, height: number | undefined): CSSProperties {
   const key = `${offset}|${height ?? ""}`;
   const kept = rowStyles.get(key);
-  if (kept) return kept;
+  if (kept) {
+    rowStyles.delete(key);
+    rowStyles.set(key, kept);
+    return kept;
+  }
   const style: CSSProperties = Object.freeze({
     position: "absolute",
     top: 0,

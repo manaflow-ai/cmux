@@ -15,7 +15,7 @@ extension AppServices: BrowserDRMFallbackHost {
     func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool { cache.browserTabs.isIncognitoTab(key) || browserStores.offTheRecord.isOffTheRecord(profile) }
     func drmMovesInPlace(_ key: String) -> Bool { cache.tabModel(key).map(machines.daemon(forTab:))?.movesBrowserEnginesInPlace ?? false }
     func drmMoveRecord(_ key: String) async -> Bool { await cache.tabModel(key).map(machines.daemon(forTab:))?.moveBrowserTab(cache.tabModel(key), to: .webkit) ?? false }
-    var drmRules: BrowserSiteEngines { cache.browserTabs.preference.siteEngines }
+    var drmRules: any BrowserSiteEngineMatching { cache.browserTabs.preference.siteEngines }
     func drmLearn(_ host: String) async throws { _ = try await settings?.addLearnedWebKitSite(host: host) }
     func drmCookieStore(_ profile: BrowserProfileID) -> WKHTTPCookieStore? { cache.webKit.profileStore.dataStore(for: profile).httpCookieStore }
     func drmWebKitPage(id: BrowserTabID, profile: BrowserProfileID, url: URL, zoom: Double) -> any BrowserTab { cache.webKit.makeWebKitTab(id: id, profile: profile, initialURL: url, zoom: zoom) }

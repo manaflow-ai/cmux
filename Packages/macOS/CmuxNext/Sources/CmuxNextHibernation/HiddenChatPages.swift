@@ -71,9 +71,9 @@ package protocol HiddenChatPagesHost: AnyObject {
 /// events only, one deadline. Untouched New Tabs past the shared cap go after it and follow `browser.hibernation`.
 ///
 /// Before that, a hidden chat's Chromium page freezes after `browser.freezeHiddenTabs` seconds (30 by default),
-/// as a hidden browser tab does (2026-10-28 self-audit: chat renderers at 23-50 % CPU and 647 MB while the person
-/// was away). It thaws when it shows, its turn starts or waits on the person, work reaches it, and before it is
-/// released. A pinned tab and what the App keeps (``HiddenChatPagesHost/pageMayFreeze(_:onScreen:)``) stay awake.
+/// including working chats (the agent runs in `acpmux`, `AcpmuxPaneSocket+Hidden` sheds streams, and `setPageWork`
+/// thaws before awaited work; busy chats still never release). It thaws on show, awaited work, or release.
+/// A pinned tab, paired face, and what the App keeps (``HiddenChatPagesHost/pageMayFreeze(_:onScreen:)``) stay awake.
 @MainActor
 package final class HiddenChatPages<Host: HiddenChatPagesHost> {
     /// A page hidden less than this is never let go, even under critical pressure.
@@ -457,8 +457,8 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         }
     }
 
-    /// Thaws every frozen page something now keeps awake (its turn started), freezes every hidden
-    /// page past `freezeSeconds`, and arms one deadline for the next.
+    /// Thaws every frozen page something now keeps awake (pinned, paired face, freeze disabled),
+    /// freezes every hidden page past `freezeSeconds`, and arms one deadline for the next.
     private func replanFreeze() {
         for key in Array(frozenPages.keys) where keepsAwake(key, onScreen: false) != nil { thaw(key) }
         guard setting.isEnabled, let threshold = setting.freezeSeconds else {
@@ -503,18 +503,14 @@ package final class HiddenChatPages<Host: HiddenChatPagesHost> {
         }
     }
 
-    /// Why tab `key`'s hidden page stays awake, or nil when it may freeze. Its own rules, not the
-    /// release's: a page freezes whatever the hibernation mode and keeps all it holds, so a shell
-    /// command run in it or another machine's chat does not keep it awake. `onScreen: false` leaves
-    /// out whether its view is still in a window (planning: the pane takes it out after the hide).
+    /// Why tab `key`'s hidden page stays awake, or nil when it may freeze. Non-destructive, so working
+    /// chats (`acpmux` + `AcpmuxPaneSocket+Hidden` + `setPageWork`), shell runs, and remote chats still freeze.
+    /// `onScreen: false` omits the window check (planning: the pane removes it after hide).
     package func keepsAwake(_ key: String, onScreen: Bool = true) -> HibernationPlanner.Exemption? {
         guard setting.isEnabled, setting.freezeSeconds != nil, !heldAwake else { return .disabled }
         guard let host, host.pageMayFreeze(key, onScreen: onScreen) else { return .unsupported }
         if pairedFace(key) { return .pairedFace }
         if host.pagePinned(key), !setting.includesPinnedTabs { return .pinned }
-        // No watch, no known turn: a chat that looks idle may be working.
-        if !host.pageTurnsKnown() { return .agentTurnsUnknown }
-        if host.pageTurnBusy(key) { return .agentBusy }
         return nil
     }
 

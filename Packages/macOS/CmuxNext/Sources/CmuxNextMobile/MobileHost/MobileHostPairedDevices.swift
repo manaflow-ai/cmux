@@ -238,7 +238,7 @@ public struct MobileHostPairedDevices: Sendable, Equatable, Codable {
 
     /// The first 8 bytes of a key's SHA-256 as hex (``MobileHostPairedDevice/fingerprint``).
     public static func fingerprint(_ keyHex: String) -> String {
-        return SHA256.hash(data: bytes(hex: keyHex) ?? Data()).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return HexEncoding.lowercase(SHA256.hash(data: bytes(hex: keyHex) ?? Data()).prefix(8))
     }
 }
 

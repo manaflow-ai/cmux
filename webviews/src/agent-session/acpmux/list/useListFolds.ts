@@ -10,8 +10,18 @@
 // A collapsible's header asks to be held with `ANCHORED_COLLAPSE_EVENT` (conversation/useAnchoredCollapse.ts).
 // This list answers it: unanswered, the header moves the scroller itself.
 
-import React, { createElement, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import React, {
+  createElement,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useState,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { pageAway } from "../../shared/pageReveal";
 import { foldMotion, foldMs } from "../conversation/fold";
 import {
@@ -405,18 +415,32 @@ export function useListFolds(
       for (const ghost of motions.current.ghosts) ghost.remove();
       motions.current.ghosts.clear();
     };
-    const onVisibility = () => {
-      if (doc.visibilityState === "hidden") settle();
-    };
-    doc.addEventListener("visibilitychange", onVisibility);
+    const stopVisibility = subscribePageVisibilityWake(() => isPageHidden(doc) && settle(), doc);
     return () => {
-      doc.removeEventListener("visibilitychange", onVisibility);
+      stopVisibility();
       settle();
       endFlip();
     };
   }, [motions, threadRef, endFlip]);
 
   const foldOpening = useCallback(() => motions.current.fold?.opening === true, [motions]);
-  const watch = createElement(BeforeCommit<TurnRows>, { view: { rows, sessionId, rowsAreCopy }, read: beforeCommit });
+  const [beforeCommitHolder] = useState(createBeforeCommitHolder);
+  useInsertionEffect(() => {
+    beforeCommitHolder.publish(beforeCommit);
+  }, [beforeCommitHolder, beforeCommit]);
+  const watch = createElement(BeforeCommit<TurnRows>, {
+    view: { rows, sessionId, rowsAreCopy },
+    read: beforeCommitHolder.read,
+  });
   return { toggleRow, runDisclosure, foldOpening, watch };
+}
+
+function createBeforeCommitHolder() {
+  let latest: ((before: TurnRows, next: TurnRows) => void) | undefined;
+  return {
+    publish(fn: (before: TurnRows, next: TurnRows) => void) {
+      latest = fn;
+    },
+    read: (before: TurnRows, next: TurnRows) => latest?.(before, next),
+  };
 }

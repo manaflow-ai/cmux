@@ -41,11 +41,13 @@ def warn(text: str) -> None:
 
 
 def sha256(path: Path) -> str:
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def read(source: str, rel: str, dest: Path | None = None) -> bytes | None:
@@ -67,13 +69,50 @@ def read(source: str, rel: str, dest: Path | None = None) -> bytes | None:
     return None
 
 
-def olds(source: str, channels: list[str], key: str, name: str) -> dict[str, str]:
+def _read_and_sha256(source: str, rel: str, dest: Path) -> str:
+    """Stream `rel` into `dest` while computing its SHA-256 inline (avoids re-reading tens of MB from disk)."""
+    h = hashlib.sha256()
+    if not source.startswith("https://"):
+        path = Path(source) / rel
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        shutil.copyfile(path, dest)
+        return sha256(dest)
+    req = urllib.request.Request(f"{source}/{rel}", headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=300) as r, open(dest, "wb") as dst:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+            dst.write(chunk)
+    return h.hexdigest()
+
+
+def _load_channel_feeds(source: str, channels: list[str]) -> dict[str, dict | None]:
+    feeds: dict[str, dict | None] = {}
+    for channel in dict.fromkeys(channels):
+        try:
+            feeds[channel] = json.loads(read(source, f"channels/{channel}.json"))
+        except Exception as e:  # noqa: BLE001
+            warn(f"channel {channel}: {e}")
+            feeds[channel] = None
+    return feeds
+
+
+def olds(source: str, channels: list[str], key: str, name: str,
+         channel_feeds: dict[str, dict | None] | None = None) -> dict[str, str]:
     """The old builds to patch from, by sha256: their tree keys. Each channel's build of `name`, unless it
     is this tree's."""
     found: dict[str, str] = {}
     for channel in channels:
         try:
-            feed = json.loads(read(source, f"channels/{channel}.json"))
+            if channel_feeds is not None and channel in channel_feeds:
+                feed = channel_feeds[channel]
+                if feed is None:
+                    continue
+            else:
+                feed = json.loads(read(source, f"channels/{channel}.json"))
             old_key, old_sha = feed["key"], feed["binaries"][name]
         except KeyError:
             continue  # no build of this target in that channel (or another schema)
@@ -86,7 +125,7 @@ def olds(source: str, channels: list[str], key: str, name: str) -> dict[str, str
 
 
 def make(assets: Path, out: Path, work: Path, source: str, channels: list[str], key: str,
-         name: str) -> list[Path]:
+         name: str, channel_feeds: dict[str, dict | None] | None = None) -> list[Path]:
     new = assets / name
     new_sha = sha256(new)
     made: list[Path] = []
@@ -106,14 +145,14 @@ def make(assets: Path, out: Path, work: Path, source: str, channels: list[str], 
         made.append(zst)
     except Exception as e:  # noqa: BLE001
         warn(f"{name}.zst: {e}")
-    for old_sha, old_key in olds(source, channels, key, name).items():
+    for old_sha, old_key in olds(source, channels, key, name, channel_feeds=channel_feeds).items():
         if old_sha == new_sha:
             continue
         old = work / f"{name}.{old_sha}"
         patch = out / f"{name}.from-{old_sha}.zst"
         try:
-            read(source, f"tree/{old_key}/{name}", old)
-            if sha256(old) != old_sha:
+            actual_old_sha = _read_and_sha256(source, f"tree/{old_key}/{name}", old)
+            if actual_old_sha != old_sha:
                 warn(f"tree/{old_key}/{name} is not the channel's {old_sha}; no patch from it")
                 continue
             subprocess.run([*ZSTD, f"--patch-from={old}", str(new), "-o", str(patch)], check=True)
@@ -162,13 +201,23 @@ def run(args: argparse.Namespace) -> int:
     if shutil.which("zstd") is None:
         warn("no zstd on this runner; the tree has only its raw acpmux binaries")
         return 0
-    names = sorted(f.name for f in args.assets_dir.glob(f"{NAME_PREFIX}*")
-                   if f.is_file() and "." not in f.name)
+    names = []
+    try:
+        with os.scandir(args.assets_dir) as it:
+            for entry in it:
+                n = entry.name
+                if n.startswith(NAME_PREFIX) and "." not in n and entry.is_file():
+                    names.append(n)
+    except OSError:
+        pass
+    names.sort()
     if not names:
         print("no acpmux binaries in", args.assets_dir)
         return 0
     source = args.channel_dir or FILES
     channels = args.channel or ["feat-cmux-next"]
+    channel_feeds = _load_channel_feeds(source, channels)
+    raw_sizes = {n: (args.assets_dir / n).stat().st_size for n in names}
     with tempfile.TemporaryDirectory(prefix="acpmux-update-files-") as t:
         out = args.out_dir or Path(t) / "out"
         work = Path(t) / "work"
@@ -177,12 +226,24 @@ def run(args: argparse.Namespace) -> int:
         summary = []
         for key in dict.fromkeys(args.key):
             with ThreadPoolExecutor(max_workers=len(names)) as pool:
-                made = [f for fs in pool.map(lambda n: make(args.assets_dir, out, work, source, channels, key, n),
-                                             names) for f in fs]
-            for f in made:
-                sent = upload(args, key, f) if args.uploader else None
+                made = [
+                    f
+                    for fs in pool.map(
+                        lambda n: make(args.assets_dir, out, work, source, channels, key, n, channel_feeds=channel_feeds),
+                        names,
+                    )
+                    for f in fs
+                ]
+            if args.uploader and len(made) > 1:
+                with ThreadPoolExecutor(max_workers=min(len(made), 8)) as up_pool:
+                    sents = list(up_pool.map(lambda f: upload(args, key, f), made))
+            else:
+                sents = [upload(args, key, f) if args.uploader else None for f in made]
+            for f, sent in zip(made, sents):
+                base_name = f.name.split(".", 1)[0]
                 summary.append({"key": key, "file": f.name, "bytes": f.stat().st_size,
-                                "raw": (args.assets_dir / f.name.split(".")[0]).stat().st_size, "uploaded": sent})
+                                "raw": raw_sizes.get(base_name) or (args.assets_dir / base_name).stat().st_size,
+                                "uploaded": sent})
         print(json.dumps({"files": summary}, indent=2))
         if os.environ.get("GITHUB_STEP_SUMMARY"):
             with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:

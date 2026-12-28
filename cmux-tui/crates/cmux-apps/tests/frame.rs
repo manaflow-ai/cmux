@@ -1,6 +1,5 @@
 //! The first frame (RFD 0003, publish step 7): its size fit, its request, the real agent socket
 //! against a mock agent, and the headless capture against a stand-in browser.
-#![cfg(unix)]
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::PermissionsExt as _;

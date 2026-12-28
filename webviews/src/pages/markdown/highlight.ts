@@ -133,7 +133,11 @@ export class CodeHighlighter {
     }
     const key = `${name}\u0000${code}`;
     const cached = this.cache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      this.cache.delete(key);
+      this.cache.set(key, cached);
+      return cached;
+    }
     const tokens: CodeToken[] = [];
     try {
       const lines = this.highlighter.codeToTokens(code, {
@@ -161,7 +165,10 @@ export class CodeHighlighter {
     } catch {
       return [];
     }
-    if (this.cache.size > 500) this.cache.clear();
+    if (this.cache.size >= 500) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
     this.cache.set(key, tokens);
     return tokens;
   }

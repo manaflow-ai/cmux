@@ -95,7 +95,11 @@ export function RunCard({ entry, author, strings, onOpen, onLoad, live, draftTur
   // The card shows tool calls only: a thought stays in the run sheet, folded.
   const [messageCache] = useState(() => new RunMessageCache());
   const { work, messages } = useMemo(
-    () => messageCache.classify(steps, JSON.stringify([run.conversation, run.author, run.id])),
+    () =>
+      messageCache.classify(
+        steps,
+        `${run.conversation.length}:${run.conversation},${run.author.length}:${run.author},${run.id.length}:${run.id}`,
+      ),
     [messageCache, steps, run.conversation, run.author, run.id],
   );
   const shown = useMemo(() => (open ? runBlocks(run, work.slice(-CARD_STEPS)) : []), [open, run, work]);

@@ -18,16 +18,18 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use memchr::memmem;
-use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
-use serde_json::Value;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use super::{PathRole, argv, file_stem, role, whole};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
-use crate::json_scan::{OptObj, OptStr, ScanFlow, unescaped_str, visit_top_level};
+use crate::json_scan::{
+    OptCowStr, OptObj, OptStr, PromptField, ScanFlow, ignore_json_variants, unescaped_str,
+    visit_top_level,
+};
 use crate::lines::OpenedSession;
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
-use crate::text::{prompt_str, prompt_text, title_line};
+use crate::text::{prompt_str, title_line};
 use crate::time::parse_rfc3339_ms;
 
 const ARCHIVE: &str = "archive";
@@ -36,6 +38,33 @@ static USER_FINDER: LazyLock<memmem::Finder<'static>> =
     LazyLock::new(|| memmem::Finder::new(br#""type":"user""#));
 static ASSISTANT_FINDER: LazyLock<memmem::Finder<'static>> =
     LazyLock::new(|| memmem::Finder::new(br#""type":"assistant""#));
+
+macro_rules! json_field_enum {
+    ($vis:vis enum $name:ident { $($variant:ident => $lit:literal),+ $(,)? }) => {
+        $vis enum $name {
+            $($variant,)+
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = $name;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("a JSON object key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            $($lit => $name::$variant,)+
+                            _ => $name::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+    };
+}
 
 pub(super) fn list(root: &Path) -> io::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -83,6 +112,12 @@ struct QwenFirstLine {
     timestamp: Option<String>,
 }
 
+json_field_enum!(enum FirstField {
+    SessionId => "sessionId",
+    Cwd => "cwd",
+    Timestamp => "timestamp",
+});
+
 impl<'de> de::Deserialize<'de> for QwenFirstLine {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct LineVisitor;
@@ -93,12 +128,12 @@ impl<'de> de::Deserialize<'de> for QwenFirstLine {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut out = QwenFirstLine::default();
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "sessionId" => out.session_id = map.next_value::<OptStr>()?.0,
-                        "cwd" => out.cwd = map.next_value::<OptStr>()?.0,
-                        "timestamp" => out.timestamp = map.next_value::<OptStr>()?.0,
-                        _ => {
+                while let Some(key) = map.next_key::<FirstField>()? {
+                    match key {
+                        FirstField::SessionId => out.session_id = map.next_value::<OptStr>()?.0,
+                        FirstField::Cwd => out.cwd = map.next_value::<OptStr>()?.0,
+                        FirstField::Timestamp => out.timestamp = map.next_value::<OptStr>()?.0,
+                        FirstField::Other => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
                     }
@@ -142,7 +177,7 @@ impl<'de> de::Deserialize<'de> for NonNullPresence {
             fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
                 Ok(NonNullPresence(true))
             }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
                 while seq.next_element::<IgnoredAny>()?.is_some() {}
                 Ok(NonNullPresence(true))
             }
@@ -156,28 +191,33 @@ impl<'de> de::Deserialize<'de> for NonNullPresence {
 }
 
 #[derive(Default)]
-struct QwenCountLine {
-    kind: Option<String>,
+struct QwenCountLine<'a> {
+    kind: Option<Cow<'a, str>>,
     has_non_null_subtype: bool,
 }
 
-impl<'de> de::Deserialize<'de> for QwenCountLine {
+json_field_enum!(enum CountField {
+    Type => "type",
+    Subtype => "subtype",
+});
+
+impl<'de> de::Deserialize<'de> for QwenCountLine<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct LineVisitor;
         impl<'de> Visitor<'de> for LineVisitor {
-            type Value = QwenCountLine;
+            type Value = QwenCountLine<'de>;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("qwen record")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut out = QwenCountLine::default();
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "type" => out.kind = map.next_value::<OptStr>()?.0,
-                        "subtype" => {
+                while let Some(key) = map.next_key::<CountField>()? {
+                    match key {
+                        CountField::Type => out.kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        CountField::Subtype => {
                             out.has_non_null_subtype = map.next_value::<NonNullPresence>()?.0;
                         }
-                        _ => {
+                        CountField::Other => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
                     }
@@ -190,10 +230,204 @@ impl<'de> de::Deserialize<'de> for QwenCountLine {
 }
 
 #[derive(Default)]
+struct QwenDisplayPayload {
+    display_text: Option<String>,
+}
+
+json_field_enum!(enum DisplayField {
+    DisplayText => "displayText",
+});
+
+impl<'de> de::Deserialize<'de> for QwenDisplayPayload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = QwenDisplayPayload;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("qwen systemPayload")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = QwenDisplayPayload::default();
+                while let Some(key) = map.next_key::<DisplayField>()? {
+                    match key {
+                        DisplayField::DisplayText => {
+                            out.display_text = map.next_value::<PromptField>()?.0;
+                        }
+                        DisplayField::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct QwenTextPart(Option<String>);
+
+json_field_enum!(enum TextPartField {
+    Text => "text",
+});
+
+impl<'de> de::Deserialize<'de> for QwenTextPart {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = QwenTextPart;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("qwen message part")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut text = None;
+                while let Some(key) = map.next_key::<TextPartField>()? {
+                    match key {
+                        TextPartField::Text => text = map.next_value::<OptStr>()?.0,
+                        TextPartField::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(QwenTextPart(text))
+            }
+            ignore_json_variants!(non_map => QwenTextPart(None));
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct QwenPartsPrompt(Option<String>);
+
+impl<'de> de::Deserialize<'de> for QwenPartsPrompt {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = QwenPartsPrompt;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("qwen parts array")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut found = None;
+                while let Some(part) = seq.next_element::<QwenTextPart>()? {
+                    if found.is_none()
+                        && let Some(text) = part.0
+                        && !text.trim().is_empty()
+                    {
+                        found = Some(prompt_str(&text));
+                    }
+                }
+                Ok(QwenPartsPrompt(found.flatten()))
+            }
+            ignore_json_variants!(non_seq => QwenPartsPrompt(None));
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct QwenMessageParts {
+    parts_prompt: Option<String>,
+}
+
+json_field_enum!(enum MessagePartsField {
+    Parts => "parts",
+});
+
+impl<'de> de::Deserialize<'de> for QwenMessageParts {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = QwenMessageParts;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("qwen message")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = QwenMessageParts::default();
+                while let Some(key) = map.next_key::<MessagePartsField>()? {
+                    match key {
+                        MessagePartsField::Parts => {
+                            out.parts_prompt = map.next_value::<QwenPartsPrompt>()?.0;
+                        }
+                        MessagePartsField::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct QwenPromptLine<'a> {
+    kind: Option<Cow<'a, str>>,
+    has_non_null_subtype: bool,
+    display_text: Option<String>,
+    parts_prompt: Option<String>,
+}
+
+json_field_enum!(enum PromptLineField {
+    Type => "type",
+    Subtype => "subtype",
+    SystemPayload => "systemPayload",
+    Message => "message",
+});
+
+impl<'de> de::Deserialize<'de> for QwenPromptLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = QwenPromptLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("qwen prompt record")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = QwenPromptLine::default();
+                while let Some(key) = map.next_key::<PromptLineField>()? {
+                    match key {
+                        PromptLineField::Type => out.kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        PromptLineField::Subtype => {
+                            out.has_non_null_subtype = map.next_value::<NonNullPresence>()?.0;
+                        }
+                        PromptLineField::SystemPayload => {
+                            out.display_text = map
+                                .next_value::<OptObj<QwenDisplayPayload>>()?
+                                .0
+                                .and_then(|p| p.display_text);
+                        }
+                        PromptLineField::Message => {
+                            out.parts_prompt = map
+                                .next_value::<OptObj<QwenMessageParts>>()?
+                                .0
+                                .and_then(|m| m.parts_prompt);
+                        }
+                        PromptLineField::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
 struct QwenCustomTitlePayload {
     custom_title: Option<String>,
     title_source: Option<String>,
 }
+
+json_field_enum!(enum CustomTitlePayloadField {
+    CustomTitle => "customTitle",
+    TitleSource => "titleSource",
+});
 
 impl<'de> de::Deserialize<'de> for QwenCustomTitlePayload {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -205,11 +439,15 @@ impl<'de> de::Deserialize<'de> for QwenCustomTitlePayload {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut out = QwenCustomTitlePayload::default();
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "customTitle" => out.custom_title = map.next_value::<OptStr>()?.0,
-                        "titleSource" => out.title_source = map.next_value::<OptStr>()?.0,
-                        _ => {
+                while let Some(key) = map.next_key::<CustomTitlePayloadField>()? {
+                    match key {
+                        CustomTitlePayloadField::CustomTitle => {
+                            out.custom_title = map.next_value::<OptStr>()?.0;
+                        }
+                        CustomTitlePayloadField::TitleSource => {
+                            out.title_source = map.next_value::<OptStr>()?.0;
+                        }
+                        CustomTitlePayloadField::Other => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
                     }
@@ -222,31 +460,41 @@ impl<'de> de::Deserialize<'de> for QwenCustomTitlePayload {
 }
 
 #[derive(Default)]
-struct QwenCustomTitleLine {
-    kind: Option<String>,
-    subtype: Option<String>,
+struct QwenCustomTitleLine<'a> {
+    kind: Option<Cow<'a, str>>,
+    subtype: Option<Cow<'a, str>>,
     system_payload: Option<QwenCustomTitlePayload>,
 }
 
-impl<'de> de::Deserialize<'de> for QwenCustomTitleLine {
+json_field_enum!(enum CustomTitleLineField {
+    Type => "type",
+    Subtype => "subtype",
+    SystemPayload => "systemPayload",
+});
+
+impl<'de> de::Deserialize<'de> for QwenCustomTitleLine<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct LineVisitor;
         impl<'de> Visitor<'de> for LineVisitor {
-            type Value = QwenCustomTitleLine;
+            type Value = QwenCustomTitleLine<'de>;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("qwen custom_title line")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut out = QwenCustomTitleLine::default();
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "type" => out.kind = map.next_value::<OptStr>()?.0,
-                        "subtype" => out.subtype = map.next_value::<OptStr>()?.0,
-                        "systemPayload" => {
+                while let Some(key) = map.next_key::<CustomTitleLineField>()? {
+                    match key {
+                        CustomTitleLineField::Type => {
+                            out.kind = map.next_value::<OptCowStr<'de>>()?.0;
+                        }
+                        CustomTitleLineField::Subtype => {
+                            out.subtype = map.next_value::<OptCowStr<'de>>()?.0;
+                        }
+                        CustomTitleLineField::SystemPayload => {
                             out.system_payload =
                                 map.next_value::<OptObj<QwenCustomTitlePayload>>()?.0;
                         }
-                        _ => {
+                        CustomTitleLineField::Other => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
                     }
@@ -278,21 +526,21 @@ pub(super) fn read(
             return;
         }
         if user && tally.first_prompt.is_none() {
-            let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
-            if record.get("subtype").is_some_and(|subtype| !subtype.is_null()) {
+            let Ok(record) = serde_json::from_slice::<QwenPromptLine<'_>>(line) else { return };
+            if record.has_non_null_subtype {
                 return;
             }
-            match record.get("type").and_then(Value::as_str) {
+            match record.kind.as_deref() {
                 Some("user") => {
                     tally.messages += 1;
-                    tally.first_prompt = typed_prompt(&record);
+                    tally.first_prompt = record.display_text.or(record.parts_prompt);
                 }
                 Some("assistant") => tally.messages += 1,
                 _ => {}
             }
             return;
         }
-        let Ok(record) = serde_json::from_slice::<QwenCountLine>(line) else { return };
+        let Ok(record) = serde_json::from_slice::<QwenCountLine<'_>>(line) else { return };
         if record.has_non_null_subtype {
             return;
         }
@@ -339,22 +587,6 @@ pub(super) fn read(
     Ok(FileRead { entry: Some(entry), state })
 }
 
-/// `systemPayload.displayText` (what the user typed), else the text parts.
-fn typed_prompt(record: &Value) -> Option<String> {
-    if let Some(shown) = record.pointer("/systemPayload/displayText").and_then(prompt_text) {
-        return Some(shown);
-    }
-    let parts = record.pointer("/message/parts")?.as_array()?;
-    for part in parts {
-        if let Some(text) = part.get("text").and_then(Value::as_str)
-            && !text.trim().is_empty()
-        {
-            return prompt_str(text);
-        }
-    }
-    None
-}
-
 /// The last `custom_title` record in the head and tail windows. An
 /// `auto` title is generated; anything else the user set.
 fn custom_title_from_window(session: &OpenedSession) -> Option<(String, TitleSource)> {
@@ -373,7 +605,7 @@ fn custom_title_from_window(session: &OpenedSession) -> Option<(String, TitleSou
         if fast == ScanFlow::Continue {
             return;
         }
-        if let Ok(record) = serde_json::from_slice::<QwenCustomTitleLine>(line)
+        if let Ok(record) = serde_json::from_slice::<QwenCustomTitleLine<'_>>(line)
             && record.kind.as_deref() == Some("system")
             && record.subtype.as_deref() == Some("custom_title")
             && let Some(payload) = record.system_payload

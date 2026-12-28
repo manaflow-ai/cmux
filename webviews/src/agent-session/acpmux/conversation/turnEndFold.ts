@@ -14,6 +14,7 @@
 // `data-agent-motion="off"` or no Web Animations: the swap applies at once. Work is bounded by the
 // mounted rows, never the whole chat.
 import { declareMove } from "../../../layout/motionContract";
+import { motionTokens } from "../../../ui/motion/motionTokens";
 import {
   MOTION_MS,
   MOTION_SETTLE,
@@ -23,6 +24,8 @@ import {
   MOTION_EASE_OUT,
 } from "../../../motion/scale.generated";
 import { bezierAt, cssBezier, parseBezier, type CubicBezier } from "../../../ui/cubicBezier";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { currentChatMetrics } from "../chatDisplay";
 import { EXIT_EASING, exitLeadMs } from "./exitLead";
 import { cssTimeMs, foldMs } from "./fold";
@@ -37,7 +40,7 @@ import {
   isLiveClockNode,
   placeCopy,
 } from "./turnFold";
-import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING } from "./turns";
+import { LIVE_THINKING, WORKED, NEXT_STEP, WORKING, SUPERSEDED } from "./turns";
 import { isLineRow, type AcpmuxRow, type AcpmuxSnapshot } from "../model";
 import { experimentArm } from "../../../experiments/experiment";
 import { retainedFoldCover, type RetainedFoldEnvelope, type RetainedFoldPath } from "./retainedFoldCover";
@@ -277,6 +280,20 @@ function workedUnderNextPrompt(before: readonly AcpmuxRow[], after: readonly Acp
   for (let index = after.length - 1; index >= 0; index -= 1) {
     const row = after[index]!;
     if (row.id === prompt) return undefined;
+    // A mid-turn steer (`steeredLiveTurn`) closes the pre-steer stretch's `worked-<prompt>` while
+    // the same turn keeps running, placing a steer prompt and synthetic `superseded-*` footer below
+    // it. That is a steer, not a turn end: playing `playTurnEnd` there holds the sent steer bubble
+    // invisible (`opacity: 0`) and clips/shifts the live line and preceding reply.
+    if (
+      (row.kind === "user" &&
+        !isLineRow(row) &&
+        (row.steer !== undefined ||
+          row.continues === true ||
+          (row.pending === true && row.delivery?.queued === true))) ||
+      (row.kind === "turnSummary" && row.id.startsWith(`${SUPERSEDED}-`))
+    ) {
+      return undefined;
+    }
     // An ended header only (turns.ts `turnHeaderId`).
     if (row.id === worked) return row.turnPhase === "running" ? undefined : worked;
   }
@@ -606,9 +623,13 @@ function curveProgress(easing: string): ((x: number) => number) | undefined {
 }
 
 function settle(thread: HTMLElement): { ms: number; easing: string } {
-  const style = thread.ownerDocument.defaultView?.getComputedStyle(thread);
-  const token = cssTimeMs(style?.getPropertyValue("--cmux-motion-settle") ?? "") ?? SETTLE_FALLBACK_MS;
-  const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || SETTLE_FALLBACK_EASE;
+  const [settleRaw, easeRaw] = motionTokens(
+    thread,
+    ["--cmux-motion-settle", "--cmux-ease-settle"],
+    thread.ownerDocument,
+  );
+  const token = cssTimeMs(settleRaw) ?? SETTLE_FALLBACK_MS;
+  const easing = easeRaw || SETTLE_FALLBACK_EASE;
   // The fold runs at its own pace on the house settle: a page that slows or speeds the token moves it
   // in step, and a page on the 0 token still folds at once.
   return { ms: (token * turnEndPaceMs(thread)) / MOTION_SETTLE_MS, easing };
@@ -789,11 +810,7 @@ export function settleTurnEnd(thread: HTMLElement | null, fold: TurnEndFold | un
 /// the renderer freezes, never paused mid-fold over the final reply.
 function endOnHidden(thread: HTMLElement, fold: TurnEndFold): () => void {
   const doc = thread.ownerDocument;
-  const onVisibility = () => {
-    if (doc.visibilityState === "hidden") settleTurnEnd(thread, fold);
-  };
-  doc.addEventListener("visibilitychange", onVisibility);
-  return () => doc.removeEventListener("visibilitychange", onVisibility);
+  return subscribePageVisibilityWake(() => isPageHidden(doc) && settleTurnEnd(thread, fold), doc);
 }
 
 /// The reader's own scroll ends a fold in flight (cmuxterm-hq docs/design/transcript-animation-rules.md,
@@ -994,13 +1011,22 @@ function playReplace(
   const settleMs = settle(thread).ms;
   const ms = look === "snapshot" ? settleMs : look === "sprout" ? SPROUT_TRAVEL_MS + SPROUT_FADE_MS : WIPE.ms;
   const edgeAt = curveProgress(WIPE.easing) ?? ((x: number) => x);
-  const was = new Map(capture.rows.filter((row) => !row.copy).map((row) => [row.id, row]));
-  const gone = capture.rows.filter((row) => row.copy);
+  const was = new Map<string, (typeof capture.rows)[number]>();
+  const gone: (typeof capture.rows)[number][] = [];
   /// The old frame: each element and the top it was drawn at (in the view, as `layoutTops`).
-  const old = new Map<HTMLElement, number>([
-    ...gone.map((row) => [row.copy!, row.top] as const),
-    ...[...was.values()].filter((row) => row.snapshot).map((row) => [row.snapshot!, row.top] as const),
-  ]);
+  const old = new Map<HTMLElement, number>();
+  for (let i = 0; i < capture.rows.length; i += 1) {
+    const row = capture.rows[i]!;
+    if (row.copy) {
+      gone.push(row);
+      old.set(row.copy, row.top);
+    } else {
+      was.set(row.id, row);
+    }
+  }
+  for (const row of was.values()) {
+    if (row.snapshot) old.set(row.snapshot, row.top);
+  }
   /// When the swap starts: first painted frame, `defer`'s hold after it, or a reader gesture.
   let startsAt: number | undefined;
   let hold = look === "defer" ? DEFER_MS : 0;
@@ -1388,10 +1414,20 @@ export function playTurnEnd(
   };
   // Rows the swap kept, by id; a row it took away left its copy, and its id may return as a new row
   // (the edits card), which comes in as one.
-  const was = new Map(capture.rows.filter((row) => !row.copy).map((row) => [row.id, row]));
-  const gone = capture.rows.filter((row) => row.copy);
-  const goneByCopy = new Map(gone.map((row) => [row.copy!, row]));
-  const crossed = new Set(gone.filter((row) => row.crosses).map((row) => row.id));
+  const was = new Map<string, (typeof capture.rows)[number]>();
+  const gone: (typeof capture.rows)[number][] = [];
+  const goneByCopy = new Map<HTMLElement, (typeof capture.rows)[number]>();
+  const crossed = new Set<string>();
+  for (let i = 0; i < capture.rows.length; i += 1) {
+    const row = capture.rows[i]!;
+    if (row.copy) {
+      gone.push(row);
+      goneByCopy.set(row.copy, row);
+      if (row.crosses) crossed.add(row.id);
+    } else {
+      was.set(row.id, row);
+    }
+  }
   const moving = new Map<HTMLElement, Moving>();
   const copyMoves = new Map<HTMLElement, Moving>();
   /// Where each row's or copy's motion on the current clock starts (a top in the view, as `tops`),
@@ -1539,18 +1575,40 @@ export function playTurnEnd(
           dropped.add(row.copy!);
           row.copy!.remove();
         }
-    const copies = gone.map((row) => row.copy!).filter((copy) => fold.copies.has(copy));
+    const copies: HTMLElement[] = [];
+    for (let i = 0; i < gone.length; i += 1) {
+      const copy = gone[i]!.copy!;
+      if (fold.copies.has(copy)) copies.push(copy);
+    }
     // The copies' drawn tops, with the rows' above: still the read phase, before anything plays.
-    for (const copy of copies) drawnTop.set(copy, copy.getBoundingClientRect().top);
+    for (let i = 0; i < copies.length; i += 1) {
+      const copy = copies[i]!;
+      drawnTop.set(copy, copy.getBoundingClientRect().top);
+    }
     const copyTops = layoutTops(copies);
     // Each box's height and paddings, read with the places (only while a copy shows): where text draws
     // (`coverClip`).
-    const boxes = copies.length ? [...nodes, ...copies].map(boxOf) : [];
     // Each row's and copy's height, read with the places: a height read between the `animate()` writes
     // forced a style pass per row (chat-render-pipeline R2). Translate, clip and opacity never change
     // height, so these are the loop's heights.
-    const heights = boxes.length ? boxes.slice(0, nodes.length).map((box) => box.height) : nodes.map(heightOf);
-    const copyHeights = boxes.length ? boxes.slice(nodes.length).map((box) => box.height) : copies.map(heightOf);
+    let boxes: ReturnType<typeof boxOf>[] = [];
+    const heights = new Array<number>(nodes.length);
+    const copyHeights = new Array<number>(copies.length);
+    if (copies.length > 0) {
+      boxes = new Array<ReturnType<typeof boxOf>>(nodes.length + copies.length);
+      for (let i = 0; i < nodes.length; i += 1) {
+        const box = boxOf(nodes[i]!);
+        boxes[i] = box;
+        heights[i] = box.height;
+      }
+      for (let i = 0; i < copies.length; i += 1) {
+        const box = boxOf(copies[i]!);
+        boxes[nodes.length + i] = box;
+        copyHeights[i] = box.height;
+      }
+    } else {
+      for (let i = 0; i < nodes.length; i += 1) heights[i] = heightOf(nodes[i]!);
+    }
     // The top of everything the swap changed: the highest row it took away (where drawn) or added
     // (where it lands). Rows whole above it aren't the turn's; the fold may carry them down as the work
     // folds away, never up (`risen`).

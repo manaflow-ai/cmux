@@ -21,15 +21,20 @@ public struct ChromiumPasswordCrypto: Sendable {
     }
 
     private let key: SecretBytes
+    private static let saltBytes: [UInt8] = Array("saltysalt".utf8)
+    private static let ivBytes: [UInt8] = [UInt8](repeating: 0x20, count: kCCBlockSizeAES128)
 
     /// Derives the key; the caller drops `safeStoragePassword` right after.
     public init(safeStoragePassword: SecretBytes) {
         key = SecretBytes(capacity: kCCKeySizeAES128) { out in
-            let salt = Array("saltysalt".utf8)
             let status = safeStoragePassword.withUnsafeBytes { password in
-                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password.baseAddress?.assumingMemoryBound(to: Int8.self), password.count,
-                                     salt, salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003,
-                                     out.baseAddress?.assumingMemoryBound(to: UInt8.self), kCCKeySizeAES128)
+                Self.saltBytes.withUnsafeBufferPointer { salt in
+                    CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2),
+                                         password.baseAddress?.assumingMemoryBound(to: Int8.self), password.count,
+                                         salt.baseAddress, salt.count,
+                                         CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003,
+                                         out.baseAddress?.assumingMemoryBound(to: UInt8.self), kCCKeySizeAES128)
+                }
             }
             // An empty key never decrypts: decrypt and encrypt then throw
             // `undecryptable` (CCCrypt refuses the key length) instead of the process trapping.
@@ -39,12 +44,23 @@ public struct ChromiumPasswordCrypto: Sendable {
 
     /// Decrypts one `password_value` straight into a `SecretBytes`.
     public func decrypt(_ encrypted: Data) throws(Failure) -> SecretBytes {
-        let prefix = Data("v10".utf8)
-        guard encrypted.starts(with: prefix) else { throw .unknownPrefix }
-        let body = encrypted.dropFirst(prefix.count)
-        // Whole AES blocks only: CommonCrypto answers a cut-off block with bytes, not an error.
-        guard !body.isEmpty, body.count % kCCBlockSizeAES128 == 0 else { throw .undecryptable }
-        let plain = try crypt(CCOperation(kCCDecrypt), body)
+        let result: Result<SecretBytes, Failure> = encrypted.withUnsafeBytes { raw in
+            guard raw.count >= 3, raw[0] == 0x76, raw[1] == 0x31, raw[2] == 0x30 else {
+                return .failure(.unknownPrefix)
+            }
+            let bodyCount = raw.count - 3
+            // Whole AES blocks only: CommonCrypto answers a cut-off block with bytes, not an error.
+            guard bodyCount > 0, bodyCount % kCCBlockSizeAES128 == 0 else { return .failure(.undecryptable) }
+            let body = UnsafeRawBufferPointer(rebasing: raw[3..<raw.count])
+            do {
+                return .success(try crypt(CCOperation(kCCDecrypt), body))
+            } catch let failure as Failure {
+                return .failure(failure)
+            } catch {
+                return .failure(.undecryptable)
+            }
+        }
+        let plain = try result.get()
         // Chromium saves passwords as UTF-8; anything else is a key that happened to leave valid padding.
         guard plain.withUnsafeBytes({ $0.isValidUTF8 }) else { throw .undecryptable }
         return plain
@@ -53,20 +69,27 @@ public struct ChromiumPasswordCrypto: Sendable {
     /// The inverse, for test fixtures only (their passwords are synthetic,
     /// so the plain copy below holds nothing real).
     func encrypt(_ secret: SecretBytes) throws(Failure) -> Data {
-        let plain = secret.withUnsafeBytes { Data($0) }
-        let sealed = try crypt(CCOperation(kCCEncrypt), plain)
-        return Data("v10".utf8) + sealed.withUnsafeBytes { Data($0) }
+        let result: Result<SecretBytes, Failure> = secret.withUnsafeBytes { plain in
+            do {
+                return .success(try crypt(CCOperation(kCCEncrypt), plain))
+            } catch let failure as Failure {
+                return .failure(failure)
+            } catch {
+                return .failure(.undecryptable)
+            }
+        }
+        let sealed = try result.get()
+        return Data([0x76, 0x31, 0x30]) + sealed.withUnsafeBytes { Data($0) }
     }
 
-    private func crypt(_ operation: CCOperation, _ input: Data) throws(Failure) -> SecretBytes {
-        let iv = [UInt8](repeating: 0x20, count: kCCBlockSizeAES128)
+    private func crypt(_ operation: CCOperation, _ input: UnsafeRawBufferPointer) throws(Failure) -> SecretBytes {
         var status = CCCryptorStatus(kCCSuccess)
         let output = SecretBytes(capacity: input.count + kCCBlockSizeAES128) { out in
             var written = 0
-            status = input.withUnsafeBytes { data in
-                key.withUnsafeBytes { keyBytes in
+            status = key.withUnsafeBytes { keyBytes in
+                Self.ivBytes.withUnsafeBufferPointer { iv in
                     CCCrypt(operation, CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
-                            keyBytes.baseAddress, keyBytes.count, iv, data.baseAddress, data.count,
+                            keyBytes.baseAddress, keyBytes.count, iv.baseAddress, input.baseAddress, input.count,
                             out.baseAddress, out.count, &written)
                 }
             }
@@ -81,10 +104,24 @@ public struct ChromiumPasswordCrypto: Sendable {
 extension UnsafeRawBufferPointer {
     /// Checks in place: the bytes never become a `String`.
     var isValidUTF8: Bool {
+        let total = count
+        guard total > 0 else { return true }
+        var offset = 0
+        // Fast 8-byte SWAR scan skips pure ASCII prefixes before dropping to UTF8.decode.
+        while offset + 8 <= total {
+            let word = loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+            if (word & 0x8080_8080_8080_8080) != 0 { break }
+            offset += 8
+        }
+        while offset < total && self[offset] < 0x80 {
+            offset += 1
+        }
+        if offset == total { return true }
         var decoder = UTF8()
-        var iterator = makeIterator()
-        // Each step reads at least one byte, so this ends within `count` steps.
-        for _ in 0...count {
+        let remaining = UnsafeRawBufferPointer(rebasing: self[offset..<total])
+        var iterator = remaining.makeIterator()
+        // Each step reads at least one byte, so this ends within `remaining.count` steps.
+        for _ in 0...remaining.count {
             switch decoder.decode(&iterator) {
             case .scalarValue: continue
             case .emptyInput: return true

@@ -320,7 +320,7 @@ export function BranchBasePicker({
   // there, cap max-height to the chosen side), and recomputes on resize and
   // ancestor scroll so it stays glued to the moving button. All listeners are
   // removed on close/unmount.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setPopoverStyle(null);
       return;
@@ -330,10 +330,14 @@ export function BranchBasePicker({
       if (!button) {
         return;
       }
+      const rect = button.getBoundingClientRect();
       // Scrolling the list inside the popover reaches this capture listener too: the same place
       // keeps the same style object, so the popover and its rows do not render again for it.
-      const next = computePopoverStyle(button.getBoundingClientRect());
-      setPopoverStyle((previous) => (previous && samePopoverStyle(previous, next) ? previous : next));
+      setPopoverStyle((previous) => {
+        if (previous && rect.width === 0 && rect.height === 0) return previous;
+        const next = computePopoverStyle(rect);
+        return previous && samePopoverStyle(previous, next) ? previous : next;
+      });
     };
     let frame = 0;
     const scheduleReposition = () => {

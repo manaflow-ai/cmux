@@ -1,4 +1,13 @@
+public import CmuxNextPageContract
 public import CmuxNextSettings
+
+public typealias PageDescriptor = CmuxNextPageContract.PageDescriptor
+public typealias PageCSP = CmuxNextPageContract.PageCSP
+public typealias PageConfirmation = CmuxNextPageContract.PageConfirmation
+public typealias PageID = CmuxNextPageContract.PageID
+public typealias PageEngineOptions = CmuxNextPageContract.PageEngineOptions
+public typealias PageWebKitReason = CmuxNextPageContract.PageWebKitReason
+public typealias PageWebViewHost = CmuxNextPageContract.PageWebViewHost
 
 public typealias PageCallContext = CmuxNextSettings.PageCallContext
 public typealias PageError = CmuxNextSettings.PageError

@@ -19,6 +19,7 @@
 //! as `cmux chief` takes them. The credential and the token go only in request
 //! headers, never in a URL, an argument list, an error or a log line.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -324,7 +325,8 @@ pub(super) fn run(
     // backend again (lens review 2026-11-05, finding 2).
     let scope = Scope::new(api, command.team.as_deref()).map_err(|e| e.to_string())?;
     let machine = scope.machine(&command.machine).map_err(|e| e.to_string())?;
-    let minted = runtime.block_on(mint_session(&client, &scope, credential, &machine, command.ttl));
+    let minted =
+        runtime.block_on_erased(mint_session(&client, &scope, credential, &machine, command.ttl));
     let session = match (minted, &command.verb) {
         (Ok(session), _) => session,
         // A provider with no client sessions (a VM API machine): exec runs through the cmux
@@ -336,7 +338,7 @@ pub(super) fn run(
         (Err(refusal), Verb::Exec { command: line, timeout_ms })
             if refusal.code == "cloud.provider.unsupported" =>
         {
-            let mut answer = runtime.block_on(exec_route(
+            let mut answer = runtime.block_on_erased(exec_route(
                 &client,
                 &scope,
                 credential,
@@ -398,7 +400,7 @@ pub(super) fn run(
             Ok(0)
         }
         Verb::Exec { command: line, timeout_ms } => {
-            let mut answer = runtime.block_on(exec(&client, &session, line, *timeout_ms))?;
+            let mut answer = runtime.block_on_erased(exec(&client, &session, line, *timeout_ms))?;
             // Nothing the provider answers carries either secret to the terminal.
             answer.stdout = redact(&answer.stdout, &session.token, credential);
             answer.stderr = redact(&answer.stderr, &session.token, credential);

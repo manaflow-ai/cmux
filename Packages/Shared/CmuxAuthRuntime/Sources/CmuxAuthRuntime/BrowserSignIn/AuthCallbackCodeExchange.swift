@@ -6,6 +6,9 @@ import CryptoKit
 import Crypto
 #endif
 public import Foundation
+#if canImport(FoundationNetworking)
+public import FoundationNetworking
+#endif
 
 /// Redeems the one-time code a hosted sign-in hands back in
 /// `<scheme>://auth-callback?code=…` for the session tokens. The code is useless

@@ -169,7 +169,7 @@ export function videoPair(items: ThumbItem[]): [ThumbItem, ThumbItem] | undefine
 
 function webPath(src: string): string {
   try {
-    return /^https:\/\//i.test(src) ? new URL(src).pathname : src;
+    return HTTPS_PREFIX_RE.test(src) ? new URL(src).pathname : src;
   } catch {
     return src;
   }

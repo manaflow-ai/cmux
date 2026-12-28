@@ -8,6 +8,7 @@
 // runs. A hidden page (a hidden or occluded window: WebKit reports it hidden) gets no visual moment,
 // and Reduce Motion or motion off draws the done state still for the same short time (finish.css).
 import { useSyncExternalStore } from "react";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import type { HeaderPullRequest } from "../header/headerState";
 
 export type FinishKind = "turn" | "ci" | "merged";
@@ -94,7 +95,7 @@ function publish(next: FinishMoment | undefined): void {
 }
 
 /// Whether the page is on screen now; a hidden or occluded window's page is hidden.
-const pageShown = (): boolean => typeof document === "undefined" || document.visibilityState !== "hidden";
+const pageShown = (): boolean => typeof document === "undefined" || !isPageHidden();
 
 /// Starts a moment. Returns whether it shows: not on a hidden page, and not under a bigger one still
 /// showing. Its one timer clears it after FINISH_MS; a newer moment cancels that timer and starts its own.

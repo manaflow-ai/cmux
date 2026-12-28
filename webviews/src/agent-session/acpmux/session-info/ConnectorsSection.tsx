@@ -3,7 +3,7 @@
 // its Reconnect button asks Claude Code to connect it again; the row then reads connected when
 // acpmux says so. Without that, "Needs reconnect" is plain text: nothing here looks clickable that
 // is not.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConnectionQuiet } from "../../../ui/lasting";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -68,6 +68,15 @@ function PendingState() {
 /// call, not asked again on its own: Claude Code's mcp_reconnect restarts the server's process or
 /// opens its sign-in. Success needs nothing here: acpmux marks the server connected, and the row
 /// draws that instead of this button.
+function runReconnect(reconnect: (server: string) => Promise<unknown>, name: string): Promise<unknown> {
+  try {
+    // A caller that hands back no promise (a spy) still settles the button.
+    return Promise.resolve(reconnect(name));
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
 export function ReconnectButton({
   name,
   reconnect,
@@ -77,6 +86,22 @@ export function ReconnectButton({
 }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "reconnecting" | "failed">("idle");
+  const mounted = useRef(true);
+  const pending = useRef(false);
+  const generation = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      generation.current += 1;
+      pending.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    generation.current += 1;
+    pending.current = false;
+    setState("idle");
+  }, [name]);
   // retry-prompt-ok: reconnecting restarts the MCP server's process or opens its sign-in (OAuth).
   const label = t(
     state === "reconnecting" ? "sessionInfo.connectors.reconnecting" : "sessionInfo.connectors.reconnectAction",
@@ -88,11 +113,21 @@ export function ReconnectButton({
       data-state={state}
       disabled={state === "reconnecting"}
       onClick={() => {
+        if (pending.current) return;
+        pending.current = true;
+        const id = ++generation.current;
         setState("reconnecting");
-        // A caller that hands back no promise (a spy) still settles the button.
-        Promise.resolve(reconnect(name)).then(
-          () => setState("idle"),
-          () => setState("failed"),
+        void runReconnect(reconnect, name).then(
+          () => {
+            if (generation.current !== id) return;
+            pending.current = false;
+            if (mounted.current) setState("idle");
+          },
+          () => {
+            if (generation.current !== id) return;
+            pending.current = false;
+            if (mounted.current) setState("failed");
+          },
         );
       }}
     >

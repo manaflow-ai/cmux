@@ -55,8 +55,18 @@ KEY_RE = re.compile(r"admission-derived-data-v1-[A-Za-z0-9._-]+?-j[0-9]+-[0-9a-f
 SAVED_RE = re.compile(r"r2-cache: saved (" + KEY_RE.pattern + ")")
 TARGET = 20
 # Seeds are bsdtar archives from macOS: GNU tar warns once per Apple xattr header it skips.
-TAR_QUIET = "--warning=no-unknown-keyword" if b"GNU tar" in subprocess.run(
-    ["tar", "--version"], capture_output=True).stdout else ""
+_TAR_QUIET_CACHE = None
+
+
+def _tar_quiet():
+    global _TAR_QUIET_CACHE
+    if _TAR_QUIET_CACHE is None:
+        _TAR_QUIET_CACHE = (
+            "--warning=no-unknown-keyword"
+            if b"GNU tar" in subprocess.run(["tar", "--version"], capture_output=True).stdout
+            else ""
+        )
+    return _TAR_QUIET_CACHE
 
 
 class Skip(Exception):
@@ -119,10 +129,18 @@ def main_commits(repo, token, budget, git_dir, limit):
 
 def find_seeds(prefix, shas, count):
     """The newest COUNT (sha, archive bytes) with a seed under PREFIX, oldest first."""
+    hits = []
+    batch_size = max(16, count * 8)
     with ThreadPoolExecutor(max_workers=16) as pool:
-        sizes = list(pool.map(lambda s: head(prefix + s), shas))
-    hits = [(s, n) for s, n in zip(shas, sizes) if n]
-    return list(reversed(hits[:count]))
+        for i in range(0, len(shas), batch_size):
+            batch = shas[i:i + batch_size]
+            sizes = list(pool.map(lambda s: head(prefix + s), batch))
+            for s, n in zip(batch, sizes):
+                if n:
+                    hits.append((s, n))
+                    if len(hits) >= count:
+                        return list(reversed(hits))
+    return list(reversed(hits))
 
 
 def restore(key, tree):
@@ -130,7 +148,7 @@ def restore(key, tree):
     os.makedirs(tree)
     url = f"{PUBLIC}/{NAMESPACE}/objects/{key}.tar.zst"
     cmd = (f"curl --fail --silent --show-error --location --retry 3 -A {USER_AGENT} '{url}'"
-           f" | zstd -dc | tar {TAR_QUIET} -xf - -C '{tree}'")
+           f" | zstd -dc | tar {_tar_quiet()} -xf - -C '{tree}'")
     r = subprocess.run(["bash", "-o", "pipefail", "-c", cmd])
     if r.returncode != 0:
         shutil.rmtree(tree, ignore_errors=True)
@@ -188,7 +206,8 @@ def main():
     made = []
     try:
         if a.from_dir:
-            trees = sorted(d for d in glob.glob(os.path.join(a.from_dir, "*")) if os.path.isdir(d))
+            with os.scandir(a.from_dir) as it:
+                trees = sorted(e.path for e in it if not e.name.startswith(".") and e.is_dir())
             seeds = []
             for t in trees:
                 with open(t.rstrip("/") + ".bytes") as f:

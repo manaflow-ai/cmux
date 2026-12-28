@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Appends focus log lines to `focus-log.jsonl`, symbolicating each entry's stack first, off the
@@ -10,11 +11,7 @@ public actor FocusLogWriter {
     /// The log file (nil: no Library folder, nothing is written).
     public nonisolated let url: URL?
     private let symbolicate: @Sendable ([UInt]) -> [String]
-    private let encoder: JSONEncoder = {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        return encoder
-    }()
+
 
     /// - Parameters:
     ///   - directory: The log folder: `~/Library/Logs/cmux-next/<tag or release>` in the app,
@@ -38,7 +35,7 @@ public actor FocusLogWriter {
         guard let url else { return }
         var entry = entry
         if !addresses.isEmpty { entry.stack = symbolicate(addresses) }
-        guard var line = try? encoder.encode(entry) else { return }
+        guard var line = try? JSONCoders.encodeWithoutEscapingSlashes(entry) else { return }
         line.append(0x0A)
         let files = FileManager.default
         do {

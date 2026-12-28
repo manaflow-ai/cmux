@@ -6,12 +6,15 @@ from __future__ import annotations
 import argparse
 import base64
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -27,9 +30,17 @@ TEMPLATE_MEDIA = "<!-- CAPTURE_BYTES -->"
 # Limit both HTML text node size and the size of a single decode, even for videos.
 RAW_CHUNK = 96 * 1024
 PAGE_SIZE = 48
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
+_CONTRACT_ID_RE = re.compile(r"[A-Z]+-\d+")
+_KEY_PARTS_RE = re.compile(r"(.+)-(dark|light|system)(?:-(.+))?")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_SAFE_KEY_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_VARIANT_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
 # Screen keys are exact launch arguments. Never substitute a related screen.
 SCENES = json.loads((ROOT / "cmux-next-android/parity/scenes.json").read_text())
-if not SCENES or len(set(SCENES)) != len(SCENES) or not all(
+_SCENES_SET = frozenset(SCENES)
+_SCENE_RANK = {route: idx for idx, route in enumerate(SCENES)}
+if not SCENES or len(_SCENES_SET) != len(SCENES) or not all(
     re.fullmatch(r"[a-z][a-z0-9-]{0,65}", route) for route in SCENES
 ):
     raise ValueError("Expected unique routes accepted by demoScene in Navigation.kt")
@@ -69,12 +80,24 @@ AREAS = {
 }
 
 
+_AREA_PREFIXES: tuple[tuple[str, str, str], ...] = tuple(
+    sorted(
+        (
+            (prefix, prefix + "-", code)
+            for code, prefixes in AREAS.items()
+            for prefix in prefixes.split()
+        ),
+        key=lambda item: (len(item[0]), item[2]),
+        reverse=True,
+    )
+)
+
+
 def related_contract(route: str) -> str | None:
-    matches = [
-        (len(prefix), code) for code, prefixes in AREAS.items()
-        for prefix in prefixes.split() if route == prefix or route.startswith(prefix + "-")
-    ]
-    return max(matches)[1] if matches else None
+    for prefix, prefix_dash, code in _AREA_PREFIXES:
+        if route == prefix or route.startswith(prefix_dash):
+            return code
+    return None
 
 
 def contracts(path: Path) -> tuple[list[dict], str]:
@@ -94,7 +117,7 @@ def contracts(path: Path) -> tuple[list[dict], str]:
         if not line.startswith("|"):
             continue
         cells = [cell.strip().replace("`", "") for cell in line.strip("| ").split("|")]
-        if section.startswith("FlowSuite") and len(cells) == 3 and re.fullmatch(r"[A-Z]+-\d+", cells[1]):
+        if section.startswith("FlowSuite") and len(cells) == 3 and _CONTRACT_ID_RE.fullmatch(cells[1]):
             flows[cells[1]].append(f"{cells[0]} · {cells[2]}")
             continue
         if section.startswith("Gesture and accessibility") and len(cells) == 4:
@@ -102,7 +125,7 @@ def contracts(path: Path) -> tuple[list[dict], str]:
                 continue
             gestures += 1
             cells.insert(0, f"Gesture {gestures:02}")
-        elif not re.fullmatch(r"[A-Z]+-\d+", cells[0]):
+        elif not _CONTRACT_ID_RE.fullmatch(cells[0]):
             continue
         if len(cells) < 5 or cells[0] in seen:
             raise ValueError(f"Invalid or duplicate matrix entry {cells[0]}")
@@ -117,75 +140,87 @@ def contracts(path: Path) -> tuple[list[dict], str]:
     return rows, " ".join(variants)
 
 
+def _exif_orientation(data: memoryview) -> int:
+    endian = {b"II": "<", b"MM": ">"}.get(bytes(data[:2]))
+    if not endian or len(data) < 8:
+        return 1
+    magic, pos = struct.unpack_from(endian + "HI", data, 2)
+    if magic != 42 or pos + 2 > len(data):
+        return 1
+    count, = struct.unpack_from(endian + "H", data, pos)
+    for index in range(count):
+        item = pos + 2 + index * 12
+        if item + 12 > len(data):
+            break
+        tag, field_type, size, value = struct.unpack_from(endian + "HHIH", data, item)
+        if tag == 0x112 and field_type == 3 and size == 1 and 1 <= value <= 8:
+            return value
+    return 1
+
+
 def png_orientation(raw: bytes) -> int:
     """iOS can store landscape captures as portrait pixels with a TIFF orientation."""
     offset = 8
-    while offset + 12 <= len(raw):
+    raw_len = len(raw)
+    mv = memoryview(raw)
+    while offset + 12 <= raw_len:
         length, kind = struct.unpack_from(">I4s", raw, offset)
         if kind == b"eXIf":
-            data = memoryview(raw)[offset + 8:offset + 8 + length]
-            endian = {b"II": "<", b"MM": ">"}.get(bytes(data[:2]))
-            if not endian or len(data) < 8:
-                break
-            magic, pos = struct.unpack_from(endian + "HI", data, 2)
-            if magic != 42 or pos + 2 > len(data):
-                break
-            count, = struct.unpack_from(endian + "H", data, pos)
-            for index in range(count):
-                item = pos + 2 + index * 12
-                if item + 12 > len(data):
-                    break
-                tag, field_type, size, value = struct.unpack_from(endian + "HHIH", data, item)
-                if tag == 0x112 and field_type == 3 and size == 1 and 1 <= value <= 8:
-                    return value
-            break
+            return _exif_orientation(mv[offset + 8:offset + 8 + length])
         offset += length + 12
     return 1
 
 
 def inspect_media(raw: bytes, suffix: str) -> dict:
     """Reject empty, truncated or mislabeled media before reporting coverage."""
+    raw_len = len(raw)
     if suffix == ".png" and raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        mv = memoryview(raw)
         offset = 8
         width = height = 0
         seen_image = False
-        while offset + 12 <= len(raw):
+        orientation = 1
+        seen_exif = False
+        while offset + 12 <= raw_len:
             length, kind = struct.unpack_from(">I4s", raw, offset)
             end = offset + 8 + length
-            if end + 4 > len(raw) or zlib.crc32(raw[offset + 4:end]) != int.from_bytes(raw[end:end + 4], "big"):
+            if end + 4 > raw_len or zlib.crc32(mv[offset + 4:end]) != int.from_bytes(mv[end:end + 4], "big"):
                 break
             if kind == b"IHDR" and length == 13 and offset == 8:
                 width, height = struct.unpack_from(">II", raw, offset + 8)
             elif kind == b"IDAT" and length:
                 seen_image = True
-            elif kind == b"IEND" and width and height and seen_image and end + 4 == len(raw):
-                if png_orientation(raw) in (5, 6, 7, 8):
+            elif kind == b"eXIf" and not seen_exif:
+                seen_exif = True
+                orientation = _exif_orientation(mv[offset + 8:end])
+            elif kind == b"IEND" and width and height and seen_image and end + 4 == raw_len:
+                if orientation in (5, 6, 7, 8):
                     width, height = height, width
                 return dict(mime="image/png", width=width, height=height)
             offset = end + 4
     if suffix in {".mp4", ".mov", ".m4v"}:
         offset = 0
         boxes = set()
-        while offset + 8 <= len(raw):
+        while offset + 8 <= raw_len:
             length, kind = struct.unpack_from(">I4s", raw, offset)
-            if length == 1 and offset + 16 <= len(raw):
+            if length == 1 and offset + 16 <= raw_len:
                 length, = struct.unpack_from(">Q", raw, offset + 8)
             if length == 0:
-                length = len(raw) - offset
-            if length < 8 or offset + length > len(raw):
+                length = raw_len - offset
+            if length < 8 or offset + length > raw_len:
                 break
-            if kind == b"moov" and b"vide" not in raw[offset:offset + length]:
+            if kind == b"moov" and raw.find(b"vide", offset, offset + length) < 0:
                 break
             if length > 8:
                 boxes.add(kind)
             offset += length
-        if offset == len(raw) and {b"mdat", b"moov", b"ftyp"} <= boxes:
+        if offset == raw_len and {b"mdat", b"moov", b"ftyp"} <= boxes:
             return dict(mime="video/quicktime" if suffix == ".mov" else "video/mp4")
     raise ValueError(f"Unreadable or unsupported {suffix} recording or screenshot")
 
 
 def key_parts(key: str) -> tuple[str, str, str]:
-    match = re.fullmatch(r"(.+)-(dark|light|system)(?:-(.+))?", key)
+    match = _KEY_PARTS_RE.fullmatch(key)
     if match:
         return match[1], match[2], match[3] or ""
     return key, "", ""
@@ -230,7 +265,7 @@ def merge_timeline(path: Path, annotations: dict, hashes: dict) -> dict:
         batch = platform, tour
         for name in (f"{key}.png", f"{tour}.mp4"):
             digest = stamps.get(name)
-            if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
                 raise ValueError(f"Missing or invalid SHA-256 for {name} in {path.name}")
             expected[platform, name] = digest
         review = notes.setdefault(key, {})
@@ -253,14 +288,17 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
     repeats = collections.defaultdict(list)
     notes = annotations.get("evidence", {})
 
-    def add(key: str, platform: str, kind: str, path: Path, allowed: Path) -> None:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", key):
+    def add(key: str, platform: str, kind: str, path: Path, allowed_resolved: Path) -> None:
+        if not _SAFE_KEY_RE.fullmatch(key):
             raise ValueError(f"Use a safe scene name for {path.name}")
         pair = files[key].setdefault(platform, {})
         if kind in pair:
             raise ValueError(f"Duplicate {platform} {kind} for {key}")
-        if (not path.resolve().is_relative_to(allowed.resolve()) or path.is_symlink()
-                or not path.is_file()):
+        try:
+            st = os.lstat(path)
+        except OSError:
+            raise ValueError(f"Expected a local capture file for {key}") from None
+        if not stat.S_ISREG(st.st_mode) or not path.resolve().is_relative_to(allowed_resolved):
             raise ValueError(f"Expected a local capture file for {key}")
         raw = path.read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
@@ -275,13 +313,23 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
         pair[kind] = dict(item, hash=digest, file=path.name, size=len(raw))
 
     for platform, folder in roots.items():
+        folder_resolved = folder.resolve()
         for name, kind, extensions in [("screens", "image", {".png"}),
                                        ("videos", "video", {".mp4", ".mov", ".m4v"})]:
             directory = folder / name
-            for path in sorted(directory.glob("*")):
-                if path.name.startswith(".") or path.suffix.lower() not in extensions:
+            try:
+                scanned = sorted(os.scandir(directory), key=lambda e: e.name)
+            except FileNotFoundError:
+                continue
+            for entry in scanned:
+                ename = entry.name
+                if ename.startswith("."):
                     continue
-                add(path.stem, platform, kind, path, folder)
+                path = Path(entry.path)
+                if path.suffix.lower() not in extensions:
+                    continue
+                add(path.stem, platform, kind, path, folder_resolved)
+    root_resolved = root.resolve()
     for key, review in notes.items():
         for platform in PLATFORMS:
             for kind in ("image", "video"):
@@ -290,17 +338,17 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
                     if (not isinstance(override, str) or Path(override).is_absolute()
                             or ".." in Path(override).parts or "://" in override):
                         raise ValueError(f"Expected a local capture file for {key}")
-                    add(key, platform, kind, root / override, root)
+                    add(key, platform, kind, root / override, root_resolved)
 
     expected = {f"{route}-{mode}" for route in SCENES for mode in ("dark", "light")}
     expected.update(annotations.get("expected", []))
     # Track planned device and accessibility passes, including any cases where
     # both captures failed. Do not infer a complete cross-product from a filename.
     for variant, routes in annotations.get("variants", {}).items():
-        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", variant):
+        if not _VARIANT_RE.fullmatch(variant):
             raise ValueError("Use a lowercase identifier for each variant")
         selected = SCENES if routes == "*" else routes
-        if not isinstance(selected, list) or set(selected) - set(SCENES):
+        if not isinstance(selected, list) or not _SCENES_SET.issuperset(selected):
             raise ValueError(f"Unknown scene in {variant} variant")
         expected.update(f"{route}-{mode}-{variant}" for route in selected for mode in ("dark", "light"))
     for key in files:
@@ -313,7 +361,39 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
     # Resolve only real files, never a chain of references to other comparisons.
     intervals = {}
     referenced = collections.defaultdict(set)
-    durations = {}
+    durations: dict[str, float] = {}
+
+    # Pre-probe unique referenced video durations in parallel when >= 2 videos need ffprobe.
+    needed_video_digests: list[str] = []
+    seen_video_digests: set[str] = set()
+    for key, review in notes.items():
+        clip = review.get("recording")
+        if not isinstance(clip, dict) or not isinstance(clip.get("key"), str):
+            continue
+        tour = clip["key"]
+        for platform in PLATFORMS:
+            if platform not in clip:
+                continue
+            video = files.get(tour, {}).get(platform, {}).get("video")
+            if video:
+                d = video["hash"]
+                if d not in seen_video_digests:
+                    seen_video_digests.add(d)
+                    needed_video_digests.append(d)
+    if len(needed_video_digests) >= 2:
+        def _try_duration(path: Path) -> float | None:
+            try:
+                return video_duration(path)
+            except ValueError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(8, len(needed_video_digests))) as pool:
+            futs = [(d, pool.submit(_try_duration, media[d])) for d in needed_video_digests]
+            for d, fut in futs:
+                val = fut.result()
+                if val is not None:
+                    durations[d] = val
+
     for key, review in notes.items():
         if type(review.get("interaction", False)) is not bool:
             raise ValueError(f"{key} needs a boolean interaction flag")
@@ -350,7 +430,7 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
 
     rows = []
     for key in sorted(files.keys() | notes.keys() | expected):
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", key):
+        if not _SAFE_KEY_RE.fullmatch(key):
             raise ValueError("Invalid capture key")
         route, mode, variant = key_parts(key)
         captures = files.get(key, {})
@@ -403,9 +483,11 @@ def discover(roots: dict[str, Path], annotations: dict, root: Path) -> tuple[lis
                          recording=clip, interaction=review.get("interaction", False),
                          contracts=review.get("contracts", [])))
 
+    scene_count = len(SCENES)
+
     def order(row: dict) -> tuple:
         route = row["route"]
-        rank = SCENES.index(route) if route in SCENES else len(SCENES)
+        rank = _SCENE_RANK.get(route, scene_count)
         return (not row["media"], not all(platform in row["media"] for platform in PLATFORMS),
                 rank, route, row["variant"], row["mode"])
     return sorted(rows, key=order), media
@@ -453,12 +535,34 @@ def compact_image(raw: bytes, encoder: str, cache: Path | None) -> bytes:
     return converted if smaller else raw
 
 
-def write_asset(dest, digest: str, path: Path, encoder: str | None, cache: Path | None) -> int:
+def write_asset(
+    dest,
+    digest: str,
+    path: Path,
+    encoder: str | None,
+    cache: Path | None,
+    *,
+    precompacted: tuple[bytes, bool] | None = None,
+) -> int:
     """Reference media by original digest. Chunk recordings before base64 encoding."""
     source = hashlib.sha256()
     size = 0
     chunks = 0
     convert = encoder and path.suffix.lower() == ".png"
+    if precompacted is not None:
+        image, was_compacted = precompacted
+        if was_compacted:
+            display = hashlib.sha256(image).hexdigest()
+            dest.write(f'<meta id="webp-{digest}" content="{display}">\n')
+        for index, pos in enumerate(range(0, len(image), RAW_CHUNK)):
+            chunk = image[pos:pos + RAW_CHUNK]
+            chunks += 1
+            size += len(chunk)
+            dest.write(f'<script type="application/octet-stream" id="asset-{digest}-{index}">')
+            dest.write(base64.b64encode(chunk).decode("ascii"))
+            dest.write("</script>\n")
+        dest.write(f'<meta id="chunks-{digest}" content="{chunks}">\n')
+        return size
     with path.open("rb") as stream:
         if convert:
             original = stream.read()
@@ -536,21 +640,48 @@ def materialize(
                     dest.write(inline_json(group))
                     dest.write("</script>")
             dest.write(gallery)
-            size = 0
-            written = set()
-            # Start interacting with the first scene while later assets are parsing.
+            # Pre-compact multiple PNG assets concurrently while preserving deterministic output order.
+            ordered_digests: list[str] = []
+            seen_digests: set[str] = set()
             for row in report["rows"]:
                 for assets in row["media"].values():
                     for asset in assets.values():
                         digest = asset["hash"]
-                        if digest in written:
-                            continue
-                        size += write_asset(dest, digest, media[digest], encoder, cache)
-                        written.add(digest)
-                        if len(written) % 100 == 0:
-                            print(f"{len(written):,}/{len(media):,} assets · {size:,} bytes", flush=True)
-                if len(written) == len(media):
+                        if digest not in seen_digests:
+                            seen_digests.add(digest)
+                            ordered_digests.append(digest)
+                if len(seen_digests) == len(media):
                     break
+
+            precompacted_map: dict[str, tuple[bytes, bool]] = {}
+            if encoder:
+                png_digests = [d for d in ordered_digests if media[d].suffix.lower() == ".png"]
+                if len(png_digests) >= 2:
+                    def _prep_png(d: str) -> tuple[bytes, bool]:
+                        p = media[d]
+                        original = p.read_bytes()
+                        if hashlib.sha256(original).hexdigest() != d:
+                            raise ValueError(f"The capture changed during generation: {p.name}")
+                        img = compact_image(original, encoder, cache)
+                        return img, img is not original
+
+                    workers = min(8, os.cpu_count() or 4, len(png_digests))
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futs = [(d, pool.submit(_prep_png, d)) for d in png_digests]
+                        for d, fut in futs:
+                            precompacted_map[d] = fut.result()
+
+            size = 0
+            written = 0
+            # Start interacting with the first scene while later assets are parsing.
+            for digest in ordered_digests:
+                size += write_asset(
+                    dest, digest, media[digest], encoder, cache,
+                    precompacted=precompacted_map.get(digest),
+                )
+                written += 1
+                if written % 100 == 0:
+                    print(f"{written:,}/{len(media):,} assets · {size:,} bytes", flush=True)
             dest.write(after)
         pending.replace(output)
 
@@ -612,11 +743,14 @@ def main() -> None:
     if source.exists():
         hashes["Review"] = hashlib.sha256(source.read_bytes()).hexdigest()
     if args.apk:
-        apk_hash = hashlib.sha256()
         with args.apk.open("rb") as apk:
-            for chunk in iter(lambda: apk.read(1024 * 1024), b""):
-                apk_hash.update(chunk)
-        hashes["APK"] = apk_hash.hexdigest()
+            if _HAS_FILE_DIGEST:
+                hashes["APK"] = hashlib.file_digest(apk, "sha256").hexdigest()
+            else:
+                apk_hash = hashlib.sha256()
+                for chunk in iter(lambda: apk.read(1024 * 1024), b""):
+                    apk_hash.update(chunk)
+                hashes["APK"] = apk_hash.hexdigest()
     report = dict(meta=meta, matrix=matrix, variants=variants, rows=rows, hashes=hashes, verification=verification)
     materialize(args.template, args.output, report, media, compact=args.compact, cache=args.cache)
     print(f"{args.output} ({args.output.stat().st_size:,} bytes) · {len(matrix)} contracts")

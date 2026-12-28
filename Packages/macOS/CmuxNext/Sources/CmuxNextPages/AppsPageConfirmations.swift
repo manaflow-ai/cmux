@@ -1,3 +1,4 @@
+public import CmuxNextPageContract
 public import CmuxNextSettings
 import Foundation
 

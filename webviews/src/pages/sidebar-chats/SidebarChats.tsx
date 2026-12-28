@@ -1,15 +1,6 @@
-// One chat history block of the sidebar (model.ts): a quiet header (Pinned, or Earlier, which folds
-// with its chevron), one compact row per chat (its harness mark, title and a faint age on the right)
-// and, for Earlier, a Show More or Loading row. Every size and column comes from the host's metrics,
-// so the rows sit on the sidebar's grid as the workspace rows beside them do. Snapshots arrive as
-// props; the component holds no state of its own (hover is the CSS's). Each row is memoized on its own
-// primitive fields, so a new block (a new revision, or the host's age tick) draws again only the rows
-// whose title, mark or age changed: the host dates each row's age itself (`meta`, "12m"), so no clock
-// reaches a row whose label stayed the same. Row clicks and context menus share two stable handlers reading `currentTarget.dataset.chat`, and
-// repeated brand/account marks paint from cached SVG data-URI images on `.sc-mark` so rows carry zero
-// inline `<svg>` PaintLayers, zero per-row external store subscriptions, and zero MutationObserver churn.
-// Once the host sends the slice of the page the sidebar shows, only the rows near it mount, between two
-// spacers that keep every other row's place, so the block's height (and `ready`'s) stays the same.
+// One chat history block of the sidebar (model.ts): header, compact memoized rows, and Show More.
+// Metrics arrive as CSS vars; repeated brand/account marks paint from LRU-cached SVG data-URI images
+// on `.sc-mark` (zero inline `<svg>` PaintLayers), and only the host's visible slice mounts between spacers.
 import { memo, useCallback, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactElement } from "react";
 import { AgentMark } from "../../agent-session/shared/AgentMark";
 import { agentBrand, AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "../../agent-session/shared/agentBrand";
@@ -134,8 +125,16 @@ const brandMarkStyleCache = new Map<string, CSSProperties>();
 const accountMarkStyleCache = new Map<string, { className: string; style: CSSProperties }>();
 const resolvedColorCache = new Map<string, string | null>();
 
+function boundedGet<K, V>(cache: Map<K, V>, key: K): V | undefined {
+  if (!cache.has(key)) return undefined;
+  const value = cache.get(key)!;
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
 function boundedSet<K, V>(cache: Map<K, V>, key: K, value: V): V {
-  if (cache.size >= MAX_MARK_CACHE) cache.clear();
+  if (cache.has(key)) cache.delete(key);
+  else if (cache.size >= MAX_MARK_CACHE) cache.delete(cache.keys().next().value!);
   cache.set(key, value);
   return value;
 }
@@ -188,7 +187,7 @@ function getBrandMarkStyle(brandKey: string, glyph: number, dark: boolean, brand
   if (!full) return null;
   const small = Boolean(full.small && glyph <= AGENT_BRAND_SMALL_POINT_SIZE);
   const cacheKey = `${brandKey}:${small ? 1 : 0}:${dark ? 1 : 0}:${brandStyle ? 1 : 0}`;
-  const cached = brandMarkStyleCache.get(cacheKey);
+  const cached = boundedGet(brandMarkStyleCache, cacheKey);
   if (cached) return cached;
   const spec: AgentBrandSpec =
     small && full.small
@@ -211,7 +210,7 @@ function resolveCssColor(cssColor: string): string | null {
       return inline;
     }
   }
-  const cached = resolvedColorCache.get(trimmed);
+  const cached = boundedGet(resolvedColorCache, trimmed);
   if (cached !== undefined) return cached;
   let resolved: string | null = null;
   if (typeof document !== "undefined") {
@@ -261,7 +260,7 @@ function getAccountMarkPresentation(
   const colorExpr = markColor ?? "var(--cmux-text-secondary)";
   const resolved = resolveCssColor(colorExpr);
   const cacheKey = `${pack.id}:${accent}:${colorExpr}:${resolved ?? "mask"}`;
-  const cached = accountMarkStyleCache.get(cacheKey);
+  const cached = boundedGet(accountMarkStyleCache, cacheKey);
   if (cached) return cached;
   const layers = resolveIcon(pack, "account", "line", accent) ?? resolveIcon(pack, MISSING_ICON, "line", accent);
   if (!layers) return null;

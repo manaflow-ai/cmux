@@ -3,6 +3,7 @@
 // the HEAD it last read as `expected_head` so a stale view refuses with `head_moved`, and
 // one idempotency key per user action: a retry of the same action sends the same key and
 // params, so a commit or push whose reply was lost is reported, not repeated.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { translate, type StringKey } from "../i18n";
 import { readChangeSet } from "./model";
 
@@ -68,7 +69,7 @@ export function commitParams(
 
 /// The session host's limit on a commit message, in UTF-8 bytes.
 export const MAX_MESSAGE_BYTES = 65_536;
-export const messageTooLong = (message: string) => new TextEncoder().encode(message).length > MAX_MESSAGE_BYTES;
+export const messageTooLong = (message: string) => utf8ExceedsBytes(message, MAX_MESSAGE_BYTES);
 
 /// The new files "Include new files" would commit, from the Uncommitted diff (`git.diff`
 /// scope uncommitted lists untracked, nonignored files with status "untracked"; `git.status`

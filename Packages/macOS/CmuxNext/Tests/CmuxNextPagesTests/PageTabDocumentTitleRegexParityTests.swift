@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import CmuxNextPages
 
@@ -19,5 +20,40 @@ struct PageTabDocumentTitleRegexParityTests {
         #expect(PageSchemeHandler.validMIMEType("application/vnd.api+json;charset=UTF-8") == "application/vnd.api+json;charset=UTF-8")
         #expect(PageSchemeHandler.validMIMEType("text/html\r\nX-Injected: 1") == nil)
         #expect(PageSchemeHandler.validMIMEType("not-a-mime") == nil)
+    }
+
+    @Test("DocumentTitleRule.fileName matches NSString.lastPathComponent across edge cases")
+    func fileNameMatchesNSStringLastPathComponent() {
+        let cases = [
+            "",
+            "/",
+            "///",
+            "/README.md",
+            "/Users/leo/Projects/cmux/README.md",
+            "/Users/leo/Projects/cmux/docs/",
+            "/Users/leo/Projects/cmux/docs///",
+            "relative.swift",
+            "folder/sub/file.test.ts",
+            "/Users/leo/café/日本語ドキュメント.md",
+            "/Users/leo/path with spaces/notes (1).md/",
+            ".",
+            "..",
+            "/a/b/.",
+        ]
+        for path in cases {
+            let expectedNS = (path as NSString).lastPathComponent
+            let expected = expectedNS.isEmpty ? path : expectedNS
+            #expect(DocumentTitleRule.fileName(path) == expected, "mismatch for path: \(path)")
+        }
+    }
+
+    @Test("DocumentTitleRule.disambiguated distinguishes nested paths")
+    func disambiguatedDistinguishesNestedFolders() {
+        let a = "/repo/apps/web/README.md"
+        let b = "/repo/apps/ios/README.md"
+        let c = "/other/apps/web/README.md"
+        #expect(DocumentTitleRule.disambiguated("README.md", path: a, among: [a, b]) == "README.md — web")
+        #expect(DocumentTitleRule.disambiguated("README.md", path: a, among: [a, b, c]) == "README.md — repo/apps/web")
+        #expect(DocumentTitleRule.disambiguated("README.md", path: a, among: [a]) == "README.md")
     }
 }

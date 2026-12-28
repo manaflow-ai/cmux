@@ -4,11 +4,10 @@
 //! answers. See `ui/mod.rs`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, raw: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, raw: RawArgs<'_>) -> Answer {
     Some(match name {
         "route" => args::<Record>(raw).and_then(|a| answer(&route(&a))),
         "parseRoute" => args::<RouteArgs>(raw).and_then(|a| answer(&parse_route(&a.route))),
@@ -132,19 +131,22 @@ fn percent_encode(text: &str) -> String {
 
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return text.to_owned();
+    }
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    while i < bytes.len() {
-        let hex = |b: u8| (b as char).to_digit(16);
-        if bytes[i] == b'%'
+    while let Some(&b) = bytes.get(i) {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b == b'%'
             && let (Some(Some(h)), Some(Some(l))) =
-                (bytes.get(i + 1).map(|b| hex(*b)), bytes.get(i + 2).map(|b| hex(*b)))
+                (bytes.get(i + 1).map(|c| hex(*c)), bytes.get(i + 2).map(|c| hex(*c)))
         {
             out.push((h * 16 + l) as u8);
             i += 3;
             continue;
         }
-        out.push(bytes[i]);
+        out.push(b);
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
@@ -459,6 +461,14 @@ fn resume_scope(a: &ResumeArgs) -> Resume {
         out.scope = Some(a.record_scope.clone());
     }
     out
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

@@ -30,6 +30,10 @@ import Testing
         private var override: String?
         func setTree(_ tree: String) { lock.withLock { override = tree } }
         var tree: String? { lock.withLock { override } }
+        /// acpmux requests that act on a chat, in order.
+        private var calls: [(method: String, params: [String: Any])] = []
+        func called(_ method: String, _ params: [String: Any]) { lock.withLock { calls.append((method, params)) } }
+        var asked: [(method: String, params: [String: Any])] { lock.withLock { calls } }
     }
 
     /// The tree as the mock Mac has it now: after a split, pane 9 (s50) right of pane 1; after a
@@ -40,6 +44,9 @@ import Testing
         if seen.has("fork") {
             tree = tree.replacingOccurrences(of: #"{"surface":12,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-a","harness":"claude"}}}"#,
                                              with: #"{"surface":12,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-a","harness":"claude"}}},{"surface":41,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-f","harness":"claude"}}}"#)
+        }
+        if seen.has("switch") {
+            tree = tree.replacingOccurrences(of: #""session":"sess-a","harness":"claude""#, with: #""session":"sess-f","harness":"codex""#)
         }
         if seen.has("split") {
             tree = tree.replacingOccurrences(of: #""a":{"type":"leaf","pane":1}"#,
@@ -121,6 +128,11 @@ import Testing
                 case "new-conversation-tab":
                     seen.make("fork")
                     line = #"{"id":"\#(id)","ok":true,"data":{"surface":41}}"#
+                case "bind-conversation-tab-session" where seen.has("conflict"):
+                    line = #"{"id":"\#(id)","ok":false,"error":"conversation_tab.session_conflict: current session is sess-z"}"#
+                case "bind-conversation-tab-session":
+                    seen.make("switch")
+                    line = #"{"id":"\#(id)","ok":true,"data":{"surface":12,"replayed":false}}"#
                 case "undo-layout" where object["confirm_close"] as? Bool == true:
                     line = #"{"id":"\#(id)","ok":true,"data":{"undone":true,"screen":5,"revision":9}}"#
                 case "undo-layout":
@@ -134,16 +146,19 @@ import Testing
     }
 
     /// acpmux: `session/fork` of `sess-a` gives `sess-f`.
-    nonisolated static func acpmux() -> MockMacLink {
+    nonisolated static func acpmux(_ seen: Seen) -> MockMacLink {
         MockMacLink { _, data in
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String else { return [] }
             let id = object["id"].map { "\($0)" } ?? "null"
             func reply(_ result: String) -> Data { Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8) }
             switch method {
-            case "initialize": return [reply(#"{"protocolVersion":1}"#)]
+            case "initialize": return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"features":["forkRequestId"]}}}"#)]
             case "_acpmux/watch": return [reply(#"{"sessions":[]}"#)]
             case "session/fork": return [reply(#"{"sessionId":"sess-f"}"#)]
+            case "acp.session.fork", "session/set_config_option", "_acpmux/kill":
+                seen.called(method, object["params"] as? [String: Any] ?? [:])
+                return [reply(#"{"sessionId":"sess-f"}"#)]
             default: return [reply("{}")]
             }
         }
@@ -161,7 +176,7 @@ import Testing
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         await sync.bind(try await Self.daemon(seen).openChannel(service: "daemon", args: [:]), macID: "m", owner: MockMacLink())
         let hub = AcpmuxHub()
-        await hub.bind(try await Self.acpmux().openChannel(service: "acpmux", args: [:]))
+        await hub.bind(try await Self.acpmux(seen).openChannel(service: "acpmux", args: [:]))
         hold.hub = hub
         let workspace = try #require(sync.tree?.workspaces.first { $0.id == "wk1" })
         return (LiveWorkspaceCreationBackend(sync: sync, link: controller, acpmux: hub), workspace)
@@ -506,6 +521,64 @@ import Testing
         #expect(lines[1]["surface"] as? Int == 41)
         #expect(ChatForkDestination.column.macTitle == "Fork Conversation to New Column Right")
         #expect(ChatForkDestination.column.splitEdge == nil)
+    }
+
+    /// A message on another agent's model: the chat forks as it is now onto that agent and model,
+    /// and the same tab moves from the old session to the fork. No tab opens.
+    @Test func switchingAgentsForksTheChatInItsOwnTab() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        let forked = try await backend.switchAgentChat(chat, from: "sess-a", to: AgentChatStart(harness: "codex", model: "gpt-6-luna", effort: "high"), request: "pick-1", in: workspace)
+        #expect(forked == "sess-f")
+        #expect(seen.asked.map(\.method) == ["acp.session.fork", "session/set_config_option"])
+        let fork = try #require(seen.asked.first?.params)
+        #expect(fork["sessionId"] as? String == "sess-a" && fork["live"] as? Bool == true)
+        #expect(fork["harness"] as? String == "codex" && fork["model"] as? String == "gpt-6-luna")
+        #expect(fork["requestId"] as? String == "pick-1", "a Send repeated after a lost answer would make a second fork")
+        let effort = try #require(seen.asked.last?.params)
+        #expect(effort["sessionId"] as? String == "sess-f" && effort["value"] as? String == "high")
+        #expect(seen.commands == ["bind-conversation-tab-session"])
+        let bind = try #require(seen.mutations.first)
+        #expect(bind["surface"] as? Int == 12 && bind["session"] as? String == "sess-f")
+        #expect(bind["expected_session"] as? String == "sess-a" && bind["harness"] as? String == "codex")
+    }
+
+    /// The tab changed on the Mac meanwhile: it keeps its chat, and the fork no tab shows is removed.
+    @Test func aRefusedSwitchLeavesTheTabAndTakesTheForkBack() async throws {
+        let seen = Seen()
+        seen.make("conflict")
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        await #expect(throws: WorkspaceCreationError.self) {
+            _ = try await backend.switchAgentChat(chat, from: "sess-a", to: AgentChatStart(harness: "codex"), request: "pick-1", in: workspace)
+        }
+        #expect(seen.asked.map(\.method) == ["acp.session.fork", "_acpmux/kill"])
+        #expect(seen.asked.last?.params["sessionId"] as? String == "sess-f")
+        #expect(seen.asked.last?.params["purge"] as? Bool == true)
+    }
+
+    /// Another device moved the tab before this Send: the message was written to the chat it left.
+    @Test func aTabOnAnotherChatIsNotForked() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        await #expect(throws: WorkspaceCreationError.self) {
+            _ = try await backend.switchAgentChat(chat, from: "sess-old", to: AgentChatStart(harness: "codex"), request: "pick-1", in: workspace)
+        }
+        #expect(seen.asked.isEmpty && seen.commands.isEmpty)
+    }
+
+    /// The Mac refuses a tab over an agent id with a slash, so a profile goes by its last part.
+    @Test func aProfileIsRecordedByItsLastPart() async throws {
+        let seen = Seen()
+        let (backend, workspace) = try await connected(seen)
+        let chat = try #require(workspace.tabs.first { $0.id == "s12" })
+        _ = try await backend.switchAgentChat(chat, from: "sess-a", to: AgentChatStart(harness: "providers/deepseek"), request: "pick-1", in: workspace)
+        #expect(seen.asked.first?.params["harness"] as? String == "providers/deepseek")
+        #expect(seen.mutations.first?["harness"] as? String == "deepseek")
+        #expect(LiveWorkspaceCreationBackend.recordedHarness("a b") == nil)
+        #expect(LiveWorkspaceCreationBackend.recordedHarness("x/") == nil)
     }
 
     @Test func theMacsForkTitles() {

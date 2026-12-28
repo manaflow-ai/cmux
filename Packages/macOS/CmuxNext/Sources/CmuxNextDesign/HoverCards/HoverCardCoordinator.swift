@@ -570,23 +570,23 @@ public final class HoverCardCoordinator {
         return escape.target
     }
 
-    /// The target under the pointer now, from the sources of the window on top at that point;
-    /// never `escaping`, the row whose escape slot the pointer is in (the slot can lie in the
-    /// sidebar's margin, where the row's own hit test still finds it).
+    /// The target under the pointer now, from the sources of the window on top; never `escaping`
+    /// (the row whose escape slot in the sidebar margin holds the pointer).
     private func hitTest(escaping: HoverTargetID?) -> HoverCardHit? {
         guard let hit = hitTest(), hit.target.id != escaping else { return nil }
         return hit
     }
 
-    /// The target under the pointer now, from the sources of the window
-    /// on top at that point.
+    /// The target under the pointer now; asks WindowServer only when a source hits (avoids Mach IPC over content).
     private func hitTest() -> HoverCardHit? {
         guard appIsActive(), hoverCardsEnabled() else { return nil }
         let point = currentPointer()
-        let top = topWindowNumber(at: point)
+        var top: Int?
         for entry in sources.values {
-            guard let source = entry.source, let window = source.hoverCardWindow, window.windowNumber == top,
-                  !sidebarIsHidden(over: window), let hit = source.hoverCardHit(at: point) else { continue }
+            guard let source = entry.source, let window = source.hoverCardWindow, !sidebarIsHidden(over: window),
+                  let hit = source.hoverCardHit(at: point) else { continue }
+            if top == nil { top = topWindowNumber(at: point) }
+            guard window.windowNumber == top else { continue }
             owners[hit.target.id] = entry
             return hit
         }

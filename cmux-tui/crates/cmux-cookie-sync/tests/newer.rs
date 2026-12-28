@@ -1,7 +1,7 @@
 //! A sync never puts a source browser's older cookie over one the cmux
 //! profile set later (the person signed in again in cmux after Chrome's copy).
 
-mod common;
+use crate::common;
 
 use cmux_cookie_sync::newer::{Candidate, held_newer};
 use common::{MODERN, OLD, create, insert_at};

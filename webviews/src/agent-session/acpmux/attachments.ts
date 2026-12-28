@@ -1,6 +1,7 @@
 /// Dropped files go to session storage and are linked from the prompt (composer/intakeFiles.ts).
 /// Images go as a metadata-free ACP image block preview plus their original session path.
 /// Older persisted drafts' document/text chips stay readable.
+import { latin1Decoder, utf8FatalDecoder } from "../../ui/utf8";
 import { base64 } from "./composer/imageWork";
 import type { localDraftShape, LocalDraftShape } from "./composer/draftMediaShape";
 import type { DictationRecording } from "./dictationText";
@@ -441,7 +442,7 @@ async function imageChip(file: File, id: string, name: string): Promise<Composer
 /// UTF-8 text without NUL bytes, else undefined (binary).
 export function decodeText(bytes: Uint8Array): string | undefined {
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const text = utf8FatalDecoder.decode(bytes);
     return text.includes("\u0000") ? undefined : text;
   } catch {
     return undefined;
@@ -738,10 +739,13 @@ export function recordingLeftOutNotice(
 }
 
 /** Counts PDF page objects without parsing or rendering. */
+const PDF_PAGE_RE = /\/Type\s*\/Page(?:\s|\/|>)/g;
+
 function pdfPageCount(bytes: Uint8Array): number | undefined {
   try {
-    const source = new TextDecoder("latin1").decode(bytes);
-    const count = [...source.matchAll(/\/Type\s*\/Page(?:\s|\/|>)/g)].length;
+    const source = latin1Decoder.decode(bytes);
+    let count = 0;
+    for (const _ of source.matchAll(PDF_PAGE_RE)) count += 1;
     return count > 0 ? count : undefined;
   } catch {
     return undefined;

@@ -83,7 +83,7 @@ function write(stored: Stored): void {
     const storage = globalThis.localStorage;
     if (storage) {
       const raw = JSON.stringify(stored);
-      storage.setItem(STORAGE_KEY, raw);
+      if (storage.getItem(STORAGE_KEY) !== raw) storage.setItem(STORAGE_KEY, raw);
       const pick = parse(stored.pick);
       cachedRead = { raw, stored: { ...(pick ? { pick } : {}), ...(stored.picked === true ? { picked: true } : {}) } };
     }

@@ -261,38 +261,88 @@ public nonisolated struct FileTreeLocalSupport {
         return nil
     }
 
-    private static func parseGitStatusZ(_ data: Data, strippingPrefix prefix: String) -> [String: String] {
+    static func parseGitStatusZ(_ data: Data, strippingPrefix prefix: String) -> [String: String] {
         guard !data.isEmpty else { return [:] }
-        let tokens = data.split(separator: 0, omittingEmptySubsequences: false)
+        let scanner = FilePathFastScanner()
+        let prefixUTF8 = Array(prefix.utf8)
+        let prefixIsASCII = prefixUTF8.withUnsafeBufferPointer { scanner.isASCII($0) }
         var statuses: [String: String] = [:]
-        var index = 0
-        while index < tokens.count && statuses.count < maximumGitStatusEntries {
-            let slice = tokens[index]
-            index += 1
-            guard slice.count >= 4 else { continue }
-            let start = slice.startIndex
-            let x = slice[start]
-            let y = slice[start + 1]
-            let sep = slice[start + 2]
-            guard sep == 0x20 else { continue }
-            let rawPath = String(decoding: slice[(start + 3)...], as: UTF8.self)
-            let isRenameOrCopy = x == 0x52 || x == 0x43 || y == 0x52 || y == 0x43 // 'R' or 'C'
-            if isRenameOrCopy { index += 1 }
-            if x == 0x21 && y == 0x21 { continue } // '!!' ignored
-            let badge: String
-            if x == 0x3F && y == 0x3F { badge = "U" } // '??'
-            else if x == 0x52 || y == 0x52 { badge = "R" } // 'R'
-            else if x == 0x44 || y == 0x44 { badge = "D" } // 'D'
-            else if x == 0x41 || y == 0x41 { badge = "A" } // 'A'
-            else { badge = "M" }
-            var relative = rawPath
-            if !prefix.isEmpty {
-                guard relative.hasPrefix(prefix) else { continue }
-                relative = String(relative.dropFirst(prefix.count))
+        data.withUnsafeBytes { raw in
+            guard let rawBase = raw.baseAddress else { return }
+            let base = rawBase.assumingMemoryBound(to: UInt8.self)
+            let total = raw.count
+            var cursor = 0
+            while cursor < total && statuses.count < maximumGitStatusEntries {
+                let remaining = total &- cursor
+                let tokenEnd: Int
+                if let nulPtr = memchr(base.advanced(by: cursor), 0, remaining) {
+                    tokenEnd = base.distance(to: nulPtr.assumingMemoryBound(to: UInt8.self))
+                } else {
+                    tokenEnd = total
+                }
+                let tokenLen = tokenEnd &- cursor
+                let tokenStart = cursor
+                cursor = tokenEnd < total ? (tokenEnd &+ 1) : total
+                guard tokenLen >= 4 else { continue }
+                let x = base[tokenStart]
+                let y = base[tokenStart &+ 1]
+                guard base[tokenStart &+ 2] == 0x20 else { continue }
+                let isRenameOrCopy = x == 0x52 || x == 0x43 || y == 0x52 || y == 0x43 // 'R' or 'C'
+                if isRenameOrCopy && cursor < total {
+                    let skipRem = total &- cursor
+                    if let nextNul = memchr(base.advanced(by: cursor), 0, skipRem) {
+                        cursor = base.distance(to: nextNul.assumingMemoryBound(to: UInt8.self)) &+ 1
+                    } else {
+                        cursor = total
+                    }
+                }
+                if x == 0x21 && y == 0x21 { continue } // '!!' ignored
+                var pathStart = tokenStart &+ 3
+                var pathEnd = tokenEnd
+                let relative: String
+                if prefixUTF8.isEmpty {
+                    while pathEnd > pathStart && base[pathEnd &- 1] == 0x2F { pathEnd &-= 1 }
+                    guard pathEnd > pathStart else { continue }
+                    relative = String(decoding: UnsafeBufferPointer(start: base.advanced(by: pathStart), count: pathEnd &- pathStart), as: UTF8.self)
+                } else if prefixIsASCII {
+                    let pathLen = pathEnd &- pathStart
+                    let pLen = prefixUTF8.count
+                    let prefixMatchesBytes = pathLen >= pLen && prefixUTF8.withUnsafeBufferPointer { pBuf in
+                        guard let pBase = pBuf.baseAddress else { return false }
+                        return memcmp(base.advanced(by: pathStart), pBase, pLen) == 0
+                    }
+                    let boundarySafe = pathLen == pLen || (pathLen > pLen && base[pathStart &+ pLen] < 0x80)
+                    if prefixMatchesBytes && boundarySafe {
+                        pathStart &+= pLen
+                        while pathEnd > pathStart && base[pathEnd &- 1] == 0x2F { pathEnd &-= 1 }
+                        guard pathEnd > pathStart else { continue }
+                        relative = String(decoding: UnsafeBufferPointer(start: base.advanced(by: pathStart), count: pathEnd &- pathStart), as: UTF8.self)
+                    } else if boundarySafe && scanner.isASCII(UnsafeBufferPointer(start: base.advanced(by: pathStart), count: min(pathLen, pLen))) {
+                        continue
+                    } else {
+                        let rawPath = String(decoding: UnsafeBufferPointer(start: base.advanced(by: pathStart), count: pathLen), as: UTF8.self)
+                        guard rawPath.hasPrefix(prefix) else { continue }
+                        var trimmed = String(rawPath.dropFirst(prefix.count))
+                        while trimmed.hasSuffix("/") { trimmed.removeLast() }
+                        guard !trimmed.isEmpty else { continue }
+                        relative = trimmed
+                    }
+                } else {
+                    let rawPath = String(decoding: UnsafeBufferPointer(start: base.advanced(by: pathStart), count: pathEnd &- pathStart), as: UTF8.self)
+                    guard rawPath.hasPrefix(prefix) else { continue }
+                    var trimmed = String(rawPath.dropFirst(prefix.count))
+                    while trimmed.hasSuffix("/") { trimmed.removeLast() }
+                    guard !trimmed.isEmpty else { continue }
+                    relative = trimmed
+                }
+                let badge: String
+                if x == 0x3F && y == 0x3F { badge = "U" } // '??'
+                else if x == 0x52 || y == 0x52 { badge = "R" } // 'R'
+                else if x == 0x44 || y == 0x44 { badge = "D" } // 'D'
+                else if x == 0x41 || y == 0x41 { badge = "A" } // 'A'
+                else { badge = "M" }
+                statuses[relative] = badge
             }
-            while relative.hasSuffix("/") { relative.removeLast() }
-            guard !relative.isEmpty else { continue }
-            statuses[relative] = badge
         }
         return statuses
     }

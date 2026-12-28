@@ -28,32 +28,57 @@ def digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+_YAML_MOD = None
+_YAML_BASE_LOADER = None
+_PAREN_SUFFIX_RE = re.compile(r"\s*\(.*\)$")
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
+
 def load_workflow(path: Path) -> dict:
     # BaseLoader preserves GitHub's `on` key and treats YAML scalars as strings.
     # It resolves anchors/aliases without executing workflows or reading secrets.
-    sys.path.insert(0, str(ROOT / "scripts/ci/_vendor"))
-    import yaml
-    return yaml.load(path.read_text(), Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
+    global _YAML_MOD, _YAML_BASE_LOADER
+    if _YAML_MOD is None:
+        vendor = str(ROOT / "scripts/ci/_vendor")
+        if vendor not in sys.path:
+            sys.path.insert(0, vendor)
+        import yaml  # noqa: PLC0415
+        _YAML_MOD = yaml
+        _YAML_BASE_LOADER = getattr(yaml, "CBaseLoader", yaml.BaseLoader)
+    return _YAML_MOD.load(path.read_text(), Loader=_YAML_BASE_LOADER)
 
 
 def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> list[dict]:
     rows = []
     context = {k: v for k, v in definition.items() if k != "jobs"}
+    # Pre-serialize workflow context once; per-job sha256 state is cloned for each operation so we never
+    # re-serialize context or job_context O(steps) times.
+    context_prefix = "[" + json.dumps(context, sort_keys=True, separators=(",", ":")) + ","
     # Mirror nightly_timing.py's historical job-name normalization for collision detection.
     def historical_name(name: str) -> str:
-        return re.sub(r"\s*\(.*\)$", "", gh_expressions.EXPRESSION.sub("", name)).strip()
+        cleaned = gh_expressions.EXPRESSION.sub("", name) if "${{" in name else name
+        return _PAREN_SUFFIX_RE.sub("", cleaned).strip()
 
     job_names = Counter(historical_name(j.get("name") or k) for k, j in definition["jobs"].items())
     for job_id, job in definition["jobs"].items():
         if jobs and job_id not in jobs:
             continue
         job_context = {k: v for k, v in job.items() if k != "steps"}
+        base_hash = hashlib.sha256(
+            (context_prefix + json.dumps(job_context, sort_keys=True, separators=(",", ":")) + ",").encode()
+        )
         # Job-level reusable workflow calls are explicit opaque operations.
         # Include a job even if it has no declared steps.
         operations = [("step", s) for s in job.get("steps", [])]
         if not operations:
             operations = [("job", job_context)]
         display_job = job.get("name") or job_id
+        job_timing_ok = (
+            historical_name(display_job) == display_job
+            and job_names[display_job] == 1
+            and "${{" not in display_job
+            and "matrix" not in (job.get("strategy") or {})
+        )
         step_names = Counter(s.get("name") for kind, s in operations if kind == "step")
         occurrences: Counter = Counter()
         for kind, operation in operations:
@@ -64,11 +89,13 @@ def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> 
             # Historical timing is keyed by display names, not source or matrix identity.
             # A normalized matrix job or duplicate display name can misattribute time.
             timing_eligible = (
-                kind == "step" and bool(step_name) and step_names[step_name] == 1
-                and historical_name(display_job) == display_job and job_names[display_job] == 1
-                and "${{" not in display_job
-                and "${{" not in step_name and "matrix" not in (job.get("strategy") or {})
+                job_timing_ok
+                and kind == "step" and bool(step_name) and step_names[step_name] == 1
+                and "${{" not in step_name
             )
+            op_hash = base_hash.copy()
+            op_hash.update(json.dumps(operation, sort_keys=True, separators=(",", ":")).encode())
+            op_hash.update(b"]")
             rows.append({
                 "key": key,
                 "workflow": workflow,
@@ -77,7 +104,7 @@ def inventory(workflow: str, definition: dict, jobs: set[str] | None = None) -> 
                 "name": operation.get("name", label),
                 "job_name": display_job,
                 "timing_eligible": timing_eligible,
-                "fingerprint": digest([context, job_context, operation]),
+                "fingerprint": op_hash.hexdigest(),
             })
     return rows
 
@@ -88,7 +115,7 @@ def report(rows: list[dict], reviews: dict) -> dict:
     for key, review in reviews.items():
         if (not isinstance(review, dict) or review.get("classification") not in CLASSES
                 or not isinstance(review.get("fingerprint"), str)
-                or not re.fullmatch(r"[0-9a-f]{64}", review["fingerprint"])
+                or not _SHA256_HEX_RE.fullmatch(review["fingerprint"])
                 or not isinstance(review.get("reason"), str) or not review["reason"].strip()):
             raise ValueError(f"invalid review: {key}")
     rows = [dict(row) for row in rows]

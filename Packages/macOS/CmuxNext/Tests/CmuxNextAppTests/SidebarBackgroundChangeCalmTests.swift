@@ -135,6 +135,28 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(Self.drawnOrder(list) == model.sections[0].workspaces.map(\.id), "the held change did not show when the pointer left")
     }
 
+    /// An update from Classic filled the sidebar while the pointer rested on it: the rows stopped at the first few,
+    /// beside a progress bar at 100%, until the pointer moved away.
+    @Test func aRestoresRowsShowUnderAPointerAtRest() {
+        let model = SidebarModel(sections: Self.sections([1]))
+        let (sidebar, window) = Self.sidebar(model, onScreen: false)
+        defer { window.close() }
+        sidebar.list.pointerIsOverList = { _ in true }
+        var restoring = true
+        SidebarFill.shows(in: sidebar) { restoring }
+
+        model.sections = Self.sections([1, 2, 3, 4])
+        sidebar.renderNow()
+        #expect(Self.drawnOrder(sidebar.list) == model.sections[0].workspaces.map(\.id), "a restored row waited for the pointer")
+
+        // The restore is over: rows hold still under the pointer again.
+        restoring = false
+        let shown = Self.drawnOrder(sidebar.list)
+        model.sections = Self.reordered(model.sections, [3, 0, 1, 2])
+        sidebar.renderNow()
+        #expect(Self.drawnOrder(sidebar.list) == shown, "rows reordered under the pointer after the restore")
+    }
+
     @Test func theUsersOwnChangeShowsUnderThePointer() {
         let start = Self.sections([1, 2, 3, 4])
         let model = SidebarModel(sections: start)

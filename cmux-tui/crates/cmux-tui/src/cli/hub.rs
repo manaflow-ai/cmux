@@ -1512,7 +1512,7 @@ pub(super) fn run_words(words: &[String], json_out: bool) -> i32 {
             return 1;
         }
     };
-    let answer = runtime.block_on(run(&common, &verb, key));
+    let answer = crate::block_on::run(&runtime, run(&common, &verb, key));
     print(&answer, json_out);
     if answer.get("ok").and_then(Value::as_bool) == Some(true) { 0 } else { 1 }
 }

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CryptoKit
 import Darwin
 import Foundation
@@ -54,10 +55,12 @@ public struct SSHCommandLine: Sendable {
     /// when it exists and is owned by the current user, so BatchMode links reuse password/2FA auth.
     public static func existingControlPath(for destination: SSHDestination) -> String? {
         let uid = geteuid()
-        let canonical = destination.description.lowercased()
-        let hash = SHA256.hash(data: Data(canonical.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
-        let dir = (NSTemporaryDirectory() as NSString).appendingPathComponent("sshctl-\(uid)")
-        let path = (dir as NSString).appendingPathComponent("\(hash).sock")
+        var hasher = SHA256()
+        SSHDestinationScanner.shared.hashCanonicalLowercased(of: destination, into: &hasher)
+        let hash = HexEncoding.lowercase(hasher.finalize().prefix(6))
+        let fmt = RemoteFormattingScanner.shared
+        let dir = fmt.appendPathComponent(NSTemporaryDirectory(), "sshctl-\(uid)")
+        let path = fmt.appendPathComponent(dir, "\(hash).sock")
         var dirStat = stat()
         guard lstat(dir, &dirStat) == 0, (dirStat.st_mode & S_IFMT) == S_IFDIR, dirStat.st_uid == uid else { return nil }
         var sockStat = stat()

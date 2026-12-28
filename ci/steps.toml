@@ -1248,7 +1248,7 @@ rc=0
 root="$PWD"
 export CARGO_INCREMENTAL=0 CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 cd cmux-tui
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check || rc=1
 cargo run --locked -q -p cmux-api-compat --bin api-compat-check -- --acpmux || rc=1
@@ -3970,7 +3970,7 @@ python3 -I tests/test_ci_daemon_pr_crate_steps.py
 root="$PWD"
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal
@@ -4148,6 +4148,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/mcp_gateway/*",
   "cmux-tui/crates/acpmux/src/mcp_pool/*",
   "cmux-tui/crates/acpmux/src/memory_mount/*",
+  "cmux-tui/crates/acpmux/src/ollama/*",
   "cmux-tui/crates/acpmux/src/pairing/*",
   "cmux-tui/crates/acpmux/src/place_mode/*",
   "cmux-tui/crates/acpmux/src/placement/*",
@@ -4704,6 +4705,8 @@ title = "cmux_next_ daemon tests"
 about = "the cmux_next_ daemon tests of the cmux-tui workspace members that name them pass, on Linux, in a home of their own"
 needs = ["rust", "zig"]
 inputs = [
+  "scripts/ci/acpmux-test-shards.py",
+  "scripts/ci/cargo-giant-lock.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "cmux-tui/**",
   "schemas/settings/**",
@@ -4716,6 +4719,7 @@ inputs = [
   "ghostty-next",
 ]
 run = '''
+root="$PWD"
 cd cmux-tui
 # Each crate's tests are reused when its own inputs (its files, its path dependencies' files, what its sources name
 # outside it, Cargo.lock, the toolchain) passed before anywhere in the fleet: scripts/ci/crate_results.py. Only the
@@ -4737,15 +4741,72 @@ read -r -a members <<<"$plan"
 [ -z "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || : > "$CMUX_TUI_TEST_TARGET_MARK"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-# The build env cmux-tui-artifacts.yml's feat-cmux-next push job tests with, so its saved target is fresh here: no
-# incremental state (it only fills the disk), the ghostty-next gitlink's sources, Zig from PATH.
+# Match scripts/ci/cmux-next-daemon-tests.sh word for word so the feat-cmux-next R2 target cache hits
+# without recompiling acpmux cold: no incremental state, ghostty-next sources, Zig from PATH,
+# ACPMUX_TEST_SHARD=rest (1 shard instead of all ~305k lines of acpmux tests), and acpmux profile
+# debug=0 / codegen-units=16 (11.4 GiB peak RSS vs 19.8 GiB).
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false TMPDIR=/tmp CMUX_GHOSTTY_SRC=""
-# Fork pull requests use a 4-vCPU Linux runner. Keep cold rustc fan-out within that
-# runner's memory budget after an unrestricted compile killed rustc with SIGKILL: at most two rustc, and one when the
-# memory does not hold 16 GiB for each (a 24 GiB pool slot SIGKILLed both at -j2: runs 46151362183, 46159118214).
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
-CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max "${CMUX_DAEMON_MAX_RUSTC:-2}")"
-export CARGO_BUILD_JOBS
+acpmux_profile_config=(
+  --config "profile.dev.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
+  --config "profile.dev.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+)
+if [ -z "${ACPMUX_TEST_SHARD:-}" ]; then
+  ACPMUX_TEST_SHARD="$(python3 ../scripts/ci/acpmux-test-shards.py cmux_next_ || true)"
+fi
+if [ -n "${ACPMUX_TEST_SHARD:-}" ]; then
+  export ACPMUX_TEST_SHARD
+  echo "acpmux lib test shards: $ACPMUX_TEST_SHARD"
+else
+  unset ACPMUX_TEST_SHARD
+fi
+# Serialize giant rustc crates (acpmux, cmux_tui_core) via cargo-giant-lock.sh while letting the
+# remaining 620+ crates compile across all memory-safe cores (giant_gib=16 reserved for one giant,
+# remaining budget at 4 GiB/job up to cores; matches scripts/ci/cmux-next-daemon-tests.sh).
+giant_dir="$(mktemp -d /tmp/cmux-next-giant.XXXXXX)"
+cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+budget=""
+cg_root="${CARGO_GROUPS_CGROUP_ROOT:-/sys/fs/cgroup}"
+rel="$(awk -F: '$1 == "0" { print $3; exit }' "${CARGO_GROUPS_PROC_CGROUP:-/proc/self/cgroup}" 2>/dev/null || true)"
+p="$cg_root${rel%/}"
+while [ -n "$rel" ]; do
+  v="$(cat "$p/memory.max" 2>/dev/null || true)"
+  if [[ "$v" =~ ^[0-9]+$ ]] && { [ -z "$budget" ] || ((v / 1073741824 < budget)); }; then budget=$((v / 1073741824)); fi
+  [ "$p" = "$cg_root" ] && break
+  p="${p%/*}"; [[ "$p" == "$cg_root"* ]] || break
+done
+avail="$(awk '$1 == "MemAvailable:" { print int($2 / 1048576); exit }' "${CARGO_GROUPS_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)"
+if [ -n "$avail" ] && { [ -z "$budget" ] || ((avail < budget)); }; then budget=$avail; fi
+giant_gib="${CARGO_GROUPS_GIANT_GIB:-16}"
+giant_lock=""
+if [ -n "$budget" ] && [ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ] && ((budget < 2 * giant_gib)) && command -v flock >/dev/null 2>&1; then
+  giant_lock=1
+fi
+if [ -n "${CMUX_DAEMON_GIB_PER_RUSTC:-}" ] || [ -n "${CMUX_DAEMON_MAX_RUSTC:-}" ]; then
+  CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max "${CMUX_DAEMON_MAX_RUSTC:-2}")"
+elif [ -n "$budget" ]; then
+  per="${CARGO_GROUPS_GIB_PER_GROUP:-4}"
+  if [ -n "$giant_lock" ] && ((budget >= giant_gib)); then
+    jobs=$((1 + (budget - giant_gib) / per))
+  else
+    jobs=$((budget / per))
+  fi
+  ((jobs >= 1)) || jobs=1; ((jobs <= cores)) || jobs=$cores
+  CARGO_BUILD_JOBS="$jobs"
+else
+  CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh || true)"
+fi
+if [ -n "${CARGO_BUILD_JOBS:-}" ]; then
+  export CARGO_BUILD_JOBS
+  echo "cmux_next tests: CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS of $cores cores (budget=${budget:-unknown} GiB)"
+fi
+if [ -n "$giant_lock" ]; then
+  export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core}"
+  export CARGO_GROUPS_GIANT_LOCK="$giant_dir/giant.lock"
+  export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
+  export RUSTC_WRAPPER="$root/scripts/ci/cargo-giant-lock.sh"
+  echo "cmux_next tests: ${budget} GiB holds fewer than two giants at ${giant_gib} GiB: $CARGO_GROUPS_GIANTS compile one at a time"
+fi
 unset CMUX_ZIG ZIG
 # The last feat-cmux-next push's build (read only; a miss builds cold): unchanged crates are not compiled again.
 ../scripts/ci/cmux-tui-test-target.sh restore
@@ -4757,7 +4818,7 @@ status=1
 no_matches=0
 for attempt in 1 2 3; do
   # --no-fail-fast lets every remaining crate finish and record its per-crate verdict even if one crate fails.
-  cargo test --no-fail-fast "${members[@]}" --locked cmux_next_ 2>&1 | tee "$log"
+  cargo test --no-fail-fast "${members[@]}" "${acpmux_profile_config[@]}" --locked cmux_next_ 2>&1 | tee "$log"
   status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ] && python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then break; fi
   if [ "$status" -eq 137 ] || { [ "$status" -ne 0 ] && grep -q 'signal: 9, SIGKILL' "$log"; }; then
@@ -4792,7 +4853,7 @@ if [ "$no_matches" -eq 0 ]; then
     [ "$status" -ne 0 ] || python3 ../scripts/ci/crate_results.py post "$crates" || true
   fi
 fi
-rm -rf "$home" "$log" "$crates"
+rm -rf "$home" "$log" "$crates" "$giant_dir"
 exit "$status"
 '''
 
@@ -4857,7 +4918,7 @@ channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.to
 rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/cmux-tui/target}"
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 scripts/ci/new_red_only.sh "Settings keys published" -- \
   bash -c 'cd cmux-tui && cargo test -p cmux-config --locked --test published_keys cmux_next_' || status=1
 exit "$status"
@@ -5034,7 +5095,7 @@ run = '''
 root="$PWD"
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 [ -f "$root/scripts/ci/cargo-mem-env.sh" ] && source "$root/scripts/ci/cargo-mem-env.sh"
-[ -f "$root/scripts/ci/cmux-tui-test-target.sh" ] && { bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || true; }
+if [ -f "$root/scripts/ci/cmux-tui-test-target.sh" ]; then bash "$root/scripts/ci/cmux-tui-test-target.sh" restore || exit $?; fi
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
