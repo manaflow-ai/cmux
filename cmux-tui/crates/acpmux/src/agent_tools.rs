@@ -361,7 +361,6 @@ pub const PLUGIN_NAME: &str = "cmux";
 
 pub(crate) use skill_files::AGENTS_SKILL_MD;
 pub use skill_files::RICH_OUTPUT_DECK_HTML;
-use skill_files::SKILL_FILES;
 
 /// The skills that are only about one MCP server's tools, and that server. A session without
 /// the server gets no listing for the skill: each listing is in every turn's prompt, and a
@@ -1786,11 +1785,7 @@ fn user_plugin(state_dir: &Path) -> Option<PathBuf> {
 /// hash (`plugin_folder`).
 /// `keep` picks the skills by name ([`AgentTools::fit_skills`] drops skills whose server is off).
 fn materialize(state_dir: &Path, keep: impl Fn(&str) -> bool) -> anyhow::Result<PathBuf> {
-    let skill_files: Vec<(&str, String)> = SKILL_FILES
-        .iter()
-        .filter(|(p, _)| keep(skill_of(p)))
-        .map(|(p, packed)| (*p, packed.inflate()))
-        .collect();
+    let skill_files = skill_files::inflate_kept(|p| keep(skill_of(p)));
     let manifest = json!({
         "name": PLUGIN_NAME,
         "description": "cmux browser and computer use skills for agents cmux starts",

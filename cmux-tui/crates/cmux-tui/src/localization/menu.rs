@@ -71,7 +71,9 @@ pub(crate) struct MenuMessages {
     pub docked_workspace_none: &'static str,
 }
 
-pub(super) const ENGLISH: MenuMessages = MenuMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> MenuMessages {
+    cmux_embed::packed_struct!(MenuMessages {
     move_tab_workspace_unsupported: "This session owner needs a newer cmux build to move tabs between workspaces",
     move_tab_workspace: "Move tab to workspace",
     move_tab_new_workspace: "New workspace",
@@ -137,9 +139,12 @@ pub(super) const ENGLISH: MenuMessages = MenuMessages {
     docked_workspaces: "Docked workspaces",
     docked_workspaces_off: "Docked workspaces are off. Set viewport.docked_workspaces to true in cmux-tui.json",
     docked_workspace_none: "This workspace is not docked",
-};
+})
+}
 
-pub(super) const JAPANESE: MenuMessages = MenuMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> MenuMessages {
+    cmux_embed::packed_struct!(MenuMessages {
     move_tab_workspace_unsupported: "ワークスペース間でタブを移動するにはセッション所有者を新しい cmux ビルドに更新してください",
     move_tab_workspace: "タブをワークスペースへ移動",
     move_tab_new_workspace: "新しいワークスペース",
@@ -205,4 +210,5 @@ pub(super) const JAPANESE: MenuMessages = MenuMessages {
     docked_workspaces: "ドッキングしたワークスペース",
     docked_workspaces_off: "ドッキングしたワークスペースはオフです。cmux-tui.json で viewport.docked_workspaces を true に設定してください",
     docked_workspace_none: "このワークスペースはドッキングされていません",
-};
+})
+}
