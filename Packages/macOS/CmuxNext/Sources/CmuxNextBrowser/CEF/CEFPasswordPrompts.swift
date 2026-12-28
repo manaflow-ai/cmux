@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Foundation
 
 /// Chromium's password save and update prompts (fork API 20, passwords.md
@@ -18,9 +19,15 @@ struct CEFPasswordPrompts {
 
     let tab: CEFTab
 
+    private nonisolated struct Payload: Decodable {
+        let kind: String
+        let origin: String?
+        let username: String?
+    }
+
     func arrived(promptID: Int32, json: String) {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
-              let kind = object["kind"] as? String else { return }
+        guard let payload = try? JSONCoders.decode(Payload.self, from: Data(json.utf8)) else { return }
+        let kind = payload.kind
         let runtime = tab.runtime
         guard kind == "save" || kind == "update" else {
             // "gone": the tab navigated or closed; Chromium already dropped it.
@@ -38,8 +45,8 @@ struct CEFPasswordPrompts {
             _ = runtime.shim?.passwordPromptAnswer(promptID, Action.dismiss.rawValue, nil)
             return
         }
-        let origin = object["origin"] as? String ?? ""
-        let username = object["username"] as? String ?? ""
+        let origin = payload.origin ?? ""
+        let username = payload.username ?? ""
         tab.enqueuePrompt(.savePassword(username: username, update: update), origin: origin) { response in
             Self.open.removeValue(forKey: promptID)
             let action: Action = switch response {

@@ -55,7 +55,7 @@ pub(crate) fn free(path: &std::path::Path) -> bool {
 }
 
 /// A new empty folder of this test's own; dropping it removes the folder.
-pub(crate) struct Scratch(pub(crate) std::path::PathBuf);
+pub(crate) struct Scratch(pub std::path::PathBuf);
 
 impl Scratch {
     pub(crate) fn new(name: &str) -> Scratch {
