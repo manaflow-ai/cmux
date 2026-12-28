@@ -13,6 +13,8 @@ nonisolated struct OmniboxSiteRows: Sendable {
         var pages: [String: OmniboxHistoryRow] = [:]
         var visits = 0
         var lastVisit = Date.distantPast
+        /// A page was taken out, so `front` and `lastVisit` may still be that page's.
+        var lostPage = false
     }
 
     /// By the front page's dedupe key.
@@ -28,6 +30,7 @@ nonisolated struct OmniboxSiteRows: Sendable {
         case .reset(let rows):
             sites = [:]
             for row in rows { _ = add(row) }
+            for key in Array(sites.keys) { settle(key) }
             index.reset(sites.keys.compactMap(row(of:)), now: now)
         case .upsert(let rows):
             reindex(rows.compactMap { add($0) }, now: now)
@@ -66,21 +69,30 @@ nonisolated struct OmniboxSiteRows: Sendable {
         return drop(page, of: key) ? front : nil
     }
 
-    /// Takes one page out of a site, and the site with its last page. Whether the site had it.
+    /// Takes one page out of a site; `settle` does the rest once per change. Whether the site had it.
     private mutating func drop(_ page: String, of key: String) -> Bool {
         guard let old = sites[key]?.pages.removeValue(forKey: page) else { return false }
-        guard let newest = sites[key]?.pages.values.map(\.lastVisit).max() else {
-            sites[key] = nil
-            return true
-        }
         sites[key]?.visits -= old.visitCount
-        sites[key]?.lastVisit = newest
+        sites[key]?.lostPage = true
         return true
+    }
+
+    /// After a change took pages out of a site: its newest page left, found in one pass, or no site without one.
+    private mutating func settle(_ key: String) {
+        guard var site = sites[key], site.lostPage else { return }
+        guard let newest = site.pages.values.max(by: { $0.lastVisit < $1.lastVisit }), let place = Self.place(of: newest.url) else {
+            sites[key] = nil
+            return
+        }
+        (site.front, site.lastVisit, site.lostPage) = (place.front, newest.lastVisit, false)
+        sites[key] = site
     }
 
     private mutating func reindex(_ fronts: [URL], now: Date) {
         for front in Set(fronts) {
-            if let row = row(of: BrowserHistoryRanker.dedupeKey(for: front)) { index.upsert(row, now: now) } else { index.remove(front) }
+            let key = BrowserHistoryRanker.dedupeKey(for: front)
+            settle(key)
+            if let row = row(of: key) { index.upsert(row, now: now) } else { index.remove(front) }
         }
     }
 
