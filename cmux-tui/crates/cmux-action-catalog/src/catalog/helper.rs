@@ -28,6 +28,9 @@ const SOCKET: Argument = Argument { name: "socket", title: t("ActionCatalog", "a
 /// or MCP call), sent as a list, as the CLI sends them; there is nothing to suggest.
 #[rustfmt::skip]
 const HELPER_ARGS: Argument = Argument { name: "args", title: t("ActionCatalog", "argument.agent.harness.args", "Arguments"), kind: ArgKind::String, required: false, suggestions: Some(Suggestions { source: "", pinned: &[], other_title: None, allows_multiple: true }), is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+/// `helper open`'s `fullWindow`: a sidebar row of its own that the helper fills, in place of a tab.
+#[rustfmt::skip]
+const FULL_WINDOW: Argument = Argument { name: "fullWindow", title: t("ActionCatalog", "argument.helper.fullWindow", "Fill a Window"), kind: ArgKind::Bool, required: false, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
 /// An added helper app: its id, name or path. The palette lists the added ones
 /// (`op:remoteLayer.helpers.list`).
 #[rustfmt::skip]
@@ -54,6 +57,7 @@ const ARGS: RequestParam = arg("args");
 const SOCKET_PARAM: RequestParam = arg("socket");
 const PANE: RequestParam = arg("pane");
 const FOCUS: RequestParam = arg("focus");
+const FULL_WINDOW_PARAM: RequestParam = arg("fullWindow");
 const HELPER_PARAM: RequestParam = arg("helper");
 const ACCESS_PARAM: RequestParam = arg("access");
 const TAB: RequestParam = arg("tab");
@@ -64,16 +68,16 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.open",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.open", "Open Helper App…"),
-        description: Some("Opens a helper app in a new tab of a pane (pane, else the focused one): an executable or .app built with the cmux pane SDK (path, with its arguments in args, comma-separated), or a helper already listening on a Unix socket (socket). Give exactly one of path and socket. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the new tab's key (tab), with parked: true when the pane is in a workspace no window shows: the tab opens there unselected, and focus moves nothing. Leaves the focus alone unless focus is true."),
+        description: Some("Opens a helper app in a new tab of a pane (pane, else the focused one): an executable or .app built with the cmux pane SDK (path, with its arguments in args, comma-separated), or a helper already listening on a Unix socket (socket). Give exactly one of path and socket. A helper app that is not added yet shows the person cmux's approval card, and the run waits for their answer; without it the run fails (declined, timed_out, not_signed). Returns the new tab's key (tab), with parked: true when the pane is in a workspace no window shows: the tab opens there unselected, and focus moves nothing. With fullWindow the helper gets a row of its own in the sidebar and fills the window with no tab strip, as Chief does (it takes no pane), and the reply names the row's workspace; the row and its helper come back when cmux starts again. Leaves the focus alone unless focus is true."),
         keywords: &["helper", "app", "pane", "open", "sdk", "any content", "window", "remote layer"],
         category: "pane",
         symbol: "square.on.square.dashed",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
-        arguments: &[args::PATH.asked_in_palette(), HELPER_ARGS, SOCKET, args::PANE.optional(), args::FOCUS.optional()],
+        arguments: &[args::PATH.asked_in_palette(), HELPER_ARGS, SOCKET, args::PANE.optional(), args::FOCUS.optional(), FULL_WINDOW],
         cli_name: "helper open",
         waits_for_person: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[PATH, ARGS, SOCKET_PARAM, PANE, FOCUS] }),
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[PATH, ARGS, SOCKET_PARAM, PANE, FOCUS, FULL_WINDOW_PARAM] }),
         ..Action::DEFAULT
     },
     // The palette's way to a helper with no path to type: the sample helper this build carries,
@@ -82,16 +86,16 @@ pub static ACTIONS: &[Action] = &[
         id: "helper.openNamed",
         group: GROUP,
         title: t("ActionCatalog", "action.helper.openNamed", "Open Helper…"),
-        description: Some("Opens the sample helper cmux carries (helper: cmux.sample), or a helper app the person added (helper: its id, name or path; `helper list`), in a new tab of a pane (pane, else the focused one). It grants nothing: a helper whose code is not what the person added asks on cmux's approval card, as Open Helper App does."),
+        description: Some("Opens the sample helper cmux carries (helper: cmux.sample), or a helper app the person added (helper: its id, name or path; `helper list`), in a new tab of a pane (pane, else the focused one), or with fullWindow in a row of its own that it fills. It grants nothing: a helper whose code is not what the person added asks on cmux's approval card, as Open Helper App does."),
         keywords: &["helper", "app", "pane", "open", "sample", "added", "any content", "remote layer"],
         category: "pane",
         symbol: "square.on.square.dashed",
         surfaces: PALETTE | KEYBOARD,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
-        arguments: &[OPENABLE, args::PANE.optional(), args::FOCUS.optional()],
+        arguments: &[OPENABLE, args::PANE.optional(), args::FOCUS.optional(), FULL_WINDOW],
         cli_name: "helper open-named",
         waits_for_person: true,
-        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[HELPER_PARAM, PANE, FOCUS] }),
+        request: Some(Request { lane: RequestLane::App, operation: "remoteLayer.open", params: &[HELPER_PARAM, PANE, FOCUS, FULL_WINDOW_PARAM] }),
         ..Action::DEFAULT
     },
     Action {

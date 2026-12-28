@@ -429,9 +429,9 @@ enum TabLifecycle {
                     return CloseUndoToasts.close(in: pane, selected)
                 }
                 switch pane.stripModel.keyboardClose(id) {
-                case .close: break
+                case .close, .ignore where pane.isLoneWindowHelper: break // a helper alone in its window: its last tab, as any workspace's
                 case .select(let next): return pane.select(next)
-                // Cmd-W in the Home Chief pane: nothing to close there, so no notice either.
+                // Cmd-W in the Home Chief pane, or a full-window helper with panes beside it: nothing to close there, so no notice either.
                 case .ignore: return
                 }
             }

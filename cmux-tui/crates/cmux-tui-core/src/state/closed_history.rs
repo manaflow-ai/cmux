@@ -20,13 +20,13 @@ use crate::state::closed_history_query::{
     closed_page, closed_record, keep_members, newest_for_window, public_item, remove_closed,
     remove_other_closes,
 };
+use crate::state::closed_page_first::first_terminal;
 use crate::state::commit::{StateEffects, state_not_found};
 use crate::state::conversation_tabs::ConversationTabTarget;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 use crate::state::prelude::*;
 use crate::state::remote_terminal_tabs_store::RemoteTerminalRecord;
 use crate::state::store::{StateChanges, StateCommit, state_delete, state_upsert};
-use crate::user_settings::NewWorkspacePlacement;
 use cmux_json::JsonSet as _;
 
 const OPERATION: &str = "closed.reopen";
@@ -985,6 +985,7 @@ impl Mux {
         self: &Arc<Self>,
         actor: &Actor,
         first: SurfaceId,
+        reused: Option<usize>,
         screen: &Value,
         reopened: &mut Reopened,
     ) -> anyhow::Result<PaneId> {
@@ -1003,7 +1004,6 @@ impl Mux {
             self.rename_screen_as(actor, slot, name.to_string());
         }
         let tabs = screen["tabs"].as_array().cloned().unwrap_or_default();
-        let reused = tabs.iter().position(|tab| tab["kind"] == "terminal");
         if let Some(reused) = reused {
             self.restore_tab_details(actor, first, &tabs[reused])?;
         }
@@ -1035,7 +1035,7 @@ impl Mux {
     /// How the first terminal of a reopened screen starts: as its first
     /// terminal record (directory, environment, archived screen), which
     /// `fill_screen` then reuses.
-    fn first_terminal_spawn(
+    pub(super) fn first_terminal_spawn(
         &self,
         screen: &Value,
     ) -> (TerminalSpawnOptions, Option<terminal_archive::SeedGuard<'_>>, Option<(u16, u16)>) {
@@ -1074,7 +1074,7 @@ impl Mux {
             }
             None => self.new_workspace_with_spawn_as(actor, None, spawn, size)?,
         };
-        let pane = self.fill_screen(actor, first.id, screen, reopened)?;
+        let pane = self.fill_screen(actor, first.id, first_terminal(screen), screen, reopened)?;
         // Back in its workspace, the screen takes its old place.
         let slot = self.with_state(|state| {
             let (workspace, index) = state.screen_of(pane)?;
@@ -1101,11 +1101,6 @@ impl Mux {
     ) -> anyhow::Result<()> {
         let screens = record["screens"].as_array().cloned().unwrap_or_default();
         let name = record["name"].as_str().map(str::to_string);
-        let (spawn, _seed, size) = screens
-            .first()
-            .map_or((TerminalSpawnOptions::new(None, Vec::new()), None, None), |screen| {
-                self.first_terminal_spawn(screen)
-            });
         // A known place (the closed workspace's personal row was kept): created
         // last, so the row `restore_placement` drops in the reopen commit moves
         // no other row, and the closed row's place comes back. No known place:
@@ -1116,11 +1111,11 @@ impl Mux {
             }
             None => false,
         };
-        let create = || self.new_workspace_with_spawn_as(actor, name, spawn, size);
-        let first = if known { NewWorkspacePlacement::Bottom.scoped(create)? } else { create()? };
+        let (first, stands_for) =
+            self.reopened_workspace_start(actor, name, screens.first(), known)?;
         let (workspace, key) = self
             .with_state(|state| {
-                let (index, _) = state.screen_of(state.pane_of(first.id)?)?;
+                let (index, _) = state.screen_of(state.pane_of(first)?)?;
                 Some((state.workspaces[index].id, state.workspaces[index].key.clone()))
             })
             .context("reopened workspace is missing")?;
@@ -1129,13 +1124,14 @@ impl Mux {
         }
         let mut focus = Vec::with_capacity(screens.len());
         for (index, screen) in screens.iter().enumerate() {
-            let surface = if index == 0 {
-                first.clone()
+            let (surface, stands_for) = if index == 0 {
+                (first, stands_for)
             } else {
                 let (spawn, _seed, size) = self.first_terminal_spawn(screen);
-                self.new_screen_named_as(actor, Some(workspace), None, spawn, size)?
+                let made = self.new_screen_named_as(actor, Some(workspace), None, spawn, size)?;
+                (made.id, first_terminal(screen))
             };
-            focus.push(self.fill_screen(actor, surface.id, screen, reopened)?);
+            focus.push(self.fill_screen(actor, surface, stands_for, screen, reopened)?);
         }
         // The screen that was shown is shown again, with its focused pane.
         if let Some(pane) = record["active_screen"]
@@ -1148,12 +1144,12 @@ impl Mux {
         self.restore_workspace_presentation(actor, workspace, &record["presentation"]);
         if screens.is_empty() {
             let pane = self
-                .with_state(|state| state.pane_of(first.id))
+                .with_state(|state| state.pane_of(first))
                 .context("new workspace has no pane")?;
             let (workspace, screen) = self.public_screen_of_pane(pane)?;
             reopened.note_workspace(workspace);
             reopened.screens.push(screen);
-            reopened.tabs.push(self.public_tab_of(first.id)?);
+            reopened.tabs.push(self.public_tab_of(first)?);
         }
         Ok(())
     }

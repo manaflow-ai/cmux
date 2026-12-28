@@ -57,7 +57,11 @@ pub(super) fn screen_record(
         "active_pane": active_pane,
         "zoomed_pane": zoomed_pane,
     });
-    if let Some(viewport) = screen_viewport(connection, screen_id, &viewport_raw)? {
+    let viewport = match screen_viewport(connection, screen_id, &viewport_raw)? {
+        Some(viewport) => Some(viewport),
+        None => lone_dock_viewport(connection, screen_id, &record["layout"])?,
+    };
+    if let Some(viewport) = viewport {
         record["viewport"] = viewport;
     }
     Ok(record)
@@ -98,6 +102,29 @@ fn screen_viewport(
         }
     }
     Ok(Some(viewport))
+}
+
+/// The viewport of closing screen `screen_id` whose one column is pinned
+/// (`pinned-dock-alone-v1`): the registry keeps that column in
+/// `resource_lone_docks`, never in the screen's viewport. None for a screen
+/// without one, and for a record an older build left behind (`layout`, the
+/// screen's, is no longer the column's).
+fn lone_dock_viewport(
+    connection: &Connection,
+    screen_id: &str,
+    layout: &Value,
+) -> anyhow::Result<Option<Value>> {
+    let raw = connection
+        .query_row(
+            "SELECT column_json FROM resource_lone_docks WHERE screen_id = ?1",
+            [screen_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let column = raw.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+    Ok(column
+        .filter(|column| column["layout"] == *layout && column["dock"]["pinned"] == true)
+        .map(|column| json!({"columns": [column]})))
 }
 
 /// One viewport column of a closed screen (`viewport.columns[]`), with its
@@ -185,6 +212,8 @@ impl Shape {
         }
         match columns.len() {
             0 => None,
+            // A pinned column alone is still a column (Home's dock, a full-window helper).
+            1 if columns[0].dock.is_some_and(|dock| dock.pinned) => Some(Self::Columns(columns)),
             1 => columns.into_iter().next().map(|column| column.shape),
             _ => Some(Self::Columns(columns)),
         }
@@ -390,7 +419,8 @@ impl Mux {
             eprintln!("cmux-tui: a reopened screen could not zoom its pane again: {error:#}");
         }
         // The splits were rebuilt with undoable moves; undo must not fold them back.
-        self.forget_layout_undo(pane);
+        // (A lone pinned column has a pane of its own.)
+        self.forget_layout_undo(build.leaves.first().map_or(pane, |leaf| leaf.0));
         // A focused pane a stash emptied: focus stays where the last selection left it.
         let focus = screen["active_pane"].as_str().and_then(pane_of);
         if let Some(focus) = focus {
@@ -423,6 +453,30 @@ impl Mux {
         let surface = self.reopen_tab_record(build.actor, pane, &build.tabs[tab], false)?;
         build.made[tab] = Some(surface);
         Ok(surface)
+    }
+
+    /// The pane of `column`, the screen's one pinned column, made around its
+    /// only tab: the daemon pins a screen's only tab where it is
+    /// (`pinned-dock-alone-v1`). None when it holds more, or could not be
+    /// pinned: its tabs then reopen as a plain pane.
+    fn make_lone_dock(
+        self: &Arc<Self>,
+        build: &mut Build<'_>,
+        column: &ColumnShape,
+        pane: PaneId,
+    ) -> anyhow::Result<Option<PaneId>> {
+        let Shape::Leaf { tabs, .. } = &column.shape else { return Ok(None) };
+        let [only] = tabs.as_slice() else { return Ok(None) };
+        let surface = self.make_tab(build, *only, pane)?;
+        let (width, dock) = (Some(column.width), column.dock);
+        match self.move_tab_to_column_as(build.actor, surface, pane, None, width, dock, false, None)
+        {
+            Ok(outcome) => Ok(Some(outcome.pane)),
+            Err(error) => {
+                eprintln!("cmux-tui: a reopened screen could not pin its column: {error:#}");
+                Ok(None)
+            }
+        }
     }
 
     /// Build `shape` in `pane`, which covers exactly the area of `shape`.
@@ -481,6 +535,10 @@ impl Mux {
                         self.build_shape(build, second, pane)
                     }
                 }
+            }
+            Shape::Columns(columns) if columns.len() == 1 => {
+                let pane = self.make_lone_dock(build, &columns[0], pane)?.unwrap_or(pane);
+                self.build_shape(build, &columns[0].shape, pane)
             }
             Shape::Columns(columns) => {
                 let Some((first_col, rest_cols)) = columns.split_first() else {
