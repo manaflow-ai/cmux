@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52365879292",
+  "recorded_at": "2026-12-28T19:24:17Z",
+  "reason": "cmux-tui a1099db29df6 changes the image's cmux-tui (pinned 36091997c749)",
+  "dry_run": false,
+  "cmux_tui": "a1099db29df66f910be0e6d13d04ad40afc8c530",
+  "fixes": [
+    {
+      "sha": "a1099db29df66f910be0e6d13d04ad40afc8c530",
+      "mergedAt": "2026-12-28T18:47:41Z",
+      "subject": "fix(measure): detect relayed OSError(65) EHOSTUNREACH in screen-share-vs-pair.sh (#90644)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T19:24:17Z",
+    "snapshot_id": "sh-4a6949f2303846a1be1391c6fad80d25",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52365879292): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c31f94e48a868dedcf822777cdb56227f8ca30ad",
+    "image": "cloud-native-auto-a1099db2-52365879292-1",
+    "revision": "ci-52365879292-1",
+    "at": "2026-12-28T19:24:17Z"
+  },
+  "rolled_back": false
+}
