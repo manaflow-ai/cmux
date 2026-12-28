@@ -498,6 +498,10 @@ pub(crate) fn joined_from_another_device() -> bool {
 pub(crate) const JOINED_BY_SIGN_IN: &str = "sign-in";
 
 /// The pending join's file (`cli::cloud_join::recovery`), read here for its fingerprint only.
+#[cfg(feature = "hub-carrier")]
+#[path = "machine_record/node_keys.rs"]
+pub(crate) mod node_keys;
+
 pub(crate) mod recovery {
     use std::path::Path;
 

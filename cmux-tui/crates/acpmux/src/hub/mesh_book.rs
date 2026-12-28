@@ -26,6 +26,12 @@ pub(crate) const RELIST_GRACE: std::time::Duration = std::time::Duration::from_s
 #[cfg(feature = "hub-carrier")]
 pub(crate) const DROPPED_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
 
+#[cfg(feature = "hub-carrier")]
+#[path = "mesh_book_machines.rs"]
+mod machines;
+#[cfg(feature = "hub-carrier")]
+use machines::mine_by_key;
+
 #[derive(Default)]
 pub(crate) struct MeshBook {
     /// `HOST/ID` to the hub's fields of it (`row_of`) and its row.
@@ -121,23 +127,6 @@ fn cloud_hosts(
 /// person's own computer or server. This machine's own rows carry no `where`.
 pub(crate) fn where_of(cloud: bool) -> &'static str {
     if cloud { "cloud" } else { "device" }
-}
-
-/// The machines of `book` [`mine`] lists, by hub `daemonId`, to their host. A machine with no
-/// `daemonId` is left out: nothing can dial it.
-#[cfg(feature = "hub-carrier")]
-pub(crate) fn mine_by_key(
-    book: &AddressBook,
-    own_user: &str,
-    own_daemon: Option<&str>,
-    skip: &dyn Fn(&str) -> bool,
-) -> BTreeMap<String, String> {
-    book.daemons
-        .iter()
-        .filter(|d| !d.daemon_id.is_empty() && is_mine(d, own_user, own_daemon, skip))
-        .take(MAX_BOOK_ROWS)
-        .map(|d| (d.daemon_id.clone(), d.host.clone()))
-        .collect()
 }
 
 /// What a hub row is built from beside its key: `row_of` reads a session through this alone, and
@@ -456,7 +445,8 @@ impl Hub {
         // (2026-11-22). Only the session rows below leave ssh peers out, so none is listed twice.
         #[cfg(feature = "hub-carrier")]
         {
-            self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &|_| false));
+            let here = crate::machine_record::node_keys::is_here;
+            self.set_mesh_book_machines(mine_by_key(&book, own_user, own_daemon, &here));
             self.tell_carrier_whose_machines(&book, own_user);
             let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
             book.machines_read = true;
@@ -475,37 +465,6 @@ impl Hub {
         self.set_mesh_book_with_health(hosts, sessions, pushed);
     }
 
-    /// Replace the machines the book lists by `daemonId` (`mine_by_key`).
-    #[cfg(feature = "hub-carrier")]
-    pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
-        let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-        let now = crate::store::now_ms();
-        let gone: Vec<(String, String)> = book
-            .machines
-            .iter()
-            .filter(|(key, _)| !machines.contains_key(*key))
-            .map(|(k, h)| (k.clone(), h.clone()))
-            .collect();
-        for (key, host) in gone {
-            book.dropped.insert(key, (host, now));
-        }
-        book.dropped.retain(|key, (_, at)| {
-            !machines.contains_key(key) && now.saturating_sub(*at) < RELIST_GRACE.as_millis() as u64
-        });
-        while book.dropped.len() > MAX_BOOK_ROWS {
-            let oldest = book.dropped.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone());
-            match oldest {
-                Some(key) => book.dropped.remove(&key),
-                None => break,
-            };
-        }
-        book.machines = machines;
-        // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
-        book.machines_read = true;
-        book.machines_reads = book.machines_reads.wrapping_add(1);
-        book.machines_changed.notify_waiters();
-    }
-
     /// Record that the hub's last call failed in a way that passes (`why`), or, with None, that a
     /// read succeeded. See `MeshBook::hub_failure`.
     #[cfg(feature = "hub-carrier")]
@@ -522,13 +481,6 @@ impl Hub {
     #[cfg(feature = "hub-carrier")]
     pub(crate) fn mesh_hub_failure(&self) -> Option<String> {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).hub_failure.clone()
-    }
-
-    /// The host of the machine whose hub `daemonId` is `key`, when the book lists it as one of
-    /// this person's other machines.
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) fn mesh_book_machine(&self, key: &str) -> Option<String> {
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines.get(key).cloned()
     }
 
     /// Whether `key` (a `daemonId` or a host) is a machine a read listed within
@@ -569,6 +521,7 @@ impl Hub {
         within: std::time::Duration,
     ) -> Option<(String, String)> {
         let deadline = tokio::time::Instant::now() + within;
+        let by_host = by_host && !super::mesh_rows::is_own_host(name);
         let named = |machines: &BTreeMap<String, String>| {
             machines
                 .iter()
@@ -592,6 +545,7 @@ impl Hub {
         by_host: bool,
         wait: std::time::Duration,
     ) -> Option<(String, String)> {
+        let by_host = by_host && !super::mesh_rows::is_own_host(name);
         let find = |book: &MeshBook| {
             book.machines
                 .iter()
@@ -619,46 +573,6 @@ impl Hub {
             }
             if tokio::time::timeout_at(deadline, notified).await.is_err() {
                 return find(&self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()));
-            }
-        }
-    }
-
-    /// Each of this person's other machines the book lists: `(daemonId, host)`.
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) fn mesh_book_machines(&self) -> Vec<(String, String)> {
-        let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-        book.machines.iter().map(|(key, host)| (key.clone(), host.clone())).collect()
-    }
-
-    /// [`Self::mesh_book_machines`] once a hub read has filled them, waiting up to `wait` for the
-    /// first read after this daemon starts; `None` when none came in time. A `session move` run
-    /// 3 s after a restart found the list still empty and called its target unlisted
-    /// (session-move-gcp, 2026-11-27 00:52Z).
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) async fn mesh_book_machines_once_read(
-        &self,
-        wait: std::time::Duration,
-    ) -> Option<Vec<(String, String)>> {
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            let changed = {
-                let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
-                if book.machines_read {
-                    return Some(
-                        book.machines.iter().map(|(k, h)| (k.clone(), h.clone())).collect(),
-                    );
-                }
-                book.machines_changed.clone()
-            };
-            let notified = changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            // A read between the check and `enable` would be missed: look once more.
-            if self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines_read {
-                continue;
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return None;
             }
         }
     }
@@ -715,17 +629,6 @@ impl Hub {
                 () = tokio::time::sleep_until(deadline) => return None,
             }
         }
-    }
-
-    /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
-    /// the app's workspace targets (`_acpmux/machine_routes`), where an ssh peer's machine is
-    /// listed by its ssh row, not twice.
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) fn mesh_book_route_machines(&self) -> Vec<(String, String)> {
-        let ssh: std::collections::HashSet<String> = self.peers.load().keys().cloned().collect();
-        let mut machines = self.mesh_book_machines();
-        machines.retain(|(_, host)| !ssh.contains(host));
-        machines
     }
 
     /// The role holders on this person's other machines, as the last hub read lists them

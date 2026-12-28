@@ -435,8 +435,9 @@ pub(super) async fn machines(hub: &Arc<Hub>, conn: &Conn) -> Result<Value, RpcEr
         let listed = hub.mesh_book_route_machines();
         let reachable = hub.hub_carrier.get().is_some();
         for (key, host) in &listed {
-            // A host name two machines share names neither in a call: each goes by its id.
-            let shared = listed.iter().filter(|(_, other)| other == host).count() > 1;
+            // A host name two machines share (this one too) names neither in a call: each goes by its id.
+            let shared = crate::pairing::is_this_machine(host)
+                || listed.iter().filter(|(_, other)| other == host).count() > 1;
             let name = if shared { key } else { host };
             if !rows.iter().any(|r| r["name"] == name.as_str()) {
                 rows.push(json!({

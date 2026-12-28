@@ -264,7 +264,8 @@ impl HubCarrier {
             return Some(address);
         }
         let names = self.direct.names.read().unwrap_or_else(|e| e.into_inner()).clone()?;
-        let name = names(daemon)?;
+        // One listed by its id alone has no name to dial (`Hub::mesh_book_machines`).
+        let name = names(daemon).filter(|name| name != daemon)?;
         let found = match resolve_any(&name, port).await {
             Some(address) => Some(address),
             None => resolve_v4(&name, port).await,

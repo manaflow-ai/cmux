@@ -35,6 +35,20 @@ async fn a_machine_of_this_machines_host_name_keeps_its_route() {
     assert_eq!(hub.mesh_book_machine("d-a"), None, "this machine");
 }
 
+/// A second cmux on this very box has the same name too, and is no other machine.
+#[test]
+fn another_install_on_this_box_is_still_left_out() {
+    named("studio");
+    let here = |key: &str| key == "d-b";
+    let machines = mine_by_key(&one_name(), "person-1", Some("d-a"), &here);
+    assert!(machines.is_empty(), "{machines:?}");
+    // Under a name of its own it is listed, as before.
+    let mut book = one_name();
+    book.daemons[1].host = "studio-trial".into();
+    let machines = mine_by_key(&book, "person-1", Some("d-a"), &here);
+    assert_eq!(machines.into_iter().collect::<Vec<_>>(), listed("d-b", "studio-trial"));
+}
+
 /// The network renames this machine while the daemon runs: no route is lost.
 #[tokio::test]
 async fn a_new_host_name_of_this_machine_drops_no_route() {
