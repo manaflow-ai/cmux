@@ -186,27 +186,33 @@ pub fn tick(store: &Store, now: i64, exec: &mut dyn Executor) -> Result<TickRepo
             store.set_handled_through(&a.id, plan.handled_through)?;
         }
         queue_retries(store, &mut history, now)?;
-        // Start the oldest queued run when none is running.
-        let running = history
-            .iter()
-            .any(|r| r.state == RunState::Running && r.pid.is_some_and(|p| exec.is_alive(p)));
-        if !running && history.iter().any(|r| r.state == RunState::Queued) {
-            let (queued, settled): (Vec<Run>, Vec<Run>) =
-                history.into_iter().partition(|r| r.state == RunState::Queued);
-            for mut next in queued {
-                match verdict(&a.gate, &settled, now, &|_| false).reason() {
-                    None => {
-                        let id = next.id.clone();
-                        start_run(store, next, now, exec)?;
-                        report.started.push(id);
-                        break;
-                    }
-                    Some(why) => {
-                        next.state = RunState::Skipped;
-                        next.reason = Some(why.into());
-                        next.finished_at = Some(now);
-                        store.put_run(&next)?;
-                        report.skipped += 1;
+        // Start the oldest queued run when none is running. Only reload
+        // authoritative history from disk when there is queued work to launch,
+        // keeping idle ticks to a single read while ensuring a concurrent
+        // manual run inserted mid-tick is never overlapped.
+        if history.iter().any(|r| r.state == RunState::Queued) {
+            let history = store.runs(&a.id)?;
+            let running = history
+                .iter()
+                .any(|r| r.state == RunState::Running && r.pid.is_some_and(|p| exec.is_alive(p)));
+            if !running {
+                let (queued, settled): (Vec<Run>, Vec<Run>) =
+                    history.into_iter().partition(|r| r.state == RunState::Queued);
+                for mut next in queued {
+                    match verdict(&a.gate, &settled, now, &|_| false).reason() {
+                        None => {
+                            let id = next.id.clone();
+                            start_run(store, next, now, exec)?;
+                            report.started.push(id);
+                            break;
+                        }
+                        Some(why) => {
+                            next.state = RunState::Skipped;
+                            next.reason = Some(why.into());
+                            next.finished_at = Some(now);
+                            store.put_run(&next)?;
+                            report.skipped += 1;
+                        }
                     }
                 }
             }
@@ -455,4 +461,132 @@ pub fn recover_orphans(
         }
     }
     Ok(fixed)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::fs;
+
+    use super::*;
+    use crate::automation::{AutomationSpec, Body};
+
+    struct RacingManualExec {
+        store: Store,
+        automation_id: String,
+        injected: Cell<bool>,
+        started: Vec<String>,
+    }
+
+    impl Executor for RacingManualExec {
+        fn start(&mut self, job: &Job) -> Result<u32, String> {
+            self.started.push(job.run.clone());
+            Ok(999)
+        }
+
+        fn is_alive(&self, pid: u32) -> bool {
+            if pid == 111 && !self.injected.replace(true) {
+                let manual = Run {
+                    id: manual_run_id(&self.automation_id, "concurrent-manual"),
+                    automation: self.automation_id.clone(),
+                    trigger: "manual".into(),
+                    event: None,
+                    dropped: 0,
+                    scheduled_at: None,
+                    state: RunState::Running,
+                    reason: None,
+                    created_at: 60,
+                    started_at: Some(60),
+                    finished_at: None,
+                    late_seconds: 0,
+                    pid: Some(222),
+                    runner: None,
+                    exit_code: None,
+                    version: 1,
+                    attempt: 0,
+                    retry_of: None,
+                };
+                let _ = self.store.put_run(&manual);
+            }
+            pid == 222
+        }
+    }
+
+    #[test]
+    fn tick_reloads_history_before_launch_so_concurrent_manual_run_blocks_queued_work()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir()
+            .join(format!("cmux-automations-runner-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let store = Store::open(&root)?;
+        let a = store.create(
+            AutomationSpec {
+                name: "race".into(),
+                trigger: Trigger::Every { seconds: 60, anchor: 0 },
+                body: Body::Command { command: "true".into(), folder: None },
+                catch_up: CatchUp::All { max: 5 },
+                timeout_seconds: 60,
+                enabled: true,
+                gate: Gate::default(),
+            },
+            0,
+        )?;
+        // Seed a stale dead running row so `verdict` queries `is_alive(111)` mid-tick.
+        store.put_run(&Run {
+            id: run_id(&a.id, 0),
+            automation: a.id.clone(),
+            trigger: "schedule".into(),
+            event: None,
+            dropped: 0,
+            scheduled_at: Some(0),
+            state: RunState::Running,
+            reason: None,
+            created_at: 0,
+            started_at: Some(0),
+            finished_at: None,
+            late_seconds: 0,
+            pid: Some(111),
+            runner: None,
+            exit_code: None,
+            version: a.version,
+            attempt: 0,
+            retry_of: None,
+        })?;
+        // Also seed a retryable failed row whose retry comes due at t=60.
+        store.put_run(&Run {
+            id: "run_failed_retryable".into(),
+            automation: a.id.clone(),
+            trigger: "manual".into(),
+            event: None,
+            dropped: 0,
+            scheduled_at: None,
+            state: RunState::Failed,
+            reason: Some("start_failed: transient".into()),
+            created_at: 10,
+            started_at: Some(10),
+            finished_at: Some(10),
+            late_seconds: 0,
+            pid: None,
+            runner: None,
+            exit_code: None,
+            version: a.version,
+            attempt: 0,
+            retry_of: None,
+        })?;
+
+        let mut exec = RacingManualExec {
+            store: store.clone(),
+            automation_id: a.id.clone(),
+            injected: Cell::new(false),
+            started: Vec::new(),
+        };
+        let report = tick(&store, 60, &mut exec)?;
+        assert!(exec.injected.get(), "concurrent manual run should have been injected mid-tick");
+        assert!(
+            report.started.is_empty() && exec.started.is_empty(),
+            "queued work must not start beside a concurrent live manual run"
+        );
+        let _ = fs::remove_dir_all(&root);
+        Ok(())
+    }
 }
