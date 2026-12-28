@@ -131,7 +131,7 @@ fn every_shipped_theme_file_passes_the_contrast_check() {
     check_all(
         SHIPPED
             .iter()
-            .map(|(name, text)| (name.to_string(), format!("themes/{name}.json"), text))
+            .map(|(name, text)| (name.to_string(), format!("themes/{name}.json"), text.to_owned()))
             .collect(),
     );
 }
