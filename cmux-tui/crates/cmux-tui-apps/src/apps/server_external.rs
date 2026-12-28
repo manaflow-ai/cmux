@@ -42,7 +42,7 @@ use crate::panic_free::RecoverPoison;
 const PREFIX: &str = "cmuxsrv1_";
 
 fn digest(credential: &str) -> String {
-    Sha256::digest(credential.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    super::hex_lower(&Sha256::digest(credential.as_bytes()))
 }
 
 impl Supervisor {
@@ -104,8 +104,7 @@ impl Supervisor {
         let mut bytes = [0u8; 32];
         getrandom::fill(&mut bytes)
             .map_err(|e| ApiError::new("apps.server_failed", format!("no randomness: {e}")))?;
-        let credential =
-            format!("{PREFIX}{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let credential = super::hex_lower_prefixed(PREFIX, &bytes);
         write_private(&path, &digest(&credential))
             .map_err(|e| ApiError::new("apps.server_failed", format!("credential: {e}")))?;
         // The old credential is void: a server attached with it goes.
