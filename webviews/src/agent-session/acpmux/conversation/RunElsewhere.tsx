@@ -79,14 +79,16 @@ function useOfferNow(runs: Runs | undefined, toolCallId: string, command: string
 
 /** Opens the panel: reads what would go, then shows it. */
 function openPanel(runs: Runs, toolCallId: string, command: string) {
-  runs.store.set(toolCallId, { phase: "loading" });
+  if (runs.store.get(toolCallId)?.phase === "loading") return;
+  const loadingState: RunState = { phase: "loading" };
+  runs.store.set(toolCallId, loadingState);
   runs.client.plan(command).then(
     (plan) => {
-      if (runs.store.get(toolCallId)?.phase !== "loading") return;
+      if (runs.store.get(toolCallId) !== loadingState) return;
       runs.store.set(toolCallId, afterPlan(plan, lastMachine));
     },
     (error: unknown) => {
-      if (runs.store.get(toolCallId)?.phase !== "loading") return;
+      if (runs.store.get(toolCallId) !== loadingState) return;
       runs.store.set(toolCallId, afterPlanError(runs, error));
     },
   );
@@ -142,6 +144,17 @@ export function RunElsewhereChip({
           data-find-skip
           onClick={open}
           onKeyDown={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            ) {
+              return;
+            }
             if (event.key === "Enter" || event.key === " ") open(event);
           }}
         >
@@ -192,16 +205,36 @@ function RunElsewherePanel({
   const t = useT();
   const { plan, machine, send } = run;
   const tree = plan.tree;
+  const startingRef = useRef(false);
   const update = (patch: Partial<typeof run>) => runs.store.set(toolCallId, { ...run, ...patch });
-  const close = () => runs.store.set(toolCallId, undefined);
+  const close = () => {
+    startingRef.current = false;
+    runs.store.set(toolCallId, undefined);
+  };
   const start = () => {
-    if (!machine || !tree || run.starting) return;
-    update({ starting: true, error: undefined });
+    const live = runs.store.get(toolCallId);
+    if (!machine || !tree || run.starting || startingRef.current || (live?.phase === "choosing" && live.starting)) {
+      return;
+    }
+    startingRef.current = true;
+    const nextChoosing: Extract<RunState, { phase: "choosing" }> = { ...run, starting: true, error: undefined };
+    runs.store.set(toolCallId, nextChoosing);
     lastMachine = machine;
     runs.client.start(command, machine, tree.digest, send).then(
-      (task) => runs.store.set(toolCallId, { phase: "running", machine, taskId: task.id, output: "" }),
-      (error: unknown) =>
-        runs.store.set(toolCallId, { ...run, starting: false, error: String((error as Error)?.message ?? error) }),
+      (task) => {
+        startingRef.current = false;
+        if (runs.store.get(toolCallId) !== nextChoosing) return;
+        runs.store.set(toolCallId, { phase: "running", machine, taskId: task.id, output: "" });
+      },
+      (error: unknown) => {
+        startingRef.current = false;
+        if (runs.store.get(toolCallId) !== nextChoosing) return;
+        runs.store.set(toolCallId, {
+          ...nextChoosing,
+          starting: false,
+          error: String((error as Error)?.message ?? error),
+        });
+      },
     );
   };
   const sendSet = send.length > 0 ? new Set(send) : undefined;
@@ -226,7 +259,19 @@ function RunElsewherePanel({
         if (ready) start();
       }}
       onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        ) {
+          return;
+        }
         if (event.key === "Escape") {
+          event.preventDefault();
           event.stopPropagation();
           close();
         }
