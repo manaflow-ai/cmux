@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52239964320",
+  "recorded_at": "2026-12-28T06:42:57Z",
+  "reason": "cmux-tui d8acb6b237c0 changes the image's cmux-tui (pinned e2ade1b5c2cb)",
+  "dry_run": false,
+  "cmux_tui": "d8acb6b237c02403a8ac96695ff040c7bb3289de",
+  "fixes": [
+    {
+      "sha": "7bbf577dabf7f2fcf386fa371bd4d0c0d1d7e501",
+      "mergedAt": "2026-12-27T21:53:35-08:00",
+      "subject": "perf(cmux-action-catalog): cut allocations in when_clause formatting and deep_link parsing (#90401)"
+    },
+    {
+      "sha": "66d2204ee8c432f40f09ca676c93f4ccf25353aa",
+      "mergedAt": "2026-12-27T21:48:17-08:00",
+      "subject": "perf(cmux-tui-apps): LUT hex encoding, streaming SHA-256 hashing, and zero-alloc header/rank/opener checks (Wave 48) (#90411)"
+    },
+    {
+      "sha": "f972cc6129e734843e823c6733b3a722e8185a61",
+      "mergedAt": "2026-12-28T05:44:32Z",
+      "subject": "feat(acpmux): add packed history outline/range/seq and batch/filter flags to CLI history (#90403)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T06:42:57Z",
+    "snapshot_id": "sh-7a73f3b680e342b3bbe326f360bb97d9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52239964320): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e153263b9163933d7bc8e907badc0ab9e723b171",
+    "image": "cloud-native-auto-d8acb6b2-52239964320-1",
+    "revision": "ci-52239964320-1",
+    "at": "2026-12-28T06:42:57Z"
+  },
+  "rolled_back": false
+}
