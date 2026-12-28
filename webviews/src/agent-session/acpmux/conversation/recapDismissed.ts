@@ -46,7 +46,15 @@ export function recapDismissed(key: string): boolean {
 }
 
 export function rememberRecapDismissed(key: string): void {
-  const next = [...readEntry().keys.filter((other) => other !== key), key].slice(-MAX_DISMISSED);
+  const existing = readEntry().keys;
+  if (existing.length > 0 && existing[existing.length - 1] === key) return;
+  const filtered: string[] = [];
+  for (let i = 0; i < existing.length; i += 1) {
+    const other = existing[i]!;
+    if (other !== key) filtered.push(other);
+  }
+  filtered.push(key);
+  const next = filtered.length > MAX_DISMISSED ? filtered.slice(filtered.length - MAX_DISMISSED) : filtered;
   try {
     const store = globalThis.localStorage;
     const raw = JSON.stringify(next);
