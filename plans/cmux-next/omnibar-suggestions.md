@@ -77,6 +77,14 @@ popup must answer during load. Chrome uses the same split
   prefix on a label boundary ("git" -> "github.com/") and the URL was typed
   at least once or visited at least 4 times. Never from a search or remote
   row. Never when the caret is not at the end or the user just deleted.
+- Site front pages (`OmniboxSiteRows`): one row per `https` site for its
+  front page, with the visits of all the site's pages added up, so "x"
+  completes to x.com when only other x.com pages were opened. Search
+  result pages of the built-in engines do not count. The rows live in an
+  index beside the history index, so the rows of an empty omnibar stay
+  pages that were visited. Phase A adds at most one, and only when it may
+  complete inline. Shift-Delete on it hides the site's front page until a
+  page of the site is visited again.
 
 ## Sources, rows and actions
 

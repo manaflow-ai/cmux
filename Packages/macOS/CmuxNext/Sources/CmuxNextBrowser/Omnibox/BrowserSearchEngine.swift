@@ -74,6 +74,21 @@ public nonisolated struct BrowserSearchEngine: Hashable, Sendable, Codable, Iden
     /// Each built-in engine's search address by id (an imported engine maps to the one with its host).
     public static var templates: [String: String] { Dictionary(uniqueKeysWithValues: builtIn.map { ($0.id, $0.queryTemplate) }) }
 
+    /// The host, path and query parameter of each built-in engine's results page.
+    private static let resultsPages = builtIn.compactMap { engine -> (host: String, path: String, parameter: String)? in
+        guard let parts = URLComponents(string: engine.queryTemplate.replacingOccurrences(of: placeholder, with: "x")),
+              let host = parts.host, let parameter = parts.queryItems?.first(where: { $0.value == "x" })?.name else { return nil }
+        return (host, parts.path, parameter)
+    }
+
+    /// Whether `url` is a built-in engine's results page for some search.
+    static func isResultsPage(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased(), let page = resultsPages.first(where: { $0.host == host && $0.path == url.path() }) else {
+            return false
+        }
+        return URLComponents(url: url, resolvingAgainstBaseURL: true)?.queryItems?.contains { $0.name == page.parameter } == true
+    }
+
     /// A user's engine (`browser.customSearchEngine`): `search` and `suggest`
     /// take `{searchTerms}` or `%s`. Named after the search host.
     public static func custom(search: String, suggest: String?) -> BrowserSearchEngine {

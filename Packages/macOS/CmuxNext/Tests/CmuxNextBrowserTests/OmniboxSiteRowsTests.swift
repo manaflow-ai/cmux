@@ -92,4 +92,28 @@ struct OmniboxSiteRowsTests {
         await index.apply([.upsert([OmniboxFixtures.row("https://x.com/home", visits: 4)])], now: Self.now)
         #expect(await Self.completion(index, "x") == "https://x.com/")
     }
+
+    /// Random visits and removals leave the rows a fresh snapshot gives. No row here is a front page: removing one
+    /// takes its site out.
+    @Test func changesGiveTheRowsOfAFreshSnapshot() {
+        var random = SeededGenerator(seed: 7)
+        let pages = OmniboxFixtures.rows(300, seed: 7)
+        var history: [URL: OmniboxHistoryRow] = [:]
+        var kept = OmniboxSiteRows()
+        for _ in 0..<2_000 {
+            guard var row = pages.randomElement(using: &random) else { return }
+            if history[row.url] != nil, Int.random(in: 0...3, using: &random) == 0 {
+                history[row.url] = nil
+                kept.apply(.remove([row.url]), now: Self.now)
+            } else {
+                row.visitCount = (history[row.url]?.visitCount ?? 1) + 1
+                history[row.url] = row
+                kept.apply(.upsert([row]), now: Self.now)
+            }
+        }
+        var fresh = OmniboxSiteRows()
+        fresh.apply(.reset(Array(history.values)), now: Self.now)
+        #expect(!fresh.index.rows.isEmpty)
+        #expect(Set(kept.index.rows) == Set(fresh.index.rows))
+    }
 }

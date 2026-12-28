@@ -43,9 +43,10 @@ public nonisolated struct OmniboxPhaseA {
     static let bookmarkLimit = 4
     static let tabLimit = 3
 
-    /// The local rows for `query`. `tabKeys` maps a tab row's dedupe key to the open tabs on it, in key order.
-    public static func rows(for query: OmniboxLocalQuery, history: OmniboxQuickIndex, bookmarks: OmniboxQuickIndex,
-                            tabs: OmniboxQuickIndex, tabKeys: [String: [String]]) -> [BrowserSuggestion] {
+    /// The local rows for `query`. `sites` are front pages (`OmniboxSiteRows`): the best one is a history row when it
+    /// may complete inline. `tabKeys` maps a tab row's dedupe key to the open tabs on it, in key order.
+    public static func rows(for query: OmniboxLocalQuery, history: OmniboxQuickIndex, sites: OmniboxQuickIndex = OmniboxQuickIndex(),
+                            bookmarks: OmniboxQuickIndex, tabs: OmniboxQuickIndex, tabKeys: [String: [String]]) -> [BrowserSuggestion] {
         let text = query.text
         let typed = Self.primary(for: text, resolver: query.resolver)
         var result = typed.map { [$0] } ?? []
@@ -65,6 +66,9 @@ public nonisolated struct OmniboxPhaseA {
                 guard let plan else { continue }
                 for match in history.search(plan, now: query.now, limit: query.maxRows) {
                     candidates.append((Self.row(match, kind: .history), match.key, order, match.allowsInlineCompletion))
+                }
+                if let match = sites.search(plan, now: query.now, limit: 1).first, match.allowsInlineCompletion {
+                    candidates.append((Self.row(match, kind: .history), match.key, order, true))
                 }
             case .bookmarks:
                 guard let plan else { continue }
