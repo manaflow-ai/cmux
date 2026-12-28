@@ -18,6 +18,7 @@
 import { Clock } from "../../../ui/Typography";
 import { usePageNow } from "../../../ui/pageClock";
 import { useNow } from "../subagents/subagentGroupModel";
+import { hasTimestamp } from "./timestamps";
 import { formatDuration } from "./turns";
 
 /// A call in the foreground shows its time from this long on.
@@ -29,7 +30,7 @@ export function RunningTime({
   meta = false,
   local = false,
 }: {
-  /** When the call started (epoch ms); none draws nothing. */
+  /** When the call started (epoch ms); absent or 0 draws nothing. */
   startedAt?: number;
   /** The call went on in the background: its time shows at once. */
   background?: boolean;
@@ -38,10 +39,11 @@ export function RunningTime({
   /** `startedAt` is already on this computer's clock (the live line's `doingAt`), not the session's. */
   local?: boolean;
 }) {
-  const sessionNow = useNow(!local && startedAt !== undefined);
-  const localNow = usePageNow(local && startedAt !== undefined);
+  const known = hasTimestamp(startedAt);
+  const sessionNow = useNow(!local && known);
+  const localNow = usePageNow(local && known);
   const now = local ? localNow : sessionNow;
-  if (startedAt === undefined) return null;
+  if (!hasTimestamp(startedAt)) return null;
   const ms = Math.max(0, now - startedAt);
   if (!background && ms < RUNNING_TIME_FROM_MS) return null;
   const clock = <Clock className="cv-command__elapsed" text={formatDuration(ms)} />;

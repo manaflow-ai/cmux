@@ -191,3 +191,57 @@ test("WorkflowTranscript pulls and replays a non-workflow Antigravity subagent t
   expect(reader.rows[1]?.items?.[0]?.tool?.command).toBe("git status");
   expect(reader.rows[2]?.text).toBe("Found 2 bugs.");
 });
+
+test("WorkflowTranscript propagates _meta.acpmux.at timestamps onto rows and tool calls", async () => {
+  const { WorkflowTranscript } = await import("./workflowTranscript");
+  const tPrompt = Date.UTC(2026, 11, 21, 14, 0, 0);
+  const tStart = Date.UTC(2026, 11, 21, 14, 0, 5);
+  const tEnd = Date.UTC(2026, 11, 21, 14, 0, 12);
+  const tReply = Date.UTC(2026, 11, 21, 14, 0, 15);
+  const reader = new WorkflowTranscript(
+    { sessionId: "chat-agy-1", agentId: "conv-child-ts" },
+    async () => ({
+      start: 0,
+      end: 4,
+      lines: 4,
+      truncated: false,
+      updates: [
+        {
+          sessionUpdate: "user_message_chunk",
+          content: { type: "text", text: "Check timestamps" },
+          _meta: { acpmux: { at: tPrompt } },
+        },
+        {
+          sessionUpdate: "tool_call",
+          toolCallId: "step-1-0",
+          name: "run_command",
+          title: "Check status",
+          kind: "execute",
+          status: "in_progress",
+          rawInput: { command: "git status" },
+          _meta: { acpmux: { at: tStart } },
+        },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "step-1-0",
+          name: "run_command",
+          title: "Check status",
+          kind: "execute",
+          status: "completed",
+          _meta: { acpmux: { at: tEnd } },
+        },
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "All good." },
+          _meta: { acpmux: { at: tReply } },
+        },
+      ],
+    }),
+    () => {},
+    "call_agy_ts",
+  );
+  await reader.refresh();
+  expect(reader.rows.map((r) => r.at)).toEqual([tPrompt, tStart, tReply]);
+  expect(reader.rows[1]?.items?.[0]?.tool?.startedAt).toBe(tStart);
+  expect(reader.rows[1]?.items?.[0]?.tool?.endedAt).toBe(tEnd);
+});

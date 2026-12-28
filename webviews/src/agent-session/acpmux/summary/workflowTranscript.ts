@@ -45,6 +45,11 @@ function pageOf(value: unknown): Page {
   return { ...page, offset: 0 };
 }
 
+function updateTimestamp(update: unknown): number {
+  const at = (update as { _meta?: { acpmux?: { at?: unknown } } } | null)?._meta?.acpmux?.at;
+  return typeof at === "number" && at > 0 && Number.isFinite(new Date(at).getTime()) ? at : 0;
+}
+
 /// One opened transcript only. Refresh replaces the last page (including an incomplete last
 /// JSONL line) and follows forward cursors if progress outran a page. Older history is pulled
 /// by the transcript's existing Load older control. No timer or parent-token subscription.
@@ -169,7 +174,9 @@ export class WorkflowTranscript {
     this.version += 1;
     const entries: ChildEntry[] = [];
     for (const chunk of this.pages)
-      chunk.updates.forEach((update, index) => entries.push({ event: { seq: chunk.offset + index, at: 0 }, update }));
+      chunk.updates.forEach((update, index) =>
+        entries.push({ event: { seq: chunk.offset + index, at: updateTimestamp(update) }, update }),
+      );
     this.rows = childRows(this.paneId, entries, new Map(), this.version).map((row) => ({
       ...row,
       version: this.version,

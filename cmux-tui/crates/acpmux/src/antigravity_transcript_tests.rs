@@ -254,6 +254,52 @@ fn replay_normalizes_run_command_and_file_locations() {
 }
 
 #[test]
+fn replay_preserves_created_at_timestamps_in_acpmux_meta() {
+    let lines = vec![
+        json!({
+            "step_index": 0,
+            "type": "SYSTEM_MESSAGE",
+            "created_at": "2026-12-21T14:00:00Z",
+            "content": "<SYSTEM_MESSAGE>\n[Message] sender=parent content=Check timestamps\n</SYSTEM_MESSAGE>"
+        }),
+        json!({
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "created_at": "2026-12-21T14:00:05Z",
+            "thinking": "Inspecting.",
+            "content": "Running command.",
+            "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "\"git status\""}}
+            ]
+        }),
+        json!({
+            "step_index": 2,
+            "type": "GENERIC",
+            "status": "DONE",
+            "exit_code": 0,
+            "created_at": "2026-12-21T14:00:12Z",
+            "content": "clean"
+        }),
+        json!({
+            "step_index": 3,
+            "type": "PLANNER_RESPONSE",
+            "content": "No timestamp line."
+        }),
+    ];
+    let per_line = replay(&lines, 0);
+    let t0 = parse_rfc3339_ms("2026-12-21T14:00:00Z").unwrap();
+    let t1 = parse_rfc3339_ms("2026-12-21T14:00:05Z").unwrap();
+    let t2 = parse_rfc3339_ms("2026-12-21T14:00:12Z").unwrap();
+    assert_eq!(per_line[0][0].pointer("/_meta/acpmux/at"), Some(&json!(t0)));
+    assert_eq!(per_line[1].len(), 3);
+    for update in &per_line[1] {
+        assert_eq!(update.pointer("/_meta/acpmux/at"), Some(&json!(t1)));
+    }
+    assert_eq!(per_line[2][0].pointer("/_meta/acpmux/at"), Some(&json!(t2)));
+    assert_eq!(per_line[3][0].pointer("/_meta/acpmux/at"), None);
+}
+
+#[test]
 fn tail_classifies_error_message_failed_and_cancelled_while_ignoring_generic_tool_errors() {
     // A failed GENERIC tool call does not terminate the child subagent.
     let mut running = TranscriptTail::default();
