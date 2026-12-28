@@ -92,7 +92,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
     } catch {
       return;
     } finally {
-      loadingOlderRef.current = false;
+      if (loadOlderGenRef.current === gen) loadingOlderRef.current = false;
     }
     if (!mountedRef.current || loadOlderGenRef.current !== gen) return;
     if (!anchor || oldTop === undefined || store.getSnapshot().before === prior.before) return;
@@ -104,6 +104,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
   const jump = async (hit: TranscriptHit) => {
     const gen = ++jumpGenRef.current;
     loadOlderGenRef.current += 1;
+    loadingOlderRef.current = false;
     cancelLoadOlderFrame.current?.();
     cancelLoadOlderFrame.current = null;
     cancelJumpFrame.current?.();
@@ -229,6 +230,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
               cancelJumpFrame.current?.();
               cancelJumpFrame.current = null;
               loadOlderGenRef.current += 1;
+              loadingOlderRef.current = false;
               cancelLoadOlderFrame.current?.();
               cancelLoadOlderFrame.current = null;
               placeLatest.current = true;

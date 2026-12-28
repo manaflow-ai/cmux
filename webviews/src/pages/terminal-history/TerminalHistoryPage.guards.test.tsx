@@ -5,9 +5,9 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../../test/support/domTeardown";
 import type { Strings } from "../shared/i18n";
-import type { HistorySnapshot, TerminalHistoryStore } from "./store";
+import { TerminalHistoryStore, type HistorySnapshot } from "./store";
 import { TerminalHistoryPage } from "./TerminalHistoryPage";
-import type { TranscriptHit } from "./types";
+import { TERMINAL_HISTORY_FIND, type TranscriptHit, type TranscriptPage, type TranscriptProvider } from "./types";
 
 const scope = globalThis as Record<string, unknown>;
 let dom: JSDOM;
@@ -254,5 +254,165 @@ describe("TerminalHistoryPage async jump and loadOlder guards", () => {
       await Promise.resolve();
     });
     flushRafs();
+  });
+
+  test("store.jumpToHit cancels in-flight remote jump when superseded by an already-loaded hit or by store.find()", async () => {
+    let resolveRemoteA!: (page: TranscriptPage) => void;
+    let resolveRemoteC!: (page: TranscriptPage) => void;
+    const provider: TranscriptProvider = {
+      call: (method, params) => {
+        if (method === TERMINAL_HISTORY_FIND) {
+          return Promise.resolve({ hits: [], before: null }) as never;
+        }
+        const before = (params as { before?: number }).before;
+        if (before === undefined) {
+          return Promise.resolve({
+            key: "k",
+            title: "Shell",
+            createdMs: 0,
+            updatedMs: 0,
+            turns: [{ prompt: "loaded-turn", answer: "ok", tools: [] }],
+            before: 50,
+            pageEnd: 100,
+          }) as never;
+        }
+        if (before === 20) {
+          return new Promise<TranscriptPage>((resolve) => {
+            resolveRemoteA = resolve;
+          }) as never;
+        }
+        if (before === 10) {
+          return new Promise<TranscriptPage>((resolve) => {
+            resolveRemoteC = resolve;
+          }) as never;
+        }
+        throw new Error(`unexpected call ${method} ${JSON.stringify(params)}`);
+      },
+    };
+
+    const store = new TerminalHistoryStore(provider, "k");
+    await store.load();
+    expect(store.getSnapshot().turns[0]?.prompt).toBe("loaded-turn");
+
+    const remoteHitA: TranscriptHit = { pageEnd: 20, turn: 0, role: "user", snippet: "old remote A" };
+    const localHitB: TranscriptHit = { pageEnd: 100, turn: 0, role: "user", snippet: "already loaded B" };
+    const remoteHitC: TranscriptHit = { pageEnd: 10, turn: 0, role: "user", snippet: "old remote C" };
+
+    // Start remote jump A, then pick already-loaded hit B before A resolves.
+    const jumpA = store.jumpToHit(remoteHitA);
+    const resB = await store.jumpToHit(localHitB);
+    expect(resB).toEqual({ pageEnd: 100, turn: 0 });
+
+    resolveRemoteA({
+      key: "k",
+      title: "Shell",
+      createdMs: 0,
+      updatedMs: 0,
+      turns: [{ prompt: "stale-page-A", answer: "no", tools: [] }],
+      before: null,
+      pageEnd: 20,
+    });
+    expect(await jumpA).toBeUndefined();
+    expect(store.getSnapshot().turns[0]?.prompt).toBe("loaded-turn");
+
+    // Start remote jump C, then edit the search query before C resolves.
+    const jumpC = store.jumpToHit(remoteHitC);
+    await store.find("next-query");
+    resolveRemoteC({
+      key: "k",
+      title: "Shell",
+      createdMs: 0,
+      updatedMs: 0,
+      turns: [{ prompt: "stale-page-C", answer: "no", tools: [] }],
+      before: null,
+      pageEnd: 10,
+    });
+    expect(await jumpC).toBeUndefined();
+    expect(store.getSnapshot().turns[0]?.prompt).toBe("loaded-turn");
+  });
+
+  test("superseding a slow loadOlder via jump releases the lock immediately and old completion does not unlock the new loadOlder", async () => {
+    const hit: TranscriptHit = { pageEnd: 20, turn: 1, role: "user", snippet: "target" };
+    let snapshot: HistorySnapshot = {
+      title: "Shell",
+      turns: [{ prompt: "alpha", answer: "a", tools: [], pageEnd: 10, turnIndex: 1 }],
+      before: 10,
+      loading: false,
+      loadingOlder: false,
+      query: "target",
+      hits: [hit],
+      searchBefore: null,
+      searchComplete: true,
+      searching: false,
+      hasNewer: false,
+    };
+    const listeners = new Set<() => void>();
+    const loadResolvers: Array<() => void> = [];
+    const store = {
+      subscribe: (fn: () => void) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+      getSnapshot: () => snapshot,
+      loadOlder: () =>
+        new Promise<void>((resolve) => {
+          loadResolvers.push(resolve);
+        }),
+      jumpToHit: async () => {
+        snapshot = { ...snapshot, before: 20, loadingOlder: false };
+        listeners.forEach((fn) => fn());
+        return { pageEnd: 20, turn: 1 };
+      },
+      find: async () => {},
+      continueFind: async () => {},
+      returnToLatest: async () => {},
+    } as unknown as TerminalHistoryStore;
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<TerminalHistoryPage store={store} strings={makeStrings()} />);
+    });
+
+    const olderButton = container.querySelector<HTMLButtonElement>(".terminal-history-older")!;
+    const hitButton = container.querySelector<HTMLButtonElement>(".terminal-history-results button")!;
+
+    // Start slow loadOlder #1, then jump to hit before #1 finishes.
+    await act(async () => {
+      olderButton.click();
+    });
+    expect(loadResolvers.length).toBe(1);
+
+    await act(async () => {
+      hitButton.click();
+      await Promise.resolve();
+    });
+
+    // Clicking Earlier on the new page must immediately fire loadOlder #2 even while #1 is still in flight.
+    await act(async () => {
+      olderButton.click();
+    });
+    expect(loadResolvers.length).toBe(2);
+
+    // Stale loadOlder #1 resolving must NOT unlock loadOlder #2.
+    await act(async () => {
+      loadResolvers[0]!();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      olderButton.click();
+    });
+    expect(loadResolvers.length).toBe(2);
+
+    // Finishing loadOlder #2 unlocks for a subsequent loadOlder #3.
+    await act(async () => {
+      loadResolvers[1]!();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      olderButton.click();
+    });
+    expect(loadResolvers.length).toBe(3);
   });
 });
