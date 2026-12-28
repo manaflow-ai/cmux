@@ -26,6 +26,7 @@ extension JoinConsentConfirm {
         return switch await authenticate(reason) {
         case .yes: .confirmed
         case .cancelled: .cancelled
+        case .takenAway: .takenAway
         case .failed: .failed
         }
     }

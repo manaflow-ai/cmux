@@ -101,7 +101,7 @@ public nonisolated struct JoinConsentStrings {
     static func notConfirmed(_ answer: JoinConsentConfirm) -> String {
         switch answer {
         case .unavailable: confirmUnavailable
-        case .failed: confirmFailed
+        case .failed, .takenAway: confirmFailed
         case .cancelled, .confirmed: confirmCancelled
         }
     }

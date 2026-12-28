@@ -98,7 +98,7 @@ import Testing
         // The preview of a drag never asks.
         #expect(try await h.refused("cmux.settings.preview", on))
         #expect(owner.reasons.isEmpty)
-        // A wrong finger, or macOS taking the question away, is no cancel: the person may try again at once.
+        // A wrong finger or password is no cancel: the person may try again at once.
         owner.answer = .failed
         #expect(try await h.refused("cmux.settings.set", on), "a failed Touch ID changed the setting")
         #expect(h.page.wideningGate.ownerWaits == nil && owner.reasons.count == 1)

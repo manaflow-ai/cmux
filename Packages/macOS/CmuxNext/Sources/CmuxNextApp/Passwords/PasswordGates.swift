@@ -16,30 +16,6 @@ private final class AuthContextBox {
     init(_ context: LAContext) { self.context = context }
 }
 
-// app-type-allow: private LAContext callback state must stay beside the app-owned authenticator.
-private final class AuthReply: Sendable {
-    private let state = Mutex<(continuation: CheckedContinuation<OwnerAnswer, Never>?, finished: Bool)>((nil, false))
-
-    nonisolated func install(_ continuation: CheckedContinuation<OwnerAnswer, Never>) {
-        let resume = state.withLock { state -> Bool in
-            if state.finished { return true }
-            state.continuation = continuation
-            return false
-        }
-        if resume { continuation.resume(returning: .failed) }
-    }
-
-    nonisolated func finish(_ answer: OwnerAnswer) {
-        let continuation = state.withLock { state -> CheckedContinuation<OwnerAnswer, Never>? in
-            guard !state.finished else { return nil }
-            state.finished = true
-            defer { state.continuation = nil }
-            return state.continuation
-        }
-        continuation?.resume(returning: answer)
-    }
-}
-
 /// LocalAuthentication `deviceOwnerAuthentication`; `failed` when the Mac cannot evaluate it.
 @MainActor
 final class LocalDeviceOwnerAuthenticator: DeviceOwnerAuthenticating {
@@ -48,21 +24,9 @@ final class LocalDeviceOwnerAuthenticator: DeviceOwnerAuthenticating {
         let contextBox = AuthContextBox(context)
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return .failed }
-        let reply = AuthReply()
-        return await withTaskCancellationHandler(operation: {
-            await withCheckedContinuation { (continuation: CheckedContinuation<OwnerAnswer, Never>) in
-                reply.install(continuation)
-                // The reply runs on a LocalAuthentication queue, never the main actor.
-                contextBox.context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { @Sendable success, error in
-                    reply.finish(.of(success, error))
-                }
-            }
-        }, onCancel: {
-            Task { @MainActor in
-                contextBox.context.invalidate()
-            }
-            reply.finish(.failed)
-        })
+        return await OwnerAnswer.question(evaluate: { answered in
+            contextBox.context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason, reply: answered)
+        }, takeAway: { contextBox.context.invalidate() })
     }
 }
 

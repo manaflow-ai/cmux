@@ -5,8 +5,10 @@ public nonisolated enum OwnerAnswer: Sendable {
     case yes
     /// The person pressed Cancel in the question.
     case cancelled
-    /// Any other end that proves nothing: a wrong finger or password, macOS or cmux took the question away, or this Mac
-    /// cannot ask.
+    /// macOS or cmux took the question away before the person answered it: a program can cause that (it ends the command
+    /// that asked, or puts another app in front).
+    case takenAway
+    /// Any other end that proves nothing: a wrong finger or password, or this Mac cannot ask.
     case failed
 }
 
@@ -47,7 +49,7 @@ public nonisolated struct OwnerQuestionPause {
     /// The question ended with `answer`. One that failed proves nothing and changes nothing here.
     @MainActor public mutating func ended(_ answer: OwnerAnswer) {
         switch answer {
-        case .failed: return
+        case .failed, .takenAway: return
         case .yes: (until, next) = (nil, Self.first)
         case .cancelled:
             let now = self.now()
