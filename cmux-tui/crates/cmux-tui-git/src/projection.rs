@@ -681,19 +681,20 @@ mod mounting;
 mod reap;
 mod way_back;
 
+#[cfg(target_os = "linux")]
+use mounting::watch_head_alone;
 pub use mounting::{FSNAME, fsname_for};
+#[cfg(all(test, target_os = "linux"))]
+use mounting::{HEAD_ALONE_GRACE_FOR, fnv, mount, swap_link_served, with_pins};
 #[cfg(test)]
-use mounting::{
-    HEAD_ALONE_GRACE_FOR, allow_redial, fnv, head_only_notice, mount, mount_point,
-    swap_link_served, with_pins,
-};
-use mounting::{attach, head_only, watch_head_alone};
+use mounting::{allow_redial, head_only_notice, mount_point};
+use mounting::{attach, head_only};
 pub use reap::{age_once, reap_once_with, start_reaper_with};
+#[cfg(all(test, target_os = "linux"))]
+use way_back::detach_with_timeout;
 use way_back::{WayBackLine, attached_in, end, pin_status, state_of, valid_name, way_back};
 #[cfg(test)]
-use way_back::{
-    detach, detach_notice, detach_with_timeout, free, pin_answer, pin_refusal, unsynced,
-};
+use way_back::{detach, detach_notice, free, pin_answer, pin_refusal, unsynced};
 
 #[cfg(test)]
 mod lifecycle_tests;
