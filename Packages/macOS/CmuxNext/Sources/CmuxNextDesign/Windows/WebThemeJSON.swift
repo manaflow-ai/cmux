@@ -1,6 +1,9 @@
+import Foundation
+
 /// Pure-Swift sorted UTF-8 JSON serializer for ``WebTheme``.
 /// Matches `JSONSerialization.data(withJSONObject:options: [.sortedKeys])` byte-for-byte
-/// without bridging dictionaries to Objective-C `NSDictionary`/`NSString` graphs.
+/// (including `NSString` numeric collation order and `/` escaping) without bridging
+/// dictionaries to Objective-C `NSDictionary`/`NSString` graphs.
 nonisolated enum WebThemeJSON {
     private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
@@ -51,7 +54,7 @@ nonisolated enum WebThemeJSON {
         appendTerminal(theme.terminal, to: &out)
 
         appendLiteralKey("transition", to: &out)
-        appendStringMap(theme.transition, to: &out)
+        appendTransitionMap(theme.transition, to: &out)
 
         appendLiteralKey("variables", to: &out)
         appendStringMap(theme.variables, to: &out)
@@ -99,7 +102,7 @@ nonisolated enum WebThemeJSON {
         appendJSONString(terminal.foreground, to: &out)
 
         appendLiteralKey("palette", to: &out)
-        appendStringMap(terminal.palette, to: &out)
+        appendPaletteMap(terminal.palette, to: &out)
 
         appendLiteralKey("selectionBackground", to: &out)
         appendJSONString(terminal.selectionBackground, to: &out)
@@ -107,6 +110,44 @@ nonisolated enum WebThemeJSON {
         appendLiteralKey("type", to: &out)
         appendJSONString(terminal.type, to: &out)
         out.append(0x7D)
+    }
+
+    /// Fast path for standard `"0"..."15"` ANSI palette keys in exact `NSNumericSearch` order (`"0".."9","10".."15"`).
+    private static func appendPaletteMap(_ map: [String: String], to out: inout [UInt8]) {
+        let count = map.count
+        if count <= 16 {
+            var matched = 0
+            for i in 0..<count where map[WebThemeFormat.paletteKeys[i]] != nil { matched &+= 1 }
+            if matched == count {
+                out.append(0x7B)
+                for i in 0..<count {
+                    if i != 0 { out.append(0x2C) }
+                    let key = WebThemeFormat.paletteKeys[i]
+                    appendJSONString(key, to: &out)
+                    out.append(0x3A)
+                    appendJSONString(map[key]!, to: &out)
+                }
+                out.append(0x7D)
+                return
+            }
+        }
+        appendStringMap(map, to: &out)
+    }
+
+    /// Fast path for the standard 3-key transition dictionary (`duration`, `easing`, `space`).
+    private static func appendTransitionMap(_ map: [String: String], to out: inout [UInt8]) {
+        if map.count == 3, let d = map["duration"], let e = map["easing"], let s = map["space"] {
+            out.append(0x7B)
+            appendLiteralKey("duration", to: &out, first: true)
+            appendJSONString(d, to: &out)
+            appendLiteralKey("easing", to: &out)
+            appendJSONString(e, to: &out)
+            appendLiteralKey("space", to: &out)
+            appendJSONString(s, to: &out)
+            out.append(0x7D)
+            return
+        }
+        appendStringMap(map, to: &out)
     }
 
     @inline(__always)
@@ -124,7 +165,7 @@ nonisolated enum WebThemeJSON {
             var pairs: [(String, String)] = []
             pairs.reserveCapacity(map.count)
             for (k, v) in map { pairs.append((k, v)) }
-            pairs.sort { nsLiteralLessThan($0.0, $1.0) }
+            pairs.sort { jsonKeyLessThan($0.0, $1.0) }
             for i in pairs.indices {
                 if i != 0 { out.append(0x2C) }
                 appendJSONString(pairs[i].0, to: &out)
@@ -141,7 +182,7 @@ nonisolated enum WebThemeJSON {
             var pairs: [(String, Bool)] = []
             pairs.reserveCapacity(map.count)
             for (k, v) in map { pairs.append((k, v)) }
-            pairs.sort { nsLiteralLessThan($0.0, $1.0) }
+            pairs.sort { jsonKeyLessThan($0.0, $1.0) }
             for i in pairs.indices {
                 if i != 0 { out.append(0x2C) }
                 appendJSONString(pairs[i].0, to: &out)
@@ -156,44 +197,67 @@ nonisolated enum WebThemeJSON {
         out.append(0x7D)
     }
 
-    /// Matches `NSString.compare(_:options: .literal)` (UTF-16 code unit order) used by `JSONSerialization(.sortedKeys)`,
-    /// with a zero-overhead raw UTF-8 byte comparison fast path.
+    /// Matches Apple Foundation's `JSONSerialization(.sortedKeys)` key ordering (`compare(_:options: .numeric)`),
+    /// with a zero-bridging contiguous UTF-8 byte fast path for lowercase ASCII CSS/identifier keys (`a-z`, `-`).
     @inline(__always)
-    private static func nsLiteralLessThan(_ a: String, _ b: String) -> Bool {
-        let au = a.utf8
-        let bu = b.utf8
-        var ai = au.startIndex
-        var bi = bu.startIndex
-        let ae = au.endIndex
-        let be = bu.endIndex
-        while ai < ae && bi < be {
-            let ab = au[ai]
-            let bb = bu[bi]
-            if ab != bb {
-                // UTF-8 byte order matches UTF-16 code unit order except between U+E000..U+FFFF (0xEE..0xEF)
-                // and supplementary code points U+10000..U+10FFFF (0xF0..0xF4).
-                if ab >= 0xEE && bb >= 0xEE {
-                    return a.utf16.lexicographicallyPrecedes(b.utf16)
+    private static func jsonKeyLessThan(_ a: String, _ b: String) -> Bool {
+        let fast: Bool? = a.utf8.withContiguousStorageIfAvailable { abuf in
+            b.utf8.withContiguousStorageIfAvailable { bbuf -> Bool? in
+                let ac = abuf.count
+                let bc = bbuf.count
+                let n = min(ac, bc)
+                var i = 0
+                while i < n {
+                    let ab = abuf[i]
+                    let bb = bbuf[i]
+                    if !isSimpleKeyByte(ab) || !isSimpleKeyByte(bb) { return nil }
+                    if ab != bb { return ab < bb }
+                    i &+= 1
                 }
-                return ab < bb
-            }
-            ai = au.index(after: ai)
-            bi = bu.index(after: bi)
-        }
-        return ai == ae && bi < be
+                if ac < bc {
+                    return isSimpleKeyByte(bbuf[n]) ? true : nil
+                } else if ac > bc {
+                    return isSimpleKeyByte(abuf[n]) ? false : nil
+                }
+                return false
+            } ?? nil
+        } ?? nil
+        if let fast { return fast }
+        return (a as NSString).compare(b, options: [.numeric]) == .orderedAscending
     }
 
+    /// Lowercase ASCII letters and `-` sort identically in raw UTF-8 and in Foundation's `compare(_:options: .numeric)`
+    /// (`'-'` = 0x2D < `'a'...'z'` = 0x61...0x7A in both Unicode UCA and ASCII).
+    @inline(__always)
+    private static func isSimpleKeyByte(_ b: UInt8) -> Bool {
+        (b >= 0x61 && b <= 0x7A) || b == 0x2D
+    }
+
+    @inline(__always)
     private static func appendJSONString(_ string: String, to out: inout [UInt8]) {
         out.append(0x22)
-        let utf8 = string.utf8
-        var runStart = utf8.startIndex
-        var i = runStart
-        let end = utf8.endIndex
-        while i < end {
-            let b = utf8[i]
+        let handled: Bool = string.utf8.withContiguousStorageIfAvailable { buf in
+            appendEscapedUTF8(buf, to: &out)
+            return true
+        } ?? false
+        if !handled {
+            var copy = string
+            copy.withUTF8 { buf in
+                appendEscapedUTF8(buf, to: &out)
+            }
+        }
+        out.append(0x22)
+    }
+
+    private static func appendEscapedUTF8(_ buf: UnsafeBufferPointer<UInt8>, to out: inout [UInt8]) {
+        let count = buf.count
+        var runStart = 0
+        var i = 0
+        while i < count {
+            let b = buf[i]
             if b < 0x20 || b == 0x22 || b == 0x5C || b == 0x2F {
                 if runStart < i {
-                    out.append(contentsOf: utf8[runStart..<i])
+                    out.append(contentsOf: UnsafeBufferPointer(rebasing: buf[runStart..<i]))
                 }
                 out.append(0x5C)
                 switch b {
@@ -212,15 +276,14 @@ nonisolated enum WebThemeJSON {
                     out.append(hexDigits[Int(b >> 4)])
                     out.append(hexDigits[Int(b & 0x0F)])
                 }
-                i = utf8.index(after: i)
+                i &+= 1
                 runStart = i
             } else {
-                i = utf8.index(after: i)
+                i &+= 1
             }
         }
-        if runStart < end {
-            out.append(contentsOf: utf8[runStart..<end])
+        if runStart < count {
+            out.append(contentsOf: UnsafeBufferPointer(rebasing: buf[runStart..<count]))
         }
-        out.append(0x22)
     }
 }

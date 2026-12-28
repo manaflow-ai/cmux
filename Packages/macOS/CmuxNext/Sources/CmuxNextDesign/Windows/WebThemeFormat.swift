@@ -125,78 +125,67 @@ nonisolated enum WebThemeFormat {
 
     /// Fast UTF-8 path for `WebTheme.appFontStack(_:)`.
     static func appFontStack(_ family: String?) -> String {
-        guard let family else { return "" }
-        let trimmed: Substring
-        let utf8 = family.utf8
-        if utf8.isEmpty { return "" }
-        var start = utf8.startIndex
-        var end = utf8.endIndex
-        while start < end {
-            let b = utf8[start]
-            if b == 0x20 || b == 0x09 {
-                start = utf8.index(after: start)
-            } else {
-                break
+        guard var family else { return "" }
+        return family.withUTF8 { buf -> String in
+            let count = buf.count
+            if count == 0 { return "" }
+            var start = 0
+            var end = count
+            while start < end && (buf[start] == 0x20 || buf[start] == 0x09) { start &+= 1 }
+            while end > start && (buf[end &- 1] == 0x20 || buf[end &- 1] == 0x09) { end &-= 1 }
+            if start == end { return "" }
+            if buf[start] >= 0x80 || buf[end &- 1] >= 0x80 {
+                var trimmed = String(decoding: UnsafeBufferPointer(rebasing: buf[start..<end]), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty { return "" }
+                return trimmed.withUTF8 { formatAppFontSlice($0, start: 0, end: $0.count) }
             }
+            return formatAppFontSlice(buf, start: start, end: end)
         }
-        while end > start {
-            let prev = utf8.index(before: end)
-            let b = utf8[prev]
-            if b == 0x20 || b == 0x09 {
-                end = prev
-            } else {
-                break
-            }
-        }
-        if start == end { return "" }
-        if utf8[start] >= 0x80 || utf8[utf8.index(before: end)] >= 0x80 {
-            let fallback = family.trimmingCharacters(in: .whitespaces)
-            if fallback.isEmpty { return "" }
-            trimmed = Substring(fallback)
-        } else {
-            trimmed = family[start..<end]
-        }
+    }
 
-        let slice = trimmed.utf8
+    private static func formatAppFontSlice(_ buf: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> String {
         var backslashCount = 0
-        var idx = slice.startIndex
-        let sliceEnd = slice.endIndex
-        while idx < sliceEnd {
-            let b = slice[idx]
+        var i = start
+        while i < end {
+            let b = buf[i]
             if b == 0x22 || b == 0x3C || b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C {
                 return ""
             }
             if b == 0x5C {
                 backslashCount &+= 1
             } else if b >= 0xC2 {
-                // Reject Unicode newlines matching Swift Character.isNewline: U+0085 (C2 85), U+2028 (E2 80 A8), U+2029 (E2 80 A9).
-                let next1 = slice.index(after: idx)
-                if b == 0xC2, next1 < sliceEnd, slice[next1] == 0x85 {
-                    return ""
-                }
-                if b == 0xE2, next1 < sliceEnd, slice[next1] == 0x80 {
-                    let next2 = slice.index(after: next1)
-                    if next2 < sliceEnd, slice[next2] == 0xA8 || slice[next2] == 0xA9 {
-                        return ""
-                    }
-                }
+                // Reject Unicode newlines matching Swift Character.isNewline: U+0085, U+2028, U+2029.
+                if b == 0xC2, i &+ 1 < end, buf[i &+ 1] == 0x85 { return "" }
+                if b == 0xE2, i &+ 2 < end, buf[i &+ 1] == 0x80, (buf[i &+ 2] == 0xA8 || buf[i &+ 2] == 0xA9) { return "" }
             }
-            idx = slice.index(after: idx)
+            i &+= 1
         }
 
-        let total = 1 &+ slice.count &+ backslashCount &+ systemUIStackBytes.count
-        var out: [UInt8] = []
-        out.reserveCapacity(total)
-        out.append(0x22)
-        if backslashCount == 0 {
-            out.append(contentsOf: slice)
-        } else {
-            for b in slice {
-                if b == 0x5C { out.append(0x5C) }
-                out.append(b)
+        let sliceLen = end &- start
+        let stackLen = systemUIStackBytes.count
+        let total = 1 &+ sliceLen &+ backslashCount &+ stackLen
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: total) { out in
+            out[0] = 0x22
+            var pos = 1
+            if backslashCount == 0 {
+                out.baseAddress!.advanced(by: pos).update(from: buf.baseAddress!.advanced(by: start), count: sliceLen)
+                pos &+= sliceLen
+            } else {
+                for j in start..<end {
+                    let b = buf[j]
+                    if b == 0x5C {
+                        out[pos] = 0x5C
+                        pos &+= 1
+                    }
+                    out[pos] = b
+                    pos &+= 1
+                }
             }
+            systemUIStackBytes.withUnsafeBufferPointer { sb in
+                out.baseAddress!.advanced(by: pos).update(from: sb.baseAddress!, count: stackLen)
+            }
+            return String(decoding: UnsafeBufferPointer(start: out.baseAddress, count: total), as: UTF8.self)
         }
-        out.append(contentsOf: systemUIStackBytes)
-        return String(decoding: out, as: UTF8.self)
     }
 }

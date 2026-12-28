@@ -53,8 +53,7 @@ package nonisolated struct ThemeSwatch {
                 var eq = kStart
                 while eq < lineEnd && buf[eq] != 0x3D { eq &+= 1 }
                 if eq >= lineEnd { continue }
-                var vStart = eq &+ 1
-                while vStart < lineEnd && buf[vStart] == 0x3D { vStart &+= 1 }
+                let vStart = eq &+ 1
                 if vStart >= lineEnd { continue }
 
                 let (tkStart, tkEnd) = trimWhitespaces(buf, start: kStart, end: eq)
@@ -74,8 +73,7 @@ package nonisolated struct ThemeSwatch {
                     var peq = idxStart
                     while peq < tvEnd && buf[peq] != 0x3D { peq &+= 1 }
                     if peq >= tvEnd { continue }
-                    var cStart = peq &+ 1
-                    while cStart < tvEnd && buf[cStart] == 0x3D { cStart &+= 1 }
+                    let cStart = peq &+ 1
                     if cStart >= tvEnd { continue }
 
                     let (tiStart, tiEnd) = trimWhitespaces(buf, start: idxStart, end: peq)

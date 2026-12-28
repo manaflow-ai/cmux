@@ -353,7 +353,7 @@ import Testing
             "😀": "emoji",
             "日本語": "漢字",
             "normal": "rgba(12, 34, 56, 0.502)",
-            "": "",
+            "": "", "a-b": "1", "aa": "2", "a": "3", "aA": "4", "a0": "5", "a10": "6", "a2": "7",
         ]
         let refData = try JSONSerialization.data(withJSONObject: exotic, options: [.sortedKeys])
         let refStr = try #require(String(data: refData, encoding: .utf8))
