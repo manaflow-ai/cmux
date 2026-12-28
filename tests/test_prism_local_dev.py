@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
 import os
@@ -13,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRISM_ENV_SH = REPO_ROOT / "scripts/lib/prism-local-env.sh"
@@ -728,6 +730,106 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             finally:
                 mod.ROOT = old_root
                 srv.close()
+
+    def test_verify_local_key_is_cross_platform_ci_aligned_and_timeout_bounded(self) -> None:
+        scripts_dir = str(REPO_ROOT / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        spec = importlib.util.spec_from_file_location("verify_local_mod_w4", VERIFY_LOCAL_PY)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+
+        self.assertEqual(mod._prism_ac_timeout_s({}), 2.0)
+        self.assertEqual(mod._prism_ac_timeout_s({"CMUX_VERIFY_PRISM_TIMEOUT_S": "0.01"}), 0.1)
+        self.assertEqual(mod._prism_ac_timeout_s({"CMUX_VERIFY_PRISM_TIMEOUT_S": "99"}), 5.0)
+        self.assertEqual(mod._prism_ac_timeout_s({"CMUX_VERIFY_PRISM_TIMEOUT_S": "bad"}), 2.0)
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            repo = Path(tmp)
+            script = repo / "scripts/lint-xcstrings.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("#!/usr/bin/env python3\nprint('ok')\n", encoding="utf-8")
+            item = ("xcstrings", "static_analysis", "XCStrings structure", ["python3", "scripts/lint-xcstrings.py"])
+            before = {"tree": "1" * 40}
+            root_commit = "2" * 40
+
+            with mock.patch.object(mod.platform, "system", return_value="Linux"), \
+                 mock.patch.object(mod.platform, "machine", return_value="x86_64"):
+                k_linux = mod._prism_verify_cache_key(repo, item, before, root_commit, [])
+            with mock.patch.object(mod.platform, "system", return_value="Darwin"), \
+                 mock.patch.object(mod.platform, "machine", return_value="arm64"):
+                k_macos = mod._prism_verify_cache_key(repo, item, before, root_commit, [])
+            self.assertIsNotNone(k_linux)
+            self.assertEqual(k_linux, k_macos)
+
+    def test_setup_probe_upstream_classifies_200_404_401_without_leaking_token(self) -> None:
+        secret = "tok-cmux-probe-secret-never-leak-54321"
+
+        def start_server(mode: str) -> tuple[HTTPServer, str]:
+            class _H(BaseHTTPRequestHandler):
+                def log_message(self, fmt: str, *args: object) -> None:  # noqa: ARG002
+                    pass
+
+                def do_POST(self) -> None:  # noqa: N802
+                    ln = int(self.headers.get("Content-Length", "0"))
+                    _ = self.rfile.read(ln)
+                    if mode == "401" or self.headers.get("Authorization") != f"Bearer {secret}":
+                        self.send_response(401)
+                        self.send_header("Content-Length", "13")
+                        self.end_headers()
+                        self.wfile.write(b"unauthorized\n")
+                        return
+                    if mode == "404":
+                        self.send_response(404)
+                        self.send_header("Content-Length", "10")
+                        self.end_headers()
+                        self.wfile.write(b"not found\n")
+                        return
+                    body = b'{"present":[],"missing":[]}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("X-Prism-Cache", "MISS")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            srv = HTTPServer(("127.0.0.1", 0), _H)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            h, p = srv.server_address
+            return srv, f"http://{h}:{p}"
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            tok = Path(tmp) / "r2-token"
+            tok.write_text(secret + "\n", encoding="utf-8")
+            os.chmod(tok, 0o600)
+
+            for mode, exp_rc, exp_status in (("200", 0, "ok"), ("404", 1, "unsupported_worker_404"), ("401", 1, "unauthorized_401")):
+                srv, url = start_server(mode)
+                try:
+                    proc = subprocess.run(
+                        [
+                            "bash",
+                            str(SETUP_SH),
+                            "probe-upstream",
+                            "--ac-upstream-url",
+                            url,
+                            "--ac-token-file",
+                            str(tok),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    self.assertEqual(proc.returncode, exp_rc, proc.stderr)
+                    self.assertNotIn(secret, proc.stdout + proc.stderr)
+                    rep = json.loads(proc.stdout)
+                    self.assertEqual(rep["status"], exp_status)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
 
 
 if __name__ == "__main__":

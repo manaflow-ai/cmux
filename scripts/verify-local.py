@@ -202,19 +202,37 @@ def stop_active_processes():
 
 _PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
 _PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
+_PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v2"
 _PRISM_VERIFY_AC_TTL_S = 604800
-_PRISM_VERIFY_AC_TIMEOUT_S = 0.5
+_PRISM_VERIFY_AC_CONNECT_TIMEOUT_S = 0.5
+_PRISM_VERIFY_AC_TIMEOUT_S = 2.0
+
+
+def _prism_ac_timeout_s(env=None):
+    """Resolve bounded HTTP timeout for prismd AC GET/PUT (default 2.0s for L2 HTTPS read-through)."""
+    cur = os.environ if env is None else env
+    raw = cur.get("CMUX_VERIFY_PRISM_TIMEOUT_S", "").strip()
+    if not raw:
+        return _PRISM_VERIFY_AC_TIMEOUT_S
+    try:
+        val = float(raw)
+    except ValueError:
+        return _PRISM_VERIFY_AC_TIMEOUT_S
+    if not math.isfinite(val):
+        return _PRISM_VERIFY_AC_TIMEOUT_S
+    return max(0.1, min(val, 5.0))
 
 
 class _PrismUnixHTTP(http.client.HTTPConnection):
-    def __init__(self, sock_path, timeout=_PRISM_VERIFY_AC_TIMEOUT_S):
-        super().__init__("localhost", timeout=timeout)
+    def __init__(self, sock_path, timeout=None):
+        super().__init__("localhost", timeout=_prism_ac_timeout_s() if timeout is None else timeout)
         self._sock_path = sock_path
 
     def connect(self):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(self.timeout)
+        s.settimeout(min(self.timeout, _PRISM_VERIFY_AC_CONNECT_TIMEOUT_S))
         s.connect(self._sock_path)
+        s.settimeout(self.timeout)
         self.sock = s
 
 
@@ -387,16 +405,17 @@ def _prism_verify_cache_key(repo, item, before, root_commit, dirty_paths):
                 state = "dir"
             relevant_dirty.append([rel, state])
 
+    # All static CHECKS in verify-local.py (swift-syntax is excluded above) are
+    # platform-independent repository lints and pure-Python unit tests. Keep
+    # the AC key OS/arch/Python-minor agnostic so Linux CI runners and macOS
+    # arm64 developer Macs share identical keys on the same Git tree.
     key_doc = {
-        "schema": "cmux-verify-local/v1",
+        "schema": _PRISM_VERIFY_AC_SCHEMA,
         "root_commit": root_commit,
         "tree": before["tree"],
         "id": name,
         "argv": list(argv),
         "script_sha256": script_sha,
-        "platform": platform.system(),
-        "arch": platform.machine(),
-        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
         "dirty_inputs": relevant_dirty,
     }
     if name == "feature-flags":
@@ -405,10 +424,11 @@ def _prism_verify_cache_key(repo, item, before, root_commit, dirty_paths):
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _prism_ac_get(sock_path, digest_hex, *, timeout_s=_PRISM_VERIFY_AC_TIMEOUT_S):
+def _prism_ac_get(sock_path, digest_hex, *, timeout_s=None):
     if not sock_path or not digest_hex:
         return None
-    conn = _PrismUnixHTTP(sock_path, timeout=timeout_s)
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    conn = _PrismUnixHTTP(sock_path, timeout=eff_timeout)
     try:
         conn.request("GET", f"/v1/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}")
         resp = conn.getresponse()
@@ -416,20 +436,27 @@ def _prism_ac_get(sock_path, digest_hex, *, timeout_s=_PRISM_VERIFY_AC_TIMEOUT_S
         if resp.status != 200:
             return None
         data = json.loads(raw.decode("utf-8"))
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        cache_hdr = resp.headers.get("X-Prism-Cache")
+        if cache_hdr:
+            data = dict(data)
+            data["_x_prism_cache"] = cache_hdr
+        return data
     except (OSError, http.client.HTTPException, ValueError):
         return None
     finally:
         conn.close()
 
 
-def _prism_ac_put(sock_path, digest_hex, payload, *, timeout_s=_PRISM_VERIFY_AC_TIMEOUT_S):
+def _prism_ac_put(sock_path, digest_hex, payload, *, timeout_s=None):
     if not sock_path or not digest_hex:
         return False
     body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     if len(body) > 60000:
         return False
-    conn = _PrismUnixHTTP(sock_path, timeout=timeout_s)
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    conn = _PrismUnixHTTP(sock_path, timeout=eff_timeout)
     try:
         conn.request(
             "PUT",
@@ -933,7 +960,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 prism_sock,
                 cache_key,
                 {
-                    "schema": "cmux-verify-local/v1",
+                    "schema": _PRISM_VERIFY_AC_SCHEMA,
                     "id": ex["id"],
                     "argv": list(ex["argv"]),
                     "status": "passed",
