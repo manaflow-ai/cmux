@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "build": "5218645253901",
+  "notes": "notes/5218645253901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90258,
+      "title": "fix(webviews): clear stale overlays/layout synchronously and cancel superseded loads on rapid tab switch (Wave 29F)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90258/hv-e455dca4591c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90256,
+      "title": "fix(webviews): guard inspector, PR branch copy, diff-viewer, files, and group-editor UI quirks (wave 18)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90256/hv-f3dc612014b6-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90233,
+      "title": "feat(acpmux,cmux-tui): unified accounts and switch-account CLI + MCP tools",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90234,
+      "title": "perf(swift): accelerate CmuxNextRemote UTF-8 scanning, destination parsing, failure classification, relay policy, and line buffering (Wave 28C)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
