@@ -1,6 +1,7 @@
 // One section's rows in a windowed composer menu (menuWindow.ts holds the window state and keys).
 import { observeElementsResize } from "./sharedResizeObserver";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range, type Virtualizer } from "@tanstack/react-virtual";
 import { ROW_ATTRIBUTE, type MenuWindow, SCROLLER, MIN_ROW_HEIGHT, focusRow } from "./menuWindow";
 
@@ -76,14 +77,37 @@ export function MenuWindowRows({
   useLayoutEffect(() => {
     const element = scroller();
     if (!element) return;
-    const measure = () => {
-      if (!top.current) return;
-      const next = top.current.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
-      setMargin((old) => (Math.abs(old - next) < 0.5 ? old : next));
-      setViewport((old) => (old === element.clientHeight ? old : element.clientHeight));
+    let lastMargin: number | undefined;
+    let lastViewport: number | undefined;
+    const read = () => {
+      if (!top.current || element.clientHeight <= 0) return undefined;
+      return {
+        margin: top.current.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop,
+        viewport: element.clientHeight,
+      };
     };
-    measure();
-    return observeElementsResize([element, ...Array.from(element.children)], measure);
+    const initial = read();
+    if (initial) {
+      lastMargin = initial.margin;
+      lastViewport = initial.viewport;
+      setMargin((old) => (Math.abs(old - initial.margin) < 0.5 ? old : initial.margin));
+      setViewport((old) => (old === initial.viewport ? old : initial.viewport));
+    }
+    return observeElementsResize([element, ...Array.from(element.children)], () => {
+      const next = read();
+      if (!next) return;
+      const marginChanged = lastMargin === undefined || Math.abs(lastMargin - next.margin) >= 0.5;
+      const viewportChanged = lastViewport !== next.viewport;
+      if (!marginChanged && !viewportChanged) return;
+      lastMargin = next.margin;
+      lastViewport = next.viewport;
+      return () => {
+        flushSync(() => {
+          if (marginChanged) setMargin((old) => (Math.abs(old - next.margin) < 0.5 ? old : next.margin));
+          if (viewportChanged) setViewport((old) => (old === next.viewport ? old : next.viewport));
+        });
+      };
+    });
   }, [scroller, start]);
   useLayoutEffect(() => {
     self.current = virtualizer;
