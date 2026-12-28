@@ -183,6 +183,10 @@ export function NewTabPage({
   // placeholder and context a visible swipe without moving the composer or stealing its focus.
   const [kindSwitch, setKindSwitch] = useState<KindSwitchDirection>();
   const kindSwitchTimer = useRef<number | undefined>(undefined);
+  const kindSwitchFrame = useRef<number | undefined>(undefined);
+  const kindSwitchView = useRef<Window | undefined>(undefined);
+  const kindSwitchSeq = useRef(0);
+  const kindSwitchMounted = useRef(true);
   // A tab with no project of its own (none, `~`, a private agent-home folder) on this Mac starts on
   // the project of the chat the person last picked and started (Leo 2026-10-21,
   // newtab/startedProject.ts), else the newest chat's, each only while the host still lists it; a
@@ -440,23 +444,48 @@ export function NewTabPage({
     if (next === kind) return;
     const direction: KindSwitchDirection = cycleKind(kind) === next ? "next" : "previous";
     const view = fieldElement()?.ownerDocument.defaultView ?? window;
-    if (kindSwitchTimer.current !== undefined) view?.clearTimeout(kindSwitchTimer.current);
+    const prevView = kindSwitchView.current ?? view;
+    if (kindSwitchFrame.current !== undefined) {
+      prevView?.cancelAnimationFrame(kindSwitchFrame.current);
+      kindSwitchFrame.current = undefined;
+    }
+    if (kindSwitchTimer.current !== undefined) {
+      prevView?.clearTimeout(kindSwitchTimer.current);
+      kindSwitchTimer.current = undefined;
+    }
+    kindSwitchView.current = view;
+    const seq = ++kindSwitchSeq.current;
     // Clear first, then re-arm on the next frame. Consecutive forward switches (Tab) therefore
     // restart the animation even though the direction stays the same.
     setKindSwitch(undefined);
     setKind(next);
-    view?.requestAnimationFrame(() => {
+    kindSwitchFrame.current = view?.requestAnimationFrame(() => {
+      kindSwitchFrame.current = undefined;
+      if (!kindSwitchMounted.current || kindSwitchSeq.current !== seq) return;
       setKindSwitch(direction);
-      kindSwitchTimer.current = view.setTimeout(() => setKindSwitch(undefined), 220);
+      kindSwitchTimer.current = view.setTimeout(() => {
+        kindSwitchTimer.current = undefined;
+        if (kindSwitchMounted.current && kindSwitchSeq.current === seq) setKindSwitch(undefined);
+      }, 220);
     });
   };
 
-  useEffect(
-    () => () => {
-      if (kindSwitchTimer.current !== undefined) window.clearTimeout(kindSwitchTimer.current);
-    },
-    [],
-  );
+  useEffect(() => {
+    kindSwitchMounted.current = true;
+    return () => {
+      kindSwitchMounted.current = false;
+      kindSwitchSeq.current += 1;
+      const view = kindSwitchView.current ?? window;
+      if (kindSwitchFrame.current !== undefined) {
+        view.cancelAnimationFrame(kindSwitchFrame.current);
+        kindSwitchFrame.current = undefined;
+      }
+      if (kindSwitchTimer.current !== undefined) {
+        view.clearTimeout(kindSwitchTimer.current);
+        kindSwitchTimer.current = undefined;
+      }
+    };
+  }, []);
 
   // The field takes the keyboard when the page appears, as a browser's new tab does, and
   // again on Cmd-L (the host's FOCUS_LOCATION_EVENT), wherever focus moved on the page; only

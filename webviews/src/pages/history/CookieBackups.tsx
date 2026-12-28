@@ -74,9 +74,9 @@ export function CookieBackupsPanel({
   const date = intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
   const keys = (event: KeyboardEvent) => {
     // An open row menu owns its keys (its Escape closes the menu, not the dialog).
-    if (menu || event.defaultPrevented) return;
+    if (menu || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (dialog.current) wrapTab(dialog.current, event);
-    if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key !== "Escape" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
     store.hideCookieBackups();
   };
