@@ -1847,5 +1847,144 @@ class MathProofTest(unittest.TestCase):
         self.assertEqual(state, "success")
         self.assertIn(f"math-proof carried from {old_sha[:12]} (base merges only)", desc)
 
+def _available_cpus():
+    import os as _os
+    from pathlib import Path as _Path
+    try:
+        cpus = len(_os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = _os.cpu_count() or 1
+    try:
+        raw = _Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        try:
+            quota = int(_Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us").read_text(encoding="utf-8").strip())
+            period = int(_Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us").read_text(encoding="utf-8").strip())
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+        except (OSError, ValueError):
+            pass
+    return max(1, cpus)
+
+
+def _run_one_parallel_unit(item):
+    cls_name, method_names = item
+    cls = globals()[cls_name]
+    suite = unittest.TestSuite([cls(m) for m in method_names])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main(grouped_classes=(), priority_classes=()):
+    import multiprocessing as _mp
+    import time as _time
+    t0 = _time.monotonic()
+    loader = unittest.defaultTestLoader
+    grouped_set = set(grouped_classes)
+    prio_rank = {c: i for i, c in enumerate(priority_classes)}
+    units = []
+    seen = set()
+    for obj in list(globals().values()):
+        if (
+            isinstance(obj, type)
+            and issubclass(obj, unittest.TestCase)
+            and obj is not unittest.TestCase
+            and obj.__module__ == __name__
+            and globals().get(obj.__name__) is obj
+            and obj not in seen
+        ):
+            seen.add(obj)
+            methods = list(loader.getTestCaseNames(obj))
+            if not methods:
+                continue
+            if obj.__name__ in grouped_set:
+                units.append((prio_rank.get(obj.__name__, 999), obj.__name__, tuple(methods)))
+            else:
+                for m in methods:
+                    units.append((prio_rank.get(obj.__name__, 999), obj.__name__, (m,)))
+    units.sort(key=lambda row: (row[0], row[1], row[2]))
+    work = [(cls_name, methods) for _, cls_name, methods in units]
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+    ctx = _mp.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        outcomes = list(pool.imap_unordered(_run_one_parallel_unit, work, chunksize=1))
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite unit tests
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite unit tests
+    total_run = sum(r[0] for r in outcomes)
+    all_failures = [x for r in outcomes for x in r[1]]
+    all_errors = [x for r in outcomes for x in r[2]]
+    total_skipped = sum(r[3] for r in outcomes)
+    total_xfail = sum(r[4] for r in outcomes)
+    total_xpass = sum(r[5] for r in outcomes)
+    elapsed = _time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"ERROR: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\n")
+        out.write(f"FAIL: {desc}\n")
+        out.write("-" * 70 + "\n")
+        out.write(err)
+        if not err.endswith("\n"):
+            out.write("\n")
+    out.write("-" * 70 + "\n")
+    out.write(f"Ran {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    infos = []
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK" if ok else "FAILED")
+    if all_failures:
+        infos.append(f"failures={len(all_failures)}")
+    if all_errors:
+        infos.append(f"errors={len(all_errors)}")
+    if total_skipped:
+        infos.append(f"skipped={total_skipped}")
+    if total_xfail:
+        infos.append(f"expected failures={total_xfail}")
+    if total_xpass:
+        infos.append(f"unexpected successes={total_xpass}")
+    if infos:
+        out.write(f" ({', '.join(infos)})")
+    out.write("\n")
+    out.flush()
+    return 0 if ok else 1
+
+
 if __name__ == "__main__":
+    import multiprocessing as _mp, os as _os, threading as _th
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and _os.environ.get("TEST_CI_UI_PROOF_VERDICT_SERIAL") != "1"
+        and _available_cpus() > 1
+        and _th.active_count() == 1
+        and not _mp.current_process().daemon
+        and "fork" in _mp.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main(grouped_classes=('RouterTest',), priority_classes=('LookFailedTest', 'ModuleGraphTest', 'RouterTest', 'InfraLookTest')))
     unittest.main()
