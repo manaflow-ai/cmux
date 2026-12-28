@@ -3,6 +3,7 @@ import { JSDOM } from "jsdom";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../../test/support/domTeardown";
+import { UiProvider } from "../../ui/UiProvider";
 import type { DictationField } from "./dictation";
 
 const scope = globalThis as Record<string, unknown>;
@@ -28,8 +29,14 @@ beforeAll(() => {
     Node: win.Node,
     Element: win.Element,
     HTMLElement: win.HTMLElement,
+    SVGElement: win.SVGElement,
     Event: win.Event,
+    MouseEvent: win.MouseEvent,
     KeyboardEvent: win.KeyboardEvent,
+    localStorage: win.localStorage,
+    getComputedStyle: win.getComputedStyle.bind(win),
+    requestAnimationFrame: (cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]]);
@@ -107,6 +114,57 @@ describe("useDictation capture Escape guards", () => {
       document.dispatchEvent(plain);
     });
     expect(plain.defaultPrevented).toBe(true);
+    expect(calls).toEqual(["dictation.cancel"]);
+  });
+
+  test("defers Escape to a context-usage card opened after dictation starts, then cancels on the next Escape", async () => {
+    const { useDictation, deliverDictation } = await import("./dictation");
+    const { ContextRing } = await import("./ComposerPickers");
+    const calls: string[] = [];
+    const call = async (method: string) => {
+      calls.push(method);
+    };
+    function Harness() {
+      const prompt = useRef<DictationField | null>(null);
+      useDictation(prompt, call);
+      return (
+        <UiProvider container={container!}>
+          <ContextRing chat="chat-dict-card-1" used={500} size={1000} onOpenDetails={() => {}} />
+        </UiProvider>
+      );
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<Harness />);
+    });
+
+    // Start dictation first so useDictation registers its document capture listener before the card opens.
+    await act(async () => {
+      deliverDictation({ state: "listening", text: "", level: 0, cancelled: false });
+    });
+    calls.length = 0;
+
+    const ring = container.querySelector<HTMLButtonElement>(".acpmux-context-ring");
+    expect(ring).not.toBeNull();
+    await act(async () => {
+      ring?.click();
+    });
+    expect(ring?.getAttribute("aria-expanded")).toBe("true");
+
+    // First Escape closes the context card without cancelling active dictation.
+    await act(async () => {
+      document.dispatchEvent(keyEvent("Escape"));
+    });
+    expect(ring?.getAttribute("aria-expanded")).toBe("false");
+    expect(calls).toEqual([]);
+
+    // Next Escape (with no open surface) cancels dictation.
+    await act(async () => {
+      document.dispatchEvent(keyEvent("Escape"));
+    });
     expect(calls).toEqual(["dictation.cancel"]);
   });
 });

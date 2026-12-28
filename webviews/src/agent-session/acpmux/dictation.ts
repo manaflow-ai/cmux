@@ -1,3 +1,4 @@
+import { escapeSurfaceOpen } from "./paneSurface";
 import type React from "react";
 import { runResumedSubmit } from "./composer/resumedSend";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -283,7 +284,8 @@ export function useDictation(
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        event.shiftKey
+        event.shiftKey ||
+        escapeSurfaceOpen(document)
       )
         return;
       event.preventDefault();
