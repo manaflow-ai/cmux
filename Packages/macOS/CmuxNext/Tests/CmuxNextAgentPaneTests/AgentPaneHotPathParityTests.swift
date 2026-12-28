@@ -266,10 +266,12 @@ struct AgentPaneHotPathParityTests {
         #expect(AgentPaneRenderActionValidator.validateCommand("git status\ngit diff") == "git status\ngit diff")
         #expect(AgentPaneRenderActionValidator.validateCommand("") == nil)
         #expect(AgentPaneRenderActionValidator.validateCommand("   \n  \n ") == nil)
-        #expect(AgentPaneRenderActionValidator.validateCommand("a" + String(repeating: " ", count: 21) + "b") == nil)
-        #expect(AgentPaneRenderActionValidator.validateCommand("a" + String(repeating: " ", count: 20) + "b") != nil)
-        #expect(AgentPaneRenderActionValidator.validateCommand("a\n\n\n\nb") == nil)
-        #expect(AgentPaneRenderActionValidator.validateCommand("a\n\n\nb") != nil)
+        let maxSpaces = AgentPaneRenderActionValidator.maximumConsecutiveSpaces
+        #expect(AgentPaneRenderActionValidator.validateCommand("a" + String(repeating: " ", count: maxSpaces + 1) + "b") == nil)
+        #expect(AgentPaneRenderActionValidator.validateCommand("a" + String(repeating: " ", count: maxSpaces) + "b") != nil)
+        let maxBlanks = AgentPaneRenderActionValidator.maximumConsecutiveBlankLines
+        #expect(AgentPaneRenderActionValidator.validateCommand("a" + String(repeating: "\n", count: maxBlanks + 2) + "b") == nil)
+        #expect(AgentPaneRenderActionValidator.validateCommand("a" + String(repeating: "\n", count: maxBlanks + 1) + "b") != nil)
         #expect(AgentPaneRenderActionValidator.validateCommand("echo café") == "echo café")
         #expect(AgentPaneRenderActionValidator.validateCommand(String(repeating: "a", count: AgentPaneRenderActionValidator.maximumCommandBytes + 1)) == nil)
 
