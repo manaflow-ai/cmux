@@ -41,7 +41,7 @@ pub(crate) async fn resolve_host(host: &str) -> Option<IpAddr> {
         return Some(address);
     }
     let lookup = tokio::net::lookup_host((bare, 9));
-    let mut found = tokio::time::timeout(RESOLVE_TIMEOUT, lookup).await.ok()?.ok()?;
+    let mut found = crate::timeout(RESOLVE_TIMEOUT, lookup).await.ok()?.ok()?;
     found.next().map(|address| address.ip())
 }
 

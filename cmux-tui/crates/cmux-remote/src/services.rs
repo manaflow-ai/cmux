@@ -461,7 +461,7 @@ impl DaemonServices {
             }
             task_error
         };
-        let outcome = match tokio::time::timeout(CLIENT_HANDLER_DRAIN_TIMEOUT, drain).await {
+        let outcome = match crate::timeout(CLIENT_HANDLER_DRAIN_TIMEOUT, drain).await {
             Ok(Some(error)) => Err(error),
             Ok(None) => result,
             Err(_) => {
@@ -872,7 +872,7 @@ impl DaemonServices {
             return Ok(());
         };
 
-        let terminal = match tokio::time::timeout(
+        let terminal = match crate::timeout(
             TERMINAL_BYTES_HANDSHAKE_TIMEOUT,
             Self::negotiate_terminal_bytes(mux_path, request),
         )

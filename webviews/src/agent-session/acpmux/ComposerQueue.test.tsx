@@ -3,10 +3,10 @@
 // a ⋯ menu with Edit message and Turn off queueing. Steer sends the prompt now through
 // `_acpmux/queue_edit` steer (a stop for an agent that cannot steer); Delete withdraws it. Steer is a click only: no key sends it.
 import { afterEach, expect, test } from "bun:test";
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { ComposerQueue } from "./ComposerQueue";
+import { ComposerQueue, type ComposerQueueHandle } from "./ComposerQueue";
 import { PendingSteer } from "./conversation/PendingSteer";
 import { publishSentNow, sentNowState } from "./conversation/pendingSteerModel";
 import { shownText } from "./composerQueueModel";
@@ -2022,4 +2022,127 @@ test("failed saves reopen clean display text without duplicating annotations, wh
   expect(lost[0]![1]).toBe(retriedText);
   expect(parseAnnotatedPrompt(lost[0]![1])?.request).toBe("/$commit fix the queue cleanly");
   expect(parseAnnotatedPrompt(lost[0]![1])?.annotations).toHaveLength(1);
+});
+
+test("an in-progress queued edit keeps its typed text when transcriptTarget unmounts and remounts", async () => {
+  const container = installDom();
+  const target = dom!.window.document.createElement("div");
+  container.append(target);
+  root = createRoot(container);
+  const entry = { id: "p-scroll", prompt: "original text", next: false };
+  const saved: Array<{ id: string; edit: QueueEdit }> = [];
+
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-scroll-edit"
+        t={t}
+        transcriptTarget={target}
+        onChange={async (id, edit) => {
+          saved.push({ id, edit });
+          return true;
+        }}
+      />,
+    );
+  });
+
+  await startEdit(target, "p-scroll");
+  const field = target.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-scroll"] textarea')!;
+  expect(field.value).toBe("original text");
+
+  await act(async () => {
+    field.value = "edited before scrolling away";
+    field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
+  });
+
+  // Scroll away: transcriptTarget becomes null and unmounts the portal & QueuedEdit.
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-scroll-edit"
+        t={t}
+        transcriptTarget={null}
+        onChange={async (id, edit) => {
+          saved.push({ id, edit });
+          return true;
+        }}
+      />,
+    );
+  });
+  expect(target.querySelector("textarea")).toBeNull();
+
+  // Scroll back: transcriptTarget returns and remounts QueuedEdit with the latest typed draft.
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-scroll-edit"
+        t={t}
+        transcriptTarget={target}
+        onChange={async (id, edit) => {
+          saved.push({ id, edit });
+          return true;
+        }}
+      />,
+    );
+  });
+  const remounted = target.querySelector<HTMLTextAreaElement>('[data-prompt-id="p-scroll"] textarea')!;
+  expect(remounted).not.toBeNull();
+  expect(remounted.value).toBe("edited before scrolling away");
+
+  await act(async () => {
+    remounted.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+  });
+  expect(saved).toEqual([{ id: "p-scroll", edit: { op: "update", text: "edited before scrolling away" } }]);
+});
+
+test("offscreen transcript queue (transcriptTarget = null) keeps pullAllToComposer and stopAndSend shortcuts working", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  const handle = createRef<ComposerQueueHandle>();
+  const entry = { id: "p-offscreen", prompt: "offscreen follow-up", next: false };
+  const changes: Array<{ id: string; edit: QueueEdit }> = [];
+  const pulled: Array<readonly { id: string; text: string }[]> = [];
+
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={[entry]}
+        chat="chat-offscreen"
+        running
+        canSteer={false}
+        t={t}
+        transcriptTarget={null}
+        handle={handle}
+        onChange={async (id, edit) => {
+          changes.push({ id, edit });
+          return true;
+        }}
+        onPullAll={async (items) => {
+          pulled.push(items.map(({ id, text }) => ({ id, text })));
+          return items.map(() => true);
+        }}
+      />,
+    );
+  });
+
+  expect(handle.current).not.toBeNull();
+  let stopped = false;
+  await act(async () => {
+    stopped = handle.current!.stopAndSend();
+  });
+  expect(stopped).toBe(true);
+  expect(changes).toEqual([{ id: "p-offscreen", edit: { op: "steer" } }]);
+
+  let didPull = false;
+  await act(async () => {
+    didPull = handle.current!.pullAllToComposer();
+  });
+  await settle();
+  expect(didPull).toBe(true);
+  expect(pulled).toEqual([[{ id: "p-offscreen", text: "offscreen follow-up" }]]);
 });

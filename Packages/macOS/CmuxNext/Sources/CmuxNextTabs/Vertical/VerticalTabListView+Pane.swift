@@ -7,6 +7,7 @@ extension VerticalTabListView {
         self.init(model: strip.model)
         contextMenuProvider = strip.contextMenuProvider
         previewProvider = strip.previewProvider
+        onHoverTab = { [weak strip] id in strip?.onHoverTab?(id) }
     }
 
     /// Shows the list, collapsed to icons or not, widening on hover or not.

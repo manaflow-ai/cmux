@@ -71,7 +71,7 @@ impl Hub {
         let Some(home) = self.usage_stats.saved.as_deref().and_then(Path::parent) else { return };
         let path = home.join(FILE);
         let m = session.meta();
-        let read = match tokio::time::timeout(PASS_WAIT, self.usage_stats.pass.lock()).await {
+        let read = match crate::timeout(PASS_WAIT, self.usage_stats.pass.lock()).await {
             Ok(pass) => {
                 let now = crate::store::now_ms();
                 let sources = self.usage_sources(std::slice::from_ref(session), now).await;

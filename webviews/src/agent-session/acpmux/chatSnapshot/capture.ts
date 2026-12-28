@@ -178,14 +178,25 @@ const VITE_DEV_STYLE_ATTRIBUTE = "data-vite-dev-id";
 /// 306 KB of rules from 71 tags, over ``SNAPSHOT_MAX_CHARS``, and no copy of any dev chat was ever kept
 /// ("forgot: too large").
 function pageStyles(doc: Document, used: UsedNames, alsoNamed: string): string[] {
-  const sheets: CSSStyleSheet[] = [];
-  for (const style of Array.from(doc.querySelectorAll("style"))) {
+  const out: string[] = [];
+  const styles = doc.querySelectorAll("style");
+  for (let i = 0; i < styles.length; i += 1) {
+    const style = styles[i]!;
     if (style.id === PAGE_STYLE_ID || style.id === THEME_STYLE_ID || style.closest("#root")) continue;
     if (style.hasAttribute(VITE_DEV_STYLE_ATTRIBUTE)) continue;
-    if (style.sheet) sheets.push(style.sheet);
+    if (style.sheet) {
+      const text = usedRules(style.sheet, used, alsoNamed);
+      if (text.length > 0) out.push(text);
+    }
   }
-  sheets.push(...(doc.adoptedStyleSheets ?? []));
-  return sheets.map((sheet) => usedRules(sheet, used, alsoNamed)).filter((text) => text.length > 0);
+  const adopted = doc.adoptedStyleSheets;
+  if (adopted) {
+    for (let i = 0; i < adopted.length; i += 1) {
+      const text = usedRules(adopted[i]!, used, alsoNamed);
+      if (text.length > 0) out.push(text);
+    }
+  }
+  return out;
 }
 
 /// Why the last ``captureSnapshot`` gave none (empty when it gave one), for the page's writes record

@@ -117,7 +117,15 @@ export function useEscapeStop({
     if (armed === undefined) return;
     const doc = document;
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" && !MODIFIERS.has(event.key)) disarmRef.current();
+      const isPlainEscape =
+        event.key === "Escape" &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        !event.shiftKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey;
+      if (!isPlainEscape && !MODIFIERS.has(event.key)) disarmRef.current();
     };
     const other = () => disarmRef.current();
     // ui-allow: any key between the two presses disarms the stop, wherever focus is; no src/ui widget watches the page's keys.

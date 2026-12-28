@@ -139,7 +139,7 @@ pub(super) async fn list(
     let deadline = tokio::time::Instant::now() + PEERS_BUDGET;
     let peers = hub.connected_peers();
     let replies = futures::future::join_all(peers.iter().map(|peer| {
-        tokio::time::timeout_at(deadline, peer.request(method::MUX_BRIEFS, json!({"limit": 500})))
+        crate::timeout_at(deadline, peer.request(method::MUX_BRIEFS, json!({"limit": 500})))
     }))
     .await;
     let mut failed = Vec::new();

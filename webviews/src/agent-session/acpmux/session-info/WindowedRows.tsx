@@ -388,7 +388,16 @@ export function WindowedRows<T>(props: WindowedRowsProps<T>) {
       if (!to || !withinRows(to)) setPin(null);
     };
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (
+        event.key !== "Tab" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey
+      )
+        return;
       const target = event.target as HTMLElement | null;
       const row = target?.closest?.("li");
       if (!target || !row || row.parentElement !== host) return;

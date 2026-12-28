@@ -87,7 +87,7 @@ fn platform_profile_id(linux: bool) -> String {
         // Hash the implemented policy and protocol, including the bwrap argv shape.
         let sources = linux_identity_sources();
         let source_text =
-            sources.iter().map(|(_, source)| source.inflate()).collect::<Vec<_>>().join("\n");
+            sources.into_iter().map(|(_, source)| source).collect::<Vec<_>>().join("\n");
         format!("{identity}\nlinux-keeper-v1; loader-env-v2\n{source_text}")
     } else {
         identity

@@ -6,6 +6,7 @@
 // row and the one whose username is being edited, and the rows native Tab moves to (the first, the
 // last and the focused row's neighbours). Rows are memoized on their row and offset with
 // stable handlers, so a focus, a scroll step or a reply that changes one row draws only that row.
+import { flushSync } from "react-dom";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
@@ -416,9 +417,28 @@ function WindowedList<T>({ scroller, list, size, kept, item }: WindowedListProps
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
     if (!scroller) return;
-    const update = () => setMargin(space.current?.offsetTop ?? 0);
-    update();
-    return observeElementsResize(Array.from(scroller.children), update);
+    let lastMargin = -1;
+    const read = (): number | undefined => {
+      if (!space.current || scroller.clientHeight <= 0) return undefined;
+      return space.current.offsetTop;
+    };
+    const initial = read();
+    if (initial !== undefined) {
+      lastMargin = initial;
+      setMargin((previous) => (previous === initial ? previous : initial));
+    }
+    let observing = false;
+    const stop = observeElementsResize(Array.from(scroller.children), () => {
+      const next = read();
+      if (next === undefined || next === lastMargin) return;
+      const commit = () => {
+        lastMargin = next;
+        setMargin((previous) => (previous === next ? previous : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
   }, [scroller]);
   // One function per list: TanStack measures every item again when it changes.
   const itemKey = useCallback((index: number) => list.keys[index]!, [list]);
