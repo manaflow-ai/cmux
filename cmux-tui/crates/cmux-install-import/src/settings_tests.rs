@@ -137,7 +137,7 @@ fn a_security_setting_written_twice_does_not_come_over() {
             }
             Write::None => {
                 assert_eq!(item.action, Action::Skip, "{source}");
-                assert!(note.contains("cannot be left out"), "{source}: {note:?}");
+                assert!(note.contains("cannot be left out: computerUse"), "{source}: {note:?}");
             }
             other => panic!("{source} came over whole: {other:?}"),
         }

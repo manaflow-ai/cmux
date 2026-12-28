@@ -5,7 +5,7 @@ import CmuxNextAgentPane
 import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
-import CmuxNextPages
+@testable import CmuxNextPages
 @testable import CmuxNextSettings
 import CmuxNextTestSupport
 import enum CmuxNextDaemon.DaemonError
@@ -91,6 +91,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: h.directory) }
         let owner = Owner()
         h.page.ownerConfirm = owner
+        var clock = ContinuousClock.now
+        h.page.wideningGate.ownerPause = OwnerQuestionPause(now: { clock })
         let row = try #require(SettingsSchema.descriptor(for: ["agents", "trust", "autoTrust"]))
         let on: JSONValue = ["key": .string(row.id), "value": true]
         // The preview of a drag never asks.
@@ -100,12 +102,37 @@ import Testing
         #expect(owner.reasons.count == 1)
         #expect(owner.reasons.first?.contains(row.title) == true, "the question does not name the setting: \(owner.reasons)")
         #expect(row.storedValue(in: h.settings.snapshot.root) != .bool(true))
+        // Any program can press again: a cancelled question does not come back at once.
+        for _ in 0..<5 { #expect(try await h.refused("cmux.settings.set", on)) }
+        #expect(owner.reasons.count == 1, "\(owner.reasons.count) questions, one after the other")
+        // The card of a command shares that wait and says so.
+        #expect(h.page.wideningGate.ownerWaits == SettingsSchema.protectedChangeWaits)
+        clock += OwnerQuestionPause.first
+        #expect(h.page.wideningGate.ownerWaits == nil)
         owner.answer = true
         #expect(try await !h.refused("cmux.settings.set", on))
         #expect(row.storedValue(in: h.settings.snapshot.root) == .bool(true))
         // The person's own click asks nothing more.
         #expect(try await !h.refused("cmux.settings.reset", ["key": .string(row.id)], gesture: true, person: true))
         #expect(owner.reasons.count == 2)
+    }
+
+    /// A dialog's or menu's write shares the page's wait: a cancelled question there is not asked again here, nor back.
+    @Test func aWriteOutsideThePageSharesTheWait() async throws {
+        let h = try await make()
+        defer { try? FileManager.default.removeItem(at: h.directory) }
+        let owner = Owner()
+        var clock = ContinuousClock.now
+        let gate = h.page.wideningGate
+        gate.ownerPause = OwnerQuestionPause(now: { clock })
+        gate.answer(for: h.settings.personGate, in: { nil }, owner: { await owner.authenticate(reason: $0) })
+        let join = try #require(SettingsSchema.descriptor(for: ["labs", "machineJoin"]))
+        for _ in 0..<5 { await #expect(throws: SettingUserOnly.self) { try await h.settings.flip(join) } }
+        #expect(owner.reasons.count == 1, "\(owner.reasons.count) questions, one after the other")
+        clock += OwnerQuestionPause.first
+        owner.answer = true
+        try await h.settings.flip(join)
+        #expect(owner.reasons.count == 2 && h.settings.isOn(join))
     }
 
     /// The Customizations menu and the palette toggle through `palette.toggleSetting`.

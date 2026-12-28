@@ -1,5 +1,6 @@
 import Foundation
 public import Observation
+import CmuxNextSettings
 import CmuxNextWakeups
 import os
 
@@ -93,7 +94,7 @@ public final class ReadGrantAskModel {
     /// Redraws a showing card (its buttons follow ``writing``).
     @ObservationIgnored public var redraw: @MainActor () -> Void = {}
     @ObservationIgnored let services: ReadGrantAskServices
-    @ObservationIgnored var ownerPause = ConsentOwnerPause()
+    @ObservationIgnored var ownerPause = OwnerQuestionPause()
     /// Asks answered Not now in this run: never shown again, even before acpmux drops them.
     @ObservationIgnored private var dismissed: Set<String> = []
     /// What the app follows for the model (acpmux's folder); cancelled with the model.

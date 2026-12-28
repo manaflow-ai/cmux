@@ -7,6 +7,11 @@ extension SettingsSchema {
     /// The `--confirm` card's button that opens the Touch ID or password question.
     public static var protectedChangeOwnerButton: String { SettingsText.text("protectedSetting.useOwner", "Use Touch ID or Password…") }
 
+    /// Why that question does not come now: the last one was just cancelled (``OwnerQuestionPause``).
+    public static var protectedChangeWaits: String {
+        SettingsText.text("protectedSetting.ownerWaits", "Touch ID or your password was just cancelled. Try again in a moment.")
+    }
+
     /// The Touch ID or password question for a change to settings named `names`; macOS shows it after
     /// "cmux is trying to": each of them, so nothing the yes covers goes unsaid. nil is every setting (Reset All Settings).
     public static func protectedChangeReason(_ names: [String]?) -> String {
