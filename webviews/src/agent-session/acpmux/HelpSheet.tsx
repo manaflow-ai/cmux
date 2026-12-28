@@ -43,6 +43,7 @@ export function HelpSheet({
   };
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (
+      event.defaultPrevented ||
       event.nativeEvent.isComposing ||
       event.keyCode === 229 ||
       event.metaKey ||
