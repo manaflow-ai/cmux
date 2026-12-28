@@ -103,7 +103,7 @@ function writeOne(key: string, next: AcpmuxSnapshot): void {
     if (count === 0) break;
   }
   try {
-    if (sessionStorage.getItem(key) !== null) sessionStorage.removeItem(key);
+    sessionStorage.removeItem(key);
   } catch {
     // Painting remains live when storage is unavailable.
   }
@@ -119,8 +119,7 @@ export function clearSnapshot(): void {
   snapshotSave.next.clear();
   for (const view of snapshotSave.views) {
     try {
-      const key = snapshotKey(view);
-      if (sessionStorage.getItem(key) !== null) sessionStorage.removeItem(key);
+      sessionStorage.removeItem(snapshotKey(view));
     } catch {
       // Storage that is unavailable holds no copy to repaint.
     }

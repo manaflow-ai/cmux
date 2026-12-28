@@ -13,7 +13,7 @@ import type { AcpmuxRow, AcpmuxSnapshot } from "../src/agent-session/acpmux/mode
 import { chatPresence, displayName, participant } from "../src/agent-session/acpmux/multiplayer/participants";
 import { AcpmuxPerf, type TypingSample, typingSummary } from "../src/agent-session/acpmux/perf";
 import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
-import { clearSnapshot, emptySnapshot, SAVED_SESSIONS, savedSessions } from "../src/agent-session/acpmux/snapshotCache";
+import { emptySnapshot, SAVED_SESSIONS, savedSessions, writeSnapshot } from "../src/agent-session/acpmux/snapshotCache";
 
 function makeSession(id: string, activityAt: number, extra: Partial<AcpmuxSessionEntry> = {}): AcpmuxSessionEntry {
   return {
@@ -80,40 +80,30 @@ describe("Wave 73 120Hz perf optimizations", () => {
       expect(again).toBe(actual);
     });
 
-    test("clearSnapshot skips redundant sessionStorage.removeItem calls when key is absent", () => {
-      let removeCalls = 0;
-      const store = new Map<string, string>();
+    test("writeSnapshot with no pending entries exits immediately without touching sessionStorage", () => {
+      let storageTouches = 0;
       const storage: Storage = {
         get length() {
-          return store.size;
+          return 0;
         },
-        clear() {
-          store.clear();
-        },
-        getItem(key) {
-          return store.get(key) ?? null;
+        clear() {},
+        getItem() {
+          storageTouches += 1;
+          return null;
         },
         key() {
           return null;
         },
-        removeItem(key) {
-          removeCalls += 1;
-          store.delete(key);
+        removeItem() {
+          storageTouches += 1;
         },
-        setItem(key, value) {
-          store.set(key, String(value));
+        setItem() {
+          storageTouches += 1;
         },
       };
-      const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-      Object.defineProperty(globalThis, "window", { value: {}, configurable: true, writable: true });
       Object.defineProperty(globalThis, "sessionStorage", { value: storage, configurable: true, writable: true });
-      try {
-        clearSnapshot();
-        expect(removeCalls).toBe(0);
-      } finally {
-        if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow);
-        else delete (globalThis as { window?: unknown }).window;
-      }
+      writeSnapshot();
+      expect(storageTouches).toBe(0);
     });
   });
 
