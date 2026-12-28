@@ -47,7 +47,7 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
             .args(["--user", "reset-failed", &unit])
             .kill_on_drop(true)
             .output();
-        match tokio::time::timeout(RESET_BUDGET, reset).await {
+        match crate::timeout(RESET_BUDGET, reset).await {
             Ok(Ok(out)) if out.status.success() => tracing::info!(
                 unit,
                 "served {}s: reset the unit's restart delay to its base",

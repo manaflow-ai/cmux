@@ -336,12 +336,42 @@ export interface KeyLike {
   key: string;
   repeat?: boolean;
   isComposing?: boolean;
+  keyCode?: number;
   defaultPrevented?: boolean;
   metaKey?: boolean;
   ctrlKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
   target?: unknown;
+}
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "range",
+  "color",
+  "file",
+  "hidden",
+  "image",
+]);
+
+/** A text field or contenteditable target that owns text editing shortcuts (such as Cmd+Z). */
+export function isTextInput(target: unknown): boolean {
+  const element = target as {
+    closest?: (selector: string) => unknown;
+    isContentEditable?: boolean;
+    tagName?: string;
+    type?: string;
+  } | null;
+  if (!element || typeof element.closest !== "function") return false;
+  if (element.isContentEditable) return true;
+  const tag = (element.tagName ?? "").toLowerCase();
+  if (tag === "textarea") return true;
+  if (tag === "input" && !NON_TEXT_INPUT_TYPES.has((element.type || "text").toLowerCase())) return true;
+  return Boolean(element.closest('[contenteditable]:not([contenteditable="false"])'));
 }
 
 /** A target that keeps Return for itself: a text field, a focused button or link (Return presses
@@ -354,14 +384,17 @@ function ownsReturn(target: unknown): boolean {
     type?: string;
   } | null;
   if (!element || typeof element.closest !== "function") return false;
-  if (element.isContentEditable) return true;
+  if (isTextInput(element)) return true;
   const tag = (element.tagName ?? "").toLowerCase();
-  if (tag === "textarea" || tag === "select") return true;
-  if (tag === "input" && !["checkbox", "radio", "button", "submit", "reset"].includes(element.type ?? "text"))
+  if (tag === "select") return true;
+  if (
+    tag === "input" &&
+    !["checkbox", "radio", "button", "submit", "reset"].includes((element.type || "text").toLowerCase())
+  )
     return true;
   return Boolean(
     element.closest(
-      'button, a[href], [role="button"], [role="link"], [role="menu"], [role="listbox"], [role="dialog"], .ui-popup, [aria-haspopup][aria-expanded="true"]',
+      'button, a[href], [role="button"], [role="link"], [role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], .ui-popup, [aria-haspopup][aria-expanded="true"]',
     ),
   );
 }
@@ -370,16 +403,16 @@ function ownsReturn(target: unknown): boolean {
 function ownsEscape(target: unknown): boolean {
   const element = target as { closest?: (selector: string) => unknown } | null;
   if (!element || typeof element.closest !== "function") return false;
-  return Boolean(element.closest('[role="menu"], [role="listbox"], [role="dialog"], .ui-popup'));
+  return Boolean(element.closest('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"], .ui-popup'));
 }
 
 /** Return or Enter goes to the footer's filled button when it is enabled; Escape skips. Never on a
  * repeat, a modifier, an IME composition, a press something else took, or a control that owns it. */
 export function keyIntent(event: KeyLike, footer: OnboardingFooter | null): KeyIntent {
-  if (event.repeat || event.isComposing || event.defaultPrevented) return null;
-  if (event.metaKey || event.ctrlKey || event.altKey) return null;
+  if (event.repeat || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return null;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return null;
   if (event.key === "Enter") {
-    if (event.shiftKey || ownsReturn(event.target)) return null;
+    if (ownsReturn(event.target)) return null;
     return footer?.primaryEnabled ? "next" : null;
   }
   if (event.key === "Escape") return ownsEscape(event.target) ? null : "skip";

@@ -1102,7 +1102,7 @@ impl ClientConnection {
             if let Some(window) = duplicate_window {
                 tokio::time::sleep(window).await;
             }
-            let _ = tokio::time::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async {
+            let _ = crate::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async {
                 if close_previous_group {
                     let _ = tokio::join!(current.close(), previous.close());
                 } else {
@@ -1217,7 +1217,7 @@ impl ClientConnection {
     async fn retire_gone_session(&self) {
         let current = self.session.read().await.clone();
         tokio::spawn(async move {
-            let _ = tokio::time::timeout(TERMINAL_SHUTDOWN_TIMEOUT, current.close()).await;
+            let _ = crate::timeout(TERMINAL_SHUTDOWN_TIMEOUT, current.close()).await;
         });
     }
 
@@ -1395,7 +1395,7 @@ impl ClientConnection {
             let mut network_moved = false;
             // A raced round takes a network change as a wave ([`Self::race_redial`]).
             let waves = stagger.is_some() && redial_wave().is_some();
-            let dial = tokio::time::timeout(attempt_timeout, async {
+            let dial = crate::timeout(attempt_timeout, async {
                 match stagger {
                     Some(_) => {
                         self.race_redial(attempt_group, standby_bound, stagger, &resolved).await
@@ -1616,13 +1616,13 @@ impl ClientConnection {
                 // This authenticated frame releases daemon replay state early.
                 // Delivery remains best effort because lease expiry is the
                 // fallback when the carrier is already broken.
-                let _ = tokio::time::timeout(
+                let _ = crate::timeout(
                     TERMINAL_CLOSE_SEND_TIMEOUT,
                     session.send(Lane::Control, 0, Bytes::new(), FrameFlags::SESSION_CLOSE),
                 )
                 .await;
                 let group = group.read().await.clone();
-                tokio::time::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async move {
+                crate::timeout(TERMINAL_SHUTDOWN_TIMEOUT, async move {
                     let (session_close, group_close) = tokio::join!(session.close(), group.close());
                     session_close?;
                     group_close?;
@@ -1700,7 +1700,7 @@ async fn resolve_reconnect_group(
         let wait =
             if excluded > last_excluded { remaining.max(AUTH_WAIT_SLICE) } else { remaining };
         last_excluded = excluded;
-        match tokio::time::timeout(wait, &mut next).await {
+        match crate::timeout(wait, &mut next).await {
             Ok(result) => return result.ok(),
             Err(_) => continue, // Recompute at the deadline or bounded auth-progress slice.
         }
@@ -1737,7 +1737,7 @@ where
         let wait =
             if excluded > last_excluded { remaining.max(AUTH_WAIT_SLICE) } else { remaining };
         last_excluded = excluded;
-        match tokio::time::timeout(wait, &mut future).await {
+        match crate::timeout(wait, &mut future).await {
             Ok(result) => return result,
             Err(_) => continue,
         }

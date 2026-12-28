@@ -219,7 +219,7 @@ impl LaunchServers {
             let _marker = marker;
             resolved(from_launch(&family, &launch), &at, &launch.cwd)
         });
-        match tokio::time::timeout(under_load(CENSUS_BUDGET), read).await {
+        match crate::timeout(under_load(CENSUS_BUDGET), read).await {
             Ok(Ok(servers)) => Self::Known { servers, path, cwd },
             _ => Self::Unknown(Box::new(retry)),
         }
@@ -280,7 +280,7 @@ impl LaunchServers {
             let (program, args) = argv.split_first()?;
             Some(crate::agent::Launch::new(program, args, &env, &cwd))
         });
-        let launch = tokio::time::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
+        let launch = crate::timeout(under_load(CENSUS_BUDGET), live).await.ok()?.ok()??;
         Some(Self::read(&launch, family, kind).await)
     }
 }

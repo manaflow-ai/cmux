@@ -57,14 +57,14 @@ pub enum Previous {
 /// At a start, before this process writes its own record: settle how the previous owner
 /// ended. `owned` names what it owned, for the death event.
 pub fn settle_previous(files: &Files, owned: &[String], write: Writer<'_>) -> Previous {
-    let Some(prev) = record::load(&files.owner).record().cloned() else { return Previous::None };
+    let Some(prev) = record::load(&files.owner).into_record() else { return Previous::None };
     if let Some(end) = read_mark(files).filter(|m| m.epoch == prev.epoch) {
         return Previous::Ended(prev, end);
     }
     if prev.is_current() || prev.liveness() != Liveness::Dead {
         return Previous::Running(prev);
     }
-    let cause = StopCause::Died(died_reason(&prev, crate::identity::boot_id().as_deref()));
+    let cause = StopCause::Died(died_reason(&prev, crate::identity::boot_id_str()));
     let at_ms = now_ms();
     let death = Death {
         name: files.name.clone(),

@@ -52,7 +52,7 @@ impl HealthService {
                 });
             (url, value)
         });
-        let answers: BTreeMap<String, Option<String>> = tokio::time::timeout(
+        let answers: BTreeMap<String, Option<String>> = crate::timeout(
             REFRESH_LIMIT,
             requests.buffer_unordered(REGISTRY_PARALLELISM).collect(),
         )

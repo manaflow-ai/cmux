@@ -494,7 +494,7 @@ pub(super) async fn run_bounded_telling(
         out
     });
     let mut run = run;
-    match tokio::time::timeout(wait, &mut run).await {
+    match crate::timeout(wait, &mut run).await {
         Err(_) => {
             if let Some((path, told)) = late {
                 let mut phase = phase.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

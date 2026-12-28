@@ -311,7 +311,7 @@ impl Hub {
         };
         if let Some(prompt_id) = &prompt_id {
             let settle = self.inbox_settled(session, prompt_id);
-            let _ = tokio::time::timeout(INBOX_SETTLE, settle).await;
+            let _ = crate::timeout(INBOX_SETTLE, settle).await;
         }
         let deciding = DECIDING.get_or_init(|| Mutex::new(())).lock().await;
         // A withdraw of this message whose notice is still on its way: its answer is this one's.

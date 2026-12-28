@@ -101,8 +101,7 @@ pub async fn start(
         "name": want.name, "socket": want.socket, "token": want.token, "auto": true,
         "origin": "send",
     });
-    let answer =
-        tokio::time::timeout(wait, client.request(crate::rpc::method::MUX_REGISTER, params));
+    let answer = crate::timeout(wait, client.request(crate::rpc::method::MUX_REGISTER, params));
     let outcome = match answer.await {
         Ok(Ok(v)) => Outcome::Answer(v),
         Ok(Err(e)) => Outcome::Refused(e.to_string()),
@@ -136,7 +135,7 @@ async fn renew_at(path: &std::path::Path, want: AutoRegister, wait: Duration) ->
         "name": want.name, "socket": want.socket, "token": want.token, "renew": true,
     });
     let ask = crate::client::Client::renew_registration(path, params);
-    match tokio::time::timeout(wait, ask).await {
+    match crate::timeout(wait, ask).await {
         Ok(Ok(v)) => v,
         Ok(Err(e)) if e.is::<crate::client::DaemonError>() => {
             json!({"renewed": false, "reason": e.to_string()})
@@ -179,7 +178,7 @@ async fn auto_at(path: &std::path::Path, params: Value, wait: Duration) -> Value
         }
         client.request(crate::rpc::method::MUX_REGISTER, params).await
     };
-    match tokio::time::timeout(wait, ask).await {
+    match crate::timeout(wait, ask).await {
         Ok(Ok(v)) => v,
         Ok(Err(e)) if e.is::<crate::client::DaemonError>() => {
             json!({"registered": false, "reason": e.to_string()})

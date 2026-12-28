@@ -321,7 +321,7 @@ pub(super) async fn announce_pausing_where(
         if listener.send(ack).is_err() {
             return false;
         }
-        tokio::time::timeout(bound, answered).await.is_ok_and(|answered| answered.is_ok())
+        crate::timeout(bound, answered).await.is_ok_and(|answered| answered.is_ok())
     }))
     .await;
     answered.into_iter().filter(|answered| *answered).count()

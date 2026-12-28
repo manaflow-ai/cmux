@@ -32,3 +32,17 @@ fn an_exited_child_holds_its_pid_until_reaped_then_reads_gone() {
     assert_eq!(read(pid), Read::Gone, "reaped, the pid is free");
     assert_eq!(check(&before), Liveness::Dead);
 }
+
+#[test]
+fn cached_boot_id_and_part_checks_match_full_identity() {
+    let Some(me) = current() else { return };
+    assert_eq!(boot_id_str(), Some(me.boot_id.as_str()));
+    assert_eq!(boot_id().as_deref(), Some(me.boot_id.as_str()));
+    assert_eq!(check_parts(me.pid, me.start_time, &me.boot_id), Liveness::Alive);
+    assert_eq!(check_parts(me.pid, me.start_time + 1, &me.boot_id), Liveness::Dead);
+    assert_eq!(check_parts(me.pid, me.start_time, "other-boot"), Liveness::Dead);
+    assert!(is_current_parts(me.pid, me.start_time, me.pgid, &me.boot_id));
+    assert!(!is_current_parts(me.pid.saturating_add(1), me.start_time, me.pgid, &me.boot_id));
+    assert!(!is_current_parts(me.pid, me.start_time + 1, me.pgid, &me.boot_id));
+    assert!(!is_current_parts(me.pid, me.start_time, me.pgid, "other-boot"));
+}

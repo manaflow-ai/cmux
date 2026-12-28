@@ -278,6 +278,93 @@ fn builtin_presets(init: &Value) -> bool {
         .is_some_and(|f| f.iter().any(|v| v == "chiefBuiltinPresets"))
 }
 
+const ACPMUX_LIST_FILTERS: &str = "session-list-filters-v1";
+const ACPMUX_LIST_FOLLOW: &str = "session-list-follow-v1";
+const PRESET_DESCRIPTION: &str = "optchat-chief: an isolated Claude Code configuration";
+const CHIEF_PAGE_LIMIT: u64 = 1000;
+const CHIEF_SESSION_FIELDS: [&str; 9] = [
+    "sessionId",
+    "name",
+    "harness",
+    "cwd",
+    "status",
+    "pendingPermissions",
+    "stateSeq",
+    "lastSeq",
+    "tags",
+];
+
+fn has_capability(init: &Value, cap: &str) -> bool {
+    init.pointer("/_meta/acpmux/capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|caps| caps.iter().any(|v| v == cap))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ListCursor {
+    epoch: String,
+    seq: u64,
+}
+
+#[derive(Default)]
+struct WatchState {
+    cursor: Option<ListCursor>,
+    sessions: HashMap<String, SessionSummary>,
+}
+
+fn preset_matches_existing(existing: Option<&Value>, preset: &Preset, builtins: bool) -> bool {
+    let Some(entry) = existing else {
+        return false;
+    };
+    if !entry.get("error").is_none_or(Value::is_null) {
+        return false;
+    }
+    if entry.get("harness").and_then(Value::as_str) != Some(preset.harness.as_str()) {
+        return false;
+    }
+    if entry.get("description").and_then(Value::as_str) != Some(PRESET_DESCRIPTION) {
+        return false;
+    }
+    let existing_args: Vec<&str> = entry
+        .get("args")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if existing_args.len() != preset.args.len()
+        || existing_args
+            .iter()
+            .zip(preset.args.iter())
+            .any(|(a, b)| *a != b.as_str())
+    {
+        return false;
+    }
+    let want_sha = preset
+        .system_prompt
+        .as_deref()
+        .map(|text| crate::audit::sha256(text.as_bytes()));
+    let got_sha = entry.get("systemPromptSha256").and_then(Value::as_str);
+    if got_sha != want_sha.as_deref() {
+        return false;
+    }
+    let Some(existing_env) = entry.get("env").and_then(Value::as_object) else {
+        return !builtins && preset.env.is_empty();
+    };
+    if builtins {
+        if let Some(home) = preset.env.get("MUX_HOME")
+            && existing_env.get("MUX_HOME").and_then(Value::as_str) != Some(home.as_str())
+        {
+            return false;
+        }
+        true
+    } else {
+        existing_env.len() == preset.env.len()
+            && preset
+                .env
+                .iter()
+                .all(|(k, v)| existing_env.get(k).and_then(Value::as_str) == Some(v.as_str()))
+    }
+}
+
 /// What a running turn hears about its session.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TurnSignal {
@@ -688,6 +775,10 @@ pub struct Acpmux {
     builtins: std::sync::atomic::AtomicBool,
     /// When `refresh_preset` last ran, by preset.
     refreshed: Mutex<HashMap<String, std::time::Instant>>,
+    /// Last written `systemPrompt` sha256 per preset on the active connection.
+    prompt_hashes: Mutex<HashMap<String, Option<String>>>,
+    /// Watch cursor and cached sessions kept across reconnects for `session-list-follow-v1`.
+    watch_state: Arc<Mutex<WatchState>>,
     /// Whether the link may start a daemon on the socket when none answers
     /// (false: [`Acpmux::joining`]).
     starts: bool,
@@ -719,6 +810,8 @@ impl Acpmux {
             with_prompt: Mutex::new(HashSet::new()),
             builtins: std::sync::atomic::AtomicBool::new(false),
             refreshed: Mutex::new(HashMap::new()),
+            prompt_hashes: Mutex::new(HashMap::new()),
+            watch_state: Arc::new(Mutex::new(WatchState::default())),
             starts,
         }
     }
@@ -750,14 +843,53 @@ impl Acpmux {
         let mut ready = HashSet::new();
         let mut with_args = HashSet::new();
         let mut with_prompt = HashSet::new();
-        let all = self.preset.iter().map(|p| (p, false));
-        for (preset, required) in all.chain(self.required.iter().map(|p| (p, true))) {
-            if only.is_some_and(|name| name != preset.name) {
+        let mut written_hashes: HashMap<String, Option<String>> = HashMap::new();
+        let targets: Vec<(&Preset, bool)> = self
+            .preset
+            .iter()
+            .map(|p| (p, false))
+            .chain(self.required.iter().map(|p| (p, true)))
+            .filter(|(preset, _)| only.is_none_or(|name| name == preset.name))
+            .collect();
+        // When installing multiple presets on connect, read the daemon's saved presets once and
+        // skip writing any that are already identical (avoids ~18 redundant config.json saves).
+        let existing: HashMap<String, Value> = if only.is_none() && targets.len() > 1 {
+            client
+                .request("_acpmux/presets", json!({}))
+                .ok()
+                .and_then(|reply| reply.get("presets").and_then(Value::as_array).cloned())
+                .map(|rows| {
+                    rows.into_iter()
+                        .filter_map(|row| {
+                            let name = row.get("name").and_then(Value::as_str)?.to_owned();
+                            Some((name, row))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+        for (preset, required) in targets {
+            if preset_matches_existing(existing.get(&preset.name), preset, builtins) {
+                ready.insert(preset.name.clone());
+                if !preset.args.is_empty() {
+                    with_args.insert(preset.name.clone());
+                }
+                if let Some(text) = &preset.system_prompt {
+                    with_prompt.insert(preset.name.clone());
+                    written_hashes.insert(
+                        preset.name.clone(),
+                        Some(crate::audit::sha256(text.as_bytes())),
+                    );
+                } else {
+                    written_hashes.insert(preset.name.clone(), None);
+                }
                 continue;
             }
             let mut set = json!({
                 "harness": preset.harness,
-                "description": "optchat-chief: an isolated Claude Code configuration",
+                "description": PRESET_DESCRIPTION,
             });
             if !builtins {
                 set["env"] = json!(preset.env);
@@ -824,8 +956,14 @@ impl Acpmux {
                     if set.get("args").is_some_and(|args| !args.is_null()) {
                         with_args.insert(preset.name.clone());
                     }
-                    if set.get("systemPrompt").is_some_and(|text| !text.is_null()) {
+                    if let Some(text) = set.get("systemPrompt").and_then(Value::as_str) {
                         with_prompt.insert(preset.name.clone());
+                        written_hashes.insert(
+                            preset.name.clone(),
+                            Some(crate::audit::sha256(text.as_bytes())),
+                        );
+                    } else {
+                        written_hashes.insert(preset.name.clone(), None);
                     }
                 }
                 Err(e) if required => log(&format!(
@@ -853,6 +991,15 @@ impl Acpmux {
         store(&self.ready, ready);
         store(&self.with_args, with_args);
         store(&self.with_prompt, with_prompt);
+        let mut hashes = self
+            .prompt_hashes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if only.is_none() {
+            *hashes = written_hashes;
+        } else {
+            hashes.extend(written_hashes);
+        }
     }
 
     fn client(&self) -> Result<Arc<RpcClient>, String> {
@@ -957,6 +1104,10 @@ impl Acpmux {
                         .take()
                         .is_some();
                     if disconnected {
+                        this.prompt_hashes
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .clear();
                         let wait = if this.link_down() {
                             crate::acpmux_daemon::ACTIVE_HANDOFF_WAIT
                         } else {
@@ -1011,29 +1162,21 @@ impl Acpmux {
         }
         let (closed_tx, closed_rx) = channel();
         let turns = self.turns.clone();
+        let watch_state = self.watch_state.clone();
         let route_sink = sink.clone();
         let client = crate::acpmux_peer::connect(&self.socket, move |n| {
             if n.method.is_empty() {
                 let _ = closed_tx.send(());
             } else {
-                route(&turns, &route_sink, n);
+                route(&turns, &watch_state, &route_sink, n);
             }
         })
         .map_err(|e| format!("connect {}: {e}", self.socket.display()))?;
         let result = (|| {
             let init = initialize(&client, &self.socket, crate::rpc::CONTROL_DEADLINE)?;
-            // The watch answers with the session list: reading it again at once spent
-            // the connection's second paced list (acpmux `hub/list_guard.rs`).
-            let watched = whole_list(
-                |m, p| client.request(m, p),
-                "_acpmux/watch",
-                json!({"enabled": true}),
-            )
-            .map_err(|e| format!("watch: {e}"))?;
-            let list = match session_rows(&watched) {
-                Some(list) => list,
-                None => sessions(&client)?,
-            };
+            let has_filters = has_capability(&init, ACPMUX_LIST_FILTERS);
+            let has_follow = has_capability(&init, ACPMUX_LIST_FOLLOW);
+            let list = self.watch_sessions(&client, has_filters, has_follow)?;
             Ok::<_, String>((list, builtin_presets(&init)))
         })();
         match result {
@@ -1051,6 +1194,182 @@ impl Acpmux {
                 Err(e)
             }
         }
+    }
+
+    /// Arms `_acpmux/watch` and returns the session list. When the daemon supports
+    /// `session-list-follow-v1` and a cursor was kept from an earlier connection, reads only
+    /// rows changed since that cursor. On cold start or reset against a daemon with
+    /// `session-list-filters-v1`, projects only [`CHIEF_SESSION_FIELDS`] across paged reads.
+    fn watch_sessions(
+        &self,
+        client: &RpcClient,
+        has_filters: bool,
+        has_follow: bool,
+    ) -> Result<Vec<SessionSummary>, String> {
+        let saved_cursor = if has_follow {
+            self.watch_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .cursor
+                .clone()
+        } else {
+            None
+        };
+        let mut first = if let Some(at) = saved_cursor {
+            let reply = client
+                .request(
+                    "_acpmux/watch",
+                    json!({
+                        "enabled": true,
+                        "limit": CHIEF_PAGE_LIMIT,
+                        "afterSeq": at.seq,
+                        "listEpoch": at.epoch,
+                    }),
+                )
+                .map_err(|e| format!("watch: {e}"))?;
+            if reply.get("follow") == Some(&Value::Bool(true)) {
+                return self.apply_follow(client, reply, at);
+            }
+            reply
+        } else if has_filters {
+            client
+                .request(
+                    "_acpmux/watch",
+                    json!({
+                        "enabled": true,
+                        "limit": CHIEF_PAGE_LIMIT,
+                        "fields": CHIEF_SESSION_FIELDS,
+                    }),
+                )
+                .map_err(|e| format!("watch: {e}"))?
+        } else {
+            let watched = whole_list(
+                |m, p| client.request(m, p),
+                "_acpmux/watch",
+                json!({"enabled": true}),
+            )
+            .map_err(|e| format!("watch: {e}"))?;
+            let list = match session_rows(&watched) {
+                Some(list) => list,
+                None => sessions(client)?,
+            };
+            self.store_watch_snapshot(&watched, &list, has_follow);
+            return Ok(list);
+        };
+        let mut list = match session_rows(&first) {
+            Some(rows) => rows,
+            None => sessions(client)?,
+        };
+        let mut seen = HashSet::new();
+        while let Some(cursor) = first
+            .as_object_mut()
+            .and_then(|r| r.remove("nextCursor"))
+            .and_then(|v| match v {
+                Value::String(s) => Some(s),
+                _ => None,
+            })
+        {
+            if !seen.insert(cursor.clone()) {
+                return Err(format!(
+                    "the session list answered cursor {cursor:?} again; it would never end"
+                ));
+            }
+            let params = if has_filters {
+                json!({
+                    "limit": CHIEF_PAGE_LIMIT,
+                    "cursor": cursor,
+                    "fields": CHIEF_SESSION_FIELDS,
+                })
+            } else {
+                json!({"limit": CHIEF_PAGE_LIMIT, "cursor": cursor})
+            };
+            let mut page = client
+                .request("_acpmux/sessions", params)
+                .map_err(|e| format!("sessions: {e}"))?;
+            if let Some(rows) = session_rows(&page) {
+                list.extend(rows);
+            }
+            if let Some(next) = page.as_object_mut().and_then(|r| r.remove("nextCursor")) {
+                first["nextCursor"] = next;
+            }
+        }
+        self.store_watch_snapshot(&first, &list, has_follow);
+        Ok(list)
+    }
+
+    fn apply_follow(
+        &self,
+        client: &RpcClient,
+        mut reply: Value,
+        mut at: ListCursor,
+    ) -> Result<Vec<SessionSummary>, String> {
+        let mut state = self
+            .watch_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if let Some(rows) = session_rows(&reply) {
+                for row in rows {
+                    state.sessions.insert(row.session_id.clone(), row);
+                }
+            }
+            if let Some(gone) = reply.get("gone").and_then(Value::as_array) {
+                for row in gone {
+                    if let Some(id) = row.get("sessionId").and_then(Value::as_str) {
+                        state.sessions.remove(id);
+                    }
+                }
+            }
+            if let (Some(seq), Some(epoch)) = (
+                reply.get("listSeq").and_then(Value::as_u64),
+                reply.get("listEpoch").and_then(Value::as_str),
+            ) {
+                at = ListCursor {
+                    epoch: epoch.to_owned(),
+                    seq,
+                };
+            }
+            if reply.get("more") != Some(&Value::Bool(true)) {
+                break;
+            }
+            reply = client
+                .request(
+                    "_acpmux/watch",
+                    json!({
+                        "enabled": true,
+                        "limit": CHIEF_PAGE_LIMIT,
+                        "afterSeq": at.seq,
+                        "listEpoch": at.epoch,
+                    }),
+                )
+                .map_err(|e| format!("watch follow: {e}"))?;
+        }
+        state.cursor = Some(at);
+        Ok(state.sessions.values().cloned().collect())
+    }
+
+    fn store_watch_snapshot(&self, reply: &Value, list: &[SessionSummary], has_follow: bool) {
+        let mut state = self
+            .watch_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.sessions = list
+            .iter()
+            .cloned()
+            .map(|s| (s.session_id.clone(), s))
+            .collect();
+        state.cursor = if has_follow {
+            reply
+                .get("listSeq")
+                .and_then(Value::as_u64)
+                .zip(reply.get("listEpoch").and_then(Value::as_str))
+                .map(|(seq, epoch)| ListCursor {
+                    epoch: epoch.to_owned(),
+                    seq,
+                })
+        } else {
+            None
+        };
     }
 }
 
@@ -1147,7 +1466,12 @@ pub fn event_signal(method: &str, params: &Value) -> TurnSignal {
     }
 }
 
-fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification) {
+fn route(
+    turns: &Mutex<HashMap<String, TurnRoute>>,
+    watch_state: &Mutex<WatchState>,
+    sink: &Sink,
+    n: Notification,
+) {
     let session = n
         .params
         .get("sessionId")
@@ -1192,11 +1516,30 @@ fn route(turns: &Mutex<HashMap<String, TurnRoute>>, sink: &Sink, n: Notification
             }
         }
         "_acpmux/session_changed" => {
-            if let Some(summary) = n
+            let purged = n.params.get("kind").and_then(Value::as_str) == Some("purged");
+            let parsed = n
                 .params
                 .get("session")
-                .and_then(|s| serde_json::from_value::<SessionSummary>(s.clone()).ok())
+                .and_then(|s| serde_json::from_value::<SessionSummary>(s.clone()).ok());
             {
+                let mut state = watch_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if purged {
+                    state.sessions.remove(session);
+                } else if let Some(summary) = &parsed {
+                    state
+                        .sessions
+                        .insert(summary.session_id.clone(), summary.clone());
+                }
+                if let (Some(cursor), Some(seq)) = (
+                    state.cursor.as_mut(),
+                    n.params.get("listSeq").and_then(Value::as_u64),
+                ) {
+                    cursor.seq = cursor.seq.max(seq);
+                }
+            }
+            if let Some(summary) = parsed {
                 sink(AgentEvent::SessionChanged(summary));
             }
         }
@@ -2149,12 +2492,27 @@ impl AgentPort for Acpmux {
                 "the acpmux preset {preset} was not installed with a system prompt"
             ));
         }
+        let sha = crate::audit::sha256(text.as_bytes());
+        if self
+            .prompt_hashes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(preset)
+            == Some(&Some(sha.clone()))
+        {
+            return Ok(());
+        }
         self.client()?
             .request(
                 "_acpmux/presets",
                 json!({"name": preset, "set": {"systemPrompt": text}}),
             )
-            .map(|_| ())
+            .map(|_| {
+                self.prompt_hashes
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(preset.to_owned(), Some(sha));
+            })
             .map_err(|e| format!("setting the system prompt of preset {preset}: {e}"))
     }
 }

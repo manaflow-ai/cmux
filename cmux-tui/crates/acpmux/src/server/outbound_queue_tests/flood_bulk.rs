@@ -75,7 +75,7 @@ async fn flood_bulk_cheap_reads_answer_while_four_replays_hold_the_link() {
     )
     .await
     .unwrap();
-    let first = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+    let first = crate::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
     assert!(first.contains("\"id\":1"), "{first}");
     let conn = conn_named(&name).await;
 
@@ -112,7 +112,7 @@ async fn flood_bulk_cheap_reads_answer_while_four_replays_hold_the_link() {
     let (mut replayed, mut ahead, mut late) = (0usize, 0usize, Vec::new());
     let mut answered = 0;
     while replayed < REPLAYS * LINES_PER_REPLAY || answered < READS {
-        let line = tokio::time::timeout(Duration::from_secs(60), rx.recv())
+        let line = crate::timeout(Duration::from_secs(60), rx.recv())
             .await
             .expect("the replays and answers keep coming")
             .expect("the connection stays open");

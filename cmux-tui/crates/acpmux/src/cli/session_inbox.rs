@@ -126,7 +126,7 @@ pub async fn run(
     // under load) leaves it out after [`SENT_WAIT`] rather than holding the inbox read.
     let sent = match thread {
         Some(_) => None,
-        None => tokio::time::timeout(
+        None => crate::timeout(
             SENT_WAIT,
             client.request(
                 method::MUX_SEND_STATUS,
