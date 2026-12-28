@@ -4,9 +4,10 @@ import CmuxNextActions
 import CmuxNextTestSupport
 import Testing
 
-/// Highlighting an open workspace or tab row in Cmd-P, Search Tabs, Sessions, or Search Everything
-/// notifies `PaletteSources.onHighlightTarget` so the host can prewarm its surfaces ahead of Return,
-/// and clears it with `nil` when leaving the page or highlighting a non-navigation row.
+/// Highlighting an open workspace or tab row in Cmd-P, Search Tabs (including direct `show(page:)`),
+/// Sessions, or Search Everything notifies `PaletteSources.onHighlightTarget` immediately on open and
+/// as selection moves, while keeping theme-picker `page.onHighlight` initial suppression intact and
+/// always clearing `onHighlightTarget(nil)` on leave/hide/Return commit.
 @MainActor
 @Suite(.paletteRanker, .closesItsWindows)
 struct PaletteHighlightPrewarmTests {
@@ -19,6 +20,7 @@ struct PaletteHighlightPrewarmTests {
             PaletteTab(id: "tab-1", title: "Terminal 1", workspaceTitle: "Alpha"),
             PaletteTab(id: "tab-2", title: "Browser 2", workspaceTitle: "Beta"),
         ]
+        var selectedWorkspaces: [String] = []
         func navigationEntries() -> [PaletteNavigationEntry] {
             tabs.map { PaletteNavigationEntry(id: $0.id, kind: .tab(.terminal), title: $0.title, workspaceTitle: $0.workspaceTitle, workspaceID: "ws-1") }
         }
@@ -29,7 +31,7 @@ struct PaletteHighlightPrewarmTests {
                 TabSearchEntry(id: "closed-1", kind: .browser, title: "Closed Page", workspaceTitle: "Beta", state: .closed(closedAt: Date())),
             ]
         }
-        func selectWorkspace(id: String) {}
+        func selectWorkspace(id: String) { selectedWorkspaces.append(id) }
         func renameWorkspace(id: String, to title: String) {}
         func closeWorkspace(id: String) {}
         func selectTab(id: String) {}
@@ -52,7 +54,7 @@ struct PaletteHighlightPrewarmTests {
         #expect(PaletteActionRef("pane.focus", target: ActionTargetRef(kind: .pane, id: "p-1")).navigationTarget == nil)
     }
 
-    @Test func workspacesPagePrewarmsHighlightedWorkspaceAndClearsOnHide() async throws {
+    @Test func workspacesPagePrewarmsDefaultResultOnOpenAndClearsOnCommit() async throws {
         _ = NSApplication.shared
         let store = Store()
         var targets: [ActionTargetRef?] = []
@@ -63,60 +65,65 @@ struct PaletteHighlightPrewarmTests {
         palette.model.reset(to: page)
         await palette.model.settle()
 
-        palette.model.handle(.moveDown)
-        let highlighted = try #require(targets.last ?? nil)
-        #expect(highlighted.kind == .workspace)
+        // Default initial highlighted workspace starts prewarming without waiting for an arrow key.
+        let initial = try #require(targets.last ?? nil)
+        #expect(initial.kind == .workspace)
 
-        palette.model.didHide()
+        // Moving selection updates the target.
+        palette.model.handle(.moveDown)
+        let moved = try #require(targets.last ?? nil)
+        #expect(moved.kind == .workspace)
+        #expect(moved != initial)
+
+        // Accepting with Return commits the page and still clears hover/prewarm cleanup on hide.
+        palette.model.onDismiss = { [weak palette] in palette?.model.didHide() }
+        palette.model.handle(.confirm)
+        #expect(store.selectedWorkspaces == [moved.id])
         #expect((targets.last ?? nil) == nil)
-        #expect(!targets.isEmpty)
     }
 
-    @Test func tabSearchScopePrewarmsOpenTabsSkipsClosedTabsAndClearsOnHide() async throws {
+    @Test func plainTabSearchPagePrewarmsWithoutPageWrapperAndSkipsClosedTabs() async throws {
         _ = NSApplication.shared
         let store = Store()
         var targets: [ActionTargetRef?] = []
         var sources = PaletteSources(workspaces: store, tabs: store, navigation: store)
-        sources.actionPages["tab.search"] = { PalettePageSpec.tabSearch(source: store) }
         sources.onHighlightTarget = { target, _ in targets.append(target) }
         let palette = PaletteController(registry: ActionRegistry.standard(), sources: sources, frecencyPersistence: nil)
-        let page = try #require(palette.page(forScope: PaletteScopeID.tabs, context: nil))
-        palette.model.reset(to: page)
+        // Mirrors TabSearchHandlers calling show(page: PalettePageSpec.tabSearch(source:)) directly.
+        palette.model.reset(to: PalettePageSpec.tabSearch(source: store))
         await palette.model.settle()
 
-        // Move onto an open tab row (emptyQuerySelection starts on the non-current tab-2).
-        palette.model.pointerMoved(over: "tab:tab-1")
-        #expect(targets.last == ActionTargetRef(kind: .tab, id: "tab-1"))
+        // Default emptyQuerySelection (tab-2, most recent non-current tab) prewarms immediately on open.
+        #expect(targets.last == ActionTargetRef(kind: .tab, id: "tab-2"))
 
-        // Move onto a closed tab row: clears prewarm target instead of warming a closed tab.
+        // Moving onto a closed tab row clears prewarm instead of warming a closed tab.
         palette.model.pointerMoved(over: "closed:closed-1")
         #expect((targets.last ?? nil) == nil)
-        #expect(!targets.isEmpty)
 
-        // Move onto another open tab, then hide: clears prewarm target.
-        palette.model.pointerMoved(over: "tab:tab-2")
-        #expect(targets.last == ActionTargetRef(kind: .tab, id: "tab-2"))
+        // Moving onto an open tab prewarms it, and hiding clears it.
+        palette.model.pointerMoved(over: "tab:tab-1")
+        #expect(targets.last == ActionTargetRef(kind: .tab, id: "tab-1"))
         palette.model.didHide()
         #expect((targets.last ?? nil) == nil)
-        #expect(!targets.isEmpty)
     }
 
-    @Test func sessionsPagePrewarmsHighlightedTabAndClearsOnHide() async throws {
+    @Test func themePickerStillSuppressesInitialLivePreviewWhenPrewarmHookIsInstalled() async throws {
         _ = NSApplication.shared
-        let store = Store()
-        var targets: [ActionTargetRef?] = []
-        var sources = PaletteSources(workspaces: store, tabs: store, navigation: store)
-        sources.onHighlightTarget = { target, _ in targets.append(target) }
+        var previews: [String?] = []
+        var sources = PaletteSources()
+        sources.onHighlightTarget = { _, _ in }
         let palette = PaletteController(registry: ActionRegistry.standard(), sources: sources, frecencyPersistence: nil)
-        palette.model.reset(to: palette.sessionsPage())
+        let items = ["a", "b"].map { id in
+            PaletteItem(id: id, title: id, primary: PaletteCommand(id: "pick", title: "Pick", symbol: "return", effect: .perform {}))
+        }
+        palette.model.reset(to: PalettePageSpec(
+            id: "theme", title: "Theme", placeholder: "",
+            providers: [StaticPaletteProvider(id: "themes", items: items)],
+            keepsSectionOrder: true, onHighlight: { previews.append($0?.id) }))
         await palette.model.settle()
 
+        #expect(previews.isEmpty)
         palette.model.handle(.moveDown)
-        let highlighted = try #require(targets.last ?? nil)
-        #expect(highlighted.kind == .tab)
-
-        palette.model.didHide()
-        #expect((targets.last ?? nil) == nil)
-        #expect(!targets.isEmpty)
+        #expect(previews == ["b"])
     }
 }

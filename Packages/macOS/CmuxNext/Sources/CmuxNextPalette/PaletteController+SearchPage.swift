@@ -32,7 +32,7 @@ extension PaletteController {
         var page = PalettePageSpec(id: "sessions", title: PaletteStrings.scopeSessions, placeholder: PaletteStrings.sessionsPlaceholder,
                                    symbol: "text.bubble", providers: providers, showsRecent: true, scope: PaletteScopeID.sessions)
         page.contributedAnswers = chats.answers
-        return previewingActions(page)
+        return page
     }
 
     /// Search (scope `search`, the sidebar's Search button;
