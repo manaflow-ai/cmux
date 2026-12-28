@@ -25,8 +25,11 @@ fn inflate_utf8(packed: &[u8], raw_len: usize) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-fn key_index() -> &'static [(&'static str, &'static str)] {
-    static KEYS: OnceLock<Box<[(&'static str, &'static str)]>> = OnceLock::new();
+type KeyPair = (&'static str, &'static str);
+type EntryRow = (&'static str, &'static str, [&'static str; LOCALE_COUNT]);
+
+fn key_index() -> &'static [KeyPair] {
+    static KEYS: OnceLock<Box<[KeyPair]>> = OnceLock::new();
     KEYS.get_or_init(|| {
         if ROW_COUNT == 0 {
             return Box::new([]);
@@ -118,8 +121,7 @@ fn fill(format: &str, arg: &str) -> String {
 
 /// Every string, as (table, key, its value in each of [`LOCALES`]).
 pub fn entries() -> impl Iterator<Item = (&'static str, &'static str, &'static [&'static str])> {
-    static ALL: OnceLock<Box<[(&'static str, &'static str, [&'static str; LOCALE_COUNT])]>> =
-        OnceLock::new();
+    static ALL: OnceLock<Box<[EntryRow]>> = OnceLock::new();
     let rows = ALL.get_or_init(|| {
         let keys = key_index();
         let cols: [&'static [&'static str]; LOCALE_COUNT] =
