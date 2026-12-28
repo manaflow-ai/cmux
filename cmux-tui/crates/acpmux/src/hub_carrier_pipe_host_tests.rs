@@ -503,7 +503,7 @@ impl NearDaemon {
         let dial = Dial::new(self.socket.clone(), params);
         let (host, pending) = (host.to_owned(), pending.to_vec());
         let hop = tokio::spawn(async move {
-            let _ = hold_dialed_on(&host, cli, pending, dial, first).await;
+            let _ = hold_dialed_on(&host, cli, pending, dial, first, BOUND).await;
         });
         self.tasks.lock().unwrap().push(hop);
     }
@@ -694,6 +694,9 @@ async fn a_dialed_pipe_lives_through_its_dialing_daemon_restarting() {
 /// is only in flight (its sender closed its copy, the host has not read the header yet) is taken
 /// for garbage when any other unix socket closes, and flushed: the host then read the client's end
 /// after the pending bytes, so an ssh session lost what its client had sent, or hung.
+///
+/// The loss this guards can fail this test only on macOS: Linux keeps an in-flight socket whole,
+/// so a pass there says nothing about it. Run it on a Mac after a change to the hand-over.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_handed_client_is_whole_though_other_sockets_close_before_the_host_takes_it() {
     use std::io::{Read as _, Write as _};
@@ -708,7 +711,7 @@ async fn a_handed_client_is_whole_though_other_sockets_close_before_the_host_tak
     let dial = Dial::new(dir.path().join("acpmux.sock"), serde_json::json!({}));
     let (first, mut far) = tokio::io::duplex(1024);
     let daemon = tokio::spawn(async move {
-        let _ = hold_dialed_on(&socket, cli, b"pending".to_vec(), dial, first).await;
+        let _ = hold_dialed_on(&socket, cli, b"pending".to_vec(), dial, first, BOUND).await;
     });
     let hello = [7u8; HANDSHAKE_LEN];
     let host = tokio::task::spawn_blocking(move || {
@@ -742,6 +745,55 @@ async fn a_handed_client_is_whole_though_other_sockets_close_before_the_host_tak
     assert_eq!(app.read(&mut [0u8; 1]).expect("the daemon still held the client"), 0);
     drop(conn);
     tokio::time::timeout(BOUND, daemon).await.expect("the daemon's half hung").unwrap();
+}
+
+/// A client handed to a dial host that `host` plays, given `wait` to take it. After `host` has the
+/// connection to the daemon: the daemon's half ends, and the circuit and the client read the end.
+async fn untaken_client(wait: Duration, host: impl FnOnce(std::os::unix::net::UnixStream)) {
+    use std::io::Read as _;
+    let ends = Duration::from_secs(5);
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("pipe-host-dial.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let (mut app, cli) = std::os::unix::net::UnixStream::pair().unwrap();
+    app.set_read_timeout(Some(ends)).unwrap();
+    let dial = Dial::new(dir.path().join("acpmux.sock"), serde_json::json!({}));
+    let (first, mut far) = tokio::io::duplex(1024);
+    let daemon = tokio::spawn(async move {
+        let _ = hold_dialed_on(&socket, cli, b"pending".to_vec(), dial, first, wait).await;
+    });
+    let (conn, _) = tokio::task::spawn_blocking(move || listener.accept()).await.unwrap().unwrap();
+    host(conn);
+    tokio::time::timeout(ends, daemon).await.expect("the daemon's half hung").unwrap();
+    let far_end = tokio::time::timeout(ends, far.read(&mut [0u8; 1])).await;
+    assert_eq!(far_end.expect("the circuit was kept").unwrap(), 0);
+    let app_end = tokio::task::spawn_blocking(move || app.read(&mut [0u8; 1])).await.unwrap();
+    assert_eq!(app_end.expect("the client was kept"), 0);
+}
+
+/// A dial host that hangs before the pipe's handshake keeps nothing open past the wait: not the
+/// client, whose descriptor it never read, nor the circuit, nor the connection to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_that_hangs_before_its_handshake_keeps_no_client() {
+    use std::io::Read as _;
+    let mut hung = None;
+    untaken_client(Duration::from_millis(200), |conn| hung = Some(conn)).await;
+    let mut conn = hung.unwrap();
+    conn.set_nonblocking(true).unwrap();
+    let mut left = Vec::new();
+    conn.read_to_end(&mut left).expect("the daemon kept its connection to the host");
+    assert!(left.ends_with(b"\npending"));
+}
+
+/// A dial host that dies with the client, before the pipe's handshake, ends the pipe at once: the
+/// wait is far longer than this test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_host_that_dies_before_its_handshake_ends_the_pipe_at_once() {
+    untaken_client(Duration::from_secs(600), |conn| {
+        let (_, cli) = read_header_blocking(&conn).unwrap();
+        assert!(cli.is_some(), "the host had the client");
+    })
+    .await;
 }
 
 /// A daemon at `socket` that lists `ids` (None: it knows no `initialize`) and serves a circuit only

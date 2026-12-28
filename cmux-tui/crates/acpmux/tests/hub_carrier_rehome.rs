@@ -352,6 +352,55 @@ async fn hub_carrier_registers_on_and_dials_the_nearest_placed_relay() {
     assert_eq!(b.stats().rehomes.load(Ordering::Relaxed), 0);
 }
 
+/// One dialer that starts on the platform's relay, because the host is not yet on the placed one,
+/// moves to the placed relay when the platform's dies: the same carrier, with no restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn hub_carrier_a_dialer_on_the_platforms_relay_moves_to_the_placed_one_when_it_dies() {
+    let _ = HERMETIC;
+    let (platform, placed) = (relay().await, relay().await);
+    let (key_a, key_b) = (random_key(), random_key());
+    let timings = Timings {
+        control: Duration::from_secs(3),
+        handshake: Duration::from_secs(3),
+        peer_join: Duration::from_secs(2),
+        ..Timings::default()
+    };
+    let tickets = |peer: &[u8; 32]| PlacedTickets {
+        relay: platform.route(),
+        placed: placed.route(),
+        peers: vec![public(peer)],
+    };
+    let dialer = || HubCarrier::new(Arc::new(tickets(&key_b)), key_a, timings);
+    // The placed relay takes a connect, so it measures nearest, but serves nobody yet.
+    placed.kill();
+    let b = HubCarrier::new(Arc::new(tickets(&key_a)), key_b, timings);
+    let _serving = b.serve(echo_server().await);
+    let b_key = public(&key_b);
+    until_serving(&b, &platform.route(), Duration::from_secs(15)).await;
+    let a = dialer();
+    first_echo(&a, &b_key, Duration::from_secs(15)).await.expect("first echo");
+    assert_eq!(a.relay_of(&b_key).as_deref(), Some(platform.route().as_str()));
+
+    // The placed relay comes back and B registers there: another dialer says when.
+    placed.revive();
+    let started = Instant::now();
+    loop {
+        let probe = dialer();
+        let echoed = echo_once(&probe, &b_key, Duration::from_secs(10)).await.is_ok();
+        if echoed && probe.relay_of(&b_key).as_deref() == Some(placed.route().as_str()) {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "B never came to the placed relay");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    platform.kill();
+    let gap = first_echo(&a, &b_key, Duration::from_secs(30)).await;
+    let gap = gap.expect("the dialer did not move to the placed relay");
+    assert_eq!(a.relay_of(&b_key).as_deref(), Some(placed.route().as_str()));
+    eprintln!("placed relay: a dialer moved to it {} ms after the kill", gap.as_millis());
+}
+
 /// A relay at its WebSocket limit: it answers every upgrade `503` with `Retry-After`, and counts
 /// the asks.
 async fn full_relay(retry_after: &'static str) -> (String, Arc<std::sync::atomic::AtomicU64>) {
