@@ -270,8 +270,7 @@ public final class JoinConsentModel {
             // the grant (checked again below).
             switch await services.confirmOwner(surface) {
             case .confirmed: break
-            case .cancelled: return refuse(JoinConsentStrings.confirmCancelled, "the device owner's confirm was cancelled or failed")
-            case .unavailable: return refuse(JoinConsentStrings.confirmUnavailable, "this Mac can't ask for Touch ID or the login password")
+            case let no: return refuse(JoinConsentStrings.notConfirmed(no), "the device owner's confirm: \(no)")
             }
         }
         let line: any JoinConsentLine

@@ -68,6 +68,11 @@ import Testing
             for _ in 0..<3 { told.buttonView(CmuxPersonConfirmation.otherWayID)?.performClick(nil) }
             for _ in 0..<5 { await Task.yield() }
             #expect(card.panel.dialogView === told, "a press drew the card again")
+            // The time left goes down in the same card.
+            why = "Try again now."
+            told.buttonView(CmuxPersonConfirmation.otherWayID)?.performClick(nil)
+            #expect(card.panel.dialogView === told, "a new text drew the card again")
+            #expect(told.errorLabel?.stringValue == why && told.spec.error == why)
             #expect(asked == 0)
             why = nil
             told.buttonView(CmuxPersonConfirmation.otherWayID)?.performClick(nil)

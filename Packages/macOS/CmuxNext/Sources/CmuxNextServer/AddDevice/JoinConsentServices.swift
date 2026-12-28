@@ -3,8 +3,10 @@ import Foundation
 /// The device owner's answer to a grant's confirm (Touch ID or the login password).
 public enum JoinConsentConfirm: Sendable {
     case confirmed
-    /// The person cancelled, or the check failed.
+    /// The person pressed Cancel in the question.
     case cancelled
+    /// The question ended with no proof of the person (``OwnerAnswer/failed``).
+    case failed
     /// This Mac can't ask (no login password, a policy error): nothing is granted.
     case unavailable
 }

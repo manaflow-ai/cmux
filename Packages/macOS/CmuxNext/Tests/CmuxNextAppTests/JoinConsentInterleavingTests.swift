@@ -190,7 +190,7 @@ import Testing
         world.early = { Bool.random(using: &timing) }
         // The device owner confirms most grants, cancels some, and on some Macs can't be asked.
         var owner = Seeded(state: seed &+ 0x0A11)
-        world.confirmAnswer = { [JoinConsentConfirm.confirmed, .confirmed, .confirmed, .cancelled, .unavailable].randomElement(using: &owner)! }
+        world.confirmAnswer = { [JoinConsentConfirm.confirmed, .confirmed, .confirmed, .cancelled, .failed, .unavailable].randomElement(using: &owner)! }
         let model = world.model!
         await model.refresh()
         model.refused(JoinConsentRefusal(requester: "Studio", surface: .screen))

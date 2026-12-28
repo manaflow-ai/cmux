@@ -16769,6 +16769,138 @@
         }
       }
     },
+    "devices.join.confirmFailed": {
+      "comment": "On the consent card or beside the switch: the Touch ID or password question ended without proving the person (a wrong finger or password, or macOS took it away). Nothing was allowed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch ID or your password did not confirm it's you, so nothing was allowed. Try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم يؤكد Touch ID أو كلمة السر أنك أنت، لذا لم يُسمح بأي شيء. أعد المحاولة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID ili lozinka nisu potvrdili da ste to vi, pa ništa nije dozvoljeno. Pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID eller din adgangskode bekræftede ikke, at det er dig, så intet blev tilladt. Prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID oder dein Passwort hat nicht bestätigt, dass du es bist, daher wurde nichts erlaubt. Versuche es noch einmal."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID o la contraseña no confirmaron que eres tú, así que no se permitió nada. Inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID ou votre mot de passe n'a pas confirmé que c'est vous, rien n'a donc été autorisé. Réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID o la password non hanno confermato che sei tu, quindi non è stato consentito nulla. Riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch IDまたはパスワードで本人確認ができなかったため、何も許可されませんでした。やり直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID ឬពាក្យសម្ងាត់របស់អ្នកមិនបានបញ្ជាក់ថាជាអ្នកទេ ដូច្នេះគ្មានអ្វីត្រូវបានអនុញ្ញាតទេ។ សូមព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID 또는 암호로 본인임을 확인하지 못해 아무것도 허용되지 않았습니다. 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID eller passordet bekreftet ikke at det er deg, så ingenting ble tillatt. Prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID lub hasło nie potwierdziło, że to Ty, więc na nic nie zezwolono. Spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Touch ID ou a senha não confirmou que é você, então nada foi permitido. Tente de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID или пароль не подтвердили, что это вы, поэтому ничего не разрешено. Повторите попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID หรือรหัสผ่านไม่ได้ยืนยันว่าเป็นคุณ จึงไม่มีการอนุญาตใดๆ ลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID veya parolanız siz olduğunuzu doğrulamadı, bu yüzden hiçbir şeye izin verilmedi. Yeniden deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID або пароль не підтвердили, що це ви, тож нічого не дозволено. Спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID hoặc mật khẩu không xác nhận được đó là bạn nên không có gì được cho phép. Hãy thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "触控 ID 或密码未能确认是你本人，因此未允许任何操作。请再试一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID 或密碼未能確認是你本人，因此未允許任何操作。請再試一次。"
+          }
+        }
+      }
+    },
     "devices.join.acpmuxRefused": {
       "extractionState": "manual",
       "localizations": {

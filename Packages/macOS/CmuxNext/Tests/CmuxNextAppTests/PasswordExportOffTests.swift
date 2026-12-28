@@ -25,9 +25,9 @@ struct PasswordExportOffTests {
             return true
         }
 
-        func authenticate(reason: String) async -> Bool {
+        func authenticate(reason: String) async -> OwnerAnswer {
             asked.append("authenticate")
-            return true
+            return .yes
         }
 
         func reveal(_ secret: SecretBytes, site: String, username: String, anchor: NSView?) async {}

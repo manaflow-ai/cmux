@@ -166,6 +166,7 @@ public final class ReadGrantAskModel {
             switch await services.confirmOwner(shown) {
             case .confirmed: break
             case .cancelled: return refuse(ReadGrantAskStrings.confirmCancelled)
+            case .failed: return refuse(JoinConsentStrings.confirmFailed)
             case .unavailable: return refuse(ReadGrantAskStrings.confirmUnavailable)
             }
         }

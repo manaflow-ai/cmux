@@ -18,7 +18,7 @@ extension PageCallContext {
     /// Accessibility press alone changes none of them.
     @MainActor public func requirePerson(for settings: [SettingDescriptor]?, on page: String, backs: (@MainActor (TimeInterval) -> Bool)?,
                                          refusal: PageError, gate: PageWideningGate,
-                                         confirm: (@MainActor (String) async -> Bool)?) async throws {
+                                         confirm: (@MainActor (String) async -> OwnerAnswer)?) async throws {
         let guarded = settings?.filter(\.isProtected)
         if let guarded, guarded.isEmpty { return }
         do { try requirePerson(on: page, backs: backs, refusal: refusal) } catch {
@@ -34,7 +34,7 @@ extension PageWideningGate {
     /// The app's writes outside the page (a menu, the palette, a dialog) ask through this gate too: `personGate` gets
     /// `owner`'s answer (Touch ID or the login password), or during the wait a no and the reason as a toast in `window`.
     public func answer(for personGate: SettingsPersonGate, in window: @escaping @MainActor () -> NSWindow?,
-                       owner: @escaping @MainActor (String) async -> Bool) {
+                       owner: @escaping @MainActor (String) async -> OwnerAnswer) {
         personGate.ask = { [weak self] reason in
             guard let self else { return false }
             if let why = ownerWaits {

@@ -165,3 +165,10 @@ extension CmuxDialogView {
         return view
     }
 }
+
+extension CmuxDialogView {
+    /// The line that shows ``CmuxDialogSpec/error``.
+    var errorLabel: NSTextField? {
+        body.arrangedSubviews.first { $0.identifier?.rawValue == "cmux.dialog.error" } as? NSTextField
+    }
+}

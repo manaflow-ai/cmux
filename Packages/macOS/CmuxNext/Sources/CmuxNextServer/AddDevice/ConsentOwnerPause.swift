@@ -3,8 +3,9 @@ extension JoinConsentModel {
     /// device owner's own check, not again at once after a cancelled one.
     func answerByOwner() async {
         guard ask != nil, !writing else { return }
-        guard !ownerPause.waits else { return allowRefused(why: "a question soon after a cancelled one", saying: JoinConsentStrings.confirmWaits) }
-        ownerPause.ended(cancelled: await answer(allow: true) == JoinConsentStrings.confirmCancelled)
+        if let left = ownerPause.left { return allowRefused(why: "a question soon after a cancelled one", saying: JoinConsentStrings.confirmWaits(left)) }
+        let error = await answer(allow: true)
+        ownerPause.ended(error == nil ? .yes : error == JoinConsentStrings.confirmCancelled ? .cancelled : .failed)
     }
 }
 
@@ -12,7 +13,8 @@ extension ReadGrantAskModel {
     /// The card's other way, which any press may start (``JoinConsentModel/answerByOwner()``).
     func answerByOwner() async {
         guard ask != nil, !writing else { return }
-        guard !ownerPause.waits else { return allowRefused(why: "a question soon after a cancelled one", saying: JoinConsentStrings.confirmWaits) }
-        ownerPause.ended(cancelled: await answer(allow: true) == ReadGrantAskStrings.confirmCancelled)
+        if let left = ownerPause.left { return allowRefused(why: "a question soon after a cancelled one", saying: JoinConsentStrings.confirmWaits(left)) }
+        let error = await answer(allow: true)
+        ownerPause.ended(error == nil ? .yes : error == ReadGrantAskStrings.confirmCancelled ? .cancelled : .failed)
     }
 }

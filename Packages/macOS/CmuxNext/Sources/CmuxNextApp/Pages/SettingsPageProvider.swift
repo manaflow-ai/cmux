@@ -135,7 +135,7 @@ final class SettingsPageProvider: PageProvider {
                _ write: @escaping @MainActor (String, Bool) async -> String?) async throws -> String? {
         if on { try requirePersonsGesture(context) }
         var confirm: (@MainActor () async -> Bool)?
-        if let owner = ownerConfirm { confirm = { await owner.authenticate(reason: reason) } }
+        if let owner = ownerConfirm { confirm = { await owner.authenticate(reason: reason) == .yes } }
         return try await wideningGate.set("\(key) \(id)", on: on, confirm: confirm, refusal: Self.personOnly) { on, _ in
             return await write(id, on)
         }
@@ -486,7 +486,7 @@ final class SettingsPageProvider: PageProvider {
 
     /// SECURITY: a security setting (`descriptors` nil: Reset All) needs the person here (``PageCallContext/requirePerson(for:on:backs:refusal:gate:confirm:)``).
     func requirePerson(_ context: PageCallContext, for descriptors: [SettingDescriptor]? = nil) async throws {
-        var confirm: (@MainActor (String) async -> Bool)?
+        var confirm: (@MainActor (String) async -> OwnerAnswer)?
         if let owner = ownerConfirm { confirm = { await owner.authenticate(reason: $0) } }
         try await context.requirePerson(for: descriptors, on: PageDescriptor.settings.id, backs: personBacksGesture, refusal: Self.personOnly,
                                         gate: wideningGate, confirm: confirm)

@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextDesign
 @testable import CmuxNextServer
 import CmuxNextSettings
+import LocalAuthentication
 import Testing
 
 /// The join consent sheet for a person who presses buttons with no click.
@@ -79,17 +80,60 @@ import Testing
         var pause = OwnerQuestionPause(now: { clock })
         #expect(!pause.waits)
         for seconds in [10, 20, 40, 80, 160, 300, 300] {
-            pause.ended(cancelled: true)
+            pause.ended(.cancelled)
             clock += .seconds(seconds) - .milliseconds(1)
             #expect(pause.waits, "\(seconds) s")
             clock += .milliseconds(1)
             #expect(!pause.waits, "\(seconds) s")
         }
-        pause.ended(cancelled: false)
+        pause.ended(.yes)
         #expect(!pause.waits)
-        pause.ended(cancelled: true)
+        pause.ended(.cancelled)
         clock += .seconds(10)
         #expect(!pause.waits, "it starts again at 10 s")
+    }
+
+    /// Only the person's Cancel starts the wait: a wrong finger, or macOS or cmux taking the question away, does not, nor
+    /// does it end the longer waits a program earned.
+    @Test func onlyACancelInTheQuestionStartsTheWait() {
+        #expect(OwnerAnswer.of(true, nil) == .yes)
+        #expect(OwnerAnswer.of(false, LAError(.userCancel)) == .cancelled)
+        for code in [LAError.Code.authenticationFailed, .systemCancel, .appCancel, .notInteractive, .passcodeNotSet, .invalidContext] {
+            #expect(OwnerAnswer.of(false, LAError(code)) == .failed, "\(code.rawValue)")
+        }
+        #expect(OwnerAnswer.of(false, nil) == .failed)
+        var clock = ContinuousClock.now
+        var pause = OwnerQuestionPause(now: { clock })
+        pause.ended(.failed)
+        #expect(!pause.waits)
+        pause.ended(.cancelled)
+        clock += .seconds(10)
+        pause.ended(.failed)
+        #expect(!pause.waits)
+        pause.ended(.cancelled)
+        #expect(pause.left == .seconds(20), "a failed question is no answer")
+    }
+
+    /// An hour with no cancelled question forgets the earlier ones.
+    @Test func aQuietHourStartsTheWaitAtTenSecondsAgain() {
+        var clock = ContinuousClock.now
+        var pause = OwnerQuestionPause(now: { clock })
+        for _ in 0..<7 { pause.ended(.cancelled) }
+        clock += .seconds(3599)
+        pause.ended(.cancelled)
+        #expect(pause.left == .seconds(300), "not yet an hour")
+        clock += .seconds(3600)
+        pause.ended(.cancelled)
+        #expect(pause.left == .seconds(10))
+    }
+
+    /// The time left in words, never less than it is: seconds in the last minute, whole minutes before.
+    @Test func theTimeLeftIsSaid() {
+        for (left, shown) in [(Duration.milliseconds(1), 1), (.milliseconds(9001), 10), (.seconds(59), 59), (.seconds(60), 60), (.seconds(61), 120), (.seconds(300), 300)] {
+            let text = Duration.seconds(shown).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
+            #expect(OwnerQuestionPause.text(left) == text)
+            #expect(SettingsSchema.protectedChangeWaits(left).contains(text) && JoinConsentStrings.confirmWaits(left).contains(text), "\(left)")
+        }
     }
 
     /// Presses the button that asks for Touch ID, as a program can, and lets the model finish.
