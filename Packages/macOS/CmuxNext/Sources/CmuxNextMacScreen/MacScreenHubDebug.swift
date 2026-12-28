@@ -257,12 +257,6 @@ extension MacScreenPages {
         ]
     }
 }
-#else
-extension MacScreenPages {
-    public func registerDeviceHubDebug(on router: ControlRouter?, settings: MacScreenDevicesSettings?,
-                                openTab: @escaping @MainActor (MacScreenRecord, String?) -> String?) {}
-}
-
 @concurrent
 private nonisolated func readMacScreenSecretFile(at path: String) async -> [String: String]? {
     // concurrency-allow: @concurrent: runs on the global executor, never the main actor.
@@ -273,5 +267,10 @@ private nonisolated func readMacScreenSecretFile(at path: String) async -> [Stri
 @concurrent
 private nonisolated func decodeMacScreenSettingsRun(from params: JSONValue) async throws -> MacScreenDevicesSettings.Run {
     try JSONCoders.decode(MacScreenDevicesSettings.Run.self, from: Data(params.compactText.utf8))
+}
+#else
+extension MacScreenPages {
+    public func registerDeviceHubDebug(on router: ControlRouter?, settings: MacScreenDevicesSettings?,
+                                openTab: @escaping @MainActor (MacScreenRecord, String?) -> String?) {}
 }
 #endif
