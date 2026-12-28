@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { translate, useT, type StringKey, type Translate } from "../i18n";
 import type { HeaderCheck, HeaderPullRequest } from "./headerState";
 import { readyToMerge } from "./pullRequestMergeModel";
@@ -121,6 +121,25 @@ export function prIdentityKey(
   return `${prIdentityPart(scope)}|${prIdentityPart(url)}|${number}|${prIdentityPart(headSha)}`;
 }
 
+const IDLE_MERGING: Merging = { step: "idle" };
+
+type PullRequestTarget = { identity: string; state: Merging };
+
+function createPullRequestTargetTracker() {
+  let current: PullRequestTarget | undefined;
+  return {
+    forIdentity(identity: string): PullRequestTarget {
+      if (!current || current.identity !== identity) {
+        current = { identity, state: IDLE_MERGING };
+      }
+      return current;
+    },
+    setState(target: PullRequestTarget, next: Merging) {
+      target.state = next;
+    },
+  };
+}
+
 /// Each target generation owns its completions, including A → B → A. Synchronous clicks see
 /// pending immediately. DOM/native switches share this operation instead of mounting a new one.
 export function usePullRequestOps(
@@ -131,24 +150,27 @@ export function usePullRequestOps(
 ): PullRequestOps {
   const actions = usePullRequestActions(pr, action, scope);
   const t = useT();
-  const [, changed] = useState(0);
+  const [record, setRecord] = useState<{ target: PullRequestTarget; state: Merging } | undefined>(undefined);
   const alive = useRef(true);
   const identity = pr ? prIdentityKey(scope, pr.url, pr.number, actions.headSha ?? pr.headSha) : "";
-  const live = useRef({ identity, state: { step: "idle" } as Merging });
-  if (live.current.identity !== identity) live.current = { identity, state: { step: "idle" } };
-  const target = live.current;
+  const [targets] = useState(createPullRequestTargetTracker);
+  const target = targets.forIdentity(identity);
+  const live = useRef(target);
+  useLayoutEffect(() => {
+    live.current = target;
+  }, [target]);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
-  const set = (state: Merging) => {
+  const set = (next: Merging) => {
     if (!alive.current || live.current !== target) return;
-    target.state = state;
-    changed((n) => n + 1);
+    targets.setState(target, next);
+    setRecord({ target, state: next });
   };
-  const state = target.state;
+  const state = record?.target === target ? record.state : IDLE_MERGING;
   if (!pr || !merge) return { identity, merging: state, messages: [], ...actions };
   const displayed = actions.displayed ?? pr;
   const view = mergeView(displayed, state, t);
