@@ -10,7 +10,7 @@ use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::{Result, bail};
 use clap::Args;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 /// Default number of turn summaries when running bare `acpmux history SESSION`.
@@ -160,8 +160,8 @@ pub fn build_request(session_id: &str, args: &HistoryArgs) -> Result<Value> {
         bail!("--limit for packed history must be between 1 and 200");
     }
 
-    let mut params = json!({"sessionId": session_id});
-    let obj = params.as_object_mut().expect("json object");
+    let mut obj = Map::new();
+    obj.insert("sessionId".to_owned(), json!(session_id));
     if let Some(range) = &args.range {
         obj.insert("range".to_owned(), json!(range));
     }
@@ -213,17 +213,84 @@ pub fn build_request(session_id: &str, args: &HistoryArgs) -> Result<Value> {
     if args.fresh {
         obj.insert("fresh".to_owned(), json!(true));
     }
-    Ok(params)
+    Ok(Value::Object(obj))
+}
+
+/// Quote a CLI argument safely for POSIX shells without expanding `$`, backticks, spaces,
+/// quotes, or newlines.
+fn shell_quote(s: &str) -> String {
+    if !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'_' | b'-' | b'.' | b'/' | b':' | b'@' | b',' | b'+' | b'=')
+        })
+    {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for ch in s.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Extract the next `before` outline line number when an outline response has older turns.
+fn outline_next_before(answer: &Value, text: &str) -> Option<u64> {
+    let older = answer.get("olderTurns").and_then(Value::as_u64).unwrap_or(0);
+    if older > 0
+        && let Some(first_range) = answer
+            .get("turns")
+            .and_then(Value::as_array)
+            .and_then(|turns| turns.first())
+            .and_then(|t| t.get("range"))
+            .and_then(Value::as_str)
+        && let Some((_, span)) = first_range.rsplit_once('@')
+        && let Some((first, _)) = span.split_once('-')
+        && let Ok(n) = first.parse::<u64>()
+    {
+        return Some(n);
+    }
+    for line in text.lines().rev() {
+        if let Some((_, rest)) = line.rsplit_once("before=") {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(n) = digits.parse::<u64>() {
+                return Some(n);
+            }
+        }
+    }
+    None
 }
 
 /// Format CLI continuation flags for `_acpmux/history/read` pagination fields.
-pub fn format_text(session: &str, answer: &Value) -> String {
+pub fn format_text(args: &HistoryArgs, answer: &Value) -> String {
     let mut out = answer.get("text").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let session = shell_quote(&args.session);
     if let Some(next) = answer.get("nextOffset").and_then(Value::as_u64) {
         let seq = answer.get("seq").and_then(Value::as_u64).unwrap_or(0);
         let bytes = answer.get("bytes").and_then(Value::as_u64).unwrap_or(0);
         out.push_str(&format!(
             "\n[record {seq} is {bytes} bytes; continue: acpmux history {session} --seq {seq} --offset {next}]"
+        ));
+    }
+    if answer.get("mode").and_then(Value::as_str) == Some("outline")
+        && let Some(before) = outline_next_before(answer, &out)
+    {
+        let mut flags = vec!["--outline".to_owned(), format!("--before {before}")];
+        if args.compacted {
+            flags.push("--compacted".to_owned());
+        }
+        if let Some(limit) = args.limit {
+            flags.push(format!("--limit {limit}"));
+        }
+        out.push_str(&format!(
+            "\n[older turns remain; continue: acpmux history {session} {}]",
+            flags.join(" ")
         ));
     }
     if let Some(np) = answer.get("nextParams").and_then(Value::as_object) {
@@ -244,11 +311,11 @@ pub fn format_text(session: &str, answer: &Value) -> String {
         if let Some(arr) = np.get("kinds").and_then(Value::as_array) {
             let joined: Vec<&str> = arr.iter().filter_map(Value::as_str).collect();
             if !joined.is_empty() {
-                flags.push(format!("--kind {}", joined.join(",")));
+                flags.push(format!("--kind {}", shell_quote(&joined.join(","))));
             }
         }
         if let Some(s) = np.get("contains").and_then(Value::as_str) {
-            flags.push(format!("--contains {s:?}"));
+            flags.push(format!("--contains {}", shell_quote(s)));
         }
         if let Some(v) = np.get("limit").and_then(Value::as_u64) {
             flags.push(format!("--limit {v}"));
@@ -260,15 +327,27 @@ pub fn format_text(session: &str, answer: &Value) -> String {
             ));
         }
     } else if let Some(next) = answer.get("nextFromSeq").and_then(Value::as_u64) {
+        let mut flags = vec![format!("--from-seq {next}")];
         if let Some(to) = answer.get("toSeq").and_then(Value::as_u64) {
-            out.push_str(&format!(
-                "\n[more matching records remain; continue: acpmux history {session} --from-seq {next} --to-seq {to}]"
-            ));
-        } else {
-            out.push_str(&format!(
-                "\n[more matching records remain; continue: acpmux history {session} --from-seq {next}]"
-            ));
+            flags.push(format!("--to-seq {to}"));
         }
+        if !args.kinds.is_empty() {
+            let cleaned: Vec<&str> =
+                args.kinds.iter().map(|k| k.trim()).filter(|k| !k.is_empty()).collect();
+            if !cleaned.is_empty() {
+                flags.push(format!("--kind {}", shell_quote(&cleaned.join(","))));
+            }
+        }
+        if let Some(s) = &args.contains {
+            flags.push(format!("--contains {}", shell_quote(s)));
+        }
+        if let Some(limit) = args.limit {
+            flags.push(format!("--limit {limit}"));
+        }
+        out.push_str(&format!(
+            "\n[more matching records remain; continue: acpmux history {session} {}]",
+            flags.join(" ")
+        ));
     }
     out
 }
@@ -286,7 +365,7 @@ pub async fn run(client: Arc<Client>, args: HistoryArgs, json_out: bool) -> Resu
     if json_out {
         print_json(&answer);
     } else {
-        println!("{}", format_text(&args.session, &answer));
+        println!("{}", format_text(&args, &answer));
     }
     Ok(())
 }
@@ -415,32 +494,70 @@ mod tests {
     }
 
     #[test]
-    fn formats_cli_continuation_hints() {
+    fn formats_cli_continuation_hints_with_shell_safe_quoting() {
+        let args = HistoryArgs { session: "chat-1".into(), ..Default::default() };
         let paged = format_text(
-            "chat-1",
+            &args,
             &json!({
                 "text": "rec 1",
                 "nextParams": {
                     "fromSeq": 42,
                     "toSeq": 90,
                     "kinds": ["user_message"],
-                    "contains": "hi",
+                    "contains": "$HOME `id` two words\nline2",
                     "limit": 20
                 }
             }),
         );
         assert!(
-            paged.contains("acpmux history chat-1 --from-seq 42 --to-seq 90 --kind user_message --contains \"hi\" --limit 20"),
+            paged.contains(
+                "acpmux history chat-1 --from-seq 42 --to-seq 90 --kind user_message --contains '$HOME `id` two words\nline2' --limit 20"
+            ),
             "{paged}"
         );
 
+        let spaced = HistoryArgs {
+            session: "my chat '1'".into(),
+            contains: Some("$VAR".into()),
+            limit: Some(15),
+            ..Default::default()
+        };
+        let simple = format_text(&spaced, &json!({"text": "rec 1", "nextFromSeq": 55}));
+        assert!(
+            simple.contains(
+                "acpmux history 'my chat '\\''1'\\''' --from-seq 55 --contains '$VAR' --limit 15"
+            ),
+            "{simple}"
+        );
+
         let chunked = format_text(
-            "chat-1",
+            &args,
             &json!({"text": "part1", "seq": 7, "bytes": 90000, "nextOffset": 65536}),
         );
         assert!(chunked.contains("acpmux history chat-1 --seq 7 --offset 65536"), "{chunked}");
+    }
 
-        let simple = format_text("chat-1", &json!({"text": "rec 1", "nextFromSeq": 55}));
-        assert!(simple.contains("acpmux history chat-1 --from-seq 55"), "{simple}");
+    #[test]
+    fn formats_outline_continuation_preserving_compacted_and_limit() {
+        let args = HistoryArgs {
+            session: "my chat".into(),
+            outline: true,
+            compacted: true,
+            limit: Some(30),
+            ..Default::default()
+        };
+        let answer = json!({
+            "mode": "outline",
+            "turns": [{"range": "s@120-140", "at": 1, "records": 5, "ask": "hello"}],
+            "totalTurns": 50,
+            "olderTurns": 20,
+            "text": "# 1 of 50 turns\ns@120-140\t1\t5\thello\n# 20 older turns: ask again with before=120\n"
+        });
+        let rendered = format_text(&args, &answer);
+        assert!(
+            rendered
+                .contains("acpmux history 'my chat' --outline --before 120 --compacted --limit 30"),
+            "{rendered}"
+        );
     }
 }
