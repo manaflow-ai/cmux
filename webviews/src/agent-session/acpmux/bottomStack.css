@@ -44,8 +44,7 @@
     > .acpmux-dock:not([data-mask-required])::before {
     content: "";
     position: absolute;
-    inset: 0 var(--cv-inset-end, var(--cv-inset, max(18px, calc((100% - 760px) / 2)))) 0
-      var(--cv-inset, max(18px, calc((100% - 760px) / 2)));
+    inset: 0 var(--cv-inset-end, var(--cv-inset)) 0 var(--cv-inset);
     border-radius: var(--acpmux-composer-radius) var(--acpmux-composer-radius) 0 0;
     background:
       linear-gradient(var(--agent-page-bg), var(--agent-page-bg)),

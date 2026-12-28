@@ -8825,8 +8825,8 @@ a.cv-sha:focus-visible {
     display: block;
     height: var(--acpmux-fade-top, 24px);
     margin-bottom: calc(-1 * var(--acpmux-fade-top, 24px));
-    margin-left: var(--cv-inset, max(18px, calc((100% - 760px) / 2)));
-    margin-right: var(--cv-inset-end, var(--cv-inset, max(18px, calc((100% - 760px) / 2))));
+    margin-left: var(--cv-inset);
+    margin-right: var(--cv-inset-end, var(--cv-inset));
     pointer-events: none;
     --acpmux-top-veil: var(--cmux-surface-solid, var(--ds-color-surface));
     background: linear-gradient(
