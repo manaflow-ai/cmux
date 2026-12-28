@@ -47,9 +47,11 @@ public final class SettingsHarnesses {
     var usagePending: Set<String> = []
     /// Accounts whose usage read is running: a refresh meanwhile starts no second Codex for one.
     @ObservationIgnored var usageReading: Set<String> = []
-    /// When Claude plans were last read and for which `(id, home)` logins, to skip repeat CLI spawns.
+    /// When Claude plans were last read, for which `(id, home)` logins, and any active in-flight
+    /// read so overlapping refreshes coalesce onto one `claude auth status` run.
     @ObservationIgnored var claudePlansReadAt: ContinuousClock.Instant?
     @ObservationIgnored var claudePlanLogins: [String] = []
+    @ObservationIgnored var claudePlansInFlight: (id: UUID, key: String, task: Task<[String: String], Never>)?
     /// Accounts whose sign-in or sign-out was typed into a terminal tab: Settings coming forward reads
     /// them back (`focus`), as Accounts does for its logins.
     @ObservationIgnored var pendingLogins: Set<String> = []

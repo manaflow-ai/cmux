@@ -392,3 +392,62 @@ async fn kept_only_reports_fresh_for_in_memory_empty_cached_reply() {
         map.remove(&id);
     }
 }
+
+#[tokio::test]
+async fn claim_in_flight_observes_fresh_cache_under_lock_without_duplicate_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let id = format!("toctou-empty-test-{}", std::process::id());
+    let key = PathBuf::from(format!("/tmp/toctou-empty-test-{}", std::process::id()));
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+
+    // Leader claims slot, writes fresh empty entry to LAST before releasing IN_FLIGHT.
+    let (tx, guard) = match claim_in_flight(&key) {
+        InFlightClaim::Leader(tx, guard) => (tx, guard),
+        _ => panic!("expected Leader claim"),
+    };
+    assert!(matches!(claim_in_flight(&key), InFlightClaim::Follower(_)));
+    let now = Instant::now();
+    let entry = Read { at: now, at_ms: now_ms(), limits: Value::Null };
+    if let Ok(mut map) = LAST.lock() {
+        record_last(&mut map, key.clone(), entry.clone(), now);
+    }
+    let _ = tx.send(Some(Ok(entry)));
+    drop(guard);
+
+    // Caller arriving after its initial cache check missed now calls claim_in_flight: must see
+    // Cached(Null) instead of claiming a duplicate Leader slot.
+    match claim_in_flight(&key) {
+        InFlightClaim::Cached(read) => assert_eq!(read.limits, Value::Null),
+        _ => panic!("expected Cached claim after leader published to LAST"),
+    }
+
+    // And end-to-end: cached() with an empty reply runs the live reader zero additional times.
+    let runs = Arc::new(AtomicUsize::new(0));
+    let r = runs.clone();
+    let reply = cached(
+        &id,
+        key.clone(),
+        async move {
+            r.fetch_add(1, Ordering::SeqCst);
+            Ok(Value::Null)
+        },
+        no_fallback,
+    )
+    .await
+    .unwrap();
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    assert_eq!(reply["usageLimits"], Value::Null);
+
+    if let Ok(mut map) = LAST.lock() {
+        map.remove(&key);
+    }
+    if let Ok(mut map) = LAST_BY_ID.lock() {
+        map.remove(&id);
+    }
+}

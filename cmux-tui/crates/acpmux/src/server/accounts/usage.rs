@@ -219,14 +219,20 @@ fn last(key: &Path) -> Option<Read> {
 }
 
 enum InFlightClaim {
+    Cached(Read),
     Leader(tokio::sync::watch::Sender<Option<InFlightResult>>, InFlightGuard),
     Follower(InFlightRx),
 }
 
+/// Atomically claims leadership, attaches to an active leader, or returns a fresh cached entry
+/// published between the caller's initial cache check and acquiring [`IN_FLIGHT`].
 fn claim_in_flight(key: &Path) -> InFlightClaim {
     let mut map = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(rx) = map.get(key).cloned() {
         return InFlightClaim::Follower(rx);
+    }
+    if let Some(kept) = last(key).filter(|kept| kept.at.elapsed() < FRESH) {
+        return InFlightClaim::Cached(kept);
     }
     let (tx, rx) = tokio::sync::watch::channel(None);
     map.insert(key.to_path_buf(), rx);
@@ -289,10 +295,16 @@ where
     if let Some(kept) = kept_fresh(id, &key).await {
         return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
     }
-    // Singleflight: atomically claim leadership or attach to an existing in-flight read without
-    // holding the mutex across any `.await`.
-    let (tx, _guard) = loop {
+    // Singleflight: atomically claim leadership, attach to an existing in-flight read, or observe
+    // a fresh entry recorded while we awaited `kept_fresh`, without holding any mutex across `.await`.
+    let (tx, guard) = loop {
         match claim_in_flight(&key) {
+            InFlightClaim::Cached(kept) => {
+                if let Ok(mut by_id) = LAST_BY_ID.lock() {
+                    record_last(&mut by_id, id.to_owned(), kept.clone(), Instant::now());
+                }
+                return Ok(json!({"id": id, "usageLimits": kept.limits, "updatedAt": kept.at_ms}));
+            }
             InFlightClaim::Leader(tx, guard) => break (tx, guard),
             InFlightClaim::Follower(mut rx) => {
                 let outcome = loop {
@@ -345,10 +357,13 @@ where
             if let Ok(mut by_id) = LAST_BY_ID.lock() {
                 record_last(&mut by_id, id.to_owned(), entry.clone(), now);
             }
+            let _ = tx.send(Some(Ok(entry)));
+            // Release the IN_FLIGHT slot only after LAST/LAST_BY_ID hold the fresh entry so no
+            // concurrent caller can miss both IN_FLIGHT and LAST.
+            drop(guard);
             if !limits.is_null() {
                 keep(id, &limits, at_ms).await;
             }
-            let _ = tx.send(Some(Ok(entry)));
             Ok(json!({"id": id, "usageLimits": limits, "updatedAt": at_ms}))
         }
         // A read that fails (an idle Claude login's expired token, a Codex that did not answer)
@@ -356,6 +371,7 @@ where
         // chats saved, each marked stale with its time.
         Err(error) => {
             let _ = tx.send(Some(Err(error.clone())));
+            drop(guard);
             stale_or_error(id, &key, error, fallback).await
         }
     }

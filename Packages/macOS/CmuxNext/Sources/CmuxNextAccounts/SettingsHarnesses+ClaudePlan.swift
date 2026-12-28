@@ -79,6 +79,7 @@ extension SettingsHarnesses {
         guard let claude = claudeProgram, !logins.isEmpty else {
             claudePlansReadAt = nil
             claudePlanLogins = []
+            claudePlansInFlight = nil
             if !claudePlans.isEmpty { claudePlans = [:] }
             return
         }
@@ -88,14 +89,28 @@ extension SettingsHarnesses {
            loginKeys == claudePlanLogins {
             return
         }
-        let status = claudeStatus ?? { await ClaudeAuthStatus.run(claude: $0, home: $1) }
-        let plans = await withTaskGroup(of: (String, String?).self) { group in
-            for (id, home) in logins {
-                group.addTask { (id, await status(claude, home).flatMap(ClaudeAuthStatus.plan)) }
+        let requestKey = ([claude] + loginKeys).joined(separator: "\0")
+        let plans: [String: String]
+        if !recheck, let inFlight = claudePlansInFlight, inFlight.key == requestKey {
+            plans = await inFlight.task.value
+        } else {
+            let status = claudeStatus ?? { await ClaudeAuthStatus.run(claude: $0, home: $1) }
+            let task = Task<[String: String], Never> {
+                await withTaskGroup(of: (String, String?).self) { group in
+                    for (id, home) in logins {
+                        group.addTask { (id, await status(claude, home).flatMap(ClaudeAuthStatus.plan)) }
+                    }
+                    var found: [String: String] = [:]
+                    for await (id, plan) in group { found[id] = plan }
+                    return found
+                }
             }
-            var found: [String: String] = [:]
-            for await (id, plan) in group { found[id] = plan }
-            return found
+            let token = UUID()
+            claudePlansInFlight = (id: token, key: requestKey, task: task)
+            defer {
+                if claudePlansInFlight?.id == token { claudePlansInFlight = nil }
+            }
+            plans = await task.value
         }
         guard mine == generation else { return }
         claudePlansReadAt = .now
