@@ -6,8 +6,9 @@
 // a moment later earns "kept" instead of "moved" (Leo, 2026-10-26: "wait idk if that control b thing
 // worked"). One short line above the composer, in the pane's notice slot (NoticeSlot.tsx), leaves
 // on the next key or click, after a few seconds, with a newer request, or when the chat changes.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { StringKey } from "../i18n";
+import { useSessionScopedState } from "../useSessionScopedState";
 
 export type BackgroundNotice = "moved" | "kept" | "nothing" | "refused" | "timedOut" | "disconnected";
 
@@ -70,7 +71,7 @@ export function useBackgroundNotice(sessionId: string | undefined): {
   notice: BackgroundNotice | undefined;
   track(request: Promise<unknown> | undefined, stillForeground?: () => boolean): void;
 } {
-  const [notice, setNotice] = useState<BackgroundNotice | undefined>();
+  const [notice, setNotice] = useSessionScopedState<BackgroundNotice | undefined>(sessionId, undefined);
   const generation = useRef(0);
   const session = useRef(sessionId);
   // The pending move check: one at a time, cleared by a newer request, another chat or unmount.
@@ -83,7 +84,6 @@ export function useBackgroundNotice(sessionId: string | undefined): {
     session.current = sessionId;
     generation.current += 1;
     stopCheck();
-    setNotice(undefined);
   }, [sessionId, stopCheck]);
   useEffect(() => stopCheck, [stopCheck]);
   const track = useCallback(
@@ -108,7 +108,7 @@ export function useBackgroundNotice(sessionId: string | undefined): {
         (error: unknown) => settle({ error }),
       );
     },
-    [stopCheck],
+    [setNotice, stopCheck],
   );
   useEffect(() => {
     if (!notice) return;
@@ -125,6 +125,6 @@ export function useBackgroundNotice(sessionId: string | undefined): {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("pointerdown", clear, true);
     };
-  }, [notice]);
+  }, [notice, setNotice]);
   return { notice, track };
 }
