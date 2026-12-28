@@ -86,6 +86,7 @@ impl AttachBuilder {
             resume_generation: Optional::Missing,
             resume_max_bytes: Optional::Missing,
             resume_offset: Optional::Missing,
+            start: Optional::Missing,
             snapshot: Optional::Missing,
             snapshot_images: None,
             snapshot_local_history: None,

@@ -47,7 +47,7 @@ enum SurfaceHostReport {
             guard let key = row.pane.currentTabKey, let (tab, pane) = services.locateTab(key, onMachine: row.pane.daemon.machineID), tab.kind == .pty else { return nil }
             let daemon = services.daemon(for: pane)
             return Target(paneKey: row.status.paneKey, surface: tab.surface, terminalID: tab.terminalID?.rawValue,
-                          connection: daemon.connection, supported: daemon.supports(TerminalResourcesRequest.capability))
+                          connection: tab.dead || !daemon.store.hasLiveTree ? nil : daemon.connection, supported: daemon.supports(TerminalResourcesRequest.capability))
         }
     }
 

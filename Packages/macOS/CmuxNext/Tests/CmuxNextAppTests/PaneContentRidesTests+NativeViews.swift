@@ -25,7 +25,7 @@ extension PaneContentRidesTests {
         case "a remote terminal that is not attached":
             return (RemoteTerminalPlaceholderView(frame: .zero), [])
         case "a chat on another machine":
-            return (AgentTabElsewhereView(machine: "studio"), [])
+            return (AgentTabElsewhereView(message: "studio"), [])
         default:
             return (TabShownElsewhereView(message: "Shown in another window", action: "Show Here") {}, [])
         }

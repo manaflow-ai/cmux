@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+inline constexpr std::string_view kProtocolIrSha256 = "e3369ece8d96de6e44881af4303238c2a7479d385fd26e34ff646dd50c408940";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -1097,6 +1097,7 @@ struct AttachSurfaceRequest {
     std::optional<bool> snapshot_images{};
     std::optional<bool> snapshot_local_history{};
     Field<std::uint16_t> snapshot_version{};
+    Field<bool> start{};
     Field<Id> surface{};
     Field<std::uint64_t> viewer_backlog_bytes{};
     friend bool operator==(const AttachSurfaceRequest&, const AttachSurfaceRequest&) = default;

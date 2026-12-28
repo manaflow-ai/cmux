@@ -955,6 +955,7 @@ fn creation_attachment_identity_rejects_wrong_generation_and_terminal() {
     ] {
         let command = Command::AttachSurface {
             surface: Some(surface.id),
+            start: None,
             mode: None,
             cols: None,
             rows: None,
@@ -975,6 +976,7 @@ fn creation_attachment_identity_rejects_wrong_generation_and_terminal() {
     }
     let command = Command::AttachSurface {
         surface: None,
+        start: None,
         mode: None,
         cols: None,
         rows: None,
@@ -1022,6 +1024,7 @@ fn guarded_browser_attach_rejects_a_late_capability_upgrade() {
         client,
         Command::AttachSurface {
             surface: Some(surface.id),
+            start: None,
             mode: None,
             cols: None,
             rows: None,

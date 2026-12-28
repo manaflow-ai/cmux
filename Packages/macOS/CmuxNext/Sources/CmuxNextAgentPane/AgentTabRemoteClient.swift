@@ -192,9 +192,9 @@ extension AgentTabRemoteClient {
     /// `agent-session-trust` call on a fresh attachment to `tab()`, gated by `ownerLink` there.
     public static func trust(tab: @escaping TabSurface, reconnect: AgentSessionAttachClient.Reconnect?,
                              endpoint: @escaping AgentSessionAttachClient.EndpointProvider,
-                             ownerLink: AgentSessionAttachClient.OwnerLink?) -> RemoteAcpmuxWire.Trust {
+                             ownerLink: AgentSessionAttachClient.OwnerLink?, showOnly: AgentSessionShow? = nil) -> RemoteAcpmuxWire.Trust {
         { cwd, level, home in
-            try await once(tab: tab, reconnect: reconnect, endpoint: endpoint) { client in
+            try await once(tab: tab, reconnect: reconnect, showOnly: showOnly, endpoint: endpoint) { client in
                 try await client.trust(cwd: cwd, level: level, homeConfirmed: home, ownerLink: ownerLink)
             }
         }
@@ -205,19 +205,20 @@ extension AgentTabRemoteClient {
     /// `tab()`, gated there as its start is (the same owner answer, `vm_kind: "owner"`).
     public static func machineLogin(tab: @escaping TabSurface, reconnect: AgentSessionAttachClient.Reconnect?,
                                     endpoint: @escaping AgentSessionAttachClient.EndpointProvider,
-                                    ownerLink: AgentSessionAttachClient.OwnerLink?) -> RemoteAcpmuxWire.MachineLogin {
+                                    ownerLink: AgentSessionAttachClient.OwnerLink?, showOnly: AgentSessionShow? = nil) -> RemoteAcpmuxWire.MachineLogin {
         { op, fields in
-            try await once(tab: tab, reconnect: reconnect, endpoint: endpoint) { client in
+            try await once(tab: tab, reconnect: reconnect, showOnly: showOnly, endpoint: endpoint) { client in
                 try await client.machineLogin(op, fields, ownerLink: ownerLink)
             }
         }
     }
 
-    /// `work` on a fresh attachment to `tab()`, closed after, with the daemon's refusal as the pane's.
-    private static func once(tab: TabSurface, reconnect: AgentSessionAttachClient.Reconnect?,
+    /// `work` on a fresh attachment to `tab()`, closed after, with the daemon's refusal as the pane's. With `showOnly` (a tab of
+    /// another of the person's Macs) to the tab's number in the daemon run that the connection reached, or to none.
+    private static func once(tab: TabSurface, reconnect: AgentSessionAttachClient.Reconnect?, showOnly: AgentSessionShow?,
                              endpoint: @escaping AgentSessionAttachClient.EndpointProvider,
                              _ work: (AgentSessionAttachClient) async throws -> Data) async throws -> Data {
-        let client = AgentSessionAttachClient(surface: try await tab(), reconnect: reconnect, endpoint: endpoint)
+        let client = AgentSessionAttachClient(surface: try await tab(), reconnect: reconnect, showOnly: showOnly, endpoint: endpoint)
         let answer: Result<Data, any Error>
         do { answer = .success(try await AgentTabRemoteClient(client: client, mode: .attach).mapped { try await work(client) }) } catch { answer = .failure(error) }
         await client.close()

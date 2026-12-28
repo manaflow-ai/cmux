@@ -32,6 +32,16 @@ extension JoinedMachine {
     public nonisolated static func pageWaits(_ name: String) -> String { AddMachineStrings.pageWaits(name) }
     public nonisolated static var loadPage: String { AddMachineStrings.loadPage }
 
+    /// Why a chat or terminal of the Mac `name` waits here, and its button (``MachineWaitsView``).
+    public nonisolated static func chatWaits(_ name: String) -> String { AddMachineStrings.chatWaits(name) }
+    public nonisolated static var chatAsleep: String { AddMachineStrings.chatAsleep }
+    public nonisolated static var chatFolderProtected: String { AddMachineStrings.chatFolderProtected }
+    public nonisolated static var chatStateUnknown: String { AddMachineStrings.chatStateUnknown }
+    public nonisolated static var showChat: String { AddMachineStrings.showChat }
+    public nonisolated static func terminalWaits(_ name: String) -> String { AddMachineStrings.terminalWaits(name) }
+    public nonisolated static var savedScreenNeedsUpdate: String { AddMachineStrings.savedScreenNeedsUpdate }
+    public nonisolated static var restartTerminal: String { AddMachineStrings.restartTerminal }
+
     /// "Open <name>".
     public nonisolated var openTitle: String { AddMachineStrings.open(name) }
 

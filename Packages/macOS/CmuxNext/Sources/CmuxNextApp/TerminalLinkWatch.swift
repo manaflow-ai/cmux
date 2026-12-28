@@ -24,7 +24,7 @@ final class TerminalLinkWatch {
     private weak var model: TerminalSurfaceModel?
     private weak var session: TerminalSession?
     private let surface: SurfaceID
-    private var epoch: Int
+    private var epoch: Int, tree: Int? // tree: the last live one (``DaemonStore/hasLiveTree``), for a view that starts nothing
     private var dead: Bool
     private var stall: TerminalShellStall?
     /// The shell's folder last told to the store; only a new one is sent, so
@@ -43,7 +43,7 @@ final class TerminalLinkWatch {
         self.io = io
         self.session = session
         model = session.model
-        epoch = store.connectionEpoch
+        (epoch, tree) = (store.connectionEpoch, store.hasLiveTree ? store.liveTreeEpoch : nil)
         dead = store.tab(surface: surface)?.dead ?? false
         if dead { io.processExited() }
         stall = Self.shellStall(store.tab(surface: surface))
@@ -59,7 +59,7 @@ final class TerminalLinkWatch {
         guard !stopped, let store else { return }
         let surface = surface
         registration = CancellableTracking.track {
-            _ = store.connectionState
+            _ = store.connectionState; if io?.startsNothing == true { _ = store.hasLiveTree; _ = store.liveTreeEpoch }
             _ = store.tab(surface: surface)?.dead
             _ = store.tab(surface: surface)?.end
             _ = store.tab(surface: surface)?.terminalState
@@ -81,13 +81,13 @@ final class TerminalLinkWatch {
             // The daemon reported the terminal dead and now running (R41): a
             // dead report can be transient, so the view must leave "exited".
             io.processRevived()
-        } else if Self.isConnected(store.connectionState), nowEpoch != epoch {
-            io.reconnect()
+        } else if io.startsNothing ? store.hasLiveTree && store.liveTreeEpoch != tree : Self.isConnected(store.connectionState) && nowEpoch != epoch {
+            io.reconnect() // on another of the person's Macs only its new tree says whether the terminal still runs
         } else if stall != nil, nowStall == nil {
             // The shell is reachable again: a view whose attach failed meanwhile re-attaches.
             io.reconnect()
         }
-        epoch = nowEpoch
+        epoch = nowEpoch; if store.hasLiveTree { tree = store.liveTreeEpoch }
         dead = nowDead
         stall = nowStall
         session?.shellStall = nowStall

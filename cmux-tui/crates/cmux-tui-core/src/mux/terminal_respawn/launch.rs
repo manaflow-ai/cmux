@@ -60,7 +60,17 @@ impl Mux {
     /// of many terminals after a kill of everything run on their own threads
     /// and must not take turns on that lock for their rebuilds.
     pub(in crate::mux) fn previous_screen(&self, plan: &RespawnPlan) -> Option<TerminalReplay> {
-        let public_id = plan.public_id.as_str();
+        self.saved_screen(&plan.public_id, plan.screen_incarnation.as_deref())
+    }
+
+    /// [`Self::previous_screen`] of terminal `terminal`, whose lost incarnation is `incarnation`.
+    /// It only reads.
+    pub(in crate::mux) fn saved_screen(
+        &self,
+        terminal: &TerminalPublicId,
+        incarnation: Option<&str>,
+    ) -> Option<TerminalReplay> {
+        let public_id = terminal.as_str();
         // The respawned terminal's scrollback limit: a rebuild keeps as much
         // history as the terminal it seeds will hold.
         let scrollback =
@@ -70,14 +80,12 @@ impl Mux {
             // terminal.persistence.mode memory, or an incognito terminal: no
             // earlier screen comes from disk.
             if self.output_store.memory_only()
-                || self.output_store.is_private_in(&registry, &plan.public_id)
+                || self.output_store.is_private_in(&registry, terminal)
             {
                 return None;
             }
             match registry.terminal_exit_snapshot(public_id) {
-                Ok(Some(snapshot))
-                    if plan.screen_incarnation.as_deref() == Some(snapshot.generation.as_str()) =>
-                {
+                Ok(Some(snapshot)) if incarnation == Some(snapshot.generation.as_str()) => {
                     return Some(TerminalReplay {
                         cols: snapshot.cols,
                         rows: snapshot.rows,
@@ -85,21 +93,17 @@ impl Mux {
                     });
                 }
                 Ok(_) => {}
-                Err(error) => eprintln!(
-                    "cmux-tui: terminal {} exit replay is unreadable: {error:#}",
-                    plan.terminal_id
-                ),
+                Err(error) => {
+                    eprintln!("cmux-tui: terminal {public_id} exit replay is unreadable: {error:#}")
+                }
             }
         }
-        if let Some(screen) = self.output_store.previous_screen(&plan.public_id, scrollback) {
+        if let Some(screen) = self.output_store.previous_screen(terminal, scrollback) {
             return Some(screen);
         }
         let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
         registry.latest_checkpoint_terminal_replay(public_id).unwrap_or_else(|error| {
-            eprintln!(
-                "cmux-tui: terminal {} checkpoint replay is unreadable: {error:#}",
-                plan.terminal_id
-            );
+            eprintln!("cmux-tui: terminal {public_id} checkpoint replay is unreadable: {error:#}");
             None
         })
     }
@@ -201,6 +205,16 @@ fn usable_env(env: &[(String, String)]) -> Vec<(String, String)> {
         .filter(|(key, _)| terminfo_usable || (key != "TERM" && key != "TERMINFO"))
         .cloned()
         .collect()
+}
+
+/// The rows of the replayed screen as text, with no blank rows below them. None: a blank screen.
+pub(in crate::mux) fn screen_text(replay: &TerminalReplay) -> Option<String> {
+    let (cols, rows) = (replay.cols.max(1), replay.rows.max(1));
+    let mut term = ghostty_vt::Terminal::new(cols, rows, 1_000, Default::default()).ok()?;
+    term.vt_write(&replay.bytes);
+    let text = term.active_text().ok()?;
+    let text = text.trim_end();
+    (!text.trim().is_empty()).then(|| text.to_string())
 }
 
 /// Where a lost agent's live input frame sits on its replayed screen

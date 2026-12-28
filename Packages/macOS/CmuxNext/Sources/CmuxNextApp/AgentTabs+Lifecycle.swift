@@ -5,7 +5,8 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
-import Foundation
+import CmuxNextDesign
+import AppKit
 
 /// Opening agent chat tabs on the workspace store with zero wait, and letting their view state
 /// go when the store drops them (cmux-tui/spec/commands.md, new-conversation-tab).
@@ -338,22 +339,12 @@ extension AgentTabStore {
         return AgentPaneAdopt(harness: String(entry.key[..<colon]), agentSessionId: String(entry.key[entry.key.index(after: colon)...]))
     }
 
-    /// "This chat runs on <machine>" for tab `key`, whose session another Mac's acpmux runs.
-    func notice(for key: String) -> AgentTabElsewhereView? {
-        let scoped = tabKey(key)
-        if let notice = notices[scoped] { return notice }
-        guard let localHost, let (record, store) = record(for: scoped), record.host != localHost else { return nil }
-        let notice = AgentTabElsewhereView(machine: record.hostName)
-        notices[scoped] = notice
-        track(scoped.key, in: store, machine: scoped.machine)
-        return notice
-    }
-
-    func notice(for key: String, machine: String) -> AgentTabElsewhereView? {
+    /// "This chat runs on <machine>" for tab `key`, whose session another Mac's acpmux runs, or why it waits (``AgentTabContent``).
+    func notice(for key: String, machine: String) -> NSView? {
         let scoped = resolvedKey(AgentTabKey(machine: machine, key: key))
         if let notice = notices[scoped] { return notice }
         guard let localHost, let (record, store) = record(for: scoped), record.host != localHost else { return nil }
-        let notice = AgentTabElsewhereView(machine: record.hostName)
+        let notice = AgentTabElsewhereView(message: record.hostName.map(RemoteStrings.agentTabElsewhere) ?? RemoteStrings.agentTabElsewhereUnknown)
         notices[scoped] = notice
         track(scoped.key, in: store, machine: scoped.machine)
         return notice
@@ -385,7 +376,7 @@ extension AgentTabStore {
                 retirer.retire(view, keeping: newTabPages[scoped] == nil && !view.model.remoteChat && !view.model.neverPooled && view.model.shownSubagent == nil ? view.model.sessionId : nil)
             }
         }
-        notices[scoped] = nil
+        notices[scoped] = nil; showGates[scoped] = nil
         sessions[scoped] = nil
         newTabPages[scoped] = nil
         seeds[scoped] = nil

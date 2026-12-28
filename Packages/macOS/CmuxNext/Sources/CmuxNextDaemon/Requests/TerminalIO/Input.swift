@@ -82,8 +82,12 @@ public struct AttachSurfaceRequest: DaemonRequest {
         /// lists `shared-sizing-v1`.
         public var participant: String?
         public var sizeState: TerminalSizeState?
+        /// The answer to `start: false` of a tab whose shell waits to start: no stream, and the
+        /// rows of its last screen when that machine has them.
+        public var parked: Bool?
+        public var screen: String?
         enum CodingKeys: String, CodingKey {
-            case lease, participant
+            case lease, participant, parked, screen
             case sizeState = "size_state"
         }
     }
@@ -103,6 +107,8 @@ public struct AttachSurfaceRequest: DaemonRequest {
     /// The view restores local-history READYs at a resize
     /// (`terminal-snapshot-local-history-v1`).
     public var snapshotLocalHistory: Bool?
+    /// False: a parked tab stays parked (`attach-no-start-v1`).
+    public var start: Bool?
 
     /// - Parameter snapshotVersion: the viewer's GHOSTSNP version, or nil for
     ///   a byte replay.

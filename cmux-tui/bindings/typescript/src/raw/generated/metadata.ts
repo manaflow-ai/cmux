@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8" as const;
+export const SDK_IR_SHA256 = "e3369ece8d96de6e44881af4303238c2a7479d385fd26e34ff646dd50c408940" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -178,6 +178,10 @@ export const COMMAND_METADATA = {
       "snapshot_version": {
         "since": null,
         "capability": "terminal-snapshot-v1"
+      },
+      "start": {
+        "since": null,
+        "capability": "attach-no-start-v1"
       },
       "viewer_backlog_bytes": {
         "since": null,
@@ -18783,6 +18787,16 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "uint16"
+          }
+        },
+        "start": {
+          "capability": "attach-no-start-v1",
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "boolean"
           }
         },
         "surface": {

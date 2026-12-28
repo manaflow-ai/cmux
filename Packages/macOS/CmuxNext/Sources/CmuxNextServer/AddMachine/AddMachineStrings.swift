@@ -18,6 +18,14 @@ nonisolated enum AddMachineStrings {
     static func programAsks(_ name: String) -> String { String(format: s("joinedMac.programAsks", "A program asks to show the workspaces of %@ on this Mac."), name) }
     static func pageWaits(_ name: String) -> String { String(format: s("joinedMac.pageWaits", "This page is open on %@. It loads here only when you ask."), name) }
     static var loadPage: String { s("joinedMac.loadPage", "Load Page") }
+    static func chatWaits(_ name: String) -> String { String(format: s("joinedMac.chatWaits", "This chat is on %@."), name) }
+    static var chatAsleep: String { s("joinedMac.chatAsleep", "Its agent sleeps. Show Chat starts the agent there.") }
+    static var chatFolderProtected: String { s("joinedMac.chatFolderProtected", "Its folder is private on that Mac. Show Chat continues work that waits there.") }
+    static var chatStateUnknown: String { s("joinedMac.chatStateUnknown", "Its state could not be read. Show Chat can start the agent there.") }
+    static var showChat: String { s("joinedMac.showChat", "Show Chat") }
+    static func terminalWaits(_ name: String) -> String { String(format: s("joinedMac.terminalWaits", "This terminal does not run now on %@."), name) }
+    static var savedScreenNeedsUpdate: String { s("joinedMac.savedScreenNeedsUpdate", "To see its saved screen, update cmux on that Mac.") }
+    static var restartTerminal: String { s("joinedMac.restartTerminal", "Restart Terminal") }
 
     /// A step's name; a step this build does not know shows by its raw name.
     static func step(_ step: HostStep) -> String {

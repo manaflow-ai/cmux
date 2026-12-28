@@ -1060,6 +1060,7 @@ fn dispatch_command(
         }
         Command::AttachSurface {
             surface: surface_id,
+            start,
             mode,
             cols,
             rows,
@@ -1074,28 +1075,23 @@ fn dispatch_command(
             resume_generation,
             resume_max_bytes,
             snapshot,
-        } => {
-            // A sized attach is a size report: it starts (or renews) the lease before the size applies.
-            if let Some(surface) = surface_id.filter(|_| cols.is_some() && rows.is_some()) {
-                size_lease::renew_size_lease(mux, client, surface);
-            }
-            cmd_attach::attach_surface(
-                mux,
-                client,
-                writer,
-                surface_id,
-                mode,
-                cols,
-                rows,
-                expected_generation,
-                expected_terminal_id,
-                replay_history_rows,
-                output_coalesce_ms,
-                replay_history_start,
-                (hybrid_stream, hybrid_frame),
-                (resume_offset, resume_generation, resume_max_bytes),
-                snapshot,
-            )
-        }
+        } => cmd_attach::attach_surface(
+            mux,
+            client,
+            writer,
+            surface_id,
+            start != Some(false),
+            mode,
+            cols,
+            rows,
+            expected_generation,
+            expected_terminal_id,
+            replay_history_rows,
+            output_coalesce_ms,
+            replay_history_start,
+            (hybrid_stream, hybrid_frame),
+            (resume_offset, resume_generation, resume_max_bytes),
+            snapshot,
+        ),
     }
 }

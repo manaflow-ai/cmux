@@ -456,6 +456,12 @@
     {"case": "agentSessionContent", "wire": "agent-session-content-v1", "tier": "optional", "doc": [
       "Ordered ACP prompt blocks, including image and file content, on an owning connection."
     ]},
+    {"case": "agentSessionVisible", "wire": "agent-session-visible-v1", "tier": "optional", "doc": [
+      "`visible: false` on `agent-session-attach`: another Mac shows the chat, and no agent starts."
+    ]},
+    {"case": "attachNoStart", "wire": "attach-no-start-v1", "tier": "optional", "doc": [
+      "`start: false` on `attach-surface`: a parked tab answers its saved screen and stays parked."
+    ]},
     {"case": "cloudChatRelay", "wire": "cloud_chat_relay.v1", "tier": "optional", "doc": [
       "The `mobile-chat-*` relay the Mac's mobile host offers a phone (cmux-tui mobile_chat.rs)."
     ]},

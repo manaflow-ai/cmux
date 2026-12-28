@@ -12659,6 +12659,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "snapshot_version", true, "1")
 	})
+	t.Run("AttachSurfaceRequest.Start", func(t *testing.T) {
+		var missing AttachSurfaceRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Start.IsAbsent() {
+			t.Fatal("Start did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "start", false, "")
+		var nullValue AttachSurfaceRequest
+		if err := json.Unmarshal([]byte("{\"start\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Start.IsNull() {
+			t.Fatal("Start did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "start", true, "null")
+		var presentValue AttachSurfaceRequest
+		if err := json.Unmarshal([]byte("{\"start\":true}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Start.Get(); !ok {
+			t.Fatal("Start did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "start", true, "true")
+	})
 	t.Run("AttachSurfaceRequest.Surface", func(t *testing.T) {
 		var missing AttachSurfaceRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -72521,8 +72547,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2054
-	generatedOptionalNullableFieldCount    = 1422
+	generatedFieldShapeCount               = 2055
+	generatedOptionalNullableFieldCount    = 1423
 	generatedRequiredNullableFieldCount    = 181
 	generatedOptionalNonnullableFieldCount = 451
 	generatedRequiredFieldCount            = 1689

@@ -37,6 +37,13 @@ use crate::workspace_registry::relaunch_store::RelaunchKind;
 /// The environment switch of the restore parking.
 pub(crate) const LAZY_START_ENV: &str = "CMUX_TUI_LAZY_START";
 
+/// What a viewer that must not start a parked tab is shown of it.
+pub(crate) struct ParkedTabScreen {
+    pub(crate) terminal: TerminalPublicId,
+    /// The rows of its last screen as text. None: no screen of it is on disk.
+    pub(crate) text: Option<String>,
+}
+
 /// The longest a request waits for a parked tab's shell to start.
 const WAKE_WAIT: Duration = Duration::from_secs(10);
 
@@ -176,6 +183,35 @@ impl Mux {
     /// Whether the tab at `surface` has a live runtime.
     fn live_runtime_at(&self, surface: SurfaceId) -> bool {
         self.with_state(|state| state.surfaces.get(&surface).is_some_and(|s| !s.is_dead()))
+    }
+
+    /// The parked terminal tab at `surface` (`relaunch.on_show`) and its saved screen, read
+    /// without starting its shell (`attach-surface` with `start: false`). None for any other tab.
+    pub(crate) fn parked_tab_screen(&self, surface: SurfaceId) -> Option<ParkedTabScreen> {
+        if self.surface(surface).is_some_and(|runtime| !runtime.is_dead()) {
+            return None;
+        }
+        let (terminal, tab_id) = self.with_state(|state| {
+            let ContentPublicId::Terminal(id) = state.resource_indexes.content_ids.get(&surface)?
+            else {
+                return None;
+            };
+            Some((id.clone(), state.resource_indexes.tab_ids.get(&surface)?.to_string()))
+        })?;
+        let incarnation = {
+            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+            let kept = registry.kept_tabs_of(&[tab_id]).ok()?;
+            if !kept.iter().any(|row| row.on_show) {
+                return None;
+            }
+            let host = registry.live_terminal_host_id(&terminal).ok().flatten();
+            host.and_then(|host| registry.terminal_record(&host).ok().flatten())
+                .and_then(|record| record.incarnation)
+        };
+        let text = self
+            .saved_screen(&terminal, incarnation.as_deref())
+            .and_then(|replay| super::launch::screen_text(&replay));
+        Some(ParkedTabScreen { terminal, text })
     }
 
     /// First need of the tab at `surface`: when it is a parked terminal tab

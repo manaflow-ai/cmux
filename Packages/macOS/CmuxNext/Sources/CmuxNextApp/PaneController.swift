@@ -570,7 +570,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         }
         guard let tab = pane.tabs.first(where: { $0.id == key }) else { return nil }
         switch tab.kind {
-        case .pty: return isGuestView ? guestTerminalContent(tab) : TerminalTabContent.make(tab, in: self)
+        case .pty: return AgentTabContent.parked(tab, of: daemon, in: services).map(TabContent.notice) ?? (isGuestView ? guestTerminalContent(tab) : TerminalTabContent.make(tab, in: self))
         case .browser where tab.appTab != nil: return appTabContent(tab)
         case .browser where tab.isFrontendOwned:
             return services.cache.browser(for: tab).map(TabContent.browser)
@@ -594,10 +594,10 @@ final class PaneController: SurfacePresenter, PresentablePane {
     func existingContent(for key: String) -> TabContent? {
         if let notice = elsewhereNotice, notice.key == key { return .notice(notice.view) }
         if let guest = guestTerminal, guest.key == key { return .terminal(guest.entry) }
+        if let notice = services.agentTabs.notices[services.agentTabs.tabKey(key, machine: daemon.machineID)] { return .notice(notice) }
         if isGuestView, services.cache.existingTerminal(key) != nil { return nil } // the owner window's view, never this pane's
         if let entry = services.cache.existingTerminal(key) { return .terminal(entry) }
         if let view = services.agentTabs.existingView(key, machine: daemon.machineID) { return .agent(view) }
-        if let notice = services.agentTabs.notices[services.agentTabs.tabKey(key, machine: daemon.machineID)] { return .notice(notice) }
         if let view = services.pages.existingView(key) { return .page(view) }
         if let placeholder = services.remoteTerminals.existingPlaceholder(key) { return .placeholder(placeholder) }
         if let home = services.home.existingTabView(key) { return .conversation(home) }

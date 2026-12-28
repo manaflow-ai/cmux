@@ -55,12 +55,12 @@ extension DaemonService {
     }
 
     /// What each live terminal of `tabs` answered: one bounded read (1 s) per terminal, concurrent. With no connection,
-    /// none answers. A stand-in (a terminal still opening) has no process to ask and runs nothing yet: never asked.
+    /// or before its tree is here, none answers. A stand-in (a terminal still opening) has no process to ask and runs nothing yet: never asked.
     /// `tabClose`: a tab close's read, where a background task's viewer answers no program: closing its tab leaves the
     /// task running (``TerminalProcessInfoRequest/Response/programATabCloseAsksAbout``).
     @MainActor public func processAnswers(of tabs: [TabModel], tabClose: Bool = false) async -> [SurfaceID: ProcessAnswer] {
         let terminals = tabs.filter { $0.kind == .pty && !$0.dead && !ProvisionalTab.isProvisional(surface: $0.surface) }
-        guard let connection, !terminals.isEmpty else {
+        guard store.hasLiveTree, let connection, !terminals.isEmpty else {
             var none: [SurfaceID: ProcessAnswer] = [:]
             for tab in terminals { none[tab.surface] = .noAnswer }
             return none

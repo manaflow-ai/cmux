@@ -284,6 +284,47 @@ fn wait_for_prompt(harness: &RecoveryHarness, surface: u64) -> Duration {
     }
 }
 
+/// Another Mac shows a parked tab with `start: false`: it gets the saved screen as text, and the
+/// tab stays parked with no shell. An attach that says nothing starts it, as before.
+#[test]
+fn an_attach_with_no_start_shows_a_parked_tab_and_starts_nothing() {
+    let _exclusive = exclusive_process_test();
+    let mut harness = lazy_harness("lazy-no-start");
+    let session = rebooted_session(&mut harness);
+    let parked = wait_for_parked(&harness, "lazy");
+    let surface = parked["surface"].as_u64().unwrap();
+    let identity = request(&harness.socket, serde_json::json!({"cmd":"identify"}));
+    assert!(
+        identity["capabilities"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|one| one == "attach-no-start-v1")),
+        "{identity}"
+    );
+
+    // Twice: a second look (a reconnect) starts nothing either.
+    for look in 0..2 {
+        let shown = request(
+            &harness.socket,
+            serde_json::json!({
+                "cmd":"attach-surface","surface":surface,"start":false,"cols":80,"rows":24,
+            }),
+        );
+        assert_eq!(shown["parked"], true, "look {look}: {shown}");
+        let screen = shown["screen"].as_str().unwrap_or_default();
+        assert!(screen.contains("lazy-screen"), "look {look}: {shown}");
+        assert!(!screen.contains(MARKER), "look {look}: {shown}");
+        let tab = wait_for_parked(&harness, "lazy");
+        assert_eq!(tab["surface"], parked["surface"], "{tab}");
+        assert_eq!(respawn_count(&harness, &session.lazy.0), 0, "the look started the shell");
+        assert!(!host_of(&harness, &session.lazy.0), "the look started a terminal host");
+    }
+
+    let (_held, first) = attach_and_hold(&harness, surface);
+    assert!(first.contains("vt-state"), "{first}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(respawn_count(&harness, &session.lazy.0), 1);
+}
+
 /// Concurrent first needs (input from several clients at once) start the
 /// parked shell exactly once, and every one of them is delivered.
 #[test]

@@ -106,7 +106,7 @@ enum GlobalSearchHandlers {
         let adoptedByTab = GlobalSearchChatWiring.adoptedSessionByTab(agentTabs?.adoptions)
         var result: [GlobalSearchPage.Tab] = [], titles = titles
         for (workspace, daemon) in workspaces {
-            let connection = daemon.connection
+            let connection = daemon.store.hasLiveTree ? daemon.connection : nil
             titles.workspaceName = AgentChatTabTitle.workspaceName(workspace)
             for screen in workspace.screens {
                 for pane in screen.panes {

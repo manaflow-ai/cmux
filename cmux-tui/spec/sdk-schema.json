@@ -20832,6 +20832,16 @@
       "default": null,
       "capability": "attach-replay-history-rows-v1"
      },
+     "start": {
+      "type": {
+       "kind": "scalar",
+       "name": "boolean"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "attach-no-start-v1"
+     },
      "replay_history_start": {
       "type": {
        "kind": "scalar",

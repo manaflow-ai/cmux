@@ -5,8 +5,9 @@
 // workspaces then costs each watcher its own tabs, not the session (CLAUDE.md "Go past Chrome
 // where cmux is scripted").
 extension DaemonStore {
-    /// The tab-list revision while the store is connected with a loaded tree, else nil: what a
-    /// gone-tab watcher observes. It changes when a tab comes, goes or moves, or a pane comes or goes (``tabListRevision``).
+    /// Whether the tree shown is this connection's own: until its first snapshot lands it is the last one's, which says nothing of the daemon now.
+    public var hasLiveTree: Bool { isConnected && liveTreeEpoch == connectionEpoch }
+    /// The tab-list revision (``tabListRevision``) while connected with a loaded tree, else nil: what a gone-tab watcher observes.
     public var liveTabListRevision: UInt64? {
         guard case .connected = connectionState, isLoaded else { return nil }
         return tabListRevision
@@ -28,8 +29,7 @@ extension DaemonStore {
     /// The hide of `ids` ended (the close went out, or the tabs came back).
     public func releaseHeldTabs(_ ids: Set<String>) { heldTabIDs.subtract(ids) }
 
-    /// Whether the live tree lists the pane with durable id `id` (``PaneModel/id``); nil while the
-    /// store has no live tree (disconnected or not loaded), when no pane may be called gone.
+    /// Whether the live tree lists the pane with durable id `id` (``PaneModel/id``), nil as for a tab.
     public func liveTreeLists(pane id: String) -> Bool? {
         guard liveTabListRevision != nil else { return nil }
         return index.listsPane(id: id)

@@ -78,10 +78,18 @@ struct AgentSessionAttachServed: Sendable {
     var pageBytes = false
     /// `agent-session-host-call-v1` (cmux#66086).
     var hostCall = false
+    /// `agent-session-visible-v1`.
+    var visible = false
+    /// The home folder of the daemon's user, where it says it.
+    var home: String?
+    /// The daemon boot that answered.
+    var generation: DaemonGeneration?
 
     init() {}
 
-    init(supports: (String) -> Bool, isAttach: Bool) {
+    init(supports: (String) -> Bool, isAttach: Bool, files: String? = nil, generation: DaemonGeneration? = nil) {
+        self.generation = generation
+        self.home = AgentSessionShowOnly.home(holding: files)
         self.start = supports(DaemonCapability.agentSessionStart.rawValue)
         self.startNoCwd = supports(DaemonCapability.agentSessionStartNoCwd.rawValue)
         self.trust = supports(DaemonCapability.agentSessionTrust.rawValue)
@@ -123,6 +131,7 @@ struct AgentSessionAttachServed: Sendable {
         self.queueDecision = supports(DaemonCapability.agentSessionQueueDecision.rawValue)
         self.btw = supports(DaemonCapability.agentSessionBtw.rawValue)
         self.pageBytes = supports(DaemonCapability.agentSessionPageBytes.rawValue)
+        self.visible = supports(DaemonCapability.agentSessionVisible.rawValue)
         self.hostCall = isAttach && supports(DaemonCapability.agentSessionHostCall.rawValue)
     }
 }
