@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52242844722",
+  "recorded_at": "2026-12-28T07:06:57Z",
+  "reason": "cmux-tui 28fbb89f0c78 changes the image's cmux-tui (pinned fe1d3739973a)",
+  "dry_run": false,
+  "cmux_tui": "28fbb89f0c78db4ff449b605301b66c5bb3331a8",
+  "fixes": [
+    {
+      "sha": "28fbb89f0c78db4ff449b605301b66c5bb3331a8",
+      "mergedAt": "2026-12-28T06:34:43Z",
+      "subject": "fix(cmux-palette-ranker): use split_whitespace and borrowed slices in query_sections (#90435)"
+    },
+    {
+      "sha": "c85113f2925b77a3388020432837297ad73e926a",
+      "mergedAt": "2026-12-28T06:15:39Z",
+      "subject": "perf(cmux-palette-ranker): zero-alloc ASCII word_highlights, bucketed unranked, and low-alloc prefix_hints/keycap_key (#90429)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T07:06:57Z",
+    "snapshot_id": "sh-e878bc8f035440d7b48ba0028515ac06",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52242844722): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "965becc68f7480bde4b82b6358d060cefcdf8803",
+    "image": "cloud-native-auto-28fbb89f-52242844722-1",
+    "revision": "ci-52242844722-1",
+    "at": "2026-12-28T07:06:57Z"
+  },
+  "rolled_back": false
+}
