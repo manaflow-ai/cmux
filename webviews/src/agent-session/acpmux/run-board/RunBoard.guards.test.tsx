@@ -131,5 +131,83 @@ describe("RunBoard, CompareRunBoard, and TimelineRunBoard session & run-switch g
       });
       expect(container.textContent).toContain("Fresh Run Two");
     });
+
+    test(`${name} ignores stale attach and approve callbacks settling after a run switch`, async () => {
+      let rejectAttach!: (error: Error) => void;
+      let resolveApprove!: () => void;
+      const run1: RunBoardSnapshot = { ...runBoardFixture, id: "run-1", title: "Run One", cursor: "10" };
+      const run2: RunBoardSnapshot = { ...runBoardFixture, id: "run-2", title: "Run Two", cursor: "10" };
+
+      const onAttach = () =>
+        new Promise<undefined>((_resolve, reject) => {
+          rejectAttach = reject;
+        });
+      const onApprove = () =>
+        new Promise<void>((resolve) => {
+          resolveApprove = resolve;
+        });
+
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          <StrictMode>
+            <Board snapshot={run1} onAttach={onAttach} onApprove={onApprove} />
+          </StrictMode>,
+        );
+      });
+
+      // Start attach on run-1, then switch to run-2 before it rejects
+      const attachBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        /attach/i.test(b.textContent ?? ""),
+      )!;
+      expect(attachBtn).toBeDefined();
+      await act(async () => {
+        attachBtn.click();
+      });
+
+      await act(async () => {
+        root?.render(
+          <StrictMode>
+            <Board snapshot={run2} onAttach={onAttach} onApprove={onApprove} />
+          </StrictMode>,
+        );
+      });
+      await act(async () => {
+        rejectAttach(new Error("old run attach failed"));
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      const main = container.querySelector<HTMLElement>("main")!;
+      expect(main.getAttribute("data-attach-state")).toBe("idle");
+      expect(main.getAttribute("data-api-error")).toBe("");
+
+      // Start approve on run-2, then switch back to run-1 before it resolves
+      const reviewCheckbox = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(reviewCheckbox).not.toBeNull();
+      await act(async () => {
+        reviewCheckbox.click();
+      });
+      const approveBtn = [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        /approve/i.test(b.textContent ?? ""),
+      )!;
+      expect(approveBtn).toBeDefined();
+      await act(async () => {
+        approveBtn.click();
+      });
+
+      await act(async () => {
+        root?.render(
+          <StrictMode>
+            <Board snapshot={run1} onAttach={onAttach} onApprove={onApprove} />
+          </StrictMode>,
+        );
+      });
+      await act(async () => {
+        resolveApprove();
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+      expect(main.getAttribute("data-approved")).toBe("");
+    });
   }
 });

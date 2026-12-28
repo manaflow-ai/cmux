@@ -337,6 +337,8 @@ export function TimelineRunBoard({
     setAttachState("idle");
     setPending(undefined);
     setError(undefined);
+    actionSeqRef.current += 1;
+    actionPendingRef.current = false;
     replayingRef.current = false;
     setReplaying(false);
   }, [snapshot, disconnected]);
@@ -356,10 +358,14 @@ export function TimelineRunBoard({
   const [replaying, setReplaying] = useState(false);
   const mountedRef = useRef(true);
   const replayingRef = useRef(false);
+  const actionPendingRef = useRef(false);
+  const actionSeqRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      actionSeqRef.current += 1;
+      actionPendingRef.current = false;
     };
   }, []);
   const replay = useCallback(async () => {
@@ -421,7 +427,9 @@ export function TimelineRunBoard({
   const readyCount = state.snapshot.attempts.filter((item) => evidenceReady(item)).length;
 
   const attach = async () => {
-    if (!attempt || state.connection !== "live" || pending) return;
+    if (!attempt || state.connection !== "live" || pending || actionPendingRef.current) return;
+    actionPendingRef.current = true;
+    const seq = ++actionSeqRef.current;
     const intent: AttachTicketIntent = {
       runId: state.snapshot.id,
       attemptId: attempt.id,
@@ -443,10 +451,12 @@ export function TimelineRunBoard({
                 : undefined,
           onAttachTicket ?? attachRunTerminal,
         );
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
         dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
         setAttachState(ticket ? "attached" : "idle");
       },
       (cause) => {
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
         const status = cause instanceof RunApiHttpError ? cause.status : 0;
         const code = cause instanceof RunApiHttpError ? (cause.code ?? "") : "";
         setAttachState(
@@ -458,23 +468,37 @@ export function TimelineRunBoard({
         );
         setError(cause instanceof Error ? cause.message : String(cause));
       },
-      () => setPending(undefined),
+      () => {
+        if (actionSeqRef.current !== seq) return;
+        actionPendingRef.current = false;
+        if (mountedRef.current) setPending(undefined);
+      },
     );
   };
 
   const approve = async () => {
-    if (!canApprove(state) || pending) return;
+    if (!canApprove(state) || pending || actionPendingRef.current) return;
     const candidate = reduceBoard(state, { type: "approve" }).approval;
     if (!candidate) return;
+    actionPendingRef.current = true;
+    const seq = ++actionSeqRef.current;
     await runSettled(
       async () => {
         setPending("approve");
         setError(undefined);
         await onApprove?.(candidate);
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
         dispatch({ type: "approve" });
       },
-      (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
-      () => setPending(undefined),
+      (cause) => {
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+      },
+      () => {
+        if (actionSeqRef.current !== seq) return;
+        actionPendingRef.current = false;
+        if (mountedRef.current) setPending(undefined);
+      },
     );
   };
 
