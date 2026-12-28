@@ -129,6 +129,9 @@ extension JoinedMachine {
     /// Its name as one plain line (the machine picks it itself), or the end of its id when nothing of it shows.
     public nonisolated var shownName: String { JoinConsentRefusal.plainName(name) ?? Self.idEnd(id) }
 
+    /// Its name with the end of its id, for a question about this one machine.
+    public nonisolated func named(among machines: [JoinedMachine]) -> String { name }
+
     /// Which machine this is, for a row: the end of its id first (the hub's, no machine picks its own), then "On this Mac"
     /// for one of `here` (``JoinStatus/machineIdsHere``), then the host name it reports, with only a host name's
     /// characters so it never reads as cmux's words. `machines` are the account's: the end differs from every live one.

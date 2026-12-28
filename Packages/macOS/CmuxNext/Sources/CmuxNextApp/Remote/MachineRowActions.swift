@@ -49,7 +49,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
                 guard let daemon = daemon(id) else { return false }
                 return await windows.createWorkspace(on: daemon, into: windows.targetWindow(preferring: windows.active?.state.id)) != nil
             }, isLive: { daemon($0)?.connection != nil },
-            mayDial: { if byPerson { true } else { await $0.askToOpen() } })
+            mayDial: { if byPerson { true } else { await $0.askToOpen(among: services.joinedMachines.machines) } })
     }
 
     static func joinLine(_ params: [String: CmuxNextSettings.JSONValue], _ services: AppServices) async throws -> CmuxNextSettings.JSONValue {
@@ -125,7 +125,7 @@ extension AcpmuxPersonLine: JoinedDialLine {}
             // task-owner: one rotate; ends with its list read.
             Task { await services.joinedMachines.perform(.rotate, machine.id) }
         case .revoke:
-            let asked = JoinedMachineAction.revokePrompt(machine.name)
+            let asked = JoinedMachineAction.revokePrompt(machine, among: services.joinedMachines.machines)
             let prompt = DestructiveConfirmation.Prompt(title: asked.title, body: asked.body, button: asked.button)
             DestructiveConfirmation.present(prompt, in: window, settings: services.settings) { confirmed in
                 guard confirmed else { return }

@@ -23,9 +23,15 @@ extension JoinedMachine {
 
     /// Asks the person here whether a program may open this Mac: true only on their own click. Opening it can put a
     /// question on that Mac's screen, so a program never starts it alone.
-    @MainActor public func askToOpen() async -> Bool {
-        await CmuxDialogCenter.shared.askConsent(title: openTitle, lines: [AddMachineStrings.programAsks(shownName)], allow: openTitle,
+    @MainActor public func askToOpen(among machines: [JoinedMachine]) async -> Bool {
+        let question = openQuestion(among: machines)
+        return await CmuxDialogCenter.shared.askConsent(title: question.title, lines: [question.line], allow: openTitle,
                                                  deny: AddMachineStrings.cancel, identifier: "cmux.dialog.openMac")
+    }
+
+    /// The words of ``askToOpen(among:)``.
+    nonisolated func openQuestion(among machines: [JoinedMachine]) -> (title: String, line: String) {
+        (openTitle, AddMachineStrings.programAsks(shownName))
     }
 
     /// Why a page of the Mac `name` is blank here, and its button.

@@ -38,7 +38,7 @@ import Observation
     /// Whether the session of a machine id is connected now.
     let isLive: @MainActor (String) -> Bool
     /// Whether a dial of this Mac may go ahead, asked before it: a dial can put that Mac's question on its screen,
-    /// so only the person here starts one (`JoinedMachine.askToOpen()` for a program's).
+    /// so only the person here starts one (`JoinedMachine.askToOpen(among:)` for a program's).
     let mayDial: @MainActor (JoinedMachine) async -> Bool
 
     public init(connected: @escaping @MainActor () -> [(id: String, name: String?)],

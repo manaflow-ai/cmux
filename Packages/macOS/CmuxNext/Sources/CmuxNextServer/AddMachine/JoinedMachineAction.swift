@@ -20,8 +20,8 @@ public nonisolated enum JoinedMachineAction: String, CaseIterable, Sendable {
 /// cannot run (Labs off, a change already running).
 extension JoinedMachineAction {
     /// Revoke's question: its title, its body (the heartbeat bound) and its button.
-    public static func revokePrompt(_ name: String) -> (title: String, body: String, button: String) {
-        (JoinedMachineStrings.revokeTitle(name), JoinedMachineStrings.revokeBody, JoinedMachineStrings.revokeButton)
+    public static func revokePrompt(_ machine: JoinedMachine, among machines: [JoinedMachine]) -> (title: String, body: String, button: String) {
+        (JoinedMachineStrings.revokeTitle(machine.named(among: machines)), JoinedMachineStrings.revokeBody, JoinedMachineStrings.revokeButton)
     }
 
     /// Why a joined machine's action does nothing: its binder's `labsOn` said no (tests; the app's is always on).
