@@ -2281,6 +2281,7 @@ function Columns({
               {showAccountsForOwner && accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                   {t("picker.accountSwitchFailed")}
+                  {accounts.switchFailureCode ? ` (${accounts.switchFailureCode})` : ""}
                 </div>
               )}
               {accountsLoading && !accounts.switchFailed && (
