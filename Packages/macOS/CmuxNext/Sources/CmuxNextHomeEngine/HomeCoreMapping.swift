@@ -16,7 +16,7 @@ public nonisolated enum HomeCoreMapping {
 
     static func date(_ text: String?) -> Date? {
         guard let text else { return nil }
-        if let parsed = RFC3339DateParser.fastParse(text, requireFractionalSeconds: true, truncateToMilliseconds: true) {
+        if let parsed = RFC3339DateParser.fastParse(text, requireFractionalSeconds: true, truncateToMilliseconds: true, strictCalendar: true) {
             return parsed
         }
         return dates.date(from: text)

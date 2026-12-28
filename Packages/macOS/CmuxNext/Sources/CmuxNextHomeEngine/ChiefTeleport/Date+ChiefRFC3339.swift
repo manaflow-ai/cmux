@@ -10,8 +10,13 @@ nonisolated enum RFC3339DateParser {
 
     /// Parses standard RFC 3339 (`YYYY-MM-DDTHH:MM:SS(.frac)?(Z|z|[+-]HH:MM)`) directly from UTF-8.
     /// Returns `.some(date)` on a fast-path match, `.some(nil)` when definitively invalid, or `.none`
-    /// if the input uses an uncommon ISO-8601 variant that should fall back to Foundation.
-    static func fastParse(_ text: String, requireFractionalSeconds: Bool, truncateToMilliseconds: Bool) -> Date?? {
+    /// if the input should fall back to Foundation (e.g. uncommon ISO-8601 variants or non-strict rollover).
+    static func fastParse(
+        _ text: String,
+        requireFractionalSeconds: Bool,
+        truncateToMilliseconds: Bool,
+        strictCalendar: Bool
+    ) -> Date?? {
         var copy = text
         return copy.withUTF8 { buf in
             let count = buf.count
@@ -32,10 +37,11 @@ nonisolated enum RFC3339DateParser {
                   let second = parse2(buf, 17) else {
                 return .some(nil)
             }
-            guard year >= 1, month >= 1, month <= 12,
-                  day >= 1, day <= daysInMonth(year: year, month: month),
-                  hour <= 23, minute <= 59, second <= 59 else {
-                return .some(nil)
+            let validCalendar = year >= 1 && month >= 1 && month <= 12
+                && day >= 1 && day <= daysInMonth(year: year, month: month)
+                && hour <= 23 && minute <= 59 && second <= 59
+            guard validCalendar else {
+                return strictCalendar ? .some(nil) : .none
             }
             var index = 19
             var fractionalSeconds = 0.0
@@ -122,7 +128,9 @@ nonisolated enum RFC3339DateParser {
 extension Date {
     /// An engine date (optchat-chief `now_rfc3339`: `2026-11-06T16:02:11Z`, with or without fractional seconds).
     nonisolated init?(chiefRFC3339 text: String) {
-        if let parsed = RFC3339DateParser.fastParse(text, requireFractionalSeconds: false, truncateToMilliseconds: false) {
+        if let parsed = RFC3339DateParser.fastParse(
+            text, requireFractionalSeconds: false, truncateToMilliseconds: false, strictCalendar: false
+        ) {
             guard let date = parsed else { return nil }
             self = date
             return

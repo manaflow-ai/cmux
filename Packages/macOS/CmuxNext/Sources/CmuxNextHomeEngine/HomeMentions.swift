@@ -34,58 +34,71 @@ public nonisolated enum HomeMentions {
     }
 
     private static func asciiRuns(in text: inout String, participants: [ConversationParticipant]) -> [ConversationTextRun] {
-        var names: [(id: String, bytes: [UInt8])] = []
-        names.reserveCapacity(participants.count)
-        for participant in participants where !participant.displayName.isEmpty {
-            var lowered: [UInt8] = []
-            lowered.reserveCapacity(participant.displayName.utf8.count)
-            for b in participant.displayName.utf8 {
-                lowered.append(asciiLower(b))
-            }
-            names.append((participant.id, lowered))
+        // Pack all lowercased participant names into one contiguous byte arena (1 allocation instead of N).
+        var totalBytes = 0
+        for p in participants { totalBytes += p.displayName.utf8.count }
+        guard totalBytes > 0 else { return [] }
+        var arena: [UInt8] = []
+        arena.reserveCapacity(totalBytes)
+        var entries: [(participantIndex: Int, offset: Int, length: Int, firstByte: UInt8)] = []
+        entries.reserveCapacity(participants.count)
+        for idx in participants.indices {
+            let name = participants[idx].displayName
+            guard !name.isEmpty else { continue }
+            let start = arena.count
+            for b in name.utf8 { arena.append(asciiLower(b)) }
+            let len = arena.count - start
+            entries.append((idx, start, len, arena[start]))
         }
-        guard !names.isEmpty else { return [] }
-        if names.count > 1 {
-            names.sort { $0.bytes.count > $1.bytes.count }
+        guard !entries.isEmpty else { return [] }
+        if entries.count > 1 {
+            entries.sort { $0.length > $1.length }
         }
-        return text.withUTF8 { buf in
-            let count = buf.count
-            var runs: [ConversationTextRun] = []
-            var index = 0
-            while index < count {
-                guard buf[index] == 0x40, index == 0 || isASCIIBoundary(buf[index - 1]) else {
-                    index += 1
-                    continue
-                }
-                let start = index + 1
-                let remaining = count - start
-                var matched: (id: String, length: Int)?
-                for candidate in names {
-                    let len = candidate.bytes.count
-                    guard len <= remaining else { continue }
-                    var ok = true
-                    for j in 0..<len {
-                        if asciiLower(buf[start + j]) != candidate.bytes[j] {
-                            ok = false
+        return arena.withUnsafeBufferPointer { arenaBuf in
+            text.withUTF8 { buf in
+                let count = buf.count
+                var runs: [ConversationTextRun] = []
+                var index = 0
+                while index < count {
+                    guard buf[index] == 0x40, index == 0 || isASCIIBoundary(buf[index - 1]) else {
+                        index += 1
+                        continue
+                    }
+                    let start = index + 1
+                    guard start < count else { break }
+                    let remaining = count - start
+                    let firstChar = asciiLower(buf[start])
+                    var matchedIdx = -1
+                    var matchedLen = 0
+                    for entry in entries {
+                        guard entry.firstByte == firstChar, entry.length <= remaining else { continue }
+                        var ok = true
+                        var j = 1
+                        while j < entry.length {
+                            if asciiLower(buf[start + j]) != arenaBuf[entry.offset + j] {
+                                ok = false
+                                break
+                            }
+                            j += 1
+                        }
+                        if ok {
+                            matchedIdx = entry.participantIndex
+                            matchedLen = entry.length
                             break
                         }
                     }
-                    if ok {
-                        matched = (candidate.id, len)
-                        break
+                    if matchedIdx >= 0 {
+                        let end = start + matchedLen
+                        if end == count || isASCIIBoundary(buf[end]) {
+                            runs.append(ConversationTextRun(start: index, length: end - index, mention: participants[matchedIdx].id))
+                            index = end
+                            continue
+                        }
                     }
+                    index += 1
                 }
-                if let matched {
-                    let end = start + matched.length
-                    if end == count || isASCIIBoundary(buf[end]) {
-                        runs.append(ConversationTextRun(start: index, length: end - index, mention: matched.id))
-                        index = end
-                        continue
-                    }
-                }
-                index += 1
+                return runs
             }
-            return runs
         }
     }
 

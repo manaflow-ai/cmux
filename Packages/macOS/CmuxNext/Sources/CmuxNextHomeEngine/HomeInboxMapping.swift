@@ -89,33 +89,120 @@ struct HomeInboxMapping {
         }
         if nonEmptyCount == 0 { return [] }
         if nonEmptyCount == 1 { return lists[singleIndex] }
+
         var pinnedRows: [HomeInboxRequest.Row] = []
         var restRows: [HomeInboxRequest.Row] = []
         restRows.reserveCapacity(totalCount)
+        var packedKeys: [(key: UInt64, index: Int)] = []
+        packedKeys.reserveCapacity(totalCount)
+        var allPacked = true
+
         for list in lists {
             for row in list {
                 if row.pinned {
                     pinnedRows.append(row)
                 } else {
+                    let idx = restRows.count
                     restRows.append(row)
+                    if allPacked {
+                        if let packed = packUTCKey(row.activityAt) {
+                            packedKeys.append((packed, idx))
+                        } else {
+                            allPacked = false
+                        }
+                    }
                 }
             }
         }
         if pinnedRows.count > 1 {
             pinnedRows.sort { ($0.pinPosition ?? .max, $0.id) < ($1.pinPosition ?? .max, $1.id) }
         }
-        if restRows.count > 1 {
-            restRows.sort { lhs, rhs in
-                let cmp = compareTimeKeys(lhs.activityAt, rhs.activityAt)
-                return cmp != 0 ? cmp > 0 : lhs.id < rhs.id
-            }
-        }
-        if pinnedRows.isEmpty { return restRows }
         var result: [HomeInboxRequest.Row] = []
         result.reserveCapacity(pinnedRows.count + restRows.count)
         result.append(contentsOf: pinnedRows)
-        result.append(contentsOf: restRows)
+        if restRows.count <= 1 {
+            result.append(contentsOf: restRows)
+            return result
+        }
+        if allPacked {
+            packedKeys.sort { lhs, rhs in
+                lhs.key != rhs.key ? lhs.key > rhs.key : restRows[lhs.index].id < restRows[rhs.index].id
+            }
+            for entry in packedKeys {
+                result.append(restRows[entry.index])
+            }
+        } else {
+            var stringKeys: [(key: String, index: Int)] = []
+            stringKeys.reserveCapacity(restRows.count)
+            for idx in restRows.indices {
+                stringKeys.append((timeKey(restRows[idx].activityAt), idx))
+            }
+            stringKeys.sort { lhs, rhs in
+                lhs.key != rhs.key ? lhs.key > rhs.key : restRows[lhs.index].id < restRows[rhs.index].id
+            }
+            for entry in stringKeys {
+                result.append(restRows[entry.index])
+            }
+        }
         return result
+    }
+
+    /// Packs a standard RFC 3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SS(.frac)?Z?`) into an order-preserving
+    /// `UInt64` whose numeric order is identical to lexicographic `timeKey(_:)` order. Returns `nil` for
+    /// non-standard strings so `ordered(_:)` falls back to full `timeKey(_:)` sorting.
+    @inline(__always)
+    private static func packUTCKey(_ time: String) -> UInt64? {
+        var copy = time
+        return copy.withUTF8 { buf in
+            var end = buf.count
+            if end > 0, buf[end - 1] == 0x5A { end -= 1 }  // trailing 'Z'
+            guard end >= 19,
+                  buf[4] == 0x2D, buf[7] == 0x2D, buf[10] == 0x54, buf[13] == 0x3A, buf[16] == 0x3A else {
+                return nil
+            }
+            @inline(__always)
+            func digit(_ idx: Int) -> UInt64? {
+                let b = buf[idx]
+                guard b >= 0x30, b <= 0x39 else { return nil }
+                return UInt64(b - 0x30)
+            }
+            guard let y0 = digit(0), let y1 = digit(1), let y2 = digit(2), let y3 = digit(3),
+                  let m0 = digit(5), let m1 = digit(6),
+                  let d0 = digit(8), let d1 = digit(9),
+                  let h0 = digit(11), let h1 = digit(12),
+                  let n0 = digit(14), let n1 = digit(15),
+                  let s0 = digit(17), let s1 = digit(18) else { return nil }
+            let f0: UInt64
+            let f1: UInt64
+            let f2: UInt64
+            if end == 19 {
+                (f0, f1, f2) = (0, 0, 0)
+            } else {
+                guard buf[19] == 0x2E else { return nil }
+                if end > 20, buf[20] == 0x2E { return nil }
+                if end > 20 {
+                    guard let d = digit(20) else { return nil }
+                    f0 = d
+                } else { f0 = 0 }
+                if end > 21 {
+                    guard let d = digit(21) else { return nil }
+                    f1 = d
+                } else { f1 = 0 }
+                if end > 22 {
+                    guard let d = digit(22) else { return nil }
+                    f2 = d
+                } else { f2 = 0 }
+            }
+            let year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+            let month = m0 * 10 + m1
+            let day = d0 * 10 + d1
+            let hour = h0 * 10 + h1
+            let minute = n0 * 10 + n1
+            let second = s0 * 10 + s1
+            let millis = f0 * 100 + f1 * 10 + f2
+            // Bit-pack preserving exact lexicographical order: year(14)|month(7)|day(7)|hour(7)|min(7)|sec(7)|ms(10) = 59 bits
+            return (year << 45) | (month << 38) | (day << 31) | (hour << 24) | (minute << 17) | (second << 10) | millis
+        }
     }
 
     /// An RFC 3339 UTC time with its fraction as exactly three digits, so two owners' times sort as text
@@ -123,97 +210,35 @@ struct HomeInboxMapping {
     static func timeKey(_ time: String) -> String {
         var copy = time
         let fast: String? = copy.withUTF8 { buf in
-            guard let parsed = parseFastASCIIKey(buf) else { return nil }
-            let outLen = parsed.baseEnd + 4
+            var end = buf.count
+            if end > 0, buf[end - 1] == 0x5A { end -= 1 }  // trailing 'Z'
+            var dot = -1
+            for i in 0..<end {
+                let b = buf[i]
+                if b >= 0x80 { return nil }
+                if b == 0x2E, dot < 0 { dot = i }
+            }
+            if dot == 0 { return nil }
+            if dot > 0, dot + 1 < end, buf[dot + 1] == 0x2E { return nil }
+            let baseEnd = dot >= 0 ? dot : end
+            let f0: UInt8 = (dot >= 0 && dot + 1 < end) ? buf[dot + 1] : 0x30
+            let f1: UInt8 = (dot >= 0 && dot + 2 < end) ? buf[dot + 2] : 0x30
+            let f2: UInt8 = (dot >= 0 && dot + 3 < end) ? buf[dot + 3] : 0x30
+            let outLen = baseEnd + 4
             return String(unsafeUninitializedCapacity: outLen) { out in
-                for i in 0..<parsed.baseEnd { out[i] = buf[i] }
-                out[parsed.baseEnd] = 0x2E  // '.'
-                out[parsed.baseEnd + 1] = parsed.f0
-                out[parsed.baseEnd + 2] = parsed.f1
-                out[parsed.baseEnd + 3] = parsed.f2
+                for i in 0..<baseEnd { out[i] = buf[i] }
+                out[baseEnd] = 0x2E
+                out[baseEnd + 1] = f0
+                out[baseEnd + 2] = f1
+                out[baseEnd + 3] = f2
                 return outLen
             }
         }
         if let fast { return fast }
-        return slowTimeKey(time)
-    }
-
-    private static func slowTimeKey(_ time: String) -> String {
         let plain = time.hasSuffix("Z") ? String(time.dropLast()) : time
         let parts = plain.split(separator: ".", maxSplits: 1)
         let fraction = parts.count > 1 ? String(parts[1].prefix(3)) : ""
         return String(parts.first ?? "") + "." + fraction.padding(toLength: 3, withPad: "0", startingAt: 0)
-    }
-
-    private struct FastASCIIKey {
-        let baseEnd: Int
-        let f0: UInt8
-        let f1: UInt8
-        let f2: UInt8
-    }
-
-    /// Extracts `(baseEnd, f0, f1, f2)` for any ASCII string without leading `.` or `..`, matching
-    /// `slowTimeKey` byte-for-byte with zero heap allocations.
-    @inline(__always)
-    private static func parseFastASCIIKey(_ buf: UnsafeBufferPointer<UInt8>) -> FastASCIIKey? {
-        var end = buf.count
-        if end > 0, buf[end - 1] == 0x5A { end -= 1 }  // trailing 'Z'
-        var dot = -1
-        for i in 0..<end {
-            let b = buf[i]
-            if b >= 0x80 { return nil }
-            if b == 0x2E, dot < 0 { dot = i }
-        }
-        if dot == 0 { return nil }
-        if dot > 0, dot + 1 < end, buf[dot + 1] == 0x2E { return nil }
-        let baseEnd = dot >= 0 ? dot : end
-        let f0: UInt8 = (dot >= 0 && dot + 1 < end) ? buf[dot + 1] : 0x30
-        let f1: UInt8 = (dot >= 0 && dot + 2 < end) ? buf[dot + 2] : 0x30
-        let f2: UInt8 = (dot >= 0 && dot + 3 < end) ? buf[dot + 3] : 0x30
-        return FastASCIIKey(baseEnd: baseEnd, f0: f0, f1: f1, f2: f2)
-    }
-
-    /// Compares `timeKey(lhs)` and `timeKey(rhs)` lexicographically without allocating Strings.
-    private static func compareTimeKeys(_ lhs: String, _ rhs: String) -> Int {
-        var lCopy = lhs
-        var rCopy = rhs
-        let fast: Int? = lCopy.withUTF8 { lb in
-            guard let lk = parseFastASCIIKey(lb) else { return nil }
-            return rCopy.withUTF8 { rb in
-                guard let rk = parseFastASCIIKey(rb) else { return nil }
-                if lk.baseEnd == rk.baseEnd {
-                    for i in 0..<lk.baseEnd {
-                        let a = lb[i], b = rb[i]
-                        if a != b { return a < b ? -1 : 1 }
-                    }
-                    if lk.f0 != rk.f0 { return lk.f0 < rk.f0 ? -1 : 1 }
-                    if lk.f1 != rk.f1 { return lk.f1 < rk.f1 ? -1 : 1 }
-                    if lk.f2 != rk.f2 { return lk.f2 < rk.f2 ? -1 : 1 }
-                    return 0
-                }
-                let lLen = lk.baseEnd + 4
-                let rLen = rk.baseEnd + 4
-                let shared = min(lLen, rLen)
-                @inline(__always)
-                func byteAt(_ buf: UnsafeBufferPointer<UInt8>, _ key: FastASCIIKey, _ index: Int) -> UInt8 {
-                    if index < key.baseEnd { return buf[index] }
-                    switch index - key.baseEnd {
-                    case 0: return 0x2E
-                    case 1: return key.f0
-                    case 2: return key.f1
-                    default: return key.f2
-                    }
-                }
-                for i in 0..<shared {
-                    let a = byteAt(lb, lk, i), b = byteAt(rb, rk, i)
-                    if a != b { return a < b ? -1 : 1 }
-                }
-                return lLen == rLen ? 0 : (lLen < rLen ? -1 : 1)
-            }
-        }
-        if let fast { return fast }
-        let lKey = slowTimeKey(lhs), rKey = slowTimeKey(rhs)
-        return lKey == rKey ? 0 : (lKey < rKey ? -1 : 1)
     }
 
     /// The owner's kinds; a channel draws as a group (the list has no channel style of its own).
