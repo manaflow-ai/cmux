@@ -22,6 +22,7 @@ use serde_json::Value;
 #[path = "compact_json.rs"]
 mod compact_json;
 pub use compact_json::CompactJson;
+pub(super) use compact_json::{cj_meta, cj_opt};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::{Deref, DerefMut};

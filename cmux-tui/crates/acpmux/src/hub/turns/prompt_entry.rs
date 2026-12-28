@@ -42,7 +42,7 @@ impl Hub {
         // inbox notice first and was refused `retry.busy` (2026-12-07: a message to `chief`,
         // whose chat had moved to another machine, bounced as busy).
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(crate::hub::transfer_out::moved_error(&to.to_value()));
+            return Err(crate::hub::transfer_out::moved_error(&to));
         }
         let mut blocks = blocks;
         // A person's own prompt opens the task a fresh reviewer reads at its end (`fresh_review.rs`).

@@ -142,7 +142,7 @@ impl Hub {
         keep_turns: Option<u64>,
     ) -> Result<Value, RpcError> {
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(super::moved_error(&to.to_value()));
+            return Err(super::moved_error(&to));
         }
         self.refuse_while_history_awaited(session)?;
         if session.moving().is_some() {

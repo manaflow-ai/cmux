@@ -394,11 +394,11 @@ pub(super) fn after_turn_wait(params: &Value) -> std::time::Duration {
 }
 
 /// What a chat that moved away answers a start: where it went.
-pub(crate) fn moved_error(to: &Value) -> RpcError {
-    let host = to["host"].as_str().map(|h| format!(" to {h}")).unwrap_or_default();
-    let id = to["sessionId"].as_str().map(|s| format!(" as {s}")).unwrap_or_default();
+pub(crate) fn moved_error(to: &crate::store::CompactJson) -> RpcError {
+    let host = to.get_str("host").map(|h| format!(" to {h}")).unwrap_or_default();
+    let id = to.get_str("sessionId").map(|s| format!(" as {s}")).unwrap_or_default();
     transfer_error("moved", format!("this chat moved{host}{id}; it runs there, never here"))
-        .with_data(json!({"movedTo": to}))
+        .with_data(json!({"movedTo": to.to_value()}))
 }
 
 impl Hub {
@@ -641,7 +641,7 @@ impl Hub {
         // A stopped chat moves (its bundle is its whole history); one that moved away never
         // does again.
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(moved_error(&to.to_value()));
+            return Err(moved_error(&to));
         }
         // Taken before the freeze, so nothing is refused while the turn finishes: its
         // permission answers, steering and new prompts go in as usual.
@@ -677,7 +677,7 @@ impl Hub {
         };
         // The wait may have outlasted the chat's stay here (another move took it meanwhile).
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(moved_error(&to.to_value()));
+            return Err(moved_error(&to));
         }
         self.refuse_while_history_awaited(session)?;
         let transfer_id = uuid::Uuid::now_v7().to_string();

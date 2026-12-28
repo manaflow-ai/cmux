@@ -245,7 +245,7 @@ impl Hub {
         stops: u64,
     ) -> Result<(), RpcError> {
         if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
-            return Err(crate::hub::transfer_out::moved_error(&to.to_value()));
+            return Err(crate::hub::transfer_out::moved_error(&to));
         }
         if session.status() == SessionStatus::Closed && !self.reopen(session, stops) {
             return Err(stopped_while_starting());

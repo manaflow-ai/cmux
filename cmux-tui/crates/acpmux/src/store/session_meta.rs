@@ -254,7 +254,7 @@ pub struct SessionMeta {
     pub event_count: u64,
     #[serde(default)]
     pub turn_count: u64,
-    #[serde(default, deserialize_with = "super::CompactJson::deserialize_opt")]
+    #[serde(default, deserialize_with = "cj_opt")]
     pub usage: Option<CompactJson>,
     /// Absolute deadline of an open cold inbox batch. Compaction warms `usage` before
     /// delivery, so a daemon restart must restore this deadline rather than open another
@@ -263,11 +263,7 @@ pub struct SessionMeta {
     pub cold_batch_due: Option<u64>,
     /// Claude Code's newest /context breakdown (`claude_stdio::context_breakdown`),
     /// sent after each turn; none from any other harness.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "super::CompactJson::deserialize_opt"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "cj_opt")]
     pub context_breakdown: Option<CompactJson>,
     /// Cmux-owned additions captured when this chat was created. Older chats have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -294,11 +290,7 @@ pub struct SessionMeta {
     pub cmux_rules_session: Option<String>,
     /// The account's plan usage limits (`claude_stdio::usage_limits`), newest per window, from
     /// Claude Code's `rate_limit_event`; none from any other harness.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "super::CompactJson::deserialize_opt_interned_meta"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "cj_meta")]
     pub usage_limits: Option<CompactJson>,
     #[serde(
         default,
@@ -314,11 +306,7 @@ pub struct SessionMeta {
     )]
     pub goal: Option<GoalState>,
     /// Per-session permission rules layered above the policy (see hub/rules.rs).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "super::CompactJson::deserialize_opt_interned_meta"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "cj_meta")]
     pub permission_rules: Option<CompactJson>,
     /// Orchestrator labels: key -> (value, expiry unix ms).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -428,11 +416,7 @@ pub struct SessionMeta {
     /// `{host?, sessionId, cwd?, branch?, commit?, socket?}`). Set once, never cleared here: a
     /// moved chat takes no prompt and never starts its agent on this daemon again (one writer),
     /// and `resolve` follows it there (`hub/locate.rs`).
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "super::CompactJson::deserialize_opt"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "cj_opt")]
     pub moved_to: Option<CompactJson>,
     /// The profile whose Claude store (its CLAUDE_CONFIG_DIR) holds the current Claude
     /// conversation: the one that started or forked it. A respawn on another profile (a failover)
@@ -441,11 +425,7 @@ pub struct SessionMeta {
     pub claude_profile: Option<String>,
     /// Outcome of the last turn: {turnId, promptId, status, stopReason?,
     /// errorText?, errorSource?, endedAt}.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "super::CompactJson::deserialize_opt"
-    )]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "cj_opt")]
     pub last_turn: Option<CompactJson>,
     /// An explicit login replaced this account's credentials after this turn. Kept separately
     /// from history so replay and daemon upgrades do not revive an obsolete auth refusal.

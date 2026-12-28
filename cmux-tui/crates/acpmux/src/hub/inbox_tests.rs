@@ -1712,13 +1712,9 @@ async fn fifty_messages_to_a_cold_large_idle_chat_go_in_as_one_notice_at_its_bat
     let now = now_ms();
     let cold = |session: &Session, expires: u64| {
         let mut m = session.meta.lock().unwrap();
-        m.usage = Some(
-            json!({"sessionUpdate": "usage_update", "used": 200_000, "size": 1_000_000,
-            "_meta": {"acpmux": {"cacheExpiresAt": expires}}})
-            .into(),
-        );
-        m.last_turn =
-            Some(json!({"turnId": "t0", "endedAt": expires.saturating_sub(300_000)}).into());
+        let u = json!({"sessionUpdate": "usage_update", "used": 200_000, "size": 1_000_000, "_meta": {"acpmux": {"cacheExpiresAt": expires}}});
+        let lt = json!({"turnId": "t0", "endedAt": expires.saturating_sub(300_000)});
+        (m.usage, m.last_turn) = (Some(u.into()), Some(lt.into()));
     };
     // Past the burst window: today each review would wake the chat.
     let at = now.saturating_sub(WAKE_DEBOUNCE_MS + 1);
@@ -2330,11 +2326,8 @@ async fn a_warm_idle_chat_holds_a_report_for_company_and_blockers_still_wake() {
     // The hold ends by the prompt cache's expiry: a small chat whose cache already lapsed (no
     // cold batch under `MIN_BATCH_TOKENS`) wakes after the burst window, as before.
     let (hub, session) = hub_with_chat("lane-warm-hold-expired");
-    session.meta.lock().unwrap().usage = Some(
-        json!({"sessionUpdate": "usage_update", "used": 1_000,
-        "size": 1_000_000, "_meta": {"acpmux": {"cacheExpiresAt": now_ms().saturating_sub(1_000)}}})
-        .into(),
-    );
+    let u = json!({"sessionUpdate": "usage_update", "used": 1_000, "size": 1_000_000, "_meta": {"acpmux": {"cacheExpiresAt": now_ms().saturating_sub(1_000)}}});
+    session.meta.lock().unwrap().usage = Some(u.into());
     let mut report = item("r4", "pr:12", "lane-a", PromptClass::Result, burst, "PR #12 merged");
     report.report = true;
     session.inbox().items.push(report);
@@ -2405,13 +2398,9 @@ async fn explicit_gather_fyi_preserves_off_warm_ordinary_and_urgent_handling() {
         {
             let mut meta = session.meta.lock().unwrap();
             let expires = if warm { now + 60 * 60_000 } else { now - 40 * 60_000 };
-            meta.usage = Some(
-                json!({"used": 200_000,
-                "_meta": {"acpmux": {"cacheExpiresAt": expires}}})
-                .into(),
-            );
-            meta.last_turn =
-                Some(json!({"turnId": "previous", "endedAt": expires - 300_000}).into());
+            let u = json!({"used": 200_000, "_meta": {"acpmux": {"cacheExpiresAt": expires}}});
+            let lt = json!({"turnId": "previous", "endedAt": expires - 300_000});
+            (meta.usage, meta.last_turn) = (Some(u.into()), Some(lt.into()));
         }
         let mut fyi = item("fyi", "bridge", "slack-listen", PromptClass::Fyi, now, "update");
         fyi.gather = gather;
@@ -2451,12 +2440,10 @@ async fn gathered_fyi_keeps_open_deadline_after_compaction_warms_metadata() {
     let now = now_ms();
     {
         let mut meta = session.meta.lock().unwrap();
-        meta.usage = Some(
-            json!({"used": 200_000,
-            "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}})
-            .into(),
-        );
-        meta.last_turn = Some(json!({"endedAt": now - 45 * 60_000}).into());
+        let u =
+            json!({"used": 200_000, "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}});
+        let lt = json!({"endedAt": now - 45 * 60_000});
+        (meta.usage, meta.last_turn) = (Some(u.into()), Some(lt.into()));
     }
     let mut fyi = item("gather", "bridge", "slack-listen", PromptClass::Fyi, now, "update");
     fyi.gather = true;
@@ -2514,12 +2501,9 @@ async fn gathered_fyi_keeps_page_and_surge_holds() {
         let now = now_ms();
         {
             let mut meta = session.meta.lock().unwrap();
-            meta.usage = Some(
-                json!({"used": 200_000,
-                "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}})
-                .into(),
-            );
-            meta.last_turn = Some(json!({"endedAt": now - 45 * 60_000}).into());
+            let u = json!({"used": 200_000, "_meta": {"acpmux": {"cacheExpiresAt": now - 40 * 60_000}}});
+            let lt = json!({"endedAt": now - 45 * 60_000});
+            (meta.usage, meta.last_turn) = (Some(u.into()), Some(lt.into()));
         }
         let mut fyi = item("held", "bridge", "agent-forum", PromptClass::Fyi, now, "update");
         fyi.gather = true;

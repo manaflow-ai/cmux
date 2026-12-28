@@ -5,24 +5,25 @@
 //! that are serialized back to disk and only parsed on demand. Storing canonical compact JSON
 //! holds zero `BTreeMap` `LeafNode<String, Value>` allocations (640 bytes each), keeps one
 //! contiguous heap allocation per payload, clones in O(1), and deserializes directly from compact
-//! JSON without building temporary `Value` DOM trees.
+//! canonical JSON without building temporary `Value` DOM trees.
 
 #[cfg(test)]
 use super::INTERN_SLOTS;
 use super::{Interner, hash_of};
 use crate::no_panic::LockExt;
-use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, Visitor};
+use serde::de::DeserializeSeed;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use serde_json::value::RawValue;
-use std::borrow::Cow;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 /// Dedicated pool for large slash-command catalogs (`SessionMeta::available_commands`), isolated
 /// from both `CATALOGS` and `COMPACT_META` so small metadata snapshots never evict large catalogs.
+// test-hook-allow: Interner stores only interned Arc<RawValue> JSON buffers, never a test hook
 static COMPACT_CATALOGS: LazyLock<Mutex<Interner<RawValue>>> = LazyLock::new(Mutex::default);
 /// Dedicated pool for cross-session shared metadata (`usage_limits`, `permission_rules`),
 /// bounded to `INTERN_SLOTS` and isolated from both `CATALOGS` and `COMPACT_CATALOGS`.
+// test-hook-allow: Interner stores only interned Arc<RawValue> JSON buffers, never a test hook
 static COMPACT_META: LazyLock<Mutex<Interner<RawValue>>> = LazyLock::new(Mutex::default);
 
 impl Interner<RawValue> {
@@ -38,32 +39,159 @@ impl Interner<RawValue> {
     }
 }
 
-/// True when `text` has no ASCII whitespace outside JSON string literals (the compact output
-/// `serde_json::to_string` produces).
-fn is_compact_json(text: &str) -> bool {
-    let mut in_string = false;
-    let mut escaped = false;
-    for &b in text.as_bytes() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
-            }
-        } else if b == b'"' {
-            in_string = true;
-        } else if b.is_ascii_whitespace() {
+/// True when `text` is already canonical compact JSON: zero ASCII whitespace outside strings,
+/// no escaped object keys, and strictly ascending keys in every object (which guarantees both
+/// `BTreeMap` key order and zero duplicate keys). Any other valid JSON falls back to `Value`
+/// canonicalization.
+pub(crate) fn is_canonical_compact_json(text: &str) -> bool {
+    const MAX_DEPTH: usize = 32;
+    #[derive(Clone, Copy)]
+    enum Frame<'a> {
+        Array,
+        Object { expecting_key: bool, prev_key: Option<&'a [u8]> },
+    }
+    let bytes = text.as_bytes();
+    let mut stack: [Option<Frame<'_>>; MAX_DEPTH] = [None; MAX_DEPTH];
+    let mut depth: usize = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
             return false;
         }
+        match b {
+            b'"' => {
+                let start = i + 1;
+                i = start;
+                let mut has_escape = false;
+                while i < bytes.len() {
+                    let c = bytes[i];
+                    if c == b'\\' {
+                        let Some(&esc) = bytes.get(i + 1) else {
+                            return false;
+                        };
+                        if matches!(esc, b'/' | b'u') {
+                            return false;
+                        }
+                        has_escape = true;
+                        i += 2;
+                        continue;
+                    }
+                    if c == b'"' {
+                        break;
+                    }
+                    i += 1;
+                }
+                if i >= bytes.len() {
+                    return false;
+                }
+                let end = i;
+                if depth > 0
+                    && let Some(Frame::Object { expecting_key, prev_key }) = &mut stack[depth - 1]
+                    && *expecting_key
+                {
+                    if has_escape {
+                        return false;
+                    }
+                    let key = &bytes[start..end];
+                    if prev_key.is_some_and(|prev| prev >= key) {
+                        return false;
+                    }
+                    *prev_key = Some(key);
+                    *expecting_key = false;
+                }
+                i += 1;
+            }
+            b'{' => {
+                if depth >= MAX_DEPTH {
+                    return false;
+                }
+                stack[depth] = Some(Frame::Object { expecting_key: true, prev_key: None });
+                depth += 1;
+                i += 1;
+            }
+            b'[' => {
+                if depth >= MAX_DEPTH {
+                    return false;
+                }
+                stack[depth] = Some(Frame::Array);
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                stack[depth] = None;
+                if depth > 0
+                    && let Some(Frame::Object { expecting_key, .. }) = &mut stack[depth - 1]
+                {
+                    *expecting_key = false;
+                }
+                i += 1;
+            }
+            b',' => {
+                if depth > 0
+                    && let Some(Frame::Object { expecting_key, .. }) = &mut stack[depth - 1]
+                {
+                    *expecting_key = true;
+                }
+                i += 1;
+            }
+            b':' => {
+                if depth > 0
+                    && let Some(Frame::Object { expecting_key, .. }) = &mut stack[depth - 1]
+                {
+                    *expecting_key = false;
+                }
+                i += 1;
+            }
+            b'e' | b'E' => {
+                // Scientific notation outside strings (`true`/`false` contain lowercase `e`, so
+                // only reject when preceded by a digit).
+                if i > 0 && bytes[i - 1].is_ascii_digit() {
+                    return false;
+                }
+                i += 1;
+            }
+            b'-' => {
+                // Integer `-0` canonicalizes to `0`; allow `-0.` floats.
+                if bytes.get(i + 1) == Some(&b'0') && bytes.get(i + 2) != Some(&b'.') {
+                    return false;
+                }
+                i += 1;
+            }
+            b'.' => {
+                i += 1;
+                let frac_start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i - frac_start >= 2 && bytes[i - 1] == b'0' {
+                    return false;
+                }
+            }
+            _ => {
+                i += 1;
+            }
+        }
     }
-    true
+    depth == 0
 }
 
 fn value_to_raw(value: &Value) -> Box<RawValue> {
     let json = serde_json::to_string(value).unwrap_or_else(|_| "null".to_owned());
     RawValue::from_string(json).unwrap_or_else(|_| RawValue::NULL.to_owned())
+}
+
+/// Short serde helper aliases for `SessionMeta` attributes.
+pub(crate) fn cj_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<CompactJson>, D::Error> {
+    CompactJson::deserialize_opt(d)
+}
+
+pub(crate) fn cj_meta<'de, D: Deserializer<'de>>(d: D) -> Result<Option<CompactJson>, D::Error> {
+    CompactJson::deserialize_opt_interned_meta(d)
 }
 
 /// Canonical compact JSON text shared via `Arc<RawValue>`.
@@ -94,19 +222,19 @@ impl CompactJson {
     /// Reads a top-level unsigned integer field without allocating a `serde_json::Value` tree.
     pub(crate) fn get_u64(&self, key: &str) -> Option<u64> {
         let mut de = serde_json::Deserializer::from_str(self.0.get());
-        FieldU64(key).deserialize(&mut de).ok().flatten()
+        fields::FieldU64(key).deserialize(&mut de).ok().flatten()
     }
 
     /// Checks whether a top-level string field equals `expected` without heap allocation.
     pub(crate) fn get_str_eq(&self, key: &str, expected: &str) -> bool {
         let mut de = serde_json::Deserializer::from_str(self.0.get());
-        FieldStrEq { key, expected }.deserialize(&mut de).unwrap_or(false)
+        fields::FieldStrEq { key, expected }.deserialize(&mut de).unwrap_or(false)
     }
 
     /// Reads a top-level string field without building a `serde_json::Value` tree.
     pub(crate) fn get_str(&self, key: &str) -> Option<String> {
         let mut de = serde_json::Deserializer::from_str(self.0.get());
-        FieldStr(key).deserialize(&mut de).ok().flatten()
+        fields::FieldStr(key).deserialize(&mut de).ok().flatten()
     }
 
     /// Whether both handles share the same underlying compact JSON buffer.
@@ -117,6 +245,11 @@ impl CompactJson {
     #[cfg(test)]
     pub(crate) fn downgrade(&self) -> Weak<RawValue> {
         Arc::downgrade(&self.0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_raw_for_test(raw: &str) -> Self {
+        Self(Arc::from(RawValue::from_string(raw.to_owned()).unwrap()))
     }
 
     fn intern_in(pool: &LazyLock<Mutex<Interner<RawValue>>>, raw: Box<RawValue>) -> Self {
@@ -149,7 +282,7 @@ impl CompactJson {
         if text == "null" {
             return Ok(None);
         }
-        if is_compact_json(text) {
+        if is_canonical_compact_json(text) {
             return Ok(Some(wrap(raw)));
         }
         let value: Value = serde_json::from_str(text).map_err(serde::de::Error::custom)?;
@@ -160,8 +293,8 @@ impl CompactJson {
     }
 
     /// Deserializes an optional per-session compact JSON payload directly via `Box<RawValue>`,
-    /// avoiding temporary `serde_json::Value` DOM trees on compact disk inputs while still
-    /// canonicalizing pretty-printed legacy inputs.
+    /// avoiding temporary `serde_json::Value` DOM trees on canonical compact inputs while
+    /// canonicalizing pretty-printed, unsorted, or duplicate-key inputs.
     pub(crate) fn deserialize_opt<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Option<Self>, D::Error> {
@@ -234,7 +367,7 @@ impl Serialize for CompactJson {
 impl<'de> Deserialize<'de> for CompactJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = Box::<RawValue>::deserialize(deserializer)?;
-        if is_compact_json(raw.get()) {
+        if is_canonical_compact_json(raw.get()) {
             return Ok(Self(Arc::from(raw)));
         }
         let value: Value = serde_json::from_str(raw.get()).map_err(serde::de::Error::custom)?;
@@ -242,110 +375,5 @@ impl<'de> Deserialize<'de> for CompactJson {
     }
 }
 
-struct FieldU64<'a>(&'a str);
-
-impl<'de> DeserializeSeed<'de> for FieldU64<'_> {
-    type Value = Option<u64>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        struct MapVisit<'a>(&'a str);
-        impl<'de> Visitor<'de> for MapVisit<'_> {
-            type Value = Option<u64>;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut found = None;
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    if found.is_none() && key.as_ref() == self.0 {
-                        found = Some(map.next_value::<u64>()?);
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(found)
-            }
-        }
-        deserializer.deserialize_map(MapVisit(self.0))
-    }
-}
-
-struct FieldStrEq<'a> {
-    key: &'a str,
-    expected: &'a str,
-}
-
-impl<'de> DeserializeSeed<'de> for FieldStrEq<'_> {
-    type Value = bool;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        struct StrEq<'a>(&'a str);
-        impl<'de> DeserializeSeed<'de> for StrEq<'_> {
-            type Value = bool;
-            fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<bool, D::Error> {
-                struct StrVisit<'a>(&'a str);
-                impl<'de> Visitor<'de> for StrVisit<'_> {
-                    type Value = bool;
-                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                        f.write_str("a string")
-                    }
-                    fn visit_str<E>(self, v: &str) -> Result<bool, E> {
-                        Ok(v == self.0)
-                    }
-                    fn visit_borrowed_str<E>(self, v: &'de str) -> Result<bool, E> {
-                        Ok(v == self.0)
-                    }
-                }
-                d.deserialize_str(StrVisit(self.0))
-            }
-        }
-
-        struct MapVisit<'a>(&'a str, &'a str);
-        impl<'de> Visitor<'de> for MapVisit<'_> {
-            type Value = bool;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
-                let mut matched = None;
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    if matched.is_none() && key.as_ref() == self.0 {
-                        matched = Some(map.next_value_seed(StrEq(self.1))?);
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(matched.unwrap_or(false))
-            }
-        }
-        deserializer.deserialize_map(MapVisit(self.key, self.expected))
-    }
-}
-
-struct FieldStr<'a>(&'a str);
-
-impl<'de> DeserializeSeed<'de> for FieldStr<'_> {
-    type Value = Option<String>;
-
-    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
-        struct MapVisit<'a>(&'a str);
-        impl<'de> Visitor<'de> for MapVisit<'_> {
-            type Value = Option<String>;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut found = None;
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    if found.is_none() && key.as_ref() == self.0 {
-                        found = Some(map.next_value::<String>()?);
-                    } else {
-                        let _ = map.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(found)
-            }
-        }
-        deserializer.deserialize_map(MapVisit(self.0))
-    }
-}
+#[path = "compact_json_fields.rs"]
+mod fields;

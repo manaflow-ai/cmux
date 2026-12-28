@@ -265,7 +265,7 @@ pub(super) fn moving_error(session: &Session) -> RpcError {
         return RpcError::new(-32000, "auto_session: this chat is held on another machine");
     }
     match session.read_meta(|m| m.moved_to.clone()) {
-        Some(to) => super::transfer_out::moved_error(&to.to_value()),
+        Some(to) => super::transfer_out::moved_error(&to),
         None => {
             RpcError::new(-32000, "transfer.moving: this chat is being moved to another daemon")
         }
