@@ -651,7 +651,7 @@ async fn call_admin_over_stream(
     // daemon's one-response close and return ENOTCONN on macOS.
     let mut reader = BufReader::new(stream);
     let mut response = Vec::new();
-    let size = tokio::time::timeout(
+    let size = crate::timeout(
         link::response_timeout(request),
         read_bounded_admin_message(&mut reader, &mut response),
     )
@@ -735,7 +735,7 @@ async fn timeout_admin_io<T>(
     operation: &'static str,
     future: impl Future<Output = io::Result<T>>,
 ) -> Result<T, AdminError> {
-    tokio::time::timeout(ADMIN_IO_TIMEOUT, future)
+    crate::timeout(ADMIN_IO_TIMEOUT, future)
         .await
         .map_err(|_| {
             AdminError::Io(io::Error::new(

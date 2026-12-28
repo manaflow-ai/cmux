@@ -115,7 +115,7 @@ where
         }
         return;
     };
-    let _ = tokio::time::timeout(PROVE_TIMEOUT, client.prove_person(key)).await;
+    let _ = crate::timeout(PROVE_TIMEOUT, client.prove_person(key)).await;
     for id in stale {
         remove_in(gateway_dir, &client, &id).await;
     }
@@ -204,8 +204,7 @@ async fn remove_in(gateway_dir: &std::path::Path, client: &Client, id: &str) {
 pub async fn remove_fresh(id: &str) {
     match crate::daemon::connect(false).await {
         Ok(client) => {
-            let _ = tokio::time::timeout(PROVE_TIMEOUT, client.prove_person(super::daemon::key()))
-                .await;
+            let _ = crate::timeout(PROVE_TIMEOUT, client.prove_person(super::daemon::key())).await;
             remove(&client, id).await;
         }
         Err(_) => {

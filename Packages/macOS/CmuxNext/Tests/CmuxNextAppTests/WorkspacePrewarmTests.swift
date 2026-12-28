@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDesignTokens
 import CmuxNextHibernation
@@ -164,6 +165,14 @@ struct WorkspacePrewarmTests {
 
             let resolved = controller.prewarmHooks.screenTabs(added.id)
             #expect(resolved == [liveTabID], "expected only the zoomed pane's live fallback tab, got \(resolved)")
+
+            // Switching client-local active screen to `added` (while daemon still marks `liveScreen.isActive == true`):
+            // hovering back over `liveScreen` must return its tabs, while hovering the now-shown `added` returns empty.
+            let content = try #require(controller.content)
+            content.layoutModel.selectScreen(LayoutScreenID(added.id))
+            #expect(controller.shownTabsIfScreenSelected(added.id).isEmpty, "client-active screen should not prewarm")
+            #expect(!controller.shownTabsIfScreenSelected(liveScreen.id).isEmpty, "returning to daemon-active but client-inactive screen must still wake its tabs")
+            content.layoutModel.selectScreen(LayoutScreenID(liveScreen.id))
 
             // An unzoomed screen with >8 panes must keep all panes in `screenTabs` so `attachAhead` applies the budget.
             let tenPanes = (0..<10).map { i in PaneSnapshot(id: PaneID(rawValue: 950 + UInt64(i)), tabs: [TabSnapshot(surface: SurfaceID(rawValue: 9500 + UInt64(i)), title: "shell-\(i)")]) }

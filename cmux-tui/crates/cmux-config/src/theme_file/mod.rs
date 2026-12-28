@@ -236,121 +236,38 @@ pub fn readable_path(config_dir: &Path, name: &str, bundled: Option<&Path>) -> O
 /// The theme files cmux ships (`Resources/theme-files`, the app's
 /// `Contents/Resources/theme-files`), so the daemon and the CLI read them
 /// with no app bundle. A user's file of the same name wins.
-macro_rules! packed_theme {
-    ($packed:expr) => {{
-        static PACKED: cmux_embed::PackedStr = $packed;
-        &PACKED
-    }};
-}
-
-static SHIPPED: [(&str, &cmux_embed::PackedStr); 17] = [
-    (
-        "charcoal",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/charcoal.json"
-        ))),
-    ),
-    (
-        "classic-desktop",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/classic-desktop.json"
-        ))),
-    ),
-    (
-        "claude-desktop",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/claude-desktop.json"
-        ))),
-    ),
+static SHIPPED: cmux_embed::PackedFiles = cmux_embed::packed_files!([
+    ("charcoal", include_str!("../../../../../Resources/theme-files/charcoal.json")),
+    ("classic-desktop", include_str!("../../../../../Resources/theme-files/classic-desktop.json")),
+    ("claude-desktop", include_str!("../../../../../Resources/theme-files/claude-desktop.json")),
     (
         "earthly-delights",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/earthly-delights.json"
-        ))),
+        include_str!("../../../../../Resources/theme-files/earthly-delights.json")
     ),
     (
         "frutiger-aero-2027",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/frutiger-aero-2027.json"
-        ))),
+        include_str!("../../../../../Resources/theme-files/frutiger-aero-2027.json")
     ),
-    (
-        "harbor",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/harbor.json"
-        ))),
-    ),
+    ("harbor", include_str!("../../../../../Resources/theme-files/harbor.json")),
     (
         "minimal-sessions",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/minimal-sessions.json"
-        ))),
+        include_str!("../../../../../Resources/theme-files/minimal-sessions.json")
     ),
-    (
-        "lily-pond",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/lily-pond.json"
-        ))),
-    ),
-    (
-        "meadow",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/meadow.json"
-        ))),
-    ),
-    (
-        "miku",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/miku.json"
-        ))),
-    ),
-    (
-        "moss",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/moss.json"
-        ))),
-    ),
-    (
-        "one-bit",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/one-bit.json"
-        ))),
-    ),
-    (
-        "phosphor",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/phosphor.json"
-        ))),
-    ),
-    (
-        "sakura",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/sakura.json"
-        ))),
-    ),
-    (
-        "sakura-yoru",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/sakura-yoru.json"
-        ))),
-    ),
-    (
-        "sumi",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/sumi.json"
-        ))),
-    ),
-    (
-        "teal",
-        packed_theme!(cmux_embed::packed_str!(include_str!(
-            "../../../../../Resources/theme-files/teal.json"
-        ))),
-    ),
-];
+    ("lily-pond", include_str!("../../../../../Resources/theme-files/lily-pond.json")),
+    ("meadow", include_str!("../../../../../Resources/theme-files/meadow.json")),
+    ("miku", include_str!("../../../../../Resources/theme-files/miku.json")),
+    ("moss", include_str!("../../../../../Resources/theme-files/moss.json")),
+    ("one-bit", include_str!("../../../../../Resources/theme-files/one-bit.json")),
+    ("phosphor", include_str!("../../../../../Resources/theme-files/phosphor.json")),
+    ("sakura", include_str!("../../../../../Resources/theme-files/sakura.json")),
+    ("sakura-yoru", include_str!("../../../../../Resources/theme-files/sakura-yoru.json")),
+    ("sumi", include_str!("../../../../../Resources/theme-files/sumi.json")),
+    ("teal", include_str!("../../../../../Resources/theme-files/teal.json")),
+]);
 
 /// The text of the shipped theme file `name`.
 pub fn shipped(name: &str) -> Option<&'static str> {
-    SHIPPED.iter().find(|(shipped, _)| *shipped == name).map(|(_, text)| text.get())
+    SHIPPED.get(name)
 }
 
 /// The theme file `root` names; `None` when unset or not a valid name.
@@ -362,7 +279,7 @@ pub fn name_in(root: &Value) -> Option<&str> {
 
 /// The names of the theme files in the folder and the shipped ones, each once, sorted.
 pub fn names(config_dir: &Path, bundled: Option<&Path>) -> Vec<String> {
-    let mut names: BTreeSet<String> = SHIPPED.iter().map(|(name, _)| (*name).to_string()).collect();
+    let mut names: BTreeSet<String> = SHIPPED.keys().map(str::to_owned).collect();
     for dir in std::iter::once(folder(config_dir)).chain(bundled.map(Path::to_path_buf)) {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
         for entry in entries.flatten() {

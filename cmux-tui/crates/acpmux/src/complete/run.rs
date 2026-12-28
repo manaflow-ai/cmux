@@ -63,7 +63,7 @@ pub async fn run(
             let _ = pipe.shutdown().await;
         }
     };
-    let waited = tokio::time::timeout(timeout, async {
+    let waited = crate::timeout(timeout, async {
         let ((), status) = tokio::join!(write, child.wait());
         status
     })
@@ -89,7 +89,7 @@ pub async fn run(
 
 /// A reader's bytes, waited for at most [`DRAIN`]; then it is stopped.
 async fn drain(task: &mut tokio::task::JoinHandle<Vec<u8>>) -> Vec<u8> {
-    let got = tokio::time::timeout(DRAIN, &mut *task).await;
+    let got = crate::timeout(DRAIN, &mut *task).await;
     task.abort();
     got.ok().and_then(Result::ok).unwrap_or_default()
 }

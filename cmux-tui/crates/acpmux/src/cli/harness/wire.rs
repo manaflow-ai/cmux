@@ -76,7 +76,7 @@ impl Wire {
             if let Some(msg) = self.inbox.pop_front() {
                 return Ok(Some(msg));
             }
-            let line = match tokio::time::timeout_at(deadline, self.lines.next_line()).await {
+            let line = match crate::timeout_at(deadline, self.lines.next_line()).await {
                 Err(_) => return Ok(None),
                 Ok(Err(e)) => return Err(format!("read from the harness: {e}")),
                 Ok(Ok(None)) => {
