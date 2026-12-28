@@ -1,5 +1,5 @@
 // The changes view's filterable file tree, on @pierre/trees.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableCallback } from "@pierre/diffs/react";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import type { FileTreeRowDecorationRenderer } from "@pierre/trees";
@@ -13,6 +13,19 @@ import { diffTreeDisclosure, TREE_NAME_FADES, treeNameFade } from "./treeMotion.
 import { attachTreeMotion } from "./treeMotionDom";
 import { attachTreeTitles } from "./treeTitles";
 import { selectOnlyPierreFileTreePath } from "../../../file-tree-refresh";
+
+function restorePierreSelection(
+  restoring: { current: boolean },
+  model: Parameters<typeof selectOnlyPierreFileTreePath>[0],
+  path: string,
+) {
+  restoring.current = true;
+  try {
+    selectOnlyPierreFileTreePath(model, path);
+  } finally {
+    restoring.current = false;
+  }
+}
 
 export function ChangedFilesTree({
   files,
@@ -42,7 +55,9 @@ export function ChangedFilesTree({
   const byDisplay = useMemo(() => new Map(files.map((file) => [file.displayPath, file])), [files]);
   // The tree keeps the renderer it was built with; it reads the current files through a ref.
   const filesRef = useRef(byDisplay);
-  filesRef.current = byDisplay;
+  useLayoutEffect(() => {
+    filesRef.current = byDisplay;
+  }, [byDisplay]);
   const [measureStats] = useState(() => createTextMeasure("-apple-system, BlinkMacSystemFont, system-ui, sans-serif"));
   const statsSpriteSheet = useMemo(
     () =>
@@ -61,6 +76,8 @@ export function ChangedFilesTree({
       measureStats,
     );
   };
+  const selectedDisplay = files.find((file) => file.path === selected)?.displayPath;
+  const modelRef = useRef<Parameters<typeof selectOnlyPierreFileTreePath>[0] | null>(null);
   // Pierre reports selection from clicks and keys; only file rows map to a diff. A folder row's
   // click toggles the folder and selects it too: the highlight goes back to the shown file, so a
   // folder never keeps one (the diff tab's tree does the same, FilesSidebar.tsx).
@@ -69,12 +86,7 @@ export function ChangedFilesTree({
     const path = paths[paths.length - 1] ?? "";
     if (restoringSelection.current) return;
     if (paths.length === 1 && path.endsWith("/")) {
-      restoringSelection.current = true;
-      try {
-        selectOnlyPierreFileTreePath(model, selectedDisplay ?? "");
-      } finally {
-        restoringSelection.current = false;
-      }
+      if (modelRef.current) restorePierreSelection(restoringSelection, modelRef.current, selectedDisplay ?? "");
       return;
     }
     const file = filesRef.current.get(path);
@@ -97,7 +109,6 @@ export function ChangedFilesTree({
     const query = filter.trim().toLowerCase();
     return files.map((file) => file.displayPath).filter((path) => !query || path.toLowerCase().includes(query));
   }, [files, filter]);
-  const selectedDisplay = files.find((file) => file.path === selected)?.displayPath;
   // useFileTree builds its model once; later changes go through the model.
   const { model } = useFileTree({
     paths: displayPaths,
@@ -114,6 +125,9 @@ export function ChangedFilesTree({
     renderRowDecoration,
     unsafeCSS: treeUnsafeCSS,
   });
+  useLayoutEffect(() => {
+    modelRef.current = model;
+  }, [model]);
   useEffect(() => {
     model.setIcons({ set: "complete", colored: true, spriteSheet: statsSpriteSheet });
   }, [model, statsSpriteSheet]);
