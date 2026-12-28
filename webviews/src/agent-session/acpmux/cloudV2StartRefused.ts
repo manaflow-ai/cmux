@@ -46,11 +46,9 @@ function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): Cloud
   if (reason !== "repo_clone_failed") return next;
   const { home: _home, ...rest } = next;
   const repository = typeof repo === "string" ? repo.trim().slice(0, 160) : "";
-  const name = repository
-    .replace(/\/+$/, "")
-    .replace(/\.git$/, "")
-    .split(/[/:]/)
-    .pop();
+  const cleanRepo = repository.replace(TRAILING_SLASH_RE, "").replace(GIT_SUFFIX_RE, "");
+  const sep = Math.max(cleanRepo.lastIndexOf("/"), cleanRepo.lastIndexOf(":"));
+  const name = sep < 0 ? cleanRepo : cleanRepo.slice(sep + 1);
   return {
     ...rest,
     step: "folder",
@@ -64,6 +62,9 @@ function cloudV2RefusedFacts(start: CloudStartProgress, details: unknown): Cloud
 /// opened, and the bridge still says that refusal on it (it stands until the chat's next prompt). A v2 start opens
 /// its chat before Cloud answers, so the refused start's page has a session and rows; the card drew only over a
 /// chat with neither, and the refusal was the bridge's words in the transcript with no way on.
+const TRAILING_SLASH_RE = /\/+$/;
+const GIT_SUFFIX_RE = /\.git$/;
+
 export function cloudV2RefusalCarded(
   start: CloudStartProgress | undefined,
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
