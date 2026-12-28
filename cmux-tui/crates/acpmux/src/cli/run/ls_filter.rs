@@ -131,6 +131,10 @@ pub struct LsArgs {
     /// prompt); the daemon reads each chat's usage first.
     #[arg(long, short)]
     pub(super) wide: bool,
+    /// Print only one session key per line (`name` or `id`, prefixed with `peer/` for remote rows)
+    /// for scripting/piping into `acpmux last`, `acpmux info`, or `acpmux search -s`.
+    #[arg(long, short = 'q', conflicts_with_all = ["fields", "wide", "leads", "archived"])]
+    pub(super) quiet: bool,
     /// Only the leaders: each live session other live sessions report to (their tag
     /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
     /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
@@ -218,6 +222,37 @@ pub(super) fn named_machines(
 /// Whether a row is a live session: any status but closed.
 pub(super) fn is_live(row: &Value) -> bool {
     row["status"].as_str() != Some("closed")
+}
+
+/// Script-friendly session key for `acpmux ls -q/--quiet`: `name` (falling back to `sessionId`),
+/// prefixed with `peer/` for remote sessions so every line works directly in `acpmux last`/`info`.
+pub(super) fn quiet_session_key(row: &Value) -> String {
+    let base = row
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| row.get("sessionId").and_then(Value::as_str))
+        .unwrap_or("");
+    match row.get("peer").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty()) {
+        Some(peer) if !base.is_empty() && !base.starts_with(&format!("{peer}/")) => {
+            format!("{peer}/{base}")
+        }
+        _ => base.to_owned(),
+    }
+}
+
+/// Render `acpmux ls -q/--quiet`: one runnable session key per line.
+pub(super) fn render_quiet(sessions: &[Value]) -> String {
+    let mut out = String::new();
+    for session in sessions {
+        let key = quiet_session_key(session);
+        if !key.is_empty() {
+            out.push_str(&key);
+            out.push('\n');
+        }
+    }
+    out
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

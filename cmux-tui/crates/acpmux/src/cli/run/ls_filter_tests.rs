@@ -68,3 +68,24 @@ fn closed_and_waiting_summary_predicates_handle_multi_status() {
     assert!(!only_closed_statuses(&wait_only));
     assert!(only_waiting_statuses(&wait_only));
 }
+
+#[test]
+fn quiet_session_key_formats_local_remote_and_unnamed_rows() {
+    assert_eq!(quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-1"})), "worker-1");
+    assert_eq!(quiet_session_key(&json!({"name": "", "sessionId": "sid-2"})), "sid-2");
+    assert_eq!(
+        quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-3", "peer": "cmux25"})),
+        "cmux25/worker-1"
+    );
+    assert_eq!(
+        quiet_session_key(
+            &json!({"name": "cmux25/worker-1", "sessionId": "sid-4", "peer": "cmux25"})
+        ),
+        "cmux25/worker-1"
+    );
+    let rendered = render_quiet(&[
+        json!({"name": "a", "sessionId": "1"}),
+        json!({"sessionId": "2", "peer": "mac2"}),
+    ]);
+    assert_eq!(rendered, "a\nmac2/2\n");
+}
