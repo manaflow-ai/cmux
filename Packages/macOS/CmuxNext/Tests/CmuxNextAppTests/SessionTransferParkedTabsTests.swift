@@ -10,16 +10,17 @@ import Foundation
 import Testing
 
 /// `session.transfer.list` and a tab whose shell waits to start (`relaunch.on_show`): the list names it, as each other
-/// terminal, and starts nothing. A `process-info` of such a tab starts its shell.
+/// terminal, and starts nothing. A `process-info` of such a tab starts its shell, except with `start: false`. The daemon
+/// says which tabs wait: the app's tree can be older than a start.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
 struct SessionTransferParkedTabsTests {
     @MainActor private final class World {
         let services: AppServices
         let wire: ProcessStandIn
 
-        init() async throws {
+        init(capabilities: [String] = ["batch-close-v1", "process-info-parked-v1"]) async throws {
             _ = NSApplication.shared
-            wire = try ProcessStandIn()
+            wire = try ProcessStandIn(capabilities: capabilities)
             services = AppServices(environment: AppEnvironment.current([:]))
             let daemon = services.daemon, path = wire.path
             daemon.start(remote: { path }, requiredCapabilities: [])
@@ -68,7 +69,7 @@ struct SessionTransferParkedTabsTests {
         let items = (list["sessions"]?.arrayValue ?? []).compactMap { SessionTransferItem(json: $0) }
         #expect(items.map(\.id) == ["1", "2", "3"])
         #expect(items.map(\.activity) == [.running("vim"), .idle, .idle], "no program runs in a shell that waits to start")
-        #expect(world.wire.asked == [1, 2], "the list started a shell")
+        #expect(world.wire.started.isEmpty, "the list started a shell")
         #expect(SessionMoveSelection.handoffRefusal(surface: "3", list: list) == nil, "a parked tab cannot move")
     }
 
@@ -77,9 +78,34 @@ struct SessionTransferParkedTabsTests {
         let world = try await World(); defer { world.close() }
         world.fill()
         try await world.services.sessionTransfer.complete(surfaces: ["3"], idleOnly: true)
-        #expect(world.wire.asked.isEmpty && world.wire.closes == 1)
+        #expect(world.wire.started.isEmpty && world.wire.closes == 1)
         await #expect(throws: (any Error).self) { try await world.services.sessionTransfer.complete(surfaces: ["1", "3"], idleOnly: true) }
         #expect(world.wire.closes == 1, "a terminal that runs a program closed")
+    }
+
+    /// The person showed the tab just now, and the app has not read that yet: its program runs, and nothing may close it.
+    @Test func aTabThatHasJustStartedIsNotIdleUnderAnOlderTree() async throws {
+        let world = try await World(); defer { world.close() }
+        world.fill()
+        world.wire.programs[3] = "/usr/bin/make"
+        let items = (try await world.list()["sessions"]?.arrayValue ?? []).compactMap { SessionTransferItem(json: $0) }
+        #expect(items.map(\.activity) == [.running("vim"), .idle, .running("make")])
+        await #expect(throws: (any Error).self) { try await world.services.sessionTransfer.complete(surfaces: ["3"], idleOnly: true) }
+        #expect(world.wire.closes == 0, "a terminal that runs a program closed")
+        // The other way round, a tab parked just now is not started either.
+        world.wire.programs[2] = nil
+        _ = try await world.list()
+        #expect(world.wire.started.isEmpty, "the list started a shell")
+    }
+
+    /// A cmux-tui that cannot say it: a tab the tree has as parked is not asked (that starts it) and is no idle one.
+    @Test func anOlderDaemonsParkedTabIsUnknown() async throws {
+        let world = try await World(capabilities: ["batch-close-v1"]); defer { world.close() }
+        world.fill()
+        let items = (try await world.list()["sessions"]?.arrayValue ?? []).compactMap { SessionTransferItem(json: $0) }
+        #expect(items.map(\.activity) == [.running("vim"), .idle, .unknown])
+        await #expect(throws: (any Error).self) { try await world.services.sessionTransfer.complete(surfaces: ["3"], idleOnly: true) }
+        #expect(world.wire.started.isEmpty && world.wire.closes == 0)
     }
 
     /// Right after a reconnect the store has the tree from before: a tab in it can be parked now, and its number another tab's.
@@ -96,19 +122,30 @@ struct SessionTransferParkedTabsTests {
     }
 }
 
-/// A cmux-tui that records which terminals it is asked about: number 1 runs `vim`, every other one is at its shell.
+/// A cmux-tui that records which terminals it is asked about: number 1 runs `vim`, 2 is at its shell, and 3 waits to start.
 private nonisolated final class ProcessStandIn: @unchecked Sendable { // the state only under `lock`; the descriptor is closed once, in stop
     let path = "/tmp/cn-transfer-\(UUID().uuidString.prefix(8).lowercased()).sock"
     private let listener: Int32
     private let lock = NSLock()
+    private let capabilities: [String]
     private var processes: [UInt64] = []
     private var closed = 0
+    private var foreground: [UInt64: String] = [1: "/usr/bin/vim", 2: "/bin/zsh"]
+    private var starts: [UInt64] = []
+    /// Each started terminal's foreground executable.
+    var programs: [UInt64: String] {
+        get { lock.withLock { foreground } }
+        set { lock.withLock { foreground = newValue } }
+    }
+    /// The terminals whose waiting shell a request started.
+    var started: [UInt64] { lock.withLock { starts } }
     /// The terminals asked for their process, in order of their number.
     var asked: [UInt64] { lock.withLock { processes.sorted() } }
     /// The requests that close tabs.
     var closes: Int { lock.withLock { closed } }
 
-    init() throws {
+    init(capabilities: [String]) throws {
+        self.capabilities = capabilities
         listener = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -137,12 +174,19 @@ private nonisolated final class ProcessStandIn: @unchecked Sendable { // the sta
 
     private func answer(_ command: String, _ request: [String: Any]) -> [String: Any] {
         switch command {
-        case "identify": return ["app": "cmux-tui", "protocol": 12, "generation": "boot-1", "session": "main", "capabilities": ["batch-close-v1"]]
+        case "identify": return ["app": "cmux-tui", "protocol": 12, "generation": "boot-1", "session": "main", "capabilities": capabilities]
         case "list-agents": return ["agents": [Any]()]
         case "process-info":
             let number = (request["surface"] as? NSNumber)?.uint64Value ?? 0
-            lock.withLock { processes.append(number) }
-            return ["pid": 100, "foreground_executable": number == 1 ? "/usr/bin/vim" : "/bin/zsh", "foreground_pid": 101]
+            return lock.withLock {
+                processes.append(number)
+                if foreground[number] == nil {
+                    if capabilities.contains("process-info-parked-v1"), request["start"] as? Bool == false { return ["pid": NSNull(), "parked": true] }
+                    starts.append(number)
+                    foreground[number] = "/bin/zsh"
+                }
+                return ["pid": 100, "foreground_executable": foreground[number] ?? "", "foreground_pid": 101]
+            }
         case "close-tabs":
             lock.withLock { closed += 1 }
             return ["closed": request["surfaces"] ?? [UInt64](), "terminals": [Any]()]
