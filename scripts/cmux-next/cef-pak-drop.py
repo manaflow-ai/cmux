@@ -55,6 +55,12 @@ MAGIC = b"fLaC"
 NAMED_RESOURCE_DROPS = (
     "IDR_TRACING_ABOUT_TRACING_HTML",
     "IDR_TRACING_ABOUT_TRACING_JS",
+    "IDR_QUERY_SHOPPING_META_JS",
+    "IDR_WEB_DISTILLER_VIEWER_HTML",
+    "IDR_WEB_DISTILLER_VIEWER_JS",
+    "IDR_WEB_DISTILLER_JS",
+    "IDR_WEB_DISTILLER_TRIGGERING_JS",
+    "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS",
 )
 
 # Each group: the top-level .html files of one chrome:// page's resource map.
@@ -133,6 +139,47 @@ WEBUI_PAGES = {
     "isolated web apps dev": {"iwa_dev.html"},
     "USB internals": {"usb_internals.html"},
     "metrics internals": {"metrics_internals.html", "structured/structured_internals.html"},
+    "tab strip internals": {"tab_strip_internals.html"},
+    "AI mode eligibility extension": {"aim_eligibility_extension/aim_eligibility.html"},
+    "Chrome apps home": {"app_home.html"},
+    "tab group data sharing": {"data_sharing.html", "data_sharing_api.html"},
+    "commerce internals": {"commerce_internals.html", "view_product.html"},
+    "omnibox suggest internals": {"suggest_internals.html"},
+    "history sync opt-in": {
+        "history_sync_optin.html",
+        "history_sync_optin_refresh.html",
+        "sync_loading_confirmation.html",
+    },
+    "Indigo page": {"indigo/index.html"},
+    "Indigo internals": {"indigo_internals.html"},
+    "Chrome What's New": {"whats_new.html"},
+    "account sign-out confirmation": {"signout_confirmation.html"},
+    "legacy browser switch": {"browser_switch.html", "internals/browser_switch_internals.html"},
+    "autofill ML internals": {"autofill_ml_internals.html"},
+    "experimental opt-in": {"experimental_opt_in.html"},
+    "optimization guide internals": {"optimization_guide_internals.html"},
+    "infobar internals": {"infobar_internals.html"},
+    "Google Drive picker": {"drive_picker_host.html"},
+    "Google Drive picker untrusted": {"drive_picker_host_untrusted.html"},
+    "media router internals": {"media_router_internals.html"},
+    "browser actuator internals": {"browser_actuator_internals.html"},
+    "actor internals": {"actor_internals.html"},
+    "actor overlay": {"actor_overlay.html"},
+    "translate internals": {"translate_internals.html"},
+    "UKM internals": {"ukm_internals.html"},
+    "page action internals": {"page_action_internals.html"},
+    "multisteps filter internals": {"multisteps_filter_internals.html"},
+    "enterprise watermark": {"watermark.html"},
+    "data sharing internals": {"data_sharing_internals.html"},
+    "private AI internals": {"private_ai_internals.html"},
+    "segmentation internals": {"segmentation_internals.html", "segmentation_survey.html"},
+    "web app internals": {"web_app_internals.html"},
+    "tabs from other devices": {"tabs_from_other_devices.html"},
+    "sign-in internals": {"signin_index.html"},
+    "unexportable keys internals": {"unexportable_keys_internals.html"},
+    "tab group home": {"tab_group_home.html"},
+    "contextual cueing internals": {"contextual_cueing_internals.html"},
+    "notebooks internals": {"notebooks_internals.html"},
 }
 
 # Shared chrome://resources WebUI sub-components whose only callers are the Chrome-only
@@ -156,6 +203,7 @@ WEBUI_PATH_PREFIXES = {
     ),
     "Chrome shopping component": ("cr_components/commerce/",),
     "web app management component": ("cr_components/app_management/",),
+    "page image service component": ("cr_components/page_image_service/",),
 }
 
 # GRIT's ID-to-macro-name table (e.g. IDR_CR_COMPONENTS_COMPOSEBOX_*) has the same

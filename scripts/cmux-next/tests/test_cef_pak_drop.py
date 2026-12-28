@@ -425,6 +425,53 @@ def test_drops_tracing_named_resources_and_chrome_internal_webui_pages():
             assert kept_id in after, (kept_id, sorted(after))
 
 
+
+def test_drops_chrome_shopping_distiller_and_additional_chrome_only_webui_pages():
+    # Verifies shopping/distiller/histograms named resources, additional Chrome-only WebUI
+    # maps (whats_new, app_home, data_sharing, tab_strip_internals, etc.), and
+    # cr_components/page_image_service/ are dropped while keeping batch_upload (referenced
+    # by chrome://settings), help_bubble (referenced by settings/pdf), and d3 (discards).
+    whats_new = [("whats_new.html", 61001), ("whats_new.js", 61002)]
+    app_home = [("app_home.html", 61010), ("app_home.js", 61011)]
+    data_sharing = [("data_sharing.html", 61020), ("data_sharing_api.html", 61021), ("api.js", 61022)]
+    shared_res = [
+        ("cr_components/page_image_service/browser_proxy.js", 61030),
+        ("cr_components/help_bubble/help_bubble.css.js", 61031),
+        ("d3/d3.min.js", 61032),
+    ]
+    kept_batch = [("batch_upload.html", 61040), ("batch_upload.js", 61041)]
+    named_rows = [
+        (61050, "IDR_QUERY_SHOPPING_META_JS"),
+        (61051, "IDR_WEB_DISTILLER_VIEWER_HTML"),
+        (61052, "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS"),
+        (61053, "IDR_LONG_PAGE_SERIALIZED_MODEL"),
+    ]
+    maps = [whats_new, app_home, data_sharing, shared_res, kept_batch]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    source = pak([
+        (61001, b"<whats-new>"), (61002, b"whatsNew()"),
+        (61010, b"<apps>"), (61011, b"apps()"),
+        (61020, b"<ds>"), (61021, b"<ds-api>"), (61022, b"ds()"),
+        (61030, b"imgSvc()"), (61031, b"helpBubble()"), (61032, b"d3()"),
+        (61040, b"<batch>"), (61041, b"batch()"),
+        (61050, b"shoppingMeta()"), (61051, b"<html>distiller</html>"),
+        (61052, b"histograms()"), (61053, b"model-bytes"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER)
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (61001, 61002, 61010, 61011, 61020, 61021, 61022, 61030, 61050, 61051, 61052):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (61031, 61032, 61040, 61041, 61053):
+            assert kept_id in after, (kept_id, sorted(after))
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:
