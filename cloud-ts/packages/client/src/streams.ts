@@ -311,13 +311,13 @@ export class TermSession {
     if (this.client.sendBin(TERM_NS, streamFrame(DATA, this.chan, this.inputOffset, bytes))) this.inputOffset += bytes.length;
   }
 
-  /** Resolves once the machine has applied the size. */
+  /** Layout changes are passive. Control keeps the latest size for a sleeping machine until it links again. */
   async resize(cols: number, rows: number): Promise<void> {
     if (this.o.cols === cols && this.o.rows === rows) return;
     this.o.cols = cols;
     this.o.rows = rows;
     if (this.ended || this.next < 0) return; // the attach carries the size
-    await this.client.ext(TERM_NS, "resize", { machineId: this.o.machineId, termId: this.o.termId, cols, rows }).catch(() => {});
+    await this.client.ext(TERM_NS, "resize", { machineId: this.o.machineId, termId: this.o.termId, cols, rows, wake: false }).catch(() => {});
   }
 
   /** Stop viewing. The terminal keeps running; attach again later with the same termId. */

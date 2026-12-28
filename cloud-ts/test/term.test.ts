@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { CloudClient } from "../packages/client/src/index.ts";
 import { StreamClient, TermSession, type TermSessionOpts } from "../packages/client/src/streams.ts";
 import { STREAM_CHUNK, STREAM_WINDOW, type TermInfo } from "@cloud-ts/protocol/ext/index";
 import { start } from "../server/control/src/main.ts";
@@ -171,6 +172,67 @@ test("several terminals on one machine survive pause and resume", async () => {
   expect(a.resets + b.resets).toBe(2);
   c.close();
 });
+
+test("a parked viewer can resize without waking its machine, then another client opens the same shell once", async () => {
+  const first = client();
+  const second = client();
+  const termId = "t-parked-resize";
+  const chat = new CloudClient({ baseUrl: app.url });
+  const peek = new CloudClient({ baseUrl: app.url });
+  const resume = spyOn(app.driver, "resume");
+  const create = spyOn(app.driver, "create");
+  const deferred = spyOn(app.control, "sendAwake");
+  try {
+    const { id } = await chat.createThread({ machineId, agent: "echo", prompt: "one" });
+    await until(() => app.control.getThread(id)?.status === "idle");
+    const { sessionId, lastSeq } = await chat.thread(id);
+    const history = await chat.events(id);
+    expect(sessionId).toBeTruthy();
+    expect(history.filter(({ ev }) => ev.t === "turn_start")).toHaveLength(1);
+    const shellIds = async (c: StreamClient) => (await c.ext<{ terms: TermInfo[] }>("term", "list", { machineId })).terms.map((t) => t.termId).sort();
+    // Hold render acknowledgements so a late ACK cannot be mistaken for resize activity.
+    const a = viewer(first, { termId }, true);
+    a.s.write("kept=inside; echo parked-$((2+3))\n");
+    await until(() => a.text.includes("parked-5"));
+    const started = a.s.info!.createdAt;
+    const shells = await shellIds(first);
+    await app.control.pauseMachine(machineId);
+    const { lastActiveAt } = app.control.getMachine(machineId)!;
+    // Another client previews the published chat. Only opening its terminal below should wake it.
+    expect(await peek.thread(id)).toMatchObject({ machineId, sessionId, lastSeq });
+    expect(await peek.events(id)).toEqual(history);
+
+    // A layout pass in the web terminal or a SIGWINCH in machine shell. Neither is user input.
+    await a.s.resize(100, 30);
+    await a.s.resize(110, 35);
+    expect(resume).not.toHaveBeenCalled();
+    expect(app.control.getMachine(machineId)).toMatchObject({ state: "paused", lastActiveAt });
+    expect(deferred).toHaveBeenCalledTimes(2);
+
+    a.s.detach();
+    first.close();
+    const b = viewer(second, { termId, create: false });
+    await until(() => b.text.includes("parked-5"));
+    expect(b.s.info).toMatchObject({ termId, createdAt: started });
+    b.s.write("echo $kept-$((6*7))\n");
+    await until(() => b.text.includes("inside-42"));
+    expect(b.text.match(/parked-5/g)).toHaveLength(1);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
+    expect(await shellIds(second)).toEqual(shells);
+    expect((await peek.threads()).map((t) => t.id)).toEqual([id]);
+    expect(await peek.events(id)).toEqual(history);
+    expect(await peek.thread(id)).toMatchObject({ machineId, sessionId, lastSeq, status: "idle" });
+    b.s.write("exit\n");
+    await until(() => b.exit === 0);
+  } finally {
+    first.close();
+    second.close();
+    deferred.mockRestore();
+    resume.mockRestore();
+    create.mockRestore();
+  }
+}, 30_000);
 
 test("attaching to a paused machine's terminal resumes the machine", async () => {
   const c = client();
