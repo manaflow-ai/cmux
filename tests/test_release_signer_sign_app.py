@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 import unittest
@@ -340,16 +341,35 @@ class SignAppTest(unittest.TestCase):
                  {"APPLE_CERTIFICATE_PASSWORD": "not-the-password"},
                  {"APPLE_SIGNING_IDENTITY": "Developer ID Application: Someone Else (OTHER12345)"},
                  {"APPLE_SIGNING_IDENTITY": "CD" * 20}]
-        for env in cases:
-            with self.subTest(**env):
-                result = self.run_script(ok=False, **env)
-                if "FAKE_FAIL_PATH" in env:
-                    self.assertIn("print-signature-info failed for " + FW + env["FAKE_FAIL_PATH"], result.stderr)
-                    self.assertEqual(self.signs(self.app), [])
-                if "APPLE_SIGNING_IDENTITY" in env or "APPLE_CERTIFICATE_PASSWORD" in env:
-                    self.assertEqual(self.calls("signer", "sign"), [])
-                    self.assertNotIn(env.get("APPLE_SIGNING_IDENTITY", "\0"), result.stdout + result.stderr)
-        self.run_script(APPLE_SIGNING_IDENTITY=SHA1.lower())
+
+        def _run_case(item: tuple[bool, dict[str, str]]) -> tuple[dict[str, str], BaseException | None]:
+            ok, env = item
+            case = SignAppTest("test_failures_fail_the_script")
+            case.setUp()
+            try:
+                result = case.run_script(ok=ok, **env)
+                if not ok:
+                    if "FAKE_FAIL_PATH" in env:
+                        case.assertIn("print-signature-info failed for " + FW + env["FAKE_FAIL_PATH"], result.stderr)
+                        case.assertEqual(case.signs(case.app), [])
+                    if "APPLE_SIGNING_IDENTITY" in env or "APPLE_CERTIFICATE_PASSWORD" in env:
+                        case.assertEqual(case.calls("signer", "sign"), [])
+                        case.assertNotIn(env.get("APPLE_SIGNING_IDENTITY", "\0"), result.stdout + result.stderr)
+                return env, None
+            except BaseException as exc:
+                return env, exc
+            finally:
+                case.doCleanups()
+
+        work = [(False, env) for env in cases] + [(True, {"APPLE_SIGNING_IDENTITY": SHA1.lower()})]
+        with ThreadPoolExecutor(max_workers=min(4, len(work))) as pool:
+            outcomes = list(pool.map(_run_case, work))
+        for (ok, _), (env, exc) in zip(work, outcomes):
+            if exc is not None:
+                if not ok:
+                    with self.subTest(**env):
+                        raise exc
+                raise exc
 
     def test_system_extension_is_refused(self) -> None:
         write(self.app / "Contents/Library/SystemExtensions/t.systemextension/Contents/MacOS/t", b"\xcf\xfa\xed\xfe")
@@ -396,7 +416,15 @@ def _maybe_run_parallel() -> None:
         or multiprocessing.current_process().daemon
     ):
         return
-    names = sorted(unittest.defaultTestLoader.getTestCaseNames(SignAppTest))
+    priority = {
+        "test_failures_fail_the_script": 0,
+        "test_components_get_the_sign_cmux_bundle_treatment": 1,
+        "test_certificate_pem_is_kept_off_arguments_and_removed": 2,
+    }
+    names = sorted(
+        unittest.defaultTestLoader.getTestCaseNames(SignAppTest),
+        key=lambda n: (priority.get(n, 99), n),
+    )
     workers = min(len(names), 4, _available_cpus())
     if workers < 2:
         return
@@ -407,7 +435,7 @@ def _maybe_run_parallel() -> None:
     started = time.monotonic()
     pool = ctx.Pool(processes=workers)
     try:
-        results = pool.map(_run_test_worker, names)
+        results = list(pool.imap_unordered(_run_test_worker, names, chunksize=1))
     except BaseException:
         pool.terminate()
         pool.join()  # bounded: pool workers terminated
