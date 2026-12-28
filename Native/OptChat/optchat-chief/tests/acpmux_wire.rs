@@ -1016,12 +1016,12 @@ fn watch_uses_slim_fields_on_cold_start_and_follows_cursor_on_reconnect() {
         }),
         Arc::new(|_| {}),
     );
-    let first = up_rx.recv_timeout(Duration::from_secs(5)).expect("first connect");
+    let first = up_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("first connect");
     let mut first_ids: Vec<_> = first.iter().map(|s| s.session_id.as_str()).collect();
     first_ids.sort();
     assert_eq!(first_ids, ["s-1", "s-2"]);
 
-    let second = up_rx.recv_timeout(Duration::from_secs(5)).expect("reconnect follow");
+    let second = up_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("reconnect follow");
     let mut second_ids: Vec<_> = second.iter().map(|s| s.session_id.as_str()).collect();
     second_ids.sort();
     assert_eq!(second_ids, ["s-2", "s-3"]);
