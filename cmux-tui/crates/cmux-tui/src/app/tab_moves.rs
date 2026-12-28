@@ -1,7 +1,6 @@
 //! Hit testing and tab moves: pane area and hit lookup, omnibar hits, moving
 //! tabs between workspaces, and tab and workspace drop targets.
 
-use cmux_tui_core::sort::SliceSortErased as _;
 use cmux_tui_core::{PaneId, SurfaceId, SurfaceKind, WorkspaceId};
 
 use crate::app::layout::{Hit, OmnibarHit, PaneArea, SidebarActionTarget};
@@ -132,7 +131,7 @@ impl App {
                 _ => None,
             })
             .collect::<Vec<_>>();
-        tab_hits.sort_by_key_erased(|(rect, index)| (rect.x, *index));
+        tab_hits.sort_by_key(|(rect, index)| (rect.x, *index));
         for (rect, index) in &tab_hits {
             let mid = rect.x + rect.width / 2;
             if x < mid {

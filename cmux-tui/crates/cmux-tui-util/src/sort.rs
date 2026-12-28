@@ -8,7 +8,7 @@
 //! [`sort_by_erased`] sorts a `Vec<usize>` of indices through a single monomorphic
 //! `#[inline(never)]` `core::slice::sort::stable` instantiation, then applies the resulting
 //! permutation in place in O(N) swaps. Semantics are identical to `slice::sort_by` (stable,
-//! zero `unsafe`, panic-free, and for large structs often fewer element moves than driftsort).
+//! zero `unsafe`, no internal indexing panics, and for large structs often fewer element moves than driftsort; as with `slice::sort_by`, caller comparators or inconsistent orderings may still panic).
 
 use std::cmp::Ordering;
 
