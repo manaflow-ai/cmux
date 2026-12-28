@@ -45,9 +45,10 @@ pub struct CliSearchArgs {
 /// Normalize `--session` values (trim blanks, deduplicate while preserving order).
 pub(crate) fn clean_sessions(raw: &[String]) -> Vec<String> {
     let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for item in raw {
         let s = item.trim();
-        if !s.is_empty() && !out.iter().any(|existing: &String| existing == s) {
+        if !s.is_empty() && seen.insert(s.to_owned()) {
             out.push(s.to_owned());
         }
     }

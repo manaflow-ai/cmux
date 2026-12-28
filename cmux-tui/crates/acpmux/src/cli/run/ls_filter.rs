@@ -289,12 +289,13 @@ fn status_sort_rank(row: &Value) -> u8 {
     }
 }
 
-/// Primary label for `--sort name` (case-insensitive `name`, fallback `handle`, then `sessionId`).
+/// Primary label for `--sort name` (case-insensitive non-empty `name`, fallback `handle`, then `sessionId`).
 fn name_sort_key(row: &Value) -> String {
-    row.get("name")
-        .or_else(|| row.get("handle"))
-        .or_else(|| row.get("sessionId"))
-        .and_then(Value::as_str)
+    ["name", "handle", "sessionId"]
+        .into_iter()
+        .find_map(|field| {
+            row.get(field).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+        })
         .unwrap_or("")
         .to_ascii_lowercase()
 }
@@ -314,7 +315,10 @@ pub(super) fn sort_sessions(sessions: &mut [Value], sort_by: Option<&str>, rever
         let a_id = a.get("sessionId").and_then(Value::as_str).unwrap_or("");
         let b_id = b.get("sessionId").and_then(Value::as_str).unwrap_or("");
         let ord = match key {
-            "name" => name_sort_key(a).cmp(&name_sort_key(b)).then_with(|| a_id.cmp(b_id)),
+            "name" => name_sort_key(a)
+                .cmp(&name_sort_key(b))
+                .then_with(|| b_updated.cmp(&a_updated))
+                .then_with(|| a_id.cmp(b_id)),
             "status" => status_sort_rank(a)
                 .cmp(&status_sort_rank(b))
                 .then_with(|| b_updated.cmp(&a_updated))

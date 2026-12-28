@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use clap::Args;
 use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::io::BufRead;
 use std::sync::Arc;
 
@@ -60,6 +61,7 @@ pub(crate) fn expand_session_targets_with<R: BufRead>(
         }
     }
     let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
     let mut used_stdin = false;
     for item in raw {
         let trimmed = item.trim();
@@ -67,12 +69,12 @@ pub(crate) fn expand_session_targets_with<R: BufRead>(
             if !used_stdin {
                 used_stdin = true;
                 for tok in &stdin_tokens {
-                    if !out.iter().any(|existing| existing == tok) {
+                    if seen.insert(tok.clone()) {
                         out.push(tok.clone());
                     }
                 }
             }
-        } else if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+        } else if !trimmed.is_empty() && seen.insert(trimmed.to_owned()) {
             out.push(trimmed.to_owned());
         }
     }

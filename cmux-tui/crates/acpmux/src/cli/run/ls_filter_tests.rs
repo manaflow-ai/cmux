@@ -145,3 +145,17 @@ fn parses_ls_sort_and_reverse_flags_and_rejects_conflicts() -> Result<()> {
     assert!(Cli::try_parse_from(["acpmux", "ls", "-r", "--cursor", "abc"]).is_err());
     Ok(())
 }
+
+#[test]
+fn sort_sessions_by_name_falls_back_past_null_and_breaks_ties_by_updated_desc() {
+    let mut rows = vec![
+        json!({"sessionId": "sid-old", "name": "review", "updatedAt": 100}),
+        json!({"sessionId": "sid-new", "name": "Review", "updatedAt": 500}),
+        json!({"sessionId": "sid-handle", "name": null, "handle": "alpha-handle", "updatedAt": 200}),
+        json!({"sessionId": "a-fallback", "name": "   ", "handle": null, "updatedAt": 300}),
+    ];
+    sort_sessions(&mut rows, Some("name"), false);
+    let ids: Vec<&str> =
+        rows.iter().map(|v| v.get("sessionId").and_then(Value::as_str).unwrap_or("")).collect();
+    assert_eq!(ids, vec!["a-fallback", "sid-handle", "sid-new", "sid-old"]);
+}
