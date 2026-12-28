@@ -2,7 +2,7 @@
 // Verifies that compiled useChatCloudEnvironment, useSettledItems, useSentPrompts, useStableUrls,
 // and useCheckpoints preserve live commit-only reads and render once per switch/send with zero
 // render-phase setState retries or post-paint stale-drawer flashes.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, jest, test } from "bun:test";
 import { plugin } from "bun";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
@@ -129,6 +129,7 @@ describe("React Compiler runtime: chat-switch & send single-render hooks", () =>
       seen.push(shown.map((x) => x.id));
       return null;
     }
+    jest.useFakeTimers();
     const root = createRoot(dom.window.document.getElementById("root")!);
     try {
       await act(async () => root.render(React.createElement(View, { items: [{ id: "a1" }], scopeKey: "s-a" })));
@@ -151,7 +152,7 @@ describe("React Compiler runtime: chat-switch & send single-render hooks", () =>
       expect(seen).toEqual([["b1"]]);
 
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 45));
+        jest.advanceTimersByTime(45);
       });
       expect(seen.at(-1)).toEqual(["b1", "b2"]);
 
@@ -170,6 +171,7 @@ describe("React Compiler runtime: chat-switch & send single-render hooks", () =>
       expect(renders - beforeReadd).toBe(1);
       expect(seen).toEqual([["b1"]]);
     } finally {
+      jest.useRealTimers();
       await act(async () => root.unmount());
     }
   });
