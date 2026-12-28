@@ -54,10 +54,9 @@ extension PaletteController {
     /// shows that style); another row, leaving the page or closing the
     /// palette puts the committed look back, and running the row keeps it.
     func previewingActions(_ page: PalettePageSpec) -> PalettePageSpec {
-        var page = page
-        let registry = registry
-        page.onHighlight = { [weak registry] item in registry?.showPreview(item?.actionRefs.first?.action) }
-        page.onLeave = { [weak registry] in registry?.endPreview() }
+        var page = page; let prior = (page.onHighlight, page.onLeave)
+        page.onHighlight = { [weak self] item in prior.0?(item); self?.registry.showPreview(item?.actionRefs.first?.action); self?.sources.onHighlightTarget?(item?.actionRefs.first?.navigationTarget, self?.parentWindow) }
+        page.onLeave = { [weak self] in prior.1?(); self?.registry.endPreview(); self?.sources.onHighlightTarget?(nil, self?.parentWindow) }
         return page
     }
 
@@ -84,7 +83,7 @@ extension PaletteController {
         switch id {
         case .root: page = commandsPage()
         case PaletteScopeID.commands: page = commandsOnlyPage()
-        case PaletteScopeID.tabs: page = sources.actionPages["tab.search"]?() ?? tabsPage()
+        case PaletteScopeID.tabs: page = sources.actionPages["tab.search"]?().map(previewingActions) ?? tabsPage()
         case PaletteScopeID.workspaces: page = workspacesPage()
         case PaletteScopeID.settings: page = settingsPage()
         case PaletteScopeID.shortcuts: page = keyboardShortcutsPage()
@@ -131,7 +130,7 @@ extension PaletteController {
         page.queryItems = goToRows()
         page.noMatchItems = noMatchRows([.newWorkspace, .askAgent])
         page.noMatchItemsTrailResults = true
-        return page
+        return previewingActions(page)
     }
 
     /// Rows for a typed query that matched nothing (`NoMatchPaletteRows`), of `kinds` in that order.
@@ -153,14 +152,14 @@ extension PaletteController {
 
     public func tabsPage() -> PalettePageSpec? {
         guard let source = sources.tabs else { return nil }
-        return PalettePageSpec(
+        return previewingActions(PalettePageSpec(
             id: "tabs",
             title: PaletteStrings.tabsTitle,
             placeholder: PaletteStrings.tabsPlaceholder,
             symbol: "rectangle.stack",
             providers: [TabPaletteProvider(source: source, showsItemsForEmptyQuery: true)],
             showsRecent: true
-        )
+        ))
     }
 
     func openInPage() -> PalettePageSpec? {
@@ -205,7 +204,7 @@ extension PaletteController {
             self?.workspacesPage().map { .push($0) }
         }
         for (id, make) in sources.actionPages {
-            provider.effectOverrides[id] = { make().map { .push($0) } }
+            provider.effectOverrides[id] = { [weak self] in make().map { .push(id == "tab.search" ? (self?.previewingActions($0) ?? $0) : $0) } }
         }
         provider.effectOverrides["palette.terminalOpenDirectory"] = { [weak self] in
             self?.openInPage().map { .push($0) }

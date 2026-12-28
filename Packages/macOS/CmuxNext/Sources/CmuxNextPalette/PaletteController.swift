@@ -63,7 +63,7 @@ public final class PaletteController {
     /// (the App's cmux.json writer) to enable it.
     public private(set) lazy var shortcutRecorder = PaletteShortcutRecorder(registry: registry, model: model)
     private var panel: PalettePanel?
-    private weak var parentWindow: NSWindow?
+    weak var parentWindow: NSWindow?
     /// The view the palette centers on instead of its whole window (a chat's own pane, so a split opening beside it
     /// leaves the palette over that chat, not over the divider); nil centers on the window.
     private weak var anchorView: NSView?
