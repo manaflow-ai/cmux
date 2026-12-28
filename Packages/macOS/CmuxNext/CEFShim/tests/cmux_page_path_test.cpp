@@ -443,6 +443,83 @@ int main() {
     Expect(cmux_shim::InflateRawPage(DeflateRaw(""), &inflated) && inflated.empty(), "an empty file inflates");
   }
 
+  // Consolidated chunks.pack (CMUXPK01) archive lookup: serves .mjs/.css/.woff2, respects raw &
+  // .deflate precedence, refuses direct chunks.pack requests, symlink escapes, and corrupt payloads.
+  {
+    auto make_archive = [](std::vector<std::pair<std::string, std::string>> entries) {
+      std::sort(entries.begin(), entries.end(),
+                [](const auto& a, const auto& b) { return a.first < b.first; });
+      const uint32_t count = static_cast<uint32_t>(entries.size());
+      const uint32_t table_end = 12u + count * 16u;
+      uint32_t names_total = 0;
+      for (const auto& [k, _] : entries) names_total += static_cast<uint32_t>(k.size());
+      std::string out("CMUXPK01", 8);
+      auto push_le32 = [&](uint32_t v) {
+        out.push_back(static_cast<char>(v & 0xff));
+        out.push_back(static_cast<char>((v >> 8) & 0xff));
+        out.push_back(static_cast<char>((v >> 16) & 0xff));
+        out.push_back(static_cast<char>((v >> 24) & 0xff));
+      };
+      push_le32(count);
+      uint32_t name_cur = table_end;
+      uint32_t data_cur = table_end + names_total;
+      for (const auto& [k, v] : entries) {
+        push_le32(name_cur);
+        push_le32(static_cast<uint32_t>(k.size()));
+        push_le32(data_cur);
+        push_le32(static_cast<uint32_t>(v.size()));
+        name_cur += static_cast<uint32_t>(k.size());
+        data_cur += static_cast<uint32_t>(v.size());
+      }
+      for (const auto& [k, _] : entries) out.append(k);
+      for (const auto& [_, v] : entries) out.append(v);
+      return out;
+    };
+
+    const std::string adir = base + "/archive-root";
+    mkdir((adir).c_str(), 0700);
+    mkdir((adir + "/chunks").c_str(), 0700);
+    mkdir((adir + "/assets").c_str(), 0700);
+    mkdir((adir + "/other").c_str(), 0700);
+    const std::string chunk_body = "export const archived = 'hello';\n";
+    const std::string font_body("wOF2\x00\x01\x00\x00", 8);
+    WriteBytes(adir + "/chunks/chunks.pack", make_archive({
+        {"view.mjs", DeflateRaw(chunk_body)},
+        {"raw.mjs", DeflateRaw("stale-raw")},
+        {"override.mjs", DeflateRaw("stale-deflate")},
+        {"corrupt.mjs", "\xff\xff\xff\xff"},
+    }));
+    WriteBytes(adir + "/chunks/raw.mjs", "fresh-raw");
+    WriteBytes(adir + "/chunks/override.mjs.deflate", DeflateRaw("fresh-deflate"));
+    WriteBytes(adir + "/assets/chunks.pack", make_archive({{"font.woff2", DeflateRaw(font_body)}}));
+    // Symlinked chunks.pack pointing to another dir inside root must be refused.
+    WriteBytes(adir + "/other/secret.pack", make_archive({{"secret.mjs", DeflateRaw("nope")}}));
+    mkdir((adir + "/escape").c_str(), 0700);
+    symlink("../other/secret.pack", (adir + "/escape/chunks.pack").c_str());
+
+    std::string arch, entry, mime, body;
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/view.mjs", &arch, &entry, &mime) &&
+               entry == "view.mjs" && mime == "text/javascript" &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == chunk_body,
+           "serves .mjs from chunks.pack");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/assets/font.woff2", &arch, &entry, &mime) &&
+               entry == "font.woff2" && mime == "font/woff2" &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == font_body,
+           "serves .woff2 from assets/chunks.pack");
+    // Direct requests for chunks.pack, missing entries, symlinked archives, and corrupt payloads fail.
+    Refused(adir, "/chunks/chunks.pack");
+    Expect(!cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/chunks.pack", &arch, &entry, &mime),
+           "chunks.pack itself is refused");
+    Expect(!cmux_shim::ResolvePackedArchivePagePath(adir, "/escape/secret.mjs", &arch, &entry, &mime),
+           "symlinked chunks.pack is refused");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/corrupt.mjs", &arch, &entry, &mime) &&
+               !cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body.empty(),
+           "corrupt chunks.pack entry returns false");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/missing.mjs", &arch, &entry, &mime) &&
+               !cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body.empty(),
+           "missing chunks.pack entry returns false");
+  }
+
   Mime("/a.html", "text/html");
   Mime("/a.js", "text/javascript");
   Mime("/a.mjs", "text/javascript");

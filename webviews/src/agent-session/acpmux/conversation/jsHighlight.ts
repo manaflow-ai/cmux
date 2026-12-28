@@ -7,6 +7,7 @@
 // (the details memoize on it), only while the row is open, and only over the first
 // MAX_HIGHLIGHTED_SCRIPT characters; a longer tail draws plain.
 import { agentSyntaxColor, SYNTAX_ROLES, type SyntaxRoleName } from "../../../syntax-theme";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 
 export type CodeRole = "keyword" | "string" | "constant" | "comment" | "function" | "attribute";
 export type CodeToken = { text: string; role?: CodeRole };
@@ -151,7 +152,17 @@ function classifyWord(src: string, start: number, len: number): CodeRole | undef
 
 const JS_CACHE_LIMIT = 128;
 const JS_CACHE_MAX_CHARS = 16_384;
+export const JS_CACHE_MAX_TOTAL_CHARS = 512_000;
 const jsTokenCache = new Map<string, CodeToken[]>();
+let jsTokenCacheChars = 0;
+
+registerHiddenCacheTrimmer(() => {
+  const dropped = jsTokenCache.size;
+  if (dropped === 0) return 0;
+  jsTokenCache.clear();
+  jsTokenCacheChars = 0;
+  return dropped;
+});
 
 /** The script's tokens, adjacent ones of one role merged. */
 export function jsTokens(source: string): CodeToken[] {
@@ -387,11 +398,17 @@ export function jsTokens(source: string): CodeToken[] {
   }
 
   if (len <= JS_CACHE_MAX_CHARS) {
-    if (jsTokenCache.size >= JS_CACHE_LIMIT) {
-      const oldest = jsTokenCache.keys().next().value;
-      if (oldest !== undefined) jsTokenCache.delete(oldest);
-    }
+    if (!jsTokenCache.has(source)) jsTokenCacheChars += len;
     jsTokenCache.set(source, out);
+    while (
+      jsTokenCache.size > JS_CACHE_LIMIT ||
+      (jsTokenCache.size > 1 && jsTokenCacheChars > JS_CACHE_MAX_TOTAL_CHARS)
+    ) {
+      const oldest = jsTokenCache.keys().next().value;
+      if (oldest === undefined) break;
+      jsTokenCache.delete(oldest);
+      jsTokenCacheChars = Math.max(0, jsTokenCacheChars - oldest.length);
+    }
   }
   return out;
 }

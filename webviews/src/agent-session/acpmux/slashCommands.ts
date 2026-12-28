@@ -3,7 +3,7 @@
 /// that word, and a pick writes `/name ` over it. Mid-prompt it lists only commands that go as text,
 /// so a skill can be named anywhere, as in Codex and Claude Code desktop.
 
-import { useRef } from "react";
+import { useState } from "react";
 import type { StringKey } from "./i18n";
 import { intl } from "../../ui/intl";
 
@@ -441,9 +441,13 @@ export function useSlashNames(commands: readonly SlashCommand[] | undefined): Sl
         `${goesAsText(command) ? "a" : "c"}${command.name}\u0000${goesAsText(command) ? command.description : ""}`,
     )
     .join("\n");
-  const kept = useRef<{ key: string; names: SlashNames }>(undefined);
-  if (kept.current?.key !== key) kept.current = { key, names: slashNames(commands) };
-  return kept.current.names;
+  const [kept, setKept] = useState<{ key: string; names: SlashNames }>(() => ({ key, names: slashNames(commands) }));
+  if (kept.key !== key) {
+    const next = { key, names: slashNames(commands) };
+    setKept(next);
+    return next.names;
+  }
+  return kept.names;
 }
 
 /// Whether `text` uses a command the field draws blue (`slashTokens`): its first word by any command's name, a skill or saved prompt anywhere outside code.

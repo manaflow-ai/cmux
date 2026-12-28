@@ -2,6 +2,7 @@
 // recessive grid, tabular numbers, one accent per series from the page's chart tokens
 // (styles.css), and a hover tooltip per bucket. Every design under designs/ draws from these.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import type { Strings } from "../shared/i18n";
 import {
@@ -32,16 +33,23 @@ export const KIND_KEYS: Record<TokenKind, string> = {
   output: "chiefUsage.series.output",
 };
 
-/** The width the chart's box has; 640 until measured (and in a DOM without ResizeObserver). */
+/** The width the chart's box has; measured synchronously before first paint (640 when unmeasured). */
 function useWidth(fallback = 640) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
+    let lastWidth = Math.round(node.clientWidth);
+    if (lastWidth > 0) setWidth(lastWidth);
     return observeElementResize(node, (entry) => {
-      const next = Math.round(entry?.contentRect.width ?? 0);
-      if (next > 0) return () => setWidth(next);
+      const raw = entry?.contentRect?.width;
+      const next = Math.round(raw && raw > 0 ? raw : node.clientWidth);
+      if (next <= 0 || next === lastWidth) return;
+      lastWidth = next;
+      return () => {
+        flushSync(() => setWidth(next));
+      };
     });
   }, []);
   return { ref, width };
