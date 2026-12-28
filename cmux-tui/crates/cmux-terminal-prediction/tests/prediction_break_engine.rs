@@ -1,7 +1,7 @@
 //! Port of classic cmux's `PredictionBreakEngineTests.swift`
 //! (`PredictionBreakEngineTests` and `PredictionBreakLatencyTests`).
 
-mod common;
+use super::common;
 
 use cmux_terminal_prediction::{
     PredictionConfiguration, Standing, Status, TerminalPredictionEngine,

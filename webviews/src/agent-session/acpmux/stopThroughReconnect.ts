@@ -8,7 +8,7 @@
 // resumed, or its automatic continuation (`P~resume-n` runs for `P`, direct.ts `promptRoot`).
 // `session/cancel` stops whatever the chat runs, so a kept Stop never goes to another turn (a
 // queued prompt that started meanwhile) and never goes while nothing runs.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 
 /// What the kept Stop reads of the pane: the chat it shows, its connection (the snapshot's
 /// `connection`, which also carries what a snapshot was emitted for: an event's kind, `history`),
@@ -80,7 +80,9 @@ export function useStopThroughReconnect(
 ): { stop: () => void; stopping: boolean } {
   const [kept, setKept] = useState<KeptStop>();
   const latest = useRef({ view, cancel });
-  latest.current = { view, cancel };
+  useLayoutEffect(() => {
+    latest.current = { view, cancel };
+  });
   const keepRefused = useCallback((pressed: StopView, error: unknown, allowAwaitDisconnect = true) => {
     const now = latest.current.view;
     if (!pressed.sessionId || now.sessionId !== pressed.sessionId) return;

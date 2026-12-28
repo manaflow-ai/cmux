@@ -65,7 +65,20 @@ const BLOCK = /^(P|DIV|SECTION|ARTICLE|HEADER|FOOTER|MAIN|FIGURE|DL|DT|DD)$/;
 const HOLDS_BLOCK = "p, div, ul, ol, li, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6";
 
 /** What `escape` guards in text read from HTML: characters Markdown would take as syntax. */
-const escapeText = (text: string) => text.replace(/[\\`*_[\]<]/g, "\\$&");
+const ESCAPE_MD_RE = /[\\`*_[\]<]/g;
+const WS_RUN_RE = /\s+/g;
+const HREF_UNSAFE_RE = /[()\s]/g;
+const TRAILING_LINE_WS_RE = /[ \t]+\n/g;
+const EDGE_WS_RE = /^\s+|\s+$/g;
+const HEADING_TAG_RE = /^H([1-6])$/;
+const TRAILING_NL_RE = /\n$/;
+const LANG_CLASS_RE = /language-([\w+#-]+)/;
+const LINE_START_RE = /^/gm;
+const EMPTY_QUOTE_LINE_RE = /^> $/gm;
+const ALL_NL_RE = /\n/g;
+const PIPE_RE = /\|/g;
+
+const escapeText = (text: string) => text.replace(ESCAPE_MD_RE, "\\$&");
 
 /**
  * HTML (a web page's, Notes', Docs', Slack's or the transcript's) as Markdown: headings, lists
@@ -79,7 +92,7 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
   const text = (value: string) => (escape ? escapeText(value) : value);
 
   const inline = (node: Node): string => {
-    if (node.nodeType === Node.TEXT_NODE) return text((node.textContent ?? "").replace(/\s+/g, " "));
+    if (node.nodeType === Node.TEXT_NODE) return text((node.textContent ?? "").replace(WS_RUN_RE, " "));
     if (node.nodeType !== Node.ELEMENT_NODE) return "";
     const element = node as HTMLElement;
     const tag = element.tagName;
@@ -112,7 +125,7 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
       const href = copyHref(element.getAttribute("href") ?? "");
       const body = inner();
       if (!href || !body.trim()) return body;
-      return body === href ? href : `[${body}](${href.replace(/[()\s]/g, encodeURIComponent)})`;
+      return body === href ? href : `[${body}](${href.replace(HREF_UNSAFE_RE, encodeURIComponent)})`;
     }
     return inner();
   };
@@ -122,7 +135,7 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
     const out: string[] = [];
     let run = "";
     const flush = () => {
-      const lines = run.replace(/[ \t]+\n/g, "\n").replace(/^\s+|\s+$/g, "");
+      const lines = run.replace(TRAILING_LINE_WS_RE, "\n").replace(EDGE_WS_RE, "");
       if (lines) out.push(lines);
       run = "";
     };
@@ -134,24 +147,24 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
       const element = node as HTMLElement;
       const tag = element.tagName;
       if (SKIP.test(tag)) continue;
-      const heading = /^H([1-6])$/.exec(tag);
+      const heading = HEADING_TAG_RE.exec(tag);
       if (heading) {
         flush();
-        const title = inline(element).replace(/\s+/g, " ").trim();
+        const title = inline(element).replace(WS_RUN_RE, " ").trim();
         if (title) out.push(`${"#".repeat(Number(heading[1]))} ${title}`);
       } else if (tag === "UL" || tag === "OL") {
         flush();
         out.push(list(element, depth));
       } else if (tag === "PRE") {
         flush();
-        const code = (element.textContent ?? "").replace(/\n$/, "");
-        const language = /language-([\w+#-]+)/.exec(element.querySelector("code")?.className ?? "")?.[1] ?? "";
+        const code = (element.textContent ?? "").replace(TRAILING_NL_RE, "");
+        const language = LANG_CLASS_RE.exec(element.querySelector("code")?.className ?? "")?.[1] ?? "";
         const fence = code.includes("```") ? "~~~~" : "```";
         out.push(`${fence}${language}\n${code}\n${fence}`);
       } else if (tag === "BLOCKQUOTE") {
         flush();
         const quoted = blocks(element, depth).join("\n\n");
-        if (quoted) out.push(quoted.replace(/^/gm, "> ").replace(/^> $/gm, ">"));
+        if (quoted) out.push(quoted.replace(LINE_START_RE, "> ").replace(EMPTY_QUOTE_LINE_RE, ">"));
       } else if (tag === "TABLE") {
         flush();
         out.push(table(element));
@@ -174,7 +187,7 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
     for (const child of element.children) {
       // A nested list Notes or Docs writes beside its items, not inside one.
       if (child.tagName === "UL" || child.tagName === "OL") {
-        items.push(list(child as HTMLElement, depth + 1).replace(/^/gm, "   "));
+        items.push(list(child as HTMLElement, depth + 1).replace(LINE_START_RE, "   "));
         continue;
       }
       if (child.tagName !== "LI") continue;
@@ -182,17 +195,25 @@ export function htmlMarkdown(html: string, { escape = false } = {}): string {
       // A tight item (no paragraphs of its own) keeps its nested list on the next line.
       const body = blocks(child, depth + 1).join(child.querySelector(":scope > p") ? "\n\n" : "\n");
       const indent = " ".repeat(marker.length);
-      items.push(marker + body.replace(/\n/g, `\n${indent}`).replace(blankIndentRegex(marker.length), "\n"));
+      items.push(marker + body.replace(ALL_NL_RE, `\n${indent}`).replace(blankIndentRegex(marker.length), "\n"));
     }
     return items.join("\n");
   };
 
   const table = (element: HTMLElement): string => {
-    const rows = [...element.querySelectorAll("tr")].map((row) =>
-      [...row.querySelectorAll("th, td")].map((cell) => inline(cell).replace(/\s+/g, " ").trim().replace(/\|/g, "\\|")),
-    );
+    const trNodes = element.querySelectorAll("tr");
+    const rows: string[][] = [];
+    let count = 0;
+    for (let r = 0; r < trNodes.length; r += 1) {
+      const cellNodes = trNodes[r]!.querySelectorAll("th, td");
+      const cells: string[] = [];
+      for (let c = 0; c < cellNodes.length; c += 1) {
+        cells.push(inline(cellNodes[c]!).replace(WS_RUN_RE, " ").trim().replace(PIPE_RE, "\\|"));
+      }
+      if (cells.length > count) count = cells.length;
+      rows.push(cells);
+    }
     if (!rows.length) return "";
-    const count = Math.max(...rows.map((row) => row.length));
     const line = (cells: string[]) => `| ${Array.from({ length: count }, (_, i) => cells[i] ?? "").join(" | ")} |`;
     return [line(rows[0]!), line(Array(count).fill("---")), ...rows.slice(1).map(line)].join("\n");
   };

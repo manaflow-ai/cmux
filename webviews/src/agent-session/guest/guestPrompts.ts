@@ -4,6 +4,7 @@
 // acpmux prompt id, and acpmux runs one id once). The room answers with `prompt_state`: held until
 // the owner decides, then approved or declined; refused (with a reason) when the daemon would not
 // hold it. A message the room never acknowledged stays `sending` and goes again on the next snapshot.
+import { utf8Encoder } from "../../ui/utf8";
 import type { GuestPromptState } from "./shareSocket";
 
 export type GuestPromptStatus = "sending" | GuestPromptState["state"];
@@ -14,7 +15,7 @@ export const PROMPT_MAX_BYTES = 32 * 1024;
 /** Decided messages kept; every waiting one is kept whatever the count. */
 const DECIDED_KEPT = 16;
 
-const guestPromptUtf8 = new TextEncoder();
+const guestPromptUtf8 = utf8Encoder;
 
 export function promptBytes(text: string): number {
   for (let i = 0; i < text.length; i += 1) {

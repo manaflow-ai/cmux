@@ -1,3 +1,4 @@
+import { utf8Decoder, utf8Encoder } from "./ui/utf8";
 // A project's worktree recipe and a worktree's setup run, as the session host serves them
 // (cmux-tui `git_ops/worktree_recipe.rs` and `worktree_setup.rs`; ops `git.worktree.setup` and
 // `project.update` field `worktree`, spec/resource-operations-v2.json). Shared by the agent pane
@@ -196,8 +197,8 @@ export function readSetupReply(reply: unknown): WorktreeSetupRead | undefined {
 /** The output so far after one more read: a read that starts past what was kept (the host dropped
  *  the middle) starts over from its own start; the kept text never grows past the cap in UTF-8
  *  bytes, as the host counts it. */
-const setupUtf8Encoder = new TextEncoder();
-const setupUtf8Decoder = new TextDecoder();
+const setupUtf8Encoder = utf8Encoder;
+const setupUtf8Decoder = utf8Decoder;
 
 export function appendSetupOutput(kept: string, keptEnd: string, read: WorktreeSetupRun): string {
   const joined = read.outputStart === keptEnd ? kept + read.output : read.output;

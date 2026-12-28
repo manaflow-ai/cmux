@@ -14,6 +14,7 @@
 // `data-agent-motion="off"` or no Web Animations: the swap applies at once. Work is bounded by the
 // mounted rows, never the whole chat.
 import { declareMove } from "../../../layout/motionContract";
+import { motionTokens } from "../../../ui/motion/motionTokens";
 import {
   MOTION_MS,
   MOTION_SETTLE,
@@ -622,9 +623,13 @@ function curveProgress(easing: string): ((x: number) => number) | undefined {
 }
 
 function settle(thread: HTMLElement): { ms: number; easing: string } {
-  const style = thread.ownerDocument.defaultView?.getComputedStyle(thread);
-  const token = cssTimeMs(style?.getPropertyValue("--cmux-motion-settle") ?? "") ?? SETTLE_FALLBACK_MS;
-  const easing = style?.getPropertyValue("--cmux-ease-settle").trim() || SETTLE_FALLBACK_EASE;
+  const [settleRaw, easeRaw] = motionTokens(
+    thread,
+    ["--cmux-motion-settle", "--cmux-ease-settle"],
+    thread.ownerDocument,
+  );
+  const token = cssTimeMs(settleRaw) ?? SETTLE_FALLBACK_MS;
+  const easing = easeRaw || SETTLE_FALLBACK_EASE;
   // The fold runs at its own pace on the house settle: a page that slows or speeds the token moves it
   // in step, and a page on the 0 token still folds at once.
   return { ms: (token * turnEndPaceMs(thread)) / MOTION_SETTLE_MS, easing };

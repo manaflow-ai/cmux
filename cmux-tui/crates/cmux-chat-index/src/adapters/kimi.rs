@@ -13,26 +13,377 @@
 //! `session_index.jsonl` (`{sessionId, sessionDir, workDir}`, tombstones
 //! `{sessionId, deleted: true}`).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fmt::Write as _;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use memchr::memmem;
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 use super::{PathRole, file_stem, role};
 use crate::entry::{AdapterKind, ChatEntry, Resume, TitleSource};
+use crate::json_scan::{IsTrue, OptCowStr, OptObj, PromptField, ignore_json_variants};
 use crate::lines::{WINDOW, fold_lines, read_whole_json};
 use crate::scan::FileRead;
 use crate::stamp::{FileStamp, FileState};
 use crate::store_file::read_json_bounded;
-use crate::text::{prompt_text, title_field, title_line};
+use crate::text::{title_field, title_line};
 use crate::time::parse_rfc3339_ms;
 
 const CONTEXT: &str = "context.jsonl";
 /// Upper bound for `kimi.json` and `session_index.jsonl` reads.
 const INDEX_MAX: u64 = 4 * 1024 * 1024;
+
+static ROLE_TIGHT: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""role":""#));
+static ROLE_SPACED: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""role": ""#));
+static ROLE_INTERNAL_TIGHT: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""role":"_"#));
+static ROLE_INTERNAL_SPACED: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(b"\"role\": \"_"));
+static ROLE_USER_TIGHT: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""role":"user"#));
+static ROLE_USER_SPACED: LazyLock<memmem::Finder<'static>> =
+    LazyLock::new(|| memmem::Finder::new(br#""role": "user"#));
+
+#[inline]
+fn has_pair_finders(
+    line: &[u8],
+    tight: &memmem::Finder<'static>,
+    spaced: &memmem::Finder<'static>,
+) -> bool {
+    tight.find(line).is_some() || spaced.find(line).is_some()
+}
+
+#[derive(Default)]
+struct KimiContentLine {
+    content: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for KimiContentLine {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Content,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("kimi context key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(if v == "content" { Field::Content } else { Field::Other })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = KimiContentLine;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("kimi context record")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = KimiContentLine::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Content => out.content = map.next_value::<PromptField>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct WireTimestamp(Option<i64>);
+
+impl<'de> de::Deserialize<'de> for WireTimestamp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireTimestamp;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("unix seconds or rfc3339 timestamp")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(WireTimestamp(parse_rfc3339_ms(v)))
+            }
+            fn visit_f64<E: de::Error>(self, seconds: f64) -> Result<Self::Value, E> {
+                Ok(WireTimestamp(
+                    (seconds.is_finite() && seconds > 0.0 && seconds < 1e12)
+                        .then_some((seconds * 1000.0) as i64),
+                ))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                self.visit_f64(v as f64)
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                self.visit_f64(v as f64)
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(WireTimestamp(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(WireTimestamp(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(WireTimestamp(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(WireTimestamp(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(WireTimestamp(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct WirePayload {
+    user_input: Option<String>,
+}
+
+impl<'de> de::Deserialize<'de> for WirePayload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            UserInput,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("wire payload key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(if v == "user_input" { Field::UserInput } else { Field::Other })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WirePayload;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("wire payload")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = WirePayload::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::UserInput => out.user_input = map.next_value::<PromptField>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct WireMessage<'a> {
+    kind: Option<Cow<'a, str>>,
+    payload: Option<WirePayload>,
+}
+
+impl<'de> de::Deserialize<'de> for WireMessage<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Type,
+            Payload,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("wire message key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "type" => Field::Type,
+                            "payload" => Field::Payload,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireMessage<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("wire message")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = WireMessage::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Type => out.kind = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Payload => {
+                            out.payload = map.next_value::<OptObj<WirePayload>>()?.0;
+                        }
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Default)]
+struct WireLine<'a> {
+    timestamp_ms: Option<i64>,
+    message: Option<WireMessage<'a>>,
+}
+
+impl<'de> de::Deserialize<'de> for WireLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            Timestamp,
+            Message,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("wire line key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "timestamp" => Field::Timestamp,
+                            "message" => Field::Message,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WireLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("wire jsonl record")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = WireLine::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Timestamp => out.timestamp_ms = map.next_value::<WireTimestamp>()?.0,
+                        Field::Message => {
+                            out.message = map.next_value::<OptObj<WireMessage<'de>>>()?.0;
+                        }
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ignore_json_variants!(non_map => WireLine::default());
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct CodeIndexLine<'a> {
+    session_id: Option<Cow<'a, str>>,
+    deleted: bool,
+    work_dir: Option<Cow<'a, str>>,
+}
+
+impl<'de> de::Deserialize<'de> for CodeIndexLine<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        enum Field {
+            SessionId,
+            Deleted,
+            WorkDir,
+            Other,
+        }
+        impl<'de> de::Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                struct V;
+                impl Visitor<'_> for V {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                        f.write_str("session_index key")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                        Ok(match v {
+                            "sessionId" => Field::SessionId,
+                            "deleted" => Field::Deleted,
+                            "workDir" => Field::WorkDir,
+                            _ => Field::Other,
+                        })
+                    }
+                }
+                d.deserialize_identifier(V)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CodeIndexLine<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("kimi session_index line")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = CodeIndexLine::default();
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::SessionId => out.session_id = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Deleted => out.deleted = map.next_value::<IsTrue>()?.0,
+                        Field::WorkDir => out.work_dir = map.next_value::<OptCowStr<'de>>()?.0,
+                        Field::Other => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+            ignore_json_variants!(non_map => CodeIndexLine::default());
+        }
+        deserializer.deserialize_any(V)
+    }
+}
 
 // ---------------------------------------------------------------- kimi-cli
 
@@ -70,13 +421,6 @@ fn session_dir(path: &Path) -> Option<&Path> {
     }
 }
 
-/// `"key":"value"` as Python (`": "`) or JS (`":"`) writes it.
-fn has_pair(line: &[u8], key: &str, value_prefix: &str) -> bool {
-    [format!("\"{key}\":\"{value_prefix}"), format!("\"{key}\": \"{value_prefix}")]
-        .iter()
-        .any(|needle| crate::lines::contains(line, needle.as_bytes()))
-}
-
 pub(super) fn read_cli(
     path: &Path,
     stamp: FileStamp,
@@ -84,14 +428,17 @@ pub(super) fn read_cli(
 ) -> io::Result<FileRead> {
     let (from, mut tally) = FileState::resume_point(prev, &stamp, path);
     let offset = fold_lines(path, from, |line| {
-        if !has_pair(line, "role", "") || has_pair(line, "role", "_") {
+        if !has_pair_finders(line, &ROLE_TIGHT, &ROLE_SPACED)
+            || has_pair_finders(line, &ROLE_INTERNAL_TIGHT, &ROLE_INTERNAL_SPACED)
+        {
             return;
         }
         tally.messages += 1;
-        if tally.first_prompt.is_none() && has_pair(line, "role", "user") {
-            let record: Option<Value> = serde_json::from_slice(line).ok();
-            tally.first_prompt =
-                record.as_ref().and_then(|record| record.get("content")).and_then(prompt_text);
+        if tally.first_prompt.is_none()
+            && has_pair_finders(line, &ROLE_USER_TIGHT, &ROLE_USER_SPACED)
+            && let Ok(record) = serde_json::from_slice::<KimiContentLine>(line)
+        {
+            tally.first_prompt = record.content;
         }
     })?;
     let dir = session_dir(path);
@@ -152,45 +499,40 @@ impl SessionMeta {
             }
             meta.archived |= legacy.get("archived") == Some(&Value::Bool(true));
         }
-        for record in wire_head(&dir.join("wire.jsonl")) {
+        read_wire_meta(&dir.join("wire.jsonl"), &mut meta);
+        meta
+    }
+}
+
+/// Streams complete JSON lines of the first `WINDOW` bytes of a wire log,
+/// stopping as soon as both `created_ms` and `first_turn` are populated.
+fn read_wire_meta(path: &Path, meta: &mut SessionMeta) {
+    let Ok(file) = File::open(path) else { return };
+    let mut bytes = Vec::new();
+    if file.take(WINDOW).read_to_end(&mut bytes).is_err() {
+        return;
+    }
+    let mut start = 0usize;
+    for end in memchr::memchr_iter(b'\n', &bytes) {
+        if let Some(line) = bytes.get(start..end)
+            && !line.is_empty()
+            && let Ok(record) = serde_json::from_slice::<WireLine<'_>>(line)
+        {
             if meta.created_ms.is_none() {
-                meta.created_ms = record.get("timestamp").and_then(seconds_to_ms);
+                meta.created_ms = record.timestamp_ms;
             }
-            let message = record.get("message").unwrap_or(&Value::Null);
             if meta.first_turn.is_none()
-                && message.get("type").and_then(Value::as_str) == Some("TurnBegin")
+                && let Some(message) = record.message
+                && message.kind.as_deref() == Some("TurnBegin")
             {
-                meta.first_turn = message.pointer("/payload/user_input").and_then(prompt_text);
+                meta.first_turn = message.payload.and_then(|p| p.user_input);
             }
             if meta.created_ms.is_some() && meta.first_turn.is_some() {
                 break;
             }
         }
-        meta
+        start = end + 1;
     }
-}
-
-/// Complete JSON lines of the first `WINDOW` bytes of a wire log.
-fn wire_head(path: &Path) -> Vec<Value> {
-    let Ok(file) = File::open(path) else { return Vec::new() };
-    let mut bytes = Vec::new();
-    if file.take(WINDOW).read_to_end(&mut bytes).is_err() {
-        return Vec::new();
-    }
-    let complete = bytes.iter().rposition(|byte| *byte == b'\n').map_or(&[][..], |at| &bytes[..at]);
-    complete
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
-        .collect()
-}
-
-/// Unix seconds (float or int) or an RFC 3339 string, as milliseconds.
-fn seconds_to_ms(value: &Value) -> Option<i64> {
-    if let Some(text) = value.as_str() {
-        return parse_rfc3339_ms(text);
-    }
-    let seconds = value.as_f64()?;
-    (seconds.is_finite() && seconds > 0.0 && seconds < 1e12).then_some((seconds * 1000.0) as i64)
 }
 
 /// Folders from `kimi.json`: the bucket name is the md5 of the work dir.
@@ -323,13 +665,13 @@ pub(super) fn finish_code(root: &Path, entries: &mut Vec<ChatEntry>) {
     // id -> Some(work dir) or None when deleted.
     let mut index: HashMap<String, Option<String>> = HashMap::new();
     let folded = fold_lines(&path, 0, |line| {
-        let Ok(record) = serde_json::from_slice::<Value>(line) else { return };
-        let Some(id) = record.get("sessionId").and_then(Value::as_str) else { return };
-        if record.get("deleted") == Some(&Value::Bool(true)) {
-            index.insert(id.to_owned(), None);
+        let Ok(record) = serde_json::from_slice::<CodeIndexLine<'_>>(line) else { return };
+        let Some(id) = record.session_id else { return };
+        if record.deleted {
+            index.insert(id.into_owned(), None);
         } else {
-            let work_dir = record.get("workDir").and_then(Value::as_str).unwrap_or_default();
-            index.insert(id.to_owned(), Some(work_dir.to_owned()));
+            let work_dir = record.work_dir.map(Cow::into_owned).unwrap_or_default();
+            index.insert(id.into_owned(), Some(work_dir));
         }
     });
     if folded.is_err() {
@@ -359,60 +701,163 @@ fn index_lookup<'a>(
 
 pub(super) fn classify_code(parts: &[&str]) -> PathRole {
     let name = parts.last().copied().unwrap_or_default();
-    let session = parts.len() == 4 && parts[0] == "sessions" && name == "state.json";
+    let session = parts.len() == 4 && parts.first() == Some(&"sessions") && name == "state.json";
     let store = parts.len() == 1 && name == "session_index.jsonl";
     role(session, store)
 }
 
 // --------------------------------------------------------------------- MD5
 
+const MD5_S: [u32; 64] = [
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
+    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+
+const MD5_K: [u32; 64] = [
+    0xd76a_a478,
+    0xe8c7_b756,
+    0x2420_70db,
+    0xc1bd_ceee,
+    0xf57c_0faf,
+    0x4787_c62a,
+    0xa830_4613,
+    0xfd46_9501,
+    0x6980_98d8,
+    0x8b44_f7af,
+    0xffff_5bb1,
+    0x895c_d7be,
+    0x6b90_1122,
+    0xfd98_7193,
+    0xa679_438e,
+    0x49b4_0821,
+    0xf61e_2562,
+    0xc040_b340,
+    0x265e_5a51,
+    0xe9b6_c7aa,
+    0xd62f_105d,
+    0x0244_1453,
+    0xd8a1_e681,
+    0xe7d3_fbc8,
+    0x21e1_cde6,
+    0xc337_07d6,
+    0xf4d5_0d87,
+    0x455a_14ed,
+    0xa9e3_e905,
+    0xfcef_a3f8,
+    0x676f_02d9,
+    0x8d2a_4c8a,
+    0xfffa_3942,
+    0x8771_f681,
+    0x6d9d_6122,
+    0xfde5_380c,
+    0xa4be_ea44,
+    0x4bde_cfa9,
+    0xf6bb_4b60,
+    0xbebf_bc70,
+    0x289b_7ec6,
+    0xeaa1_27fa,
+    0xd4ef_3085,
+    0x0488_1d05,
+    0xd9d4_d039,
+    0xe6db_99e5,
+    0x1fa2_7cf8,
+    0xc4ac_5665,
+    0xf429_2244,
+    0x432a_ff97,
+    0xab94_23a7,
+    0xfc93_a039,
+    0x655b_59c3,
+    0x8f0c_cc92,
+    0xffef_f47d,
+    0x8584_5dd1,
+    0x6fa8_7e4f,
+    0xfe2c_e6e0,
+    0xa301_4314,
+    0x4e08_11a1,
+    0xf753_7e82,
+    0xbd3a_f235,
+    0x2ad7_d2bb,
+    0xeb86_d391,
+];
+
 /// MD5 (RFC 1321) as lowercase hex: kimi-cli names session buckets by it.
 fn md5_hex(input: &[u8]) -> String {
-    const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
-        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
-        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-    ];
-    let k: [u32; 64] =
-        std::array::from_fn(|i| ((i as f64 + 1.0).sin().abs() * 4_294_967_296.0) as u32);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut state: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    let mut message = input.to_vec();
+    let mut message = Vec::with_capacity((input.len() + 9 + 63) & !63);
+    message.extend_from_slice(input);
     let bit_len = (input.len() as u64).wrapping_mul(8);
     message.push(0x80);
     while message.len() % 64 != 56 {
         message.push(0);
     }
     message.extend_from_slice(&bit_len.to_le_bytes());
-    for chunk in message.chunks_exact(64) {
-        let words: [u32; 16] = std::array::from_fn(|i| {
-            let at = i * 4;
-            u32::from_le_bytes([chunk[at], chunk[at + 1], chunk[at + 2], chunk[at + 3]])
-        });
+    for chunk in message.as_chunks::<64>().0 {
+        let mut words = [0u32; 16];
+        for (dst, &word) in words.iter_mut().zip(chunk.as_chunks::<4>().0) {
+            *dst = u32::from_le_bytes(word);
+        }
         let [mut a, mut b, mut c, mut d] = state;
-        for (i, (&shift, &constant)) in S.iter().zip(k.iter()).enumerate() {
+        for (i, (&shift, &constant)) in MD5_S.iter().zip(MD5_K.iter()).enumerate() {
             let (f, g) = match i / 16 {
                 0 => ((b & c) | (!b & d), i),
                 1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
                 2 => (b ^ c ^ d, (3 * i + 5) % 16),
                 _ => (c ^ (b | !d), (7 * i) % 16),
             };
+            let word = words.get(g).copied().unwrap_or(0);
             let rotated =
-                a.wrapping_add(f).wrapping_add(constant).wrapping_add(words[g]).rotate_left(shift);
+                a.wrapping_add(f).wrapping_add(constant).wrapping_add(word).rotate_left(shift);
             a = d;
             d = c;
             c = b;
             b = b.wrapping_add(rotated);
         }
-        state = [
-            state[0].wrapping_add(a),
-            state[1].wrapping_add(b),
-            state[2].wrapping_add(c),
-            state[3].wrapping_add(d),
-        ];
+        let [s0, s1, s2, s3] = state;
+        state = [s0.wrapping_add(a), s1.wrapping_add(b), s2.wrapping_add(c), s3.wrapping_add(d)];
     }
-    let mut hex = String::with_capacity(32);
-    for byte in state.iter().flat_map(|word| word.to_le_bytes()) {
-        let _ = write!(hex, "{byte:02x}");
+    let mut out = [0u8; 32];
+    for (idx, byte) in state.iter().flat_map(|word| word.to_le_bytes()).enumerate() {
+        if let Some(dst) = out.get_mut(idx * 2..idx * 2 + 2)
+            && let (Some(&hi), Some(&lo)) =
+                (HEX.get(usize::from(byte >> 4)), HEX.get(usize::from(byte & 0x0f)))
+        {
+            dst.copy_from_slice(&[hi, lo]);
+        }
     }
-    hex
+    String::from_utf8(out.to_vec()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn md5_hex_matches_rfc1321_vectors() {
+        assert_eq!(md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(md5_hex(b"/Users/alice/project"), "c125843da4a52aadef56ea4fbfada956");
+    }
+
+    #[test]
+    fn zero_dom_wire_and_index_records_decode() -> Result<(), serde_json::Error> {
+        let wire: WireLine<'_> = serde_json::from_slice(
+            br#"{"timestamp":1760000000.5,"message":{"type":"TurnBegin","payload":{"user_input":"hello kimi","extra":[1,2,3]}}}"#,
+        )?;
+        assert_eq!(wire.timestamp_ms, Some(1_760_000_000_500));
+        assert_eq!(wire.message.as_ref().and_then(|m| m.kind.as_deref()), Some("TurnBegin"));
+        assert_eq!(
+            wire.message.and_then(|m| m.payload).and_then(|p| p.user_input).as_deref(),
+            Some("hello kimi")
+        );
+
+        let idx: CodeIndexLine<'_> = serde_json::from_slice(
+            br#"{"sessionId":"s1","deleted":false,"workDir":"/work/repo"}"#,
+        )?;
+        assert_eq!(idx.session_id.as_deref(), Some("s1"));
+        assert!(!idx.deleted);
+        assert_eq!(idx.work_dir.as_deref(), Some("/work/repo"));
+        Ok(())
+    }
 }

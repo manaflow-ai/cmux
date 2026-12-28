@@ -16,7 +16,7 @@
 import { useEffect } from "react";
 import { onVisualViewport, visualViewportScale } from "../../../../ui/visualViewportBox";
 import { HOST_GLASS_INERT_ATTRIBUTE, hostGlassPageZoom } from "../../../../ui/glass/hostGlass";
-import { INTERFACE_SCALE_EVENT } from "../../../../ui/interfaceScale";
+import { onInterfaceScaleChange } from "../../../../ui/interfaceScale";
 import { createSharedResizeObserver } from "../../../../ui/sharedResizeObserver";
 import { isPageHidden as pageHidden, onPageVisibilityChange } from "../../../../ui/visibleInterval";
 import { postNative } from "../../native";
@@ -111,6 +111,7 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
   let last: OverlayRect[] | null = null;
   let sent: OverlayRect[] = [];
   let listening = false;
+  let stopScale: (() => void) | undefined;
 
   const isPageHidden = () => pageHidden(doc);
   const cancelFrame = () => {
@@ -172,14 +173,15 @@ export function reportOverlays(doc: Document, post: (rects: OverlayRect[]) => vo
     if (want) {
       view.addEventListener("scroll", followScroll, { capture: true, passive: true });
       view.addEventListener("resize", kick, { passive: true });
-      view.addEventListener(INTERFACE_SCALE_EVENT, kick);
+      stopScale = onInterfaceScaleChange(kick, view);
       view.visualViewport?.addEventListener?.("resize", kick, { passive: true });
       view.visualViewport?.addEventListener?.("scroll", kick, { passive: true });
       for (const type of MOTION_EVENTS) doc.addEventListener(type, followMotion, true);
     } else {
       view.removeEventListener("scroll", followScroll, true);
       view.removeEventListener("resize", kick);
-      view.removeEventListener(INTERFACE_SCALE_EVENT, kick);
+      stopScale?.();
+      stopScale = undefined;
       view.visualViewport?.removeEventListener?.("resize", kick);
       view.visualViewport?.removeEventListener?.("scroll", kick);
       for (const type of MOTION_EVENTS) doc.removeEventListener(type, followMotion, true);

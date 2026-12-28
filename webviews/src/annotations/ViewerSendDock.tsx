@@ -27,6 +27,17 @@ const EDGE = 8;
 /** The shortcut drawn in Send (Lucas, 2026-12-06: "show Cmd Enter shortcut on Send"). */
 const SEND_KEYS = isMac ? "⌘↩" : "Ctrl ↩";
 
+function runDockSend(
+  send: (targetId: string | undefined) => Promise<boolean>,
+  id: string | undefined,
+): Promise<boolean> {
+  try {
+    return Promise.resolve(send(id)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 const path = (d: string) => (
   <path d={d} fill="none" stroke="currentColor" strokeWidth="1.875" strokeLinecap="round" strokeLinejoin="round" />
 );
@@ -111,12 +122,24 @@ export function ViewerSendDock({
   // The targets, fetched when the dock shows and when the pointer comes to it, never while the menu is
   // open: a list that came back then moved its rows under the pointer (Lucas, 2026-12-06: "sometimes
   // there's also a jitter when opening it"). The same list keeps the old one, so nothing redraws.
+  const mounted = useRef(true);
+  const refreshSeq = useRef(0);
+  const sendingRef = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      refreshSeq.current += 1;
+      sendingRef.current = false;
+    };
+  }, []);
   const menuOpen = useRef(false);
   menuOpen.current = menu;
   const refresh = () => {
+    const seq = ++refreshSeq.current;
     void loadTargets().then(
       (next) => {
-        if (menuOpen.current) return;
+        if (!mounted.current || refreshSeq.current !== seq || menuOpen.current) return;
         setList((current) => (sameJson(current, next) ? current : next));
       },
       () => undefined,
@@ -131,15 +154,16 @@ export function ViewerSendDock({
   const target = currentTarget(list, picked);
   useEffect(() => onTarget?.(target?.id), [onTarget, target?.id]);
   const sendNow = (id = target?.id) => {
-    if (sending) return;
+    if (sendingRef.current || sending) return;
+    sendingRef.current = true;
     setSending(true);
     setFailed(false);
-    void send(id)
-      .then(
-        (ok) => setFailed(!ok),
-        () => setFailed(true),
-      )
-      .finally(() => setSending(false));
+    void runDockSend(send, id).then((ok) => {
+      sendingRef.current = false;
+      if (!mounted.current) return;
+      setFailed(!ok);
+      setSending(false);
+    });
   };
   const latestSend = useRef(sendNow);
   latestSend.current = sendNow;
@@ -148,8 +172,14 @@ export function ViewerSendDock({
   useEffect(() => {
     if (!shown) return;
     const keyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Enter" || !(isMac ? event.metaKey : event.ctrlKey) || event.shiftKey || event.altKey) return;
-      if (event.defaultPrevented || event.isComposing || !event.isTrusted) return;
+      if (
+        event.key !== "Enter" ||
+        !(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
+        event.shiftKey ||
+        event.altKey
+      )
+        return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !event.isTrusted) return;
       const at = event.target instanceof Element ? event.target : null;
       if (at?.closest("textarea, input, .cv-annotation-editor")) return;
       event.preventDefault();
@@ -203,6 +233,8 @@ export function ViewerSendDock({
       grip.removeEventListener("pointermove", move);
       grip.removeEventListener("pointerup", up);
       grip.removeEventListener("pointercancel", cancel);
+      grip.removeEventListener("lostpointercapture", cancel);
+      window.removeEventListener("blur", cancel);
       if (stopDrag.current === cleanup) stopDrag.current = undefined;
     };
     const up = (next: PointerEvent) => {
@@ -224,6 +256,8 @@ export function ViewerSendDock({
     grip.addEventListener("pointermove", move, { passive: true });
     grip.addEventListener("pointerup", up);
     grip.addEventListener("pointercancel", cancel);
+    grip.addEventListener("lostpointercapture", cancel);
+    window.addEventListener("blur", cancel);
   };
 
   if (!shown) return null;

@@ -99,7 +99,11 @@ export function placeList(
     if (previous.rows === rows && previous.estimate === estimate) {
       // The same rows with no height read since: the same placement.
       if (!changed || changed.length === 0) return previous;
-      reuse = { layout: previous.layout, kept: Math.min(...changed), from: rows.length, changed };
+      let minChanged = changed[0]!;
+      for (let i = 1; i < changed.length; i += 1) {
+        if (changed[i]! < minChanged) minChanged = changed[i]!;
+      }
+      reuse = { layout: previous.layout, kept: minChanged, from: rows.length, changed };
     } else {
       // A row after the kept ones can change the last drawn kept rows' height (a reply's action row,
       // a status edge): two drawn rows back are placed again.
@@ -150,6 +154,13 @@ export const rowsAcross = (geometry: LayoutGeometry, from: number, to: number): 
   last: Math.min(geometry.count, geometry.upperBoundTop(to)),
 });
 
+/// Directional lead cap for native scrolling (`scrollWarmWindow`): 1.5 viewports on top of the
+/// 1-viewport warm band (2.5 viewports ahead total) keeps fast flings blank-free without mounting
+/// 7-9 viewports of DOM rows that re-render together when an above-fold row measures in WebKit.
+const SCROLL_LEAD_MAX = 1.5;
+/// Trailing hysteresis slack past the 1-viewport trail before rows behind a fast fling shed at once.
+const SCROLL_TRAILING_KEEP = 0.5;
+
 /// The extra rows to keep mounted around a natively scrolling view. A viewport of trail prevents a
 /// direction reversal from exposing the bare background; the lead grows with the last genuine scroll
 /// delta so a fling has rows ready before React commits the next visible range.
@@ -163,13 +174,20 @@ export function scrollWarmWindow(
   if (geometry.count === 0 || height <= 0) {
     return mounted && mounted.first === 0 && mounted.last === 0 ? mounted : { first: 0, last: 0 };
   }
-  const lead = Math.min(LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
+  const lead = Math.min(SCROLL_LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
   const above = height + (delta < 0 ? lead : 0);
   const below = height + (delta > 0 ? lead : 0);
   const want = rowsAcross(geometry, top - above, top + height + below);
   if (!mounted) return want;
 
   const must = rowsAcross(geometry, top - WINDOW_MUST * height, top + (1 + WINDOW_MUST) * height);
+  // Leading edge keeps up to the full directional cap so uneven trackpad wheel steps (e.g. -129 px
+  // followed by -40 px) never evict warm rows ahead of the scroll direction only to remount them
+  // on the next frame; trailing edge hard-clamps past `SCROLL_TRAILING_KEEP` so sustained fast
+  // flings never accumulate hundreds of stale mounted rows behind the viewport.
+  const keepAbove = delta < 0 ? height + SCROLL_LEAD_MAX * height : height + SCROLL_TRAILING_KEEP * height;
+  const keepBelow = delta > 0 ? height + SCROLL_LEAD_MAX * height : height + SCROLL_TRAILING_KEEP * height;
+  const keep = rowsAcross(geometry, top - keepAbove, top + height + keepBelow);
   const had = {
     first: Math.min(mounted.first, geometry.count),
     last: Math.min(mounted.last, geometry.count),
@@ -177,10 +195,16 @@ export function scrollWarmWindow(
   const apart = had.last <= must.first || had.first >= must.last;
   let first = apart ? must.first : Math.min(had.first, must.first);
   let last = apart ? must.last : Math.max(had.last, must.last);
+  if (!apart) {
+    if (first < keep.first) first = keep.first;
+    if (last > keep.last) last = keep.last;
+  }
   if (first > want.first) first = Math.max(want.first, first - 3);
   if (last < want.last) last = Math.min(want.last, last + 3);
-  if (first < want.first) first = Math.min(want.first, first + 3);
-  if (last > want.last) last = Math.max(want.last, last - 3);
+  // Only shed the trailing edge (or both edges when at rest, `delta === 0`): never shrink the
+  // leading edge while scrolling in that direction.
+  if (delta >= 0 && first < want.first) first = Math.min(want.first, first + 3);
+  if (delta <= 0 && last > want.last) last = Math.max(want.last, last - 3);
   return mounted && mounted.first === first && mounted.last === last ? mounted : { first, last };
 }
 

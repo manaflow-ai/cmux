@@ -105,6 +105,13 @@ fn shipped(relative: &str, kind: &'static str) -> Response {
 /// scripts/cmux-next/pack-webviews-chunks.py replaces the app copy's
 /// `chunks/<name>` by `chunks/<name>.deflate`.
 const PACKED_SUFFIX: &str = ".deflate";
+/// Consolidated raw-DEFLATE archive storing sibling packed chunks in app builds
+/// (`scripts/cmux-next/pack-webviews-chunks.py`).
+const PACKED_ARCHIVE: &str = "chunks.pack";
+const PACKED_ARCHIVE_MAGIC: &[u8; 8] = b"CMUXPK01";
+const PACKED_ARCHIVE_HEADER_BYTES: u64 = 12;
+const PACKED_ARCHIVE_ENTRY_BYTES: u64 = 16;
+const PACKED_ARCHIVE_MAX_NAME_BYTES: u64 = 1024;
 /// The largest a packed chunk may inflate to (the read limit of a plain file).
 const MAX_ASSET_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -136,27 +143,128 @@ async fn read(root: &Path, relative: &str, kind: &'static str) -> Response {
 /// file; one that does not inflate within the limit is a 404.
 async fn read_packed(root: &Path, relative: &str, kind: &'static str) -> Response {
     let wanted = root.join(format!("{relative}{PACKED_SUFFIX}"));
-    let Ok(packed) = tokio::fs::canonicalize(&wanted).await else { return missing() };
-    if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
-        return missing();
+    if let Ok(packed) = tokio::fs::canonicalize(&wanted).await {
+        if !packed.starts_with(root) || packed.file_name() != wanted.file_name() {
+            return missing();
+        }
+        let Ok(meta) = tokio::fs::metadata(&packed).await else { return missing() };
+        if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
+            return missing();
+        }
+        let Ok(stored) = tokio::fs::read(packed).await else { return missing() };
+        return inflate_response(&stored, kind);
     }
-    let Ok(meta) = tokio::fs::metadata(&packed).await else { return missing() };
-    if !meta.is_file() || meta.len() > MAX_ASSET_BYTES {
-        return missing();
-    }
-    let Ok(stored) = tokio::fs::read(packed).await else { return missing() };
+    read_packed_archive(root, relative, kind).await
+}
+
+fn inflate_response(stored: &[u8], kind: &'static str) -> Response {
     let mut body = Vec::new();
     let inflated = std::io::Read::read_to_end(
-        &mut std::io::Read::take(
-            flate2::read::DeflateDecoder::new(stored.as_slice()),
-            MAX_ASSET_BYTES + 1,
-        ),
+        &mut std::io::Read::take(flate2::read::DeflateDecoder::new(stored), MAX_ASSET_BYTES + 1),
         &mut body,
     );
     if inflated.is_err() || body.len() as u64 > MAX_ASSET_BYTES {
         return missing();
     }
     ("200 OK", body, kind)
+}
+
+/// Fallback when a folder's lazy chunks are consolidated in sibling `chunks.pack`.
+async fn read_packed_archive(root: &Path, relative: &str, kind: &'static str) -> Response {
+    let rel_path = Path::new(relative);
+    let Some(entry_name) = rel_path.file_name().and_then(|name| name.to_str()) else {
+        return missing();
+    };
+    if entry_name == PACKED_ARCHIVE || entry_name.ends_with(PACKED_SUFFIX) {
+        return missing();
+    }
+    let parent_rel = rel_path.parent().unwrap_or_else(|| Path::new(""));
+    let Ok(parent_canon) = tokio::fs::canonicalize(root.join(parent_rel)).await else {
+        return missing();
+    };
+    if !parent_canon.starts_with(root) {
+        return missing();
+    }
+    let wanted = parent_canon.join(PACKED_ARCHIVE);
+    let Ok(archive) = tokio::fs::canonicalize(&wanted).await else { return missing() };
+    if !archive.starts_with(root)
+        || archive.file_name() != Some(std::ffi::OsStr::new(PACKED_ARCHIVE))
+        || archive.parent() != Some(parent_canon.as_path())
+    {
+        return missing();
+    }
+    let target_name = entry_name.as_bytes().to_vec();
+    let Ok(Some(stored)) =
+        tokio::task::spawn_blocking(move || lookup_archive_entry(&archive, &target_name)).await
+    else {
+        return missing();
+    };
+    inflate_response(&stored, kind)
+}
+
+fn lookup_archive_entry(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
+    use std::cmp::Ordering;
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(archive_path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len < PACKED_ARCHIVE_HEADER_BYTES {
+        return None;
+    }
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    let [m0, m1, m2, m3, m4, m5, m6, m7, c0, c1, c2, c3] = header;
+    if &[m0, m1, m2, m3, m4, m5, m6, m7] != PACKED_ARCHIVE_MAGIC {
+        return None;
+    }
+    let count = u64::from(u32::from_le_bytes([c0, c1, c2, c3]));
+    let table_end =
+        PACKED_ARCHIVE_HEADER_BYTES.checked_add(count.checked_mul(PACKED_ARCHIVE_ENTRY_BYTES)?)?;
+    if count == 0 || table_end > file_len {
+        return None;
+    }
+
+    let mut lo = 0u64;
+    let mut hi = count;
+    let mut rec = [0u8; 16];
+    let mut name_buf = Vec::new();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let rec_off = PACKED_ARCHIVE_HEADER_BYTES + mid * PACKED_ARCHIVE_ENTRY_BYTES;
+        file.seek(SeekFrom::Start(rec_off)).ok()?;
+        file.read_exact(&mut rec).ok()?;
+        let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, d0, d1, d2, d3, dl0, dl1, dl2, dl3] = rec;
+        let name_off = u64::from(u32::from_le_bytes([n0, n1, n2, n3]));
+        let name_len = u64::from(u32::from_le_bytes([nl0, nl1, nl2, nl3]));
+        if name_off < table_end
+            || name_len > PACKED_ARCHIVE_MAX_NAME_BYTES
+            || name_off.checked_add(name_len)? > file_len
+        {
+            return None;
+        }
+        name_buf.resize(usize::try_from(name_len).ok()?, 0);
+        file.seek(SeekFrom::Start(name_off)).ok()?;
+        file.read_exact(&mut name_buf).ok()?;
+        match name_buf.as_slice().cmp(target_name) {
+            Ordering::Equal => {
+                let data_off = u64::from(u32::from_le_bytes([d0, d1, d2, d3]));
+                let data_len = u64::from(u32::from_le_bytes([dl0, dl1, dl2, dl3]));
+                if data_off < table_end
+                    || data_len > MAX_ASSET_BYTES
+                    || data_off.checked_add(data_len)? > file_len
+                {
+                    return None;
+                }
+                let mut stored = vec![0u8; usize::try_from(data_len).ok()?];
+                file.seek(SeekFrom::Start(data_off)).ok()?;
+                file.read_exact(&mut stored).ok()?;
+                return Some(stored);
+            }
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+        }
+    }
+    None
 }
 
 #[cfg(all(test, acpmux_tests_server))]

@@ -410,7 +410,7 @@ public struct LayoutCacheLaunch: Sendable {
     /// One ≤512 KiB file, before the first commit (`LaunchShell.prepare`).
     @MainActor public static func read(support: URL, build: String) -> LayoutCacheLaunch? {
         guard let path = LayoutCacheFFI.path(support: support), let json = LayoutCacheFFI.readJSON(path: path),
-              let document = try? LayoutCacheFFI.decoder().decode(LayoutCacheDocument.self, from: Data(json.utf8)),
+              let document = try? JSONCoders.decodeSnakeCase(LayoutCacheDocument.self, from: Data(json.utf8)),
               let usable = LayoutCacheFFI.usable(json: json, build: build, displays: LayoutCacheDisplay.current(),
                                                  nowMs: LayoutCacheFFI.wallClockMs()),
               !usable.windows.isEmpty else { return nil }

@@ -3,6 +3,7 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
+pub use crate::cli::app_bridge::AppOpenArgs;
 pub use crate::cli::command_daemon::DaemonCmd;
 use crate::cli::command_daemon::DaemonRunArgs;
 pub use crate::cli::command_exec::ExecCmd;
@@ -14,15 +15,6 @@ pub use crate::cli::command_session::{
     SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
-
-#[derive(Args, Debug, Clone, PartialEq, Eq)]
-pub struct AppOpenArgs {
-    /// The existing acpmux session to open in cmux.
-    pub session: String,
-    /// App-owned flags such as --target, --host, --focus or --group.
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub options: Vec<String>,
-}
 
 /// `session place-set`: where an existing chat runs, from the place menu's choices.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
@@ -986,10 +978,14 @@ pub enum Command {
     /// tidy (one group per name in a space; a dry run unless --apply).
     #[command(subcommand)]
     Group(crate::cli::group::GroupCmd),
-    /// Accounts the agents here run on: sign in (again or a new one, GitHub too), sign out,
-    /// switch the default, remove, list, and which providers are ready.
-    #[command(subcommand)]
-    Account(crate::cli::account::AccountCmd),
+    /// Accounts the agents here (or on a connected `--peer`) run on: sign in (again or a new
+    /// one, GitHub too), sign out, switch the default, remove, list, readiness, and plan usage.
+    Account(crate::cli::account::AccountArgs),
+    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly).
+    Accounts(crate::cli::accounts::AccountsArgs),
+    /// Manually switch or baton-pass agent chat(s) onto another account route (local or peer/Cloud V3).
+    #[command(name = "switch-account")]
+    SwitchAccount(crate::cli::switch_account::SwitchAccountArgs),
     /// Everything else about one session: info, cancel, stop, rename, fork, set, allow, deny, answer, export, import, tail, queue.
     #[command(subcommand, aliases = aliases::SESSION)]
     Session(SessionCmd),

@@ -41,9 +41,12 @@ pub struct ListDaemon {
     pub tasks: cmux_scope::Scope,
 }
 
-fn memory_hub() -> io::Result<Arc<Hub>> {
+fn memory_hub(serves: Serves) -> io::Result<Arc<Hub>> {
     let mut config = crate::config::Config::default();
     config.store.mode = crate::config::StoreMode::Memory;
+    if serves == Serves::List {
+        config.acpmux_v2 = crate::config::V2Surfaces(vec!["list".to_owned()]);
+    }
     let store = crate::store::open(&config.store, Path::new("/nonexistent")).map_err(failed)?;
     Ok(Hub::new(config, store))
 }
@@ -110,7 +113,7 @@ pub async fn bound_away(v2: &V2, chat_id: &str) -> io::Result<()> {
 /// holds that many rows (an error past a minute). Call it on a tokio runtime that outlives the
 /// daemon's use.
 pub async fn serve(serves: Serves, seed: impl FnOnce(&Hub) -> usize) -> io::Result<ListDaemon> {
-    let hub = memory_hub()?;
+    let hub = memory_hub(serves)?;
     let tasks = cmux_scope::Scope::new("list-daemon");
     let v2 = match serves {
         Serves::NoV2 => None,

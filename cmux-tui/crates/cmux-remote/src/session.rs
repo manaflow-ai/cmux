@@ -7,7 +7,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use cmux_remote_protocol::{
     FrameDecodeError, FrameFlags, Lane, MAX_FRAME_PAYLOAD, MAX_WIRE_FRAME_BYTES, SessionId,
-    WireFrame,
+    WIRE_FRAME_HEADER_BYTES, WireFrame, WireFrameHeader,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -72,11 +72,15 @@ pub struct ReceivedFrame {
 
 #[derive(Clone)]
 pub struct ReliableSession {
+    inner: Arc<ReliableSessionInner>,
+}
+
+struct ReliableSessionInner {
     shared: Arc<SharedState>,
     link: Arc<dyn FrameLink>,
     scheduler: ScheduledSender,
     ack_senders: PerLane<mpsc::Sender<()>>,
-    closed: Arc<AtomicBool>,
+    closed: AtomicBool,
     generation: u64,
     /// RFD 0164 A5, only with `CMUX_REMOTE_DUPLICATE_MS`: this session's own carrier,
     /// which a switch retires (stops reading) instead of closing at once.
@@ -150,9 +154,9 @@ impl fmt::Debug for ReliableSession {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ReliableSession")
-            .field("session", &self.shared.session)
-            .field("generation", &self.generation)
-            .field("link", &self.link.description())
+            .field("session", &self.inner.shared.session)
+            .field("generation", &self.inner.generation)
+            .field("link", &self.inner.link.description())
             .finish_non_exhaustive()
     }
 }
@@ -196,21 +200,23 @@ impl ReliableSession {
             sender
         });
         Self {
-            shared,
-            link,
-            scheduler,
-            ack_senders,
-            closed: Arc::new(AtomicBool::new(false)),
-            generation,
-            pumped,
-            duplicate,
+            inner: Arc::new(ReliableSessionInner {
+                shared,
+                link,
+                scheduler,
+                ack_senders,
+                closed: AtomicBool::new(false),
+                generation,
+                pumped,
+                duplicate,
+            }),
         }
     }
 
     /// RFD 0164 A5: stop this (replaced) session's reader without closing its carrier, which
     /// its successor reads until the duplicate window ends. `false`: no duplication, close it.
     pub(crate) fn retire_reader(&self) -> bool {
-        match &self.pumped {
+        match &self.inner.pumped {
             Some(pumped) => {
                 pumped.retire();
                 true
@@ -222,27 +228,27 @@ impl ReliableSession {
     /// RFD 0164 A5: how long this session still reads its predecessor's carrier too, which
     /// stays open until then. `None`: the predecessor closes now.
     pub(crate) fn duplicate_window_left(&self) -> Option<Duration> {
-        let until = self.duplicate.as_ref()?.until();
+        let until = self.inner.duplicate.as_ref()?.until();
         Some(until.saturating_duration_since(tokio::time::Instant::now()))
     }
 
     async fn receive_encoded(&self) -> Result<Option<(Bytes, bool)>, LinkError> {
-        match &self.duplicate {
+        match &self.inner.duplicate {
             Some(duplicate) => duplicate.receive_tagged().await,
-            None => Ok(self.link.receive().await?.map(|encoded| (encoded, false))),
+            None => Ok(self.inner.link.receive().await?.map(|encoded| (encoded, false))),
         }
     }
 
     pub fn session_id(&self) -> SessionId {
-        self.shared.session
+        self.inner.shared.session
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.inner.generation
     }
 
     pub fn resume_cursors(&self) -> BTreeMap<Lane, u64> {
-        let state = self.shared.lock_state();
+        let state = self.inner.shared.lock_state();
         Lane::ALL
             .into_iter()
             .map(|lane| {
@@ -262,16 +268,17 @@ impl ReliableSession {
     /// reconnect's own replay sends the same frames again, and the peer's dedupe keeps one copy.
     pub(crate) fn early_replay(&self, generation: u64, max_bytes: usize) -> Vec<Bytes> {
         let lane = Lane::Control;
-        let state = self.shared.lock_state();
+        let state = self.inner.shared.lock_state();
         let acknowledgement = state.inbound(lane).contiguous;
+        let version = self.inner.link.frame_version();
         let mut early = Vec::new();
         let mut total = 0_usize;
         for entry in &state.outbound(lane).replay {
-            let mut frame = entry.frame.clone();
-            frame.generation = generation;
-            frame.acknowledgement = acknowledgement;
-            frame.flags = frame.flags.union(FrameFlags::REPLAY);
-            let Ok(encoded) = frame.encode_at(self.link.frame_version()) else { break };
+            let mut header = entry.header;
+            header.generation = generation;
+            header.acknowledgement = acknowledgement;
+            header.flags = header.flags.union(FrameFlags::REPLAY);
+            let Ok(encoded) = header.encode_with_payload(version, &entry.payload) else { break };
             total = total.saturating_add(encoded.len());
             if total > max_bytes {
                 break;
@@ -282,31 +289,31 @@ impl ReliableSession {
     }
 
     pub fn outstanding_reliable_frames(&self, lane: Lane) -> usize {
-        self.shared.lock_state().outbound(lane).replay.len()
+        self.inner.shared.lock_state().outbound(lane).replay.len()
     }
 
     pub fn next_outbound_sequence(&self, lane: Lane) -> u64 {
-        self.shared.lock_state().outbound(lane).next_sequence
+        self.inner.shared.lock_state().outbound(lane).next_sequence
     }
 
     /// Compatibility hook for callers that reserved a sequence before an
     /// unscheduled failure. `send` already performs this rollback for queue
     /// admission failures; reconnectable failures stay in replay.
     pub fn rollback_unscheduled(&self, lane: Lane, sequence: u64) -> bool {
-        let Ok(_lane_send) = self.shared.lane_sends.get(lane).try_lock() else {
+        let Ok(_lane_send) = self.inner.shared.lane_sends.get(lane).try_lock() else {
             return false;
         };
-        let Ok(_transition) = self.shared.transition.try_read() else {
+        let Ok(_transition) = self.inner.shared.transition.try_read() else {
             return false;
         };
-        let mut state = self.shared.lock_state();
-        if state.generation != self.generation {
+        let mut state = self.inner.shared.lock_state();
+        if state.generation != self.inner.generation {
             return false;
         }
         let rolled_back = state.rollback_unscheduled(lane, sequence);
         drop(state);
         if rolled_back {
-            self.shared.outbound_progress.get(lane).notify_waiters();
+            self.inner.shared.outbound_progress.get(lane).notify_waiters();
         }
         rolled_back
     }
@@ -318,53 +325,57 @@ impl ReliableSession {
         payload: Bytes,
         flags: FrameFlags,
     ) -> Result<u64, SessionError> {
-        if self.closed.load(Ordering::Acquire) {
+        let inner = &self.inner;
+        if inner.closed.load(Ordering::Acquire) {
             return Err(SessionError::Link(LinkError::Closed));
         }
         if payload.len() > MAX_FRAME_PAYLOAD {
             return Err(SessionError::PayloadTooLarge(payload.len()));
         }
-        let _lane_send = self.shared.lane_sends.get(lane).lock().await;
-        let _transition = self.shared.transition.read().await;
-        if self.closed.load(Ordering::Acquire) {
+        let _lane_send = inner.shared.lane_sends.get(lane).lock().await;
+        let _transition = inner.shared.transition.read().await;
+        if inner.closed.load(Ordering::Acquire) {
             return Err(SessionError::Link(LinkError::Closed));
         }
         let (sequence, encoded) = {
-            let mut state = self.shared.lock_state();
-            state.require_generation(self.generation)?;
+            let mut state = inner.shared.lock_state();
+            state.require_generation(inner.generation)?;
             let acknowledgement = state.inbound(lane).contiguous;
             let outbound = state.outbound_mut(lane);
+            let encoded_len = WIRE_FRAME_HEADER_BYTES.saturating_add(payload.len());
+            outbound.check_capacity(lane, encoded_len, inner.shared.limits)?;
             let sequence = outbound.next_sequence;
             let next_sequence =
                 sequence.checked_add(1).ok_or(SessionError::SequenceExhausted(lane))?;
-            let frame = WireFrame {
-                session: self.shared.session,
-                generation: self.generation,
+            let header = WireFrameHeader {
+                session: inner.shared.session,
+                generation: inner.generation,
                 lane,
                 flags: flags.union(FrameFlags::RELIABLE),
                 sequence,
                 acknowledgement,
                 stream,
-                payload: payload.to_vec(),
             };
             let encoded = Bytes::from(
-                frame.encode_at(self.link.frame_version()).map_err(SessionError::Frame)?,
+                header
+                    .encode_with_payload(inner.link.frame_version(), &payload)
+                    .map_err(SessionError::Frame)?,
             );
-            outbound.push(frame, encoded.len(), self.shared.limits)?;
+            outbound.push_checked(header, payload, encoded.len());
             outbound.next_sequence = next_sequence;
             (sequence, encoded)
         };
-        match self.scheduler.send(lane, encoded).await {
+        match inner.scheduler.send(lane, encoded).await {
             Ok(()) => Ok(sequence),
             Err(error) => {
                 if error.is_definitely_unscheduled() {
-                    let mut state = self.shared.lock_state();
-                    if state.generation == self.generation {
+                    let mut state = inner.shared.lock_state();
+                    if state.generation == inner.generation {
                         let rolled_back = state.rollback_unscheduled(lane, sequence);
                         debug_assert!(rolled_back);
                         drop(state);
                         if rolled_back {
-                            self.shared.outbound_progress.get(lane).notify_waiters();
+                            inner.shared.outbound_progress.get(lane).notify_waiters();
                         }
                     }
                 }
@@ -384,7 +395,7 @@ impl ReliableSession {
     ) -> Result<u64, SessionError> {
         let frame_overhead = MAX_WIRE_FRAME_BYTES - MAX_FRAME_PAYLOAD;
         loop {
-            let progress = self.shared.outbound_progress.get(lane).notified();
+            let progress = self.inner.shared.outbound_progress.get(lane).notified();
             tokio::pin!(progress);
             progress.as_mut().enable();
             match self.send(lane, stream, payload.clone(), flags).await {
@@ -411,31 +422,31 @@ impl ReliableSession {
         error: &SessionError,
     ) -> bool {
         let encoded_bytes = payload.len().checked_add(frame_overhead);
+        let limits = self.inner.shared.limits;
         match error {
             SessionError::DeliveryWindowFull(full_lane) if *full_lane == lane => {
-                self.shared.limits.delivery_frames_per_lane > 0
-                    && encoded_bytes
-                        .is_some_and(|bytes| bytes <= self.shared.limits.delivery_bytes_per_lane)
+                limits.delivery_frames_per_lane > 0
+                    && encoded_bytes.is_some_and(|bytes| bytes <= limits.delivery_bytes_per_lane)
             }
             SessionError::ReplayFull(full_lane) if *full_lane == lane => {
                 lane.replays_across_generations()
-                    && self.shared.limits.replay_frames_per_lane > 0
-                    && encoded_bytes
-                        .is_some_and(|bytes| bytes <= self.shared.limits.replay_bytes_per_lane)
+                    && limits.replay_frames_per_lane > 0
+                    && encoded_bytes.is_some_and(|bytes| bytes <= limits.replay_bytes_per_lane)
             }
             _ => false,
         }
     }
 
     pub async fn receive(&self) -> Result<Option<ReceivedFrame>, SessionError> {
+        let inner = &self.inner;
         loop {
             let received = match self.receive_encoded().await {
                 Ok(received) => received,
                 // A5: replaced, its carrier now read by the successor.
-                Err(LinkError::Closed) if self.pumped.as_ref().is_some_and(|p| p.is_retired()) => {
-                    let actual = self.shared.lock_state().generation;
+                Err(LinkError::Closed) if inner.pumped.as_ref().is_some_and(|p| p.is_retired()) => {
+                    let actual = inner.shared.lock_state().generation;
                     return Err(SessionError::StaleGeneration {
-                        expected: self.generation,
+                        expected: inner.generation,
                         actual,
                     });
                 }
@@ -444,52 +455,53 @@ impl ReliableSession {
             let Some((encoded, from_old_carrier)) = received else {
                 return Ok(None);
             };
-            let frame = WireFrame::decode(&encoded).map_err(SessionError::Frame)?;
-            if frame.session != self.shared.session {
+            let (header, payload_slice) =
+                WireFrame::decode_header(&encoded).map_err(SessionError::Frame)?;
+            if header.session != inner.shared.session {
                 return Err(SessionError::WrongSession);
             }
-            if frame.generation != self.generation {
+            if header.generation != inner.generation {
                 return Err(SessionError::StaleGeneration {
-                    expected: self.generation,
-                    actual: frame.generation,
+                    expected: inner.generation,
+                    actual: header.generation,
                 });
             }
 
-            let _transition = self.shared.transition.read().await;
+            let _transition = inner.shared.transition.read().await;
             let deliver = {
-                let mut state = self.shared.lock_state();
-                state.require_generation(self.generation)?;
-                if state.apply_ack(frame.lane, frame.acknowledgement)? {
-                    self.shared.outbound_progress.get(frame.lane).notify_waiters();
+                let mut state = inner.shared.lock_state();
+                state.require_generation(inner.generation)?;
+                if state.apply_ack(header.lane, header.acknowledgement)? {
+                    inner.shared.outbound_progress.get(header.lane).notify_waiters();
                 }
-                if frame.flags.contains(FrameFlags::ACK_ONLY) {
+                if header.flags.contains(FrameFlags::ACK_ONLY) {
                     false
                 } else {
-                    let inbound = state.inbound_mut(frame.lane);
-                    if frame.sequence == 0 {
+                    let inbound = state.inbound_mut(header.lane);
+                    if header.sequence == 0 {
                         return Err(SessionError::ZeroSequence);
                     }
                     let expected = inbound.contiguous.saturating_add(1);
-                    if frame.sequence < expected {
+                    if header.sequence < expected {
                         false
-                    } else if frame.sequence > expected && from_old_carrier {
+                    } else if header.sequence > expected && from_old_carrier {
                         // A5: a copy on the old carrier overtook the new one's replay;
                         // the new carrier brings it in order.
                         continue;
-                    } else if frame.sequence > expected {
+                    } else if header.sequence > expected {
                         return Err(SessionError::SequenceGap {
-                            lane: frame.lane,
+                            lane: header.lane,
                             expected,
-                            actual: frame.sequence,
+                            actual: header.sequence,
                         });
                     } else {
-                        inbound.contiguous = frame.sequence;
+                        inbound.contiguous = header.sequence;
                         true
                     }
                 }
             };
 
-            if frame.flags.contains(FrameFlags::ACK_ONLY) {
+            if header.flags.contains(FrameFlags::ACK_ONLY) {
                 continue;
             }
             if !deliver && from_old_carrier {
@@ -500,47 +512,48 @@ impl ReliableSession {
                 // A duplicate remains safe to suppress only after its
                 // acknowledgement is physically accepted. Otherwise surface
                 // the transport failure so the caller starts recovery.
-                if let Err(error) = self.send_ack(frame.lane).await {
+                if let Err(error) = self.send_ack(header.lane).await {
                     let terminal_ack_failure = matches!(
                         &error,
                         SessionError::Link(_)
                             | SessionError::LinkMessage(_)
                             | SessionError::SchedulerClosed
                     );
-                    if frame.lane != Lane::Control
-                        || !frame.flags.contains(FrameFlags::REPLAY)
+                    if header.lane != Lane::Control
+                        || !header.flags.contains(FrameFlags::REPLAY)
                         || !terminal_ack_failure
-                        || !self.link.terminal_control_drain_active()
+                        || !inner.link.terminal_control_drain_active()
                     {
                         return Err(error);
                     }
                 }
                 continue;
             }
-            // Sequence state is committed above. Once that happens, suppressing
-            // a newly delivered payload because the reverse-direction ACK write
-            // failed loses application data. Return the frame now; the next
-            // receive or outbound send observes the failed carrier and drives
-            // reconnect. This is also what makes authenticated session-close
-            // reliable when the sender closes immediately after writing it.
-            // ACK production is coalesced on a dedicated lane actor. Delivering
-            // application bytes does not wait for the reverse socket write,
-            // which keeps terminal input latency independent of ACK flushing.
-            let _ = self.ack_senders.get(frame.lane).try_send(());
+            let _ = inner.ack_senders.get(header.lane).try_send(());
+            let payload = if payload_slice.is_empty() {
+                Bytes::new()
+            } else {
+                encoded.slice(WIRE_FRAME_HEADER_BYTES..)
+            };
             return Ok(Some(ReceivedFrame {
-                generation: frame.generation,
-                lane: frame.lane,
-                stream: frame.stream,
-                sequence: frame.sequence,
-                flags: frame.flags,
-                payload: Bytes::from(frame.payload),
+                generation: header.generation,
+                lane: header.lane,
+                stream: header.stream,
+                sequence: header.sequence,
+                flags: header.flags,
+                payload,
             }));
         }
     }
 
     async fn send_ack(&self, lane: Lane) -> Result<(), SessionError> {
-        let encoded = encode_ack(&self.shared, self.generation, lane, self.link.frame_version())?;
-        self.scheduler.send(lane, encoded).await.map_err(ScheduleError::into_session_error)
+        let encoded = encode_ack(
+            &self.inner.shared,
+            self.inner.generation,
+            lane,
+            self.inner.link.frame_version(),
+        )?;
+        self.inner.scheduler.send(lane, encoded).await.map_err(ScheduleError::into_session_error)
     }
 
     /// Attach the reliability state to a freshly authenticated physical link.
@@ -553,7 +566,8 @@ impl ReliableSession {
         link: Arc<dyn FrameLink>,
         peer_resume: &BTreeMap<Lane, u64>,
     ) -> Result<Self, SessionError> {
-        let generation = self.generation.checked_add(1).ok_or(SessionError::GenerationExhausted)?;
+        let generation =
+            self.inner.generation.checked_add(1).ok_or(SessionError::GenerationExhausted)?;
         self.reconnect_to(link, peer_resume, generation).await
     }
 
@@ -567,15 +581,16 @@ impl ReliableSession {
         peer_resume: &BTreeMap<Lane, u64>,
         generation: u64,
     ) -> Result<PreparedReconnect, SessionError> {
+        let inner = &self.inner;
         // Replays go out on the new link, at the version its handshake chose.
         let frame_version = link.frame_version();
-        let transition = self.shared.transition.clone().write_owned().await;
+        let transition = inner.shared.transition.clone().write_owned().await;
         let (staged, replay) = {
-            let state = self.shared.lock_state();
-            state.require_generation(self.generation)?;
-            if generation <= self.generation {
+            let state = inner.shared.lock_state();
+            state.require_generation(inner.generation)?;
+            if generation <= inner.generation {
                 return Err(SessionError::StaleGeneration {
-                    expected: self.generation.saturating_add(1),
+                    expected: inner.generation.saturating_add(1),
                     actual: generation,
                 });
             }
@@ -591,11 +606,14 @@ impl ReliableSession {
                 staged.apply_ack(lane, peer_resume.get(&lane).copied().unwrap_or(0))?;
                 let outbound = staged.outbound_mut(lane);
                 for entry in &mut outbound.replay {
-                    entry.frame.generation = generation;
-                    entry.frame.acknowledgement = acknowledgement;
-                    entry.frame.flags = entry.frame.flags.union(FrameFlags::REPLAY);
+                    entry.header.generation = generation;
+                    entry.header.acknowledgement = acknowledgement;
+                    entry.header.flags = entry.header.flags.union(FrameFlags::REPLAY);
                     let encoded = Bytes::from(
-                        entry.frame.encode_at(frame_version).map_err(SessionError::Frame)?,
+                        entry
+                            .header
+                            .encode_with_payload(frame_version, &entry.payload)
+                            .map_err(SessionError::Frame)?,
                     );
                     entry.bytes = encoded.len();
                     replay.push((lane, encoded));
@@ -610,7 +628,7 @@ impl ReliableSession {
             None => (link, None, None),
             Some(window) => {
                 let pumped = PumpedLink::new(link);
-                match &self.pumped {
+                match &inner.pumped {
                     Some(old) => {
                         let duplicate =
                             DuplicatingLink::new(pumped.clone(), old.clone(), generation, window);
@@ -621,21 +639,22 @@ impl ReliableSession {
             }
         };
         let reconnected =
-            Self::from_parts(self.shared.clone(), link, generation, pumped, duplicate);
+            Self::from_parts(inner.shared.clone(), link, generation, pumped, duplicate);
         for (lane, frame) in replay {
             reconnected
+                .inner
                 .scheduler
                 .send(lane, frame)
                 .await
                 .map_err(ScheduleError::into_session_error)?;
         }
         Ok(PreparedReconnect {
-            shared: self.shared.clone(),
+            shared: inner.shared.clone(),
             transition: Some(transition),
             staged,
             reconnected,
             close_uncommitted,
-            original_generation: self.generation,
+            original_generation: inner.generation,
         })
     }
 
@@ -649,11 +668,11 @@ impl ReliableSession {
     }
 
     pub async fn close(&self) -> Result<(), SessionError> {
-        self.closed.store(true, Ordering::Release);
-        for progress in self.shared.outbound_progress.iter() {
+        self.inner.closed.store(true, Ordering::Release);
+        for progress in self.inner.shared.outbound_progress.iter() {
             progress.notify_waiters();
         }
-        self.link.close().await.map_err(SessionError::Link)
+        self.inner.link.close().await.map_err(SessionError::Link)
     }
 }
 
@@ -668,7 +687,7 @@ fn encode_ack(
         state.require_generation(generation)?;
         state.inbound(lane).contiguous
     };
-    let frame = WireFrame {
+    let header = WireFrameHeader {
         session: shared.session,
         generation,
         lane,
@@ -676,9 +695,8 @@ fn encode_ack(
         sequence: 0,
         acknowledgement,
         stream: 0,
-        payload: Vec::new(),
     };
-    Ok(Bytes::from(frame.encode_at(frame_version).map_err(SessionError::Frame)?))
+    Ok(Bytes::from(header.encode_with_payload(frame_version, &[]).map_err(SessionError::Frame)?))
 }
 
 async fn run_ack_sender(
@@ -769,7 +787,8 @@ impl ReliabilityState {
             let Some(entry) = outbound.delivery.pop_front() else { break };
             outbound.delivery_bytes = outbound.delivery_bytes.saturating_sub(entry.bytes);
         }
-        while outbound.replay.front().is_some_and(|entry| entry.frame.sequence <= acknowledgement) {
+        while outbound.replay.front().is_some_and(|entry| entry.header.sequence <= acknowledgement)
+        {
             let Some(entry) = outbound.replay.pop_front() else { break };
             outbound.replay_bytes = outbound.replay_bytes.saturating_sub(entry.bytes);
         }
@@ -790,7 +809,7 @@ impl ReliabilityState {
             return false;
         }
         if lane.replays_across_generations()
-            && outbound.replay.back().map(|entry| entry.frame.sequence) != Some(sequence)
+            && outbound.replay.back().map(|entry| entry.header.sequence) != Some(sequence)
         {
             return false;
         }
@@ -822,7 +841,8 @@ pub(crate) fn admit_early_frames(
     let mut kept = Vec::new();
     let mut expected = contiguous.saturating_add(1);
     for encoded in frames {
-        let frame = WireFrame::decode(encoded).map_err(|error| format!("early frame: {error}"))?;
+        let (frame, _) =
+            WireFrame::decode_header(encoded).map_err(|error| format!("early frame: {error}"))?;
         if frame.session != session || frame.generation != generation {
             return Err("an early frame names another session or generation".into());
         }
@@ -854,30 +874,33 @@ struct OutboundLane {
 }
 
 impl OutboundLane {
-    fn push(
-        &mut self,
-        frame: WireFrame,
+    fn check_capacity(
+        &self,
+        lane: Lane,
         bytes: usize,
         limits: SessionLimits,
     ) -> Result<(), SessionError> {
         if self.delivery.len() >= limits.delivery_frames_per_lane
             || self.delivery_bytes.saturating_add(bytes) > limits.delivery_bytes_per_lane
         {
-            return Err(SessionError::DeliveryWindowFull(frame.lane));
+            return Err(SessionError::DeliveryWindowFull(lane));
         }
-        if frame.lane.replays_across_generations()
+        if lane.replays_across_generations()
             && (self.replay.len() >= limits.replay_frames_per_lane
                 || self.replay_bytes.saturating_add(bytes) > limits.replay_bytes_per_lane)
         {
-            return Err(SessionError::ReplayFull(frame.lane));
-        }
-        self.delivery_bytes += bytes;
-        self.delivery.push_back(DeliveryEntry { sequence: frame.sequence, bytes });
-        if frame.lane.replays_across_generations() {
-            self.replay_bytes += bytes;
-            self.replay.push_back(ReplayEntry { frame, bytes });
+            return Err(SessionError::ReplayFull(lane));
         }
         Ok(())
+    }
+
+    fn push_checked(&mut self, header: WireFrameHeader, payload: Bytes, bytes: usize) {
+        self.delivery_bytes = self.delivery_bytes.saturating_add(bytes);
+        self.delivery.push_back(DeliveryEntry { sequence: header.sequence, bytes });
+        if header.lane.replays_across_generations() {
+            self.replay_bytes = self.replay_bytes.saturating_add(bytes);
+            self.replay.push_back(ReplayEntry { header, payload, bytes });
+        }
     }
 }
 
@@ -906,7 +929,8 @@ struct InboundLane {
 
 #[derive(Clone)]
 struct ReplayEntry {
-    frame: WireFrame,
+    header: WireFrameHeader,
+    payload: Bytes,
     bytes: usize,
 }
 

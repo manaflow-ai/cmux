@@ -744,7 +744,7 @@ private final class SessionInfoWaveView: NSView {
 final class SessionInfoLineView: NSView, NSMenuDelegate {
     override var isFlipped: Bool { true }
     private(set) var line: SessionInfoLine
-    private var ink: SessionInfoInk
+    var ink: SessionInfoInk
     private var glyph: NSView?
     private var grip: SessionInfoGripView?
     /// The grip's box fill: lit only while the pointer is on the grip or it drags.
@@ -770,7 +770,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
     /// The pointer is over the grip's own box: only the grip lights, never the line under it.
     private(set) var gripHovered = false { didSet { if gripHovered != oldValue { paint() } } }
     private(set) var isDragging = false
-    private(set) var isMenuOpen = false
+    var isMenuOpen = false
     private var dragStart: NSPoint?
     /// The press began on the grip: its click alone does nothing, as the web panel's handle button.
     private var pressedGrip = false
@@ -845,7 +845,7 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         setAccessibilityHelp(help.isEmpty ? nil : help)
         setAccessibilityElement(true)
         setAccessibilityLabel([line.title, line.detail, line.subtitle ?? line.progress, line.trailing].compactMap { $0 }.joined(separator: ", "))
-        setAccessibilityRole(line.action != nil ? .button : .staticText)
+        setAccessibilityRole(line.action != nil || !line.menu.isEmpty ? .button : .staticText)
         if let unfolded = line.unfolded { setAccessibilityExpanded(unfolded) }
     }
 
@@ -1242,43 +1242,23 @@ final class SessionInfoLineView: NSView, NSMenuDelegate {
         ink.flush()
     }
 
-    private func showMenu() {
-        guard !line.menu.isEmpty else { return }
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for item in line.menu {
-            // The row runs the line's own session-info action, the one its buttons run (`ink.act`).
-            let action = item.action
-            let menuItem = AgentPaneMenuAction.item(item.label, symbol: item.symbol ?? "") { [weak self] in self?.runMenuAction(action) }
-            menuItem.image = item.symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: item.label) }
-            menuItem.isEnabled = item.disabled != true
-            menu.addItem(menuItem)
-        }
-        menu.delegate = self
-        isMenuOpen = true
-        menu.popUp(positioning: nil, at: NSPoint(x: bounds.maxX - 2, y: bounds.minY), in: self)
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        isMenuOpen = false
-        ink.flush()
-    }
-
-    private func runMenuAction(_ action: String) {
-        ink.act(action, ink.rect(self))
-        ink.flush()
-    }
-
     @discardableResult func press() -> Bool {
-        guard let action = line.action else { return false }
-        ink.act(action, ink.rect(self))
-        return true
+        if let action = line.action {
+            ink.act(action, ink.rect(self))
+            return true
+        }
+        if !line.menu.isEmpty {
+            showMenu()
+            return true
+        }
+        return false
     }
 
     /// Only a row lights. A section's header is plain text on the glass, never a fill, hovered or not
     /// (Leo, 2026-11-02: "we still have an asinine background").
     private func paint() {
-        layer?.backgroundColor = hovered && line.action != nil && line.kind != .header ? ink.colors.hover.cgColor : nil
+        let clickable = line.action != nil || !line.menu.isEmpty
+        layer?.backgroundColor = hovered && clickable && line.kind != .header ? ink.colors.hover.cgColor : nil
         grip?.isHidden = !showsGrip
         grip?.lit = isDragging
         // Only the grip's own box lights under the pointer (the web handle's :hover), never the head.

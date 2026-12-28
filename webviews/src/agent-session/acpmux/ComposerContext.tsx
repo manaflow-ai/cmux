@@ -1,7 +1,7 @@
 import { acpmuxPerf } from "./perf";
 import { useLocationShortcut } from "./composerControls";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Combobox } from "../../ui/Combobox";
+import { loadLocationPickerCombobox, loadedLocationPickerCombobox } from "./lazyAgentPaneChunks";
 import { Menu, MenuButton, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../../ui/Menu";
 import { Popover } from "../../ui/Popover";
 import { BrowseFailure } from "./BrowseFailure";
@@ -87,8 +87,7 @@ import { isAgentHome, projectLabel, SessionsBy, startedByPerson } from "./sessio
 import { translate as t, useT } from "./i18n";
 import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
-import { focusAfterEscape } from "../../ui/escapeFocus";
-import { CloudOptionsMenu } from "./cloudOptions/CloudOptionsMenu";
+import { CloudOptionsMenu } from "./lazyScreens";
 import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
@@ -1854,6 +1853,27 @@ function LocationPicker({
       .querySelector<HTMLInputElement>(".acpmux-location-menu .acpmux-location-search")
       ?.focus();
   }, [addingExtra, control]);
+  const [comboboxMod, setComboboxMod] = useState(loadedLocationPickerCombobox);
+  const preloadCombobox = useCallback(() => {
+    if (comboboxMod) return;
+    void loadLocationPickerCombobox().then(
+      (loaded) => setComboboxMod(() => loaded),
+      () => undefined,
+    );
+  }, [comboboxMod]);
+  useEffect(() => {
+    if (!open || comboboxMod) return;
+    let live = true;
+    void loadLocationPickerCombobox().then(
+      (loaded) => {
+        if (live) setComboboxMod(() => loaded);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, comboboxMod]);
   if (disabled)
     return (
       <span className="acpmux-location-picker" data-kind={kind}>
@@ -1892,6 +1912,8 @@ function LocationPicker({
         type="button"
         className="acpmux-location-button ui-ghost ui-ghost-sm"
         aria-label={kind === "computer" ? label + ": " + value : label}
+        onPointerEnter={preloadCombobox}
+        onFocus={preloadCombobox}
         {...press}
       >
         {button}
@@ -1907,72 +1929,24 @@ function LocationPicker({
         flip={flip}
         {...(resize ? { resize } : {})}
       >
-        <Combobox
-          key={addingExtra ? "extra" : "pick"}
-          suggestions={suggestions}
-          onQuery={setQuery}
-          onSubmit={(id) => {
-            const option = options.find((candidate) => candidate.id === id);
-            if (option?.disabled) return;
-            if (option || (allowPath && /^(?:\/|~\/)/.test(id))) pick(id);
-          }}
-          onCancel={() => changeOpen(false)}
-          cancelOnBlur={false}
-          autoHighlight={kind === "computer" ? "always" : false}
-          // Escape closes back onto the folder chip (escapeFocus.ts).
-          onCommand={(event) => {
-            if (event.key === "Escape") focusAfterEscape(trigger.current);
-          }}
-          label={addingExtra ? t("composer.addFolderSearch") : label}
-          placeholder={
-            addingExtra
-              ? t("composer.addFolderSearch")
-              : t(allowPath ? CONTEXT_LABELS.folderSearch : "composer.environmentSearch")
-          }
-          inputClassName="acpmux-location-search block h-8 w-full min-w-60 appearance-none border-0 bg-transparent px-2 font-[inherit] text-fg outline-none placeholder:text-muted"
-          listClassName="acpmux-location-folders m-0 list-none border-t-[0.5px] border-edge p-0 pt-1 [&:not([hidden])]:mt-1"
-          itemClassName="acpmux-menu-item rounded-lg data-[highlighted]:bg-hover"
-          itemLabel={(id) => {
-            const option = options.find((candidate) => candidate.id === id);
-            return allowPath ? [option?.label, id].filter(Boolean).join(" ") : (option?.label ?? id);
-          }}
-          completionText={(id) => (allowPath ? id : (options.find((option) => option.id === id)?.label ?? id))}
-          isItemCurrent={(id) => !addingExtra && id === selected}
-          renderItem={(path) => {
-            const folder = options.find((option) => option.id === path);
-            const suffix = suffixes?.get(path);
-            const index = shown.indexOf(folder!);
-            const section =
-              folder?.section && (index <= 0 || shown[index - 1]!.section !== folder.section)
-                ? folder.section
-                : undefined;
-            return (
-              // tooltip-allow: the row shows the folder name; the tooltip is its full path
-              <span
-                className="acpmux-menu-text acpmux-location-name"
-                data-section={section}
-                data-first-section={section && index === 0 ? "" : undefined}
-                data-ready={folder?.disabled ? "false" : undefined}
-                data-warning={folder?.warning ? "true" : undefined}
-                aria-disabled={folder?.disabled ? true : undefined}
-              >
-                <span className="acpmux-menu-label">{folder?.label ?? path}</span>
-                {!allowPath && folder?.detail && <span className="acpmux-menu-description">{folder.detail}</span>}
-                {suffix && (
-                  <>
-                    {" "}
-                    <span className="acpmux-location-suffix-dot" aria-hidden="true">
-                      ·
-                    </span>{" "}
-                    <span className="acpmux-location-suffix">{suffix}</span>
-                  </>
-                )}
-              </span>
-            );
-          }}
-          inline
-          keepHeight
-        />
+        {open && comboboxMod && (
+          <comboboxMod.LocationPickerCombobox
+            addingExtra={addingExtra}
+            allowPath={allowPath}
+            {...(kind ? { kind } : {})}
+            label={label}
+            {...(selected !== undefined ? { selected } : {})}
+            suggestions={suggestions}
+            options={options}
+            shown={shown}
+            {...(suffixes ? { suffixes } : {})}
+            folderSearchPlaceholder={t(CONTEXT_LABELS.folderSearch)}
+            trigger={trigger}
+            onQuery={setQuery}
+            onPick={pick}
+            onClose={() => changeOpen(false)}
+          />
+        )}
         {extra && !addingExtra && (
           <>
             <ExtraFolderList folders={extra.folders} onRemove={extra.onRemove} />

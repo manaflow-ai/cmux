@@ -289,36 +289,56 @@ fn pairs<S: Serializer, V: Serialize>(
     seq.end()
 }
 
-/// Reads a Swift `[ParticipantID: V]` (alternating array), or a JSON object.
+/// Reads a Swift `[ParticipantID: V]` (alternating array), or a JSON object,
+/// directly without building an intermediate `serde_json::Value` tree.
 pub fn read_pairs<'de, D: Deserializer<'de>, V: serde::de::DeserializeOwned>(
     deserializer: D,
 ) -> Result<Vec<(String, V)>, D::Error> {
-    use serde::de::Error;
-    match Value::deserialize(deserializer)? {
-        Value::Array(items) => {
-            if items.len() % 2 != 0 {
-                return Err(D::Error::custom("an odd key-value array"));
-            }
-            items
-                .chunks(2)
-                .map(|pair| {
-                    let [key, value] = pair else {
-                        return Err(D::Error::custom("an odd key-value array"));
-                    };
-                    let key =
-                        key.as_str().ok_or_else(|| D::Error::custom("a key that is not text"))?;
-                    let value = serde_json::from_value(value.clone()).map_err(D::Error::custom)?;
-                    Ok((key.to_string(), value))
-                })
-                .collect()
+    struct PairsVisitor<V>(std::marker::PhantomData<V>);
+
+    impl<'de, V: serde::de::DeserializeOwned> serde::de::Visitor<'de> for PairsVisitor<V> {
+        type Value = Vec<(String, V)>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an alternating key-value array, a JSON object, or null")
         }
-        Value::Object(map) => map
-            .into_iter()
-            .map(|(key, value)| Ok((key, serde_json::from_value(value).map_err(D::Error::custom)?)))
-            .collect(),
-        Value::Null => Ok(Vec::new()),
-        _ => Err(D::Error::custom("a dictionary that is neither an array nor an object")),
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            use serde::de::Error;
+            let mut out = Vec::with_capacity(seq.size_hint().map_or(0, |n| n / 2));
+            while let Some(key) = seq.next_element::<String>()? {
+                let Some(value) = seq.next_element::<V>()? else {
+                    return Err(A::Error::custom("an odd key-value array"));
+                };
+                out.push((key, value));
+            }
+            Ok(out)
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut entries = std::collections::BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, V>()? {
+                entries.insert(key, value);
+            }
+            Ok(entries.into_iter().collect())
+        }
     }
+
+    deserializer.deserialize_any(PairsVisitor(std::marker::PhantomData))
 }
 
 /// `ThreadSummary` (this area's row).
@@ -357,4 +377,29 @@ pub struct ConversationPage {
     pub conversation: Summary,
     pub messages: Vec<Message>,
     pub threads: Vec<ThreadSummary>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_pairs;
+    use serde::Deserialize;
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Wrapper {
+        #[serde(deserialize_with = "read_pairs")]
+        pairs: Vec<(String, u64)>,
+    }
+
+    #[test]
+    fn read_pairs_decodes_arrays_objects_null_and_rejects_odd_arrays()
+    -> Result<(), serde_json::Error> {
+        let arr: Wrapper = serde_json::from_str(r#"{"pairs":["a",1,"b",2]}"#)?;
+        assert_eq!(arr.pairs, vec![("a".into(), 1), ("b".into(), 2)]);
+        let obj: Wrapper = serde_json::from_str(r#"{"pairs":{"y":20,"x":10,"y":30}}"#)?;
+        assert_eq!(obj.pairs, vec![("x".into(), 10), ("y".into(), 30)]);
+        let null: Wrapper = serde_json::from_str(r#"{"pairs":null}"#)?;
+        assert!(null.pairs.is_empty());
+        assert!(serde_json::from_str::<Wrapper>(r#"{"pairs":["a",1,"orphan"]}"#).is_err());
+        Ok(())
+    }
 }

@@ -790,3 +790,29 @@ fn an_offloaded_chat_comes_back_from_cloud_history() {
         std::panic::resume_unwind(panic);
     }
 }
+
+#[test]
+fn offload_cold_rejects_oversize_archive_before_reading_or_writing_search_copy() {
+    let (home, store) = Home::new();
+    let blobs = home.0.join("cloud-store");
+    std::fs::write(
+        home.0.join(cmux_session_cloud::config::CONFIG_FILE),
+        serde_json::to_vec(&json!({"store": format!("fs:{}", blobs.display())})).unwrap(),
+    )
+    .unwrap();
+    closed(&store, "huge");
+    chat(&store, "huge", 2);
+    archive(&store, "huge");
+    let archive_path = store.cold_path("huge");
+    let oversize = cmux_session_cloud::store::MAX_BLOB as u64 + 1;
+    std::fs::OpenOptions::new().write(true).open(&archive_path).unwrap().set_len(oversize).unwrap();
+
+    let err = Store::offload_cold(&store, "huge").unwrap_err();
+    assert!(cmux_session_cloud::offload::is_too_large(&err), "expected TooLarge, got {err:#}");
+    assert!(archive_path.exists(), "oversize cold archive stays local");
+    assert!(!store.dir("huge").join(CLOUD_STUB).exists(), "no stub written");
+    assert!(
+        !store.dir("huge").join(SEARCH_COPY).exists(),
+        "cold-search.zst must not be built when archive exceeds 64 MiB"
+    );
+}

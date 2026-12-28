@@ -7499,6 +7499,31 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [openWorkflowTranscript, stopSubagent, t, showWorkflowAgent, readWorkflowAgent],
   );
+  // A refused open needs another press. Never retry a command on the person's behalf or show the host's
+  // error (which can include the command or the machine's address) in the chat.
+  const openCloudTool = useCallback(
+    (summary: AcpmuxSnapshot["summary"], tool: "terminal" | "browser", text?: string) => {
+      const tab =
+        tool === "terminal"
+          ? cloudV2TerminalOpen(summary, cloudV2Label, text)
+          : cloudV2BrowserOpen(summary, cloudV2Label, text);
+      if (!tab || tab === "starting") {
+        notices.transient(
+          t(summary?.cloudV2?.status === "starting" ? "composer.cloudStartingStatus" : "runElsewhere.disconnected"),
+        );
+        return false;
+      }
+      const sessionId = summary?.sessionId;
+      void callNative("tab.open", tab).catch(() => {
+        if (snapshotRef.current?.sessionId === sessionId)
+          notices.failed(
+            t(tab.kind === "terminal" ? "newTabPage.openFailed.terminal" : "newTabPage.openFailed.browser"),
+          );
+      });
+      return true;
+    },
+    [cloudV2Label, notices, t],
+  );
   // Pages served by the chat's running background commands (conversation/PreviewChip.tsx). A Cloud
   // chat's page opens via the Cloud's preview (its localhost isn't this Mac's); others open beside the
   // chat, like Session Info's Servers row. Quick Chat has no side. Keyed by pages alone: another
@@ -7514,27 +7539,25 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         open: (preview) => {
           // A Cloud v2 chat's page is on its machine: the Cloud browser (a tab here whose localhost is the
           // machine's, cloudV2.ts `cloudV2BrowserOpen`) opens it. The current Cloud's preview knows no v2 machine.
-          const v2 = cloudV2BrowserOpen(snapshotRef.current?.summary, cloudV2Label);
-          if (v2 === "starting") return notices.transient(t("runElsewhere.disconnected"));
+          const summary = snapshotRef.current?.summary;
+          if (isCloudV2Chat(summary)) {
+            openCloudTool(summary, "browser", `http://localhost:${preview.port}`);
+            return;
+          }
           void (
-            v2
-              ? callNative("tab.open", {
-                  ...v2,
-                  text: `http://localhost:${preview.port}`,
+            cloudPreviewChat
+              ? postNative("cloud.preview.open", { port: preview.port })
+              : callNative("pane.action", {
+                  id: HEADER_ACTIONS.preview,
+                  url: preview.url,
+                  mode: "open",
                 })
-              : cloudPreviewChat
-                ? postNative("cloud.preview.open", { port: preview.port })
-                : callNative("pane.action", {
-                    id: HEADER_ACTIONS.preview,
-                    url: preview.url,
-                    mode: "open",
-                  })
           ).catch(() => undefined);
         },
       };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `previews` is new on every process update; its key is not
-    [quick, previewsKey, latestPreview, cloudPreviewChat],
+    [quick, previewsKey, latestPreview, cloudPreviewChat, openCloudTool],
   );
   // "Run on a bigger machine" on this chat's slow commands (conversation/RunElsewhere.tsx): only for a
   // chat on this machine (a Cloud chat's commands already run on its machine; Quick Chat has no rows).
@@ -9002,7 +9025,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setRestoredRunning(keptRunning ? next : undefined);
       setOptsIntoChat(true);
     });
-  }, []);
+  }, [inlineRestored, rowsRef]);
   // What this frame drew: a chat from a kept tail is on screen in the frame the open landed on, so
   // the host shows the page instead of fading it in (tailCache.ts, AgentPaneView+Loading.swift).
   // The kept tail is drawn before the frame showing what the pane is, so it is known by this report.
@@ -10475,10 +10498,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       ((id === HEADER_ACTIONS.terminal && !cloudV2Terminal(snapshot.summary)) ||
         (id === HEADER_ACTIONS.browser && typeof cloudV2BrowserOpen(snapshot.summary, cloudV2Label) !== "object"));
     if (v2Lacks && !recalled && directClient.current) {
-      void directClient.current
+      const client = directClient.current;
+      const sessionId = snapshot.sessionId;
+      if (!sessionId || client.selectedSession !== sessionId) return;
+      void client
         .cloudV2Recall()
         .catch(() => undefined)
-        .then((meta) => runSplitAction(id, cwd, mode, meta ?? {}, url));
+        .then((meta) => {
+          // The chat may have changed while its journal was read. As at the original press, both
+          // the client and the rendered commands must still name this chat, even for a missing route.
+          if (
+            directClient.current !== client ||
+            client.selectedSession !== sessionId ||
+            paletteCommands.current.sessionId !== sessionId
+          )
+            return;
+          runSplitAction(id, cwd, mode, meta ?? {}, url);
+        });
       return;
     }
     const v2Summary =
@@ -10489,30 +10525,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
           }
         : snapshot.summary;
     // For a terminal, `url` is the command it runs first (the App's `cloudTool:terminal|<session>|<command>`).
-    const v2Terminal = id === HEADER_ACTIONS.terminal ? cloudV2TerminalOpen(v2Summary, cloudV2Label, url) : undefined;
-    if (v2Terminal) {
-      ignoreFailure(callNative("tab.open", v2Terminal));
-      window.setTimeout(refreshTabState, 400);
-      return;
+    if (isCloudV2Chat(v2Summary) && (id === HEADER_ACTIONS.terminal || id === HEADER_ACTIONS.browser)) {
+      const tool = id === HEADER_ACTIONS.terminal ? "terminal" : "browser";
+      if (!openCloudTool(v2Summary, tool, url)) return;
+    } else {
+      runHeaderAction(id, cwd, mode);
     }
-    // A v2 chat whose machine has no shell to open yet opens none: this computer's would be the wrong one.
-    if (id === HEADER_ACTIONS.terminal && isCloudV2Chat(snapshot.summary)) {
-      notices.transient(t("runElsewhere.disconnected"));
-      return;
-    }
-    // Its Browser is the Cloud browser: a tab here whose localhost is the machine's (cloudV2.ts `cloudV2BrowserOpen`).
-    const v2Browser = id === HEADER_ACTIONS.browser ? cloudV2BrowserOpen(v2Summary, cloudV2Label, url) : undefined;
-    if (v2Browser === "starting") {
-      // Not connected yet: the machine is still starting, or the bridge has not named its route.
-      notices.transient(t("runElsewhere.disconnected"));
-      return;
-    }
-    if (v2Browser) {
-      ignoreFailure(callNative("tab.open", v2Browser));
-      window.setTimeout(refreshTabState, 400);
-      return;
-    }
-    runHeaderAction(id, cwd, mode);
     window.setTimeout(refreshTabState, 400);
   };
   // Changes opens the folder's diff tab beside the chat. Outside a repository that tab has no diff, and

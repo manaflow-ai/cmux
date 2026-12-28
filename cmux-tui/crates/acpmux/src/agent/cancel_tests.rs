@@ -8,6 +8,7 @@ fn pending() -> Arc<Mutex<Pending>> {
         map: HashMap::new(),
         orphans: Default::default(),
         cancelled: Default::default(),
+        terminal_error: None,
     }))
 }
 

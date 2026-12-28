@@ -70,10 +70,39 @@ final class HandsEngine {
         }
     }
 
+    private nonisolated enum IncomingLine: Sendable {
+        case replySuccess(id: UInt64, data: Data)
+        case replyFailure(id: UInt64, refusal: Refusal)
+        case event(String)
+
+        static func parse(_ line: String) -> IncomingLine? {
+            // Fast pre-check: non-reply events skip pipe-queue parsing so they are never decoded twice.
+            guard line.contains(#""event":"reply""#) || line.contains(#""event": "reply""#) else {
+                return .event(line)
+            }
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                  let event = object["event"] as? String else { return nil }
+            guard event == "reply" else { return .event(line) }
+            guard let id = (object["id"] as? NSNumber)?.uint64Value else { return nil }
+            if object["ok"] as? Bool == true {
+                let value = object["value"] ?? NSNull()
+                let data = (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("null".utf8)
+                return .replySuccess(id: id, data: data)
+            }
+            let error = object["error"] as? [String: Any] ?? [:]
+            return .replyFailure(id: id, refusal: Refusal(
+                kind: error["kind"] as? String ?? "transport",
+                status: error["status"] as? Int,
+                code: error["code"] as? String,
+                message: error["message"] as? String ?? ""
+            ))
+        }
+    }
+
     private nonisolated struct Started: Sendable {
         let process: Process
         let writer: FileHandle
-        let lines: AsyncStream<String>
+        let lines: AsyncStream<IncomingLine>
     }
 
     private func launch() {
@@ -124,14 +153,15 @@ final class HandsEngine {
         process.standardError = FileHandle.nullDevice
         // Overflow: a main actor that fell this far behind ends the stream, so the engine ends and
         // starts again with a fresh read, never with a dropped event.
-        let (lines, continuation) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingOldest(Self.lineBuffer))
+        let (lines, continuation) = AsyncStream.makeStream(of: IncomingLine.self, bufferingPolicy: .bufferingOldest(Self.lineBuffer))
         let splitter = LineSplitter()
         stdout.fileHandleForReading.readabilityHandler = { handle in
             // concurrency-allow: readabilityHandler runs on Foundation's pipe queue, never main; data is ready.
             switch handle.readReady() {
             case .bytes(let data):
-                for line in splitter.append(data) {
-                    if case .dropped = continuation.yield(line) {
+                for raw in splitter.append(data) {
+                    guard let parsed = IncomingLine.parse(raw) else { continue }
+                    if case .dropped = continuation.yield(parsed) {
                         // Closed, not only unread: the engine's next write fails (EPIPE) and it exits, where a
                         // pipe left open would fill and hold it in that write for good.
                         handle.readabilityHandler = nil
@@ -159,21 +189,16 @@ final class HandsEngine {
         return Started(process: process, writer: writer, lines: lines)
     }
 
-    private func handle(_ line: String) {
-        guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
-              let event = object["event"] as? String else { return }
-        if event != "reply" {
+    private func handle(_ line: IncomingLine) {
+        switch line {
+        case let .replySuccess(id, data):
+            waiting.removeValue(forKey: id)?.resume(returning: .success(data))
+        case let .replyFailure(id, refusal):
+            waiting.removeValue(forKey: id)?.resume(returning: .failure(refusal))
+        case let .event(raw):
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+                  let event = object["event"] as? String else { return }
             onEvent?(event, object)
-            return
-        }
-        guard let id = (object["id"] as? NSNumber)?.uint64Value, let waiter = waiting.removeValue(forKey: id) else { return }
-        if object["ok"] as? Bool == true {
-            let value = object["value"] ?? NSNull()
-            waiter.resume(returning: .success((try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data("null".utf8)))
-        } else {
-            let error = object["error"] as? [String: Any] ?? [:]
-            waiter.resume(returning: .failure(Refusal(kind: error["kind"] as? String ?? "transport", status: error["status"] as? Int,
-                                                      code: error["code"] as? String, message: error["message"] as? String ?? "")))
         }
     }
 

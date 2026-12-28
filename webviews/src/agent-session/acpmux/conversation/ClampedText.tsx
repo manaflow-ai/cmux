@@ -5,6 +5,7 @@
 // The caller owns whether it is open, so a virtualized row keeps it.
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useT } from "../i18n";
 import { ExpandRow } from "./ExpandRow";
 import { CLAMPED_LINES, wholeLineCut } from "./lineCut";
@@ -29,19 +30,27 @@ export function ClampedText({
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
   const [cutAt, setCutAt] = useState<number>();
-  const measure = () => {
-    const node = ref.current;
-    if (!node) return;
-    const limit = lines * parseFloat(node.ownerDocument.defaultView!.getComputedStyle(node).lineHeight);
-    setCutAt(node.scrollHeight > limit + 1 ? wholeLineCut(node, limit) : undefined);
-  };
   useLayoutEffect(() => {
-    measure();
-    // The pane's width decides the wrap and therefore the safe cut.
+    void watch;
     const node = ref.current;
     if (!node) return;
-    return observeElementsResize([node, node.firstElementChild], measure);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- measure reads only the node
+    const readCut = () => {
+      const limit = lines * parseFloat(node.ownerDocument.defaultView!.getComputedStyle(node).lineHeight);
+      return node.scrollHeight > limit + 1 ? wholeLineCut(node, limit) : undefined;
+    };
+    let lastCut = readCut();
+    setCutAt(lastCut);
+    // The pane's width decides the wrap and therefore the safe cut.
+    return observeElementsResize([node, node.firstElementChild], () => {
+      if (node.clientWidth <= 0 && node.clientHeight <= 0) return;
+      const next = readCut();
+      if (next === lastCut) return;
+      lastCut = next;
+      return () => {
+        // row-motion-ok: pre-paint ResizeObserver clamp commit in Phase 2 (not row self-motion)
+        flushSync(() => setCutAt(next));
+      };
+    });
   }, [watch, lines]);
   const cut = !expanded && cutAt !== undefined;
   return (

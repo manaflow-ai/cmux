@@ -219,7 +219,7 @@
    "none": "a GET of the public app registry pages: no auth or person data in the request"
   },
   "cmux_tui_core::apps::egress": {
-   "test": "cmux-tui/crates/cmux-tui-core/src/apps/egress_seeded_tests.rs::app_credentials_never_reach_the_wire"
+   "test": "cmux-tui/crates/cmux-tui-apps/src/apps/egress_seeded_tests.rs::app_credentials_never_reach_the_wire"
   },
   "cmux_tui_core::apps::git_source": {
    "none": "header-less GETs of a public repository's refs, archive and release (no token, cookie or credential; a private repository 404s), and the anonymous install ping {ref, commit} with no user id"

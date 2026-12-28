@@ -7,11 +7,13 @@ import {
   ALL_GALLERY_INPUTS,
   FRAME_ONLY_GALLERY_INPUTS,
   FRAME_ONLY_NO_DIFF_WORKER_INPUTS,
+  GALLERY_CSS_MODULE_ID,
   entrySubsetFiles,
   entrySubsetHosts,
   galleryBuildInputs,
   galleryEntrySubset,
   readEntryIndex,
+  subsetNeedsAgentPaneCss,
   subsetNeedsDiffWorker,
 } from "../dev-server/galleryHost";
 
@@ -129,5 +131,35 @@ describe("gallery entry subset", () => {
     expect(out!.code).toContain("GlassToolbar.gallery.tsx");
     expect(out!.code).not.toContain("import.meta.glob");
     expect(out!.code).not.toContain("ElevationCard.gallery.tsx");
+  });
+
+  test("pages.onboarding subset skips diff-worker, pages, agentPane, and agent-pane.css", async () => {
+    const files = entrySubsetFiles(["pages.onboarding"])!;
+    expect(files.size).toBe(1);
+    expect(entrySubsetHosts(files)).toEqual(new Set(["component"]));
+    expect(subsetNeedsDiffWorker(files)).toBe(false);
+    expect(subsetNeedsAgentPaneCss(files)).toBe(false);
+    expect(galleryBuildInputs("pages.onboarding", "1")).toEqual({ ...FRAME_ONLY_NO_DIFF_WORKER_INPUTS });
+
+    const { resolveId, load } = hooks("pages.onboarding");
+    const frameMain = path.join(webviews, "src/gallery/frame/main.ts");
+    const componentHost = path.join(webviews, "src/gallery/frame/component.tsx");
+    const cssStub = (await resolveId.call(context, GALLERY_CSS_MODULE_ID, componentHost, {})) as string;
+    expect(cssStub.startsWith("\0")).toBe(true);
+    expect(cssStub.endsWith(".css")).toBe(false);
+    expect(load(cssStub)).toBe("export {};");
+    expect(((await resolveId.call(context, "./pages", frameMain, {})) as string).startsWith("\0")).toBe(true);
+    expect(((await resolveId.call(context, "./agentPane", frameMain, {})) as string).startsWith("\0")).toBe(true);
+  });
+
+  test("pane: true component entry still requires agent-pane.css", () => {
+    const paneComponentId = Object.keys(index).find((id) => {
+      const p = path.join(webviews, index[id]!);
+      const src = Bun.file(p).size > 0 ? require("node:fs").readFileSync(p, "utf8") : "";
+      return /\bexport\s+default\s+componentEntry\b/.test(src) && /\bpane\s*:\s*true\b/.test(src);
+    });
+    expect(paneComponentId).toBeDefined();
+    const files = entrySubsetFiles([paneComponentId!])!;
+    expect(subsetNeedsAgentPaneCss(files)).toBe(true);
   });
 });

@@ -8,6 +8,7 @@
 // and a change mid-motion starts from what is on screen. Reduce Motion drops the slides (rule 7):
 // its move token is 0.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { motionTokens } from "../../../ui/motion/motionTokens";
 import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
 import { hasDeliveredInitialResize, observeElementResizeBatch } from "../../../ui/sharedResizeObserver";
 import { isPageHidden } from "../../../ui/visibleInterval";
@@ -100,7 +101,9 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
   const shown = useRef<string>("");
   const shownKeys = useRef<readonly string[]>([]);
   const keysRef = useRef(keys);
-  keysRef.current = keys;
+  useLayoutEffect(() => {
+    keysRef.current = keys;
+  });
   let signature = `${keys.length}:`;
   for (let i = 0; i < keys.length; i += 1) signature += `${keys[i]!.length}:${keys[i]!}|`;
   const observed = useRef<{ root: HTMLElement; stop: () => void; settle: () => void } | null>(null);
@@ -208,10 +211,24 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
     shown.current = signature;
     shownKeys.current = currentKeys;
     if (!changed) return;
-    const style = getComputedStyle(root);
     const reduced = prefersReducedMotion();
-    const move = reduced ? 0 : seconds(style.getPropertyValue("--agent-motion-move")) * 1000;
-    const easing = style.getPropertyValue("--agent-ease-out").trim() || "ease-out";
+    let moveRaw = "";
+    let easingRaw = "";
+    if (!reduced) {
+      [moveRaw, easingRaw] = motionTokens(root, ["--agent-motion-move", "--agent-ease-out"], root.ownerDocument);
+      if (
+        !moveRaw &&
+        !easingRaw &&
+        typeof getComputedStyle === "function" &&
+        getComputedStyle !== root.ownerDocument.defaultView?.getComputedStyle
+      ) {
+        const style = getComputedStyle(root);
+        moveRaw = style.getPropertyValue("--agent-motion-move").trim();
+        easingRaw = style.getPropertyValue("--agent-ease-out").trim();
+      }
+    }
+    const move = reduced ? 0 : seconds(moveRaw) * 1000;
+    const easing = easingRaw || "ease-out";
     // CSS cannot cancel Web Animations API instances. The explicit host policy is still honored
     // here when a list update races the theme's zero-motion transition.
     const motionOff = root.ownerDocument.documentElement.dataset.agentMotion === "off";

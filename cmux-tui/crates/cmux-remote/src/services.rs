@@ -1553,7 +1553,7 @@ where
 }
 
 struct MuxUploadMessage {
-    packets: Vec<Bytes>,
+    packets: crate::mux_codec::EncodedMuxLine,
     _permit: MuxUploadPermit,
 }
 

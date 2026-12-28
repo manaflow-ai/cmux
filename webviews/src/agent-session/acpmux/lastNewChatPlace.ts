@@ -27,14 +27,26 @@ function pageStore(): PlaceStore | undefined {
   }
 }
 
+const placeCache = new WeakMap<PlaceStore, { raw: string | null; place: PickedPlace | undefined }>();
+
+function parsePlace(value: unknown): PickedPlace | undefined {
+  if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
+  if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
+  if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
+    return { kind: "machine", peer: value.peer };
+  return undefined;
+}
+
 /// The place last picked, or undefined (none yet, no storage, or a value this build can't read).
 export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): PickedPlace | undefined {
+  if (!store) return undefined;
   try {
-    const value: unknown = JSON.parse(store?.getItem(KEY) ?? "null");
-    if (!value || typeof value !== "object" || !("kind" in value)) return undefined;
-    if (value.kind === "local" || value.kind === "cloud" || value.kind === "auto") return { kind: value.kind };
-    if (value.kind === "machine" && "peer" in value && typeof value.peer === "string" && value.peer)
-      return { kind: "machine", peer: value.peer };
+    const raw = store.getItem(KEY);
+    const cached = placeCache.get(store);
+    if (cached && cached.raw === raw) return cached.place ? { ...cached.place } : undefined;
+    const place = parsePlace(raw ? JSON.parse(raw) : null);
+    placeCache.set(store, { raw, place });
+    return place ? { ...place } : undefined;
   } catch {
     // A value written by hand or by another build: as if nothing was picked.
   }
@@ -42,9 +54,11 @@ export function lastNewChatPlace(store: PlaceStore | undefined = pageStore()): P
 }
 
 export function rememberNewChatPlace(place: PickedPlace, store: PlaceStore | undefined = pageStore()): void {
+  if (!store) return;
   try {
     const raw = JSON.stringify(place);
-    if (store && store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    placeCache.set(store, { raw, place: parsePlace(place) });
   } catch {
     // A full or refused store: the pick still holds on this page, only not on the next.
   }

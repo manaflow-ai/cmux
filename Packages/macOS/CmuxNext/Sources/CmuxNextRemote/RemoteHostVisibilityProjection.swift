@@ -23,7 +23,7 @@ public struct RemoteHostVisibilityProjection: Hashable, Sendable {
             case .connected: return "SSH connected"
             case .reconnecting: return "SSH reconnecting"
             case .failed(let reason):
-                let detail = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+                let detail = RemoteUTF8Scanner.shared.trimASCIIWhitespacesAndNewlines(reason)
                 return detail.isEmpty ? "SSH failed" : "SSH failed: \(detail)"
             }
         }
@@ -63,10 +63,10 @@ public struct RemoteHostVisibilityProjection: Hashable, Sendable {
         public var accessibleLabel: String {
             switch self {
             case .mfaRequired(_, let message):
-                let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let detail = RemoteUTF8Scanner.shared.trimASCIIWhitespacesAndNewlines(message)
                 return detail.isEmpty ? "MFA required" : "MFA required: \(detail)"
             case .unavailable(let statusCode, let message):
-                let detail = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                let detail = RemoteUTF8Scanner.shared.trimASCIIWhitespacesAndNewlines(message)
                 return detail.isEmpty ? "unavailable (HTTP \(statusCode))" : "unavailable (HTTP \(statusCode)): \(detail)"
             case .unlinked: return "host is not linked"
             case .invalidReceipt: return "exact enrollment receipt is missing or mismatched"

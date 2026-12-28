@@ -8,6 +8,7 @@
 // No provenance and no `_meta.origin` (acpmux's mark of the proven person's prompt) predates both: it keeps its plain bubble, unmarked.
 // A record with that mark is the person's whatever its client (the owner's `acpmux send` at a terminal keeps a CLI client): its text is never read for a sender label or notice, like the composer's (`ownerRecord`).
 // `inbox_notice` (hub/inbox.rs) threads draw as received lines (inboxNotice.ts); its agent-facing text never shows.
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import { createTwoGenCache } from "./hiddenStringCache";
 import { clipMessagePreview as clip } from "./clipMessagePreview";
 import { eventsAsToolCallsOn } from "./eventsAsToolCalls.experiment";
@@ -102,12 +103,12 @@ export function senderProgram(provenance: Record<string, unknown> | undefined): 
   const program = provenance?.program as Record<string, unknown> | undefined;
   if (!program || typeof program !== "object" || Array.isArray(program)) return undefined;
   const name = typeof program.name === "string" ? program.name.trim() : "";
-  if (!name || /[\r\n]/.test(name) || Array.from(name).length > 64) return undefined;
+  if (!name || /[\r\n]/.test(name) || (name.length > 64 && Array.from(name).length > 64)) return undefined;
   const path =
     typeof program.path === "string" &&
     program.path.trim() &&
     !/[\r\n]/.test(program.path) &&
-    new TextEncoder().encode(program.path).length <= 256
+    !utf8ExceedsBytes(program.path, 256)
       ? program.path.trim()
       : undefined;
   const host =

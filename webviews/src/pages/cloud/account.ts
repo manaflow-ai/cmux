@@ -64,10 +64,18 @@ function safeStorage(): Storage | undefined {
   }
 }
 
-function readLater(storage: Pick<Storage, "getItem"> | undefined): string[] {
+const laterCache = new WeakMap<object, { raw: string | null; list: readonly string[] }>();
+
+function readLater(storage: Pick<Storage, "getItem"> | undefined): readonly string[] {
+  if (!storage) return [];
   try {
-    const list: unknown = JSON.parse(storage?.getItem(MIGRATION_LATER_KEY) ?? "[]");
-    return Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+    const raw = storage.getItem(MIGRATION_LATER_KEY);
+    const cached = laterCache.get(storage);
+    if (cached && cached.raw === raw) return cached.list;
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    laterCache.set(storage, { raw, list });
+    return list;
   } catch {
     return [];
   }
@@ -87,8 +95,11 @@ export function keepMigrationLater(
   storage: Pick<Storage, "getItem" | "setItem"> | undefined = safeStorage(),
 ): void {
   const list = [...readLater(storage).filter((item) => item !== account), account].slice(-MIGRATION_LATER_MAX);
+  if (!storage) return;
   try {
-    writeStorageIfChanged(storage, MIGRATION_LATER_KEY, JSON.stringify(list));
+    const raw = JSON.stringify(list);
+    writeStorageIfChanged(storage, MIGRATION_LATER_KEY, raw);
+    laterCache.set(storage, { raw, list });
   } catch {
     // A private window or a full store: the banner shows again next time, nothing else changes.
   }
@@ -167,20 +178,22 @@ export class AccountReader {
   }
 
   /** Reads the plan again (usage moved). A failure keeps the plan the page has. */
-  async readPlan(session: number): Promise<void> {
-    if (!this.client || this.host.get().unavailable.includes(CloudOps.planGet)) return;
+  async readPlan(session: number): Promise<boolean> {
+    if (!this.client || this.host.get().unavailable.includes(CloudOps.planGet)) return false;
     try {
       const before = this.host.get().plan;
       const plan = await this.client.call<CloudPlan>(CloudOps.planGet, {});
-      if (session !== this.host.session()) return;
+      if (session !== this.host.session()) return false;
       // A plan refusal the new plan lifts (an upgrade, a cap reset, a machine gone) is no longer true.
       const refusal = this.host.get().refusal;
       const lifted = refusal !== undefined && planLifts(refusal, before, plan);
       this.host.set({ plan, planFailed: false, ...(lifted ? { refusal: undefined } : {}) });
+      return true;
     } catch {
       // The plan shown stays; the next change or page open reads it again. Without one, the
       // storefront reads it again on its own (Storefront.tsx, useAutoRetry).
       if (session === this.host.session() && !this.host.get().plan) this.host.set({ planFailed: true });
+      return false;
     }
   }
 

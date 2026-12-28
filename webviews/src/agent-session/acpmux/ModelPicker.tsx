@@ -1415,7 +1415,16 @@ export function ModelPicker(given: ModelPickerProps) {
     if (parked) return;
     const key = (event: KeyboardEvent) => {
       // Cmd-Ctrl-M opens the picker (Lawrence 2026-10-08); typing then searches every harness.
-      if (event.metaKey && event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
+      if (
+        !event.defaultPrevented &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        event.metaKey &&
+        event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "m"
+      ) {
         event.preventDefault();
         if (quick !== undefined) {
           // While the compact menu is visible, the full picker replaces it.

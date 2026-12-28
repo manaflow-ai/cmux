@@ -1,3 +1,4 @@
+import { utf8Encoder } from "../../../ui/utf8";
 import type { Enforcement } from "./protocol";
 import { formatHandoff, handoffStrings, type HandoffStrings } from "./strings";
 export type HandoffReviewInput = {
@@ -6,7 +7,7 @@ export type HandoffReviewInput = {
   approvedMemoryReferences: string[];
   revision?: number;
 };
-const reviewUtf8 = new TextEncoder();
+const reviewUtf8 = utf8Encoder;
 
 function hasControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {

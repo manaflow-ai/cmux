@@ -24,7 +24,7 @@ mod agent_transfer_state;
 pub mod agent_view;
 pub mod agy_model;
 mod apps;
-pub mod packed_catalogs;
+pub use cmux_tui_apps::packed_catalogs;
 pub mod route_table;
 /// Daemon primitives; the cmux-tui-util crate, re-exported at the old paths.
 pub use cmux_tui_util::backoff;
@@ -38,7 +38,7 @@ pub mod computer_use_host;
 /// Computer Use sessions whose owner is gone: not listed, ended on the worker.
 mod computer_use_reaper;
 /// Where the daemon finds the first-party app packages (cx-0uo1, cx-e0cs).
-pub mod first_party_dir;
+pub use cmux_tui_apps::first_party_dir;
 #[cfg(all(test, unix))]
 mod fork_tests;
 #[cfg(unix)]
@@ -78,7 +78,7 @@ mod browser_site_engines;
 pub mod device_setup;
 pub mod diagnostics;
 mod event_bus;
-pub mod feed_client;
+pub use cmux_tui_apps::feed_client;
 #[cfg(unix)]
 pub mod fs_ops;
 mod git_ops;
@@ -107,7 +107,7 @@ mod journal_ingress;
 mod journal_kernel;
 mod journal_plugin;
 mod journal_reducers;
-pub mod json_bytes;
+pub use cmux_tui_apps::json_bytes;
 pub mod launch_credential;
 mod launch_snapshot_flush;
 pub use cmux_tui_util::machine_name;
@@ -117,7 +117,7 @@ mod mux;
 use cmux_tui_remote_access::pairing;
 mod output_store;
 /// `RecoverPoison` and `JsonFields` (panic-free lane).
-mod panic_free;
+pub(crate) use cmux_tui_util::panic_free;
 mod paste_pacing;
 mod program_resume;
 mod program_status;
@@ -146,7 +146,7 @@ mod resource_screen;
 mod resource_selector;
 mod resource_tab;
 mod restore_progress;
-pub mod safe_mode_flag;
+pub use cmux_tui_apps::safe_mode_flag;
 mod scripts;
 pub mod scrolled_back_anchor;
 mod serial_lanes;
@@ -173,8 +173,8 @@ mod tab_projection;
 mod tasks_link;
 mod terminal_activity;
 #[cfg(unix)]
-mod terminal_backend;
-mod terminal_end;
+pub(crate) use cmux_tui_apps::terminal_backend;
+pub(crate) use cmux_tui_apps::terminal_end;
 #[cfg(any(unix, windows))]
 mod terminal_loss_cause;
 #[cfg(any(unix, windows))]

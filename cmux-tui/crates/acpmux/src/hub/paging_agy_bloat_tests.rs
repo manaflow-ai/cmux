@@ -393,3 +393,100 @@ fn bloated_permission_auto_records_do_not_crowd_out_parent_pages() {
         .unwrap();
     assert!(raw_regular.msg.pointer("/request/toolCall/rawInput").is_some());
 }
+
+/// Parent transcript pages on LocalStore must skip both Antigravity child bare tool updates and
+/// incoming `session/request_permission` lines BEFORE JSON parsing (0 parsed lines for skipped records).
+#[test]
+fn parent_transcript_scan_skips_agy_child_tools_and_request_permission_unparsed() {
+    let dir = std::env::temp_dir().join(format!("acpmux-agy-skip-{}", uuid::Uuid::now_v7()));
+    let store = crate::store::LocalStore::new(dir.join("sessions"), 64 << 20).unwrap();
+    let hub = hub(Box::new(store));
+    hub.store.save(&meta("s")).unwrap();
+
+    let child = "7d937ffe-46a3-4a30-a067-e04b3951b29d";
+    let mut seq = 0u64;
+    let mut next = || {
+        seq += 1;
+        seq
+    };
+
+    hub.store.append("s", &prompt(next(), "hello parent")).unwrap();
+    for i in 0..40usize {
+        // Ignored AGY child bare tool update
+        hub.store
+            .append(
+                "s",
+                &EventRecord {
+                    seq: next(),
+                    at: i as u64 + 10,
+                    dir: "in".into(),
+                    kind: "tool_call_update".into(),
+                    msg: json!({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "_meta": {"acpmux": {"subagent": "call_parent_sub"}},
+                            "sessionId": "parent-sess",
+                            "update": {
+                                "sessionUpdate": "tool_call_update",
+                                "toolCallId": format!("{child}:call_{i}"),
+                                "args": {"CommandLine": "x".repeat(2000)}
+                            }
+                        }
+                    }),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+        // Incoming agent permission request (never a session/update)
+        hub.store
+            .append(
+                "s",
+                &EventRecord {
+                    seq: next(),
+                    at: i as u64 + 10,
+                    dir: "in".into(),
+                    kind: "session/request_permission".into(),
+                    msg: json!({
+                        "id": format!("{i}"),
+                        "jsonrpc": "2.0",
+                        "method": "session/request_permission",
+                        "params": {"sessionId": "parent-sess", "toolCall": {"args": "y".repeat(2000)}}
+                    }),
+                    host_seq: None,
+                },
+            )
+            .unwrap();
+    }
+    hub.store.append("s", &chunk(next(), "m2", "parent done")).unwrap();
+    hub.store.flush_session("s").unwrap();
+
+    // Backward scan
+    let parsed_before = crate::store::PARSED_LINES.with(|n| n.get());
+    let back =
+        hub.events_page("s", 0, None, 100, Some(OPEN_BYTES), true, &transcript(true)).unwrap();
+    let parsed_back = crate::store::PARSED_LINES.with(|n| n.get()) - parsed_before;
+    assert_eq!(back.events.len(), 2, "only the 2 parent records should match");
+    assert_eq!(
+        parsed_back, 2,
+        "all 80 ignored child tool + request_permission lines must skip unparsed (back)"
+    );
+
+    // Forward scan
+    let parsed_before = crate::store::PARSED_LINES.with(|n| n.get());
+    let fwd =
+        hub.events_page("s", 0, None, 100, Some(OPEN_BYTES), false, &transcript(true)).unwrap();
+    let parsed_fwd = crate::store::PARSED_LINES.with(|n| n.get()) - parsed_before;
+    assert_eq!(fwd.events.len(), 2);
+    assert_eq!(
+        parsed_fwd, 2,
+        "all 80 ignored child tool + request_permission lines must skip unparsed (fwd)"
+    );
+
+    // Explicit subagent read MUST still see all 40 child tool updates.
+    let sub_filter = transcript(false).of_subagent(Some("call_parent_sub"));
+    let sub_page = hub.events_page("s", 0, None, 100, None, true, &sub_filter).unwrap();
+    assert_eq!(sub_page.events.len(), 40);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

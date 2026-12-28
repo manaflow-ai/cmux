@@ -33,6 +33,7 @@ STEP = "cmux-next-daemon-crates"
 # added to the step (when its compile is small) or here.
 POST_MERGE = {
     "acpmux": "its lib and test targets compile most of the workspace; step cmux-next-acpmux (its own files)",
+    "cmux-tui-apps": "its own PR step runs its full lib unit suite (ci/steps.d/cmux-next-tui-apps.toml)",
     "cmux-tui-core": "its lib tests compile ghostty-vt with Zig and most of the workspace; step cmux-next-tui-core",
     "cmux-tui": "its test targets build the daemon binary over cmux-tui-core; step cmux-next-tui",
     "cmux-config": "its published_keys test is the settings-published-keys step's (named settings files)",

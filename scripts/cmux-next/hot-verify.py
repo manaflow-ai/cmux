@@ -2533,23 +2533,61 @@ def published_web_pointer_urls(planned: dict) -> list[str]:
     return urls
 
 
-def fetch_published_web_pointer(planned: dict) -> str | None:
-    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently."""
+def _pointer_abi_ok(pointer: dict | None, app_abi: int | None) -> bool:
+    """Whether a published web pointer/manifest's declared ABI fits APP_ABI (None: unchecked)."""
+    if app_abi is None or not isinstance(pointer, dict):
+        return True
+    abi = pointer.get("abi")
+    return not (type(abi) is int and abi != app_abi)
+
+
+def _bundles_abi(bundles: Path) -> int | None:
+    """The web ABI declared inside an unpacked published bundles root, or None when absent."""
+    for rel in (f"{BUNDLE_PAGES}/web-abi.json", "pages/web-abi.json"):
+        try:
+            data = json.loads((bundles / rel).read_text())
+        except (OSError, ValueError):
+            continue
+        abi = data.get("abi") if isinstance(data, dict) else None
+        if type(abi) is int:
+            return abi
+    return None
+
+
+def _side_app_abi(side: "Side") -> int | None:
+    """The side copy's web ABI, or None when SIDE has no real app path (e.g. unit-test mocks)."""
+    app_fn = getattr(side, "app", None)
+    if not callable(app_fn):
+        return None
+    app_path = app_fn()
+    if not isinstance(app_path, (Path, str)):
+        return None
+    return hot().app_abi(Path(app_path))
+
+
+def fetch_published_web_pointer(planned: dict, app_abi: int | None = None) -> str | None:
+    """The published web key from CI's HTTP pointers alone (no git worktree or blob fetch), checked concurrently.
+    When APP_ABI is given, skips any pointer whose declared ABI differs (e.g. a PR merge-commit bundle built after
+    feat-cmux-next bumped web-abi.json while the PR head and nightly app are still on the prior ABI)."""
     head = planned["head"]
     urls = published_web_pointer_urls(planned)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(urls)) as pool:
         answers = list(pool.map(_fetch_pointer_json, urls))
-    for pointer in answers:
-        if pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key"))):
-            return pointer["key"]
+    for url, pointer in zip(urls, answers):
+        if not (pointer and pointer.get("head") == head and re.fullmatch(r"[0-9a-f]{64}", str(pointer.get("key")))):
+            continue
+        if not _pointer_abi_ok(pointer, app_abi):
+            log(f"skipping published web pointer {url} for {head[:12]}: bundle ABI {pointer.get('abi')} != app ABI {app_abi}")
+            continue
+        return pointer["key"]
     return None
 
 
-def published_web_key(repo: Path, planned: dict) -> str | None:
+def published_web_key(repo: Path, planned: dict, app_abi: int | None = None) -> str | None:
     """The web bundles CI published for exactly the head: a pull request's own layer or CI head/ref pointer
     naming this head, else the head's web source key when that key is published. None when neither is."""
     head = planned["head"]
-    pointed = fetch_published_web_pointer(planned)
+    pointed = fetch_published_web_pointer(planned, app_abi=app_abi)
     if pointed:
         return pointed
     try:
@@ -2557,7 +2595,10 @@ def published_web_key(repo: Path, planned: dict) -> str | None:
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         log(f"no web source key for {head[:12]}: {error}")
         return None
-    return key if _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json") else None
+    manifest = _fetch_pointer_json(f"{WEB_BASE}/{key}/manifest.json")
+    if not manifest or not _pointer_abi_ok(manifest, app_abi):
+        return None
+    return key
 
 
 # What webviews' packages come from: a head whose copy differs needs them installed again (refresh_packages).
@@ -3170,9 +3211,10 @@ class LookWebPrefetch:
     a background thread while `side`, `before`, and `flow-before` run. Uses HTTP pointers + bundle cache only (zero
     git calls on REPO), so it never contends with the look's checkout or app window."""
 
-    def __init__(self, planned: dict | None):
+    def __init__(self, planned: dict | None, app_abi: int | None = None):
         self.planned = dict(planned) if isinstance(planned, dict) else None
         self.head = (self.planned or {}).get("head")
+        self.app_abi = app_abi
         self.key: str | None = None
         self.bundles: Path | None = None
         self.steps_ms: dict[str, int] = {}
@@ -3185,7 +3227,7 @@ class LookWebPrefetch:
     def _run(self) -> None:
         try:
             clock = time.monotonic()
-            self.key = fetch_published_web_pointer(self.planned)
+            self.key = fetch_published_web_pointer(self.planned, app_abi=self.app_abi)
             self.steps_ms["key"] = round((time.monotonic() - clock) * 1000)
             if self.key:
                 clock = time.monotonic()
@@ -3286,12 +3328,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
             ready = prefetch.take(src_tree)
     if ready is not None:
         steps.update(ready.steps_ms)
+    app_abi = _side_app_abi(side)
     clock = time.monotonic()
     if src_tree is None:
-        if ready is not None and ready.error is None and ready.key:
+        if ready is not None and ready.error is None and ready.key and (app_abi is None or ready.app_abi == app_abi):
             key = ready.key
         else:
-            key = published_web_key(repo, planned)
+            key = published_web_key(repo, planned, app_abi=app_abi) if app_abi is not None else published_web_key(repo, planned)
     elif settle:
         key = None
     elif ready is not None and ready.error is None:
@@ -3302,6 +3345,7 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         steps["key"] = round((time.monotonic() - clock) * 1000)
     if not settle and src_tree is not None:
         side.remember(web_applied=None)  # until this apply finishes, the copy holds no known tree's bundles
+    bundles = None
     if key:
         clock = time.monotonic()
         if ready is not None and ready.key == key and ready.bundles is not None:
@@ -3309,6 +3353,13 @@ def apply_web(repo: Path, planned: dict, src_tree: Path | None, side: Side, scra
         else:
             bundles = fetch_bundles(key)
             steps["fetch"] = round((time.monotonic() - clock) * 1000)
+        bundle_abi = _bundles_abi(bundles) if app_abi is not None and isinstance(bundles, Path) else None
+        if app_abi is not None and bundle_abi is not None and bundle_abi != app_abi:
+            log(f"published web bundles {key[:12]} have web ABI {bundle_abi}, app has {app_abi}; "
+                "falling back to local dev server")
+            key = None
+            bundles = None
+    if key and bundles is not None:
         if page_log is not None:
             # PAGE_LOG (a look's): its sink is the copy's server before the bundles go in, and the bundles carry its
             # probe, so the first load of the head's pane already reports (look_page_log.py).
@@ -4968,7 +5019,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             with phases("app-build"):
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         if (built_app is None or swapped) and "web" in planned["layers"] and src_tree is None:
-            look_web_prefetch = LookWebPrefetch(planned)
+            look_web_prefetch = LookWebPrefetch(planned, app_abi=hot().app_abi(built_app or the_app))
 
         nightly_sha_raw = str((receipt.get("app") or {}).get("commit") or "")
         app_version = str((receipt.get("app") or {}).get("version") or "")

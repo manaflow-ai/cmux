@@ -19,7 +19,7 @@ use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceOperation;
 use crate::{AgentState, MuxEvent};
 
-pub(crate) mod input_signal;
+pub(crate) use cmux_tui_apps::input_signal;
 
 pub(crate) const CAPABILITY: &str = "vm-activity-v1";
 /// Advertised with [`CAPABILITY`] by a daemon whose activity also carries the wake-to-first-echo marks

@@ -67,7 +67,66 @@ where
     reader.take(limit).read_until(b'\n', line).await
 }
 
-pub(crate) fn encode_line(message: u64, line: &[u8]) -> Result<Vec<Bytes>, MuxCodecError> {
+/// One or more wire packets carrying an encoded mux line without allocating a
+/// `Vec` for the common single-packet case (`<= CHUNK_BYTES`).
+pub(crate) enum EncodedMuxLine {
+    One(Bytes),
+    Many(Vec<Bytes>),
+}
+
+impl EncodedMuxLine {
+    pub(crate) fn as_slice(&self) -> &[Bytes] {
+        match self {
+            Self::One(packet) => std::slice::from_ref(packet),
+            Self::Many(packets) => packets.as_slice(),
+        }
+    }
+}
+
+impl std::ops::Deref for EncodedMuxLine {
+    type Target = [Bytes];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+pub(crate) enum EncodedMuxLineIter {
+    One(std::option::IntoIter<Bytes>),
+    Many(std::vec::IntoIter<Bytes>),
+}
+
+impl Iterator for EncodedMuxLineIter {
+    type Item = Bytes;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::One(iter) => iter.next(),
+            Self::Many(iter) => iter.next(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            Self::One(iter) => iter.size_hint(),
+            Self::Many(iter) => iter.size_hint(),
+        }
+    }
+}
+
+impl IntoIterator for EncodedMuxLine {
+    type Item = Bytes;
+    type IntoIter = EncodedMuxLineIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        match self {
+            Self::One(packet) => EncodedMuxLineIter::One(Some(packet).into_iter()),
+            Self::Many(packets) => EncodedMuxLineIter::Many(packets.into_iter()),
+        }
+    }
+}
+
+pub(crate) fn encode_line(message: u64, line: &[u8]) -> Result<EncodedMuxLine, MuxCodecError> {
     encode_line_with_limit(message, line, MAX_MUX_UPLOAD_LINE_BYTES)
 }
 
@@ -75,7 +134,7 @@ pub(crate) fn encode_line_with_limit(
     message: u64,
     line: &[u8],
     maximum: usize,
-) -> Result<Vec<Bytes>, MuxCodecError> {
+) -> Result<EncodedMuxLine, MuxCodecError> {
     if mux_line_payload_len(line) > maximum.saturating_sub(1) {
         return Err(MuxCodecError::LineTooLarge(line.len()));
     }
@@ -92,7 +151,7 @@ pub(crate) fn encode_line_for_client(
     line: &[u8],
     maximum: usize,
     zlib: bool,
-) -> Result<Vec<Bytes>, MuxCodecError> {
+) -> Result<EncodedMuxLine, MuxCodecError> {
     if !zlib || line.len() < MUX_LINE_ZLIB_MIN_BYTES {
         return encode_line_with_limit(message, line, maximum);
     }
@@ -129,21 +188,26 @@ fn inflate(compressed: &[u8], limit: usize) -> Result<Vec<u8>, MuxCodecError> {
     Ok(line)
 }
 
-fn encode_parts(magic: [u8; 4], message: u64, payload: &[u8]) -> Result<Vec<Bytes>, MuxCodecError> {
-    let parts = payload.len().max(1).div_ceil(CHUNK_BYTES);
-    let parts = u32::try_from(parts).map_err(|_| MuxCodecError::LineTooLarge(payload.len()))?;
-    if payload.is_empty() {
-        return Ok(vec![encode_part(magic, message, 0, 1, &[])]);
+fn encode_parts(
+    magic: [u8; 4],
+    message: u64,
+    payload: &[u8],
+) -> Result<EncodedMuxLine, MuxCodecError> {
+    if payload.len() <= CHUNK_BYTES {
+        return Ok(EncodedMuxLine::One(encode_part(magic, message, 0, 1, payload)));
     }
-    Ok(payload
-        .chunks(CHUNK_BYTES)
-        .enumerate()
-        .map(|(part, chunk)| encode_part(magic, message, part as u32, parts, chunk))
-        .collect())
+    let parts = payload.len().div_ceil(CHUNK_BYTES);
+    let parts = u32::try_from(parts).map_err(|_| MuxCodecError::LineTooLarge(payload.len()))?;
+    let mut encoded = Vec::with_capacity(parts as usize);
+    for (part, chunk) in payload.chunks(CHUNK_BYTES).enumerate() {
+        let part = u32::try_from(part).map_err(|_| MuxCodecError::LineTooLarge(payload.len()))?;
+        encoded.push(encode_part(magic, message, part, parts, chunk));
+    }
+    Ok(EncodedMuxLine::Many(encoded))
 }
 
 fn encode_part(magic: [u8; 4], message: u64, part: u32, parts: u32, payload: &[u8]) -> Bytes {
-    let mut encoded = BytesMut::with_capacity(HEADER_BYTES + payload.len());
+    let mut encoded = BytesMut::with_capacity(HEADER_BYTES.saturating_add(payload.len()));
     encoded.extend_from_slice(&magic);
     encoded.put_u64(message);
     encoded.put_u32(part);
@@ -187,10 +251,15 @@ struct PartialLine<R> {
     bytes: usize,
 }
 
+enum Retained<R> {
+    One { _retained: R },
+    Many { _retained: Vec<R> },
+}
+
 pub(crate) struct AssembledMuxLine<R> {
     lane: Lane,
     payload: Bytes,
-    _retained: Vec<R>,
+    _retained: Retained<R>,
 }
 
 impl<R> AssembledMuxLine<R> {
@@ -239,6 +308,32 @@ impl<R> MuxLineAssembler<R> {
             || parts as usize > MAX_PARTS_PER_LINE
         {
             return Err(MuxCodecError::InvalidPacket);
+        }
+        if parts == 1 {
+            if !self.lines.is_empty() {
+                if self.lines.contains_key(&message) {
+                    return Err(MuxCodecError::InvalidPacket);
+                }
+                if self.lines.len() >= MAX_IN_FLIGHT_LINES {
+                    return Err(MuxCodecError::TooManyLines);
+                }
+            }
+            let payload = packet.slice(HEADER_BYTES..);
+            if payload.len() > self.maximum
+                || self.bytes.saturating_add(payload.len()) > MAX_IN_FLIGHT_BYTES
+            {
+                return Err(MuxCodecError::LineTooLarge(payload.len()));
+            }
+            let payload =
+                if compressed { Bytes::from(inflate(&payload, self.maximum)?) } else { payload };
+            if mux_line_payload_len(&payload) > self.maximum.saturating_sub(1) {
+                return Err(MuxCodecError::LineTooLarge(payload.len()));
+            }
+            return Ok(Some(AssembledMuxLine {
+                lane,
+                payload,
+                _retained: Retained::One { _retained: retained },
+            }));
         }
         if !self.lines.contains_key(&message) && self.lines.len() >= MAX_IN_FLIGHT_LINES {
             return Err(MuxCodecError::TooManyLines);
@@ -291,7 +386,11 @@ impl<R> MuxLineAssembler<R> {
         if mux_line_payload_len(&payload) > self.maximum.saturating_sub(1) {
             return Err(MuxCodecError::LineTooLarge(payload.len()));
         }
-        Ok(Some(AssembledMuxLine { lane: line.lane, payload, _retained: line.retained }))
+        Ok(Some(AssembledMuxLine {
+            lane: line.lane,
+            payload,
+            _retained: Retained::Many { _retained: line.retained },
+        }))
     }
 }
 

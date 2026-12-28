@@ -63,23 +63,37 @@ export function annotationRange(root: Element, skip: string, start: number, end:
 
 /** `root`'s text, as the offsets count it. */
 export function annotationText(root: Element, skip: string): string {
-  return annotationTextNodes(root, skip)
-    .map((node) => node.data)
-    .join("");
+  let out = "";
+  for (const node of annotationTextNodes(root, skip)) out += node.data;
+  return out;
 }
 
 /** The boxes of a range's characters that have a size. */
 export function visibleRects(range: Range): DOMRect[] {
-  const rects = Array.from(range.getClientRects?.() ?? []).filter((rect) => rect.width > 0 && rect.height > 0);
+  const list = range.getClientRects?.();
+  const rects: DOMRect[] = [];
+  if (list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const rect = list[i]!;
+      if (rect.width > 0 && rect.height > 0) rects.push(rect);
+    }
+  }
   if (rects.length) return rects;
   const box = range.getBoundingClientRect?.();
   return box && box.width > 0 && box.height > 0 ? [box] : [];
 }
 
 export function unionOf(rects: readonly DOMRect[]): DOMRect {
-  const left = Math.min(...rects.map((rect) => rect.left));
-  const top = Math.min(...rects.map((rect) => rect.top));
-  const right = Math.max(...rects.map((rect) => rect.right));
-  const bottom = Math.max(...rects.map((rect) => rect.bottom));
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (let i = 0; i < rects.length; i += 1) {
+    const rect = rects[i]!;
+    if (rect.left < left) left = rect.left;
+    if (rect.top < top) top = rect.top;
+    if (rect.right > right) right = rect.right;
+    if (rect.bottom > bottom) bottom = rect.bottom;
+  }
   return new DOMRect(left, top, right - left, bottom - top);
 }

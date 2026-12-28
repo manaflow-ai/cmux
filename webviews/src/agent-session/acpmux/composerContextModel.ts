@@ -23,9 +23,39 @@ export const CONTEXT_LABELS = {
 /// the name's last word when that word is 3 to 10 characters ("atlas-web-checkout-service" reads
 /// "atlas-we…service", never "…ervice"); otherwise a third of the name, 3 to 6 characters.
 export function splitForMiddleTruncation(value: string): [string, string] {
+  let hasSurrogate = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const c = value.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdfff) {
+      hasSurrogate = true;
+      break;
+    }
+  }
+  if (!hasSurrogate) {
+    if (value.length < 7) return [value, ""];
+    let separator = -1;
+    for (let i = value.length - 1; i >= 0; i -= 1) {
+      const c = value.charCodeAt(i);
+      if (c === 45 || c === 95 || c === 46 || c === 32) {
+        separator = i;
+        break;
+      }
+    }
+    const word = value.length - 1 - separator;
+    const tail =
+      separator > 0 && word >= 3 && word <= 10 ? word : Math.min(6, Math.max(3, Math.floor(value.length / 3)));
+    return [value.slice(0, -tail), value.slice(-tail)];
+  }
   const chars = Array.from(value);
   if (chars.length < 7) return [value, ""];
-  const separator = Math.max(...["-", "_", ".", " "].map((mark) => chars.lastIndexOf(mark)));
+  let separator = -1;
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const ch = chars[i];
+    if (ch === "-" || ch === "_" || ch === "." || ch === " ") {
+      separator = i;
+      break;
+    }
+  }
   const word = chars.length - 1 - separator;
   const tail = separator > 0 && word >= 3 && word <= 10 ? word : Math.min(6, Math.max(3, Math.floor(chars.length / 3)));
   return [chars.slice(0, -tail).join(""), chars.slice(-tail).join("")];

@@ -3330,7 +3330,12 @@ export class AcpmuxDirectClient {
   /** Drops the previous session's state. */
   private resetSessionState(cause = "reset"): void {
     // Unsent prompts return as Not sent rows after the reset, from the host's store.
-    queueMicrotask(() => void this.restoreUnsentPrompts());
+    // Drop superseded switches before issuing host IPC so rapid tab clicking does not pile up reads.
+    const resetGeneration = this.selectionGeneration;
+    queueMicrotask(() => {
+      if (this.closed || this.selectionGeneration !== resetGeneration) return;
+      void this.restoreUnsentPrompts();
+    });
     // Cleared rows make the next frame a full replace unless redrawn (`noteReplace`).
     if (this.drawn && this.drawn.rows.length > 0) {
       this.cleared = { ...this.drawn, cause, landings: this.attachLandings };
@@ -5363,9 +5368,13 @@ export class AcpmuxDirectClient {
       this.warmedRows.clear();
       this.warmedTails.clear();
       this.leftRows.clear();
+      this.promptImageUrls.clear();
+      this.promptImageUrlChars = 0;
       this.turnPreviewCache = undefined;
       this.olderAhead = undefined;
+      this.chatRows.trimHidden(this.selectedSessionId);
       this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
+      this.wire.trimForHidden();
       trimTailCacheForHidden(this.selectedSessionId);
       trimTurnRenderCacheForHidden();
       trimWholeParsesForHidden();
@@ -7076,7 +7085,13 @@ export class AcpmuxDirectClient {
     const out = { sessionId };
     this.attachOut = out;
     const settled = () => {
-      if (this.attachOut === out) this.attachOut = undefined;
+      if (this.attachOut === out) {
+        this.attachOut = undefined;
+        if (this.readAheadOwed && !this.closed && pageShown() && !this.snapshotHold) {
+          this.readAheadOwed = false;
+          this.scheduleReadAhead(READ_AHEAD_DELAY_MS);
+        }
+      }
     };
     this.attaching = attaching.then(
       () => {
@@ -7329,7 +7344,7 @@ export class AcpmuxDirectClient {
     }
     acpmuxPerf.markLaunch("attachAnswered");
     // Paint the kept tail before the page; live records wait in `copyLive`.
-    if (keptThrough > 0) await new Promise<void>((resolve) => afterNextPaint(resolve));
+    if (keptThrough > 0) await this.awaitUnlessSuperseded(generation, (done) => afterNextPaint(done));
     this.syncView();
     if (!current()) return [];
     // Row now names another session (`createdAt`) or machine than the reply: attach that one.
@@ -14761,13 +14776,38 @@ export class AcpmuxDirectClient {
   /// throw so the bubble retries (imageEntries.ts loadSentImage).
   async promptImage(id: string): Promise<string | undefined> {
     const shown = this.promptImageUrls.get(id);
-    if (shown) return shown;
+    if (shown) {
+      this.promptImageUrls.delete(id);
+      this.promptImageUrls.set(id, shown);
+      return shown;
+    }
     const data = await this.readPromptImage(id);
     const url = data && `data:${data.mimeType};base64,${data.data}`;
-    if (url) this.promptImageUrls.set(id, url);
+    if (url) {
+      const prev = this.promptImageUrls.get(id);
+      if (prev !== undefined) {
+        this.promptImageUrls.delete(id);
+        this.promptImageUrlChars = Math.max(0, this.promptImageUrlChars - prev.length);
+      }
+      this.promptImageUrls.set(id, url);
+      this.promptImageUrlChars += url.length;
+      while (
+        this.promptImageUrls.size > 1 &&
+        (this.promptImageUrls.size > AcpmuxDirectClient.PROMPT_IMAGE_URLS_MAX_ENTRIES ||
+          this.promptImageUrlChars > AcpmuxDirectClient.PROMPT_IMAGE_URLS_MAX_CHARS)
+      ) {
+        const oldest = this.promptImageUrls.entries().next().value;
+        if (oldest === undefined) break;
+        this.promptImageUrls.delete(oldest[0]);
+        this.promptImageUrlChars = Math.max(0, this.promptImageUrlChars - oldest[1].length);
+      }
+    }
     return url;
   }
+  private static readonly PROMPT_IMAGE_URLS_MAX_ENTRIES = 32;
+  private static readonly PROMPT_IMAGE_URLS_MAX_CHARS = 8_000_000;
   private readonly promptImageUrls = new Map<string, string>();
+  private promptImageUrlChars = 0;
   /// Resend bytes, retried once; else undefined.
   private async promptImageData(id: string): Promise<{ mimeType: string; data: string } | undefined> {
     try {
@@ -15836,6 +15876,67 @@ export class AcpmuxDirectClient {
   }
   /// The newest `select`, read by an older one of the same chat whose generation moved.
   private latestSelect?: { sessionId: string; result: Promise<string | undefined> };
+  /// Active cancellation hooks for in-flight switch waits; flushed whenever `selectionGeneration` bumps or the client closes.
+  private switchWaitCancels = new Set<() => void>();
+
+  private cancelSwitchWaits(): void {
+    if (this.switchWaitCancels.size === 0) return;
+    const cancels = [...this.switchWaitCancels];
+    this.switchWaitCancels.clear();
+    for (const cancel of cancels) cancel();
+  }
+
+  private awaitUnlessSuperseded(generation: number, start: (done: () => void) => (() => void) | void): Promise<void> {
+    if (this.closed || this.selectionGeneration !== generation) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      let cleanup: (() => void) | void;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        this.switchWaitCancels.delete(finish);
+        cleanup?.();
+        resolve();
+      };
+      this.switchWaitCancels.add(finish);
+      cleanup = start(finish);
+      if (finished) cleanup?.();
+    });
+  }
+
+  /// Yields background read-ahead and idle warm-folding during an active tab switch so the clicked
+  /// chat never competes with speculative 128 KiB background pages on the same socket or main thread.
+  private pauseReadAheadForSwitch(): void {
+    let paused = false;
+    if (this.readAheadTimer !== undefined) {
+      clearTimeout(this.readAheadTimer);
+      this.readAheadTimer = undefined;
+      paused = true;
+    }
+    if (this.readAheadQueue.length > 0) {
+      this.readAheadQueue = [];
+      paused = true;
+    }
+    if (this.warmIdle) {
+      this.warmIdle();
+      this.warmIdle = undefined;
+    }
+    if (paused) this.readAheadOwed = true;
+  }
+
+  /// Synchronously preempts superseded tab-switch work when a new chat is clicked (before async
+  /// scroll-anchor lookup completes): saves the outgoing tail while still attached, cancels
+  /// superseded switch timers/waits, drops stale early attaches, pauses background read-ahead, and
+  /// starts the host-tail read for `sessionId` in parallel.
+  preemptSwitch(sessionId: string): void {
+    if (this.closed || !sessionId || sessionId === this.selectedSessionId) return;
+    this.rememberCurrentTail(true, true, true);
+    this.selectionGeneration += 1;
+    this.cancelSwitchWaits();
+    if (this.earlyAttach && this.earlyAttach.sessionId !== sessionId) this.dropEarly(this.earlyAttach, true);
+    this.pauseReadAheadForSwitch();
+    if (!keptTail(sessionId)) void readHostTail(sessionId).catch(() => undefined);
+  }
 
   private async selectOnce(
     sessionId: string,
@@ -15864,6 +15965,8 @@ export class AcpmuxDirectClient {
     const leftTail = this.leftTail?.sessionId === sessionId ? this.leftTail.tail : undefined;
     this.leftTail = undefined;
     const generation = ++this.selectionGeneration;
+    this.cancelSwitchWaits();
+    if (previousSessionId !== sessionId) this.pauseReadAheadForSwitch();
     if (adopting) this.adoptingSelectionGeneration = generation;
     // Perf watch's chat-switch span (perfReporter.ts); one boolean check when off.
     if (previousSessionId !== undefined && previousSessionId !== sessionId)
@@ -15930,19 +16033,43 @@ export class AcpmuxDirectClient {
         }
       }
       // A chat only another tab read: the host's tail draws it here, one in-process round trip versus
-      // a daemon one. A read-ahead already out (hover before press) is waited on briefly.
+      // a daemon one. A read-ahead already out (hover before press) is waited on briefly, unless the
+      // live attach already answered or a newer tab click superseded this switch.
       const ahead = this.readingAhead.get(sessionId);
-      await Promise.all([
+      let earlyAnswered = false;
+      const tailWait = Promise.all([
         readHostTail(sessionId).catch(() => undefined),
         ahead
-          ? Promise.race([ahead, new Promise<void>((resolve) => setTimeout(resolve, READ_AHEAD_WAIT_MS))])
+          ? this.awaitUnlessSuperseded(generation, (done) => {
+              const timer = setTimeout(done, READ_AHEAD_WAIT_MS);
+              void ahead.then(done, done);
+              return () => clearTimeout(timer);
+            })
           : undefined,
       ]);
-      if (generation === this.selectionGeneration && this.selectedSessionId === sessionId)
+      await this.awaitUnlessSuperseded(generation, (done) => {
+        void tailWait.then(done, done);
+        if (early) {
+          void early.sent.attaching.then(
+            () => {
+              earlyAnswered = true;
+              done();
+            },
+            () => undefined,
+          );
+        }
+      });
+      if (!earlyAnswered && generation === this.selectionGeneration && this.selectedSessionId === sessionId)
         keptThrough = this.drawKeptTail(sessionId);
       // A peer chat no tab read: the Mac's copy, so a paused or offline machine still opens on its
       // history (peerCopy.ts).
-      if (keptThrough === 0) keptThrough = await this.drawPeerCopy(sessionId, generation);
+      if (
+        !earlyAnswered &&
+        keptThrough === 0 &&
+        generation === this.selectionGeneration &&
+        this.selectedSessionId === sessionId
+      )
+        keptThrough = await this.drawPeerCopy(sessionId, generation);
       if (generation === this.selectionGeneration) this.seedListedSummary();
       if (
         early &&
@@ -16700,6 +16827,10 @@ export class AcpmuxDirectClient {
   }
 
   private pumpReadAhead(): void {
+    if (this.snapshotHold || this.attachOut) {
+      if (this.readAheadQueue.length > 0) this.readAheadOwed = true;
+      return;
+    }
     // ends: each pass shifts one chat off readAheadQueue
     while (!this.closed && this.readingAhead.size < READ_AHEAD_LANES && this.readAheadQueue.length > 0) {
       const sessionId = this.readAheadQueue.shift()!;
@@ -20280,6 +20411,7 @@ export class AcpmuxDirectClient {
     // Rows and cursor for the next client.
     this.sessionPages.keep();
     this.sessionPages.stop();
+    this.cancelSwitchWaits();
     this.cancelHiddenTrim();
     this.cancelPendingSeenRows();
     clearTimeout(this.readAheadTimer);
@@ -20289,6 +20421,10 @@ export class AcpmuxDirectClient {
     this.warmIdle = undefined;
     this.warmedRows.clear();
     this.warmedTails.clear();
+    this.leftRows.clear();
+    this.promptImageUrls.clear();
+    this.promptImageUrlChars = 0;
+    this.sealedPages.trimTo(0);
     this.hoverReads.stop();
     this.shareOnRead.clear();
     clearTimeout(this.sessionReread);

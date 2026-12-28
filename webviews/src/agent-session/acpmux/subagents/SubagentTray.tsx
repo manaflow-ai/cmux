@@ -2343,10 +2343,10 @@ function TrayRow({
     setShown(true);
     entered(rowKey);
   }, [shown, entered, rowKey]);
-  const fold = useFold(shown && !leaving, entranceMayRun);
+  const { present: foldPresent, ref: foldRef } = useFold(shown && !leaving, entranceMayRun);
   useLayoutEffect(() => {
-    if (leaving && !fold.present) gone(rowKey);
-  }, [leaving, fold.present, gone, rowKey]);
+    if (leaving && !foldPresent) gone(rowKey);
+  }, [leaving, foldPresent, gone, rowKey]);
   return (
     <li
       data-finished={finished ? "" : undefined}
@@ -2356,8 +2356,8 @@ function TrayRow({
       inert={leaving || undefined}
       aria-hidden={leaving || undefined}
     >
-      {fold.present && (
-        <div ref={fold.ref} className="acpmux-running-tray__row">
+      {foldPresent && (
+        <div ref={foldRef} className="acpmux-running-tray__row">
           {children}
         </div>
       )}

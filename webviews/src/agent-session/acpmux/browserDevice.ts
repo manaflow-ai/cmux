@@ -1,5 +1,6 @@
 // Browser bootstrap only. Native bridge and development hosts never enter this path.
 // Credentials live for this page, not in URLs, host config, storage or the ACP inspector.
+import { utf8Encoder } from "../../ui/utf8";
 import type { RawRequest } from "./protocol/client";
 import { tokenProtocols } from "./direct/hostConfig";
 
@@ -14,7 +15,7 @@ export type BrowserDeviceIdentity = {
   enrolling?: Promise<string>;
 };
 
-const deviceUtf8 = new TextEncoder();
+const deviceUtf8 = utf8Encoder;
 let identity: BrowserDeviceIdentity | undefined;
 let generation = 0;
 // The hub's refusal outlives the dropped socket, until the next sign-in or sign-out.

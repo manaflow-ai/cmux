@@ -324,3 +324,11 @@ extension JSONValue {
         return .object(members)
     }
 }
+
+public extension JSONValue {
+    /// Parses a UTF-8 JSON value (including top-level fragments) off the caller's actor.
+    @concurrent
+    nonisolated static func parseOffMain(_ text: String) async -> JSONValue? {
+        try? parse(Data(text.utf8))
+    }
+}

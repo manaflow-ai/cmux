@@ -265,6 +265,15 @@ if find "$WORK/pane/chunks" -maxdepth 2 \( -name '*.css' -o -name '*.css.map' \)
   echo "error: stray chunk CSS left in $WORK/pane/chunks (agent-pane/bundle.mjs must drop .css outputs)" >&2
   exit 1
 fi
+# Settings (ChatFontChunkReader.swift) serves chat UI font previews from agent-pane/chunks/
+# instead of bundling a second copy of the 11 .woff2 files in CmuxNextPages.
+for font in "$ROOT"/webviews/src/agent-session/acpmux/chatFonts/*.woff2; do
+  stem="$(basename "$font" .woff2)"
+  if ! grep -lq 'data:font/woff2;base64,' "$WORK"/pane/chunks/"$stem"-*.js 2>/dev/null; then
+    echo "error: agent-pane chunks missing chat font chunk for $stem (ChatFontChunkReader relies on it)" >&2
+    exit 1
+  fi
+done
 
 if [ "$MODE" = "--check" ]; then
   echo "agent pane web bundle builds"

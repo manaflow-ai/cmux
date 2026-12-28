@@ -1,8 +1,9 @@
+import { utf8Encoder } from "../../../ui/utf8";
 import { AcpmuxRpcError, HANDOFF_OPS, handoffRecord, type Handoff, type StartReceipt } from "./protocol";
 import { reviewedContinuation, type HandoffReviewInput } from "./review";
 import { translate, type StringKey } from "../i18n";
 
-const clientUtf8 = new TextEncoder();
+const clientUtf8 = utf8Encoder;
 
 /// A failure the pane worded itself (the continuation is too large), which the review says as it is.
 class HandoffNotice extends Error {}

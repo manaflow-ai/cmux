@@ -117,6 +117,32 @@ struct PromptPart {
     text: Option<String>,
 }
 
+enum PromptPartField {
+    Type,
+    Text,
+    Other,
+}
+
+impl<'de> de::Deserialize<'de> for PromptPartField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl Visitor<'_> for V {
+            type Value = PromptPartField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a content part key")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(match v {
+                    "type" => PromptPartField::Type,
+                    "text" => PromptPartField::Text,
+                    _ => PromptPartField::Other,
+                })
+            }
+        }
+        deserializer.deserialize_identifier(V)
+    }
+}
+
 impl<'de> de::Deserialize<'de> for PromptPart {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct PartVisitor;
@@ -126,13 +152,13 @@ impl<'de> de::Deserialize<'de> for PromptPart {
                 f.write_str("a content part")
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-                let mut kind: Option<Option<String>> = None;
+                let mut kind: Option<Option<Cow<'de, str>>> = None;
                 let mut text: Option<Option<String>> = None;
-                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                    match key.as_ref() {
-                        "type" => kind = Some(map.next_value::<OptStr>()?.0),
-                        "text" => text = Some(map.next_value::<OptStr>()?.0),
-                        _ => {
+                while let Some(key) = map.next_key::<PromptPartField>()? {
+                    match key {
+                        PromptPartField::Type => kind = Some(map.next_value::<OptCowStr<'de>>()?.0),
+                        PromptPartField::Text => text = Some(map.next_value::<OptStr>()?.0),
+                        PromptPartField::Other => {
                             let _ = map.next_value::<IgnoredAny>()?;
                         }
                     }

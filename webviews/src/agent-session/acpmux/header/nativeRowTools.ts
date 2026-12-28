@@ -1,3 +1,4 @@
+import { utf8ExceedsBytes } from "../../../ui/utf8";
 import {
   askText,
   sideQuestionPrompt,
@@ -86,7 +87,6 @@ export interface RowToolBinding {
 // Made on first use, not while the pane's modules evaluate ahead of its handshake.
 let segmenter: Intl.Segmenter | undefined;
 const characters = () => (segmenter ??= intl.Segmenter(undefined, { granularity: "grapheme" }));
-const encoder = new TextEncoder();
 
 /// Match AgentPaneTabRowTools.swift: non-empty, at most 64 graphemes and 256 UTF-8 bytes.
 const boundedTexts = new Map<string, string>();
@@ -108,7 +108,7 @@ function boundTextNow(value: string, fallback: string): string {
     parts.push(part.segment);
   }
   let result = parts.join("");
-  while (result && encoder.encode(result).byteLength > NATIVE_MAX_TEXT_BYTES) {
+  while (result && utf8ExceedsBytes(result, NATIVE_MAX_TEXT_BYTES)) {
     parts.pop();
     result = parts.join("");
   }
@@ -117,7 +117,7 @@ function boundTextNow(value: string, fallback: string): string {
     Array.from(characters().segment(fallback), (part) => part.segment)
       .slice(0, 1)
       .join("") || "…";
-  return encoder.encode(safeFallback).byteLength <= NATIVE_MAX_TEXT_BYTES ? safeFallback : "…";
+  return !utf8ExceedsBytes(safeFallback, NATIVE_MAX_TEXT_BYTES) ? safeFallback : "…";
 }
 /// Visible text has a tighter budget than accessibility/menu labels. Keep both ends of branch names.
 export function nativeVisibleText(value: string, fallback = "…"): string {
@@ -125,10 +125,7 @@ export function nativeVisibleText(value: string, fallback = "…"): string {
   const parts = Array.from(characters().segment(clean), (part) => part.segment);
   let left = Math.ceil(parts.length / 2),
     right = Math.floor(parts.length / 2);
-  if (
-    parts.length <= NATIVE_MAX_VISIBLE_TEXT_GRAPHEMES &&
-    encoder.encode(clean).byteLength <= NATIVE_MAX_VISIBLE_TEXT_BYTES
-  )
+  if (parts.length <= NATIVE_MAX_VISIBLE_TEXT_GRAPHEMES && !utf8ExceedsBytes(clean, NATIVE_MAX_VISIBLE_TEXT_BYTES))
     return clean;
   let result = "";
   do {
@@ -137,19 +134,16 @@ export function nativeVisibleText(value: string, fallback = "…"): string {
     result = parts.slice(0, left).join("") + "…" + (right ? parts.slice(-right).join("") : "");
   } while (
     left + right + 1 > NATIVE_MAX_VISIBLE_TEXT_GRAPHEMES ||
-    encoder.encode(result).byteLength > NATIVE_MAX_VISIBLE_TEXT_BYTES
+    utf8ExceedsBytes(result, NATIVE_MAX_VISIBLE_TEXT_BYTES)
   );
   return result;
 }
 /// The host owns navigation; omit unsupported links rather than sending a descriptor it refuses.
 function nativeMenuURL(value: string | undefined): string | undefined {
-  if (!value || encoder.encode(value).byteLength > NATIVE_MAX_URL_BYTES) return;
+  if (!value || utf8ExceedsBytes(value, NATIVE_MAX_URL_BYTES)) return;
   try {
     const url = new URL(value);
-    if (
-      (url.protocol === "http:" || url.protocol === "https:") &&
-      encoder.encode(url.href).byteLength <= NATIVE_MAX_URL_BYTES
-    )
+    if ((url.protocol === "http:" || url.protocol === "https:") && !utf8ExceedsBytes(url.href, NATIVE_MAX_URL_BYTES))
       return url.href;
   } catch {
     // Invalid URL: keep the row as information, without a link action.

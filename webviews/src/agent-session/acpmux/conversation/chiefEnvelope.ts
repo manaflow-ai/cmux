@@ -14,6 +14,7 @@ export type ChiefEnvelope = {
 const OPEN = "<chat>";
 const CLOSE = "</chat>";
 const TASK = "Your task:";
+const NON_WS_RE = /\S/;
 
 /** The envelope of `text`, or undefined when it is not one: it starts with the view's `<chat>`
  * marker and `Your task:` follows its `</chat>` (only whitespace between). */
@@ -23,9 +24,17 @@ export function chiefEnvelope(text: string | undefined): ChiefEnvelope | undefin
   if (close < 0) return undefined;
   const end = close + 1 + CLOSE.length;
   const rest = text.slice(end);
-  const start = rest.search(/\S/);
+  const start = rest.search(NON_WS_RE);
   if (start < 0 || !rest.startsWith(TASK, start)) return undefined;
   const context = text.slice(0, end);
-  const lines = context.split("\n").filter((line) => line.trim() !== "" && line !== OPEN && line !== CLOSE).length;
+  let lines = 0;
+  let pos = 0;
+  while (pos <= context.length) {
+    const nl = context.indexOf("\n", pos);
+    const line = nl === -1 ? context.slice(pos) : context.slice(pos, nl);
+    if (line !== OPEN && line !== CLOSE && line.trim() !== "") lines += 1;
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
   return { context, lines, task: rest.slice(start + TASK.length).trim() };
 }

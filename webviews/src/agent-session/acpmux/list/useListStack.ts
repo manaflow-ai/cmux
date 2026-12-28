@@ -3,6 +3,7 @@
 // in the running tray, and the room the chat's saved copy took for its stack.
 
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { chatSnapshotDock, showsChatSnapshot } from "../chatSnapshot/live";
 import { DOCK_NOTICE } from "../noticeSlotModel";
 import { dockTrayOf } from "./useListView";
@@ -69,11 +70,28 @@ export function useCopyDock(pending: boolean, restExtra: number): number {
     if (pending || copyDock <= 0) return;
     let frame = 0;
     const release = () => {
-      if (showsChatSnapshot()) frame = requestAnimationFrame(release);
-      else setCopyDock(0);
+      frame = 0;
+      if (!showsChatSnapshot()) {
+        setCopyDock(0);
+        return;
+      }
+      if (!isPageHidden()) frame = requestAnimationFrame(release);
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+      } else if (!frame) {
+        release();
+      }
+    });
     release();
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      stopVisibility();
+      if (frame) cancelAnimationFrame(frame);
+    };
   }, [pending, copyDock]);
   return copyDock;
 }

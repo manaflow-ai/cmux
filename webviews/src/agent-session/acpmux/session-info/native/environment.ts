@@ -236,6 +236,8 @@ export function environmentSection(
       ? {
           menu: input.machineMenu.map((entry) => ({
             label: entry.label,
+            ...(entry.subtitle ? { subtitle: entry.subtitle } : {}),
+            ...(entry.symbol ? { symbol: entry.symbol } : {}),
             action: actions.add(`environment.machine:${entry.id}`, entry.run),
             ...(entry.disabled ? { disabled: true } : {}),
           })),

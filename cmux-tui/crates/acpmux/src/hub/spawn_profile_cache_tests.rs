@@ -2,7 +2,14 @@ use super::*;
 use crate::hub::NewRequest;
 use crate::routes;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Serializes tests in this module that mutate the process-wide `routes::epoch()` against tests
+/// that assert exact `ReadProfileCache::builds()` counts.
+fn routes_epoch_lock() -> &'static tokio::sync::RwLock<()> {
+    static LOCK: OnceLock<tokio::sync::RwLock<()>> = OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::RwLock::new(()))
+}
 
 fn test_hub(root: &Path) -> (Arc<Hub>, HarnessProfile) {
     let fake = crate::manifest_path("/tests/fake_agent.py");
@@ -38,6 +45,8 @@ async fn make_session(hub: &Arc<Hub>, root: &Path, name: &str) -> Arc<Session> {
 
 #[tokio::test]
 async fn read_profile_for_launch_env_and_antigravity_homes_hit_cache() {
+    let _epoch_guard = routes_epoch_lock().read().await;
+    let epoch_before = crate::routes::epoch();
     let root = tempfile::tempdir().unwrap();
     let (hub, profile) = test_hub(root.path());
     let session = make_session(&hub, root.path(), "ag-cache-hit").await;
@@ -61,15 +70,17 @@ async fn read_profile_for_launch_env_and_antigravity_homes_hit_cache() {
         let homes = hub.antigravity_homes_for(&session).await;
         assert!(!homes.is_empty());
     }
-    assert_eq!(
-        hub.read_profile_cache.builds(),
-        1,
-        "repeated read_profile_for / launch_env / antigravity_homes_for must build once"
+    let epoch_bumps = crate::routes::epoch().saturating_sub(epoch_before);
+    assert!(
+        hub.read_profile_cache.builds() <= 1 + epoch_bumps,
+        "repeated read_profile_for / launch_env / antigravity_homes_for must build once (builds={}, epoch_bumps={epoch_bumps})",
+        hub.read_profile_cache.builds()
     );
 }
 
 #[tokio::test]
 async fn read_profile_cache_invalidates_on_session_env_route_epoch_and_forget() {
+    let _epoch_guard = routes_epoch_lock().write().await;
     let root = tempfile::tempdir().unwrap();
     let (hub, profile) = test_hub(root.path());
     let session = make_session(&hub, root.path(), "ag-cache-inval").await;
@@ -171,5 +182,110 @@ async fn read_profile_for_does_not_spam_info_log_while_spawn_profile_for_still_l
     assert!(
         after_spawn.contains("agent launches with no delivered credential"),
         "spawn_profile_for must keep the INFO launch line, got: {after_spawn}"
+    );
+}
+
+#[tokio::test]
+async fn antigravity_homes_for_uses_recorded_launch_env_without_profile_projection() {
+    let root = tempfile::tempdir().unwrap();
+    let isolated_home = tempfile::tempdir().unwrap();
+    let (hub, _profile) = test_hub(root.path());
+    let session = make_session(&hub, root.path(), "ag-launched-fastpath").await;
+
+    // Live session with isolated HOME in recorded launch_env: resolves directly without building
+    // any read-only profile projection.
+    *session.launch_env.lock().unwrap() =
+        Some(BTreeMap::from([("HOME".into(), isolated_home.path().display().to_string())]));
+    let expected = isolated_home.path().join(".gemini/antigravity-cli");
+    for _ in 0..5 {
+        let homes = hub.antigravity_homes_for(&session).await;
+        assert_eq!(homes.first(), Some(&expected));
+        let sync_homes = hub.antigravity_homes_for_sync(&session);
+        assert_eq!(sync_homes.first(), Some(&expected));
+    }
+    assert_eq!(
+        hub.read_profile_cache.builds(),
+        0,
+        "antigravity_homes_for must use session.launch_env without building a profile projection"
+    );
+
+    // Live session launched with no isolated HOME: still resolves directly from launch_env.
+    *session.launch_env.lock().unwrap() = Some(BTreeMap::new());
+    let homes = hub.antigravity_homes_for(&session).await;
+    assert_eq!(homes, vec![hub.harness_homes().antigravity]);
+    assert_eq!(
+        hub.read_profile_cache.builds(),
+        0,
+        "launched session with empty launch_env must not fall back to read_profile_for"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bg_env_and_legacy_stale_do_not_emit_launch_info_log_and_reuse_cache() {
+    let _epoch_guard = routes_epoch_lock().read().await;
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = test_hub(root.path());
+    let session = make_session(&hub, root.path(), "ag-non-launch").await;
+    let mut meta = session.meta();
+    meta.spawn_argv = Some(profile.argv.clone());
+    let defaults = BTreeMap::new();
+
+    let buf = BufWriter::default();
+    let writer = buf.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    let epoch_before = crate::routes::epoch();
+    let _ = hub.bg_env(&session, &meta).await.unwrap();
+    let _ = hub.bg_env(&session, &meta).await.unwrap();
+    let stale = hub.legacy_stale(&profile, &meta, &defaults).await;
+    assert!(stale.is_some());
+    let epoch_bumps = crate::routes::epoch().saturating_sub(epoch_before);
+    assert!(
+        hub.read_profile_cache.builds() <= 1 + epoch_bumps,
+        "bg_env and legacy_stale must share ReadProfileCache (builds={}, epoch_bumps={epoch_bumps})",
+        hub.read_profile_cache.builds()
+    );
+
+    let logged = String::from_utf8_lossy(&buf.0.lock().unwrap()).into_owned();
+    assert!(
+        !logged.contains("agent launches with no delivered credential"),
+        "non-launch callers bg_env / legacy_stale must not emit launch INFO line, got: {logged}"
+    );
+}
+
+#[tokio::test]
+async fn read_profile_cache_invalidates_on_claude_token_recovery_change() {
+    let _epoch_guard = routes_epoch_lock().read().await;
+    let root = tempfile::tempdir().unwrap();
+    let (hub, profile) = test_hub(root.path());
+    let session = make_session(&hub, root.path(), "ag-recovery-inval").await;
+    let mut meta = session.meta();
+    let defaults = BTreeMap::new();
+
+    let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(hub.read_profile_cache.builds(), 1);
+
+    // Switching to MachineLogin on a non-Claude harness must miss the cache and fail the route
+    // gate instead of returning the stale cached Ok profile.
+    meta.claude_token_recovery = Some(crate::store::ClaudeTokenRecovery::MachineLogin);
+    let err = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap_err();
+    assert_eq!(
+        err.data.as_ref().and_then(|d| d.get("gate")).and_then(|g| g.as_str()),
+        Some("claude.login.not_claude_launch"),
+        "MachineLogin must bypass the stale cached profile and evaluate launch requirements"
+    );
+
+    // Switching to Rejected misses the cache and rebuilds once.
+    meta.claude_token_recovery = Some(crate::store::ClaudeTokenRecovery::LegacyRejected);
+    let _ = hub.read_profile_for(&meta, &profile, &defaults).await.unwrap();
+    assert_eq!(
+        hub.read_profile_cache.builds(),
+        2,
+        "claude_token_recovery change must invalidate ReadProfileCache immediately"
     );
 }

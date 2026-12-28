@@ -72,6 +72,7 @@ impl Stage {
 
 /// A Stop before fallback admission must be for the original
 /// turn (or for the session while no turn was selected).
+#[derive(Clone)]
 pub(super) struct SteerStart {
     epoch: u64,
     turn: String,
@@ -167,6 +168,26 @@ impl Admission {
     /// Lets the lock go: the prompt was accepted, or it left.
     pub(crate) fn release(&self) {
         drop(self.guard.lock().unwrap_or_else(|e| e.into_inner()).take());
+    }
+
+    /// Lets the lock go before a slow pre-admission wait (log load, startup adoption, bridged
+    /// delivery, or historical resend disk scan) and returns a fresh `Admission` with the same
+    /// arrival time and steer epoch so `run_prompt_joined` can re-acquire with a fresh lease.
+    pub(crate) fn release_for_reacquire(self: Arc<Self>, session: &Session) -> Arc<Self> {
+        if !self.acquired.load(Ordering::SeqCst) && !self.held() {
+            return self;
+        }
+        self.release();
+        Arc::new(Self {
+            guard: StdMutex::new(None),
+            stage: StdMutex::new(Stage::Setup("admission")),
+            committed: AtomicBool::new(false),
+            steer_epoch: self.steer_epoch.clone(),
+            acquired: AtomicBool::new(false),
+            came: self.came,
+            listened: AtomicBool::new(self.listened.load(Ordering::SeqCst)),
+            session: session.id.clone(),
+        })
     }
 
     /// The step it is in now, named when its lease lapses.

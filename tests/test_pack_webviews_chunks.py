@@ -222,6 +222,21 @@ class PackWebviewsChunksTests(unittest.TestCase):
         words_bytes = b"\n".join(f"word{i:04d}".encode() for i in range(2048)) + b"\n"
         (server / "pairing-words.txt").write_bytes(words_bytes)
 
+        messages_lab = res / "CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources"
+        messages_lab.mkdir(parents=True)
+        springs_bytes = b'{"transcript.send":{"components":[' + b'{"duration":0.3,"bounce":0.1},' * 400 + b'{}]}}'
+        (messages_lab / "springs.json").write_bytes(springs_bytes)
+
+        updater = res / "CmuxNext_CmuxNextUpdater.bundle/Contents/Resources"
+        updater.mkdir(parents=True)
+        keys_bytes = b'{"keys":[' + b'{"id":"0123456789abcdef","ed25519":"AAAA"},' * 200 + b'{}]}'
+        (updater / "web-update-keys.json").write_bytes(keys_bytes)
+
+        question = res / "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures"
+        question.mkdir(parents=True)
+        fixture_bytes = b'{"request":{"html":"' + b"<div>preview</div>" * 400 + b'"}}'
+        (question / "pending-with-html-preview.request.json").write_bytes(fixture_bytes)
+
         cache = Path(self.tmp.name) / "cache"
         rc = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
         self.assertEqual(rc, 0)
@@ -235,6 +250,12 @@ class PackWebviewsChunksTests(unittest.TestCase):
             ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/cmux_cef_shim.h", header_bytes),
             ("CmuxNext_CmuxNextBrowser.bundle/Contents/Resources/TopLevelDomains.txt", tld_bytes),
             ("CmuxNext_CmuxNextServer.bundle/Contents/Resources/pairing-words.txt", words_bytes),
+            ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources/springs.json", springs_bytes),
+            ("CmuxNext_CmuxNextUpdater.bundle/Contents/Resources/web-update-keys.json", keys_bytes),
+            (
+                "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures/pending-with-html-preview.request.json",
+                fixture_bytes,
+            ),
         ]:
             raw_path = res / rel
             packed_path = raw_path.with_name(raw_path.name + ".deflate")
@@ -259,6 +280,152 @@ class PackWebviewsChunksTests(unittest.TestCase):
         self.assertEqual(done, [])
         self.assertTrue(outside.exists())
         self.assertFalse((root / "link.json.deflate").exists())
+
+    def test_pack_deflate_archive_consolidates_shared_chunks_and_is_idempotent(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-shared"
+        shared = res / "CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared"
+        shared.mkdir(parents=True)
+
+        # Unpacked first-window files stay untouched.
+        (shared / "page-base.css").write_bytes(b".base{margin:0}\n")
+        (shared / "kept.js").write_bytes(b"export const kept = 1;\n")
+
+        # 20 tiny .deflate files (20 * 4 KiB = 80 KiB on APFS -> 1 single 4 KiB block in chunks.pack).
+        expected: dict[bytes, bytes] = {}
+        for i in range(20):
+            name = f"chunk-{i:04d}.js"
+            raw = f"export const c{i} = {i};\n".encode()
+            deflated = self.pack.deflate_raw(raw)
+            (shared / f"{name}.deflate").write_bytes(deflated)
+            expected[name.encode("utf-8")] = raw
+
+        # Symlinked .deflate must be ignored.
+        outside = Path(self.tmp.name) / "outside.js.deflate"
+        outside.write_bytes(self.pack.deflate_raw(b"outside"))
+        (shared / "escape.js.deflate").symlink_to(outside)
+
+        rc = self.pack.main(["--app-resources", str(res), "--no-cache"])
+        self.assertEqual(rc, 0)
+
+        archive_path = shared / self.pack.ARCHIVE_NAME
+        self.assertTrue(archive_path.is_file())
+        self.assertTrue((shared / "page-base.css").is_file())
+        self.assertTrue((shared / "kept.js").is_file())
+        self.assertTrue((shared / "escape.js.deflate").is_symlink())
+        for i in range(20):
+            self.assertFalse((shared / f"chunk-{i:04d}.js.deflate").exists())
+
+        parsed = self.pack._parse_deflate_archive(archive_path.read_bytes())
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(set(parsed.keys()), set(expected.keys()))
+        for name_bytes, raw in expected.items():
+            self.assertEqual(zlib.decompress(parsed[name_bytes], -15), raw)
+
+        # Second run with no new .deflate files is a clean no-op (idempotent).
+        first_blob = archive_path.read_bytes()
+        self.assertIsNone(self.pack.pack_deflate_archive(shared))
+        self.assertEqual(archive_path.read_bytes(), first_blob)
+
+        # Incremental merge: new chunk arrives + an existing archived chunk becomes unpacked raw.
+        new_raw = b"export const incremental = true;\n"
+        (shared / "chunk-new.js.deflate").write_bytes(self.pack.deflate_raw(new_raw))
+        (shared / "chunk-0000.js").write_bytes(b"export const unpacked = true;\n")
+        merged = self.pack.pack_deflate_archive(shared)
+        self.assertIsNotNone(merged)
+        parsed2 = self.pack._parse_deflate_archive(archive_path.read_bytes())
+        assert parsed2 is not None
+        self.assertNotIn(b"chunk-0000.js", parsed2)
+        self.assertEqual(zlib.decompress(parsed2[b"chunk-new.js"], -15), new_raw)
+        self.assertFalse((shared / "chunk-new.js.deflate").exists())
+
+        # Raw-only incremental update (no new .deflate files): prunes replaced chunk from chunks.pack.
+        (shared / "chunk-0001.js").write_bytes(b"export const unpacked1 = true;\n")
+        pruned = self.pack.pack_deflate_archive(shared)
+        self.assertIsNotNone(pruned)
+        parsed3 = self.pack._parse_deflate_archive(archive_path.read_bytes())
+        assert parsed3 is not None
+        self.assertNotIn(b"chunk-0001.js", parsed3)
+        self.assertIn(b"chunk-0002.js", parsed3)
+        # Re-running after raw-only prune is idempotent.
+        self.assertIsNone(self.pack.pack_deflate_archive(shared))
+
+    def test_pack_deflate_archive_skips_when_blocks_not_reduced(self) -> None:
+        d = Path(self.tmp.name) / "single-deflate"
+        d.mkdir()
+        (d / "only.js.deflate").write_bytes(self.pack.deflate_raw(b"export const x = 1;"))
+        self.assertIsNone(self.pack.pack_deflate_archive(d))
+        self.assertTrue((d / "only.js.deflate").is_file())
+        self.assertFalse((d / self.pack.ARCHIVE_NAME).exists())
+
+
+    def test_pack_app_resources_consolidates_viewer_chunks_and_assets_including_small_raw_files(self) -> None:
+        res = Path(self.tmp.name) / "app-resources-viewers"
+        wv_chunks = res / "markdown-viewer/webviews-app/chunks"
+        wv_assets = res / "markdown-viewer/webviews-app/assets"
+        ap_chunks = res / "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane/chunks"
+        for d in (wv_chunks, wv_assets, ap_chunks):
+            d.mkdir(parents=True)
+
+        # Mix big (>= 4 KiB) and tiny (< 4 KiB) raw chunks so pack_folder packs big ones to .deflate
+        # and leaves tiny ones raw, then pack_deflate_archive folds BOTH into chunks.pack.
+        big_mjs = b"export const big = " + (b"1234567890" * 1000) + b";\n"
+        (wv_chunks / "view.mjs").write_bytes(big_mjs)
+        for i in range(10):
+            (wv_chunks / f"tiny-{i}.mjs").write_bytes(f"export const t{i} = {i};\n".encode())
+        # Non-allowlisted file stays raw.
+        (wv_chunks / "notes.txt").write_bytes(b"keep me")
+
+        # Webviews-app assets: mix .woff2 + .css.
+        for i in range(6):
+            (wv_assets / f"font-{i}.woff2").write_bytes(b"wOF2" + bytes([i]) * 200)
+        (wv_assets / "style.css").write_bytes(b".katex{font-size:1em}\n")
+
+        # Agent-pane chunks: mix font chunk + tiny chunks.
+        font_chunk = b'var F="data:font/woff2;base64,d09GMg==";export{F as default};\n'
+        (ap_chunks / "Inter-latin-wght-ABCD1234.js").write_bytes(font_chunk)
+        for i in range(6):
+            (ap_chunks / f"lazy-{i}.js").write_bytes(f"export const l{i} = {i};\n".encode())
+
+        cache = Path(self.tmp.name) / "viewer-cache"
+        rc = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc, 0)
+
+        for d in (wv_chunks, wv_assets, ap_chunks):
+            self.assertTrue((d / self.pack.ARCHIVE_NAME).is_file(), f"missing chunks.pack in {d}")
+
+        wv_parsed = self.pack._parse_deflate_archive((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes())
+        assert wv_parsed is not None
+        self.assertEqual(zlib.decompress(wv_parsed[b"view.mjs"], -15), big_mjs)
+        self.assertEqual(zlib.decompress(wv_parsed[b"tiny-0.mjs"], -15), b"export const t0 = 0;\n")
+        self.assertNotIn(b"notes.txt", wv_parsed)
+        self.assertTrue((wv_chunks / "notes.txt").is_file())
+        self.assertFalse((wv_chunks / "tiny-0.mjs").exists())
+        self.assertFalse((wv_chunks / "view.mjs.deflate").exists())
+
+        assets_parsed = self.pack._parse_deflate_archive((wv_assets / self.pack.ARCHIVE_NAME).read_bytes())
+        assert assets_parsed is not None
+        self.assertEqual(zlib.decompress(assets_parsed[b"font-0.woff2"], -15), b"wOF2" + bytes([0]) * 200)
+        self.assertFalse((wv_assets / "font-0.woff2").exists())
+
+        ap_parsed = self.pack._parse_deflate_archive((ap_chunks / self.pack.ARCHIVE_NAME).read_bytes())
+        assert ap_parsed is not None
+        self.assertEqual(zlib.decompress(ap_parsed[b"Inter-latin-wght-ABCD1234.js"], -15), font_chunk)
+
+        # Incremental raw rebuild overwrites archived entry and stays idempotent on second run.
+        updated_tiny = b"export const t0 = 999;\n"
+        (wv_chunks / "tiny-0.mjs").write_bytes(updated_tiny)
+        rc2 = self.pack.main(["--app-resources", str(res), "--cache", str(cache)])
+        self.assertEqual(rc2, 0)
+        wv_parsed2 = self.pack._parse_deflate_archive((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes())
+        assert wv_parsed2 is not None
+        self.assertEqual(zlib.decompress(wv_parsed2[b"tiny-0.mjs"], -15), updated_tiny)
+        self.assertFalse((wv_chunks / "tiny-0.mjs").exists())
+
+        blob_before = (wv_chunks / self.pack.ARCHIVE_NAME).read_bytes()
+        self.assertIsNone(self.pack.pack_deflate_archive(wv_chunks, include_raw_extensions=self.pack.PACKED_EXTENSIONS))
+        self.assertEqual((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes(), blob_before)
+
 
 if __name__ == "__main__":
     unittest.main()

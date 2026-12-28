@@ -1476,7 +1476,7 @@ impl<B: Backend> Server<B> {
         if let Some(result) = device_tools::call(name, &arguments) {
             return Ok(result);
         }
-        if let Some(result) = usage_insights_tool::call(name, &arguments) {
+        if let Some(result) = tool_list::call_extra(&self.backend, name, &arguments) {
             return Ok(result);
         }
         if let Some(result) = token_tools::call(name, &arguments) {

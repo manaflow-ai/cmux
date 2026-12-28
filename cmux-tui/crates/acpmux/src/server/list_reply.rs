@@ -53,8 +53,8 @@ pub(super) async fn scope<F: Future>(
 /// `method` as the name a list reply sent here goes by in the size watch (`wire_size.rs`):
 /// a constant, so a request costs no copy of its method.
 fn list_method(method: &str) -> Option<&'static str> {
-    use crate::rpc::method::{MUX_SESSIONS, MUX_WATCH, SESSION_LIST};
-    [MUX_SESSIONS, MUX_WATCH, SESSION_LIST].into_iter().find(|known| *known == method)
+    use crate::rpc::method::{MUX_EVENTS, MUX_SESSIONS, MUX_WATCH, SESSION_LIST};
+    [MUX_EVENTS, MUX_SESSIONS, MUX_WATCH, SESSION_LIST].into_iter().find(|known| *known == method)
 }
 
 /// List filters absent, null or empty: the whole list.
@@ -103,9 +103,29 @@ async fn send_list(hub: &Hub, conn: &Conn, text: Arc<String>) -> Result<Value, R
         return serde_json::from_str(&text).map_err(|e| RpcError::internal(e.to_string()));
     };
     hub.request_hold(RequestStage::ListBuilt, method.unwrap_or_default(), &id).await;
-    let whole = conn.send_serialized(&id, method, claim.as_ref(), text);
+    let whole = conn.send_serialized(&id, method, claim.as_ref(), text, None);
     REPLY.with(|r| r.borrow_mut().sent = Some(whole));
     hub.request_hold(RequestStage::ListQueued, method.unwrap_or_default(), &id).await;
+    Ok(Value::Null)
+}
+
+/// Sends a pre-serialized `_acpmux/events` JSON result directly on `conn` in the exact outbound
+/// lane (`Lane::Bulk` when `in_order`, else `Lane::Read`), avoiding `Value` cloning and
+/// re-serialization. Falls back to parsing `text` when invoked outside a request task.
+pub(super) fn send_events(
+    conn: &Conn,
+    text: Arc<String>,
+    in_order: bool,
+) -> Result<Value, RpcError> {
+    let Ok((id, method, claim)) = REPLY.try_with(|r| {
+        let r = r.borrow();
+        (r.id.clone(), r.method, r.claim.clone())
+    }) else {
+        return serde_json::from_str(&text).map_err(|e| RpcError::internal(e.to_string()));
+    };
+    let lane = if in_order { super::outbound::Lane::Bulk } else { super::outbound::Lane::Read };
+    let whole = conn.send_serialized(&id, method, claim.as_ref(), text, Some(lane));
+    REPLY.with(|r| r.borrow_mut().sent = Some(whole));
     Ok(Value::Null)
 }
 

@@ -103,3 +103,22 @@ test("a parked view reports 0 once, even before any width; showing it reports th
   await act(async () => root!.render(<ParkedTools row={row} parked />));
   expect(reports).toEqual([0, 106, 0]);
 });
+
+function KeyedParkedTools({ row, parked, viewKey }: { row: TabRow | undefined; parked: boolean; viewKey: string }) {
+  const ref = useTabRowTools(row, report, parked);
+  return <div key={viewKey} ref={ref} />;
+}
+
+test("switching to a parked keyed subtree reports 0 once with no stale positive width in between", async () => {
+  reports.length = 0;
+  const container = installDom();
+  dom!.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 102 }) as DOMRect;
+  root = createRoot(container);
+  const row = { height: 36, trailingInset: 8 };
+  await act(async () => root!.render(<KeyedParkedTools row={row} parked={false} viewKey="chat" />));
+  expect(reports).toEqual([106]);
+  // Parking alongside a keyed subtree replacement must not report the new hidden element with the
+  // prior unparked `follow` before reporting 0.
+  await act(async () => root!.render(<KeyedParkedTools row={row} parked viewKey="newtab" />));
+  expect(reports).toEqual([106, 0]);
+});

@@ -1471,3 +1471,6 @@ fn bench_cold_segment_8mb_context_reuse() {
 
 #[path = "cold_segments_heads_tests.rs"]
 mod heads_tests;
+
+#[path = "cold_segments_cache_tests.rs"]
+mod cache_tests;

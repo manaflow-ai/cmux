@@ -12,8 +12,37 @@
 # env:   TYPECHECK_TARGETS="PackageDir:Target ..."  skip the diff and build exactly these (a timing sample)
 #        TYPECHECK_PACKAGE_COLLAPSE_THRESHOLD=4     collapse >=N independent targets in one package into one swift build
 set -uo pipefail
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_root="$(cd "$script_dir/../.." && pwd -P)"
 root="${CMUX_MAC_ROOT:-$PWD}"
 cd "$root" || exit 2
+
+# Skip DWARF/dSYM + IDE index-store emission and honor CMUX_CI_CPU_BUDGET for this pure Swift 6 typecheck.
+swift_test_debug_info_args=()
+if [ -f "$root/scripts/ci/swift-test-debug-info.sh" ]; then
+  # shellcheck source=scripts/ci/swift-test-debug-info.sh
+  source "$root/scripts/ci/swift-test-debug-info.sh" || exit $?
+elif [ -f "$repo_root/scripts/ci/swift-test-debug-info.sh" ]; then
+  # shellcheck source=scripts/ci/swift-test-debug-info.sh
+  source "$repo_root/scripts/ci/swift-test-debug-info.sh" || exit $?
+fi
+has_index_store_flag=0
+for arg in ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"}; do
+  case "$arg" in
+    --disable-index-store|--enable-index-store) has_index_store_flag=1 ;;
+  esac
+done
+if [ "$has_index_store_flag" -eq 0 ]; then
+  case "${CMUX_SWIFT_TEST_INDEX_STORE:-off}" in
+    off) swift_test_debug_info_args+=(--disable-index-store) ;;
+    on) swift_test_debug_info_args+=(--enable-index-store) ;;
+    auto) ;;
+    *)
+      echo "CMUX_SWIFT_TEST_INDEX_STORE must be off, on, or auto (got '${CMUX_SWIFT_TEST_INDEX_STORE}')" >&2
+      exit 2
+      ;;
+  esac
+fi
 base="${1:-}"
 if [ -z "$base" ] && [ -z "${TYPECHECK_TARGETS:-}" ]; then
   # the pull request's own change: its merge base with the base branch when the checkout has it, else the head's parent
@@ -166,7 +195,7 @@ while IFS= read -r pair; do
   if [ "$tgt" = "*" ]; then
     echo "::group::swift build ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-all-${count}.log"
-    if swift build --package-path "$pkg" </dev/null >"$log" 2>&1; then
+    if swift build --package-path "$pkg" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1; then
       echo "typecheck ok: $pkg (all targets) in $((SECONDS - t0)) s"
     else
       fail=1
@@ -176,7 +205,7 @@ while IFS= read -r pair; do
   else
     echo "::group::swift build --target $tgt ($pkg)"
     log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/swift-isolation-typecheck-$tgt.log"
-    if swift build --package-path "$pkg" --target "$tgt" </dev/null >"$log" 2>&1; then
+    if swift build --package-path "$pkg" --target "$tgt" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} </dev/null >"$log" 2>&1; then
       echo "typecheck ok: $tgt in $((SECONDS - t0)) s"
     else
       fail=1

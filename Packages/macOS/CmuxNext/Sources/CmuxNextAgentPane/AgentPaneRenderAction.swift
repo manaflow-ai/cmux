@@ -369,7 +369,7 @@ extension AgentPaneModel {
                 return AgentPaneReply.failure(code: "render_action.invalid_cwd", message: "Working directory changed before execution.")
             }
             do {
-                let id = try shell.run(command, cwd: resolvedCwd)
+                let id = try await shell.run(command, cwd: resolvedCwd)
                 return AgentPaneReply.success(["executed": true, "id": id, "command": command, "cwd": resolvedCwd])
             } catch {
                 return AgentPaneReply.failure(code: "shell.failed", message: Self.shellFailureMessage(error))

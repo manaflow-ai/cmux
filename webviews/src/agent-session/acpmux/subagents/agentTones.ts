@@ -71,7 +71,10 @@ export function agentTones(agents: Iterable<TonedAgent>): Map<string, number> {
   for (const { id } of ordered) {
     if (tones.has(id)) continue;
     const kept = assigned.get(id);
-    const least = Math.min(...uses);
+    let least = uses[0]!;
+    for (let i = 1; i < uses.length; i += 1) {
+      if (uses[i]! < least) least = uses[i]!;
+    }
     let tone = kept !== undefined && (pinned.has(id) || uses[kept] === least) ? kept : undefined;
     if (tone === undefined) {
       const start = hashTone(id);

@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[path = "moved_chat_account_switch.rs"]
+mod moved_chat_account_switch;
+#[path = "peer_accounts_usage.rs"]
+mod peer_accounts_usage;
+
 /// A switch of a peer's chat onto another harness (`session/fork` with `_meta.acpmux.harness`)
 /// goes only to a peer that lists `sessionForkRetarget`: an older build forks on the chat's own
 /// harness and ignores the pick, so the next message would reach the old provider (review of
@@ -349,7 +354,7 @@ async fn non_owner_and_agent_callers_are_refused_peer_account_switch_even_with_c
 
 /// Minimal peer daemon stand-in that advertises explicit `capabilities` in `initialize` (kept here
 /// instead of growing `peer_integration.rs`'s `Lying` struct).
-async fn capable_peer(
+pub(super) async fn capable_peer(
     sessions: Vec<Value>,
     features: Vec<&'static str>,
     capabilities: Vec<&'static str>,

@@ -16,6 +16,7 @@ import { createTailwindPlugin } from "../agent-pane/tailwindCompile.mjs";
 import { gateCssFocusVisible } from "../postcss/focusRingGate.mjs";
 import { factorSharedCss } from "./factor-shared-css.mjs";
 import { packedIconsPlugin } from "./packedIconsPlugin.mjs";
+import { sharedChatFontsPlugin } from "./sharedChatFontsPlugin.mjs";
 import { assertSplitStringsIsolated, createSplitStringsPlugin, parseSplitPages } from "./splitStringsPlugin.mjs";
 
 const [outdir, ...pages] = process.argv.slice(2);
@@ -78,6 +79,9 @@ const result = await build({
   logLevel: "warning",
   metafile: true,
   plugins: [
+    // Serve bundled chat UI faces from CmuxNextAgentPane via /chat-font/<Name>.woff2 instead of
+    // inlining a second base64 copy of all 11 .woff2 files into pages/__shared/.
+    sharedChatFontsPlugin(),
     reactCompilerPlugin({
       mode,
       srcRoot,

@@ -145,3 +145,20 @@ async fn turning_the_phones_full_access_off_refuses_its_held_message_now() {
     assert!(!got.lock().unwrap()[1].contains("phone report"));
     hub.shutdown_all().await;
 }
+
+#[test]
+fn gateway_unreachable_or_pool_exhausted_429_is_not_held_as_account_rate_limit() {
+    let record_429 = json!({"isApiErrorMessage": true, "apiErrorStatus": 429});
+    for error in [
+        "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (dial tcp 127.0.0.1:4026: connect: connection refused)",
+        "API Error: Request rejected (429) · inference gateway unreachable from this machine; retrying (i/o timeout)",
+        "API Error: Request rejected (429) · no non-exhausted claude accounts available",
+    ] {
+        assert!(!rate_limited(&record_429, error), "{error}");
+    }
+    assert!(rate_limited(
+        &record_429,
+        "API Error: Request rejected (429) · This request would exceed your account's rate limit",
+    ));
+    assert!(rate_limited(&record_429, "API Error: 429"));
+}

@@ -1,7 +1,7 @@
 // Thin eager trigger shell for the composer environment picker. Keeps EnvironmentPickerContent
 // (+ cascadeSubmenu, rowPresence, cloudLastSeen, cloudGate) out of agent-pane cold startup while
 // preserving Alt+Cmd+1..9 shortcuts, openPicker automation, and hover/focus intent preloading.
-import React, { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { Button } from "../../ui/Button";
 import { isMousePress } from "../../ui/pressRelease";
@@ -79,12 +79,14 @@ export function EnvironmentPicker(props: EnvironmentPickerProps) {
     onPick,
     runMode: cloudOn ? runMode : undefined,
   });
-  latest.current = {
-    environments: effectiveEnvironments,
-    current,
-    onPick,
-    runMode: cloudOn ? runMode : undefined,
-  };
+  useLayoutEffect(() => {
+    latest.current = {
+      environments: effectiveEnvironments,
+      current,
+      onPick,
+      runMode: cloudOn ? runMode : undefined,
+    };
+  });
 
   // Preserve Alt+Cmd+1..9 environment switching while closed, without loading the popup chunk.
   useEffect(() => {

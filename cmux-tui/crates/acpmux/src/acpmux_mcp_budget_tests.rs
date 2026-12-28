@@ -27,7 +27,10 @@ fn every_tool_schema_fits_its_byte_budget() {
         // workspace_roster (339 B) lets an agent find its neighbors and resolve a tab link.
         // move_chat (878 B) lets an agent move itself or another chat across paired Macs, auto,
         // local, or cloud with synchronous auth preflight and --after-turn self-move handoff.
-        ("acpmux", tools(), 32 * 1024 + 429 + 519 + 339 + 878),
+        // chat_history batch/filter params (+399 B: fromSeq/toSeq, aroundSeq/window, seqs, kinds,
+        // contains; +78 B prior drift on feat-cmux-next) replace 30+ sequential seq calls with 1.
+        // last/info batch `names` param (+177 B) replaces N sequential session reads with 1 call.
+        ("acpmux", tools(), 32 * 1024 + 429 + 519 + 339 + 878 + 78 + 399 + 177),
         ("cmux-subsessions", crate::subsession_mcp::tools(), 11 * 1024),
     ] {
         let mut total = 0;

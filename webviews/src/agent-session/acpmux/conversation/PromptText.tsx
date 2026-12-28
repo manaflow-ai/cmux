@@ -332,13 +332,17 @@ export function PromptText({
   const reveal = useContext(FindReveal);
   const needle = reveal && reveal.rowId === rowId ? reveal.needle : "";
   const hit = Boolean(needle && foldFind(findText ?? text).includes(needle));
+  const revealStateRef = useRef({ collapsed, setOpen });
   useLayoutEffect(() => {
-    if (!hit || !collapsed) return;
-    setOpen(true);
-    reveal?.repaint();
+    revealStateRef.current = { collapsed, setOpen };
+  });
+  useLayoutEffect(() => {
     // A prompt found long only once laid out (a paste, a narrow wrap) opens then; Show less after
     // that stays shut.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new match opens, not a new callback
+    const state = revealStateRef.current;
+    if (!hit || !long || !state.collapsed) return;
+    state.setOpen(true);
+    reveal?.repaint();
   }, [hit, reveal, long]);
   return (
     <>

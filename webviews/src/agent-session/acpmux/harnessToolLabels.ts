@@ -4,6 +4,7 @@
 // CamelCase name. Leo, 2026-11-03: "instead of this kind of thing and SendMessage, we can just... make
 // it look better? Scheduled Wakeup, sending message (like the sendmessage command is different from
 // sent...)".
+import { parseToolInputObject } from "./toolInputCache";
 import type { StringKey, Translate } from "./i18n";
 import type { AcpmuxActivity } from "./model";
 
@@ -30,12 +31,8 @@ export const HARNESS_TOOLS = {
 /// undefined before its input arrives.
 function skillName(tool: Tool): string | undefined {
   if (!tool.inputSummary?.includes("skill")) return undefined;
-  try {
-    const skill: unknown = (JSON.parse(tool.inputSummary) as { skill?: unknown } | null)?.skill;
-    return typeof skill === "string" && skill.trim() ? skill.trim().replace(/^\//, "") : undefined;
-  } catch {
-    return undefined;
-  }
+  const skill = parseToolInputObject(tool.inputSummary)?.skill;
+  return typeof skill === "string" && skill.trim() ? skill.trim().replace(/^\//, "") : undefined;
 }
 
 /// The friendly label of a known harness tool named `name` (its title, or its row's text), or

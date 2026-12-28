@@ -53,6 +53,22 @@ pub struct HistoryOffloadRequest {
 }
 
 impl Hub {
+    /// Whether `cold`'s archive (`cold.zst`) cannot fit in the sync store's single 64 MiB blob:
+    /// either its on-disk compressed size already exceeds `MAX_BLOB`, or an earlier offload of this
+    /// exact archive (`archived_at`) hit [`cmux_session_cloud::offload::TooLarge`].
+    pub(super) fn cold_offload_oversize(&self, id: &str, cold: &crate::store::ColdPreview) -> bool {
+        if cold.bytes_after > cmux_session_cloud::store::MAX_BLOB as u64 {
+            return true;
+        }
+        self.cold_recent.lock().unwrap_or_else(|e| e.into_inner()).is_oversize(id, cold.archived_at)
+    }
+
+    /// Remembers that `id`'s current cold archive (`archived_at`) exceeded the 64 MiB blob cap,
+    /// so later lifecycle and offload passes skip it until it is rehydrated and archived anew.
+    pub(super) fn note_offload_oversize(&self, id: &str, archived_at: u64) {
+        self.cold_recent.lock().unwrap_or_else(|e| e.into_inner()).note_oversize(id, archived_at);
+    }
+
     /// Whether a pass may offload `session`, among `newest` (the ids kept local): its
     /// `updated_at`, or why not.
     pub(super) fn offloadable(
@@ -63,8 +79,17 @@ impl Hub {
         hosted: &std::collections::HashSet<String>,
     ) -> Result<u64, &'static str> {
         let meta = session.meta();
-        if meta.cold.is_none() || !self.store.is_cold(&session.id) {
+        let Some(cold) = meta.cold.as_ref() else {
             return Err("not archived");
+        };
+        if !self.store.is_cold(&session.id) {
+            return Err("not archived");
+        }
+        if self.store.offloaded(&session.id) {
+            return Err("offloaded");
+        }
+        if self.cold_offload_oversize(&session.id, cold) {
+            return Err("too large");
         }
         if !matches!(meta.status, SessionStatus::Closed | SessionStatus::Idle) {
             return Err("open");
@@ -190,6 +215,16 @@ impl Hub {
                     }
                 }
                 Ok(None) => *skipped.entry("not offloaded".into()).or_default() += 1,
+                Err(e) if cmux_session_cloud::offload::is_too_large(&e) => {
+                    if let Some(cold) = meta.cold.as_ref() {
+                        self.note_offload_oversize(&session.id, cold.archived_at);
+                    }
+                    tracing::info!(
+                        session = %session.id,
+                        "cloud history offload: skipped (staying local): {e:#}"
+                    );
+                    *skipped.entry("too large".into()).or_default() += 1;
+                }
                 Err(e) => {
                     tracing::warn!(session = %session.id, "cloud history offload: {e:#}");
                     *skipped.entry("error".into()).or_default() += 1;

@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated struct PaletteRankerBridgeEntry: Encodable {
+nonisolated struct PaletteRankerBridgeEntry: Encodable, Sendable {
     let title: String
     let keywords: [String]
     let subtitle: String?

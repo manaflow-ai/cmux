@@ -1,6 +1,6 @@
 // l10n-allow-file: DEV gallery Run board comparison variant, not shipped UI.
 import { startVisibleInterval } from "../../../../../ui/visibleInterval";
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, useLayoutEffect } from "react";
 import { useAutoRetry } from "../../../autoRetry";
 import { KeyHint } from "../../../../../ui/KeyHint";
 import { sessionSummary } from "../../../summary/sessionSummary";
@@ -270,7 +270,9 @@ export function CompareRunBoard({
   const [replayComplete, setReplayComplete] = useState(!disconnected);
   const [actionReceipt, setActionReceipt] = useState("Ready for comparison.");
   const stateRef = useRef<ReturnType<typeof initialBoard> | undefined>(undefined);
-  stateRef.current = state;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
   const apiSession = useRef<RunBoardApiSession | undefined>(undefined);
   const apiClient = useRef<RunApiClient | undefined>(undefined);
 
@@ -289,16 +291,17 @@ export function CompareRunBoard({
     const session = apiSession.current;
     if (!session) return;
     setReplaying(true);
-    try {
-      const next = await session.snapshotAndReplay();
-      dispatch({ type: "receive", snapshot: next });
-      setReplayComplete(true);
-      setActionReceipt(`Replayed through event ${next.cursor}.`);
-    } catch {
-      // Asked again on its own while the board stays offline.
-    } finally {
-      setReplaying(false);
-    }
+    await session
+      .snapshotAndReplay()
+      .then((next) => {
+        dispatch({ type: "receive", snapshot: next });
+        setReplayComplete(true);
+        setActionReceipt(`Replayed through event ${next.cursor}.`);
+      })
+      .catch(() => {
+        // Asked again on its own while the board stays offline.
+      })
+      .finally(() => setReplaying(false));
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void reconnect(), {
     busy: replaying,
@@ -313,27 +316,30 @@ export function CompareRunBoard({
   useEffect(() => {
     if (!client || disconnected || !apiSession.current) return;
     let active = true;
-    const refresh = async () => {
+    const refresh = () => {
       const session = apiSession.current;
       if (!session || !active) return;
-      try {
-        const next = await session.replay(stateRef.current?.snapshot ?? snapshot);
-        if (active) dispatch({ type: "receive", snapshot: next });
-      } catch (error) {
-        if (active) setApiError(error instanceof Error ? error.message : String(error));
-      }
+      void session
+        .replay(stateRef.current?.snapshot ?? snapshot)
+        .then((next) => {
+          if (active) dispatch({ type: "receive", snapshot: next });
+        })
+        .catch((error: unknown) => {
+          if (active) setApiError(error instanceof Error ? error.message : String(error));
+        });
     };
-    void (async () => {
-      const session = apiSession.current;
-      if (!session) return;
-      try {
-        const next = await session.snapshotAndReplay();
-        if (active) dispatch({ type: "receive", snapshot: next });
-      } catch (error) {
-        if (active) setApiError(error instanceof Error ? error.message : String(error));
-      }
-    })();
-    const stopPoll = pollMs > 0 ? startVisibleInterval(() => void refresh(), pollMs) : undefined;
+    const initialSession = apiSession.current;
+    if (initialSession) {
+      void initialSession
+        .snapshotAndReplay()
+        .then((next) => {
+          if (active) dispatch({ type: "receive", snapshot: next });
+        })
+        .catch((error: unknown) => {
+          if (active) setApiError(error instanceof Error ? error.message : String(error));
+        });
+    }
+    const stopPoll = pollMs > 0 ? startVisibleInterval(() => refresh(), pollMs) : undefined;
     return () => {
       active = false;
       stopPoll?.();
@@ -353,50 +359,54 @@ export function CompareRunBoard({
       sessionId: target.sessionId,
       cursor: state.snapshot.cursor,
     };
-    try {
-      setApiError(undefined);
-      setAttachState("idle");
-      setAttachAttempt(target.id);
-      setPendingAttempt(target.id);
-      setActionPending("attach");
-      // An expired or used ticket is replaced once on this click (runBoardModel.ts `attachWithFreshTicket`).
-      const ticket = await attachWithFreshTicket(
-        async () =>
-          onAttach
-            ? await onAttach(intent)
-            : client?.requestAttachTicket
-              ? await client.requestAttachTicket(intent)
-              : undefined,
-        onAttachTicket ?? attachRunTerminal,
-      );
-      dispatch({ type: "select", attemptId: target.id });
-      dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
-      setAttachState(ticket ? "attached" : "idle");
-      setActionReceipt(ticket ? `Attached terminal to ${target.label}.` : `Attach requested for ${target.label}.`);
-    } catch (error) {
-      setAttachState(attachFailureState(error));
-      setApiError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setPendingAttempt(undefined);
-      setActionPending(undefined);
-    }
+    await runSettled(
+      async () => {
+        setApiError(undefined);
+        setAttachState("idle");
+        setAttachAttempt(target.id);
+        setPendingAttempt(target.id);
+        setActionPending("attach");
+        // An expired or used ticket is replaced once on this click (runBoardModel.ts `attachWithFreshTicket`).
+        const ticket = await attachWithFreshTicket(
+          async () =>
+            onAttach
+              ? await onAttach(intent)
+              : client?.requestAttachTicket
+                ? await client.requestAttachTicket(intent)
+                : undefined,
+          onAttachTicket ?? attachRunTerminal,
+        );
+        dispatch({ type: "select", attemptId: target.id });
+        dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
+        setAttachState(ticket ? "attached" : "idle");
+        setActionReceipt(ticket ? `Attached terminal to ${target.label}.` : `Attach requested for ${target.label}.`);
+      },
+      (error) => {
+        setAttachState(attachFailureState(error));
+        setApiError(error instanceof Error ? error.message : String(error));
+      },
+      () => {
+        setPendingAttempt(undefined);
+        setActionPending(undefined);
+      },
+    );
   };
 
   const approve = async () => {
     if (!canApprove(state) || actionPending) return;
     const candidate = reduceBoard(state, { type: "approve" }).approval;
     if (!candidate || !attempt) return;
-    try {
-      setApiError(undefined);
-      setActionPending("approve");
-      await onApprove?.(candidate);
-      dispatch({ type: "approve" });
-      setActionReceipt(`${attempt.label} approved for integration review.`);
-    } catch (error) {
-      setApiError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setActionPending(undefined);
-    }
+    await runSettled(
+      async () => {
+        setApiError(undefined);
+        setActionPending("approve");
+        await onApprove?.(candidate);
+        dispatch({ type: "approve" });
+        setActionReceipt(`${attempt.label} approved for integration review.`);
+      },
+      (error) => setApiError(error instanceof Error ? error.message : String(error)),
+      () => setActionPending(undefined),
+    );
   };
 
   const attachLabel = (target: RunAttempt) => {
@@ -607,4 +617,18 @@ export function CompareRunBoard({
       </footer>
     </main>
   );
+}
+
+async function runSettled(
+  work: () => Promise<void>,
+  onError: (error: unknown) => void,
+  onFinally: () => void,
+): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    onError(error);
+  } finally {
+    onFinally();
+  }
 }

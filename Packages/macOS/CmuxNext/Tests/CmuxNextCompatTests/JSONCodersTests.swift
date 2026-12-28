@@ -149,4 +149,23 @@ nonisolated struct JSONCodersTests {
             #expect(matched)
         }
     }
+
+    @Test func appendJSONStringEscapesControlQuotesAndLineSeparators() throws {
+        let samples = [
+            "plain-session-123",
+            #"quote"backslash\slash/"#,
+            "controls:\u{0000}\u{0007}\u{0008}\t\n\u{000C}\r\u{001F}",
+            "unicode: café 🚀 line\u{2028}para\u{2029}end",
+        ]
+        for sample in samples {
+            var bytes: [UInt8] = []
+            JSONCoders.appendJSONString(sample, to: &bytes, escapeLineSeparators: true)
+            let text = String(decoding: bytes, as: UTF8.self)
+            #expect(!text.contains("\u{2028}"))
+            #expect(!text.contains("\u{2029}"))
+            let decoded = try JSONCoders.decode(String.self, from: Data(bytes))
+            #expect(decoded == sample)
+            #expect(JSONCoders.jsonString(sample, escapeLineSeparators: true) == text)
+        }
+    }
 }

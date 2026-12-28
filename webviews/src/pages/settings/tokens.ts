@@ -61,15 +61,20 @@ export function exportLine(token: string): string {
 }
 
 /** A first request the new token can make, or null when its scopes have no list to read. */
+const TRAILING_SLASH_RE = /\/+$/;
+const GITHUB_URL_PREFIX_RE = /^https?:\/\/github\.com\//i;
+const DOT_GIT_SUFFIX_RE = /\.git$/i;
+const GITHUB_REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+
 export function curlExample(scopes: readonly TokenScope[], platform: string | null): string | null {
-  const origin = (platform ?? PRODUCTION_PLATFORM).replace(/\/+$/, "");
+  const origin = (platform ?? PRODUCTION_PLATFORM).replace(TRAILING_SLASH_RE, "");
   if (scopes.includes("machines")) return `curl -H "Authorization: Bearer $CMUX_TOKEN" ${origin}/v1/machines`;
   return null;
 }
 
 /** A workflow job that signs in with GitHub's identity token: later steps get CMUX_TOKEN. */
 export function workflowSnippet(team: string | null, platform: string | null): string {
-  const origin = (platform ?? PRODUCTION_PLATFORM).replace(/\/+$/, "");
+  const origin = (platform ?? PRODUCTION_PLATFORM).replace(TRAILING_SLASH_RE, "");
   const lines = [
     "jobs:",
     "  cmux:",
@@ -99,10 +104,10 @@ export function workflowSnippet(team: string | null, platform: string | null): s
 export function repositoryOf(text: string): string | null {
   const value = text
     .trim()
-    .replace(/^https?:\/\/github\.com\//i, "")
-    .replace(/\.git$/i, "")
-    .replace(/\/+$/, "");
-  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/.test(value) ? value : null;
+    .replace(GITHUB_URL_PREFIX_RE, "")
+    .replace(DOT_GIT_SUFFIX_RE, "")
+    .replace(TRAILING_SLASH_RE, "");
+  return GITHUB_REPO_RE.test(value) ? value : null;
 }
 
 /** A branch as the rule's ref: `main` is `refs/heads/main`; a full ref or a `*` prefix stays. Empty: any. */

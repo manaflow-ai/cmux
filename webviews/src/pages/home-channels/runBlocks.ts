@@ -26,6 +26,33 @@ export interface HomeToolGroup {
 
 const LOADED_TOOL_NAMES = /(?:tool[_-]?search|load(?:ed)?[_-]?tools?|list[_-]?tools?)/i;
 const WAITING_TEXT = /^(?:waiting|queued|loading)(?:[.\s…]*)$/i;
+const JSON_OBJECT_RE = /^\{.*\}$/;
+const SEPARATOR_RUN_RE = /[_-]+/g;
+const WORD_START_RE = /\b\w/g;
+const TODO_WRITE_RE = /^todowrite$/i;
+const CAMEL_BOUNDARY_RE = /([a-z])([A-Z])/g;
+const NON_ALNUM_RE = /[^a-z0-9]+/;
+const COMMAND_WORDS = new Set(["shell", "bash", "zsh", "fish", "sh", "command", "terminal", "exec", "execute", "run"]);
+const EDIT_WORDS = new Set(["edit", "write", "patch", "delete", "move", "rename"]);
+const SEARCH_WORDS = new Set(["search", "grep", "glob", "find", "query"]);
+const READ_WORDS = new Set(["read", "cat", "open", "list", "stat"]);
+const CAPTURE_WORDS = new Set(["capture", "screenshot", "image", "record"]);
+const HOME_TOOL_KINDS: readonly HomeToolKind[] = ["command", "read", "edit", "search", "capture", "tool"];
+const HOME_TOOL_LABELS: Record<HomeToolKind, string> = {
+  command: "command",
+  read: "read",
+  edit: "edit",
+  search: "search",
+  capture: "capture",
+  tool: "tool",
+};
+
+function hasAnyWord(tokens: readonly string[], words: ReadonlySet<string>): boolean {
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (words.has(tokens[i]!)) return true;
+  }
+  return false;
+}
 
 /** True when a step carries no user-helpful result and is only protocol/UI noise. */
 export function isHomeToolNoise(step: HomeRunStep): boolean {
@@ -49,32 +76,26 @@ export function homeToolTitle(step: HomeRunStep): string {
   if (!tool) return "Tool call";
   const explicit = tool.title?.trim();
   const command = inputString(step, "command") ?? inputString(step, "cmd");
-  if (command) return command.split("\n", 1)[0]!.trim().slice(0, 120);
-  if (explicit && !/^\{.*\}$/.test(explicit)) return explicit;
+  if (command) {
+    const nl = command.indexOf("\n");
+    return (nl < 0 ? command : command.slice(0, nl)).trim().slice(0, 120);
+  }
+  if (explicit && !JSON_OBJECT_RE.test(explicit)) return explicit;
   const subject = inputString(step, "file_path") ?? inputString(step, "path") ?? inputString(step, "query");
   if (subject) return `${tool.name} ${subject}`.trim().slice(0, 120);
-  return tool.name.replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  return tool.name.replace(SEPARATOR_RUN_RE, " ").replace(WORD_START_RE, (letter) => letter.toUpperCase());
 }
 
 export function homeToolKind(step: HomeRunStep): HomeToolKind {
   const name = step.tool?.name ?? "";
-  if (/^todowrite$/i.test(name)) return "tool";
+  if (TODO_WRITE_RE.test(name)) return "tool";
   const value = `${step.tool?.kind ?? ""} ${name}`;
-  const tokens = value
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  const has = (...words: string[]) => words.some((word) => tokens.includes(word));
-  if (has("shell", "bash", "zsh", "fish", "sh", "command", "terminal", "exec", "execute", "run")) return "command";
-  if (
-    has("edit", "write", "patch", "delete", "move", "rename") ||
-    step.tool?.files.some((file) => file.newText !== undefined)
-  )
-    return "edit";
-  if (has("search", "grep", "glob", "find", "query")) return "search";
-  if (has("read", "cat", "open", "list", "stat")) return "read";
-  if (step.attachments.length > 0 || has("capture", "screenshot", "image", "record")) return "capture";
+  const tokens = value.replace(CAMEL_BOUNDARY_RE, "$1 $2").toLowerCase().split(NON_ALNUM_RE);
+  if (hasAnyWord(tokens, COMMAND_WORDS)) return "command";
+  if (hasAnyWord(tokens, EDIT_WORDS) || step.tool?.files.some((file) => file.newText !== undefined)) return "edit";
+  if (hasAnyWord(tokens, SEARCH_WORDS)) return "search";
+  if (hasAnyWord(tokens, READ_WORDS)) return "read";
+  if (step.attachments.length > 0 || hasAnyWord(tokens, CAPTURE_WORDS)) return "capture";
   return "tool";
 }
 
@@ -86,17 +107,9 @@ export function homeToolGroup(steps: readonly HomeRunStep[]): HomeToolGroup {
   const counts = new Map<HomeToolKind, number>();
   for (const entry of entries) counts.set(entry.kind, (counts.get(entry.kind) ?? 0) + 1);
   const parts: string[] = [];
-  const labels: Record<HomeToolKind, string> = {
-    command: "command",
-    read: "read",
-    edit: "edit",
-    search: "search",
-    capture: "capture",
-    tool: "tool",
-  };
-  for (const kind of ["command", "read", "edit", "search", "capture", "tool"] as HomeToolKind[]) {
+  for (const kind of HOME_TOOL_KINDS) {
     const count = counts.get(kind);
-    if (count) parts.push(`${count} ${labels[kind]}${count === 1 ? "" : "s"}`);
+    if (count) parts.push(`${count} ${HOME_TOOL_LABELS[kind]}${count === 1 ? "" : "s"}`);
   }
   return { entries, summary: parts.length ? `Ran ${parts.join(", ")}` : "No visible tool calls" };
 }

@@ -90,4 +90,15 @@ struct AgentCursorTypingTests {
         model.render(field, typing: AgentTyping(text: "!"))
         #expect(host.commands.contains(.caption(session: "s", text: "hi!")))
     }
+
+    @Test func splitTypingFastPathSkipsPointerEventsAndHandlesEscapedKey() throws {
+        let move = Data(#"{"session_id":"s","target_id":"T","seq":1,"kind":"move","point":{"x":1,"y":2}}"#.utf8)
+        let fast = try AgentCursorInputBridge.splitTyping(move)
+        #expect(fast.typing == nil)
+        #expect(fast.data == move)
+
+        let escaped = Data(#"{"session_id":"s","target_id":"T","seq":2,"kind":"type","\u0074yping":{"text":"ok"}}"#.utf8)
+        let parsed = try AgentCursorInputBridge.splitTyping(escaped)
+        #expect(parsed.typing == AgentTyping(text: "ok"))
+    }
 }

@@ -314,7 +314,7 @@ impl HubCarrier {
             }
             KeptOpen::Refused(refusal) => {
                 tracing::debug!("hub carrier iroh: refused: {refusal}; the relay");
-                self.iroh.miss(daemon);
+                self.iroh.service_off(daemon);
                 *report = DialReport::default();
                 None
             }

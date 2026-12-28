@@ -12,6 +12,8 @@ import { readTurnCheckpoint, turnDisplay } from "../changes/turnCheckpoint";
 import { readTurnFromRows, turnCheckpointPair, type CheckpointDiff } from "../changes/turnCheckpointSource";
 import { currentLanguage, translatorFor } from "../i18n";
 
+const TRAILING_SLASH_RE = /\/+$/;
+
 /// The top level of the repository holding `folder`, from the host's `git.status` for it
 /// (GitStatusResult `root`); undefined when the folder is not in one or the read fails.
 export async function repositoryRoot(
@@ -20,7 +22,7 @@ export async function repositoryRoot(
 ): Promise<string | undefined> {
   const status = await readStatus(folder).catch(() => undefined);
   const root = status && typeof status === "object" ? (status as { root?: unknown }).root : undefined;
-  return typeof root === "string" && root.startsWith("/") ? root.replace(/\/+$/, "") || "/" : undefined;
+  return typeof root === "string" && root.startsWith("/") ? root.replace(TRAILING_SLASH_RE, "") || "/" : undefined;
 }
 
 /// Whether the chat header's Changes opens the last turn's own changes (its patch tab, or the page's
@@ -72,10 +74,10 @@ export function viewChangesTurn(
 /// `path` as a path in the repository at `root`: an absolute path under it, or a path from the
 /// agent's folder `cwd`; undefined for a path outside it or written from `~`.
 export function repositoryFile(path: string, root: string, cwd: string): string | undefined {
-  const top = root === "/" ? "" : root.replace(/\/+$/, "");
+  const top = root === "/" ? "" : root.replace(TRAILING_SLASH_RE, "");
   if (path.startsWith("~")) return undefined;
   let absolute = path;
-  if (!path.startsWith("/")) absolute = `${cwd.replace(/\/+$/, "")}/${path}`;
+  if (!path.startsWith("/")) absolute = `${cwd.replace(TRAILING_SLASH_RE, "")}/${path}`;
   const parts: string[] = [];
   for (const part of absolute.split("/")) {
     if (part === "" || part === ".") continue;
@@ -86,9 +88,11 @@ export function repositoryFile(path: string, root: string, cwd: string): string 
   }
   const normal = `/${parts.join("/")}`;
   // git names the root with links resolved: a chat in /tmp/app has its repository at /private/tmp/app.
-  for (const candidate of [normal, `/private${normal}`]) {
-    if (candidate.startsWith(`${top}/`) && candidate.length > top.length + 1) return candidate.slice(top.length + 1);
-  }
+  const prefix = `${top}/`;
+  if (normal.startsWith(prefix) && normal.length > prefix.length) return normal.slice(prefix.length);
+  const privateNormal = `/private${normal}`;
+  if (privateNormal.startsWith(prefix) && privateNormal.length > prefix.length)
+    return privateNormal.slice(prefix.length);
   return undefined;
 }
 
@@ -158,7 +162,7 @@ function headerPatch(file: TurnFile, name: string): string {
 /// `path` as the patch names it: from the chat's folder when it is under it, else the full path
 /// (a leading `/` kept, so `/tmp/x` reads as itself); `~` paths as the agent wrote them.
 export function patchName(path: string, cwd: string | undefined): string {
-  const top = cwd?.replace(/\/+$/, "");
+  const top = cwd?.replace(TRAILING_SLASH_RE, "");
   if (top && path.startsWith(`${top}/`) && path.length > top.length + 1) return path.slice(top.length + 1);
   return path;
 }

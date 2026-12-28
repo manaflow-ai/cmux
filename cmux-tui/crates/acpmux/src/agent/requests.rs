@@ -59,6 +59,9 @@ impl ChildAgent {
             // A link that broke on an entry it could not store (`start_reader`) is marked under
             // this lock, and its notice answers every request open then: one added after it would
             // wait for a reattach nothing starts. It is answered now; the next request reattaches.
+            if let Some(err) = p.terminal_error.clone() {
+                return Err(err);
+            }
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
@@ -86,7 +89,12 @@ impl ChildAgent {
             // Dropped before its message is handed on (a turn that ends first): it is cut, so
             // no holder waits on it.
             let mut unhanded = CutOnDrop(fence);
-            self.write_fenced(&msg, fence).await.map_err(|e| RpcError::internal(e.to_string()))?;
+            if let Err(e) = self.write_fenced(&msg, fence).await {
+                if let Some(err) = self.pending.lock().await.terminal_error.clone() {
+                    return Err(err);
+                }
+                return Err(RpcError::internal(e.to_string()));
+            }
             unhanded.0 = None;
             let mut rx = rx;
             if confirmed && let Some(fence) = fence {

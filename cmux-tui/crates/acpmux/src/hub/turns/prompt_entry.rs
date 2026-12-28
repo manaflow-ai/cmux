@@ -2,6 +2,12 @@
 
 use super::*;
 
+fn park_admission(session: &Session, opts: &mut PromptOptions) {
+    if let Some(admission) = opts.admission.take() {
+        opts.admission = Some(admission.release_for_reacquire(session));
+    }
+}
+
 impl Hub {
     /// Run one prompt turn. Waits for any running turn unless `steer` is set
     /// and the agent supports steering. Returns the agent's prompt response.
@@ -62,13 +68,33 @@ impl Hub {
         // chat's, so it never runs ahead of a prompt queued under the previous daemon, nor ahead
         // of a turn adoption recovers.
         // Read this log now, ahead of queued background loads, while keeping the prompt
-        // behind adoption's recovered turn below.
+        // behind adoption's recovered turn below. Do not hold `prompt_admission` across
+        // unbounded session-level waits (cold rehydration, log load, startup adoption,
+        // fallback restore, bridged delivery); ready chats keep their lock without parking.
+        if !self.session_log_loaded(session) || session.read_meta(|m| m.cold.is_some()) {
+            park_admission(session, &mut opts);
+        }
         self.session_log(session).await;
+        if !self.chat_adopted_now(&session.id) {
+            park_admission(session, &mut opts);
+        }
         self.wait_adopted(session).await;
         // A chat a past capacity switch left on a smaller model runs this prompt on its own one
-        // while switching is off (`auto_resume/capacity_failover.rs`).
+        // while switching is off (`auto_resume/capacity_failover.rs`). Keep admission held while
+        // restoring so a concurrent prompt cannot overtake `put_back` on the fallback model.
+        if session.read_meta(|m| m.capacity_fallback.as_ref().is_some_and(|f| !f.asked))
+            && let Some(admission) = opts.admission.as_ref()
+        {
+            admission.enter("capacity_restore");
+        }
         self.restore_capacity_fallback_if_off(session).await;
+        if let Some(admission) = opts.admission.as_ref() {
+            admission.enter("setup");
+        }
         // A watched Claude chat whose app still runs it takes the prompt into that app (`bridge.rs`).
+        if session.read_meta(|m| m.watching.is_some()) {
+            park_admission(session, &mut opts);
+        }
         if let Some(answer) = self.bridged_prompt(session, &blocks, client, &mut opts).await {
             return answer;
         }
@@ -85,6 +111,9 @@ impl Hub {
                 ),
                 None => crate::prompt_provenance::named_sender(agent, &session.id),
             });
+        }
+        if self.pair_logs_needs_load(opts.provenance.as_ref()) {
+            park_admission(session, &mut opts);
         }
         self.pair_logs(opts.provenance.as_ref()).await;
         // Opt-in usage patterns: a prompt (or steer) on this harness; never its text.
@@ -224,6 +253,12 @@ impl Hub {
         // for every client prompt id, as a resend does: the turn the other host ran is answered
         // from its record, never run again (`moved_prompt_fence.rs`).
         let resend = opts.resend || super::moved_prompt_fence::reads_log(session);
+        // A historical resend scan or lazy dedupe index load can read hundreds of MB of kind
+        // indexes off disk. `begin_outcome` already fences this `prompt_id`, so park
+        // `prompt_admission` when disk I/O may run rather than lapsing the 3 s setup lease.
+        if resend && self.prompt_dedupe_may_scan_disk(session, &prompt_id) {
+            park_admission(session, &mut opts);
+        }
         // A resent inbox message answers as its notice did, a failure as the same error.
         // A resend reads the chat's indexed records (a whole kind index, hashed): off the
         // workers, as Leo's daemon had two workers busy in it for a whole sample (2026-11-22).

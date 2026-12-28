@@ -100,40 +100,129 @@ fn count_row() {
     ROWS_BUILT.with(|built| built.set(built.get() + 1));
 }
 
+fn hash_pair(session: &str, workspace: &str) -> usize {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in session.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h ^= 0xff;
+    h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    for &b in workspace.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "hash bits are masked to a power-of-two table index"
+    )]
+    {
+        (h ^ (h >> 32)) as usize
+    }
+}
+
 /// The live workspaces of one view, indexed by `(session, workspace id)`
-/// with their place in live order.
+/// with their place in live order. Uses a flat open-addressed linear-probing
+/// table referencing `list` directly (zero `String` clones, zero nested maps).
 #[derive(Debug, Clone, Default)]
 pub struct LiveIndex {
     list: Vec<LiveWorkspace>,
-    at: HashMap<String, HashMap<String, usize>>,
+    /// Open-addressed linear-probing table storing `index + 1` (`0` = empty).
+    slots: Vec<u32>,
+    count: usize,
 }
 
 impl LiveIndex {
     pub fn new(list: Vec<LiveWorkspace>) -> Self {
-        let mut at: HashMap<String, HashMap<String, usize>> = HashMap::new();
-        for (index, live) in list.iter().enumerate() {
-            let inner = if let Some(inner) = at.get_mut(&live.session_id) {
-                inner
-            } else {
-                at.entry(live.session_id.clone()).or_default()
-            };
-            if !inner.contains_key(&live.workspace_id) {
-                inner.insert(live.workspace_id.clone(), index);
+        let cap = list.len().saturating_mul(2).next_power_of_two().max(16);
+        let mut index = LiveIndex { list, slots: vec![0_u32; cap], count: 0 };
+        for i in 0..index.list.len() {
+            index.insert_if_absent(i);
+        }
+        index
+    }
+
+    fn grow(&mut self) {
+        let new_cap = self.slots.len().saturating_mul(2).max(16);
+        let mut new_slots = vec![0_u32; new_cap];
+        let mask = new_cap.saturating_sub(1);
+        for &entry in &self.slots {
+            if entry == 0 {
+                continue;
+            }
+            let idx = entry.saturating_sub(1) as usize;
+            let Some(live) = self.list.get(idx) else { continue };
+            let mut pos = hash_pair(&live.session_id, &live.workspace_id) & mask;
+            while new_slots.get(pos).copied().unwrap_or(1) != 0 {
+                pos = pos.wrapping_add(1) & mask;
+            }
+            if let Some(slot) = new_slots.get_mut(pos) {
+                *slot = entry;
             }
         }
-        LiveIndex { list, at }
+        self.slots = new_slots;
+    }
+
+    fn insert_if_absent(&mut self, index: usize) {
+        if self.slots.is_empty() || self.count.saturating_mul(2) >= self.slots.len() {
+            self.grow();
+        }
+        let Some(live) = self.list.get(index) else { return };
+        let mask = self.slots.len().saturating_sub(1);
+        let mut pos = hash_pair(&live.session_id, &live.workspace_id) & mask;
+        loop {
+            let entry = self.slots.get(pos).copied().unwrap_or(0);
+            if entry == 0 {
+                if let Some(slot) = self.slots.get_mut(pos) {
+                    *slot = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+                    self.count = self.count.saturating_add(1);
+                }
+                return;
+            }
+            let existing = entry.saturating_sub(1) as usize;
+            if let Some(cur) = self.list.get(existing)
+                && cur.session_id == live.session_id
+                && cur.workspace_id == live.workspace_id
+            {
+                return;
+            }
+            pos = pos.wrapping_add(1) & mask;
+        }
     }
 
     /// Appends one workspace whose `(session_id, workspace_id)` is not yet indexed, returning its index.
     pub(super) fn push_unique(&mut self, live: LiveWorkspace) -> usize {
         let index = self.list.len();
-        let inner = if let Some(inner) = self.at.get_mut(&live.session_id) {
-            inner
-        } else {
-            self.at.entry(live.session_id.clone()).or_default()
-        };
-        inner.insert(live.workspace_id.clone(), index);
         self.list.push(live);
+        if self.slots.is_empty() || self.count.saturating_mul(2) >= self.slots.len() {
+            self.grow();
+        }
+        if let Some(entry_live) = self.list.get(index) {
+            let mask = self.slots.len().saturating_sub(1);
+            let mut pos = hash_pair(&entry_live.session_id, &entry_live.workspace_id) & mask;
+            let encoded = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+            loop {
+                let entry = self.slots.get(pos).copied().unwrap_or(0);
+                if entry == 0 {
+                    if let Some(slot) = self.slots.get_mut(pos) {
+                        *slot = encoded;
+                        self.count = self.count.saturating_add(1);
+                    }
+                    break;
+                }
+                let existing = entry.saturating_sub(1) as usize;
+                if let Some(cur) = self.list.get(existing)
+                    && cur.session_id == entry_live.session_id
+                    && cur.workspace_id == entry_live.workspace_id
+                {
+                    if let Some(slot) = self.slots.get_mut(pos) {
+                        *slot = encoded;
+                    }
+                    break;
+                }
+                pos = pos.wrapping_add(1) & mask;
+            }
+        }
         index
     }
 
@@ -141,12 +230,47 @@ impl LiveIndex {
     pub(super) fn pop_unique(&mut self) -> Option<(usize, LiveWorkspace)> {
         let index = self.list.len().checked_sub(1)?;
         let live = self.list.pop()?;
-        if let Some(inner) = self.at.get_mut(&live.session_id) {
-            if inner.get(&live.workspace_id).copied() == Some(index) {
-                inner.remove(&live.workspace_id);
-            }
-            if inner.is_empty() {
-                self.at.remove(&live.session_id);
+        if !self.slots.is_empty() {
+            let mask = self.slots.len().saturating_sub(1);
+            let target = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
+            let mut pos = hash_pair(&live.session_id, &live.workspace_id) & mask;
+            loop {
+                let entry = self.slots.get(pos).copied().unwrap_or(0);
+                if entry == 0 {
+                    break;
+                }
+                if entry == target {
+                    // Backward-shift deletion preserves open-addressed linear-probing invariants
+                    // with zero tombstones.
+                    let mut hole = pos;
+                    let mut scan = pos.wrapping_add(1) & mask;
+                    loop {
+                        let next_entry = self.slots.get(scan).copied().unwrap_or(0);
+                        if next_entry == 0 {
+                            if let Some(slot) = self.slots.get_mut(hole) {
+                                *slot = 0;
+                            }
+                            break;
+                        }
+                        let next_idx = next_entry.saturating_sub(1) as usize;
+                        let home = self
+                            .list
+                            .get(next_idx)
+                            .map_or(scan, |l| hash_pair(&l.session_id, &l.workspace_id) & mask);
+                        let dist_scan = scan.wrapping_sub(home) & mask;
+                        let dist_hole = hole.wrapping_sub(home) & mask;
+                        if dist_hole < dist_scan {
+                            if let Some(slot) = self.slots.get_mut(hole) {
+                                *slot = next_entry;
+                            }
+                            hole = scan;
+                        }
+                        scan = scan.wrapping_add(1) & mask;
+                    }
+                    self.count = self.count.saturating_sub(1);
+                    break;
+                }
+                pos = pos.wrapping_add(1) & mask;
             }
         }
         Some((index, live))
@@ -158,7 +282,25 @@ impl LiveIndex {
 
     /// The place of `(session, workspace)` in live order (its first entry).
     pub fn position(&self, session: &str, workspace: &str) -> Option<usize> {
-        self.at.get(session).and_then(|ids| ids.get(workspace)).copied()
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len().saturating_sub(1);
+        let mut pos = hash_pair(session, workspace) & mask;
+        loop {
+            let entry = self.slots.get(pos).copied().unwrap_or(0);
+            if entry == 0 {
+                return None;
+            }
+            let idx = entry.saturating_sub(1) as usize;
+            if let Some(live) = self.list.get(idx)
+                && live.session_id == session
+                && live.workspace_id == workspace
+            {
+                return Some(idx);
+            }
+            pos = pos.wrapping_add(1) & mask;
+        }
     }
 
     fn get(&self, reference: &WorkspaceRef) -> Option<&LiveWorkspace> {
@@ -176,11 +318,11 @@ pub(super) enum Live<'a> {
 
 impl<'a> Live<'a> {
     pub(super) fn borrowed(list: &'a [LiveWorkspace]) -> Self {
-        Live::Borrowed(
-            list.iter()
-                .map(|live| ((live.session_id.as_str(), live.workspace_id.as_str()), live))
-                .collect(),
-        )
+        let mut map = HashMap::with_capacity(list.len());
+        for live in list {
+            map.insert((live.session_id.as_str(), live.workspace_id.as_str()), live);
+        }
+        Live::Borrowed(map)
     }
 
     fn get(&self, reference: &WorkspaceRef) -> Option<&'a LiveWorkspace> {
@@ -221,27 +363,6 @@ impl<'a> Context<'a> {
         self.live.get(reference).is_some()
     }
 
-    fn title_of(&self, item: &Item) -> String {
-        match &item.body {
-            Body::Workspace { reference } => self
-                .live
-                .get(reference)
-                .and_then(|live| live.title.clone())
-                .or_else(|| item.label().map(str::to_string))
-                .unwrap_or_default(),
-            Body::Group { name, .. } => name.clone(),
-            Body::Url { url, title, .. } => {
-                format!("{} {url}", title.clone().unwrap_or_default())
-            }
-            Body::Builtin { id }
-            | Body::App { id }
-            | Body::Room { id }
-            | Body::SavedGroup { id } => item.label().map_or_else(|| id.clone(), str::to_string),
-            Body::Tab { reference } => item.label().unwrap_or(reference).to_string(),
-            Body::Ref { value, .. } => item.label().unwrap_or(value).to_string(),
-        }
-    }
-
     pub(super) fn matches(&self, text: &str) -> bool {
         self.needle.as_ref().is_none_or(|needle| {
             if needle.is_empty() {
@@ -257,10 +378,39 @@ impl<'a> Context<'a> {
         })
     }
 
-    /// Whether `item` passes the text filter. With no filter (every view
-    /// but a search) it builds no title: that was a string per row per view.
+    /// Whether `item` passes the text filter without allocating a title string on the
+    /// hot path (for URLs, falls back to formatting `"{title} {url}"` only when the
+    /// needle contains a space and neither side matched individually).
     fn shows(&self, item: &Item) -> bool {
-        self.needle.is_none() || self.matches(&self.title_of(item))
+        let Some(needle) = self.needle.as_deref() else { return true };
+        match &item.body {
+            Body::Workspace { reference } => {
+                let text = self
+                    .live
+                    .get(reference)
+                    .and_then(|live| live.title.as_deref())
+                    .or_else(|| item.label())
+                    .unwrap_or("");
+                self.matches(text)
+            }
+            Body::Group { name, .. } => self.matches(name),
+            Body::Url { url, title, .. } => {
+                let title_str = title.as_deref().unwrap_or("");
+                if self.matches(title_str) || self.matches(url) {
+                    return true;
+                }
+                if needle.contains(' ') && !title_str.is_empty() {
+                    return self.matches(&format!("{title_str} {url}"));
+                }
+                false
+            }
+            Body::Builtin { id }
+            | Body::App { id }
+            | Body::Room { id }
+            | Body::SavedGroup { id } => self.matches(item.label().unwrap_or(id)),
+            Body::Tab { reference } => self.matches(item.label().unwrap_or(reference)),
+            Body::Ref { value, .. } => self.matches(item.label().unwrap_or(value)),
+        }
     }
 
     pub(super) fn is_collapsed(&self, id: &str, stored: bool) -> bool {
@@ -537,4 +687,81 @@ pub fn view(doc: &Doc, request: &ViewRequest) -> Vec<Row> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live(session: &str, workspace: &str, title: Option<&str>) -> LiveWorkspace {
+        LiveWorkspace {
+            session_id: session.into(),
+            workspace_id: workspace.into(),
+            title: title.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn live_index_deduplicates_pushes_and_pops_with_backward_shift() {
+        let mut initial = Vec::new();
+        for i in 0..80_usize {
+            initial.push(live(&format!("sess-{}", i % 7), &format!("ws-{i}"), Some("t")));
+        }
+        // Duplicate entry must retain the first index.
+        initial.push(live("sess-0", "ws-0", Some("dup")));
+        let mut index = LiveIndex::new(initial);
+        assert_eq!(index.position("sess-0", "ws-0"), Some(0));
+        assert_eq!(index.position("sess-3", "ws-73"), Some(73));
+        assert_eq!(index.position("sess-0", "missing"), None);
+
+        // Pop the duplicate tail: original index 0 must still be present.
+        let popped = index.pop_unique();
+        assert_eq!(popped.map(|(i, _)| i), Some(80));
+        assert_eq!(index.position("sess-0", "ws-0"), Some(0));
+
+        // Push and pop unique entries across table growth and backward-shift deletion.
+        for i in 80..140_usize {
+            let at = index.push_unique(live("extra", &format!("w-{i}"), None));
+            assert_eq!(at, i);
+            assert_eq!(index.position("extra", &format!("w-{i}")), Some(i));
+        }
+        for i in (80..140_usize).rev() {
+            let popped = index.pop_unique();
+            assert_eq!(popped.map(|(idx, _)| idx), Some(i));
+            assert_eq!(index.position("extra", &format!("w-{i}")), None);
+        }
+        // Every original entry must still resolve cleanly after 60 backward-shift deletions.
+        for i in 0..80_usize {
+            assert_eq!(index.position(&format!("sess-{}", i % 7), &format!("ws-{i}")), Some(i));
+        }
+    }
+
+    #[test]
+    fn context_shows_matches_urls_and_workspaces_without_allocating_titles() {
+        let lives = vec![live("s1", "w1", Some("Build Pipeline"))];
+        let mut req = ViewRequest {
+            window: WindowFilter::default(),
+            live: lives.clone(),
+            filter: Some("  docs https://example.com  ".into()),
+            collapsed: None,
+        };
+        let ctx = Context::new(Live::borrowed(&lives), &req);
+        let url_item = Item::new(
+            "u1",
+            "pinned",
+            Body::Url {
+                url: "https://example.com/guide".into(),
+                title: Some("cmux Docs".into()),
+                icon_url: None,
+            },
+        );
+        assert!(ctx.shows(&url_item));
+
+        req.filter = Some("pipeline".into());
+        let ctx2 = Context::new(Live::borrowed(&lives), &req);
+        let ws_item =
+            Item::new("i1", "pinned", Body::Workspace { reference: WorkspaceRef::new("s1", "w1") });
+        assert!(ctx2.shows(&ws_item));
+        assert!(!ctx2.shows(&url_item));
+    }
 }

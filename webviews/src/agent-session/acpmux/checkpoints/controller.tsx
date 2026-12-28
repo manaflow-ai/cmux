@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from "react";
 import { CheckpointClient, type CheckpointClientOptions, type CheckpointClientState, type Request } from "./client";
 import type { CheckpointTarget } from "./protocol";
 import { CheckpointReview } from "./Review";
@@ -64,7 +64,9 @@ export function useCheckpoints({
   }, [client, online]);
   const supported = state.supported && online && !!currentTarget?.cwd && currentTarget.hostKind !== "cloud";
   const valid = useRef(supported);
-  valid.current = supported;
+  useLayoutEffect(() => {
+    valid.current = supported;
+  }, [supported]);
   const ignore = (promise: Promise<unknown>) => void promise.catch(() => undefined);
   const show = useCallback(() => {
     if (!valid.current || !client.beginReview()) return;

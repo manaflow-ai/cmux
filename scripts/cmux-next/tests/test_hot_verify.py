@@ -5531,6 +5531,78 @@ class HotVerifySpeedOptimizationsTest(unittest.TestCase):
         self.assertEqual(done["key"], self.KEY_HEAD)
 
     @_fork_case("HotVerifySpeedOptimizationsTest")
+    def test_published_web_key_skips_pointer_with_mismatched_abi(self):
+        # 2026-12-27 (PR #90240/#90241): pr/N/latest.json was built from the PR merge commit after feat-cmux-next
+        # bumped web-abi 11->12 while the PR head and nightly app were both ABI 11. Selecting that pointer crashed
+        # web-overlay.sh install after 125-210s of before-capture.
+        planned = {"head": self.HEAD, "pr": 90240}
+
+        def pr_abi12_head_abi11(url):
+            if url.endswith("/pr/90240/latest.json"):
+                return {"head": self.HEAD, "key": self.KEY_PR, "abi": 12}
+            if url.endswith(f"/head/{self.HEAD}.json"):
+                return {"head": self.HEAD, "key": self.KEY_HEAD, "abi": 11}
+            return None
+
+        with unittest.mock.patch.object(hv, "fetch_json", side_effect=pr_abi12_head_abi11),                 unittest.mock.patch.object(hv.hot(), "web_key", side_effect=AssertionError("should not hash")):
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned, app_abi=11), self.KEY_HEAD)
+            self.assertEqual(hv.published_web_key(Path("/nonexistent"), planned, app_abi=12), self.KEY_PR)
+
+        # When every published pointer/manifest has mismatched ABI, return None so apply_web falls back cleanly.
+        def only_abi12(url):
+            if url.endswith("/pr/90240/latest.json"):
+                return {"head": self.HEAD, "key": self.KEY_PR, "abi": 12}
+            if url.endswith("/manifest.json"):
+                return {"key": self.KEY_REF, "abi": 12}
+            return None
+
+        with unittest.mock.patch.object(hv, "fetch_json", side_effect=only_abi12),                 unittest.mock.patch.object(hv.hot(), "web_key", return_value=self.KEY_REF):
+            self.assertIsNone(hv.published_web_key(Path("/nonexistent"), planned, app_abi=11))
+
+    @_fork_case("HotVerifySpeedOptimizationsTest")
+    def test_look_web_prefetch_skips_mismatched_abi_pointer(self):
+        planned = {"head": self.HEAD, "pr": 90240, "layers": ["web"]}
+        with unittest.mock.patch.object(
+            hv, "fetch_json",
+            side_effect=lambda url: {"head": self.HEAD, "key": self.KEY_PR, "abi": 12} if url.endswith("/pr/90240/latest.json") else None,
+        ), unittest.mock.patch.object(hv, "fetch_bundles", side_effect=AssertionError("must not fetch ABI-mismatched bundles")):
+            prefetch = hv.LookWebPrefetch(planned, app_abi=11)
+            self.assertIsNotNone(prefetch.take(self.HEAD))
+            self.assertIsNone(prefetch.key)
+            self.assertIsNone(prefetch.bundles)
+
+    @_fork_case("HotVerifySpeedOptimizationsTest")
+    def test_apply_web_falls_back_to_dev_server_when_unpacked_bundle_abi_mismatches_app(self):
+        planned = {"head": self.HEAD, "pr": 90240, "layers": ["web"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app_dir = root / "cmux.app"
+            app_abi_file = app_dir / hv.hot().APP_ABI
+            app_abi_file.parent.mkdir(parents=True, exist_ok=True)
+            app_abi_file.write_text(json.dumps({"abi": 11}))
+            bundles_dir = root / "bundles"
+            bundle_abi_file = bundles_dir / hv.BUNDLE_PAGES / "web-abi.json"
+            bundle_abi_file.parent.mkdir(parents=True, exist_ok=True)
+            bundle_abi_file.write_text(json.dumps({"abi": 12}))
+
+            side = unittest.mock.Mock(env=lambda: {}, state=lambda: {}, app=lambda: app_dir)
+            side.name = "side"
+            cmds = []
+
+            def fake_run(argv, **_kw):
+                cmds.append(argv)
+                if "ls-remote" in argv:
+                    return subprocess.CompletedProcess(argv, 0, f"{self.HEAD}\trefs/heads/pr-branch\n", "")
+                return subprocess.CompletedProcess(argv, 0, "", "")
+
+            with unittest.mock.patch.object(hv, "published_web_key", return_value=self.KEY_PR),                     unittest.mock.patch.object(hv, "fetch_bundles", return_value=bundles_dir),                     unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"),                     unittest.mock.patch.object(hv, "base_tip", return_value="origin/feat-cmux-next"),                     unittest.mock.patch.object(hv, "web_checkout", return_value=root / "tree"),                     unittest.mock.patch.object(hv, "free_port", return_value=4321),                     unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake_run):
+                done = hv.apply_web(Path("/nonexistent"), planned, None, side, root / "scratch")
+
+        self.assertEqual(done["how"], "dev server")
+        self.assertFalse(any("install" in argv for argv in cmds), cmds)
+        self.assertTrue(any("server" in argv and "--local" in argv for argv in cmds), cmds)
+
+    @_fork_case("HotVerifySpeedOptimizationsTest")
     def test_make_flow_gif_passes_max_bytes_and_advances_on_early_abort(self):
         calls = []
         with tempfile.TemporaryDirectory() as tmp:
