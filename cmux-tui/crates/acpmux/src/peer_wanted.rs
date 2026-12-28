@@ -14,6 +14,7 @@
 
 use super::Peer;
 use crate::peer_link::{Backoff, SleepWatch};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -89,9 +90,88 @@ pub(super) struct Wanted {
     /// Whether the peer waits to be used before it dials, and when it was last used
     /// (`peer_demand.rs`).
     pub(super) demand: super::demand::Demand,
+    /// This peer previously reported a recorded listener (`listener.json`) or peer token: when a
+    /// fresh SSH read finds neither present, no acpmux daemon is listening yet.
+    pub(super) saw_remote_listener: AtomicBool,
+    /// The last SSH attempt proved the host is reachable over SSH, but no acpmux daemon listens at
+    /// the forwarded port (`ssh_errors::FORWARD_REFUSED`).
+    pub(super) forward_refused: AtomicBool,
 }
 
 impl Peer {
+    pub(super) fn note_saw_remote_listener(&self) {
+        self.wanted.saw_remote_listener.store(true, Ordering::SeqCst);
+    }
+
+    pub(super) fn set_forward_refused(&self, refused: bool) {
+        self.wanted.forward_refused.store(refused, Ordering::SeqCst);
+    }
+
+    pub(super) fn is_forward_refused(&self) -> bool {
+        self.wanted.forward_refused.load(Ordering::SeqCst)
+    }
+
+    /// Whether `remote_tokens_settled` should skip multi-second `TOKEN_REREADS`: the previous
+    /// attempt already saw no daemon listening and this fresh read still sees neither a peer token
+    /// nor a recorded listener.
+    pub(super) fn should_skip_token_rereads(&self, peer_token: &Option<String>) -> bool {
+        peer_token.is_none()
+            && self.is_forward_refused()
+            && self.remote_listen.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+    }
+
+    /// True when this remote is known to write a listener record / peer token when its daemon is
+    /// up and a fresh SSH read just confirmed neither exists yet: skip the doomed tunnel upgrade
+    /// ("Handshake not finished") and redundant listener reread.
+    pub(super) fn known_remote_daemon_down(&self, kept: bool, peer_token: &Option<String>) -> bool {
+        !kept
+            && peer_token.is_none()
+            && self.wanted.saw_remote_listener.load(Ordering::SeqCst)
+            && self.remote_listen.lock().unwrap_or_else(|e| e.into_inner()).is_none()
+    }
+
+    /// Tokens to carry into a repointed SSH attempt after `reread_listener` found a moved port.
+    /// Reuses only fresh tokens with a peer token; when the daemon just started (peer_token was
+    /// None or cached from an earlier run), drops cached tokens so the next dial reads fresh ones
+    /// instead of handshaking as Web and tearing down for a stale token.
+    pub(super) fn repoint_tokens(
+        &self,
+        token: String,
+        peer_token: Option<String>,
+        kept: bool,
+    ) -> Option<(super::tokens::Tokens, bool)> {
+        if !kept && peer_token.is_some() {
+            Some(((token, peer_token), false))
+        } else {
+            self.read_tokens.forget();
+            None
+        }
+    }
+
+    /// `remote_tokens`, read again (`TOKEN_REREADS`) while the remote has no peer token yet. Skips
+    /// rereads when the previous attempt already saw no daemon listening and neither a peer token
+    /// nor a recorded listener exists yet.
+    pub(super) async fn remote_tokens_settled(&self) -> Result<(String, Option<String>), String> {
+        const STOPPED: &str = "peer stopped";
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(STOPPED.to_owned());
+        }
+        let mut tokens = self.remote_tokens().await?;
+        if !self.should_skip_token_rereads(&tokens.1) {
+            for wait in super::TOKEN_REREADS {
+                if tokens.1.is_some() {
+                    break;
+                }
+                if !self.reread_wait(wait).await {
+                    return Err(STOPPED.to_owned());
+                }
+                tokens = self.remote_tokens().await?;
+            }
+        }
+        self.read_tokens.keep(&tokens);
+        Ok(tokens)
+    }
+
     /// A sleep or network change sends an attempt now: remember when, for `reconnect_took`.
     fn reconnect_started(&self, cause: &'static str) {
         *self.wanted.reconnect_at.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -296,12 +376,19 @@ impl Peer {
     /// ever less often, not once per `WANTED_CAP` for as long as the asks last.
     pub(super) async fn wait_backoff_after(&self, delay: Duration, failures: u32) -> BackoffWait {
         let started = Instant::now();
-        // Failures in the first `Backoff::WANTED_FAST_OUTAGE` of an outage do not grow the bound.
+        // Failures in the first `Backoff::WANTED_FAST_OUTAGE` of an outage do not grow the bound,
+        // unless SSH logged in and proved no acpmux daemon is listening (`forward_refused`): the
+        // network is up, so after `WANTED_FAST_FAILURES` quick retries the bound grows smoothly to
+        // `WANTED_SLOW_CAP` instead of spawning SSH every second for three minutes.
         let down_for = self
             .link()
             .down_since
             .map(|at| Duration::from_millis(crate::store::now_ms().saturating_sub(at)));
-        let failures = Backoff::outage_failures(failures, down_for);
+        let failures = if self.is_forward_refused() {
+            failures
+        } else {
+            Backoff::outage_failures(failures, down_for)
+        };
         let cap = Backoff::wanted_cap(failures);
         let wanted = Backoff::wanted_after(delay, crate::peer_link::jitter(), failures);
         // After a refused ssh login no ask shortens the wait: a chat that keeps asking would

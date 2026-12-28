@@ -497,7 +497,7 @@ impl Hub {
         list.mark_top_level(self, params)?;
         list.mark_active(self, params)?;
         let text = |row: &Unbuilt| list.text(self, row, with_tools);
-        super::list_guard::bounded(list.rows(), text, params, budget)
+        super::list_guard::bounded_in(list.rows(), text, params, budget, reach.is_own())
     }
 }
 
@@ -522,7 +522,10 @@ impl Hub {
         }
         let cursor = match params.get("cursor") {
             None | Some(Value::Null) => None,
-            Some(_) => Some(super::session_pages::hash_cursor(params)?),
+            Some(_) => Some(
+                super::session_pages::hash_cursor(params)
+                    .or_else(|| super::session_pages::own_hash_cursor(params))?,
+            ),
         };
         let states = if reach.is_own() { HashMap::new() } else { self.peer_link_states() };
         let list = ListRows { rows: Vec::new(), states };
@@ -556,7 +559,8 @@ impl Hub {
             }
             if !ended || complete {
                 let more = !ended || (complete && page.len() < rows.len());
-                let next = more.then(|| format!("h{:032x}", last.unwrap_or_default()));
+                let prefix = super::session_pages::byte_cursor_prefix(reach.is_own());
+                let next = more.then(|| format!("{prefix}{:032x}", last.unwrap_or_default()));
                 let next = next.map(|next| Value::String(next).to_string());
                 return Some(super::list_guard::page_text(next, &page));
             }
@@ -808,7 +812,10 @@ fn plain_whole(params: &Value) -> bool {
     };
     let cursor_ok = match params.get("cursor") {
         None | Some(Value::Null) => true,
-        Some(_) => super::session_pages::hash_cursor(params).is_some(),
+        Some(_) => {
+            super::session_pages::hash_cursor(params).is_some()
+                || super::session_pages::own_hash_cursor(params).is_some()
+        }
     };
     cursor_ok
         && ["peer", "status", "localOnly", "topLevelOnly", "activeOnly", "excludeStatus"]
