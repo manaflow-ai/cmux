@@ -635,7 +635,7 @@ fn link_main(args: &[OsString]) -> Result<()> {
                 "acpmux codex-link: shared Codex app-server unavailable ({error:#}); \
                  running this chat's own"
             );
-            drop(runtime);
+            drop(rt);
             Err(exec_own(&program, &launch))
         }
     }
