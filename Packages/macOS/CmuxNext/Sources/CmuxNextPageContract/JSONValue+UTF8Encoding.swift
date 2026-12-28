@@ -11,14 +11,14 @@ public extension JSONValue {
     private static let falseBytes: [UInt8] = Array("false".utf8)
 
     /// Encodes this value directly into compact UTF-8 JSON bytes in a single buffer.
-    nonisolated func compactUTF8Data(sortedKeys: Bool = true) -> Data {
+    nonisolated func utf8JSONData(sortedKeys: Bool = true) -> Data {
         var bytes: [UInt8] = []
         bytes.reserveCapacity(128)
-        appendCompactUTF8(to: &bytes, sortedKeys: sortedKeys)
+        appendUTF8JSON(to: &bytes, sortedKeys: sortedKeys)
         return Data(bytes)
     }
 
-    private nonisolated func appendCompactUTF8(to bytes: inout [UInt8], sortedKeys: Bool) {
+    private nonisolated func appendUTF8JSON(to bytes: inout [UInt8], sortedKeys: Bool) {
         switch self {
         case .null:
             bytes.append(contentsOf: Self.nullBytes)
@@ -38,7 +38,7 @@ public extension JSONValue {
             for item in items {
                 if !first { bytes.append(0x2C) }
                 first = false
-                item.appendCompactUTF8(to: &bytes, sortedKeys: sortedKeys)
+                item.appendUTF8JSON(to: &bytes, sortedKeys: sortedKeys)
             }
             bytes.append(0x5D)
         case .object(let members):
@@ -50,7 +50,7 @@ public extension JSONValue {
                     first = false
                     Self.appendQuotedUTF8(key, to: &bytes)
                     bytes.append(0x3A)
-                    value.appendCompactUTF8(to: &bytes, sortedKeys: true)
+                    value.appendUTF8JSON(to: &bytes, sortedKeys: true)
                 }
             } else {
                 for (key, value) in members {
@@ -58,7 +58,7 @@ public extension JSONValue {
                     first = false
                     Self.appendQuotedUTF8(key, to: &bytes)
                     bytes.append(0x3A)
-                    value.appendCompactUTF8(to: &bytes, sortedKeys: false)
+                    value.appendUTF8JSON(to: &bytes, sortedKeys: false)
                 }
             }
             bytes.append(0x7D)

@@ -181,7 +181,7 @@ public enum JSONValue: Sendable, Hashable, Codable {
 
     /// Single-line JSON text with sorted keys.
     public var compactText: String {
-        String(decoding: compactUTF8Data(sortedKeys: true), as: UTF8.self)
+        String(decoding: utf8JSONData(sortedKeys: true), as: UTF8.self)
     }
 
     /// Appends ``compactText`` to `out` (one buffer, linear in the output size).

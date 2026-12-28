@@ -13,8 +13,8 @@ struct JSONValueCompactUTF8ParityTests {
         var rendered = ""
         value.appendCompactText(to: &rendered)
         #expect(value.compactText == rendered)
-        let parsedSorted = try CmuxNextSettings.JSONValue.parse(value.compactUTF8Data(sortedKeys: true))
-        let parsedUnsorted = try CmuxNextSettings.JSONValue.parse(value.compactUTF8Data(sortedKeys: false))
+        let parsedSorted = try CmuxNextSettings.JSONValue.parse(value.utf8JSONData(sortedKeys: true))
+        let parsedUnsorted = try CmuxNextSettings.JSONValue.parse(value.utf8JSONData(sortedKeys: false))
         #expect(parsedSorted == value)
         #expect(parsedUnsorted == value)
     }

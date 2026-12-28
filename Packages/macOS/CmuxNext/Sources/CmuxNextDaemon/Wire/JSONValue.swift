@@ -138,19 +138,19 @@ public enum JSONValue: Sendable, Hashable, Codable {
     private static let falseBytes: [UInt8] = Array("false".utf8)
 
     /// Encodes this value directly into compact UTF-8 JSON bytes without `JSONEncoder`.
-    public func compactUTF8Data(sortedKeys: Bool = false) -> Data {
+    public func utf8JSONData(sortedKeys: Bool = false) -> Data {
         var bytes: [UInt8] = []
         bytes.reserveCapacity(128)
-        appendCompactUTF8(to: &bytes, sortedKeys: sortedKeys)
+        appendUTF8JSON(to: &bytes, sortedKeys: sortedKeys)
         return Data(bytes)
     }
 
     /// Decodes `type` directly from this value's UTF-8 JSON bytes using the thread-local `JSONCoders` decoder.
     public func decode<T: Decodable>(_ type: T.Type) throws -> T {
-        try JSONCoders.decode(type, from: compactUTF8Data(sortedKeys: false))
+        try JSONCoders.decode(type, from: utf8JSONData(sortedKeys: false))
     }
 
-    private func appendCompactUTF8(to bytes: inout [UInt8], sortedKeys: Bool) {
+    private func appendUTF8JSON(to bytes: inout [UInt8], sortedKeys: Bool) {
         switch self {
         case .null: bytes.append(contentsOf: Self.nullBytes)
         case .bool(let value): bytes.append(contentsOf: value ? Self.trueBytes : Self.falseBytes)
@@ -168,7 +168,7 @@ public enum JSONValue: Sendable, Hashable, Codable {
             for item in items {
                 if !first { bytes.append(0x2C) }
                 first = false
-                item.appendCompactUTF8(to: &bytes, sortedKeys: sortedKeys)
+                item.appendUTF8JSON(to: &bytes, sortedKeys: sortedKeys)
             }
             bytes.append(0x5D)
         case .object(let members):
@@ -180,7 +180,7 @@ public enum JSONValue: Sendable, Hashable, Codable {
                     first = false
                     JSONCoders.appendJSONString(key, to: &bytes)
                     bytes.append(0x3A)
-                    value.appendCompactUTF8(to: &bytes, sortedKeys: true)
+                    value.appendUTF8JSON(to: &bytes, sortedKeys: true)
                 }
             } else {
                 for (key, value) in members {
@@ -188,7 +188,7 @@ public enum JSONValue: Sendable, Hashable, Codable {
                     first = false
                     JSONCoders.appendJSONString(key, to: &bytes)
                     bytes.append(0x3A)
-                    value.appendCompactUTF8(to: &bytes, sortedKeys: false)
+                    value.appendUTF8JSON(to: &bytes, sortedKeys: false)
                 }
             }
             bytes.append(0x7D)

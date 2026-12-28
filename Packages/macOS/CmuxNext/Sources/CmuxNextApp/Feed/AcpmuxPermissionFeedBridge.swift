@@ -181,7 +181,7 @@ final class AcpmuxPermissionFeedBridge {
                 backoff.reset()
                 Task { await self.recoverPending() }
             } else if let waiter = replies.removeValue(forKey: id) {
-                waiter.resume(returning: message["error"] == nil ? (message["result"]?.objectValue.map(JSONValue.object) ?? .object([:])).compactUTF8Data(sortedKeys: false) : nil)
+                waiter.resume(returning: message["error"] == nil ? (message["result"]?.objectValue.map(JSONValue.object) ?? .object([:])).utf8JSONData(sortedKeys: false) : nil)
             }
             return
         }
