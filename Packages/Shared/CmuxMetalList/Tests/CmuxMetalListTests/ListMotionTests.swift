@@ -206,9 +206,10 @@ import Testing
         let bottom: CGFloat = 874 - (83.5 + 68)
         let at = { (y: CGFloat) in ListDragMath.autoscrollVelocity(pointerY: y, visibleTop: 116, visibleBottom: bottom,
                                                                     band: band) }
-        // Where the UIKit list had not moved yet, the Metal list scrolled at 350-440 pt/s.
+        // Where the UIKit list had not moved yet, the Metal list scrolled at 350-440 pt/s. The band now begins 55 pt
+        // above the visible bottom (722.5 here), where the UIKit list began on a replayed path.
         #expect(at(663) == 0)
-        #expect(at(668) == 0)
+        #expect(at(667) == 0)
         #expect(at(680) > 0)
         // The top band is unchanged.
         #expect(abs(at(116 + 40) - -700) < 0.001)
