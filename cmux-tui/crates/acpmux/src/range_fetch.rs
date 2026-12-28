@@ -251,7 +251,7 @@ async fn head_stream(
 ) -> Result<u64> {
     // A server that does not even answer by the judging point is slow: ranges read it all.
     let request = client.get(url).header(reqwest::header::RANGE, "bytes=0-").send();
-    let Ok(Ok(mut resp)) = crate::timeout(adaptive.after, request).await else {
+    let Ok(Ok(mut resp)) = tokio::time::timeout(adaptive.after, request).await else {
         return Ok(0);
     };
     if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -269,7 +269,7 @@ async fn head_stream(
         } else {
             adaptive.after.saturating_sub(started.elapsed()).max(Duration::from_millis(1))
         };
-        let chunk = match crate::timeout(wait, resp.chunk()).await {
+        let chunk = match tokio::time::timeout(wait, resp.chunk()).await {
             Ok(Ok(Some(chunk))) => chunk,
             Err(_) if !judged => {
                 judged = true;
@@ -303,7 +303,7 @@ async fn stream_to(mut resp: reqwest::Response, part: &Path, offset: u64) -> Res
     file.seek(std::io::SeekFrom::Start(offset)).await?;
     let mut written = 0u64;
     loop {
-        match crate::timeout(STALL, resp.chunk()).await {
+        match tokio::time::timeout(STALL, resp.chunk()).await {
             Err(_) => bail!("no bytes for {}s", STALL.as_secs()),
             Ok(Err(e)) => return Err(e.into()),
             Ok(Ok(None)) => break,
@@ -419,7 +419,7 @@ async fn stream_to_counting(
         let mut file = tokio::fs::OpenOptions::new().write(true).truncate(false).open(part).await?;
         file.seek(std::io::SeekFrom::Start(offset)).await?;
         loop {
-            match crate::timeout(STALL, resp.chunk()).await {
+            match tokio::time::timeout(STALL, resp.chunk()).await {
                 Err(_) => bail!("no bytes for {}s", STALL.as_secs()),
                 Ok(Err(e)) => return Err(e.into()),
                 Ok(Ok(None)) => break,

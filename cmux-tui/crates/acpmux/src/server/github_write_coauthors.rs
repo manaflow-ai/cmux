@@ -443,7 +443,7 @@ async fn read_pr(call: &Call, repo: &str, number: u64) -> Option<Pr> {
     }
     let mut cmd = tokio::process::Command::from(std_cmd);
     cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
-    let out = crate::timeout(READ_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    let out = tokio::time::timeout(READ_TIMEOUT, cmd.output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;
     }

@@ -452,7 +452,7 @@ async fn connect(endpoint: &Endpoint, token: &str) -> Result<Socket, (i64, Strin
         "authorization",
         format!("Bearer {token}").parse().map_err(|_| (AUTH_REQUIRED, endpoint.signed_out()))?,
     );
-    match crate::timeout(Duration::from_secs(20), crate::happy_dial::connect_ws(req)).await {
+    match tokio::time::timeout(Duration::from_secs(20), crate::happy_dial::connect_ws(req)).await {
         Err(_) => Err((-32603, format!("UniiChat: {} did not answer in 20 s", endpoint.host))),
         Ok(Err(tokio_tungstenite::tungstenite::Error::Http(r)))
             if matches!(r.status().as_u16(), 401 | 403) =>
@@ -502,7 +502,7 @@ async fn say(
 async fn joined(ws: &mut Socket, endpoint: &Endpoint) -> Result<bool, (i64, String)> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     loop {
-        let next = crate::timeout_at(deadline, ws.next())
+        let next = tokio::time::timeout_at(deadline, ws.next())
             .await
             .map_err(|_| (-32603, format!("UniiChat: {} sent no chat in 20 s", endpoint.host)))?;
         match next {
@@ -584,7 +584,7 @@ async fn run_prompt(
                     return Ok("cancelled");
                 }
             }
-            next = crate::timeout(if cancelled { Duration::from_secs(5) } else { quiet }, ws.next()) => {
+            next = tokio::time::timeout(if cancelled { Duration::from_secs(5) } else { quiet }, ws.next()) => {
                 match next {
                     Err(_) if cancelled => return Ok("cancelled"),
                     Ok(Some(Ok(Message::Text(t)))) => {

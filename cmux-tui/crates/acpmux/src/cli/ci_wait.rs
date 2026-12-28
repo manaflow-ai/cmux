@@ -380,7 +380,7 @@ impl Reader {
         let params = json!({"path": path.trim_start_matches('/'), "freshSecs": DAEMON_FRESH_SECS});
         // Every daemon read is bounded like a direct request: `ci wait` is no one-shot call, so the
         // client's own call has no deadline, and a wedged daemon would hold the wait past --timeout.
-        let reply = match crate::timeout(self.daemon_timeout, daemon(params)).await {
+        let reply = match tokio::time::timeout(self.daemon_timeout, daemon(params)).await {
             Ok(Ok(reply)) => reply,
             Err(_) => {
                 return DaemonAnswer::Direct(format!(
@@ -503,7 +503,7 @@ impl Reader {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .kill_on_drop(true);
-        let output = crate::timeout(REQUEST_TIMEOUT, command.output())
+        let output = tokio::time::timeout(REQUEST_TIMEOUT, command.output())
             .await
             .map_err(|_| anyhow!("gh api {path}: no answer within {}s", REQUEST_TIMEOUT.as_secs()))?
             .with_context(|| {
@@ -775,7 +775,8 @@ async fn run_bounded(program: &str, args: &[&str], dir: Option<&Path>) -> Option
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
-    let output = crate::timeout(Duration::from_secs(10), command.output()).await.ok()?.ok()?;
+    let output =
+        tokio::time::timeout(Duration::from_secs(10), command.output()).await.ok()?.ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
@@ -814,7 +815,7 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     // The daemon reads github.com only; a named API (GitHub Enterprise) reads directly.
     let daemon = match named_api {
         Some(_) => None,
-        None => crate::timeout(DAEMON_CONNECT_TIMEOUT, crate::daemon::connect_running())
+        None => tokio::time::timeout(DAEMON_CONNECT_TIMEOUT, crate::daemon::connect_running())
             .await
             .ok()
             .and_then(|connected| connected.ok())

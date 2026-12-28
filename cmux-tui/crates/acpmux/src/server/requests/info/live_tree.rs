@@ -12,7 +12,7 @@ pub(super) async fn read(cwd: &Path) -> Value {
     let root = std::env::var_os("LIVETREE_ROOT")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| "/work/livetree".into());
-    let result = crate::timeout(Duration::from_secs(2), read_at(&root, cwd)).await;
+    let result = tokio::time::timeout(Duration::from_secs(2), read_at(&root, cwd)).await;
     match result {
         Ok(Ok(value)) => value,
         _ => json!({"available": false}),

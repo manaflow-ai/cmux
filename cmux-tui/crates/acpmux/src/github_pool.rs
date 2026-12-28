@@ -617,7 +617,8 @@ async fn read_pool() -> Option<Readings> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let out = crate::timeout(std::time::Duration::from_secs(10), gh.output()).await.ok()?.ok()?;
+    let out =
+        tokio::time::timeout(std::time::Duration::from_secs(10), gh.output()).await.ok()?.ok()?;
     if !out.status.success() {
         return None;
     }

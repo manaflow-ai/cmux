@@ -132,7 +132,7 @@ impl Hub {
         }
         if let Some(child) = session.child.lock().await.take() {
             if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
-                let _ = crate::timeout(
+                let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(500),
                     child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})),
                 )

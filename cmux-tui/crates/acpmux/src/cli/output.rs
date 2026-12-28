@@ -29,7 +29,7 @@ pub(crate) async fn before_deadline<T>(
     future: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
     match deadline {
-        Some(deadline) => crate::timeout_at(deadline, future).await.map_err(|_| {
+        Some(deadline) => tokio::time::timeout_at(deadline, future).await.map_err(|_| {
             crate::errors::AppError::timeout("prompt deadline passed").with_session(id)
         })?,
         None => future.await,
@@ -75,7 +75,7 @@ where
 {
     let mut pause = Duration::from_millis(50);
     loop {
-        let error = match crate::timeout_at(deadline, dial()).await {
+        let error = match tokio::time::timeout_at(deadline, dial()).await {
             Ok(Ok(client)) => return Ok(client),
             Ok(Err(e)) => e,
             Err(_) => anyhow!("no daemon answered by the deadline"),
@@ -1092,7 +1092,7 @@ async fn timed_out(
         return crate::errors::AppError::timeout(text).with_session(id).into();
     }
     let _ = client.notify(method::SESSION_CANCEL, json!({"sessionId": id})).await;
-    let _ = crate::timeout(std::time::Duration::from_millis(2500), turn).await;
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), turn).await;
     let text = format!("turn cancelled after {secs}s");
     crate::errors::AppError::timeout(text).with_session(id).into()
 }

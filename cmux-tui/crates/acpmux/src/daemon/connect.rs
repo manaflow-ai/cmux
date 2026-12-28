@@ -59,7 +59,7 @@ where
     while tokio::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if let Ok(Ok(value)) = crate::timeout(left.max(HANDOVER_RETRY), connect()).await {
+        if let Ok(Ok(value)) = tokio::time::timeout(left.max(HANDOVER_RETRY), connect()).await {
             return Some(value);
         }
         if !starting() {
@@ -90,7 +90,7 @@ where
     let first = if keeper_without_daemon(current_home) {
         None
     } else {
-        Some(crate::timeout(DIAL_BOUND, connect()).await)
+        Some(tokio::time::timeout(DIAL_BOUND, connect()).await)
     };
     if let Some(Ok(Ok(value))) = first {
         return Ok(value);
@@ -263,7 +263,7 @@ where
         // wedged; fallback is `not_ready` (no lock held) or the lock-holder wait loop.
         #[cfg(unix)]
         let dialed = tokio::time::Instant::now();
-        let error = match crate::timeout(post_start_bound, connect()).await {
+        let error = match tokio::time::timeout(post_start_bound, connect()).await {
             Ok(Ok(c)) => return Ok(c),
             Ok(Err(e)) => e,
             Err(_) => {
@@ -311,7 +311,7 @@ where
                 }
                 tokio::time::sleep(timing.retry_delay).await;
                 // Bounded: the holder may be the hung one, whose queue nobody accepts from.
-                if let Ok(Ok(c)) = crate::timeout(timing.probe_bound, connect()).await {
+                if let Ok(Ok(c)) = tokio::time::timeout(timing.probe_bound, connect()).await {
                     return Ok(c);
                 }
             }
@@ -327,7 +327,7 @@ where
         // to `wait_on_holder_in` so the stall bound and client deadline apply.
         #[cfg(unix)]
         let dialed = tokio::time::Instant::now();
-        match crate::timeout(timing.probe_bound, connect()).await {
+        match tokio::time::timeout(timing.probe_bound, connect()).await {
             Ok(Ok(c)) => return Ok(c),
             Ok(Err(_)) => {}
             Err(_) =>
@@ -395,7 +395,7 @@ where
     let mut said = began;
     loop {
         let Some(pid) = lock::live_holder_pid(&lock) else { return Ok(None) };
-        if let Ok(Ok(c)) = crate::timeout(bounds.probe, connect()).await {
+        if let Ok(Ok(c)) = tokio::time::timeout(bounds.probe, connect()).await {
             return Ok(Some(c));
         }
         let now = tokio::time::Instant::now();
@@ -583,10 +583,11 @@ async fn holder_elsewhere_in(
     for socket in candidates {
         // timeout: hazard is a stopped (suspended) or wedged daemon that accepts and never answers
         // `initialize` or `MUX_STATUS`; fallback is skipping the candidate.
-        let Ok(Ok(client)) = crate::timeout(probe_bound, Client::connect(&socket)).await else {
+        let Ok(Ok(client)) = tokio::time::timeout(probe_bound, Client::connect(&socket)).await
+        else {
             continue;
         };
-        let Ok(Ok(status)) = crate::timeout(
+        let Ok(Ok(status)) = tokio::time::timeout(
             probe_bound,
             client.request(crate::rpc::method::MUX_STATUS, serde_json::json!({})),
         )
@@ -682,7 +683,7 @@ pub(super) async fn start_daemon_with(key: Option<zeroize::Zeroizing<String>>) -
     // busy machine never turns a slow but live daemon into a startup failure.
     let mut wait = std::pin::pin!(wait);
     loop {
-        match crate::timeout(START_BUDGET, &mut wait).await {
+        match tokio::time::timeout(START_BUDGET, &mut wait).await {
             Ok(read) => return Ok(read?),
             Err(_)
                 if lock_has_live_holder(&home().join("daemon.lock"))

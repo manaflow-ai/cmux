@@ -87,7 +87,7 @@ async fn collect(
         .map_err(std::io::Error::other)?
     };
     let work = async { tokio::try_join!(capture(stdout, tail), capture(stderr, true), wait) };
-    let (out, err, status) = crate::timeout(limit + Duration::from_secs(1), work)
+    let (out, err, status) = tokio::time::timeout(limit + Duration::from_secs(1), work)
         .await
         .map_err(|_| RpcError::internal("GitHub read exceeded its deadline"))?
         .map_err(|e| RpcError::internal(e.to_string()))?;

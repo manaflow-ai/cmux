@@ -136,10 +136,10 @@ impl Capture {
         let within = Duration::from_millis(250);
         match &mut self {
             Self::Stderr(task) => {
-                crate::timeout(within, task).await.ok().and_then(Result::ok).flatten()
+                tokio::time::timeout(within, task).await.ok().and_then(Result::ok).flatten()
             }
             Self::Set(set) => {
-                let set = crate::timeout(within, set.wait_for(Option::is_some)).await;
+                let set = tokio::time::timeout(within, set.wait_for(Option::is_some)).await;
                 set.ok().and_then(Result::ok).and_then(|s| (*s).flatten())
             }
         }

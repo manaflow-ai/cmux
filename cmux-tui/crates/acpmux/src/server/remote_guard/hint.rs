@@ -99,7 +99,7 @@ async fn start_on(
         ))
         .with_data(json!({"reason": "peer_start_timeout", "host": peer.name}))
     };
-    let result = crate::timeout(budget, peer.request_on(method, p, link))
+    let result = tokio::time::timeout(budget, peer.request_on(method, p, link))
         .await
         .map_err(|_| start_timeout())?;
     // `Peer::send_request` gives session/new this same budget, and a timeout polls its inner
