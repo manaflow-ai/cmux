@@ -215,7 +215,7 @@ where
     let header =
         Header { v: VERSION, owner: String::new(), target: unused, broker: None, dial: Some(dial) };
     let sent = tokio::task::spawn_blocking(move || {
-        let handed = send_dial(&conn, &header, &cli, &pending);
+        let handed = send_dial(&conn, &header, &cli, &pending, HEADER_WAIT.min(wait));
         (conn, cli, pending, handed)
     })
     .await;
@@ -302,12 +302,14 @@ enum Handed {
     Partly(String),
 }
 
-/// Send `header` with the client's connection `cli` attached (`SCM_RIGHTS`), then `pending`.
+/// Send `header` with the client's connection `cli` attached (`SCM_RIGHTS`), then `pending`; no
+/// write waits longer than `write_wait`.
 fn send_dial(
     conn: &std::os::unix::net::UnixStream,
     header: &Header,
     cli: &std::os::unix::net::UnixStream,
     pending: &[u8],
+    write_wait: Duration,
 ) -> Handed {
     use std::io::Write as _;
     use std::os::fd::AsRawFd as _;
@@ -320,7 +322,7 @@ fn send_dial(
         return Handed::Not(format!("the dial header is {} bytes", line.len()));
     }
     let blocking =
-        conn.set_nonblocking(false).and_then(|()| conn.set_write_timeout(Some(HEADER_WAIT)));
+        conn.set_nonblocking(false).and_then(|()| conn.set_write_timeout(Some(write_wait)));
     if let Err(e) = blocking {
         return Handed::Not(e.to_string());
     }
