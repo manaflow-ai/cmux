@@ -6,8 +6,6 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock, mpsc::Sender};
 
-#[cfg(test)]
-use base64::Engine as _;
 use cmux_tui_core::{BrowserFrame, Rect, SurfaceId};
 use ghostty_vt::{KittyImage, KittyImageFormat, KittyPlacement};
 
@@ -22,14 +20,14 @@ use encode::{
     append_delete_image, append_delete_placement, append_place_image, append_transmit_image,
 };
 pub(crate) use encode::{processing_fence_id, processing_fence_stack};
-#[cfg(test)]
-pub use probe::StartupTerminalInput;
 pub(crate) use probe::finish_startup_input;
+#[cfg(all(test, not(unix)))]
+use probe::write_terminal_probe_queries;
 #[cfg(test)]
 use probe::{
     FALLBACK_CELL_PIXELS, cell_pixels_from_terminal_size, cell_pixels_from_window_size,
     parse_incomplete_input_lossy, parse_pending_input, parse_terminal_probe, resolve_cell_pixels,
-    split_pending_input, terminal_probe_complete, write_terminal_probe_queries,
+    split_pending_input, terminal_probe_complete,
 };
 pub use probe::{detect_cell_pixels, probe_terminal};
 
@@ -120,9 +118,10 @@ impl GraphicData {
         match self {
             Self::Base64(encoded) => Cow::Borrowed(encoded),
             Self::BrowserFrame(frame) => Cow::Borrowed(&frame.data_b64),
-            Self::Bytes(bytes) => {
-                Cow::Owned(base64::engine::general_purpose::STANDARD.encode(bytes))
-            }
+            Self::Bytes(bytes) => Cow::Owned(base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                bytes,
+            )),
         }
     }
 }

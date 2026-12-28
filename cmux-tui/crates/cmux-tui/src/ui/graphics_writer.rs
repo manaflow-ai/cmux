@@ -25,8 +25,6 @@ mod output;
 
 #[cfg(test)]
 use fence::ClosureProcessingFence;
-#[cfg(test)]
-use fence::INCOMPLETE_GRAPHICS_RESPONSE_GRACE;
 use fence::ProcessingFence;
 pub use fence::{GraphicsFenceWaiter, GraphicsResponseFilter, graphics_fence_channel};
 #[cfg(unix)]
@@ -40,8 +38,6 @@ use output::{
     multipart_state_after_complete_commands, next_graphics_write_end,
 };
 
-#[cfg(test)]
-use super::graphics::processing_fence;
 use super::graphics::{
     GraphicPlacement, GraphicsState, processing_fence_id, processing_fence_stack,
 };
