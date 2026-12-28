@@ -13,6 +13,7 @@
 //! Names compare case-insensitively: a saved prompt replaces the settings prompt of the same
 //! name in the list, and a save of an existing name replaces it in place.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -156,7 +157,7 @@ pub fn list(path: &Path, settings: &[(String, String)]) -> Vec<Prompt> {
             });
         }
     }
-    rows.sort_by(|a, b| {
+    rows.sort_by_erased(|a, b| {
         a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name))
     });
     rows

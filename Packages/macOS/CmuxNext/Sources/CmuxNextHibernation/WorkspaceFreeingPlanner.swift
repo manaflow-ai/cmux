@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextCompat
 public import Foundation
 
 /// Which terminals of hibernated workspaces end their shell, and when to look again
@@ -41,10 +41,10 @@ public nonisolated struct WorkspaceFreeingPlanner: Sendable {
         ///   - idleMinutes: one day by default.
         ///   - agents: on by default (showing the tab resumes the session).
         ///   - runningCommands: `never` by default (ending a program the person started is not ours to do silently).
-        public init(enabled: Bool = WorkspaceHibernationSettings.freeingEnabledDefault,
-                    idleMinutes: Double = WorkspaceHibernationSettings.freeingIdleMinutesDefault,
-                    agents: Bool = WorkspaceHibernationSettings.freeingAgentsDefault,
-                    runningCommands: WorkspaceFreeingRunningCommandsSetting = WorkspaceHibernationSettings.freeingRunningCommandsDefault) {
+        public init(enabled: Bool = WorkspaceHibernationSettings.defaultValues.freeingEnabled,
+                    idleMinutes: Double = WorkspaceHibernationSettings.defaultValues.freeingIdleMinutes,
+                    agents: Bool = WorkspaceHibernationSettings.defaultValues.freeingAgents,
+                    runningCommands: WorkspaceFreeingRunningCommandsSetting = WorkspaceHibernationSettings.defaultValues.freeingRunningCommands) {
             self.enabled = enabled
             self.idleMinutes = idleMinutes
             self.agents = agents

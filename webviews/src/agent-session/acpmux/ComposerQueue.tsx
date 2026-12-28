@@ -1419,7 +1419,10 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (event.key !== "Enter" || !event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
       const target = event.target as Element | null;
       if (isEditableTarget(target)) return;
-      if (target?.closest(`[role="dialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)) return;
+      if (
+        target?.closest(`[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], ${OPEN_ASK_SELECTOR}`)
+      )
+        return;
       const doc = target?.ownerDocument ?? view.document;
       if (hasOpenAsk(listRef.current, doc)) return;
       if (queueActions.current.stopAndSend()) event.preventDefault();

@@ -23,6 +23,7 @@ import { MOTION_EASE_OUT, MOTION_EASE_SEND, MOTION_MS } from "../../../motion/sc
 import { experimentArm } from "../../../experiments/experiment";
 import { motionMode } from "../../../ui/motion/motionMode";
 import { motionToken } from "../../../ui/motion/motionTokens";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
 import { copyText, mix, mixRect, overlayLayer, radiusOf, rectOf, span, type Rect } from "./sendMorph";
@@ -240,7 +241,7 @@ class Unpop {
     this.draw(0);
     const step = (time: number) => {
       if (this.done) return;
-      if (!editor.isConnected || this.ended) return this.land();
+      if (!editor.isConnected || this.ended || isPageHidden(editor.ownerDocument)) return this.land();
       // Each frame further along than the last, even one whose timestamp is from before play.
       elapsed = Math.min(this.duration, Math.max(time - started, elapsed + FRAME_MS));
       clock.currentTime = elapsed;

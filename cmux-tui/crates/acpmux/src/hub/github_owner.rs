@@ -20,6 +20,7 @@
 
 use super::{Hub, Session};
 use crate::server::Conn;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
@@ -103,7 +104,7 @@ fn ranked<T>(list: &VecDeque<Owner<T>>, open: impl Fn(&T) -> bool, now_ms: u64) 
         .enumerate()
         .filter_map(|(i, o)| o.link.upgrade().filter(|c| open(c)).map(|c| (i, &o.record, c)))
         .collect();
-    live.sort_by_key(|(i, r, _)| (r.stalled(now_ms), r.failures, std::cmp::Reverse(*i)));
+    live.sort_by_key_erased(|(i, r, _)| (r.stalled(now_ms), r.failures, std::cmp::Reverse(*i)));
     live.into_iter().map(|(_, _, c)| c).collect()
 }
 
@@ -205,7 +206,7 @@ impl Hub {
                 (r.stalled(now), r.failures, std::cmp::Reverse(i), row)
             })
             .collect();
-        rows.sort_by_key(|r| (r.0, r.1, r.2));
+        rows.sort_by_key_erased(|r| (r.0, r.1, r.2));
         rows.into_iter().map(|r| r.3).collect()
     }
 

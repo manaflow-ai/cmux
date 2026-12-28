@@ -2,6 +2,7 @@
 //! range. Only those days are visited (`BTreeMap::range`), so a read costs the session-days in
 //! range. A range is whole UTC days: a bucket counts when its day overlaps `[since, until]`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -257,7 +258,7 @@ pub(crate) fn fold(state: &State, q: &LedgerQuery, person: &str) -> (LedgerReply
         .collect();
     // Ranked by cost before the cut, as the rollups are: a page of the top `limit` never drops
     // the biggest spender for a newer, cheaper chat. Ties go to the newer chat.
-    out_rows.sort_by(|a, b| {
+    out_rows.sort_by_erased(|a, b| {
         b.totals
             .cost_usd
             .partial_cmp(&a.totals.cost_usd)
@@ -280,7 +281,7 @@ pub(crate) fn fold(state: &State, q: &LedgerQuery, person: &str) -> (LedgerReply
                 Rollup { totals: acc.done(), key, label }
             })
             .collect();
-        list.sort_by(|a, b| {
+        list.sort_by_erased(|a, b| {
             b.totals
                 .cost_usd
                 .partial_cmp(&a.totals.cost_usd)

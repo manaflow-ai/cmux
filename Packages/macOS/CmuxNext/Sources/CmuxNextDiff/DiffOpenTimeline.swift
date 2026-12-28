@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 
 /// The diff tabs' open timeline for the instant-surfaces bench (`diff_right`,
 /// scripts/cmux-next/instant-new-surfaces-bench.py): the page calls `cmux.diff.shown {marks, files,

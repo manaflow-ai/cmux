@@ -1,6 +1,7 @@
 //! Values out of what a command or an app prints: `use`'s env and streaming mask.
 
 use super::*;
+use cmux_tui_core::sort::SliceSortErased as _;
 
 /// Replaces every occurrence of `values` in `text` with [`MASK`].
 pub(in crate::cli) fn mask_text(text: &str, values: &[&str]) -> String {
@@ -39,7 +40,7 @@ impl Masker {
             .map(|v| Zeroizing::new(v.as_bytes().to_vec()))
             .collect();
         // Longest first, so a value that contains another masks whole.
-        needles.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        needles.sort_by_key_erased(|n| std::cmp::Reverse(n.len()));
         let keep = needles.first().map_or(0, |n| n.len() - 1);
         Self { needles, keep, pending: Zeroizing::new(Vec::new()) }
     }

@@ -51,16 +51,20 @@ pub fn reply_result(content_type: &str, body: &str, id: u64) -> Result<Value, Re
     }
     let messages = response_messages(content_type, body)
         .map_err(|_| Refusal::new("the server's reply is not JSON"))?;
-    let reply = messages
+    let mut reply = messages
         .into_iter()
         .find(|m| m.get("id").and_then(Value::as_u64) == Some(id))
         .ok_or_else(|| Refusal::new("the server sent no reply to the request"))?;
     if let Some(err) = reply.get("error") {
         let text = err.get("message").and_then(Value::as_str).unwrap_or("error");
-        let text: String = text.chars().take(200).collect();
-        return Err(Refusal(format!("the server answered with an error: {text}")));
+        let end = text.char_indices().nth(200).map_or(text.len(), |(i, _)| i);
+        let snippet = text.get(..end).unwrap_or(text);
+        return Err(Refusal(format!("the server answered with an error: {snippet}")));
     }
-    reply.get("result").cloned().ok_or_else(|| Refusal::new("the server's reply has no result"))
+    reply
+        .as_object_mut()
+        .and_then(|obj| obj.remove("result"))
+        .ok_or_else(|| Refusal::new("the server's reply has no result"))
 }
 
 /// The JSON messages from a complete response body, including any final SSE event.
@@ -159,17 +163,26 @@ fn flag_word(flag: &Flag) -> &'static str {
 /// What the card shows for each tool: name, kind, starting policy and screen flags. The tool's
 /// own description is not echoed (it is the server's text, T9).
 pub fn tool_report(tools: &[Value]) -> Vec<Value> {
-    tools
-        .iter()
-        .map(|t| {
-            let flags = screen_tool(t);
-            let kind = classify(t);
-            json!({
-                "name": t.get("name").and_then(Value::as_str).unwrap_or_default(),
-                "kind": kind_word(kind),
-                "policy": policy_word(default_policy(kind, !flags.is_empty())),
-                "flags": flags.iter().map(flag_word).collect::<Vec<_>>(),
-            })
-        })
-        .collect()
+    let mut out = Vec::with_capacity(tools.len());
+    for t in tools {
+        let flags = screen_tool(t);
+        let kind = classify(t);
+        let mut obj = serde_json::Map::with_capacity(4);
+        obj.insert(
+            "name".to_owned(),
+            Value::String(t.get("name").and_then(Value::as_str).unwrap_or_default().to_owned()),
+        );
+        obj.insert("kind".to_owned(), Value::String(kind_word(kind).to_owned()));
+        obj.insert(
+            "policy".to_owned(),
+            Value::String(policy_word(default_policy(kind, !flags.is_empty())).to_owned()),
+        );
+        let mut flag_values = Vec::with_capacity(flags.len());
+        for flag in &flags {
+            flag_values.push(Value::String(flag_word(flag).to_owned()));
+        }
+        obj.insert("flags".to_owned(), Value::Array(flag_values));
+        out.push(Value::Object(obj));
+    }
+    out
 }

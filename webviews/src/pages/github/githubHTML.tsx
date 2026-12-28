@@ -128,19 +128,24 @@ export function imageSource(url: string | null | undefined): string | undefined 
   }
 }
 
+const SRCSET_SEP_RE = /,\s+/;
+const WS_SPLIT_RE = /\s+/;
+const SRCSET_DESC_RE = /^\d+(\.\d+)?[wx]$/;
+const PIXEL_SIZE_RE = /^\d{1,4}$/;
+
 /** A `srcset`'s candidates kept only when every URL in it may load. */
 function imageSourceSet(value: string | null): string | undefined {
   if (!value) return undefined;
   const candidates = value
     // Candidates part at a comma and a space; a data URL's own comma has none after it.
-    .split(/,\s+/)
+    .split(SRCSET_SEP_RE)
     .map((candidate) => candidate.trim())
     .filter(Boolean);
   const kept: string[] = [];
   for (const candidate of candidates) {
-    const [url, descriptor, ...rest] = candidate.split(/\s+/);
+    const [url, descriptor, ...rest] = candidate.split(WS_SPLIT_RE);
     const source = imageSource(url);
-    if (!source || rest.length || (descriptor && !/^\d+(\.\d+)?[wx]$/.test(descriptor))) return undefined;
+    if (!source || rest.length || (descriptor && !SRCSET_DESC_RE.test(descriptor))) return undefined;
     kept.push(descriptor ? `${source} ${descriptor}` : source);
   }
   return kept.length ? kept.join(", ") : undefined;
@@ -148,7 +153,7 @@ function imageSourceSet(value: string | null): string | undefined {
 
 /** A width or height attribute as a number of pixels, nothing else. */
 function size(value: string | null): number | undefined {
-  if (!value || !/^\d{1,4}$/.test(value.trim())) return undefined;
+  if (!value || !PIXEL_SIZE_RE.test(value.trim())) return undefined;
   return Number(value);
 }
 
@@ -161,7 +166,7 @@ function image(element: Element, key: number): ReactNode {
   // GitHub's responsive images: a srcset whose every candidate may load is kept, and an image with
   // only a srcset loads its first candidate (review of #38075, F2).
   const srcSet = imageSourceSet(element.getAttribute("srcset"));
-  const src = imageSource(element.getAttribute("src")) ?? srcSet?.split(/,\s+/)[0]?.split(/\s+/)[0];
+  const src = imageSource(element.getAttribute("src")) ?? srcSet?.split(SRCSET_SEP_RE)[0]?.split(WS_SPLIT_RE)[0];
   const alt = element.getAttribute("alt") ?? "";
   // An image off GitHub's proxy is its alt text, or nothing (a tracking pixel has none).
   if (!src) return alt ? <span key={key}>{alt}</span> : null;

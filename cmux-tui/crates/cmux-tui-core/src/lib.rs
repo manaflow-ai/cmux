@@ -29,6 +29,7 @@ pub mod route_table;
 /// Daemon primitives; the cmux-tui-util crate, re-exported at the old paths.
 pub use cmux_tui_util::backoff;
 pub use cmux_tui_util::retry;
+pub use cmux_tui_util::sort;
 mod browser;
 pub mod browser_host;
 mod browser_host_history;

@@ -8,6 +8,7 @@
 //! upload ([`stage_objects`], which checks every object's SHA-256 first). Off unless
 //! `CMUX_SEED_LFS` is `1`: [`enabled`].
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -144,7 +145,7 @@ fn scan_inner(top: &Path, lfs_dir: &Path, commit: &str) -> Result<Vec<LfsFile>, 
             files.push(LfsFile { path, oid: pointer.oid, size: pointer.size, present });
         }
     }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files.sort_by_erased(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
 

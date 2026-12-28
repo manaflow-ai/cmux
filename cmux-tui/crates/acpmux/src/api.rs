@@ -4,6 +4,7 @@
 //! common envelope and discovery operations without maintaining a second
 //! method list that could drift from the dispatcher.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -34,7 +35,7 @@ fn registry_name() -> Value {
 fn method_rows(ir: &Value) -> Vec<Value> {
     let mut methods: Vec<Value> =
         ir.get("methods").and_then(Value::as_array).into_iter().flatten().cloned().collect();
-    methods.sort_by(|left, right| {
+    methods.sort_by_erased(|left, right| {
         left.get("name").and_then(Value::as_str).cmp(&right.get("name").and_then(Value::as_str))
     });
     methods
