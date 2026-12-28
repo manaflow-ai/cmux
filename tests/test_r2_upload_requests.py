@@ -94,9 +94,9 @@ class R2UploadRequestsTests(unittest.TestCase):
         if True:
             env = dict(cls._base_env)
             if name == "slow_large_put":
-                env["CMUX_R2_UPLOAD_IDLE_SECONDS"] = "2"
+                env["CMUX_R2_UPLOAD_IDLE_SECONDS"] = "0.6"
                 env["CMUX_R2_UPLOAD_ATTEMPTS"] = "1"
-                paced = 5.0  # 2.5 idle timeouts
+                paced = 1.5  # 2.5 idle timeouts
                 received = []
 
                 class Handler(http.server.BaseHTTPRequestHandler):
@@ -112,7 +112,7 @@ class R2UploadRequestsTests(unittest.TestCase):
                             body_buf += piece
                             remaining -= len(piece)
                             if time.monotonic() < until:
-                                time.sleep(0.1)
+                                time.sleep(0.05)
                         received.append(bytes(body_buf))
                         self.send_response(200)
                         self.send_header("Content-Length", "0")
@@ -129,7 +129,7 @@ class R2UploadRequestsTests(unittest.TestCase):
                 thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                 thread.start()
                 try:
-                    body = os.urandom(32 << 20)
+                    body = os.urandom(12 << 20)
                     path = work / "cmux.dmg"
                     path.write_bytes(body)
                     started = time.monotonic()
@@ -147,7 +147,7 @@ class R2UploadRequestsTests(unittest.TestCase):
 
             if name == "download_trickles":
                 env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1", CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND=str(1 << 40))
+                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="0.4", CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND=str(1 << 40))
 
                 class Handler(http.server.BaseHTTPRequestHandler):
                     def do_GET(self):
@@ -158,7 +158,7 @@ class R2UploadRequestsTests(unittest.TestCase):
                             for _ in range(100):
                                 self.wfile.write(b"x")
                                 self.wfile.flush()
-                                time.sleep(0.05)
+                                time.sleep(0.02)
                         except OSError:
                             pass
 
@@ -186,11 +186,11 @@ class R2UploadRequestsTests(unittest.TestCase):
 
             if name == "download_never_starts":
                 env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
+                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="0.4")
 
                 class Handler(http.server.BaseHTTPRequestHandler):
                     def do_GET(self):
-                        time.sleep(5)  # sleep-ok: a server whose answer never starts within the 1 s attempt deadline
+                        time.sleep(2)  # sleep-ok: a server whose answer never starts within the 0.4 s attempt deadline
 
                     def log_message(self, *_args):
                         pass
@@ -216,7 +216,7 @@ class R2UploadRequestsTests(unittest.TestCase):
 
             if name == "write_once_trickles":
                 env.update(CMUX_R2_UPLOAD_RETRY_DELAY="0", CMUX_R2_UPLOAD_ATTEMPTS="2",
-                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="1")
+                           CMUX_R2_DOWNLOAD_ATTEMPT_SECONDS="0.4")
                 gets = []
 
                 class Handler(http.server.BaseHTTPRequestHandler):
@@ -239,7 +239,7 @@ class R2UploadRequestsTests(unittest.TestCase):
                             for _ in range(100):
                                 self.wfile.write(b"x")
                                 self.wfile.flush()
-                                time.sleep(0.05)
+                                time.sleep(0.02)
                         except OSError:
                             pass
 
@@ -641,7 +641,7 @@ class R2UploadRequestsTests(unittest.TestCase):
     def test_a_slow_large_put_is_bounded_by_idle_gaps_not_total_time(self):
         result, elapsed, received, body = self._get_slow_case("slow_large_put")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertGreater(elapsed, 2 * 2)
+        self.assertGreater(elapsed, 2 * 0.6)
         self.assertEqual(received, [None, body])
 
     def test_a_write_once_put_that_landed_unanswered_reads_as_present(self):
