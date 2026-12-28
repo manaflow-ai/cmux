@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "build": "5226123418201",
+  "notes": "notes/5226123418201.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90437,
+      "title": "perf(webviews): eliminate Wave 6 Phase-1 resize DOM writes and 0-size hidden-tab collapses",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90437/hv-0351d13911c6-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90498,
+      "title": "perf(webviews): wave 64 — zero-alloc promptMarks, retainedFoldCover ranges, cached recapPoints, and fast oneRecap",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90496,
+      "title": "perf(cmux-cloud-start-core): zero-alloc autosize/request_id/retry checks and move-based JSON deserialization",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90502,
+      "title": "perf(webviews): compile VirtualTranscript wrapper and useTranscriptReferences under React Compiler",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90493,
+      "title": "fix(webviews): guard Listbox, DrivenList, ToolbarButton, useListKeys, and CloudPricingCards keyboard handlers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
