@@ -48,6 +48,14 @@ import sys
 
 PREFIX = "IDR_INTRO_SOUND_"
 MAGIC = b"fLaC"
+# Header/binary-named Chrome-only debug resources that cmux never opens (legacy chrome://tracing
+# UI; cmux traces open in ui.perfetto.dev). Resolved by exact macro name from cef_pack_resources.h
+# and from the framework binary's {uint32_t id, uint32_t pad, const char* name} GRIT table.
+# The native_image guard and alias held_ids check still apply to every matched entry.
+NAMED_RESOURCE_DROPS = (
+    "IDR_TRACING_ABOUT_TRACING_HTML",
+    "IDR_TRACING_ABOUT_TRACING_JS",
+)
 
 # Each group: the top-level .html files of one chrome:// page's resource map.
 WEBUI_PAGES = {
@@ -115,6 +123,16 @@ WEBUI_PAGES = {
     "WebUI gallery": {"webui_gallery.html"},
     "Chrome feedback": {"feedback.html", "report_unsafe_site.html"},
     "Chrome support tool": {"support_tool_container.html", "url_generator_container.html"},
+    # Chrome-only debug/PWA internal WebUI pages cmux never opens (Settings, Extensions,
+    # Downloads, Print Preview, PDF, Policy, and chrome://discards remain intact).
+    "traces internals": {"traces_internals.html"},
+    "omnibox internals": {"aim_eligibility.html", "logs.html", "ml/ml.html", "omnibox.html"},
+    "Bluetooth internals": {"bluetooth_internals.html"},
+    "on-device ML internals": {"on_device_internals.html"},
+    "web app settings": {"web_app_settings.html"},
+    "isolated web apps dev": {"iwa_dev.html"},
+    "USB internals": {"usb_internals.html"},
+    "metrics internals": {"metrics_internals.html", "structured/structured_internals.html"},
 }
 
 # Shared chrome://resources WebUI sub-components whose only callers are the Chrome-only
@@ -137,6 +155,7 @@ WEBUI_PATH_PREFIXES = {
         "cr_components/signin/",
     ),
     "Chrome shopping component": ("cr_components/commerce/",),
+    "web app management component": ("cr_components/app_management/",),
 }
 
 # GRIT's ID-to-macro-name table (e.g. IDR_CR_COMPONENTS_COMPOSEBOX_*) has the same
@@ -211,6 +230,12 @@ def intro_sound_ids(header_text):
 def header_names(header_text):
     """{id: name} of every #define of a cef_pack_*.h header."""
     return {int(value): name for name, value in re.findall(r"^\s*#define\s+([A-Z]\w*)\s+(\d+)\s*$", header_text, re.M)}
+
+
+def named_drop_ids(header_text):
+    """{id: name} of NAMED_RESOURCE_DROPS defined in cef_pack_resources.h."""
+    want = set(NAMED_RESOURCE_DROPS)
+    return {rid: name for rid, name in header_names(header_text).items() if name in want}
 
 
 def parse(pak):
@@ -404,6 +429,37 @@ def resource_maps(macho, ids):
     return [[(path, rid) for _, path, rid in run] for run in runs]
 
 
+def binary_named_ids(macho, ids, target_names):
+    """{id: name} for entries in the framework binary's {uint32_t id, uint32_t pad, const char* name}
+    GRIT resource-name table whose macro name is in target_names."""
+    want = set(target_names)
+    if not want:
+        return {}
+    secs = sections(macho)
+    cstrings = [(addr, addr + length, offset) for _, name, addr, length, offset in secs if name == "__cstring"]
+
+    def cstring(target):
+        for start, end, offset in cstrings:
+            if start <= target < end:
+                at = offset + (target - start)
+                stop = macho.find(b"\0", at, at + 300)
+                return macho[at:stop].decode("utf-8", "replace") if stop > at else None
+        return None
+
+    matched = {}
+    for segment, name, _, length, offset in secs:
+        if not segment.startswith("__DATA") or name not in ("__const", "__data"):
+            continue
+        for at in range(offset, offset + length - 15, 8):
+            rid, pad, pointer = struct.unpack_from("<IIQ", macho, at)
+            if pad or (pointer >> 63) or rid not in ids:
+                continue
+            label = cstring(pointer & 0xFFFFFFFFF)
+            if label in want:
+                matched[rid] = label
+    return matched
+
+
 def _prefix_group(path):
     for label, prefixes in WEBUI_PATH_PREFIXES.items():
         if path.startswith(prefixes):
@@ -489,15 +545,19 @@ def trim_resources(pak_path, header_path, framework):
     sounds = intro_sound_ids(header)
     if not sounds:
         print(f"warning: cef-pak-drop: {header_path} names no {PREFIX}*; resources.pak keeps its intro sounds")
+    named_drops = named_drop_ids(header)
     pages, listed, named = {}, set(), set(header_names(header))
     if framework:
         try:
             with open(framework, "rb") as f:
                 macho = macho_slice(f.read())
             _, entries, aliases = parse(pak)
-            maps = resource_maps(macho, {rid for rid, _ in entries} | {rid for rid, _ in aliases})
+            pak_ids = {rid for rid, _ in entries} | {rid for rid, _ in aliases}
+            maps = resource_maps(macho, pak_ids)
             pages, found = webui_ids(maps, header_names(header))
             listed = {rid for run in maps for _, rid in run}
+            for rid, label in binary_named_ids(macho, pak_ids, NAMED_RESOURCE_DROPS).items():
+                named_drops.setdefault(rid, label)
             missing = sorted(set(WEBUI_PAGES) - set(found))
             if not found:
                 print(f"warning: cef-pak-drop: no WebUI resource map in {framework}; resources.pak keeps its pages")
@@ -506,9 +566,11 @@ def trim_resources(pak_path, header_path, framework):
         except (OSError, ValueError, struct.error, IndexError) as error:
             print(f"warning: cef-pak-drop: {framework}: {error}; resources.pak keeps its pages")
             pages, listed = {}, set()
+    # Keep any named resource that a kept WebUI map also lists.
+    drop_ids = set(pages) | set(named_drops)
     new, dropped = remove(pak, lambda rid, data: (rid in sounds and data.startswith(MAGIC))
-                          or (rid in pages and not native_image(data)),
-                          held_ids=(listed - set(pages)) | named)
+                          or (rid in drop_ids and not native_image(data)),
+                          held_ids=(listed - drop_ids) | (named - set(sounds) - set(named_drops)))
     lost = lost_images(pak, new)
     if lost:
         print(f"error: cef-pak-drop: the trim would drop {len(lost)} image resources native code may load"
@@ -519,11 +581,15 @@ def trim_resources(pak_path, header_path, framework):
         return 0
     rewrite(pak_path, new)
     sound_names = [sounds[rid] for rid in dropped if rid in sounds]
+    extra_names = [named_drops[rid] for rid in dropped if rid in named_drops]
     groups = sorted({pages[rid] for rid in dropped if rid in pages})
     print(f"note: cef-pak-drop: dropped {len(pak) - len(new)} bytes from resources.pak"
-          f" ({len(sound_names)} intro sounds, {len(dropped) - len(sound_names)} page resources)")
+          f" ({len(sound_names)} intro sounds, {len(extra_names)} named debug resources,"
+          f" {len(dropped) - len(sound_names) - len(extra_names)} page resources)")
     if sound_names:
         print(f"note: cef-pak-drop: intro sounds: {', '.join(sound_names)}")
+    if extra_names:
+        print(f"note: cef-pak-drop: named debug resources: {', '.join(extra_names)}")
     if groups:
         print(f"note: cef-pak-drop: pages: {'; '.join(groups)}")
     return 0
