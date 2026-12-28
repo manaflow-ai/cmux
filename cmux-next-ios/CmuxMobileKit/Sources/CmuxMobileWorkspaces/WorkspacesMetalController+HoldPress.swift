@@ -17,6 +17,13 @@ extension WorkspacesMetalController {
         holdPress.onPressDue = { [weak self] point in self?.pressDue(at: point) }
         holdPress.onPrepareDue = { [weak self] point in self?.prepareDue(at: point) }
         list.scrollView.addGestureRecognizer(holdPress)
+        for recognizer in list.scrollView.gestureRecognizers ?? [] {
+            recognizer.addTarget(self, action: #selector(probeRecognizer(_:)))
+        }
+    }
+
+    @objc func probeRecognizer(_ recognizer: UIGestureRecognizer) {
+        NSLog("PRESS-PROBE recognizer \(type(of: recognizer)) state=\(recognizer.state.rawValue) t=\(CACurrentMediaTime())")
     }
 
     /// A hold on `id` offers its menu as the UIKit list's does (rows and group headers), asked as the hold begins; the
@@ -69,12 +76,14 @@ extension WorkspacesMetalController {
     func pressDue(at point: CGPoint) {
         guard let list, list.contextMenu != nil, !list.scrollView.isDragging,
               let row = list.engine.row(at: list.convert(point, from: list.scrollView)) else { return }
+        NSLog("PRESS-PROBE pressDue row=\(row.id) t=\(CACurrentMediaTime())")
         menuHold(row.id)
-        guard holdPress.rowID == row.id else { return }
+        guard holdPress.rowID == row.id else { NSLog("PRESS-PROBE pressDue not held"); return }
         // The pressed image goes up in a commit of its own, as a cell's highlight does; the press's frame, which waits
         // for the GPU in its transaction, takes it down as it shows (`MetalListView.standInPressImage`).
-        list.standInPressImage(row.id, backdrop: CmuxMobileTheme.standard.colors.bg.uiColor)
-        list.drawWithCommit(waitsForDrawable: false)
+        let stood = list.standInPressImage(row.id, backdrop: CmuxMobileTheme.standard.colors.bg.uiColor)
+        let drew = list.drawWithCommit(waitsForDrawable: false)
+        NSLog("PRESS-PROBE pressDue stoodIn=\(stood) drew=\(drew) serial=\(list.surface.frameSerial) t=\(CACurrentMediaTime())")
     }
 
     /// The finger has stayed on a row past a tap's length (`WorkspacesMetalHoldPress.prepareDelay`): the row's images,
@@ -133,6 +142,7 @@ final class WorkspacesMetalHoldPress: UIGestureRecognizer {
             return
         }
         start = touch.location(in: view)
+        NSLog("PRESS-PROBE touchBegan touchTime=\(touch.timestamp) uptime=\(ProcessInfo.processInfo.systemUptime) t=\(CACurrentMediaTime())")
         // A duration, as a long press recognizer's own: in the common modes, so a list tracking the finger still runs it.
         let wait = Self.delay(touchedAt: touch.timestamp, now: ProcessInfo.processInfo.systemUptime)
         perform(#selector(prepareIsDue), with: nil, afterDelay: max(0, wait - (Self.pressDelay - Self.prepareDelay)),
@@ -162,6 +172,7 @@ final class WorkspacesMetalHoldPress: UIGestureRecognizer {
     }
 
     @objc private func pressIsDue() {
+        NSLog("PRESS-PROBE pressIsDue fired state=\(state.rawValue) t=\(CACurrentMediaTime())")
         guard let start, state == .possible else { return }
         onPressDue?(start)
     }
