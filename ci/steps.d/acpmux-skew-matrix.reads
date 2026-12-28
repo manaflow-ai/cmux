@@ -5,6 +5,7 @@
 .cargo/**
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/PublicSuffixList.dat
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 Resources/cmux-cli-path/bash/agent-shims.bash

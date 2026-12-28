@@ -16,16 +16,16 @@ static PSL_DATA: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
 ));
 
 struct PublicSuffixRules {
-    exact: HashSet<String>,
-    wildcard: HashSet<String>,
-    exception: HashSet<String>,
+    exact: HashSet<&'static str>,
+    wildcard: HashSet<&'static str>,
+    exception: HashSet<&'static str>,
 }
 
 impl PublicSuffixRules {
-    fn parse(text: &str) -> Self {
-        let mut exact = HashSet::new();
-        let mut wildcard = HashSet::new();
-        let mut exception = HashSet::new();
+    fn parse(text: &'static str) -> Self {
+        let mut exact = HashSet::with_capacity(10_240);
+        let mut wildcard = HashSet::with_capacity(320);
+        let mut exception = HashSet::with_capacity(16);
         for line in text.lines() {
             let Some(rule) = line.split_whitespace().next() else {
                 continue;
@@ -33,17 +33,16 @@ impl PublicSuffixRules {
             if rule.starts_with("//") {
                 continue;
             }
-            let lower = rule.to_ascii_lowercase();
-            if let Some(rest) = lower.strip_prefix('!') {
+            if let Some(rest) = rule.strip_prefix('!') {
                 if !rest.is_empty() {
-                    exception.insert(rest.to_owned());
+                    exception.insert(rest);
                 }
-            } else if let Some(rest) = lower.strip_prefix("*.") {
+            } else if let Some(rest) = rule.strip_prefix("*.") {
                 if !rest.is_empty() {
-                    wildcard.insert(rest.to_owned());
+                    wildcard.insert(rest);
                 }
             } else {
-                exact.insert(lower);
+                exact.insert(rule);
             }
         }
         Self { exact, wildcard, exception }
@@ -51,7 +50,11 @@ impl PublicSuffixRules {
 
     fn shared() -> &'static Self {
         static RULES: OnceLock<PublicSuffixRules> = OnceLock::new();
-        RULES.get_or_init(|| Self::parse(&PSL_DATA.inflate()))
+        RULES.get_or_init(|| {
+            let raw: &'static str =
+                Box::leak(PSL_DATA.inflate().to_ascii_lowercase().into_boxed_str());
+            Self::parse(raw)
+        })
     }
 
     /// Number of trailing labels forming the known public suffix of `host`
