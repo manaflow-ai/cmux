@@ -228,11 +228,23 @@ import Testing
         // Hovering g0 then hiding clears the hovered tab.
         list.updateHover(at: try rowPoint(.tab(TabID("g0"))))
         list.viewDidHide()
-        // Hovering t1 then closing t1 clears the hovered tab on modelChanged.
+        // Hovering t1 then closing t1 shifts rows under the still pointer (now over the group header -> nil).
         list.updateHover(at: try rowPoint(.tab(TabID("t1"))))
         model.tabs.removeAll { $0.id == TabID("t1") }
         list.modelChanged()
 
-        #expect(events == [TabID("t1"), nil, TabID("g0"), nil, TabID("t1"), nil])
+        // Selecting an offscreen tab scrolls rows under a still pointer and updates onHoverTab to the newly hovered tab.
+        list.frame = NSRect(x: 0, y: 0, width: VerticalTabListView.expandedWidth, height: 120)
+        model.groups = []
+        model.tabs = (0..<12).map { TabItem(id: TabID("r\($0)"), title: "Row \($0)") }
+        model.selectedID = TabID("r0")
+        list.modelChanged()
+        events.removeAll()
+        list.updateHover(at: try rowPoint(.tab(TabID("r1"))))
+        #expect(events == [TabID("r1")])
+        model.selectedID = TabID("r11")
+        list.modelChanged()
+        let underPointer = events.last ?? nil
+        #expect(underPointer != nil && underPointer != TabID("r1"), "scrolling under a still pointer must re-target onHoverTab")
     }
 }

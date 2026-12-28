@@ -55,6 +55,7 @@ public final class VerticalTabListView: NSView {
     /// Rows above the visible top, 0...maxScrollOffset.
     var scrollOffset: CGFloat = 0
     var hovered: VerticalTabListLayout.RowKind?
+    var hoveredPoint: CGPoint?
     var hoveredClose: TabID?
     var hoveredAudio: TabID?
     var press: VerticalTabPress?
@@ -172,7 +173,6 @@ public final class VerticalTabListView: NSView {
     /// The model changed: lay the rows out again and keep the selected tab in view.
     func modelChanged() {
         relayout()
-        if let id = hovered.flatMap(Self.tabID), model.tab(id) == nil { clearHover() }
         if model.multiSelection.isMultiple { selectionEscape.install() } else { selectionEscape.remove() }
         if model.selectedID != lastSelectedID {
             lastSelectedID = model.selectedID
@@ -212,6 +212,7 @@ public final class VerticalTabListView: NSView {
         listLayout = VerticalTabListLayout(tabs: model.orderedTabs, groups: model.groups, showsNewTab: model.showsNewTabButton,
                                            iconsOnly: !showsTitles, width: bounds.width, metrics: metrics)
         clampScroll()
+        refreshHover()
         updateAccessibilityRows()
         needsDisplay = true
     }
@@ -222,6 +223,7 @@ public final class VerticalTabListView: NSView {
         let clamped = min(max(0, scrollOffset), maxScrollOffset)
         if clamped != scrollOffset {
             scrollOffset = clamped
+            refreshHover()
             needsDisplay = true
         }
     }
@@ -237,6 +239,7 @@ public final class VerticalTabListView: NSView {
         }
         clampScroll()
         guard scrollOffset != before else { return }
+        refreshHover()
         accessibilityFramesDirty = true
         needsDisplay = true
     }

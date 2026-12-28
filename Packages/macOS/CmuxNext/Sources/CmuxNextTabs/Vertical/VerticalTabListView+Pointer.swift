@@ -60,8 +60,10 @@ extension VerticalTabListView {
 
     func updateHover(at point: CGPoint) {
         guard drag == nil else { return }
+        let inside = bounds.contains(point)
+        hoveredPoint = inside ? point : nil
         let content = contentPoint(point)
-        let row = bounds.contains(point) ? listLayout.row(at: content) : nil
+        let row = inside ? listLayout.row(at: content) : nil
         let kind = row?.kind == .separator ? nil : row?.kind
         var changed = setHoveredKind(kind)
         let close = row.flatMap { row in closeFrame(row)?.insetBy(dx: -2, dy: -2).contains(content) == true ? Self.tabID(row.kind) : nil }
@@ -70,6 +72,11 @@ extension VerticalTabListView {
         hoveredClose = close
         hoveredAudio = audio
         if changed { needsDisplay = true }
+    }
+
+    func refreshHover() {
+        guard drag == nil, let point = hoveredPoint else { return }
+        updateHover(at: point)
     }
 
     static func tabID(_ kind: VerticalTabListLayout.RowKind) -> TabID? {
@@ -90,6 +97,7 @@ extension VerticalTabListView {
     }
 
     func clearHover() {
+        hoveredPoint = nil
         let hadHover = setHoveredKind(nil)
         guard hadHover || hoveredClose != nil || hoveredAudio != nil else { return }
         hoveredClose = nil
