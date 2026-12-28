@@ -15,6 +15,8 @@ mod going_offline;
 mod https_relay;
 #[path = "../hybrid.rs"]
 mod hybrid;
+#[path = "../loopback.rs"]
+mod loopback;
 #[path = "../mailbox_queue.rs"]
 mod mailbox_queue;
 #[path = "../media.rs"]
@@ -23,6 +25,8 @@ mod media;
 mod media_close_sockets;
 #[path = "../roaming.rs"]
 mod roaming;
+#[path = "../seeded_secret.rs"]
+mod seeded_secret;
 #[path = "../signaling_pong_wait.rs"]
 mod signaling_pong_wait;
 #[path = "../stream_ranks.rs"]

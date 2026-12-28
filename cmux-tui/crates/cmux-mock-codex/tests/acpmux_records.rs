@@ -4,10 +4,10 @@
 //! `permission_request`, `permission_decision`, `turn_result`). The iPhone's stress peer replays
 //! these through its real acpmux client, so a phone chat is fed what a Mac relays.
 //!
-//! `CMUX_MOCK_CODEX_WRITE_TURNS=PATH cargo test -p cmux-mock-codex --test acpmux_records` writes
+//! `CMUX_MOCK_CODEX_WRITE_TURNS=PATH cargo test -p cmux-mock-codex --test it_bridge -- acpmux_records::` writes
 //! them (cmux-next-ios `StressCodexTurns.json`, see `scripts/stress-codex-turns.py`).
 
-mod support;
+use super::support;
 
 use std::collections::BTreeSet;
 
