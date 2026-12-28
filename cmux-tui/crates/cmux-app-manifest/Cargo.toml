@@ -54,3 +54,7 @@ path = "tests/memory.rs"
 [[test]]
 name = "wallpaper_memory"
 path = "tests/wallpaper_memory.rs"
+
+[[test]]
+name = "bench_w57"
+path = "tests/bench_w57.rs"
