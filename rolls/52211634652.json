@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52211634652",
+  "recorded_at": "2026-12-28T03:06:52Z",
+  "reason": "cmux-tui 57c55c2bfc15 changes the image's cmux-tui (pinned f81e49c9ef3e)",
+  "dry_run": false,
+  "cmux_tui": "57c55c2bfc152faffec4b3f4157c3a97a3d19c05",
+  "fixes": [
+    {
+      "sha": "57c55c2bfc152faffec4b3f4157c3a97a3d19c05",
+      "mergedAt": "2026-12-28T02:28:10Z",
+      "subject": "perf(cmux-remote-browser-host): O(N) Lines cursor & zero-alloc poll loop, single-buffer service control framing, in-place Meter, LUT hex, and zero-temp-Vec Pump absorb (Wave 42) (#90337)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T03:06:52Z",
+    "snapshot_id": "sh-cd9cd9098c754ee3ac1d97fa7f79b30c",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52211634652): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "21edd2deef59c7f34bebf04e1dc7dce0048b4f1f",
+    "image": "cloud-native-auto-57c55c2b-52211634652-1",
+    "revision": "ci-52211634652-1",
+    "at": "2026-12-28T03:06:52Z"
+  },
+  "rolled_back": false
+}
