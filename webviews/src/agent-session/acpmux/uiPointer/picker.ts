@@ -153,7 +153,8 @@ export function installUiPointer(doc: Document, options: Options): UiPointerCont
   };
 
   const onKey = (event: KeyboardEvent) => {
-    if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const direction = WALK_KEYS[event.key];
     if (event.key !== "Escape" && event.key !== "Enter" && !direction) return;
     // The picker's key: no composer caret move, no send, no other page handler.
