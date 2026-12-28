@@ -1,6 +1,16 @@
 //! Claude Code's `hook_callback` control requests (`hook_callback.rs`).
 
 use super::*;
+use acpmux_claude_stdio::test_support::hook_callback::*;
+use acpmux_claude_stdio::test_support::{dedupe, outbound, policy_gate};
+use acpmux_rpc::rpc::{Message, method};
+use serde_json::{Value, json};
+use std::sync::atomic::Ordering;
+
+fn new_tr(id: String, mode: &str, model: &str, effort: &str) -> std::sync::Arc<Translator> {
+    ensure_runtime();
+    Translator::new(id, mode, model, effort)
+}
 
 fn callback(rid: &str, callback_id: &str, event: &str) -> Value {
     json!({"type": "control_request", "request_id": rid, "request": {
@@ -12,7 +22,7 @@ fn callback(rid: &str, callback_id: &str, event: &str) -> Value {
 /// leaves Claude Code's turn waiting (2.1.310 never sent its result after an error to `Stop`).
 #[tokio::test]
 async fn a_hook_callback_is_answered_with_no_decision() {
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let t = new_tr("acp-1".into(), "default", "haiku", "default");
     for (rid, event) in [("h1", "Stop"), ("h2", "PreToolUse"), ("h3", "UserPromptSubmit")] {
         let out = t.inbound(&callback(rid, &format!("cb-{event}"), event)).await;
         assert!(out.is_empty(), "nothing for the hub: {out:?}");
@@ -28,7 +38,7 @@ async fn a_hook_callback_is_answered_with_no_decision() {
 /// Other control requests acpmux does not support keep the error reply.
 #[tokio::test]
 async fn other_unsupported_control_requests_keep_the_error() {
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let t = new_tr("acp-1".into(), "default", "haiku", "default");
     t.inbound(&json!({"type": "control_request", "request_id": "m1",
         "request": {"subtype": "mcp_message", "server_name": "x", "message": {}}}))
         .await;
@@ -77,7 +87,11 @@ async fn answer_to(t: &Translator, rid: &str) -> Value {
 
 #[cfg(unix)]
 fn sync_call(rid: &str, cwd: &std::path::Path) -> Value {
-    let mut call = callback(rid, hook_callback::SYNC_CALLBACK, "PreToolUse");
+    let mut call = callback(
+        rid,
+        acpmux_claude_stdio::test_support::hook_callback::SYNC_CALLBACK,
+        "PreToolUse",
+    );
     call["request"]["input"]["cwd"] = json!(cwd);
     call
 }
@@ -106,7 +120,7 @@ async fn registered_pre_tool_callback_waits_and_failed_sync_returns_denial() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().canonicalize().unwrap().join("repo");
     let sync = Sync::begin(&repo).unwrap();
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let t = new_tr("acp-1".into(), "default", "haiku", "default");
     t.plugin_hook_home.set(root.path().into()).unwrap();
     let mut call = sync_call("sync", &repo);
     call["request"]["input"]["tool_name"] = json!("Bash");
@@ -134,7 +148,7 @@ async fn registered_pre_tool_callback_waits_and_failed_sync_returns_denial() {
     assert_eq!(reply["response"]["response"]["hookSpecificOutput"]["permissionDecision"], "deny");
     assert_eq!(
         outbound::initialize_request(false)["hooks"]["PreToolUse"][0]["hookCallbackIds"][0],
-        hook_callback::SYNC_CALLBACK
+        acpmux_claude_stdio::test_support::hook_callback::SYNC_CALLBACK
     );
 }
 
@@ -149,7 +163,7 @@ async fn a_slow_repo_sync_check_never_delays_another_callbacks_answer() {
     let base = root.path().canonicalize().unwrap();
     let (stuck, free) = (base.join("stuck"), base.join("free"));
     let held = hold_creation_lease(&stuck);
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let t = new_tr("acp-1".into(), "default", "haiku", "default");
     let mut others = Vec::new();
 
     let started = std::time::Instant::now();
@@ -182,7 +196,7 @@ async fn a_repo_sync_answer_never_exceeds_its_bound() {
     let hard = Duration::from_millis(200);
 
     let started = Instant::now();
-    let stuck = hook_callback::bounded_sync_answer(hard, || {
+    let stuck = acpmux_claude_stdio::test_support::hook_callback::bounded_sync_answer(hard, || {
         std::thread::sleep(Duration::from_secs(3));
         Readiness::NotReady("never seen".into())
     })
@@ -199,19 +213,30 @@ async fn a_repo_sync_answer_never_exceeds_its_bound() {
     let _held = hold_creation_lease(&repo);
     let input = json!({"cwd": repo, "hook_event_name": "PreToolUse"});
     let started = Instant::now();
-    let answer = hook_callback::bounded_sync_answer(Duration::from_secs(5), move || {
-        cmux_git::native_hook::check("claude", "PreToolUse", &input, Duration::from_millis(200))
-    })
+    let answer = acpmux_claude_stdio::test_support::hook_callback::bounded_sync_answer(
+        Duration::from_secs(5),
+        move || {
+            cmux_git::native_hook::check("claude", "PreToolUse", &input, Duration::from_millis(200))
+        },
+    )
     .await;
     assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
     assert_eq!(answer, json!({}));
 
     let denied =
-        hook_callback::bounded_sync_answer(hard, || Readiness::NotReady("sync failed".into()))
-            .await;
+        acpmux_claude_stdio::test_support::hook_callback::bounded_sync_answer(hard, || {
+            Readiness::NotReady("sync failed".into())
+        })
+        .await;
     assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
-    assert!(hook_callback::SYNC_HARD_BOUND <= Duration::from_secs(45));
-    assert!(hook_callback::SYNC_BUDGET < hook_callback::SYNC_HARD_BOUND);
+    assert!(
+        acpmux_claude_stdio::test_support::hook_callback::SYNC_HARD_BOUND
+            <= Duration::from_secs(45)
+    );
+    assert!(
+        acpmux_claude_stdio::test_support::hook_callback::SYNC_BUDGET
+            < acpmux_claude_stdio::test_support::hook_callback::SYNC_HARD_BOUND
+    );
 }
 
 /// A repository sync that never finishes still gets an answer before the callback's deadline:
@@ -226,16 +251,20 @@ async fn a_stalled_sync_fails_closed_at_its_deadline() {
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().canonicalize().unwrap().join("repo");
     let sync = Sync::begin(&repo).unwrap();
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
-    let mut call = callback("stalled", hook_callback::SYNC_CALLBACK, "PreToolUse");
+    let t = new_tr("acp-1".into(), "default", "haiku", "default");
+    let mut call = callback(
+        "stalled",
+        acpmux_claude_stdio::test_support::hook_callback::SYNC_CALLBACK,
+        "PreToolUse",
+    );
     call["request"]["input"]["tool_name"] = json!("Read");
     call["request"]["input"]["cwd"] = json!(repo);
     let answers = crate::gauges::hook_answers();
     let misses = answers.misses();
     let started = std::time::Instant::now();
     let deadline = Duration::from_millis(200);
-    let answer = t.answer_hook_callback("stalled", &call["request"]);
-    hook_callback::DEADLINE.scope(deadline, answer).await;
+    let answer = t.answer_hook_callback_for_test("stalled", &call["request"]);
+    acpmux_claude_stdio::test_support::hook_callback::DEADLINE.scope(deadline, answer).await;
     let reply = answer_to(&t, "stalled").await;
     let took = started.elapsed();
     sync.complete().unwrap();
@@ -255,19 +284,31 @@ async fn a_stalled_sync_fails_closed_at_its_deadline() {
 #[tokio::test(start_paused = true)]
 async fn a_stalled_tool_answer_gives_way_at_its_deadline() {
     #[cfg(unix)]
-    let sync = [hook_callback::SYNC_TIMEOUT_S];
+    let sync = [acpmux_claude_stdio::test_support::hook_callback::SYNC_TIMEOUT_S];
     #[cfg(not(unix))]
     let sync: [u64; 0] = [];
-    for timeout in
-        [hook_callback::STOP_TIMEOUT_S, hook_callback::TOOL_TIMEOUT_S].into_iter().chain(sync)
+    for timeout in [
+        acpmux_claude_stdio::test_support::hook_callback::STOP_TIMEOUT_S,
+        acpmux_claude_stdio::test_support::hook_callback::TOOL_TIMEOUT_S,
+    ]
+    .into_iter()
+    .chain(sync)
     {
-        assert!(hook_callback::deadline(timeout) < std::time::Duration::from_secs(timeout));
+        assert!(
+            acpmux_claude_stdio::test_support::hook_callback::deadline(timeout)
+                < std::time::Duration::from_secs(timeout)
+        );
     }
     let misses = crate::gauges::hook_answers().misses();
     let started = tokio::time::Instant::now();
     let stalled = std::future::pending::<Option<Value>>();
-    let deadline = hook_callback::deadline(hook_callback::TOOL_TIMEOUT_S);
-    assert_eq!(hook_callback::within(deadline, stalled, None).await, None);
+    let deadline = acpmux_claude_stdio::test_support::hook_callback::deadline(
+        acpmux_claude_stdio::test_support::hook_callback::TOOL_TIMEOUT_S,
+    );
+    assert_eq!(
+        acpmux_claude_stdio::test_support::hook_callback::within(deadline, stalled, None).await,
+        None
+    );
     assert_eq!(started.elapsed(), deadline);
     assert!(crate::gauges::hook_answers().misses() > misses);
 }
@@ -279,7 +320,7 @@ async fn session_hook_callbacks_use_the_control_stream() {
     let home = tempfile::tempdir().unwrap();
     for plugin in [false, true] {
         for goal in [false, true] {
-            let t = Translator::new("acp-1".into(), "default", "sonnet", "default");
+            let t = new_tr("acp-1".into(), "default", "sonnet", "default");
             if plugin {
                 t.plugin_hook_home.set(home.path().into()).unwrap();
             }
@@ -292,9 +333,9 @@ async fn session_hook_callbacks_use_the_control_stream() {
             for event in ["PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop", "Stop"]
             {
                 let id = if event == "Stop" {
-                    hook_callback::STOP_CALLBACK
+                    acpmux_claude_stdio::test_support::hook_callback::STOP_CALLBACK
                 } else {
-                    hook_callback::TOOL_CALLBACK
+                    acpmux_claude_stdio::test_support::hook_callback::TOOL_CALLBACK
                 };
                 let mut entries = hooks[event].as_array().into_iter().flatten();
                 assert_eq!(
@@ -325,16 +366,19 @@ async fn session_hook_callbacks_use_the_control_stream() {
                         .collect();
                     // Harness magic `dedupe` (`dedupe.rs`) adds its own callback for Read and
                     // Bash, after the gate, unless the setting or its kill switch turns it off.
-                    let mut want = vec![hook_callback::SYNC_CALLBACK, policy_gate::GATE_CALLBACK];
+                    let mut want = vec![
+                        acpmux_claude_stdio::test_support::hook_callback::SYNC_CALLBACK,
+                        policy_gate::GATE_CALLBACK,
+                    ];
                     if dedupe::enabled() && dedupe::DEDUPE_MATCHER.split('|').any(|p| p == tool) {
                         want.push(dedupe::DEDUPE_CALLBACK);
                     }
                     assert_eq!(ids, want, "{tool}: {hooks}");
                 }
-                hook_callback::SYNC_CALLBACK
+                acpmux_claude_stdio::test_support::hook_callback::SYNC_CALLBACK
             };
             #[cfg(not(unix))]
-            let pre_tool = hook_callback::TOOL_CALLBACK;
+            let pre_tool = acpmux_claude_stdio::test_support::hook_callback::TOOL_CALLBACK;
             let mut call = callback("mark", pre_tool, "PreToolUse");
             call["request"]["input"]["cwd"] = json!(home.path());
             call["request"]["input"]["tool_name"] = json!("Bash");
@@ -354,7 +398,11 @@ async fn session_hook_callbacks_use_the_control_stream() {
             assert_eq!(answer_to(&t, "mark").await["response"]["response"], json!({}));
             assert_eq!(crate::subagent_call::of(home.path(), "acp-1", "toolu_1").is_some(), plugin);
             crate::subagent_call::end(home.path(), "acp-1", "toolu_1");
-            let mut stop = callback("stop", hook_callback::STOP_CALLBACK, "Stop");
+            let mut stop = callback(
+                "stop",
+                acpmux_claude_stdio::test_support::hook_callback::STOP_CALLBACK,
+                "Stop",
+            );
             stop["request"]["input"]["stop_hook_active"] = json!(true);
             t.inbound(&stop).await;
             let reply = t.take_stdin_replies().await;
@@ -374,12 +422,12 @@ async fn session_hook_callbacks_use_the_control_stream() {
 #[tokio::test]
 async fn task_stop_on_a_daemon_task_names_the_call_that_stops_it() {
     let home = tempfile::tempdir().unwrap();
-    let t = Translator::new("acp-1".into(), "default", "sonnet", "default");
+    let t = new_tr("acp-1".into(), "default", "sonnet", "default");
     t.plugin_hook_home.set(home.path().into()).unwrap();
     #[cfg(unix)]
-    let pre_tool = hook_callback::SYNC_CALLBACK;
+    let pre_tool = acpmux_claude_stdio::test_support::hook_callback::SYNC_CALLBACK;
     #[cfg(not(unix))]
-    let pre_tool = hook_callback::TOOL_CALLBACK;
+    let pre_tool = acpmux_claude_stdio::test_support::hook_callback::TOOL_CALLBACK;
     let mut call = callback("stop-task", pre_tool, "PreToolUse");
     call["request"]["input"]["cwd"] = json!(home.path());
     call["request"]["input"]["tool_name"] = json!("TaskStop");
@@ -418,10 +466,14 @@ async fn continue_sends_a_goal_on_while_its_folder_changes() {
     git(&["add", "a.txt"]);
     git(&["commit", "-q", "-m", "one"]);
 
-    let t = Translator::new("acp-1".into(), "default", "sonnet", "default");
+    let t = new_tr("acp-1".into(), "default", "sonnet", "default");
     t.stop_condition.store(true, Ordering::Relaxed);
     let stop = |active: bool| {
-        let mut call = callback("stop", hook_callback::STOP_CALLBACK, "Stop");
+        let mut call = callback(
+            "stop",
+            acpmux_claude_stdio::test_support::hook_callback::STOP_CALLBACK,
+            "Stop",
+        );
         call["request"]["input"]["stop_hook_active"] = json!(active);
         call["request"]["input"]["cwd"] = json!(root);
         call
@@ -435,8 +487,8 @@ async fn continue_sends_a_goal_on_while_its_folder_changes() {
     t.inbound(&stop(true)).await;
     let ended = answer(t.take_stdin_replies().await);
     assert_eq!(ended["continue"], false, "nothing changed: the turn ends: {ended}");
-    let counts = t.stop_continue.lock().await.turn_ended();
-    assert_eq!((counts.continued, counts.spin_stopped), (1, 1));
+    let counts = t.stop_continue_turn_ended_for_test().await;
+    assert_eq!((counts["continued"].as_u64(), counts["spinStopped"].as_u64()), (Some(1), Some(1)));
     crate::stop_continue::CONTINUE_FOR_TEST.with(|on| on.set(false));
 }
 
@@ -460,7 +512,7 @@ async fn a_partial_folder_is_said_once_and_a_whole_one_never() {
             sync.complete().unwrap()
         }
     }
-    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let t = new_tr("acp-1".into(), "default", "haiku", "default");
     let context = |reply: &Value| {
         reply
             .pointer("/response/response/hookSpecificOutput/additionalContext")
@@ -491,7 +543,7 @@ async fn a_partial_folder_is_said_once_and_a_whole_one_never() {
     let mut again = Sync::begin(&partial).unwrap();
     again.head_ready();
     again.complete().unwrap();
-    let fresh = Translator::new("acp-2".into(), "default", "haiku", "default");
+    let fresh = new_tr("acp-2".into(), "default", "haiku", "default");
     fresh.inbound(&ask("c1", &partial, "src/a.rs")).await;
     assert_eq!(context(&answer_to(&fresh, "c1").await), None, "a whole sync took the note away");
 }
@@ -500,7 +552,7 @@ async fn a_partial_folder_is_said_once_and_a_whole_one_never() {
 #[cfg(unix)]
 #[test]
 fn the_partial_note_joins_context_and_skips_a_denial() {
-    let out = hook_callback::with_context(
+    let out = acpmux_claude_stdio::test_support::hook_callback::with_context(
         json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "a"}}),
         "b",
     );
@@ -514,6 +566,13 @@ fn the_partial_note_joins_context_and_skips_a_denial() {
     let said = std::sync::Mutex::new(std::collections::HashSet::new());
     let input = json!({"cwd": repo, "hook_event_name": "PreToolUse", "tool_name": "Bash"});
     let denied = cmux_git::native_hook::denial("x");
-    assert_eq!(hook_callback::partial_note(&said, &input, &denied), None);
-    assert!(hook_callback::partial_note(&said, &input, &json!({})).is_some(), "still due");
+    assert_eq!(
+        acpmux_claude_stdio::test_support::hook_callback::partial_note(&said, &input, &denied),
+        None
+    );
+    assert!(
+        acpmux_claude_stdio::test_support::hook_callback::partial_note(&said, &input, &json!({}))
+            .is_some(),
+        "still due"
+    );
 }

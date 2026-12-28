@@ -558,7 +558,7 @@ mod route_probe;
 pub mod route_shadow;
 pub mod routes;
 pub mod rows;
-pub mod rpc;
+pub use acpmux_rpc::rpc;
 // `acpmux run-ask`: run an accepted forum `run` ask here or through the scheduler.
 /// A long-lived child hands over to the build an update installed (RFD 0224).
 #[cfg(unix)]
@@ -695,7 +695,7 @@ pub mod vault;
 mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
-pub mod wire_size;
+pub use acpmux_rpc::wire_size;
 pub mod wireguard;
 pub(crate) mod wireguard_config;
 pub(crate) mod worker_term;
