@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52203624797",
+  "recorded_at": "2026-12-28T01:54:02Z",
+  "reason": "cmux-tui 57c00e08a3f1 changes the image's cmux-tui (pinned 6a66f5c596fc)",
+  "dry_run": false,
+  "cmux_tui": "57c00e08a3f132b548dc7ed8bd7ddfb271237d66",
+  "fixes": [
+    {
+      "sha": "7995ddeae684171f232cf36c2daca763e3366d1d",
+      "mergedAt": "2026-12-28T01:22:56Z",
+      "subject": "perf(acpmux): incremental session-list-follow-v1 cache and v2Surfaces gate for acpmux ls (#90298)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T01:54:02Z",
+    "snapshot_id": "sh-285a0fc8dff24032a690c0a4195ce66d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52203624797): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fcd832479297ce5d75eea12ab9424b675e8fad82",
+    "image": "cloud-native-auto-57c00e08-52203624797-1",
+    "revision": "ci-52203624797-1",
+    "at": "2026-12-28T01:54:02Z"
+  },
+  "rolled_back": false
+}
