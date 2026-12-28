@@ -252,10 +252,21 @@ export const NextStepCard = memo(function NextStepCard({
   useLayoutEffect(() => {
     const element = textRef.current;
     if (!element || whole) return;
-    const measure = () =>
-      setClipped(Array.from(element.children).some((child) => child.scrollHeight > child.clientHeight + 1));
-    measure();
-    return observeElementResize(element, measure);
+    const readClipped = () =>
+      Array.from(element.children).some(
+        (child) => child.clientHeight > 0 && child.scrollHeight > child.clientHeight + 1,
+      );
+    let lastClipped = element.clientHeight > 0 ? readClipped() : false;
+    if (element.clientHeight > 0) setClipped(lastClipped);
+    return observeElementResize(element, () => {
+      if (element.clientHeight <= 0) return;
+      const next = readClipped();
+      if (next === lastClipped) return;
+      lastClipped = next;
+      return () => {
+        setClipped(next);
+      };
+    });
   }, [ask.question, ask.detail, whole, settled]);
   const send = (text: string, typed = false) => {
     const label = text.trim();
