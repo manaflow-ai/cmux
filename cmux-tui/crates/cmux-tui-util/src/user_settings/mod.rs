@@ -16,6 +16,17 @@ use serde_json::Value;
 /// (`CmuxConfigFile.overrideKey`), so test launches never read the user's.
 pub const CONFIG_OVERRIDE: &str = "CMUX_NEXT_CONFIG_FILE";
 
+#[macro_use]
+mod parse_common;
+mod parse_cloud;
+mod parse_net;
+mod parse_sessions;
+
+use parse_cloud::{AgentsMcpDoc, CloudAutoCloudDoc, LabsAutoCloudDoc};
+use parse_common::{OptBool, parse_jsonc};
+use parse_net::{CarrierValue, ShareIdleDoc, TailnetCarrierDoc, UltraDoc, UltraField};
+use parse_sessions::{AgentResumeAskDoc, PlacementDoc, ResumeAgentsDoc};
+
 /// The app's settings file (`CmuxConfigFile.defaultURL`), under the home:
 /// `.config/cmux/cmux-next.json`, in `.config/cmux-next/` on macOS
 /// (`cmux_config::location`).
@@ -93,15 +104,7 @@ impl NewWorkspacePlacement {
     /// app (which reports the bad value as a diagnostic).
     pub fn from_config_text(text: &str) -> Self {
         let text = text.trim_start_matches('\u{feff}');
-        let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
-            return Self::default();
-        };
-        match document.pointer("/workspaces/newPlacement").and_then(Value::as_str) {
-            Some("top") => Self::Top,
-            Some("afterCurrent") => Self::AfterCurrent,
-            Some("bottom") => Self::Bottom,
-            _ => Self::default(),
-        }
+        parse_jsonc::<PlacementDoc>(text).map_or_else(|_| Self::default(), |doc| doc.placement)
     }
 
     /// The value a `workspace.create {placement}` names (`top`,
@@ -180,7 +183,15 @@ impl Drop for ScopedPlacement {
 /// boolean, gives `false`: the person's choice is unknown, so the resume is
 /// only shown, never run.
 pub fn resume_agents_from_config_text(text: &str) -> bool {
-    session_flag_from_config_text(text, "/sessions/resumeAgents")
+    if text.trim().is_empty() {
+        return true;
+    }
+    let Ok(doc) = parse_jsonc::<ResumeAgentsDoc>(text) else { return false };
+    match doc.resume_agents {
+        OptBool::Missing | OptBool::Null => true,
+        OptBool::Bool(on) => on,
+        OptBool::Other => false,
+    }
 }
 
 /// [`resume_agents_from_config_text`] of the settings file, read at each
@@ -202,32 +213,26 @@ pub fn agent_resume_ask_from_config_text(text: &str, agent: &str) -> bool {
     if text.trim().is_empty() {
         return agent_resume_ask_applied(None, None, agent);
     }
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    let forms = |key: &str| {
-        [document.get(key), document.pointer(&format!("/{}", key.replace('.', "/")))]
-            .into_iter()
-            .flatten()
-            .filter(|value| !value.is_null())
-            .collect::<Vec<_>>()
-    };
+    let Ok(doc) = parse_jsonc::<AgentResumeAskDoc>(text) else { return false };
     // A `false` in either form wins, as the Settings switch and a hand edit can
     // each write one form.
-    let asks = forms(AGENT_RESUME_ASK_KEY);
-    let ask = match asks.iter().map(|value| value.as_bool()).collect::<Option<Vec<_>>>() {
-        None => Some(Value::Bool(false)),
-        Some(flags) if flags.is_empty() => None,
-        Some(flags) => Some(Value::Bool(flags.iter().all(|on| *on))),
+    let ask = match (doc.flat_ask, doc.nested_ask) {
+        (OptBool::Other, _) | (_, OptBool::Other) => Some(Value::Bool(false)),
+        (OptBool::Bool(false), _) | (_, OptBool::Bool(false)) => Some(Value::Bool(false)),
+        (OptBool::Bool(true), _) | (_, OptBool::Bool(true)) => Some(Value::Bool(true)),
+        _ => None,
     };
     // The never list is every agent either form names.
-    let nevers = forms(AGENT_RESUME_NEVER_KEY);
-    let never = if nevers.is_empty() {
-        None
-    } else if nevers.iter().all(|value| value.is_array()) {
-        Some(Value::Array(
-            nevers.iter().filter_map(|value| value.as_array()).flatten().cloned().collect(),
-        ))
-    } else {
-        Some(Value::String(String::new()))
+    let flat_never = doc.flat_never.filter(|v| !v.is_null());
+    let nested_never = doc.nested_never.filter(|v| !v.is_null());
+    let never = match (flat_never, nested_never) {
+        (None, None) => None,
+        (Some(Value::Array(mut a)), Some(Value::Array(b))) => {
+            a.extend(b);
+            Some(Value::Array(a))
+        }
+        (Some(Value::Array(a)), None) | (None, Some(Value::Array(a))) => Some(Value::Array(a)),
+        _ => Some(Value::String(String::new())),
     };
     agent_resume_ask_applied(ask, never, agent)
 }
@@ -266,18 +271,6 @@ pub fn agent_resume_ask(agent: &str) -> bool {
             agent_resume_ask_applied(None, None, agent)
         }
         Err(_) => false,
-    }
-}
-
-fn session_flag_from_config_text(text: &str, pointer: &str) -> bool {
-    if text.trim().is_empty() {
-        return true;
-    }
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    match document.pointer(pointer) {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(on)) => *on,
-        Some(_) => false,
     }
 }
 
@@ -325,20 +318,17 @@ pub enum TailnetCarrier {
 
 /// Parse `transport.tailnetCarrier`, with an environment override for tests.
 pub fn tailnet_carrier_from_config_text(text: &str) -> TailnetCarrier {
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
+    let Ok(doc) = parse_jsonc::<TailnetCarrierDoc>(text) else {
         return TailnetCarrier::default();
     };
-    let value = document
-        .pointer("/transport/tailnetCarrier")
-        .or_else(|| document.get("transport.tailnetCarrier"));
-    match value {
-        None | Some(Value::Null) => TailnetCarrier::default(),
-        Some(Value::String(text)) if text == "direct-only" || text == "direct_only" => {
-            TailnetCarrier::DirectOnly
-        }
-        Some(Value::String(text)) if text == "on" => TailnetCarrier::On,
-        // "off", and anything not understood.
-        Some(_) => TailnetCarrier::Off,
+    let chosen = match doc.nested {
+        CarrierValue::Missing => doc.flat,
+        other => other,
+    };
+    match chosen {
+        CarrierValue::Missing | CarrierValue::Null | CarrierValue::Other => TailnetCarrier::Off,
+        CarrierValue::DirectOnly => TailnetCarrier::DirectOnly,
+        CarrierValue::On => TailnetCarrier::On,
     }
 }
 
@@ -369,17 +359,17 @@ pub fn tailnet_carrier() -> TailnetCarrier {
 /// set to `true` is Always. Anything else, and a file that does not parse,
 /// is the default, Auto.
 pub fn ultra_from_config_text(text: &str) -> UltraConnection {
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
+    let Ok(doc) = parse_jsonc::<UltraDoc>(text) else {
         return UltraConnection::default();
     };
-    match document.pointer("/remote/ultra").and_then(Value::as_str) {
-        Some("off") => UltraConnection::Off,
-        Some("always") => UltraConnection::Always,
-        Some("auto") => UltraConnection::Auto,
-        _ if document.pointer("/remote/ultraMode").and_then(Value::as_bool) == Some(true) => {
+    match doc.remote.ultra {
+        UltraField::Off => UltraConnection::Off,
+        UltraField::Always => UltraConnection::Always,
+        UltraField::Auto => UltraConnection::Auto,
+        UltraField::Other if doc.remote.ultra_mode == OptBool::Bool(true) => {
             UltraConnection::Always
         }
-        _ => UltraConnection::default(),
+        UltraField::Other => UltraConnection::default(),
     }
 }
 
@@ -408,11 +398,9 @@ pub const AGENT_SHARE_IDLE_MINUTES_RANGE: std::ops::RangeInclusive<u64> = 1..=24
 /// `remote.agentShareIdleMinutes` of a settings file: a whole number in the schema's range;
 /// anything else, and a file that does not parse, is the default (15).
 pub fn agent_share_idle_minutes_from_config_text(text: &str) -> u64 {
-    serde_json::from_str::<Value>(&strip_jsonc(text))
+    parse_jsonc::<ShareIdleDoc>(text)
         .ok()
-        .and_then(|document| {
-            document.pointer("/remote/agentShareIdleMinutes").and_then(Value::as_u64)
-        })
+        .and_then(|doc| doc.minutes)
         .filter(|minutes| AGENT_SHARE_IDLE_MINUTES_RANGE.contains(minutes))
         .unwrap_or(AGENT_SHARE_IDLE_MINUTES_DEFAULT)
 }
@@ -447,9 +435,33 @@ pub const LABS_AUTO_CLOUD_ENV: &str = "CMUX_LABS_AUTOCLOUD";
 
 /// [`LABS_AUTO_CLOUD_ENV`] of `value`: `Some` when it says on or off.
 pub fn labs_auto_cloud_env_value(value: Option<&str>) -> Option<bool> {
-    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("1" | "true" | "on" | "yes") => Some(true),
-        Some("0" | "false" | "off" | "no") => Some(false),
+    let v = value?.trim();
+    match v.len() {
+        1 => match v.as_bytes().first().copied() {
+            Some(b'1') => Some(true),
+            Some(b'0') => Some(false),
+            _ => None,
+        },
+        2 => {
+            if v.eq_ignore_ascii_case("on") {
+                Some(true)
+            } else if v.eq_ignore_ascii_case("no") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        3 => {
+            if v.eq_ignore_ascii_case("yes") {
+                Some(true)
+            } else if v.eq_ignore_ascii_case("off") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        4 if v.eq_ignore_ascii_case("true") => Some(true),
+        5 if v.eq_ignore_ascii_case("false") => Some(false),
         _ => None,
     }
 }
@@ -468,7 +480,7 @@ pub fn labs_auto_cloud_in(document: &Value) -> bool {
 fn labs_auto_cloud_value(document: &Value) -> Option<bool> {
     document
         .get(LABS_AUTO_CLOUD_KEY)
-        .or_else(|| document.pointer("/labs/autoCloud"))
+        .or_else(|| document.get("labs").and_then(|labs| labs.get("autoCloud")))
         .and_then(Value::as_bool)
 }
 
@@ -479,10 +491,16 @@ pub fn labs_auto_cloud_from_config_text(text: &str) -> bool {
         return on;
     }
     let text = text.trim_start_matches('\u{feff}');
-    let file = serde_json::from_str::<Value>(&strip_jsonc(text))
-        .ok()
-        .and_then(|document| labs_auto_cloud_value(&document))
-        .map(Value::Bool);
+    let file = parse_jsonc::<LabsAutoCloudDoc>(text).ok().and_then(|doc| {
+        let chosen = match doc.flat {
+            OptBool::Missing => doc.nested,
+            other => other,
+        };
+        match chosen {
+            OptBool::Bool(on) => Some(Value::Bool(on)),
+            _ => None,
+        }
+    });
     cmux_config::managed::applied_to(LABS_AUTO_CLOUD_KEY, file).as_ref().and_then(Value::as_bool)
         == Some(true)
 }
@@ -497,9 +515,15 @@ pub fn auto_cloud_from_config_text(text: &str) -> Option<bool> {
 
 fn auto_cloud_file_value(text: &str) -> Option<Value> {
     let text = text.trim_start_matches('\u{feff}');
-    let document = serde_json::from_str::<Value>(&strip_jsonc(text)).ok()?;
-    let flat = document.get(AUTO_CLOUD_KEY).and_then(Value::as_bool);
-    let nested = document.pointer("/cloud/autoCloud").and_then(Value::as_bool);
+    let doc = parse_jsonc::<CloudAutoCloudDoc>(text).ok()?;
+    let flat = match doc.flat {
+        OptBool::Bool(b) => Some(b),
+        _ => None,
+    };
+    let nested = match doc.nested {
+        OptBool::Bool(b) => Some(b),
+        _ => None,
+    };
     match (flat, nested) {
         (Some(false), _) | (_, Some(false)) => Some(Value::Bool(false)),
         (flat, nested) => flat.or(nested).map(Value::Bool),
@@ -556,19 +580,9 @@ impl AgentsCmuxMcp {
     /// Only `"off"` is `Off`, and an `"off"` in either form wins over the
     /// other; a file that does not parse is `On`.
     pub fn from_config_text(text: &str) -> Self {
-        Self::applied(Self::file_value(text))
-    }
-
-    fn file_value(text: &str) -> Option<Value> {
         let text = text.trim_start_matches('\u{feff}');
-        let document = serde_json::from_str::<Value>(&strip_jsonc(text)).ok()?;
-        let flat = document.get(Self::KEY).cloned();
-        let nested = document.pointer("/agents/cmuxMcp").cloned();
-        let off = Value::String("off".into());
-        if flat.as_ref() == Some(&off) || nested.as_ref() == Some(&off) {
-            return Some(off);
-        }
-        flat.or(nested)
+        let file = parse_jsonc::<AgentsMcpDoc>(text).ok().and_then(AgentsMcpDoc::mcp_file_value);
+        Self::applied(file)
     }
 
     fn applied(file: Option<Value>) -> Self {
@@ -608,18 +622,24 @@ impl AgentsCmuxMcp {
     /// switched that agent off (`false` at [`Self::agent_key`]); no value,
     /// `true` or anything else keeps the answer.
     pub fn from_config_text_for(text: &str, agent: &str) -> Self {
-        let choice = Self::from_config_text(text);
+        let text = text.trim_start_matches('\u{feff}');
+        let Ok(doc) = parse_jsonc::<AgentsMcpDoc>(text) else {
+            return Self::applied(None);
+        };
+        let (flat_agent, nested_agent) = match agent {
+            "claude" => (doc.flat_claude, doc.nested_claude),
+            "codex" => (doc.flat_codex, doc.nested_codex),
+            _ => (OptBool::Missing, OptBool::Missing),
+        };
+        let choice = Self::applied(doc.mcp_file_value());
         if choice != Self::On {
             return choice;
         }
-        let Some(key) = Self::agent_key(agent) else { return choice };
-        let text = text.trim_start_matches('\u{feff}');
-        let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
-            return choice;
+        let chosen = match flat_agent {
+            OptBool::Missing => nested_agent,
+            other => other,
         };
-        let pointer = format!("/{}", key.replace('.', "/"));
-        let value = document.get(key).or_else(|| document.pointer(&pointer));
-        if value.and_then(Value::as_bool) == Some(false) { Self::Off } else { choice }
+        if chosen == OptBool::Bool(false) { Self::Off } else { choice }
     }
 
     /// [`Self::from_config_text_for`] over the settings file at `path`.
@@ -653,5 +673,5 @@ impl AgentsCmuxMcp {
 pub use cmux_json::strip_jsonc;
 
 #[cfg(test)]
-#[path = "user_settings_tests.rs"]
+#[path = "../user_settings_tests.rs"]
 mod tests;
