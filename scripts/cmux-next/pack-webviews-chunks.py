@@ -37,6 +37,14 @@ ARCHIVE_NAME = "chunks.pack"
 ARCHIVE_MAGIC = b"CMUXPK01"
 ARCHIVE_HEADER = struct.Struct("<8sI")
 ARCHIVE_ENTRY = struct.Struct("<4I")
+ARCHIVE_V2_MAGIC = b"CMUXPK02"
+ARCHIVE_V2_HEADER = struct.Struct("<8s2I")
+ARCHIVE_V2_ENTRY = struct.Struct("<5I")
+ARCHIVE_V2_BLOCK = struct.Struct("<2I")
+ARCHIVE_V2_STANDALONE_DEFLATE = 0xFFFF_FFFF
+ARCHIVE_V2_STANDALONE_XZ = 0xFFFF_FFFE
+SOLID_BLOCK_MAX_BYTES = 1 << 20
+SOLID_BLOCK_MIN_SAVINGS_BYTES = 256
 # The file types the page handler serves from chunks/ (CEFShim cmux_page_path.h PageMimeType).
 PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm", ".ttf")
 ASSET_ARCHIVE_EXTENSIONS = PACKED_EXTENSIONS + (".woff2",)
@@ -357,8 +365,67 @@ def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[t
     return done
 
 
+def _archive_entry_names(blob: bytes) -> list[bytes] | None:
+    """Extract entry names from CMUXPK01 or CMUXPK02 without decompressing any payloads."""
+    if blob.startswith(ARCHIVE_V2_MAGIC):
+        if len(blob) < ARCHIVE_V2_HEADER.size:
+            return None
+        _, count, block_count = ARCHIVE_V2_HEADER.unpack_from(blob, 0)
+        if count == 0:
+            return None
+        entries_end = ARCHIVE_V2_HEADER.size + count * ARCHIVE_V2_ENTRY.size
+        tables_end = entries_end + block_count * ARCHIVE_V2_BLOCK.size
+        if tables_end > len(blob):
+            return None
+        names: list[bytes] = []
+        for idx in range(count):
+            name_off, name_len, _, _, _ = ARCHIVE_V2_ENTRY.unpack_from(
+                blob, ARCHIVE_V2_HEADER.size + idx * ARCHIVE_V2_ENTRY.size
+            )
+            if name_off < tables_end or name_off + name_len > len(blob):
+                return None
+            names.append(blob[name_off : name_off + name_len])
+        return names
+    if len(blob) < ARCHIVE_HEADER.size:
+        return None
+    magic, count = ARCHIVE_HEADER.unpack_from(blob, 0)
+    if magic != ARCHIVE_MAGIC or count == 0:
+        return None
+    table_end = ARCHIVE_HEADER.size + count * ARCHIVE_ENTRY.size
+    if table_end > len(blob):
+        return None
+    names = []
+    for idx in range(count):
+        name_off, name_len, _, _ = ARCHIVE_ENTRY.unpack_from(
+            blob, ARCHIVE_HEADER.size + idx * ARCHIVE_ENTRY.size
+        )
+        if name_off < table_end or name_off + name_len > len(blob):
+            return None
+        names.append(blob[name_off : name_off + name_len])
+    return names
+
+
+def _archive_needs_prune(blob: bytes, directory: Path, raw_names: set[str]) -> bool:
+    """Return True only when an existing archive has invalid names or entries shadowed on disk."""
+    names = _archive_entry_names(blob)
+    if names is None:
+        return False
+    is_v2 = blob.startswith(ARCHIVE_V2_MAGIC)
+    for name_bytes in names:
+        try:
+            name_str = name_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return True
+        logical_str = name_str if is_v2 else (
+            name_str[: -len(XZ_SUFFIX)] if name_str.endswith(XZ_SUFFIX) else name_str
+        )
+        if logical_str not in raw_names and (directory / logical_str).exists():
+            return True
+    return False
+
+
 def _parse_deflate_archive(blob: bytes) -> dict[bytes, bytes] | None:
-    """Parse a CMUXPK01 chunks.pack blob back into {utf8_name: raw_deflate_bytes}, or None if invalid."""
+    """Parse a CMUXPK01 chunks.pack blob back into {utf8_name: stored_bytes}, or None if invalid."""
     if len(blob) < ARCHIVE_HEADER.size:
         return None
     magic, count = ARCHIVE_HEADER.unpack_from(blob, 0)
@@ -386,6 +453,92 @@ def _parse_deflate_archive(blob: bytes) -> dict[bytes, bytes] | None:
         prev_name = name
         entries[name] = blob[data_off : data_off + data_len]
     return entries
+
+
+def _parse_solid_archive(blob: bytes) -> dict[bytes, tuple[bytes, bool]] | None:
+    """Parse a CMUXPK02 archive into {logical_utf8_name: (raw_bytes, allow_xz)}, or None if invalid."""
+    if len(blob) < ARCHIVE_V2_HEADER.size:
+        return None
+    magic, count, block_count = ARCHIVE_V2_HEADER.unpack_from(blob, 0)
+    if magic != ARCHIVE_V2_MAGIC or count == 0:
+        return None
+    entries_end = ARCHIVE_V2_HEADER.size + count * ARCHIVE_V2_ENTRY.size
+    tables_end = entries_end + block_count * ARCHIVE_V2_BLOCK.size
+    if tables_end > len(blob):
+        return None
+
+    blocks_raw: list[bytes] = []
+    for bidx in range(block_count):
+        boff, blen = ARCHIVE_V2_BLOCK.unpack_from(blob, entries_end + bidx * ARCHIVE_V2_BLOCK.size)
+        if boff < tables_end or blen == 0 or boff + blen > len(blob):
+            return None
+        try:
+            blocks_raw.append(lzma.decompress(blob[boff : boff + blen]))
+        except lzma.LZMAError:
+            return None
+
+    entries: dict[bytes, tuple[bytes, bool]] = {}
+    prev_name: bytes | None = None
+    for idx in range(count):
+        name_off, name_len, block_idx, data_off, data_len = ARCHIVE_V2_ENTRY.unpack_from(
+            blob, ARCHIVE_V2_HEADER.size + idx * ARCHIVE_V2_ENTRY.size
+        )
+        if name_off < tables_end or name_off + name_len > len(blob):
+            return None
+        name = blob[name_off : name_off + name_len]
+        if prev_name is not None and name <= prev_name:
+            return None
+        prev_name = name
+        if block_idx == ARCHIVE_V2_STANDALONE_DEFLATE:
+            if data_off < tables_end or data_off + data_len > len(blob):
+                return None
+            try:
+                raw = zlib.decompress(blob[data_off : data_off + data_len], -15)
+            except zlib.error:
+                return None
+            entries[name] = (raw, False)
+        elif block_idx == ARCHIVE_V2_STANDALONE_XZ:
+            if data_off < tables_end or data_off + data_len > len(blob):
+                return None
+            try:
+                raw = lzma.decompress(blob[data_off : data_off + data_len])
+            except lzma.LZMAError:
+                return None
+            entries[name] = (raw, True)
+        elif block_idx < block_count:
+            blk = blocks_raw[block_idx]
+            if data_off + data_len > len(blk):
+                return None
+            entries[name] = (blk[data_off : data_off + data_len], True)
+        else:
+            return None
+    return entries
+
+
+def read_archive_raw(blob: bytes) -> dict[bytes, bytes] | None:
+    """Decode either a CMUXPK01 or CMUXPK02 archive into {logical_utf8_name: raw_bytes}."""
+    if blob.startswith(ARCHIVE_V2_MAGIC):
+        parsed_v2 = _parse_solid_archive(blob)
+        if parsed_v2 is None:
+            return None
+        return {name: raw for name, (raw, _) in parsed_v2.items()}
+    parsed_v1 = _parse_deflate_archive(blob)
+    if parsed_v1 is None:
+        return None
+    out: dict[bytes, bytes] = {}
+    xz_suffix_b = XZ_SUFFIX.encode("utf-8")
+    for name, payload in parsed_v1.items():
+        if name.endswith(xz_suffix_b):
+            try:
+                out[name[: -len(xz_suffix_b)]] = lzma.decompress(payload)
+            except lzma.LZMAError:
+                return None
+        else:
+            try:
+                out[name] = zlib.decompress(payload, -15)
+            except zlib.error:
+                return None
+    return out
 
 
 def build_deflate_archive(entries: dict[bytes, bytes]) -> bytes:
@@ -422,6 +575,70 @@ def build_deflate_archive(entries: dict[bytes, bytes]) -> bytes:
     return bytes(out)
 
 
+def build_solid_archive(
+    standalone_entries: dict[bytes, tuple[int, bytes]],
+    solid_blocks: list[tuple[bytes, list[tuple[bytes, int, int]]]],
+) -> bytes:
+    """Build a sorted CMUXPK02 archive combining standalone entries and solid XZ blocks."""
+    # Gather every logical entry as (name_bytes, block_idx, data_off_or_none, data_len, standalone_payload_or_none)
+    records: list[tuple[bytes, int, int, int, bytes | None]] = []
+    for name, (mode, payload) in standalone_entries.items():
+        records.append((name, mode, 0, len(payload), payload))
+    for bidx, (_, members) in enumerate(solid_blocks):
+        for name, off, length in members:
+            records.append((name, bidx, off, length, None))
+    records.sort(key=lambda r: r[0])
+    if not records:
+        raise ValueError("build_solid_archive requires at least one entry")
+
+    entries_end = ARCHIVE_V2_HEADER.size + len(records) * ARCHIVE_V2_ENTRY.size
+    tables_end = entries_end + len(solid_blocks) * ARCHIVE_V2_BLOCK.size
+    names_total = sum(len(r[0]) for r in records)
+    standalone_total = sum(len(r[4]) for r in records if r[4] is not None)
+    blocks_total = sum(len(blk_xz) for blk_xz, _ in solid_blocks)
+    total_size = tables_end + names_total + standalone_total + blocks_total
+    if total_size > 0xFFFF_FFFF:
+        raise ValueError(f"solid archive exceeds 4 GiB limit: {total_size}")
+
+    out = bytearray(total_size)
+    ARCHIVE_V2_HEADER.pack_into(out, 0, ARCHIVE_V2_MAGIC, len(records), len(solid_blocks))
+
+    name_cursor = tables_end
+    payload_cursor = tables_end + names_total
+    for idx, (name, block_idx, data_off, data_len, payload) in enumerate(records):
+        name_len = len(name)
+        out[name_cursor : name_cursor + name_len] = name
+        if payload is not None:
+            stored_off = payload_cursor
+            out[payload_cursor : payload_cursor + data_len] = payload
+            payload_cursor += data_len
+        else:
+            stored_off = data_off
+        ARCHIVE_V2_ENTRY.pack_into(
+            out,
+            ARCHIVE_V2_HEADER.size + idx * ARCHIVE_V2_ENTRY.size,
+            name_cursor,
+            name_len,
+            block_idx,
+            stored_off,
+            data_len,
+        )
+        name_cursor += name_len
+
+    for bidx, (blk_xz, _) in enumerate(solid_blocks):
+        blen = len(blk_xz)
+        out[payload_cursor : payload_cursor + blen] = blk_xz
+        ARCHIVE_V2_BLOCK.pack_into(
+            out,
+            entries_end + bidx * ARCHIVE_V2_BLOCK.size,
+            payload_cursor,
+            blen,
+        )
+        payload_cursor += blen
+
+    return bytes(out)
+
+
 def _choose_archive_encoding(
     logical_name: str,
     raw: bytes,
@@ -438,6 +655,113 @@ def _choose_archive_encoding(
     return (logical_name.encode("utf-8"), deflated)
 
 
+def _build_best_archive(
+    logical_entries: dict[str, tuple[bytes, bytes, bool]],
+    *,
+    use_xz: bool,
+    cache: Path | None,
+) -> bytes:
+    """Build CMUXPK02 solid-block XZ when solid blocks beat per-entry encoding, else CMUXPK01."""
+    if not use_xz:
+        v1 = {name.encode("utf-8"): deflated for name, (_, deflated, _) in logical_entries.items()}
+        return build_deflate_archive(v1)
+
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
+
+    # First compute per-entry standalone baseline (XZ when >= 4 KiB & saves >= 256 B, else raw-DEFLATE).
+    def _standalone_for(item: tuple[str, tuple[bytes, bytes, bool]]) -> tuple[str, int, bytes]:
+        name, (raw, deflated, allow_xz) = item
+        if allow_xz and len(raw) >= XZ_MIN_RAW_BYTES and not name.endswith(XZ_SKIP_EXTENSIONS):
+            xz_blob = _xz_cached(raw, cache=cache)
+            if len(deflated) - len(xz_blob) >= XZ_MIN_SAVINGS_BYTES:
+                return (name, ARCHIVE_V2_STANDALONE_XZ, xz_blob)
+        return (name, ARCHIVE_V2_STANDALONE_DEFLATE, deflated)
+
+    items = list(logical_entries.items())
+    if len(items) <= 1:
+        standalone_results = [_standalone_for(items[0])]
+    else:
+        workers = min(len(items), os.cpu_count() or 1, 8)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            standalone_results = list(pool.map(_standalone_for, items))
+    standalone: dict[str, tuple[int, bytes]] = {
+        name: (mode, payload) for name, mode, payload in standalone_results
+    }
+
+    # Group solid-eligible cold entries (< 1 MiB, allow_xz, non-.woff2) by (ext, prefix, name)
+    # so similar JS/CSS/Shiki chunks share an LZMA2 dictionary.
+    cold: list[tuple[str, bytes]] = [
+        (name, raw)
+        for name, (raw, _, allow_xz) in logical_entries.items()
+        if allow_xz and len(raw) < SOLID_BLOCK_MAX_BYTES and not name.endswith(XZ_SKIP_EXTENSIONS)
+    ]
+    cold.sort(key=lambda kv: (Path(kv[0]).suffix, kv[0][:12], kv[0]))
+
+    candidate_blocks: list[list[tuple[str, bytes]]] = []
+    cur: list[tuple[str, bytes]] = []
+    cur_sz = 0
+    for name, raw in cold:
+        if cur and cur_sz + len(raw) > SOLID_BLOCK_MAX_BYTES:
+            candidate_blocks.append(cur)
+            cur = []
+            cur_sz = 0
+        cur.append((name, raw))
+        cur_sz += len(raw)
+    if cur:
+        candidate_blocks.append(cur)
+
+    multi_blocks = [blk for blk in candidate_blocks if len(blk) >= 2]
+    solid_blocks: list[tuple[bytes, list[tuple[bytes, int, int]]]] = []
+    in_solid: set[str] = set()
+    if multi_blocks:
+        def _compress_block(blk: list[tuple[str, bytes]]) -> tuple[bytes, int, list[tuple[bytes, int, int]], list[str]]:
+            buf = bytearray()
+            members: list[tuple[bytes, int, int]] = []
+            names: list[str] = []
+            st_sum = 0
+            for name, raw in blk:
+                off = len(buf)
+                buf.extend(raw)
+                members.append((name.encode("utf-8"), off, len(raw)))
+                names.append(name)
+                st_sum += len(standalone[name][1])
+            blk_xz = _xz_cached(bytes(buf), cache=cache)
+            return (blk_xz, st_sum, members, names)
+
+        if len(multi_blocks) == 1:
+            compressed_blks = [_compress_block(multi_blocks[0])]
+        else:
+            workers = min(len(multi_blocks), os.cpu_count() or 1, 8)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                compressed_blks = list(pool.map(_compress_block, multi_blocks))
+
+        for blk_xz, st_sum, members, names in compressed_blks:
+            if len(blk_xz) + ARCHIVE_V2_BLOCK.size + SOLID_BLOCK_MIN_SAVINGS_BYTES <= st_sum:
+                solid_blocks.append((blk_xz, members))
+                in_solid.update(names)
+
+    # Build CMUXPK01 baseline for comparison; only emit CMUXPK02 when solid blocks actually win.
+    v1_entries: dict[bytes, bytes] = {}
+    for name, (mode, payload) in standalone.items():
+        key = (name + XZ_SUFFIX).encode("utf-8") if mode == ARCHIVE_V2_STANDALONE_XZ else name.encode("utf-8")
+        v1_entries[key] = payload
+    v1_blob = build_deflate_archive(v1_entries)
+
+    if not solid_blocks:
+        return v1_blob
+
+    v2_standalone = {
+        name.encode("utf-8"): standalone[name]
+        for name in logical_entries
+        if name not in in_solid
+    }
+    v2_blob = build_solid_archive(v2_standalone, solid_blocks)
+    if len(v2_blob) + SOLID_BLOCK_MIN_SAVINGS_BYTES <= len(v1_blob):
+        return v2_blob
+    return v1_blob
+
+
 def pack_deflate_archive(
     directory: Path,
     *,
@@ -450,11 +774,10 @@ def pack_deflate_archive(
 
     Eliminates per-file 4 KiB APFS block slack (and CodeResources plist entries) for hundreds of
     small cold chunks while keeping O(log N) random-access serving with zero global state.
-    When `use_xz=True`, entries >= 4 KiB (excluding .woff2) are stored under `<name>.xz` when XZ
-    saves >= 256 B over raw-DEFLATE. Idempotent across incremental builds: existing archive entries
-    are merged with new files (deduplicating `<name>` vs `<name>.xz`), unpacked raw siblings prune
-    stale entries when `include_raw_extensions` is empty, and matching raw files overwrite older
-    entries when `include_raw_extensions` is non-empty.
+    When `use_xz=True`, cold entries are solid-packed into <= 1 MiB XZ blocks (CMUXPK02) whenever
+    solid compression beats per-entry XZ/DEFLATE (CMUXPK01), while hot raw entries (when
+    `xz_raw_entries=False`) and `.woff2` fonts stay standalone raw-DEFLATE. Idempotent across
+    incremental builds.
     """
     if directory.is_symlink() or not directory.is_dir():
         return None
@@ -480,36 +803,62 @@ def pack_deflate_archive(
     had_existing_archive = False
     existing_archive_size = 0
     pruned_existing = False
-    entries: dict[bytes, bytes] = {}
+    # logical_name -> (raw_bytes, deflated_bytes, allow_xz)
+    logical_entries: dict[str, tuple[bytes, bytes, bool]] = {}
     if archive_path.is_file() and not archive_path.is_symlink():
         existing_blob = archive_path.read_bytes()
-        parsed = _parse_deflate_archive(existing_blob)
-        if parsed is not None:
-            had_existing_archive = True
-            existing_archive_size = len(existing_blob)
-            for name_bytes, payload in parsed.items():
-                try:
-                    name_str = name_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    pruned_existing = True
-                    continue
-                logical_str = name_str[: -len(XZ_SUFFIX)] if name_str.endswith(XZ_SUFFIX) else name_str
-                if logical_str not in raw_names and (directory / logical_str).exists():
-                    pruned_existing = True
-                else:
-                    entries[name_bytes] = payload
+        if not deflate_files and not xz_files and not raw_files:
+            if not _archive_needs_prune(existing_blob, directory, raw_names):
+                return None
+        if existing_blob.startswith(ARCHIVE_V2_MAGIC):
+            parsed_v2 = _parse_solid_archive(existing_blob)
+            if parsed_v2 is not None:
+                had_existing_archive = True
+                existing_archive_size = len(existing_blob)
+                for name_bytes, (raw, allow_xz) in parsed_v2.items():
+                    try:
+                        logical_str = name_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        pruned_existing = True
+                        continue
+                    if logical_str not in raw_names and (directory / logical_str).exists():
+                        pruned_existing = True
+                    else:
+                        logical_entries[logical_str] = (
+                            raw,
+                            _deflate_cached(raw, cache=cache),
+                            allow_xz and use_xz,
+                        )
+        else:
+            parsed_v1 = _parse_deflate_archive(existing_blob)
+            if parsed_v1 is not None:
+                had_existing_archive = True
+                existing_archive_size = len(existing_blob)
+                for name_bytes, payload in parsed_v1.items():
+                    try:
+                        name_str = name_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        pruned_existing = True
+                        continue
+                    is_xz = name_str.endswith(XZ_SUFFIX)
+                    logical_str = name_str[: -len(XZ_SUFFIX)] if is_xz else name_str
+                    if logical_str not in raw_names and (directory / logical_str).exists():
+                        pruned_existing = True
+                    else:
+                        if is_xz:
+                            raw = lzma.decompress(payload)
+                            deflated = _deflate_cached(raw, cache=cache)
+                            logical_entries[logical_str] = (raw, deflated, use_xz)
+                        else:
+                            raw = zlib.decompress(payload, -15)
+                            logical_entries[logical_str] = (raw, payload, False)
 
     if not deflate_files and not xz_files and not raw_files and not pruned_existing:
         return None
 
-    def _drop_logical(logical_name: str) -> None:
-        entries.pop(logical_name.encode("utf-8"), None)
-        entries.pop((logical_name + XZ_SUFFIX).encode("utf-8"), None)
-
     consumed: list[Path] = []
     consumed_bytes = 0
     consumed_blocks = 0
-    deflate_work: list[tuple[Path, str]] = []
     for path in deflate_files:
         logical_name = path.name[: -len(SUFFIX)]
         if (
@@ -520,43 +869,22 @@ def pack_deflate_archive(
         ):
             continue
         if logical_name in raw_names:
-            # Fresh raw file in the same run supersedes any stale sibling .deflate copy.
             path.unlink()
             continue
         raw_sibling = directory / logical_name
         if raw_sibling.exists():
-            # Unpacked file is newer/kept; drop any stale packed copy.
-            _drop_logical(logical_name)
+            logical_entries.pop(logical_name, None)
             path.unlink()
             continue
-        deflate_work.append((path, logical_name))
-
-    if deflate_work:
-        if cache is not None and use_xz:
-            cache.mkdir(parents=True, exist_ok=True)
-
-        def _ingest_deflate(item: tuple[Path, str]) -> tuple[Path, str, int, bytes, bytes]:
-            path, logical_name = item
-            deflated = path.read_bytes()
-            try:
-                raw = zlib.decompress(deflated, -15)
-            except zlib.error as exc:
-                raise SystemExit(f"pack-webviews-chunks: {path.name} does not inflate: {exc}") from exc
-            key, payload = _choose_archive_encoding(logical_name, raw, deflated, use_xz=use_xz, cache=cache)
-            return (path, logical_name, len(deflated), key, payload)
-
-        if len(deflate_work) <= 1 or not use_xz:
-            ingested = [_ingest_deflate(item) for item in deflate_work]
-        else:
-            workers = min(len(deflate_work), os.cpu_count() or 1, 8)
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                ingested = list(pool.map(_ingest_deflate, deflate_work))
-        for path, logical_name, orig_len, key, payload in ingested:
-            _drop_logical(logical_name)
-            entries[key] = payload
-            consumed.append(path)
-            consumed_bytes += orig_len
-            consumed_blocks += blocks(orig_len)
+        deflated = path.read_bytes()
+        try:
+            raw = zlib.decompress(deflated, -15)
+        except zlib.error as exc:
+            raise SystemExit(f"pack-webviews-chunks: {path.name} does not inflate: {exc}") from exc
+        logical_entries[logical_name] = (raw, deflated, use_xz)
+        consumed.append(path)
+        consumed_bytes += len(deflated)
+        consumed_blocks += blocks(len(deflated))
 
     for path in xz_files:
         logical_name = path.name[: -len(XZ_SUFFIX)]
@@ -572,7 +900,7 @@ def pack_deflate_archive(
             continue
         raw_sibling = directory / logical_name
         if raw_sibling.exists():
-            _drop_logical(logical_name)
+            logical_entries.pop(logical_name, None)
             path.unlink()
             continue
         xz_blob = path.read_bytes()
@@ -580,11 +908,8 @@ def pack_deflate_archive(
             raw = lzma.decompress(xz_blob)
         except lzma.LZMAError as exc:
             raise SystemExit(f"pack-webviews-chunks: {path.name} does not decompress: {exc}") from exc
-        _drop_logical(logical_name)
-        if use_xz:
-            entries[(logical_name + XZ_SUFFIX).encode("utf-8")] = xz_blob
-        else:
-            entries[logical_name.encode("utf-8")] = _deflate_cached(raw, cache=cache)
+        deflated = _deflate_cached(raw, cache=cache)
+        logical_entries[logical_name] = (raw, deflated, use_xz)
         consumed.append(path)
         consumed_bytes += len(xz_blob)
         consumed_blocks += blocks(len(xz_blob))
@@ -593,13 +918,9 @@ def pack_deflate_archive(
         if cache is not None:
             cache.mkdir(parents=True, exist_ok=True)
 
-        def _compress_raw(p: Path) -> tuple[Path, int, bytes, bytes]:
-            raw = p.read_bytes()
-            deflated = _deflate_cached(raw, cache=cache)
-            key, payload = _choose_archive_encoding(
-                p.name, raw, deflated, use_xz=(use_xz and xz_raw_entries), cache=cache
-            )
-            return (p, len(raw), key, payload)
+        def _compress_raw(rp: Path) -> tuple[Path, bytes, bytes]:
+            raw = rp.read_bytes()
+            return (rp, raw, _deflate_cached(raw, cache=cache))
 
         if len(raw_files) <= 1:
             compressed_raws = [_compress_raw(raw_files[0])]
@@ -607,28 +928,28 @@ def pack_deflate_archive(
             workers = min(len(raw_files), os.cpu_count() or 1, 8)
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 compressed_raws = list(pool.map(_compress_raw, raw_files))
-        for path, raw_size, key, payload in compressed_raws:
-            _drop_logical(path.name)
-            entries[key] = payload
+        for path, raw, deflated in compressed_raws:
+            logical_entries[path.name] = (raw, deflated, use_xz and xz_raw_entries)
             consumed.append(path)
-            consumed_bytes += raw_size
-            consumed_blocks += blocks(raw_size)
+            consumed_bytes += len(raw)
+            consumed_blocks += blocks(len(raw))
 
-    if not entries:
+    if not logical_entries:
         if had_existing_archive:
             archive_path.unlink()
         return None
 
-    blob = build_deflate_archive(entries)
+    blob = _build_best_archive(logical_entries, use_xz=use_xz, cache=cache)
     if not had_existing_archive and blocks(len(blob)) >= consumed_blocks:
         return None
-    if _parse_deflate_archive(blob) != entries:
-        raise SystemExit("pack-webviews-chunks: deflate archive failed round-trip verification")
+    expected_raw = {name.encode("utf-8"): raw for name, (raw, _, _) in logical_entries.items()}
+    if read_archive_raw(blob) != expected_raw:
+        raise SystemExit("pack-webviews-chunks: archive failed round-trip verification")
 
     write_atomic(archive_path, blob)
     for path in consumed:
         path.unlink()
-    return (len(entries), existing_archive_size + consumed_bytes, len(blob))
+    return (len(logical_entries), existing_archive_size + consumed_bytes, len(blob))
 
 
 def _resolve_cache(args: argparse.Namespace) -> Path | None:

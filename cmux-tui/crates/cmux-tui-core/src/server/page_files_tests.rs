@@ -208,3 +208,107 @@ fn trailing_slash_serves_deflated_index_html() -> Result<(), Box<dyn std::error:
     }
     Ok(())
 }
+
+#[test]
+fn solid_v2_archive_serves_standalone_and_solid_entries() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = packed_tree("v2-archive");
+    let hot = deflate_raw(b"export const hot = 1;\n")?;
+    let solid_xz: &[u8] = &[
+        0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00, 0x00, 0x04, 0xe6, 0xd6, 0xb4, 0x46, 0x02, 0x00, 0x21,
+        0x01, 0x16, 0x00, 0x00, 0x00, 0x74, 0x2f, 0xe5, 0xa3, 0x01, 0x00, 0x2b, 0x65, 0x78, 0x70,
+        0x6f, 0x72, 0x74, 0x20, 0x63, 0x6f, 0x6e, 0x73, 0x74, 0x20, 0x73, 0x6f, 0x6c, 0x69, 0x64,
+        0x41, 0x20, 0x3d, 0x20, 0x31, 0x3b, 0x0a, 0x2e, 0x73, 0x6f, 0x6c, 0x69, 0x64, 0x7b, 0x63,
+        0x6f, 0x6c, 0x6f, 0x72, 0x3a, 0x62, 0x6c, 0x75, 0x65, 0x7d, 0x0a, 0x00, 0xdb, 0x62, 0x34,
+        0x48, 0xfc, 0xc4, 0x64, 0xc6, 0x00, 0x01, 0x44, 0x2c, 0xc9, 0x53, 0x4b, 0x86, 0x1f, 0xb6,
+        0xf3, 0x7d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x04, 0x59, 0x5a,
+    ];
+    let names = [
+        ("bad-range.js", false, 0u32, 10u32, 999u32, &[][..]),
+        ("corrupt-blk.js", false, 1u32, 0u32, 4u32, &[][..]),
+        ("hot.js", true, u32::MAX, 0u32, hot.len() as u32, &hot[..]),
+        ("solid-a.js", false, 0u32, 0u32, 25u32, &[][..]),
+        ("solid-b.css", false, 0u32, 25u32, 19u32, &[][..]),
+        ("solo-xz.js", true, u32::MAX - 1, 0u32, solid_xz.len() as u32, solid_xz),
+    ];
+    let blocks: [&[u8]; 2] = [solid_xz, &[0xfd, 0x37, 0x7a, 0x58, 0xff]];
+    let mut archive = Vec::from(*b"CMUXPK02");
+    archive.extend_from_slice(&(names.len() as u32).to_le_bytes());
+    archive.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+    let mut cursor = 16usize + names.len() * 20 + blocks.len() * 8;
+    let mut name_offs = Vec::new();
+    for &(name, ..) in &names {
+        name_offs.push(cursor as u32);
+        cursor += name.len();
+    }
+    let mut block_offs = Vec::new();
+    for &comp in &blocks {
+        block_offs.push(cursor as u32);
+        cursor += comp.len();
+    }
+    let mut standalone_offs = Vec::new();
+    for &(_, is_standalone, _, _, _, payload) in &names {
+        if is_standalone {
+            standalone_offs.push(cursor as u32);
+            cursor += payload.len();
+        } else {
+            standalone_offs.push(0);
+        }
+    }
+    for (idx, &(name, is_standalone, bidx, off, len, _)) in names.iter().enumerate() {
+        archive.extend_from_slice(&name_offs[idx].to_le_bytes());
+        archive.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        archive.extend_from_slice(&bidx.to_le_bytes());
+        archive.extend_from_slice(
+            &(if is_standalone { standalone_offs[idx] } else { off }).to_le_bytes(),
+        );
+        archive.extend_from_slice(&len.to_le_bytes());
+    }
+    for (idx, &comp) in blocks.iter().enumerate() {
+        archive.extend_from_slice(&block_offs[idx].to_le_bytes());
+        archive.extend_from_slice(&(comp.len() as u32).to_le_bytes());
+    }
+    for &(name, ..) in &names {
+        archive.extend_from_slice(name.as_bytes());
+    }
+    for &comp in &blocks {
+        archive.extend_from_slice(comp);
+    }
+    for &(_, is_standalone, _, _, _, payload) in &names {
+        if is_standalone {
+            archive.extend_from_slice(payload);
+        }
+    }
+    std::fs::write(root.join("__shared/chunks.pack"), archive)?;
+
+    let (hot_file, hot_body) =
+        page_file(&root, "/pages/__shared/hot.js").ok_or("missing hot.js")?;
+    assert_eq!(hot_body, b"export const hot = 1;\n");
+    assert_eq!(content_type(&hot_file), "text/javascript; charset=utf-8");
+
+    #[cfg(target_os = "macos")]
+    {
+        let (a_file, a_body) =
+            page_file(&root, "/pages/__shared/solid-a.js").ok_or("missing solid-a.js")?;
+        assert_eq!(a_body, b"export const solidA = 1;\n");
+        assert_eq!(content_type(&a_file), "text/javascript; charset=utf-8");
+
+        let (b_file, b_body) =
+            page_file(&root, "/pages/__shared/solid-b.css").ok_or("missing solid-b.css")?;
+        assert_eq!(b_body, b".solid{color:blue}\n");
+        assert_eq!(content_type(&b_file), "text/css; charset=utf-8");
+
+        let (xz_file, xz_body) =
+            page_file(&root, "/pages/__shared/solo-xz.js").ok_or("missing solo-xz.js")?;
+        assert_eq!(xz_body, b"export const solidA = 1;\n.solid{color:blue}\n");
+        assert_eq!(content_type(&xz_file), "text/javascript; charset=utf-8");
+    }
+
+    assert!(page_file(&root, "/pages/__shared/bad-range.js").is_none());
+    assert!(page_file(&root, "/pages/__shared/corrupt-blk.js").is_none());
+    assert!(page_file(&root, "/pages/__shared/missing.js").is_none());
+    if let Some(parent) = root.parent() {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+    Ok(())
+}

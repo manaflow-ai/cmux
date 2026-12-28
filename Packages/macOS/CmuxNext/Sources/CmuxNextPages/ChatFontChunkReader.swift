@@ -96,19 +96,23 @@ public nonisolated struct ChatFontChunkReader: Sendable {
     }
 
     private func archivedChunkNames(in resolvedDirectory: URL) -> [String] {
-        let archiveMagic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x31] // "CMUXPK01"
-        let headerSize = 12
-        let entrySize = 16
+        let archiveV1Magic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x31] // "CMUXPK01"
+        let archiveV2Magic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x32] // "CMUXPK02"
         let archive = resolvedDirectory.appendingPathComponent(PagePackedFile.archiveName)
             .standardizedFileURL.resolvingSymlinksInPath()
         guard archive.deletingLastPathComponent().path == resolvedDirectory.path,
               let mapped = try? Data(blockingContentsOf: archive, options: .mappedIfSafe) else { return [] }
         return mapped.withUnsafeBytes { raw -> [String] in
             let total = raw.count
-            guard total >= headerSize, let base = raw.baseAddress else { return [] }
-            for i in 0..<archiveMagic.count where raw[i] != archiveMagic[i] { return [] }
+            guard total >= 12, let base = raw.baseAddress else { return [] }
+            let isV1 = (0..<8).allSatisfy { raw[$0] == archiveV1Magic[$0] }
+            let isV2 = !isV1 && total >= 16 && (0..<8).allSatisfy { raw[$0] == archiveV2Magic[$0] }
+            guard isV1 || isV2 else { return [] }
+            let headerSize = isV2 ? 16 : 12
+            let entrySize = isV2 ? 20 : 16
             let count = UInt64(readLE32(raw, at: 8))
-            let tableEnd = UInt64(headerSize) + count * UInt64(entrySize)
+            let blockCount = isV2 ? UInt64(readLE32(raw, at: 12)) : 0
+            let tableEnd = UInt64(headerSize) + count * UInt64(entrySize) + blockCount * 8
             guard count > 0, tableEnd <= UInt64(total) else { return [] }
             var names: [String] = []
             names.reserveCapacity(Int(count))
