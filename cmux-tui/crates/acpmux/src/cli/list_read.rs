@@ -57,6 +57,11 @@ impl Via {
         Self::Daemon
     }
 
+    /// Whether this reads the live daemon socket (rather than an explicit test harness mode).
+    pub(crate) fn is_daemon(&self) -> bool {
+        matches!(self, Self::Daemon)
+    }
+
     /// The list source `client`'s daemon serves this way, or `None` for the v1 path.
     pub(crate) async fn open(self, client: &Arc<Client>) -> Result<Option<Source>> {
         self.open_knowing(client, None).await
@@ -136,6 +141,7 @@ async fn open_at(
     local_only: bool,
 ) -> Result<Option<Source>> {
     if !client.daemon_lists(crate::capabilities::INFO_ROWS)
+        || client.v2_surface_advertised("list") == Some(false)
         || (!local_only && hub_rows_missing(client, peers).await?)
     {
         return Ok(None);

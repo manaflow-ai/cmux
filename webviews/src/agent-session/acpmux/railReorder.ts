@@ -164,7 +164,8 @@ export function startRailDrag(
     if (next.pointerId === pointer) finish(false, false);
   };
   const key_ = (next: KeyboardEvent) => {
-    if (next.key !== "Escape" || !lifted) return;
+    if (next.key !== "Escape" || !lifted || next.defaultPrevented || next.isComposing || next.keyCode === 229) return;
+    if (next.metaKey || next.ctrlKey || next.altKey || next.shiftKey) return;
     // The menu's own Escape (close) waits: this one only puts the tab back.
     next.preventDefault();
     next.stopPropagation();

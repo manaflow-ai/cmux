@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { startVisibleInterval } from "../../ui/visibleInterval";
 import { translate as t, type StringKey } from "./i18n";
 import { type Environment, type EnvironmentSection } from "./environments";
@@ -67,7 +67,9 @@ export const MACHINES_REFRESH_MS = 5_000;
 /// the timer stops when the list closes or the picker unmounts.
 export function useMachineRefresh(open: boolean, refresh: (() => void) | undefined): void {
   const latest = useRef(refresh);
-  latest.current = refresh;
+  useLayoutEffect(() => {
+    latest.current = refresh;
+  }, [refresh]);
   useEffect(() => {
     if (!open) return;
     latest.current?.();

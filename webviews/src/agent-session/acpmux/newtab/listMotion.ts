@@ -101,7 +101,9 @@ export function useListMotion(list: RefObject<HTMLElement | null>, rows: string,
   const shown = useRef<string>("");
   const shownKeys = useRef<readonly string[]>([]);
   const keysRef = useRef(keys);
-  keysRef.current = keys;
+  useLayoutEffect(() => {
+    keysRef.current = keys;
+  });
   let signature = `${keys.length}:`;
   for (let i = 0; i < keys.length; i += 1) signature += `${keys[i]!.length}:${keys[i]!}|`;
   const observed = useRef<{ root: HTMLElement; stop: () => void; settle: () => void } | null>(null);

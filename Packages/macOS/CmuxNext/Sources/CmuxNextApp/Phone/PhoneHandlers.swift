@@ -68,11 +68,7 @@ enum PhoneHandlers {
         }
         answer("phone.list") { _, phones in
             let listed = try await phones.reload()
-            let rows = listed.map { device -> [String: Any] in
-                ["id": device.id.description, "name": device.name, "model": device.model, "os": device.osVersion,
-                 "ready": device.state.isReady, "capabilities": phones.capabilities(device).names]
-            }
-            var result: [String: ActionResultValue] = ["count": .int(listed.count), "devices": .string(try json(rows))]
+            var result: [String: ActionResultValue] = ["count": .int(listed.count), "devices": .string(try await phones.encodedDeviceListJSON(listed))]
             let missing = await phones.missingTools.map(\.rawValue).sorted()
             if !missing.isEmpty { result["missing"] = .string(missing.joined(separator: ",")) }
             return result
@@ -203,10 +199,6 @@ enum PhoneHandlers {
             throw PhoneError.unreadable(what: name)
         }
         return value
-    }
-
-    static func json(_ object: Any) throws -> String {
-        String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
     }
 
     /// The phone named by `device` (`sim:<udid>`, `dev:<udid>`, or a name), else the default.
