@@ -25,6 +25,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
   const placeLatest = useRef(true);
   const mountedRef = useRef(true);
   const loadingOlderRef = useRef(false);
+  const replacingPageRef = useRef(false);
   const loadOlderGenRef = useRef(0);
   const jumpGenRef = useRef(0);
   const cancelScrollCheckFrame = useRef<(() => void) | null>(null);
@@ -63,6 +64,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
     return () => {
       mountedRef.current = false;
       loadingOlderRef.current = false;
+      replacingPageRef.current = false;
       loadOlderGenRef.current += 1;
       jumpGenRef.current += 1;
       cancelScrollCheckFrame.current?.();
@@ -77,7 +79,15 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
   const loadOlder = async () => {
     const el = viewport.current;
     const prior = store.getSnapshot();
-    if (!el || loadingOlderRef.current || prior.loading || prior.loadingOlder || prior.before === null) return;
+    if (
+      !el ||
+      loadingOlderRef.current ||
+      replacingPageRef.current ||
+      prior.loading ||
+      prior.loadingOlder ||
+      prior.before === null
+    )
+      return;
     loadingOlderRef.current = true;
     const gen = ++loadOlderGenRef.current;
     cancelLoadOlderFrame.current?.();
@@ -103,6 +113,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
   };
   const jump = async (hit: TranscriptHit) => {
     const gen = ++jumpGenRef.current;
+    replacingPageRef.current = true;
     loadOlderGenRef.current += 1;
     loadingOlderRef.current = false;
     cancelLoadOlderFrame.current?.();
@@ -114,6 +125,8 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
       ok = Boolean(await store.jumpToHit(hit));
     } catch {
       return;
+    } finally {
+      if (jumpGenRef.current === gen) replacingPageRef.current = false;
     }
     if (!ok || !mountedRef.current || jumpGenRef.current !== gen) return;
     select(hit);
@@ -137,6 +150,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
               placeholder={strings.t("find.placeholder")}
               onChange={(event) => {
                 jumpGenRef.current += 1;
+                replacingPageRef.current = false;
                 cancelJumpFrame.current?.();
                 cancelJumpFrame.current = null;
                 select(undefined);
@@ -227,6 +241,7 @@ export function TerminalHistoryPage({ store, strings, fixture }: TerminalHistory
             className="terminal-history-older"
             onClick={() => {
               jumpGenRef.current += 1;
+              replacingPageRef.current = false;
               cancelJumpFrame.current?.();
               cancelJumpFrame.current = null;
               loadOlderGenRef.current += 1;

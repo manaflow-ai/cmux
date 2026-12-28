@@ -45,6 +45,7 @@ export class TerminalHistoryStore {
   private generation = 0;
   private pageGeneration = 0;
   private jumpGeneration = 0;
+  private jumping = false;
   private findGeneration = 0;
   private findAbort?: AbortController;
 
@@ -74,6 +75,7 @@ export class TerminalHistoryStore {
     const generation = ++this.generation;
     const pageGeneration = ++this.pageGeneration;
     this.jumpGeneration += 1;
+    this.jumping = false;
     this.set({ loading: true, loadingOlder: false, error: undefined });
     try {
       let before: number | undefined;
@@ -107,7 +109,14 @@ export class TerminalHistoryStore {
   }
 
   async loadOlder(): Promise<void> {
-    if (!this.provider || this.snapshot.before === null || this.snapshot.loadingOlder) return;
+    if (
+      !this.provider ||
+      this.snapshot.loading ||
+      this.jumping ||
+      this.snapshot.before === null ||
+      this.snapshot.loadingOlder
+    )
+      return;
     const before = this.snapshot.before;
     const pageGeneration = this.pageGeneration;
     this.set({ loadingOlder: true });
@@ -153,6 +162,7 @@ export class TerminalHistoryStore {
     this.findAbort = controller;
     const generation = ++this.findGeneration;
     this.jumpGeneration += 1;
+    this.jumping = false;
     this.searchThrough = undefined;
     this.set({ query, hits: [], searchBefore: null, searchComplete: true, searching: false });
     if (!this.provider || !query.trim()) return;
@@ -217,8 +227,12 @@ export class TerminalHistoryStore {
     const turnNumber = hitTurn(hit);
     const through = hit.role === "raw" ? (hit.completeThrough ?? this.searchThrough) : this.searchThrough;
     const current = this.snapshot.turns.find((turn) => turn.pageEnd === hit.pageEnd && turn.turnIndex === turnNumber);
-    if (current) return { pageEnd: hit.pageEnd, turn: turnNumber };
+    if (current) {
+      this.jumping = false;
+      return { pageEnd: hit.pageEnd, turn: turnNumber };
+    }
     const pageGeneration = ++this.pageGeneration;
+    this.jumping = true;
     this.set({ loading: false, loadingOlder: false });
     try {
       const page = await this.provider.call<TranscriptPage>(TERMINAL_HISTORY_PAGE, {
@@ -228,12 +242,14 @@ export class TerminalHistoryStore {
       });
       if (jumpGeneration !== this.jumpGeneration || pageGeneration !== this.pageGeneration) return undefined;
       this.completeThrough = page.completeThrough ?? through;
-      this.set({ turns: withPageEnd(page), before: page.before, hasNewer: true });
+      this.set({ turns: withPageEnd(page), before: page.before, loadingOlder: false, hasNewer: true });
       return { pageEnd: hit.pageEnd, turn: turnNumber };
     } catch (error) {
       if (jumpGeneration === this.jumpGeneration && pageGeneration === this.pageGeneration)
         this.set({ error: userMessage(error) });
       return undefined;
+    } finally {
+      if (jumpGeneration === this.jumpGeneration && pageGeneration === this.pageGeneration) this.jumping = false;
     }
   }
 
