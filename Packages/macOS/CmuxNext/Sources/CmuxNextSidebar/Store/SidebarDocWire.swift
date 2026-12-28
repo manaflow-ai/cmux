@@ -221,7 +221,7 @@ nonisolated enum SidebarDocWire {
 
         init(from decoder: any Decoder) throws {
             let c = try decoder.singleValueContainer()
-            if c.decodeNil() { value = NSNull() } else if let v = try? c.decode(Bool.self) { value = v } else if let v = try? c.decode(Double.self) {
+            if c.decodeNil() { value = NSNull() } else if let v = try? c.decode(Bool.self) { value = v } else if let v = try? c.decode(Int.self) { value = v } else if let v = try? c.decode(Double.self) {
                 value = v
             } else if let v = try? c.decode(String.self) { value = v } else if let v = try? c.decode([AnyJSON].self) {
                 value = v.map(\.value)

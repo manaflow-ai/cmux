@@ -258,16 +258,24 @@ public final class SidebarMirror {
         }
     }
 
+    private nonisolated struct PlanAnswer: Decodable {
+        let ops: [SidebarDocWire.AnyJSON]?
+        let refusal: String?
+    }
+
     /// The ops the reducer plans for `request` (`sidebar_doc::plan`: `{plan: "subgroup" | "host_group", ...}`) on the
     /// document as shown: the ops, or the refusal's code.
     func plan(_ request: [String: Any]) -> Result<[[String: Any]], Refusal> {
         count("plan")
         guard let body = JSONCoders.jsonData(foundation: request, fragmentsAllowed: false), let answer = reply("plan", cmux_sidebar_mirror_plan, body),
-              let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
+              let parsed = try? JSONCoders.decode(PlanAnswer.self, from: answer) else {
             return .failure(Refusal(code: "unavailable"))
         }
-        if let ops = object["ops"] as? [[String: Any]] { return .success(ops) }
-        return .failure(Refusal(code: object["refusal"] as? String ?? "unavailable"))
+        if let rawOps = parsed.ops {
+            let ops = rawOps.compactMap { $0.value as? [String: Any] }
+            if ops.count == rawOps.count { return .success(ops) }
+        }
+        return .failure(Refusal(code: parsed.refusal ?? "unavailable"))
     }
 
     /// What a drop of `items` may do next to each row the list draws, by row key (one call per drag, and one view
