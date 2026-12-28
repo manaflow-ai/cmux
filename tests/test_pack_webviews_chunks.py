@@ -604,5 +604,26 @@ class PackWebviewsChunksTests(unittest.TestCase):
         decoded2 = self.pack.read_archive_raw((wv_chunks / self.pack.ARCHIVE_NAME).read_bytes())
         self.assertEqual(decoded2, raw_map)
 
+    def test_noop_rebuild_skips_decompressing_unchanged_v2_archive(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            chunks = Path(tmp) / "chunks"
+            chunks.mkdir()
+            vocab = "".join(f"export function helper_{i}(arg_{i}) {{ return arg_{i} + {i * 17}; }}\n" for i in range(180))
+            for idx in range(6):
+                (chunks / f"c{idx}.js").write_text(vocab + f"export const id = {idx};\n", encoding="utf-8")
+            first = self.pack.pack_deflate_archive(
+                chunks, include_raw_extensions=(".js",), use_xz=True, xz_raw_entries=True
+            )
+            self.assertIsNotNone(first)
+            self.assertTrue((chunks / self.pack.ARCHIVE_NAME).read_bytes().startswith(self.pack.ARCHIVE_V2_MAGIC))
+            with mock.patch.object(self.pack, "_parse_solid_archive", side_effect=AssertionError("should not decode")), \
+                 mock.patch.object(self.pack, "_deflate_cached", side_effect=AssertionError("should not re-deflate")):
+                second = self.pack.pack_deflate_archive(
+                    chunks, include_raw_extensions=(".js",), use_xz=True, xz_raw_entries=True
+                )
+            self.assertIsNone(second)
+
 if __name__ == "__main__":
     unittest.main()

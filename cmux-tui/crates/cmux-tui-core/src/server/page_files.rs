@@ -163,8 +163,9 @@ const PACKED_ARCHIVE_HEADER_BYTES: u64 = 12;
 const PACKED_ARCHIVE_ENTRY_BYTES: u64 = 16;
 const PACKED_ARCHIVE_V2_HEADER_BYTES: u64 = 16;
 const PACKED_ARCHIVE_V2_ENTRY_BYTES: u64 = 20;
-const PACKED_ARCHIVE_V2_BLOCK_BYTES: u64 = 12;
+const PACKED_ARCHIVE_V2_BLOCK_BYTES: u64 = 8;
 const PACKED_ARCHIVE_V2_STANDALONE_BLOCK: u32 = u32::MAX;
+const PACKED_ARCHIVE_V2_STANDALONE_XZ: u32 = u32::MAX - 1;
 const PACKED_ARCHIVE_MAX_NAME_BYTES: u64 = 1024;
 
 /// The file `target` names and its bytes: the file itself, else its packed
@@ -313,6 +314,27 @@ fn read_archive_file_v2(
                     file.read_exact(&mut compressed).ok()?;
                     return inflate(&compressed);
                 }
+                if block_idx == PACKED_ARCHIVE_V2_STANDALONE_XZ {
+                    #[cfg(target_os = "macos")]
+                    {
+                        if val_off < table_end
+                            || val_len > PAGE_FILE_MAX_BYTES
+                            || val_off.checked_add(val_len)? > file_len
+                        {
+                            return None;
+                        }
+                        let mut compressed = vec![0u8; usize::try_from(val_len).ok()?];
+                        file.seek(SeekFrom::Start(val_off)).ok()?;
+                        file.read_exact(&mut compressed).ok()?;
+                        let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+                        return decompress_xz(&compressed, max_bytes);
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        let _ = (val_off, val_len);
+                        return None;
+                    }
+                }
                 #[cfg(target_os = "macos")]
                 {
                     let block_idx_u64 = u64::from(block_idx);
@@ -320,29 +342,24 @@ fn read_archive_file_v2(
                         return None;
                     }
                     let blk_off = block_table_off + block_idx_u64 * PACKED_ARCHIVE_V2_BLOCK_BYTES;
-                    let mut blk = [0u8; 12];
+                    let mut blk = [0u8; 8];
                     file.seek(SeekFrom::Start(blk_off)).ok()?;
                     file.read_exact(&mut blk).ok()?;
-                    let [co0, co1, co2, co3, cl0, cl1, cl2, cl3, rl0, rl1, rl2, rl3] = blk;
+                    let [co0, co1, co2, co3, cl0, cl1, cl2, cl3] = blk;
                     let comp_off = u64::from(u32::from_le_bytes([co0, co1, co2, co3]));
                     let comp_len = u64::from(u32::from_le_bytes([cl0, cl1, cl2, cl3]));
-                    let raw_len = u64::from(u32::from_le_bytes([rl0, rl1, rl2, rl3]));
                     if comp_off < table_end
                         || comp_len > PAGE_FILE_MAX_BYTES
                         || comp_off.checked_add(comp_len)? > file_len
-                        || raw_len > PAGE_FILE_MAX_BYTES
-                        || val_off.checked_add(val_len)? > raw_len
+                        || val_len > PAGE_FILE_MAX_BYTES
                     {
                         return None;
                     }
                     let mut comp = vec![0u8; usize::try_from(comp_len).ok()?];
                     file.seek(SeekFrom::Start(comp_off)).ok()?;
                     file.read_exact(&mut comp).ok()?;
-                    let raw_len_usize = usize::try_from(raw_len).ok()?;
-                    let block = decompress_xz(&comp, raw_len_usize)?;
-                    if block.len() != raw_len_usize {
-                        return None;
-                    }
+                    let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+                    let block = decompress_xz(&comp, max_bytes)?;
                     let start = usize::try_from(val_off).ok()?;
                     let end = start.checked_add(usize::try_from(val_len).ok()?)?;
                     return block.get(start..end).map(Vec::from);
