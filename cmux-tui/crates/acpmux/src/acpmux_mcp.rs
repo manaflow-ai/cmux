@@ -222,8 +222,8 @@ fn base_tools() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "status": {"type": "string", "description": "Only this state: running, ready, idle, waiting, disconnected or closed."},
-                    "query": {"type": "string", "description": "Only sessions whose name, title or peer has this text (any case)."},
+                    "status": {"type": "string", "description": "State(s), comma-separated: running, ready, idle, waiting, disconnected, closed."},
+                    "query": {"type": "string", "description": "Matches name, title, peer, or folder (any case)."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions listed (default 50)."},
                     "detail": {"type": "boolean", "description": "Also each session's folder and last update."}
                 }
@@ -311,14 +311,15 @@ fn base_tools() -> Value {
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote.",
+            "description": "Find messages (prompts, replies, tool titles) holding every word of query, newest first, from acpmux's index. Defaults to this chat; pass name or names (up to 20) for others.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "The words to find, in any case and order, within one message."},
-                    "name": {"type": "string", "description": "The session's name, id, or host/name (default: this chat)."},
+                    "query": {"type": "string", "description": "Words to find (any case/order) in one message."},
+                    "name": {"type": "string", "description": "Session name, id, or host/name (default: this chat)."},
+                    "names": {"type": "array", "items": {"type": "string"}, "maxItems": batch::MAX_BATCH_NAMES, "description": "Batch: up to 20 sessions."},
                     "role": {"type": "string", "enum": ["user", "assistant", "tool"], "description": "Only prompts, replies or tool titles."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": crate::session_search::MAX_LIMIT, "description": "At most this many hits (default 20)."}
+                    "limit": {"type": "integer", "minimum": 1, "maximum": crate::session_search::MAX_LIMIT, "description": "Max hits per session (default 20)."}
                 },
                 "required": ["query"]
             }
@@ -627,50 +628,10 @@ fn team_result_text(result: &Value) -> String {
     }
 }
 
-/// `search`: one session's messages holding every word of `query` (`session_search.rs`), this
-/// server's own chat unless `name` names another.
+/// `search`: messages holding every word of `query` (`session_search.rs`), this server's own
+/// chat unless `name` or `names` (batch, up to 20) names others.
 pub(crate) async fn search_tool(daemon: &Arc<Client>, session: &str, args: &Value) -> Value {
-    let Some(query) = arg(args, "query") else {
-        return error_result("query is required".to_owned());
-    };
-    let id = match arg(args, "name") {
-        Some(name) => match crate::cli::run::resolve_id(daemon, name).await {
-            Ok(id) => id,
-            Err(e) => return refusal(e),
-        },
-        None if session.is_empty() => {
-            return error_result("this server runs in no acpmux chat: name a session".to_owned());
-        }
-        None => session.to_owned(),
-    };
-    let params = json!({
-        "sessionId": id,
-        "query": query,
-        "role": args.get("role"),
-        "limit": args.get("limit"),
-    });
-    match daemon.request(method::MUX_SESSION_SEARCH, params).await {
-        Ok(r) => {
-            let hits = r.get("hits").and_then(Value::as_array).cloned().unwrap_or_default();
-            let text = if hits.is_empty() {
-                "No message holds every word.".to_owned()
-            } else {
-                hits.iter()
-                    .map(|h| {
-                        format!(
-                            "seq {} ({}): {}",
-                            h.get("seq").and_then(Value::as_u64).unwrap_or(0),
-                            h.get("role").and_then(Value::as_str).unwrap_or(""),
-                            h.get("snippet").and_then(Value::as_str).unwrap_or(""),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            };
-            ok(text, r)
-        }
-        Err(e) => refusal(e),
-    }
+    batch::call_search(daemon, session, args).await
 }
 
 /// `inbox_read` and `inbox_reply`, for this server's own chat (`hub/inbox.rs`).
@@ -989,7 +950,9 @@ pub(crate) async fn ls_via(
 ) -> Value {
     use crate::cli::list_read;
     // Closed sessions are most of a fleet's list; the daemon leaves them out unless asked for.
-    let closed = arg(args, "status") == Some("closed");
+    let statuses = parse_status_filter(args);
+    let closed = statuses.iter().any(|s| s == "closed");
+    let closed_only = closed && statuses.len() == 1;
     let params = if closed { json!({}) } else { json!({"excludeStatus": ["closed"]}) };
     // The closed rows are of the whole view, which holds no other machine's closed row: v1 while
     // one is listed (decision 213).
@@ -1006,7 +969,8 @@ pub(crate) async fn ls_via(
                 } else {
                     acpmux_client::wire::ListView::Live
                 };
-                let may_keep = |s: &acpmux_book::index::Summary| !closed || list_read::closed(s);
+                let may_keep =
+                    |s: &acpmux_book::index::Summary| !closed_only || list_read::closed(s);
                 source.rows(view, &may_keep).await.map(|rows| json!({"sessions": rows}))
             }
             None => daemon.whole_list(method::MUX_SESSIONS, params).await,
@@ -1025,11 +989,20 @@ pub(crate) async fn ls_via(
     ls_result(&all, args)
 }
 
+/// Parse `status` into one or more lowercase states (accepts comma-separated values like
+/// `"running,waiting"`). Empty when no status filter was given.
+fn parse_status_filter(args: &Value) -> Vec<String> {
+    let Some(raw) = arg(args, "status") else {
+        return Vec::new();
+    };
+    raw.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()
+}
+
 /// What `ls` answers for the daemon's whole list: the sessions `status` and `query` keep (closed
 /// ones only when `status` asks for them), newest first, at most `limit`, each as its
 /// [`LS_FIELDS`], and how many more there were.
-fn ls_result(all: &Value, args: &Value) -> Value {
-    let status = arg(args, "status");
+pub(super) fn ls_result(all: &Value, args: &Value) -> Value {
+    let statuses = parse_status_filter(args);
     let query = arg(args, "query").map(str::to_lowercase);
     let limit = args
         .get("limit")
@@ -1040,13 +1013,19 @@ fn ls_result(all: &Value, args: &Value) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|s| match status {
-            Some(want) => s["status"].as_str() == Some(want),
-            None => s["status"].as_str() != Some("closed"),
+        .filter(|s| {
+            let st = s["status"].as_str().unwrap_or_default();
+            if statuses.is_empty() {
+                st != "closed"
+            } else {
+                statuses.iter().any(|want| st.eq_ignore_ascii_case(want))
+            }
         })
         .filter(|s| {
             query.as_deref().is_none_or(|q| {
-                ["name", "title", "peer"].iter().any(|k| field(s, k).to_lowercase().contains(q))
+                ["name", "title", "peer", "cwd"]
+                    .iter()
+                    .any(|k| field(s, k).to_lowercase().contains(q))
             })
         })
         .collect();
