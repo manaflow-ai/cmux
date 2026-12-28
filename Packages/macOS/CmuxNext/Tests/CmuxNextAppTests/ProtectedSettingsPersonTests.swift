@@ -19,9 +19,9 @@ import Testing
 /// assistive technology presses controls with no click of the HID system.
 @MainActor @Suite(.serialized) struct ProtectedSettingsPersonTests {
     @MainActor final class Owner: DeviceOwnerAuthenticating {
-        var answer = false
+        var answer = OwnerAnswer.cancelled
         var reasons: [String] = []
-        func authenticate(reason: String) async -> Bool {
+        func authenticate(reason: String) async -> OwnerAnswer {
             reasons.append(reason)
             return answer
         }
@@ -98,6 +98,13 @@ import Testing
         // The preview of a drag never asks.
         #expect(try await h.refused("cmux.settings.preview", on))
         #expect(owner.reasons.isEmpty)
+        // A wrong finger or password is no cancel: the person may try again at once.
+        owner.answer = .failed
+        #expect(try await h.refused("cmux.settings.set", on), "a failed Touch ID changed the setting")
+        #expect(h.page.wideningGate.ownerWaits == nil && owner.reasons.count == 1)
+        owner.reasons = []
+        h.page.wideningGate.ownerPause = OwnerQuestionPause(now: { clock })
+        owner.answer = .cancelled
         #expect(try await h.refused("cmux.settings.set", on), "a cancelled Touch ID changed the setting")
         #expect(owner.reasons.count == 1)
         #expect(owner.reasons.first?.contains(row.title) == true, "the question does not name the setting: \(owner.reasons)")
@@ -105,11 +112,12 @@ import Testing
         // Any program can press again: a cancelled question does not come back at once.
         for _ in 0..<5 { #expect(try await h.refused("cmux.settings.set", on)) }
         #expect(owner.reasons.count == 1, "\(owner.reasons.count) questions, one after the other")
-        // The card of a command shares that wait and says so.
-        #expect(h.page.wideningGate.ownerWaits == SettingsSchema.protectedChangeWaits)
+        // The card of a command shares that wait and says how much of it is left.
+        clock += .seconds(3)
+        #expect(h.page.wideningGate.ownerWaits?.contains(Duration.seconds(7).formatted(.units(allowed: [.seconds], width: .wide))) == true)
         clock += OwnerQuestionPause.first
         #expect(h.page.wideningGate.ownerWaits == nil)
-        owner.answer = true
+        owner.answer = .yes
         #expect(try await !h.refused("cmux.settings.set", on))
         #expect(row.storedValue(in: h.settings.snapshot.root) == .bool(true))
         // The person's own click asks nothing more.
@@ -130,7 +138,7 @@ import Testing
         for _ in 0..<5 { await #expect(throws: SettingUserOnly.self) { try await h.settings.flip(join) } }
         #expect(owner.reasons.count == 1, "\(owner.reasons.count) questions, one after the other")
         clock += OwnerQuestionPause.first
-        owner.answer = true
+        owner.answer = .yes
         try await h.settings.flip(join)
         #expect(owner.reasons.count == 2 && h.settings.isOn(join))
     }

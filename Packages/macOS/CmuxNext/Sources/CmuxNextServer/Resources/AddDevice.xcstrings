@@ -269,127 +269,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Touch ID or your password was just cancelled. Try again in a moment, or click Allow."
+            "value": "Touch ID or your password was just cancelled. Try again in %@, or click Allow."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "أُلغي Touch ID أو كلمة السر للتو. أعد المحاولة بعد قليل، أو انقر على السماح."
+            "value": "أُلغي Touch ID أو كلمة السر للتو. أعد المحاولة بعد %@، أو انقر على السماح."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID ili lozinka su upravo otkazani. Pokušajte ponovo za trenutak ili kliknite Dozvoli."
+            "value": "Touch ID ili lozinka su upravo otkazani. Pokušajte ponovo za %@ ili kliknite Dozvoli."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID eller din adgangskode blev lige annulleret. Prøv igen om et øjeblik, eller klik på Tillad."
+            "value": "Touch ID eller din adgangskode blev lige annulleret. Prøv igen om %@, eller klik på Tillad."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID oder dein Passwort wurde gerade abgebrochen. Versuche es gleich noch einmal oder klicke auf „Erlauben“."
+            "value": "Touch ID oder dein Passwort wurde gerade abgebrochen. Versuche es in %@ noch einmal oder klicke auf „Erlauben“."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Se acaba de cancelar Touch ID o la contraseña. Inténtalo de nuevo en un momento o haz clic en Permitir."
+            "value": "Se acaba de cancelar Touch ID o la contraseña. Inténtalo de nuevo en %@ o haz clic en Permitir."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID ou votre mot de passe vient d'être annulé. Réessayez dans un instant ou cliquez sur Autoriser."
+            "value": "Touch ID ou votre mot de passe vient d'être annulé. Réessayez dans %@ ou cliquez sur Autoriser."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID o la password sono stati appena annullati. Riprova tra poco o fai clic su Consenti."
+            "value": "Touch ID o la password sono stati appena annullati. Riprova tra %@ o fai clic su Consenti."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch IDまたはパスワードがキャンセルされたばかりです。少し待ってからやり直すか、「許可」をクリックしてください。"
+            "value": "Touch IDまたはパスワードがキャンセルされたばかりです。%@後にやり直すか、「許可」をクリックしてください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID ឬពាក្យសម្ងាត់របស់អ្នកទើបតែត្រូវបានបោះបង់។ សូមព្យាយាមម្ដងទៀតបន្តិចទៀត ឬចុចអនុញ្ញាត។"
+            "value": "Touch ID ឬពាក្យសម្ងាត់របស់អ្នកទើបតែត្រូវបានបោះបង់។ សូមព្យាយាមម្ដងទៀតក្នុង %@ ទៀត ឬចុចអនុញ្ញាត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID 또는 암호가 방금 취소되었습니다. 잠시 후 다시 시도하거나 허용을 클릭하세요."
+            "value": "Touch ID 또는 암호가 방금 취소되었습니다. %@ 후 다시 시도하거나 허용을 클릭하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID eller passordet ble nettopp avbrutt. Prøv igjen om et øyeblikk, eller klikk på Tillat."
+            "value": "Touch ID eller passordet ble nettopp avbrutt. Prøv igjen om %@, eller klikk på Tillat."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID lub hasło właśnie anulowano. Spróbuj ponownie za chwilę albo kliknij Zezwól."
+            "value": "Touch ID lub hasło właśnie anulowano. Spróbuj ponownie za %@ albo kliknij Zezwól."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O Touch ID ou a senha acabou de ser cancelado. Tente de novo em instantes ou clique em Permitir."
+            "value": "O Touch ID ou a senha acabou de ser cancelado. Tente de novo em %@ ou clique em Permitir."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID или пароль только что отменены. Повторите попытку через некоторое время или нажмите «Разрешить»."
+            "value": "Touch ID или пароль только что отменены. Повторите попытку через %@ или нажмите «Разрешить»."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID หรือรหัสผ่านเพิ่งถูกยกเลิก ลองอีกครั้งในอีกสักครู่ หรือคลิกอนุญาต"
+            "value": "Touch ID หรือรหัสผ่านเพิ่งถูกยกเลิก ลองอีกครั้งในอีก %@ หรือคลิกอนุญาต"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID veya parolanız az önce iptal edildi. Birazdan yeniden deneyin ya da İzin Ver’i tıklayın."
+            "value": "Touch ID veya parolanız az önce iptal edildi. %@ sonra yeniden deneyin ya da İzin Ver’i tıklayın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID або пароль щойно скасовано. Спробуйте ще раз за мить або натисніть «Дозволити»."
+            "value": "Touch ID або пароль щойно скасовано. Спробуйте ще раз через %@ або натисніть «Дозволити»."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID hoặc mật khẩu vừa bị hủy. Hãy thử lại sau giây lát hoặc bấm Cho phép."
+            "value": "Touch ID hoặc mật khẩu vừa bị hủy. Hãy thử lại sau %@ hoặc bấm Cho phép."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "触控 ID 或密码刚刚被取消。请稍后再试，或点按“允许”。"
+            "value": "触控 ID 或密码刚刚被取消。请在 %@后再试，或点按“允许”。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Touch ID 或密碼剛剛被取消。請稍後再試，或按一下「允許」。"
+            "value": "Touch ID 或密碼剛剛被取消。請在 %@後再試，或按一下「允許」。"
           }
         }
       }
@@ -16765,6 +16765,138 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "仍為關閉：Touch ID 或登入密碼已取消，因此這台 Mac 無法確認是你本人。"
+          }
+        }
+      }
+    },
+    "devices.join.confirmFailed": {
+      "comment": "On the consent card or beside the switch: the Touch ID or password question ended without proving the person (a wrong finger or password, or macOS took it away). Nothing was allowed.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch ID or your password did not confirm it's you, so nothing was allowed. Try again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لم يؤكد Touch ID أو كلمة السر أنك أنت، لذا لم يُسمح بأي شيء. أعد المحاولة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID ili lozinka nisu potvrdili da ste to vi, pa ništa nije dozvoljeno. Pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID eller din adgangskode bekræftede ikke, at det er dig, så intet blev tilladt. Prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID oder dein Passwort hat nicht bestätigt, dass du es bist, daher wurde nichts erlaubt. Versuche es noch einmal."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID o la contraseña no confirmaron que eres tú, así que no se permitió nada. Inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID ou votre mot de passe n'a pas confirmé que c'est vous, rien n'a donc été autorisé. Réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID o la password non hanno confermato che sei tu, quindi non è stato consentito nulla. Riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch IDまたはパスワードで本人確認ができなかったため、何も許可されませんでした。やり直してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID ឬពាក្យសម្ងាត់របស់អ្នកមិនបានបញ្ជាក់ថាជាអ្នកទេ ដូច្នេះគ្មានអ្វីត្រូវបានអនុញ្ញាតទេ។ សូមព្យាយាមម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID 또는 암호로 본인임을 확인하지 못해 아무것도 허용되지 않았습니다. 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID eller passordet bekreftet ikke at det er deg, så ingenting ble tillatt. Prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID lub hasło nie potwierdziło, że to Ty, więc na nic nie zezwolono. Spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Touch ID ou a senha não confirmou que é você, então nada foi permitido. Tente de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID или пароль не подтвердили, что это вы, поэтому ничего не разрешено. Повторите попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID หรือรหัสผ่านไม่ได้ยืนยันว่าเป็นคุณ จึงไม่มีการอนุญาตใดๆ ลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID veya parolanız siz olduğunuzu doğrulamadı, bu yüzden hiçbir şeye izin verilmedi. Yeniden deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID або пароль не підтвердили, що це ви, тож нічого не дозволено. Спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID hoặc mật khẩu không xác nhận được đó là bạn nên không có gì được cho phép. Hãy thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "触控 ID 或密码未能确认是你本人，因此未允许任何操作。请再试一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Touch ID 或密碼未能確認是你本人，因此未允許任何操作。請再試一次。"
           }
         }
       }

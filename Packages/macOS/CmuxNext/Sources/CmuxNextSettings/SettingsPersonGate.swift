@@ -7,9 +7,9 @@ extension SettingsSchema {
     /// The `--confirm` card's button that opens the Touch ID or password question.
     public static var protectedChangeOwnerButton: String { SettingsText.text("protectedSetting.useOwner", "Use Touch ID or Password…") }
 
-    /// Why that question does not come now: the last one was just cancelled (``OwnerQuestionPause``).
-    public static var protectedChangeWaits: String {
-        SettingsText.text("protectedSetting.ownerWaits", "Touch ID or your password was just cancelled. Try again in a moment.")
+    /// Why that question does not come now: the last one was just cancelled, and it waits for `left` (``OwnerQuestionPause``).
+    public static func protectedChangeWaits(_ left: Duration) -> String {
+        String(format: SettingsText.text("protectedSetting.ownerWaits", "Touch ID or your password was just cancelled. Try again in %@."), OwnerQuestionPause.text(left))
     }
 
     /// The Touch ID or password question for a change to settings named `names`; macOS shows it after

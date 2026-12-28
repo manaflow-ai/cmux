@@ -99,7 +99,7 @@ extension PasswordsPageProvider {
     }
 
     private func authenticate(_ reason: String) async throws {
-        guard await authenticator.authenticate(reason: reason) else {
+        guard await authenticator.authenticate(reason: reason) == .yes else {
             throw PageError(code: PasswordOps.authFailedCode, message: PasswordStrings.authFailed)
         }
     }

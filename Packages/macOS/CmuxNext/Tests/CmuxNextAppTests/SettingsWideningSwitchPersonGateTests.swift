@@ -21,7 +21,7 @@ import Testing
 
     /// A confirm that always succeeds, for tests about the click rather than the confirm.
     @MainActor final class AlwaysConfirms: DeviceOwnerAuthenticating {
-        func authenticate(reason: String) async -> Bool { true }
+        func authenticate(reason: String) async -> OwnerAnswer { .yes }
     }
 
     /// The Touch ID or password confirm: answers `answer`, or, when `hold`, waits for ``resume(_:)`` (a
@@ -36,7 +36,9 @@ import Testing
         private var asked: (wait: Int, continuation: CheckedContinuation<Void, Never>)?
         private var waits = 0
 
-        func authenticate(reason: String) async -> Bool {
+        func authenticate(reason: String) async -> OwnerAnswer { await confirms(reason) ? .yes : .cancelled }
+
+        private func confirms(_ reason: String) async -> Bool {
             reasons.append(reason)
             guard hold else { return answer }
             guard pending == nil else {

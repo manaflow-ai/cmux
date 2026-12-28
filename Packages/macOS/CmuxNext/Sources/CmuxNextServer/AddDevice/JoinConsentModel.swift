@@ -52,6 +52,7 @@ public final class JoinConsentModel {
     @ObservationIgnored public var fixtureActive: @MainActor () -> Bool = { false }
     @ObservationIgnored let services: JoinConsentServices
     @ObservationIgnored var ownerPause = OwnerQuestionPause()
+    @ObservationIgnored var ownerNo: JoinConsentConfirm?
     /// Invalidated by ``featureSwitched()`` and, in the app, by every settings load as it happens.
     public nonisolated let grantGate = JoinConsentGrantGate()
     /// The newest request's generation; only its result is applied.
@@ -270,8 +271,7 @@ public final class JoinConsentModel {
             // the grant (checked again below).
             switch await services.confirmOwner(surface) {
             case .confirmed: break
-            case .cancelled: return refuse(JoinConsentStrings.confirmCancelled, "the device owner's confirm was cancelled or failed")
-            case .unavailable: return refuse(JoinConsentStrings.confirmUnavailable, "this Mac can't ask for Touch ID or the login password")
+            case let no: ownerNo = no; return refuse(JoinConsentStrings.notConfirmed(no), "the device owner's confirm: \(no)")
             }
         }
         let line: any JoinConsentLine

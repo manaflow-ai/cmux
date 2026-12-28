@@ -169,6 +169,8 @@ import Testing
         #expect(await model.answer(allow: true) == ReadGrantAskStrings.confirmCancelled)
         #expect(fake.answers.isEmpty)
         #expect(model.ask?.id == "a")
+        fake.confirm = .failed
+        #expect(await model.answer(allow: true) == JoinConsentStrings.confirmFailed)
         fake.confirm = .unavailable
         #expect(await model.answer(allow: true) == ReadGrantAskStrings.confirmUnavailable)
         #expect(fake.answers.isEmpty)
@@ -176,7 +178,7 @@ import Testing
         #expect(await model.answer(allow: true) == nil)
         #expect(fake.answers.map(\.0) == ["a"])
         #expect(fake.answers.map(\.1) == [true])
-        #expect(fake.confirms == 3)
+        #expect(fake.confirms == 4)
         #expect(model.ask == nil)
     }
 
@@ -239,7 +241,7 @@ import Testing
         fake.confirm = .confirmed
         _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
         for _ in 0..<200 { await Task.yield() }
-        #expect(fake.confirms == 1 && fake.answers.isEmpty && model.askError == JoinConsentStrings.confirmWaits, "asked again at once")
+        #expect(fake.confirms == 1 && fake.answers.isEmpty && model.askError == JoinConsentStrings.confirmWaits(OwnerQuestionPause.first), "asked again at once")
         clock += OwnerQuestionPause.first
         _ = try #require(panel.content.card?.buttonView("owner")).accessibilityPerformPress()
         for _ in 0..<1000 where model.ask != nil { await Task.yield() }

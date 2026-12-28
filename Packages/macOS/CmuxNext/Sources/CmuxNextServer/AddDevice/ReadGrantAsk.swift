@@ -95,6 +95,8 @@ public final class ReadGrantAskModel {
     @ObservationIgnored public var redraw: @MainActor () -> Void = {}
     @ObservationIgnored let services: ReadGrantAskServices
     @ObservationIgnored var ownerPause = OwnerQuestionPause()
+    /// How the last device owner question said no (``answerByOwner()`` waits by it).
+    @ObservationIgnored var ownerNo: JoinConsentConfirm?
     /// Asks answered Not now in this run: never shown again, even before acpmux drops them.
     @ObservationIgnored private var dismissed: Set<String> = []
     /// What the app follows for the model (acpmux's folder); cancelled with the model.
@@ -163,9 +165,12 @@ public final class ReadGrantAskModel {
             redraw()
         }
         if allow {
-            switch await services.confirmOwner(shown) {
+            let owner = await services.confirmOwner(shown)
+            ownerNo = owner
+            switch owner {
             case .confirmed: break
             case .cancelled: return refuse(ReadGrantAskStrings.confirmCancelled)
+            case .failed, .takenAway: return refuse(JoinConsentStrings.confirmFailed)
             case .unavailable: return refuse(ReadGrantAskStrings.confirmUnavailable)
             }
         }

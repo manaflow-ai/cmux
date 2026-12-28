@@ -726,13 +726,13 @@ import Testing
     /// sent, from the Settings switch and the sheet's Allow alike, whatever input asked for it. A cancel
     /// or a failure sends nothing and leaves the sheet up to try again; a Mac that can't ask grants
     /// nothing and says why; a success sends exactly one set. A revoke and a Deny never ask.
-    @Test(arguments: [JoinConsentConfirm.cancelled, .unavailable])
+    @Test(arguments: [JoinConsentConfirm.cancelled, .failed, .unavailable])
     func aGrantIsSentOnlyAfterTheDeviceOwnerConfirms(refusal: JoinConsentConfirm) async {
         let fake = Fake()
         fake.confirm = refusal
         let model = JoinConsentModel(services: fake.services())
         await model.refresh()
-        let error = refusal == .unavailable ? JoinConsentStrings.confirmUnavailable : JoinConsentStrings.confirmCancelled
+        let error = JoinConsentStrings.notConfirmed(refusal)
         #expect(await model.set(.screen, on: true) == error)
         #expect(fake.writes.isEmpty && fake.confirms == ["screen"], "the switch: asked, nothing sent")
         model.refused(JoinConsentRefusal(requester: "lane-vm-3", surface: .control))

@@ -32,7 +32,7 @@ enum UserOnlySettingConfirmation {
     }
 
     /// SECURITY: Touch ID or the login password, only through the app's one ``PageWideningGate``.
-    private static func device(_ reason: String) async -> Bool { await LocalDeviceOwnerAuthenticator().authenticate(reason: reason) }
+    private static func device(_ reason: String) async -> OwnerAnswer { await LocalDeviceOwnerAuthenticator().authenticate(reason: reason) }
 
     /// The sheet's text: the key and the value it sets (a reset shows the schema default it returns
     /// to). Turning hang reports on also shows the card's privacy summary, because the approval

@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextCompat
+public import CmuxNextSettings
 import LocalAuthentication
 
 /// A person-proof line to this Mac's acpmux (the app's `AcpmuxPersonLine`), for the read grant card:
@@ -19,10 +20,27 @@ public protocol ReadGrantAskLine: AnyObject {
 extension JoinConsentConfirm {
     /// Touch ID or the login password through `authenticate`; a Mac that can't ask confirms nothing.
     @MainActor
-    public static func deviceOwner(reason: String, _ authenticate: @MainActor (String) async -> Bool) async -> JoinConsentConfirm {
+    public static func deviceOwner(reason: String, _ authenticate: @MainActor (String) async -> OwnerAnswer) async -> JoinConsentConfirm {
         var unavailable: NSError?
         guard LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &unavailable) else { return .unavailable }
-        return await authenticate(reason) ? .confirmed : .cancelled
+        return switch await authenticate(reason) {
+        case .yes: .confirmed
+        case .cancelled: .cancelled
+        case .takenAway: .takenAway
+        case .failed: .failed
+        }
+    }
+}
+
+extension OwnerAnswer {
+    /// The answer of an `LAContext` evaluation: only Cancel in its window is the person's cancel.
+    public nonisolated static func of(_ success: Bool, _ error: (any Error)?) -> OwnerAnswer {
+        if success { return .yes }
+        return switch (error as? LAError)?.code {
+        case .userCancel: .cancelled
+        case .systemCancel, .appCancel, .invalidContext: .takenAway
+        default: .failed
+        }
     }
 }
 
@@ -32,7 +50,7 @@ extension ReadGrantAskServices {
     /// The card's calls, each on a fresh line from `open` (nil when there is no acpmux), closed after.
     /// `authenticate` is the device owner check before every Allow.
     public static func acpmux(open: @escaping @MainActor () async -> (any ReadGrantAskLine)?,
-                              authenticate: @escaping @MainActor (String) async -> Bool) -> ReadGrantAskServices {
+                              authenticate: @escaping @MainActor (String) async -> OwnerAnswer) -> ReadGrantAskServices {
         @MainActor func withLine<T>(_ body: (any ReadGrantAskLine) async -> T) async -> T? {
             guard let line = await open() else { return nil }
             defer { line.close() }

@@ -17,7 +17,7 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     private var inputs: [String: NSControl] = [:]
     /// Text fields, choices, check boxes, then buttons: the focus order.
     var focusables: [NSView] = []
-    private let body = NSStackView()
+    let body = NSStackView()
     private let row = NSStackView()
     private(set) var surface: CmuxDialogCardSurface?
     /// A prompt floating over every app (``CmuxFloatingDialogPanel``): the ``SurfaceRole/prompt`` glass, its inks fit

@@ -9,7 +9,7 @@ public import CmuxNextDesignTokens
 @MainActor
 public final class CmuxDialogPresentation {
     public let id: Int
-    public let spec: CmuxDialogSpec
+    public internal(set) var spec: CmuxDialogSpec
     /// The window's active-look scope the card keeps the key look with while it fades out.
     public let activeLook: ActiveLookScope?
     /// Every field's current value by field id.
