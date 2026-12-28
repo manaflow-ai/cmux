@@ -263,7 +263,9 @@ interface SearchIndex {
   readonly nonAscii: Int32Array;
   readonly bigramLo: Int32Array;
   readonly bigramHi: Int32Array;
-  readonly history: CachedMatches[];
+  readonly history: (CachedMatches | undefined)[];
+  historyHead: number;
+  historyCount: number;
 }
 
 const INDEX_MIN_ITEMS = 32;
@@ -468,6 +470,8 @@ function buildSearchIndex(items: readonly Searchable[]): SearchIndex {
     bigramLo,
     bigramHi,
     history: [],
+    historyHead: 0,
+    historyCount: 0,
   };
 }
 
@@ -512,10 +516,15 @@ function canNarrowFrom(
   return true;
 }
 
-function findBestNarrowCandidates(history: readonly CachedMatches[], tokens: readonly string[]): Int32Array | null {
+function findBestNarrowCandidates(
+  history: readonly (CachedMatches | undefined)[],
+  head: number,
+  count: number,
+  tokens: readonly string[],
+): Int32Array | null {
   let best: Int32Array | null = null;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const entry = history[i]!;
+  for (let offset = 1; offset <= count; offset += 1) {
+    const entry = history[(head - offset + MAX_HISTORY) % MAX_HISTORY]!;
     if (canNarrowFrom(entry.tokens, entry.allowSub, tokens)) {
       if (best === null || entry.indices.length < best.length) {
         best = entry.indices;
@@ -746,7 +755,7 @@ export function search<T extends Searchable>(
   const reqBigramHi = req[6]!;
   const { charLo, charHi, wordLo, wordHi, nonAscii, bigramLo, bigramHi, isAllSymbols, foldedSymbolKeywords } = index;
 
-  const narrowed = findBestNarrowCandidates(index.history, tokens);
+  const narrowed = findBestNarrowCandidates(index.history, index.historyHead, index.historyCount, tokens);
   const candCount = narrowed !== null ? narrowed.length : items.length;
 
   let matchCount = 0;
@@ -859,8 +868,9 @@ export function search<T extends Searchable>(
 
   const history = index.history;
   const matchArray = matchIdxBuf.slice(0, matchCount);
-  if (history.length >= MAX_HISTORY) history.shift();
-  history.push({ tokens, allowSub, indices: matchArray });
+  history[index.historyHead] = { tokens, allowSub, indices: matchArray };
+  index.historyHead = (index.historyHead + 1) % MAX_HISTORY;
+  if (index.historyCount < MAX_HISTORY) index.historyCount += 1;
 
   if (matchCount === 0) return [];
   if (index.isIndexOrdered && !hasFractionalPri && maxPri - minPri <= 4096) {
