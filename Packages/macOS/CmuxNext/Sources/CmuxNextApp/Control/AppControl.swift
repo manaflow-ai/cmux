@@ -373,7 +373,7 @@ final class AppControl {
             .async("debug.popups") { [weak services] call in
                 guard let services else { return .null }
                 return await DebugPopups.report(call.params, services: services)
-            },
+            }.withDeadline(.fixed(DebugWindowSnapshot.deadline)),
             // Scripted input into the real agent cursor stacks (visual checks).
             .mainActor("debug.agent_cursor.demo") { [weak services] call in
                 guard let services else { return .value(.null) }
@@ -407,7 +407,7 @@ final class AppControl {
             .async("debug.palette.capture") { [weak services] call in
                 guard let services else { return .null }
                 return await DebugPaletteCapture.capture(call.params, services: services)
-            },
+            }.withDeadline(.fixed(DebugWindowSnapshot.deadline)),
             // `debug.palette.entries {scope?, path}`: writes the scope's ranker input (the
             // palette-ranking eval fixture, plans/cmux-next/palette-ranking.md) to `path`.
             .async("debug.palette.entries") { [weak services] call in
