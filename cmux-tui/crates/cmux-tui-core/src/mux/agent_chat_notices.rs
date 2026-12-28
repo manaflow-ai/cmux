@@ -939,7 +939,7 @@ fn read_watch(
                             "jsonrpc": "2.0",
                             "id": last_id,
                             "method": "_acpmux/sessions",
-                            "params": sessions_page_params(&list_cursor, can_filter),
+                            "params": sessions_page_params(list_cursor, can_filter),
                         });
                         writer.write_all(format!("{more}\n").as_bytes())?;
                         page_is_watch = false;
