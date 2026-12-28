@@ -396,15 +396,8 @@ extension BrowserTab {
     /// a gesture (the probe then counts as unanswered: the page stays awake).
     public func pageBusy() async throws -> BrowserPageBusy {
         let value = try await evaluate(BrowserPageBusy.probeScript, world: .page, gesture: .cmux)
-        guard case .string(let json) = value, let data = json.data(using: .utf8),
-              let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw CocoaError(.coderReadCorrupt)
-        }
-        return BrowserPageBusy(audio: object["audio"] as? Bool ?? false, capturing: object["capturing"] as? Bool ?? false,
-                               editedForm: object["form"] as? Bool, beforeUnload: object["unload"] as? Bool ?? false,
-                               unloadHandler: object["handler"] as? Bool ?? false,
-                               webRTC: object["rtc"] as? Bool ?? false, connectedDevice: object["device"] as? Bool ?? false,
-                               unreadableFrame: object["opaque"] as? Bool ?? false)
+        guard case .string(let json) = value else { throw CocoaError(.coderReadCorrupt) }
+        return try await BrowserPageBusy.decodeProbe(json)
     }
 
     /// Runs the top document's beforeunload handlers, as a close would, and answers whether the page

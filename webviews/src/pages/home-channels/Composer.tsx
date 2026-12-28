@@ -15,6 +15,7 @@ import { useContext, useEffect, useRef, useState, type RefObject } from "react";
 import { pastedImageFiles, pasteIsOnlyFileNames } from "../../agent-session/acpmux/attachments";
 import { plainPasteWords } from "../../agent-session/acpmux/composer/plainPaste";
 import { PromptEditor, type PromptEditorHandle } from "../../agent-session/acpmux/composer/PromptEditor";
+import { composerKeyAction } from "./composerKeys";
 import type { MarkdownFormat } from "../../agent-session/acpmux/markdownFormat";
 import type { EmojiTable } from "../../icon-picker/emojiData";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
@@ -475,12 +476,17 @@ export function Composer({
           onCaret={refreshFormats}
           onKeyDown={(event) => {
             if (fileUndo.keyDown(event)) return;
-            if (event.key === "Escape" && onCancel) {
+            const action = composerKeyAction(event, {
+              canCancel: Boolean(onCancel),
+              canEditLast: Boolean(onEditLast),
+              isEmpty: editor.current?.value() === "",
+            });
+            if (action === "cancel") {
               event.preventDefault();
-              onCancel();
-            } else if (event.key === "ArrowUp" && onEditLast && !event.shiftKey && editor.current?.value() === "") {
+              onCancel?.();
+            } else if (action === "edit-last") {
               event.preventDefault();
-              onEditLast();
+              onEditLast?.();
             }
           }}
           onSubmit={(markdown, { cmd }) => (cmd ? undefined : submit(markdown))}
