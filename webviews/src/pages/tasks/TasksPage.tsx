@@ -170,11 +170,13 @@ function NewTaskField({ store, strings, request }: { store: TasksStore; strings:
         onChange={(event) => setTitle(event.target.value)}
         onKeyDown={(event) => {
           if (
+            event.defaultPrevented ||
             event.nativeEvent.isComposing ||
             event.keyCode === 229 ||
             event.metaKey ||
             event.ctrlKey ||
-            event.altKey
+            event.altKey ||
+            event.shiftKey
           ) {
             return;
           }

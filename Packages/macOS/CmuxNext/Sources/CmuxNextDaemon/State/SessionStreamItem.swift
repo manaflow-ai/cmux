@@ -118,17 +118,27 @@ enum SessionWire {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             kind = try c.decode(String.self, forKey: .kind)
             snapshot = try c.decodeIfPresent(Snapshot.self, forKey: .snapshot)
-            changes = try c.decodeIfPresent([Lossy<Change>].self, forKey: .changes)
-            let raw = (try? c.decodeIfPresent([JSONValue].self, forKey: .changes)) ?? []
-            let sidebar = raw.filter { change in
-                guard case .object(let object) = change, let resource = object["resource"]?.stringValue else { return false }
-                return SidebarDocBatch.resources.contains(resource)
-            }
-            if !sidebar.isEmpty {
-                // The item's `revision` is the session journal's, not the document's: the
-                // `sidebar_doc` marker change carries the document revision the mirror reads.
-                sidebarBatch = SidebarDocBatch(revision: nil, idempotencyKey: try? c.decodeIfPresent(String.self, forKey: .idempotencyKey),
-                                               changes: sidebar)
+            if var array = try? c.nestedUnkeyedContainer(forKey: .changes) {
+                var decodedChanges: [Lossy<Change>] = []
+                if let count = array.count { decodedChanges.reserveCapacity(count) }
+                var sidebar: [JSONValue] = []
+                while !array.isAtEnd {
+                    let entry = try array.decode(ChangeOrSidebar.self)
+                    if let rawSidebar = entry.sidebar {
+                        sidebar.append(rawSidebar)
+                    } else if let change = entry.change {
+                        decodedChanges.append(Lossy(value: change))
+                    }
+                }
+                changes = decodedChanges
+                if !sidebar.isEmpty {
+                    // The item's `revision` is the session journal's, not the document's: the
+                    // `sidebar_doc` marker change carries the document revision the mirror reads.
+                    sidebarBatch = SidebarDocBatch(revision: nil, idempotencyKey: try? c.decodeIfPresent(String.self, forKey: .idempotencyKey),
+                                                   changes: sidebar)
+                }
+            } else {
+                changes = try c.decodeIfPresent([Lossy<Change>].self, forKey: .changes)
             }
         }
     }
@@ -244,22 +254,61 @@ enum SessionWire {
 
         func mirror(_ state: StateLists) -> SessionStateMirror {
             var mirror = SessionStateMirror()
-            for workspace in workspaces?.compactMap(\.value) ?? [] {
-                if workspace.ephemeral { mirror.ephemeralWorkspaces.insert(workspace.id) }
-                if let folder = workspace.agentFolder { mirror.agentFolders[workspace.id] = folder }
-                if !workspace.notes.isEmpty { mirror.workspaceNotes[workspace.id] = workspace.notes }
+            if let workspaces {
+                for entry in workspaces {
+                    guard let workspace = entry.value else { continue }
+                    if workspace.ephemeral { mirror.ephemeralWorkspaces.insert(workspace.id) }
+                    if let folder = workspace.agentFolder { mirror.agentFolders[workspace.id] = folder }
+                    let notes = workspace.notes
+                    if !notes.isEmpty { mirror.workspaceNotes[workspace.id] = notes }
+                }
             }
-            for screen in screens?.compactMap(\.value) ?? [] { mirror.screens.updateValue(screen.screenState, forKey: screen.id) }
-            for tab in tabs?.compactMap(\.value) ?? [] where !tab.tabRecord.isEmpty { mirror.tabs.updateValue(tab.tabRecord, forKey: tab.id) }
-            for terminal in terminals?.compactMap(\.value) ?? [] {
-                mirror.apply(terminal.terminalChange(terminal.id))
+            if let screens {
+                mirror.screens.reserveCapacity(screens.count)
+                for entry in screens {
+                    guard let screen = entry.value else { continue }
+                    mirror.screens.updateValue(screen.screenState, forKey: screen.id)
+                }
             }
-            mirror.closed = Array((state.closed?.compactMap(\.value) ?? []).prefix(SessionStateMirror.closedLimit))
-            for status in state.workspaceStatus?.compactMap(\.value) ?? [] { mirror.workspaceStatus.updateValue(status, forKey: status.workspaceID) }
-            for checklist in state.workspaceChecklists?.compactMap(\.value) ?? [] where !checklist.items.isEmpty {
-                mirror.workspaceChecklists.updateValue(checklist, forKey: checklist.workspaceID)
+            if let tabs {
+                for entry in tabs {
+                    guard let tab = entry.value else { continue }
+                    let record = tab.tabRecord
+                    if !record.isEmpty { mirror.tabs.updateValue(record, forKey: tab.id) }
+                }
             }
-            for group in state.screenGroups?.compactMap(\.value) ?? [] { mirror.screenGroups.updateValue(group, forKey: group.id) }
+            if let terminals {
+                for entry in terminals {
+                    guard let terminal = entry.value else { continue }
+                    mirror.apply(terminal.terminalChange(terminal.id))
+                }
+            }
+            if let closed = state.closed {
+                mirror.closed.reserveCapacity(min(closed.count, SessionStateMirror.closedLimit))
+                for entry in closed {
+                    guard let item = entry.value else { continue }
+                    mirror.closed.append(item)
+                    if mirror.closed.count >= SessionStateMirror.closedLimit { break }
+                }
+            }
+            if let statuses = state.workspaceStatus {
+                for entry in statuses {
+                    guard let status = entry.value else { continue }
+                    mirror.workspaceStatus.updateValue(status, forKey: status.workspaceID)
+                }
+            }
+            if let checklists = state.workspaceChecklists {
+                for entry in checklists {
+                    guard let checklist = entry.value, !checklist.items.isEmpty else { continue }
+                    mirror.workspaceChecklists.updateValue(checklist, forKey: checklist.workspaceID)
+                }
+            }
+            if let groups = state.screenGroups {
+                for entry in groups {
+                    guard let group = entry.value else { continue }
+                    mirror.screenGroups.updateValue(group, forKey: group.id)
+                }
+            }
             return mirror
         }
     }
@@ -302,9 +351,29 @@ enum SessionWire {
         }
     }
 
+    /// Decodes a single `changes` entry once: sidebar resources stay raw `JSONValue`, all others decode as `Change`.
+    struct ChangeOrSidebar: Decodable {
+        var change: Change?
+        var sidebar: JSONValue?
+
+        private enum ResourceKey: String, CodingKey { case resource }
+
+        init(from decoder: any Decoder) throws {
+            if let c = try? decoder.container(keyedBy: ResourceKey.self),
+               let resource = try? c.decodeIfPresent(String.self, forKey: .resource),
+               SidebarDocBatch.resources.contains(resource) {
+                sidebar = try? JSONValue(from: decoder)
+            } else {
+                change = try? Change(from: decoder)
+            }
+        }
+    }
+
     /// Decodes an element or skips it, so one malformed record never drops the rest.
     struct Lossy<T: Decodable>: Decodable {
         var value: T?
+
+        init(value: T?) { self.value = value }
 
         init(from decoder: any Decoder) throws {
             value = try? T(from: decoder)
