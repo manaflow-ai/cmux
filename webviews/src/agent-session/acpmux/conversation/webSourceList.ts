@@ -14,12 +14,22 @@ export type WebSource = { title: string; url: string; host: string };
 const MAX_SOURCES = 20;
 const LINKS = /^Links:\s*(\[.*\])\s*$/m;
 const FETCH = /^Fetch\s+(https?:\/\/\S+)\s*$/;
+const WWW_PREFIX_RE = /^www\./;
+const MULTI_NL_RE = /\n{3,}/g;
+const PAGE_EXT_RE = /\.(html?|php|aspx?)$/i;
+const FAST_WEB_HOST_RE =
+  /^https?:\/\/((?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:[/?#]|$)/i;
+const FAST_WEB_PATH_RE =
+  /^https?:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?:(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*))?(?:[?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
 /// A source's link in the form it opens, by the page's one link policy (`replyHref.ts` `safeHref`:
 /// http(s) only, no user name or password), and its site; none for any other link.
 const checked = (url: string): { url: string; host: string } | undefined => {
   const safe = safeHref(url);
-  return safe ? { url: safe, host: new URL(safe).hostname.replace(/^www\./, "") } : undefined;
+  if (!safe) return undefined;
+  const fast = FAST_WEB_HOST_RE.exec(safe);
+  const hostname = fast ? fast[1]!.toLowerCase() : new URL(safe).hostname;
+  return { url: safe, host: hostname.replace(WWW_PREFIX_RE, "") };
 };
 
 const read = new WeakMap<Tool, WebSource[]>();
@@ -31,9 +41,11 @@ export function webSources(tool: Tool | undefined): WebSource[] {
   const kept = read.get(tool);
   if (kept) return kept;
   const found: WebSource[] = [];
+  const seenUrls = new Set<string>();
   const add = (title: unknown, url: unknown) => {
     const link = typeof url === "string" ? checked(url) : undefined;
-    if (!link || found.length >= MAX_SOURCES || found.some((source) => source.url === link.url)) return;
+    if (!link || found.length >= MAX_SOURCES || seenUrls.has(link.url)) return;
+    seenUrls.add(link.url);
     found.push({ title: typeof title === "string" && title.trim() ? title.trim() : link.host, ...link });
   };
   // A fetch's own page may hold a `Links: [...]` line of its own: only a search's output is read for it.
@@ -59,7 +71,7 @@ export function webSources(tool: Tool | undefined): WebSource[] {
 /// fetched page and a call without sources keep their output whole.
 export function withoutLinks(tool: Tool, output: string): string {
   if (!webSources(tool).length || FETCH.test(tool.title.trim())) return output;
-  return output.replace(LINKS, "").replace(/\n{3,}/g, "\n\n");
+  return output.replace(LINKS, "").replace(MULTI_NL_RE, "\n\n");
 }
 
 /// The closed chip's line: the first `count` sites by name, and how many pages that leaves out
@@ -95,26 +107,43 @@ const MAX_PATH_LABEL = 48;
 /// last two segments, decoded, without a trailing slash or a file extension
 /// ("https://docs.example.com/en/docs/claude-code/hooks" reads "claude-code/hooks"); empty for a
 /// site's front page or a link that does not parse.
+function safeDecodeSegment(segment: string): string {
+  if (!segment.includes("%")) return segment;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
 export function pagePathLabel(url: string): string {
   let path: string;
-  try {
-    path = new URL(url).pathname;
-  } catch {
-    return "";
+  const fast = !url.includes("/.") ? FAST_WEB_PATH_RE.exec(url) : null;
+  if (fast) {
+    path = fast[1] ?? "/";
+  } else {
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      return "";
+    }
   }
-  const segments = path
-    .split("/")
-    .filter(Boolean)
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment);
-      } catch {
-        return segment;
-      }
-    });
-  if (!segments.length) return "";
-  const last = segments.length - 1;
-  segments[last] = segments[last].replace(/\.(html?|php|aspx?)$/i, "");
-  const label = segments.slice(-2).filter(Boolean).join("/");
+  let prev = "";
+  let last = "";
+  let pos = 0;
+  const len = path.length;
+  while (pos < len) {
+    while (pos < len && path.charCodeAt(pos) === 47) pos += 1;
+    if (pos >= len) break;
+    const next = path.indexOf("/", pos);
+    const end = next < 0 ? len : next;
+    prev = last;
+    last = path.slice(pos, end);
+    pos = end + 1;
+  }
+  if (!last) return "";
+  const decodedLast = safeDecodeSegment(last).replace(PAGE_EXT_RE, "");
+  const decodedPrev = prev ? safeDecodeSegment(prev) : "";
+  const label = decodedPrev && decodedLast ? `${decodedPrev}/${decodedLast}` : decodedLast || decodedPrev;
   return label.length > MAX_PATH_LABEL ? `${label.slice(0, MAX_PATH_LABEL - 1)}…` : label;
 }

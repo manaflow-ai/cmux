@@ -5,6 +5,7 @@
 //! Session Info and Background tasks list it under that agent.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 
 /// The most of the end of each agent transcript read when looking for the
@@ -241,7 +242,7 @@ impl Translator {
     pub async fn end_background_shells(&self) -> Vec<Message> {
         let mut shells: Vec<_> =
             self.background_shells.lock().await.drain().filter(|(_, s)| s.background).collect();
-        shells.sort_by(|a, b| a.0.cmp(&b.0));
+        shells.sort_by_erased(|a, b| a.0.cmp(&b.0));
         let mut out = self.end_all_announced().await;
         out.extend(shells.into_iter().map(|(tool, shell)| {
             let update = background_task_update(&tool, &shell, "stopped");
@@ -314,7 +315,7 @@ pub(super) fn agent_of_call(dir: &Path, tool: &str) -> Option<String> {
             Some((modified, entry.path(), agent))
         })
         .collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.sort_by_key_erased(|f| std::cmp::Reverse(f.0));
     files.into_iter().find(|(_, path, _)| tail_has(path, needle.as_bytes())).map(|(_, _, a)| a)
 }
 

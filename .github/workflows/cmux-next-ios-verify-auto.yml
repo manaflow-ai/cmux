@@ -281,16 +281,18 @@ jobs:
     # Explicit workflow_dispatch always runs for the requested PR even when CI_IOS_VERIFY_AUTO=0 pauses
     # automatic PR/schedule runs (run 52126485668 on #87970 skipped in 3s while land-judge still required Visual-diff).
     if: ${{ github.event_name != 'pull_request' && github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' }}
-    # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
-    container: ubuntu:24.04
+    # mac-gateway, a tailnet peer, not the packed cmux-ctl-linux-x64 slot #78954 moved it to: on a packed slot
+    # cmux-ci falls back to OIDC on the public route, which rewrites --ref <PR_HEAD> to GITHUB_SHA (feat-cmux-next),
+    # rewrites --key ios-verify-... to gha-ci-<RUN_ID>-..., and cannot deliver --sign-in agent for pair-e2e. Because
+    # head_jobs(PR_HEAD) then sees zero matching steps, every resume/requeue pass re-submitted all 8 simulator shards
+    # against feat-cmux-next in an amplifying loop (136 wasted shards in 4.77 h on #90509, 2026-12-28).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
     # Two simulator shards in parallel (their own bounds in ios_verify.py), plus queue time for a simulator worker.
     timeout-minutes: 150
     permissions:
       contents: read
       pull-requests: read
       actions: read
-      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
       # A started run on a base branch or tag always finishes (lint_base_cancel.py); a newer push waits.
@@ -792,6 +794,16 @@ jobs:
           # A head the PR moved past is a newer head's job: its own request dispatches it.
           now="$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .head.sha, .base.ref] | join(" ")')"
           [[ "$now" == "open $SHA feat-cmux-next" ]] || { echo "::notice::#$PR is now '$now', not open at $SHA into feat-cmux-next; nothing dispatched"; exit 0; }
+          # Multiple shards of one head often complete together: skip if a verify run for this exact head is already
+          # queued (an in_progress run may have started before this check completed, so only skip on queued).
+          title="cmux ios verify #$PR at $SHA"
+          queued="$(gh api -X GET "repos/$REPO/actions/workflows/cmux-next-ios-verify-auto.yml/runs" \
+            -f event=workflow_dispatch -f status=queued -f per_page=100 \
+            --jq "[.workflow_runs[] | select(.display_title == \"$title\")] | length" 2>/dev/null)" || queued=""
+          if [[ "$queued" =~ ^[0-9]+$ && "$queued" -gt 0 ]]; then
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: a verify run is already queued; not dispatched again on \"$CHECK\"" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           gh workflow run cmux-next-ios-verify-auto.yml --repo "$REPO" --ref feat-cmux-next -f pr="$PR" -f sha="$SHA"
           echo "dispatched cmux ios verify (auto) for #$PR at ${SHA:0:12} on \"$CHECK\"" >> "$GITHUB_STEP_SUMMARY"
 

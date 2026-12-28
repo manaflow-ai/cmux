@@ -1,4 +1,14 @@
-import { memo, useState } from "react";
+import { memo, useLayoutEffect, useState } from "react";
+
+class ChipFlagsHolder {
+  loaded = false;
+  pictured = false;
+
+  commit(loaded: boolean, pictured: boolean): void {
+    this.loaded = loaded;
+    this.pictured = pictured;
+  }
+}
 import type { ComposerAttachment } from "../attachments";
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { ImageIcon, PlayTriangle } from "../conversation/icons";
@@ -57,15 +67,19 @@ export const InlineChip = memo(function InlineChip({
   const ratio = useDraftRatio(attachment?.[localDraftShape] ?? pending?.[localDraftShape]);
   /// Whether this chip loaded in place (a paste, a drop): its picture then comes up from the loading
   /// tile's dim instead of popping in. A chip that arrives ready (a draft read back) just shows.
-  // Sticky state set in render (not a ref read in render): it flips once, the first time it holds.
-  const [loaded, setLoaded] = useState(false);
+  // Sticky flags committed after render so a pasted/dropped chip computes both on Pass 1 with
+  // zero render-phase setState retries.
+  const [flagsHolder] = useState(() => new ChipFlagsHolder());
   // Only a tile that showed (not one held unseen for its size or picture) has a dim to come up from.
-  if (!loaded && pending && !pending.resolvingPath && !pending.failed && !pending.sizing && ratio !== 0)
-    setLoaded(true);
+  const loaded =
+    flagsHolder.loaded ||
+    Boolean(pending && !pending.resolvingPath && !pending.failed && !pending.sizing && ratio !== 0);
   /// Whether its loading tile already showed its own picture: the chip then just stays, with no
   /// second coming up (Leo, 2026-11-11: "this 3 stage attachment thing is still there").
-  const [pictured, setPictured] = useState(false);
-  if (!pictured && pending?.preview && pending.image && !pending.failed) setPictured(true);
+  const pictured = flagsHolder.pictured || Boolean(pending?.preview && pending.image && !pending.failed);
+  useLayoutEffect(() => {
+    flagsHolder.commit(loaded, pictured);
+  }, [flagsHolder, loaded, pictured]);
 
   // A node whose attachment is not here (yet: a chat's kept chips still on their way) draws nothing.
   if ((!attachment && !pending) || ratio === 0) return null;

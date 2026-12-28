@@ -23,6 +23,18 @@ import { noteMounted, noteUnmounted } from "../flickerLog";
 import { useT, type Translate } from "../i18n";
 import { type ReferenceScope, ReferenceScopeContext } from "../conversation/bareReferences";
 import { DisclosureRow } from "../conversation/transcriptDisclosureModel";
+
+class ReferenceScopeHolder {
+  value: ReferenceScope | undefined;
+
+  constructor(initial: ReferenceScope | undefined) {
+    this.value = initial;
+  }
+
+  commit(next: ReferenceScope | undefined): void {
+    this.value = next;
+  }
+}
 import { rovingTabStopProps } from "../../../ui/listRowKeyboard";
 import { playSendMorph } from "../conversation/sendMorph";
 import { type RowProps, type OpenDiff } from "../rows/rowProps";
@@ -338,8 +350,11 @@ export const RowFrame = React.memo(function RowFrame({
   const rowTabStop = rovingTabStopProps(tabStop, handleKeyDown);
   // A frame drawn again for its place hands down the scope object it had while that names the same
   // repositories (sameRowFrame compares it so): a new object would redraw its content's chips.
-  const [scope, setScope] = useState(referenceScope);
-  if (scope !== referenceScope && !sameReferenceScope(scope, referenceScope)) setScope(referenceScope);
+  const [scopeHolder] = useState(() => new ReferenceScopeHolder(referenceScope));
+  const scope = sameReferenceScope(scopeHolder.value, referenceScope) ? scopeHolder.value : referenceScope;
+  useLayoutEffect(() => {
+    scopeHolder.commit(scope);
+  }, [scopeHolder, scope]);
   // The row a disclosure inside it is drawn in: its toggle's transition anchors on it (useDisclosure.ts).
   const content = (
     <DisclosureRow.Provider value={row.id}>

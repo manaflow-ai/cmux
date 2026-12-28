@@ -7,7 +7,7 @@
 // stays one line (ToolRow.tsx). Leo, 2026-11-05: "could we potentially do even better?"; the same web
 // draws it on the Mac and the phone.
 import { cornerAction } from "./cornerActions";
-import { useMemo, useState, type ReactNode, type CSSProperties } from "react";
+import { useMemo, type ReactNode, type CSSProperties } from "react";
 import { useT } from "../i18n";
 import { callChipHost } from "../chips/host";
 import { FileKindIcon } from "../chips/FileKindIcon";
@@ -23,6 +23,7 @@ import { useLineWindow } from "./lineWindow";
 // The card is drawn with the diff card's lengths (`.cv-edit-diff`, editDiffBox.ts).
 import { EDIT_DIFF_VARS } from "./editDiffBox";
 import { CopyButton } from "./CopyButton";
+import { useRevealFlag } from "./toolOutputModel";
 import type { FileCard, ReadPeek, SearchFile, SearchResult } from "./fileResults";
 import { useTranscriptReadOnly } from "./readOnly";
 import "./FileResultCard.css";
@@ -134,13 +135,8 @@ function SearchCard({
   reveal: number;
 }) {
   const t = useT();
-  const [all, setAll] = useState(reveal > 0);
-  const [revealed, setRevealed] = useState(reveal);
   // Find in Chat opened the call: a match may be past the cut.
-  if (reveal !== revealed) {
-    setRevealed(reveal);
-    if (reveal > 0) setAll(true);
-  }
+  const [all, setAll] = useRevealFlag(reveal, true, reveal > 0);
   const rows = result.files.reduce((sum, file) => sum + 1 + file.matches.length, 0);
   const long = rows > SEARCH_PREVIEW_ROWS;
   const files = useMemo(() => {

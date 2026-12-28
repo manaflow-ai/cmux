@@ -428,7 +428,7 @@ pub(super) async fn wait_for_lock(home: &Path) -> Option<HeldLock> {
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
     };
-    tokio::time::timeout(LOCK_WAIT, take).await.ok()
+    crate::timeout(LOCK_WAIT, take).await.ok()
 }
 
 /// Enrolls the box whose fingerprint is `current` with its acpmux home at `home`, through `port`.
@@ -849,7 +849,7 @@ const REVOKE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The hub's answer to this machine revoking itself, waited for at most [`REVOKE_WAIT`].
 async fn revoke_self(record: MachineCredential) -> leave::HubAnswer {
-    tokio::time::timeout(REVOKE_WAIT, leave::revoke_at_hub(&record))
+    crate::timeout(REVOKE_WAIT, leave::revoke_at_hub(&record))
         .await
         .unwrap_or_else(|_| leave::HubAnswer::Unavailable("no answer in time".to_owned()))
 }

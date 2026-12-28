@@ -21,6 +21,7 @@
 //! owned by the seed's owner, and every id is a plain session id. At most
 //! [`super::native_history_chain::MAX_DEPTH`] transcripts; a loop ends the walk.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -233,7 +234,7 @@ pub(super) fn lineage(seed: &Path, max: usize) -> (u64, Vec<Link>) {
                     .then(|| (at, Link { id: f.id.clone(), file, floor }))
             })
             .collect();
-        siblings.sort_by(|a, b| b.0.cmp(&a.0));
+        siblings.sort_by_erased(|a, b| b.0.cmp(&a.0));
         for (_, link) in siblings {
             if out.len() >= max {
                 break;

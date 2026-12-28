@@ -214,17 +214,24 @@ export function composerShell(
     });
 }
 
+// oxlint-disable-next-line no-control-regex
+const SHELL_OSC_RE = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+// oxlint-disable-next-line no-control-regex
+const SHELL_CSI_RE = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+// oxlint-disable-next-line no-control-regex
+const SHELL_ESC_RE = /\u001b[@-Z\\-_]/g;
+const SHELL_CRLF_RE = /\r\n/g;
+const TRAILING_NEWLINE_RE = /\n$/;
+
 /// Output as text: CSI and OSC escape sequences removed, and a carriage return (a progress bar)
 /// keeps only what the line ended with.
 export function cleanShellOutput(raw: string): string {
-  const plain = raw
-    // oxlint-disable-next-line no-control-regex
-    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
-    // oxlint-disable-next-line no-control-regex
-    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")
-    // oxlint-disable-next-line no-control-regex
-    .replace(/\u001b[@-Z\\-_]/g, "")
-    .replace(/\r\n/g, "\n");
+  let plain = raw;
+  if (plain.includes("\u001b")) {
+    plain = plain.replace(SHELL_OSC_RE, "").replace(SHELL_CSI_RE, "").replace(SHELL_ESC_RE, "");
+  }
+  if (plain.includes("\r\n")) plain = plain.replace(SHELL_CRLF_RE, "\n");
+  if (!plain.includes("\r")) return plain;
   return plain
     .split("\n")
     .map((line) => line.slice(line.lastIndexOf("\r") + 1))
@@ -295,7 +302,7 @@ export function shellContextAttachments(
       `The user ran this command${run.cwd ? ` in ${run.cwd}` : ""}: ${run.command}`,
       `Result: ${state}${run.error ? ` (${run.error})` : ""}`,
       cut ? "Output (its end):" : "Output:",
-      output.replace(/\n$/, ""),
+      output.replace(TRAILING_NEWLINE_RE, ""),
     ].join("\n");
     return { ...attachment, name: `$ ${run.command} (${state})`, text, size: text.length };
   });

@@ -2,6 +2,7 @@ import { lastHarnessOf } from "./lastPick";
 import { type SessionAuth } from "./sessionAuth";
 import type { HarnessUpdates } from "./harnessUpdateList";
 import { useEffect, useRef, useState } from "react";
+import { useSessionScopedState } from "./useSessionScopedState";
 import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
 import { agentKey } from "../shared/agentKey";
@@ -797,17 +798,17 @@ async function applyFamilyAccountPick(
 /// route.unavailable, a route of another family) stays named on the Account row until a switch
 /// succeeds or the chat/family changes.
 export function useAccountList(open: boolean, account: QuickMenu["account"], requestedFamily?: string) {
-  const [list, setList] = useState<ChatAccountList>();
-  const [failed, setFailed] = useState(false);
-  const [switchFailed, setSwitchFailed] = useState(false);
-  const [reloadTick, setReloadTick] = useState(0);
-  // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
-  // one before the switch until its agent restarts on the new one.
-  const [picked, setPicked] = useState(false);
   const sessionId = account?.sessionId;
   const accounts = account?.accounts;
   const family = sessionId ? undefined : (requestedFamily ?? account?.family);
   const scopeKey = sessionId ? `s:${sessionId}` : family ? `f:${family}` : undefined;
+  const [list, setList] = useSessionScopedState<ChatAccountList | undefined>(scopeKey, undefined);
+  const [failed, setFailed] = useSessionScopedState(scopeKey, false);
+  const [switchFailed, setSwitchFailed] = useSessionScopedState(scopeKey, false);
+  const [reloadTick, setReloadTick] = useState(0);
+  // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
+  // one before the switch until its agent restarts on the new one.
+  const [picked, setPicked] = useSessionScopedState(scopeKey, false);
   useEffect(() => {
     if (!open || !accounts) return;
     if (sessionId) {
@@ -833,16 +834,13 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       };
     }
     return undefined;
-  }, [open, sessionId, family, accounts, reloadTick]);
+  }, [open, sessionId, family, accounts, reloadTick, setFailed, setList]);
   const reload = () => setReloadTick((tick) => tick + 1);
   // The chat/family the latest pick was for: a late answer for another chat changes nothing here.
   const pickFor = useRef(scopeKey);
-  // Another chat's or family's accounts never show for this one.
+  // Another chat's or family's accounts never show for this one (state above is scoped to scopeKey).
   useEffect(() => {
     pickFor.current = scopeKey;
-    setList(undefined);
-    setSwitchFailed(false);
-    setPicked(false);
   }, [scopeKey]);
   const pick = async (routeId: string | null): Promise<boolean> => {
     if (!accounts) return false;

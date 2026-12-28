@@ -113,7 +113,7 @@ pub(super) async fn close_idle_dialers(dialed: Vec<Arc<Mux>>) -> usize {
         if !mux.is_held() {
             mux.reopen.store(false, Ordering::SeqCst);
         }
-        tokio::time::timeout(PAUSING_CLOSE_BOUND, mux.close()).await.is_ok()
+        crate::timeout(PAUSING_CLOSE_BOUND, mux.close()).await.is_ok()
     }))
     .await;
     let count = closed.into_iter().filter(|closed| *closed).count();
@@ -152,7 +152,7 @@ pub(crate) async fn announce_pausing() -> usize {
         served.iter().filter_map(Weak::upgrade).collect()
     };
     let told = futures::future::join_all(live.iter().map(|mux| async move {
-        tokio::time::timeout(PAUSING_SEND_BOUND, mux.send(PONG, 0, PAUSING_NOTE))
+        crate::timeout(PAUSING_SEND_BOUND, mux.send(PONG, 0, PAUSING_NOTE))
             .await
             .is_ok_and(|sent| sent.is_ok())
     }))

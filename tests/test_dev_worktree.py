@@ -841,20 +841,37 @@ class GcTests(unittest.TestCase):
 
 
 class PrismMaterializeTests(unittest.TestCase):
-    def _make_fake_prism_bench(self, root: Path, repo: Path, log_path: Path, *, fail: bool = False) -> Path:
+    def _make_fake_prism_bench(
+        self,
+        root: Path,
+        repo: Path,
+        log_path: Path,
+        *,
+        fail: bool = False,
+        tree_hex: str = "c" * 64,
+        gc_exit: int = 0,
+    ) -> Path:
         bin_dir = root / "prism-bin"
         bin_dir.mkdir(exist_ok=True)
         bench = bin_dir / "prism-bench"
         bench.write_text(
             "#!/bin/sh\n"
             "set -eu\n"
-            f'printf "%s\\n" "$*" >> "{log_path}"\n'
+            f'printf "SOCK=%s ARGS=%s\\n" "${{PRISM_DAEMON_SOCKET:-}}" "$*" >> "{log_path}"\n'
             'if [ "$1" = "materialize" ]; then\n'
             + ("  echo 'simulated materialize error' >&2; exit 1\n" if fail else "")
             + '  dest="$4"\n'
             f'  git clone -q --no-hardlinks "{repo}" "$dest"\n'
             '  rm -rf "$dest/.git"\n'
             "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "ingest-commit" ]; then\n'
+            f'  printf \'{{"tree":"{tree_hex}"}}\\n\'\n'
+            "  exit 0\n"
+            "fi\n"
+            'if [ "$1" = "gc" ]; then\n'
+            '  printf \'{"reclaimed_bytes":0}\\n\'\n'
+            f"  exit {gc_exit}\n"
             "fi\n"
             "exit 2\n",
             encoding="utf-8",
@@ -920,6 +937,192 @@ class PrismMaterializeTests(unittest.TestCase):
             self.assertIn(report["method"], ("clone", "checkout"), report)
             self.assertEqual(git(dest, "status", "--porcelain").stdout, "")
             self.assertEqual(git(dest, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(), "feat/prism-fb")
+
+    def test_prism_materialize_exports_daemon_socket_honoring_rule_zero(self) -> None:
+        import socket as _socket
+        import threading as _threading
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            f = Fixture(Path(tmp).resolve())
+            store = f.tmp / "prism-store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / f.c).write_text("a" * 64 + "\n", encoding="utf-8")
+            log_path = f.tmp / "prism-sock.log"
+            bin_dir = self._make_fake_prism_bench(f.tmp, f.repo, log_path)
+
+            sock_path = os.path.join(tmp, "p.sock")
+            srv_sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            srv_sock.bind(sock_path)
+            os.chmod(sock_path, 0o600)
+            srv_sock.listen(4)
+            srv_sock.settimeout(0.1)
+            stop_ev = _threading.Event()
+
+            def _serve() -> None:
+                while not stop_ev.is_set():
+                    try:
+                        c, _ = srv_sock.accept()
+                        c.close()
+                    except _socket.timeout:
+                        continue
+                    except OSError:
+                        break
+
+            t = _threading.Thread(target=_serve, daemon=True)
+            t.start()
+            try:
+                base_env = {
+                    "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                    "PRISM_STORE": str(store),
+                    "CMUX_PRISMD_SOCKET": sock_path,
+                    "CMUX_PRISM_AUTO_WARM": "0",
+                }
+                dest1 = f.tmp / "wt-sock-auto"
+                r1 = tool(f.repo, f.seed, "add", "--json", "-b", "feat/sock-auto", str(dest1), f.c, env=base_env)
+                self.assertEqual(r1.returncode, 0, r1.stderr)
+                self.assertEqual(json.loads(r1.stdout)["method"], "prism")
+                self.assertIn(f"SOCK={sock_path} ARGS=materialize ", log_path.read_text(encoding="utf-8"))
+
+                # Rule #0: explicit empty PRISM_DAEMON_SOCKET="" is preserved
+                log_path.write_text("", encoding="utf-8")
+                dest2 = f.tmp / "wt-sock-yield"
+                r2 = tool(
+                    f.repo,
+                    f.seed,
+                    "add",
+                    "--json",
+                    "-b",
+                    "feat/sock-yield",
+                    str(dest2),
+                    f.c,
+                    env={**base_env, "PRISM_DAEMON_SOCKET": ""},
+                )
+                self.assertEqual(r2.returncode, 0, r2.stderr)
+                self.assertIn("SOCK= ARGS=materialize ", log_path.read_text(encoding="utf-8"))
+            finally:
+                stop_ev.set()
+                srv_sock.close()
+                t.join(timeout=2.0)
+
+    def test_prism_warm_ingests_once_runs_bounded_gc_retries_gc_and_respects_flock(self) -> None:
+        import fcntl as _fcntl
+
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fixture(Path(tmp).resolve())
+            store = f.tmp / "prism-store"
+            log_path = f.tmp / "warm.log"
+            tree_hex = "d" * 64
+            bin_dir = self._make_fake_prism_bench(f.tmp, f.repo, log_path, tree_hex=tree_hex)
+            env = {
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "PRISM_STORE": str(store),
+            }
+
+            # 1. Cold warm ingests commit, writes atomic marker, and runs bounded GC
+            r1 = tool(
+                f.repo,
+                f.seed,
+                "prism-warm",
+                f.c,
+                "--store",
+                str(store),
+                "--max-bytes",
+                "123456",
+                "--min-free-bytes",
+                "654321",
+                "--json",
+                env=env,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            d1 = json.loads(r1.stdout)
+            self.assertTrue(d1["ok"], d1)
+            self.assertTrue(d1["ingested"])
+            self.assertTrue(d1["gc_ran"])
+            self.assertEqual(d1["tree"], tree_hex)
+            self.assertEqual((store / "trees-by-commit" / f.c).read_text(encoding="utf-8").strip(), tree_hex)
+            lines = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertIn("ingest-commit ", lines[0])
+            self.assertIn("--max-bytes 123456", lines[1])
+            self.assertIn("--min-free-bytes 654321", lines[1])
+
+            # 2. Second warm skips in O(1) without calling prism-bench
+            r2 = tool(f.repo, f.seed, "prism-warm", f.c, "--store", str(store), "--json", env=env)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            d2 = json.loads(r2.stdout)
+            self.assertTrue(d2["cached"])
+            self.assertFalse(d2["ingested"])
+            self.assertFalse(d2["gc_ran"])
+            self.assertEqual(len(log_path.read_text(encoding="utf-8").splitlines()), 2)
+
+            # 3. Failed GC leaves .prism-warm-gc-pending and retries GC without re-ingesting
+            store2 = f.tmp / "prism-store-gc-retry"
+            log2 = f.tmp / "warm2.log"
+            bin_fail_gc = self._make_fake_prism_bench(f.tmp, f.repo, log2, tree_hex="e" * 64, gc_exit=7)
+            env_fail = {"PATH": f"{bin_fail_gc}{os.pathsep}{os.environ.get('PATH', os.defpath)}"}
+            rf = tool(f.repo, f.seed, "prism-warm", f.c, "--store", str(store2), "--json", env=env_fail)
+            self.assertEqual(rf.returncode, 1)
+            self.assertTrue((store2 / ".prism-warm-gc-pending").is_file())
+            bin_ok_gc = self._make_fake_prism_bench(f.tmp, f.repo, log2, tree_hex="e" * 64, gc_exit=0)
+            env_ok = {"PATH": f"{bin_ok_gc}{os.pathsep}{os.environ.get('PATH', os.defpath)}"}
+            rr = tool(f.repo, f.seed, "prism-warm", f.c, "--store", str(store2), "--json", env=env_ok)
+            self.assertEqual(rr.returncode, 0, rr.stderr)
+            dr = json.loads(rr.stdout)
+            self.assertTrue(dr["gc_ran"])
+            self.assertFalse(dr["ingested"])
+            self.assertFalse((store2 / ".prism-warm-gc-pending").exists())
+            calls = log2.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(sum("ingest-commit " in ln for ln in calls), 1)
+            self.assertEqual(sum("gc " in ln for ln in calls), 2)
+
+            # 4. Non-blocking flock reports busy=True instead of blocking
+            store3 = f.tmp / "prism-store-busy"
+            store3.mkdir()
+            lock_fd = os.open(str(store3 / ".prism-warm.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                _fcntl.flock(lock_fd, _fcntl.LOCK_EX | _fcntl.LOCK_NB)
+                rb = tool(f.repo, f.seed, "prism-warm", f.c, "--store", str(store3), "--json", env=env)
+                self.assertEqual(rb.returncode, 0, rb.stderr)
+                db = json.loads(rb.stdout)
+                self.assertTrue(db["busy"])
+                self.assertFalse(db["ingested"])
+            finally:
+                _fcntl.flock(lock_fd, _fcntl.LOCK_UN)
+                os.close(lock_fd)
+
+    def test_add_miss_triggers_background_warm_and_honors_auto_warm_opt_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Fixture(Path(tmp).resolve())
+            store_off = f.tmp / "store-off"
+            log_off = f.tmp / "off.log"
+            bin_off = self._make_fake_prism_bench(f.tmp, f.repo, log_off, tree_hex="f" * 64)
+            env_off = {
+                "PATH": f"{bin_off}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "PRISM_STORE": str(store_off),
+                "CMUX_PRISM_AUTO_WARM": "0",
+            }
+            dest_off = f.tmp / "wt-no-warm"
+            r_off = tool(f.repo, f.seed, "add", "--json", "-b", "feat/no-warm", str(dest_off), f.c, env=env_off)
+            self.assertEqual(r_off.returncode, 0, r_off.stderr)
+            self.assertFalse((store_off / "trees-by-commit" / f.c).exists())
+
+            # With auto-warm enabled (default), miss spawns bounded background warm
+            store_on = f.tmp / "store-on"
+            log_on = f.tmp / "on.log"
+            bin_on = self._make_fake_prism_bench(f.tmp, f.repo, log_on, tree_hex="f" * 64)
+            env_on = {
+                "PATH": f"{bin_on}{os.pathsep}{os.environ.get('PATH', os.defpath)}",
+                "PRISM_STORE": str(store_on),
+            }
+            dest_on = f.tmp / "wt-auto-warm"
+            r_on = tool(f.repo, f.seed, "add", "--json", "-b", "feat/auto-warm", str(dest_on), f.c, env=env_on)
+            self.assertEqual(r_on.returncode, 0, r_on.stderr)
+            marker = store_on / "trees-by-commit" / f.c
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not marker.is_file():
+                time.sleep(0.05)
+            self.assertTrue(marker.is_file(), "background prism-warm did not populate trees-by-commit")
+            self.assertEqual(marker.read_text(encoding="utf-8").strip(), "f" * 64)
 
 
 _FORK_CLASSES.update({"AddTests": AddTests, "GitCowTests": GitCowTests, "MountHolderTests": MountHolderTests, "DedupeTests": DedupeTests, "StatMatchTests": StatMatchTests, "SparseCheckoutCloneTests": SparseCheckoutCloneTests, "GcTests": GcTests, "PrismMaterializeTests": PrismMaterializeTests})

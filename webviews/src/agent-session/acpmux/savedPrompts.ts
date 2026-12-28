@@ -204,13 +204,23 @@ export function savedPromptCommands(list: readonly SavedPrompt[]): SlashCommand[
   return commands;
 }
 
-const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.slice(0, 120);
+const LEADING_SLASH_CMD_RE = /^\/\S+\s*/;
+const PROMPT_MARKDOWN_RE = /[`*_#>[\]]/g;
+const WS_SPLIT_RE = /\s+/;
+const WORD_TAIL_RE = /\S*/y;
+const TRAILING_SLASH_RE = /\/+$/;
+
+const firstLine = (text: string) => {
+  const trimmed = text.trim();
+  const nl = trimmed.indexOf("\n");
+  return (nl < 0 ? trimmed : trimmed.slice(0, nl)).slice(0, 120);
+};
 
 /// A name to offer when saving `text`: its first words, at most five, cut to the name's limit.
 export function suggestedName(text: string): string {
-  const words = firstLine(text.replace(/^\/\S+\s*/, ""))
-    .replace(/[`*_#>[\]]/g, "")
-    .split(/\s+/)
+  const words = firstLine(text.replace(LEADING_SLASH_CMD_RE, ""))
+    .replace(PROMPT_MARKDOWN_RE, "")
+    .split(WS_SPLIT_RE)
     .filter(Boolean)
     .slice(0, 5)
     .join(" ");
@@ -229,11 +239,16 @@ const pad = (value: number) => String(value).padStart(2, "0");
 /// result), which the composer selects so typing replaces it.
 /// Where the word the caret at `at` sits in ends: a saved prompt picked from `/sta|ndup` replaces the
 /// whole `/standup`, as a command's completion does.
-export const wordEnd = (value: string, at: number): number => at + (/^\S*/.exec(value.slice(at))?.[0].length ?? 0);
+export const wordEnd = (value: string, at: number): number => {
+  WORD_TAIL_RE.lastIndex = at;
+  return at + (WORD_TAIL_RE.exec(value)?.[0].length ?? 0);
+};
 
 export function fillPrompt(text: string, context: PromptContext): { text: string; open?: [number, number] } {
   const now = context.now ?? new Date();
-  const folder = context.cwd?.replace(/\/+$/, "").split("/").pop() || undefined;
+  const trimmedCwd = context.cwd?.replace(TRAILING_SLASH_RE, "");
+  const lastSlash = trimmedCwd ? trimmedCwd.lastIndexOf("/") : -1;
+  const folder = (trimmedCwd ? (lastSlash < 0 ? trimmedCwd : trimmedCwd.slice(lastSlash + 1)) : "") || undefined;
   const known: Record<string, string | undefined> = {
     date: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
     time: `${pad(now.getHours())}:${pad(now.getMinutes())}`,

@@ -214,7 +214,7 @@ async fn run(call: &Call) -> Result<(i32, String, String), RpcError> {
     let failed = |message: String| {
         RpcError::new(-32000, message).with_data(json!({"reason": "github.write.gh_failed"}))
     };
-    let out = match tokio::time::timeout(GH_TIMEOUT, cmd.output()).await {
+    let out = match crate::timeout(GH_TIMEOUT, cmd.output()).await {
         Err(_) => return Err(failed(format!("gh did not finish in {}s", GH_TIMEOUT.as_secs()))),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(failed("gh is not installed or not on the daemon's PATH".to_owned()));

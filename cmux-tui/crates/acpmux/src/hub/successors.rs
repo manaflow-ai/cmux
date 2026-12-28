@@ -13,6 +13,7 @@
 
 use super::*;
 use crate::mesh::{MAX_FORMER_NAME, MAX_FORMER_NAMES, RoleClaim, valid_role};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// The most sessions one session lists as taken over; the oldest goes first.
 pub(crate) const MAX_SUCCEEDS: usize = MAX_FORMER_NAMES;
@@ -331,7 +332,7 @@ impl Hub {
                 })
             })
             .collect();
-        rows.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+        rows.sort_by_erased(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
         // A role held on another machine is held: `mesh` lists those holders, and `meshRead`
         // false or `meshError` says the list is not known, never that no one holds a role.
         // `meshHosts`: the machines whose roles `mesh` covers.

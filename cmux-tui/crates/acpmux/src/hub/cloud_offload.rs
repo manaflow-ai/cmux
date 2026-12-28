@@ -15,6 +15,7 @@
 //! (`acpmux daemon history-offload`) runs one pass now.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// Whether old cold chats are offloaded on their own.
 pub(crate) const SETTING_ON: &str = "agents.chats.cloudOffload";
@@ -161,7 +162,7 @@ impl Hub {
         }
         let hosted = Self::live_host_sessions();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| std::cmp::Reverse(s.read_meta(|m| m.updated_at)));
+        sessions.sort_by_key_erased(|s| std::cmp::Reverse(s.read_meta(|m| m.updated_at)));
         let newest: std::collections::HashSet<String> =
             sessions.iter().take(KEEP_NEWEST).map(|s| s.id.clone()).collect();
         sessions.reverse();

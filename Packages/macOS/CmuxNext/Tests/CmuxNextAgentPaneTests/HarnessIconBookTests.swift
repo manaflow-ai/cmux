@@ -68,4 +68,39 @@ struct HarnessIconBookTests {
         #expect(changes.load(ordering: .relaxed) == 1)
         #expect(book.icons == .none)
     }
+
+    @Test func harnessCatalogChangeFilterSkipsNonCatalogNotes() {
+        let trio = Data(#"{"jsonrpc":"2.0","method":"_acpmux/harnesses_changed","params":{"newChatTrio":["claude"]}}"#.utf8)
+        let startMode = Data(#"{"jsonrpc":"2.0","method":"_acpmux/harnesses_changed","params":{"startMode":true}}"#.utf8)
+        let catalog = Data(#"{"jsonrpc":"2.0","method":"_acpmux/harnesses_changed","params":{"harnesses":["claude"],"diagnostics":[]}}"#.utf8)
+        let emptyParams = Data(#"{"jsonrpc":"2.0","method":"_acpmux/harnesses_changed","params":{}}"#.utf8)
+        let malformed = Data("not json".utf8)
+        #expect(!AcpmuxEnvironment.isHarnessCatalogChange(trio))
+        #expect(!AcpmuxEnvironment.isHarnessCatalogChange(startMode))
+        #expect(AcpmuxEnvironment.isHarnessCatalogChange(catalog))
+        #expect(AcpmuxEnvironment.isHarnessCatalogChange(emptyParams))
+        #expect(AcpmuxEnvironment.isHarnessCatalogChange(malformed))
+    }
+
+    @Test func refreshCoalescerCollapsesOverlappingBursts() async {
+        let coalescer = AcpmuxRefreshCoalescer()
+        var runs = 0
+        var gate: CheckedContinuation<Void, Never>?
+        let first = Task { @MainActor in
+            await coalescer.run {
+                runs += 1
+                if runs == 1 {
+                    await withCheckedContinuation { gate = $0 }
+                }
+            }
+        }
+        await Task.yield()
+        let overlap1 = Task { @MainActor in await coalescer.run { runs += 100 } }
+        let overlap2 = Task { @MainActor in await coalescer.run { runs += 100 } }
+        await overlap1.value
+        await overlap2.value
+        gate?.resume()
+        await first.value
+        #expect(runs == 2, "overlapping calls during an active pass must coalesce into one trailing pass")
+    }
 }

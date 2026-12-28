@@ -10,6 +10,7 @@
 //! so a list writes the row with no parse and no member twice.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::value::RawValue;
 
 /// A member kept apart from the row's other text.
@@ -341,7 +342,7 @@ impl PeerRow {
                     .filter(|(which, _)| matches!(which, Apart::Tools | Apart::ToolsMutable))
                     .cloned(),
             );
-            apart.sort_by_key(|(which, _)| *which);
+            apart.sort_by_key_erased(|(which, _)| *which);
             self.apart = apart.into();
         }
         self
@@ -361,7 +362,7 @@ impl PeerRow {
         {
             let mut apart: Vec<(Apart, Arc<str>)> =
                 self.apart.iter().cloned().chain([kept]).collect();
-            apart.sort_by_key(|(which, _)| *which);
+            apart.sort_by_key_erased(|(which, _)| *which);
             self.apart = apart.into();
         }
         self

@@ -20,6 +20,7 @@
 // newest message, whole, InboxNoticeCard.tsx), and opening swaps it for the body in place, the line
 // never carrying a first line of its own.
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronRight } from "./icons";
 
@@ -178,8 +179,27 @@ export function AgentMessageRow({
     };
     preview.removeAttribute("data-squeezed");
     fit()?.();
+    const doc = line.ownerDocument;
+    let pending = false;
+    const onResize = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      return fit();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        fit()?.();
+      }
+    }, doc);
     // row-motion-ok: watches widths on one line to hide a squeezed first line; the row's height never changes.
-    return observeElementsResize([line, preview], fit);
+    const stopResize = observeElementsResize([line, preview], onResize);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   });
   const closeToToggle = (event?: unknown) => {
     // The click itself, so a drag across the line toggles nothing (useAnchoredCollapse `deliberateClick`).

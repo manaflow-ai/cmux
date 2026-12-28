@@ -28,6 +28,8 @@ const DATA_URL = /^data:font\/(woff2|woff|ttf|otf);base64,[A-Za-z0-9+/]+={0,2}$/
 const FORMATS = { woff2: "woff2", woff: "woff", ttf: "truetype", otf: "opentype" } as const;
 /// One family name, as a face declares it: letters, digits, spaces and `_ . -`, never a stack.
 const FACE_FAMILY = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,63}$/;
+const EDGE_QUOTE_RE = /^["']|["']$/g;
+const ITALIC_SUFFIX_RE = /:italic$/;
 
 /// The valid faces in `raw` (the faces key's value), in a stable order.
 export function resolveChatFontFaces(raw: unknown): ChatFontFace[] {
@@ -63,20 +65,21 @@ export function chatFontFaceCss(faces: readonly ChatFontFace[]): string {
 /// prefix, not the data.
 export function declaresFirstFamily(raw: unknown, stack: string | null): boolean {
   if (!stack || !raw || typeof raw !== "object" || Array.isArray(raw)) return false;
-  const first = stack
-    .split(",")[0]
-    .trim()
-    .replace(/^["']|["']$/g, "")
-    .toLowerCase();
-  return Object.entries(raw as Record<string, unknown>).some(
-    ([key, value]) =>
+  const comma = stack.indexOf(",");
+  const first = (comma < 0 ? stack : stack.slice(0, comma)).trim().replace(EDGE_QUOTE_RE, "").toLowerCase();
+  const record = raw as Record<string, unknown>;
+  for (const key in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    if (
       typeof value === "string" &&
       value.startsWith("data:font/") &&
-      key
-        .replace(/:italic$/, "")
-        .trim()
-        .toLowerCase() === first,
-  );
+      key.replace(ITALIC_SUFFIX_RE, "").trim().toLowerCase() === first
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function chatFontFacesKey(raw: unknown): string {
@@ -139,7 +142,7 @@ export function applyChatFontFaces(faces: readonly ChatFontFace[], ready: () => 
 const names = (stack: string): string[] =>
   stack
     .split(",")
-    .map((name) => name.trim().replace(/^["']|["']$/g, ""))
+    .map((name) => name.trim().replace(EDGE_QUOTE_RE, ""))
     .filter(Boolean);
 
 /// The names CSS and a canvas read as keywords, never quoted.
@@ -157,7 +160,12 @@ export const quoteFamilyStack = (stack: string): string =>
 /// not loaded yet, and once any map was applied, the faces' epoch (a name no canvas has) after them.
 /// Empty when none remains.
 export function measurableStack(stack: string): string {
-  const kept = names(stack).filter((name) => !declared.has(name.toLowerCase()) || loaded.has(name.toLowerCase()));
+  const kept: string[] = [];
+  for (const name of names(stack)) {
+    const lower = name.toLowerCase();
+    if (!declared.has(lower) || loaded.has(lower)) kept.push(KEYWORDS.test(name) ? name : `"${name}"`);
+  }
   if (!kept.length) return "";
-  return quoteFamilyStack([...kept, ...(epoch ? [`cmux-pack-${epoch}`] : [])].join(", "));
+  if (epoch) kept.push(`"cmux-pack-${epoch}"`);
+  return kept.join(", ");
 }

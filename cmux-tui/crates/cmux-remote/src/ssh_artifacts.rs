@@ -505,8 +505,7 @@ async fn published_file(url: &str) -> Option<Vec<u8>> {
         .arg(format!("{url}?t={}", std::process::id()))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    let output =
-        tokio::time::timeout(Duration::from_secs(40), command.output()).await.ok()?.ok()?;
+    let output = crate::timeout(Duration::from_secs(40), command.output()).await.ok()?.ok()?;
     output.status.success().then_some(output.stdout)
 }
 
@@ -967,7 +966,7 @@ async fn run_curl(
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(DOWNLOAD_TIMEOUT, command.output())
+    let output = crate::timeout(DOWNLOAD_TIMEOUT, command.output())
         .await
         .map_err(|_| "it did not finish in ten minutes".to_string())?
         .map_err(|error| format!("could not run curl: {error}"))?;

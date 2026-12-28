@@ -6,6 +6,7 @@
 // painted its lines. Same metrics, so nothing moves; only the colors arrive.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CodeBlock } from "./CodeBlock";
 import { CodeHeader } from "./CodeHeader";
@@ -193,7 +194,7 @@ function CodeHandoffFade({ code, lang, actions, artifactIdentity, artifactRevisi
     let frame = 0;
     const started = performance.now();
     const check = () => {
-      if (isAgentMotionOff()) {
+      if (isAgentMotionOff() || isPageHidden(document)) {
         setStage("done");
         return;
       }
