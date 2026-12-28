@@ -13,6 +13,17 @@ struct TestProcessTests {
         #expect(TestProcess(processName: name, environment: [:]).matches)
     }
 
+    @Test func swiftPMRunsThePackageTestExecutableDirectlyOnLinux() {
+        let runner = TestProcess(processName: "CmuxNextPackageTests.xctest", environment: [:])
+        #if os(Linux)
+        #expect(runner.matches)
+        #else
+        #expect(!runner.matches)
+        #endif
+        #expect(!TestProcess(processName: "CmuxNextPackageTests.xctest-helper", environment: [:]).matches)
+        #expect(!TestProcess(processName: "cmux.xctest", environment: [:]).matches)
+    }
+
     /// An app launched by a test, with only one signal set: Xcode's test host variables, XCTest's injection
     /// variables, an injected libXCTest, cmux's own marker, a UI test's variables.
     @Test(arguments: [

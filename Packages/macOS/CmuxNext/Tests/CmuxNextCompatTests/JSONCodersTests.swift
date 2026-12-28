@@ -175,6 +175,11 @@ nonisolated struct JSONCodersTests {
         #expect(sorted == #"{"a":"1","b":"2"}"#)
     }
 
+    @Test func boxedBooleansStayDistinctFromSignedBytes() {
+        let numbers = [NSNumber(value: false), NSNumber(value: Int8(0)), NSNumber(value: true), NSNumber(value: Int8(1))]
+        #expect(JSONCoders.jsonString(foundation: numbers, fragmentsAllowed: false) == "[false,0,true,1]")
+    }
+
     @Test func jsonFoundationMatchesJSONSerializationAndRejectsInvalidGraphs() throws {
         let nilString: String? = nil
         let someString: String? = "present"
