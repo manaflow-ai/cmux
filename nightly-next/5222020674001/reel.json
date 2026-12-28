@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "build": "5222020674001",
+  "notes": "notes/5222020674001.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90350,
+      "title": "perf(cmux-chat-index): zero-DOM JSONL parsing for gemini/kimi/copilot/qwen, zero-alloc Field keys, SIMD kimi role finders, precomputed MD5/LUT hex, and single-pass sqlite URI (Wave 43)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90321,
+      "title": "perf(swift): accelerate CmuxNextDaemon JSON reply/event/journal/loopback/request wire scanning (Wave 30D)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90346,
+      "title": "perf[webviews]: eliminate 10 React Compiler bailouts across 8 acpmux hooks [256 memo slots]",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90346/hv-f37f6fbb7c8d-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    }
+  ]
+}
