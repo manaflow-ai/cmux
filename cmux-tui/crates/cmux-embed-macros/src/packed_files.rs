@@ -54,16 +54,22 @@ pub(crate) fn expand_packed_files(input: TokenStream) -> Result<TokenStream, Str
         else {
             return Err(usage.to_owned());
         };
-        let key_slice = &inner[..comma_pos];
+        let Some((key_slice, after_key)) = inner.split_at_checked(comma_pos) else {
+            return Err(usage.to_owned());
+        };
         let [key_tree] = key_slice else {
             return Err(usage.to_owned());
         };
         let key_lit = extract_literal(key_tree, "packed_files!")?;
         let key = string_literal(&key_lit, "packed_files!")?;
 
-        let mut expr_slice = &inner[comma_pos + 1..];
-        if matches!(expr_slice.last(), Some(TokenTree::Punct(p)) if p.as_char() == ',') {
-            expr_slice = &expr_slice[..expr_slice.len() - 1];
+        let Some((_, mut expr_slice)) = after_key.split_first() else {
+            return Err(usage.to_owned());
+        };
+        if let Some((TokenTree::Punct(p), head)) = expr_slice.split_last()
+            && p.as_char() == ','
+        {
+            expr_slice = head;
         }
         let expr_stream: TokenStream = expr_slice.iter().cloned().collect();
         let path = embedded_path(expr_stream.clone(), "packed_files!")?;
