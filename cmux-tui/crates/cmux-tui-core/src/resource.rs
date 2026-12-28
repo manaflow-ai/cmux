@@ -977,6 +977,12 @@ public_id!(ScreenPublicId, "screen");
 public_id!(PanePublicId, "pane");
 public_id!(TabPublicId, "tab");
 public_id!(TerminalPublicId, "term");
+
+impl AsRef<str> for TerminalPublicId {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
 public_id!(BrowserPublicId, "browser");
 public_id!(ClientPublicId, "client");
 public_id!(SplitPublicId, "split");
