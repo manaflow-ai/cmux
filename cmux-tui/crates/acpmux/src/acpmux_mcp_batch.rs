@@ -23,7 +23,8 @@ pub(super) const MAX_BATCH_NAMES: usize = 20;
 /// Maximum combined serialized bytes across `content[0].text` and `structuredContent`.
 const MAX_BATCH_BYTES: usize = 64 * 1024;
 
-/// Core high-signal fields kept when an oversized `info` payload must be compacted to fit.
+/// Core high-signal `MUX_INFO` fields kept when an oversized `info` payload is compacted
+/// (drops bulky metadata such as `availableCommands` while preserving turn/queue/permission state).
 const COMPACT_INFO_FIELDS: &[&str] = &[
     "sessionId",
     "name",
@@ -31,10 +32,32 @@ const COMPACT_INFO_FIELDS: &[&str] = &[
     "title",
     "peer",
     "harness",
+    "agent",
     "cwd",
     "branch",
-    "running",
-    "queueLen",
+    "turn",
+    "queued",
+    "queuePaused",
+    "queue",
+    "waitingOn",
+    "waitingPrompt",
+    "pendingPermissions",
+    "lastTurn",
+];
+
+/// Strictly bounded scalar `MUX_INFO` fields kept if `turn`, `queue`, or `lastTurn` itself overflows.
+const SCALAR_INFO_FIELDS: &[&str] = &[
+    "sessionId",
+    "name",
+    "status",
+    "peer",
+    "harness",
+    "agent",
+    "cwd",
+    "branch",
+    "queued",
+    "queuePaused",
+    "waitingOn",
     "pendingPermissions",
 ];
 
@@ -158,25 +181,29 @@ fn shrink_oversized_entry(
     remaining: &[String],
     max_bytes: usize,
 ) -> (Value, String) {
-    // 1. For `info` entries, first strip bulky fields (e.g. slash-command lists) keeping core state.
+    // 1. For `info` entries, first strip bulky fields (e.g. slash-command lists) keeping full
+    //    turn/queue/permission state; if `turn`/`queue`/`lastTurn` itself is oversized, fall back
+    //    to strictly bounded scalar state fields (`queued`, `queuePaused`, `pendingPermissions`, etc.).
     if let Some(info_obj) = entry.get("info").and_then(Value::as_object) {
-        let mut compact = Map::new();
-        for key in COMPACT_INFO_FIELDS {
-            if let Some(val) = info_obj.get(*key) {
-                compact.insert((*key).to_owned(), val.clone());
+        for field_set in [COMPACT_INFO_FIELDS, SCALAR_INFO_FIELDS] {
+            let mut compact = Map::new();
+            for key in field_set {
+                if let Some(val) = info_obj.get(*key) {
+                    compact.insert((*key).to_owned(), val.clone());
+                }
             }
-        }
-        let candidate =
-            json!({"name": name, "info": Value::Object(compact), "infoTruncated": true});
-        let section = format_entry_section(name, &candidate);
-        if combined_size(
-            std::slice::from_ref(&candidate),
-            std::slice::from_ref(&section),
-            true,
-            remaining,
-        ) <= max_bytes
-        {
-            return (candidate, section);
+            let candidate =
+                json!({"name": name, "info": Value::Object(compact), "infoTruncated": true});
+            let section = format_entry_section(name, &candidate);
+            if combined_size(
+                std::slice::from_ref(&candidate),
+                std::slice::from_ref(&section),
+                true,
+                remaining,
+            ) <= max_bytes
+            {
+                return (candidate, section);
+            }
         }
     }
 
@@ -494,8 +521,13 @@ mod tests {
             "name": "lane-huge",
             "info": {
                 "sessionId": "sid-1",
-                "status": "ready",
+                "status": "running",
                 "cwd": "/repo",
+                "turn": {"turnId": "t-1"},
+                "queued": 2,
+                "queuePaused": true,
+                "queue": [{"id": "q-1", "text": "run tests"}, {"id": "q-2", "text": "land"}],
+                "pendingPermissions": 1,
                 "availableCommands": giant_commands,
             }
         });
@@ -516,9 +548,38 @@ mod tests {
         assert_eq!(structured["truncated"], json!(true));
         assert_eq!(structured["sessions"][0]["name"], "lane-huge");
         assert_eq!(structured["sessions"][0]["info"]["sessionId"], "sid-1");
+        assert_eq!(structured["sessions"][0]["info"]["queued"], json!(2));
+        assert_eq!(structured["sessions"][0]["info"]["queuePaused"], json!(true));
+        assert_eq!(structured["sessions"][0]["info"]["turn"]["turnId"], "t-1");
+        assert_eq!(structured["sessions"][0]["info"]["queue"].as_array().unwrap().len(), 2);
+        assert_eq!(structured["sessions"][0]["info"]["pendingPermissions"], json!(1));
         assert_eq!(structured["sessions"][0]["infoTruncated"], json!(true));
         assert!(structured["sessions"][0]["info"].get("availableCommands").is_none());
         assert_eq!(structured["remainingNames"], json!(["lane-next"]));
+
+        // Even when `queue` itself exceeds 64 KiB, scalar `queued`/`queuePaused` state survives.
+        let huge_queue_info = json!({
+            "name": "lane-bigq",
+            "info": {
+                "sessionId": "sid-bigq",
+                "status": "running",
+                "queued": 3,
+                "queuePaused": false,
+                "queue": [{"id": "q-1", "text": "z".repeat(MAX_BATCH_BYTES + 1024)}],
+            }
+        });
+        let huge_q_sec = format_entry_section("lane-bigq", &huge_queue_info);
+        let (q_text, q_structured) = pack_batch_results(
+            &["lane-bigq".to_owned()],
+            vec![Some((huge_queue_info, huge_q_sec))],
+            MAX_BATCH_BYTES,
+        );
+        let q_total = q_text.len() + q_structured.to_string().len();
+        assert!(q_total <= MAX_BATCH_BYTES, "oversized queue info exceeded cap: {q_total}");
+        assert_eq!(q_structured["sessions"][0]["info"]["queued"], json!(3));
+        assert_eq!(q_structured["sessions"][0]["info"]["queuePaused"], json!(false));
+        assert!(q_structured["sessions"][0]["info"].get("queue").is_none());
+        assert_eq!(q_structured["sessions"][0]["infoTruncated"], json!(true));
 
         // Oversized first `last` entry (>64 KiB reply) is truncated cleanly in both outputs.
         let giant_reply = "é".repeat(50_000);
