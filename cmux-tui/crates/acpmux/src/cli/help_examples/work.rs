@@ -269,6 +269,26 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "accounts",
+        &[
+            ("List configured accounts across Claude, Codex, and Antigravity", "acpmux accounts"),
+            ("Include 5-hour and weekly usage numbers", "acpmux accounts --usage"),
+        ],
+    ),
+    (
+        "switch-account",
+        &[
+            (
+                "Switch a chat onto another account route",
+                "acpmux switch-account my-chat --to codex-2",
+            ),
+            (
+                "Switch a peer chat onto the peer's default account",
+                "acpmux switch-account leo-home/my-chat --to default",
+            ),
+        ],
+    ),
+    (
         "group tidy",
         &[
             ("See which groups a tidy would merge", "acpmux group tidy"),
