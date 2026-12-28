@@ -23,6 +23,7 @@ import { installWave } from "../../ui/wave";
 import { installPageLoops } from "../../ui/pageLoops";
 import { installAdaptiveSelection } from "../../ui/adaptiveSelection";
 import { installFocusModality } from "../../ui/focusModality";
+import { onCmuxThemeChange } from "../../ui/themeEvent";
 import { installImeKeyLayer } from "./imeKeys";
 import { installWebSwap } from "./webSwap";
 
@@ -97,7 +98,7 @@ export function installDesktopLayer(doc: Document = document): void {
   // in the frame it shares the style pass the frame makes anyway.
   if (typeof view.requestAnimationFrame === "function") view.requestAnimationFrame(() => updateSeeThrough(doc));
   else updateSeeThrough(doc);
-  view.addEventListener("cmux-theme", () => updateSeeThrough(doc));
+  onCmuxThemeChange(() => updateSeeThrough(doc), view);
   // LIQUID GLASS: the wallpaper lens behind every `.ui-glass` (inert under plain glass, Reduce
   // Transparency, with no host still or with no glass on the page). The fallback keeps a still the
   // host sends before the lens chunk arrives; the WebGL engine stays out of each page's eager budget.

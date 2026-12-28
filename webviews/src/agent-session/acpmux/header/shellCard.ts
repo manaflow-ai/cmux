@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { onCmuxThemeChange } from "../../../ui/themeEvent";
 
 type HostThemeWindow = Window & {
   cmuxTheme?: {
@@ -17,9 +18,7 @@ function readShellCardHeaderHeight(): number {
 }
 
 function subscribe(onChange: () => void): () => void {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener("cmux-theme", onChange);
-  return () => window.removeEventListener("cmux-theme", onChange);
+  return onCmuxThemeChange(onChange);
 }
 
 /**

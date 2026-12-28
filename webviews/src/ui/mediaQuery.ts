@@ -16,6 +16,17 @@ const MAX_QUERIES_PER_TARGET = 32;
 const cache = new WeakMap<object, CachedTarget>();
 
 export const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+export const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
+export const REDUCED_TRANSPARENCY_QUERY = "(prefers-reduced-transparency: reduce)";
+
+type MediaListenerEntry = { fn: () => void };
+
+type MediaHub = {
+  entries: Set<MediaListenerEntry>;
+  dispatch: () => void;
+};
+
+const mediaHubs = new WeakMap<MediaQueryList, MediaHub>();
 
 function defaultTarget(): MediaTarget | undefined {
   if (typeof globalThis !== "undefined" && typeof (globalThis as unknown as MediaTarget).matchMedia === "function") {
@@ -65,4 +76,45 @@ export function matchesMedia(query: string, target: MediaTarget | null | undefin
 /** Whether `(prefers-reduced-motion: reduce)` matches on `target`. */
 export function prefersReducedMotion(target: MediaTarget | null | undefined = defaultTarget()): boolean {
   return matchesMedia(REDUCED_MOTION_QUERY, target);
+}
+
+/** Subscribes `listener` to `query` changes on `target` via one shared `change` listener per
+ *  cached MediaQueryList (0->1 attach, 1->0 detach), with error-isolated dispatch. */
+export function onMediaQueryChange(
+  query: string,
+  listener: () => void,
+  target: MediaTarget | null | undefined = defaultTarget(),
+): () => void {
+  const mql = getMediaQuery(query, target);
+  if (!mql || typeof mql.addEventListener !== "function") return () => {};
+  let hub = mediaHubs.get(mql);
+  if (!hub) {
+    const entries = new Set<MediaListenerEntry>();
+    const dispatch = () => {
+      for (const entry of Array.from(entries)) {
+        if (!entries.has(entry)) continue;
+        try {
+          entry.fn();
+        } catch (error) {
+          console.error("[mediaQuery] change listener failed:", error);
+        }
+      }
+    };
+    hub = { entries, dispatch };
+    mediaHubs.set(mql, hub);
+    mql.addEventListener("change", dispatch);
+  }
+  const current = hub;
+  const entry: MediaListenerEntry = { fn: listener };
+  current.entries.add(entry);
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    current.entries.delete(entry);
+    if (current.entries.size === 0 && mediaHubs.get(mql) === current) {
+      mediaHubs.delete(mql);
+      mql.removeEventListener?.("change", current.dispatch);
+    }
+  };
 }

@@ -7,7 +7,8 @@
 // Cost: one read per selection change, coalesced to a frame: the computed styles of the two ends'
 // ancestors, never the page. The property changes only when the fill does, so a drag across one
 // surface restyles nothing.
-import { getMediaQuery } from "./mediaQuery";
+import { DARK_SCHEME_QUERY, onMediaQueryChange } from "./mediaQuery";
+import { onCmuxThemeChange } from "./themeEvent";
 import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   fitHighlightOn,
@@ -83,8 +84,8 @@ export function installAdaptiveSelection(doc: Document = document): void {
   };
   doc.addEventListener("selectionchange", schedule);
   // A theme or color scheme change moves the surfaces and the base: refit a selection that stays.
-  view.addEventListener("cmux-theme", schedule);
-  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", schedule);
+  onCmuxThemeChange(schedule, view);
+  onMediaQueryChange(DARK_SCHEME_QUERY, schedule, view);
   onPageVisibilityChange((hidden) => {
     if (hidden) {
       if (frame) {
