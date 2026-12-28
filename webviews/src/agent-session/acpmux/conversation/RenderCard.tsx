@@ -6,7 +6,7 @@
 // Nothing runs until the reader presses Run: the frame shares the pane's web process, so a busy
 // loop in agent HTML would freeze the pane. Open hands the page to the side panel beside the chat
 // (ArtifactPanel.tsx), with its source a tab away.
-import { type ReactNode, useContext, useEffect, useRef } from "react";
+import { type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSessionScopedState } from "../useSessionScopedState";
 import { readRenderPage } from "../chips/host";
 import { useT } from "../i18n";
@@ -23,6 +23,28 @@ import { renderFrameURL } from "./renderCardModel";
 /// The tallest a card draws until the reader expands it.
 const COLLAPSED_MAX_HEIGHT = 560;
 
+class RenderRunningHolder {
+  scope: string;
+  running: boolean;
+
+  constructor(scope: string, running: boolean) {
+    this.scope = scope;
+    this.running = running;
+  }
+
+  commit(scope: string, running: boolean): void {
+    this.scope = scope;
+    this.running = running;
+  }
+
+  start(scope: string): boolean {
+    if (this.scope === scope && this.running) return false;
+    this.scope = scope;
+    this.running = true;
+    return true;
+  }
+}
+
 /// `card` is a render tool call's card key (renderCall.ts `renderPages`): Open hands it with the page.
 export function RenderCard({ call, card, actions }: { call: RenderCall; card?: string; actions?: ReactNode }) {
   const t = useT();
@@ -36,8 +58,14 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const effectiveHtml = call.html || loadedHtml || "";
   const { frame, height } = useRenderFrame(effectiveHtml, onAction ? { onAction } : undefined);
   const [expanded, setExpanded] = useSessionScopedState(renderScopeKey, false);
-  const [runningOverride, setRunningOverride] = useSessionScopedState<boolean | undefined>(renderScopeKey, undefined);
-  const running = runningOverride ?? ranRenders.has(runKey);
+  // Snapshot `ranRenders.has(runKey)` per scope and hold it while mounted so 256-entry cache
+  // eviction never tears down an already-running preview on a later re-render.
+  const [runningHolder] = useState(() => new RenderRunningHolder(renderScopeKey, ranRenders.has(runKey)));
+  const [, setRunTick] = useState(0);
+  const running = runningHolder.scope === renderScopeKey ? runningHolder.running : ranRenders.has(runKey);
+  useLayoutEffect(() => {
+    runningHolder.commit(renderScopeKey, running);
+  }, [runningHolder, renderScopeKey, running]);
   const [left, setLeft] = useSessionScopedState(renderScopeKey, false);
   const loads = useRef(0);
   const mountedRef = useRef(true);
@@ -96,7 +124,7 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
     rememberRanRender(runKey);
     loads.current = 0;
     setLeft(false);
-    setRunningOverride(true);
+    if (runningHolder.start(renderScopeKey)) setRunTick((tick) => tick + 1);
   };
   const title = call.title ?? t("render.untitled");
   const tall = height > COLLAPSED_MAX_HEIGHT;

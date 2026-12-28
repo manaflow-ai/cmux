@@ -9,7 +9,12 @@ import { ElevationCard } from "../src/agent-session/acpmux/ElevationCard";
 import { useAccountList } from "../src/agent-session/acpmux/quickModelMenuModel";
 import type { ChatAccountList, ChatAccounts } from "../src/agent-session/acpmux/chatAccounts";
 import { RenderCard } from "../src/agent-session/acpmux/conversation/RenderCard";
-import { RenderActionContext } from "../src/agent-session/acpmux/conversation/renderFrame";
+import {
+  ranRenders,
+  rememberRanRender,
+  renderRunKey,
+  RenderActionContext,
+} from "../src/agent-session/acpmux/conversation/renderFrame";
 import { StopButton } from "../src/agent-session/acpmux/session-info/TasksSection";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "cmux-page://cmux.agent/" });
@@ -231,6 +236,16 @@ describe("Frame-1 synchronous state resets (zero post-paint stale flashes)", () 
     layoutRunning.length = 0;
     await act(async () => root!.render(<Probe html="<p>Card B</p>" />));
     expect(layoutRunning[0]).toBe("false");
+
+    // Reopening a previously approved card keeps running even if ranRenders later evicts its key.
+    const approvedHtml = "<p>Card Evict</p>";
+    const approvedKey = renderRunKey("sess-1", approvedHtml);
+    rememberRanRender(approvedKey);
+    await act(async () => root!.render(<Probe html={approvedHtml} />));
+    expect(container!.querySelector(".acpmux-render-card")?.getAttribute("data-running")).toBe("true");
+    ranRenders.delete(approvedKey);
+    await act(async () => root!.render(<Probe html={approvedHtml} />));
+    expect(container!.querySelector(".acpmux-render-card")?.getAttribute("data-running")).toBe("true");
   });
 
   test("StopButton resets stopping/failed state synchronously on Frame 1 when reused for another task id", async () => {
