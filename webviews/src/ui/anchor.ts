@@ -1,6 +1,7 @@
 import { flushSync } from "react-dom";
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** The gap used by every anchored menu and popover. Keep this in one place. */
 export const UI_ANCHOR_GAP = 6;
@@ -160,19 +161,22 @@ export function resolveUiOverlayPosition(
  * absolutely positioned overlay. A menu inside the New Tab scroller is sized to what the scroller
  * shows, not to the window (cx-m6jn0).
  */
+function intersectBox(a: UiAnchorBox, b: UiAnchorBox): UiAnchorBox {
+  return {
+    left: Math.max(a.left, b.left),
+    top: Math.max(a.top, b.top),
+    right: Math.min(a.right, b.right),
+    bottom: Math.min(a.bottom, b.bottom),
+  };
+}
+
 function visibleBox(overlay: HTMLElement): UiAnchorBox {
   const view = overlay.ownerDocument.defaultView ?? window;
   let box: UiAnchorBox = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight };
   for (let node = overlay.offsetParent; node instanceof HTMLElement; node = node.parentElement) {
     const style = view.getComputedStyle(node);
     if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-    const rect = node.getBoundingClientRect();
-    box = {
-      left: Math.max(box.left, rect.left),
-      top: Math.max(box.top, rect.top),
-      right: Math.min(box.right, rect.right),
-      bottom: Math.min(box.bottom, rect.bottom),
-    };
+    box = intersectBox(box, node.getBoundingClientRect());
   }
   return box;
 }
@@ -182,29 +186,20 @@ export function scaleFor(
   rect = container?.getBoundingClientRect(),
 ): { x: number; y: number } {
   if (!container || !rect || container.offsetWidth === 0 || container.offsetHeight === 0) return { x: 1, y: 1 };
-  return {
-    x: rect.width / container.offsetWidth || 1,
-    y: rect.height / container.offsetHeight || 1,
-  };
+  return { x: rect.width / container.offsetWidth || 1, y: rect.height / container.offsetHeight || 1 };
 }
 
+const PX_VALUE_RE = /^[\d.]+px$/;
 /** Computed max-height can still be a min()/calc() expression. Let layout resolve its units. */
 function cssMaxHeight(node: HTMLElement): number {
   const value = (node.ownerDocument.defaultView ?? window).getComputedStyle(node).maxHeight;
   if (!value || value === "none") return Number.POSITIVE_INFINITY;
-  if (/^[\d.]+px$/.test(value)) return Number.parseFloat(value);
+  if (PX_VALUE_RE.test(value)) return Number.parseFloat(value);
   const parent = node.parentElement;
   if (!parent) return Number.POSITIVE_INFINITY;
   const probe = node.ownerDocument.createElement("div");
-  Object.assign(probe.style, {
-    position: "absolute",
-    visibility: "hidden",
-    pointerEvents: "none",
-    width: "0",
-    height: value,
-    padding: "0",
-    border: "0",
-  });
+  probe.style.cssText = "position:absolute;visibility:hidden;pointer-events:none;width:0;padding:0;border:0";
+  probe.style.height = value;
   if (!probe.style.height) return Number.POSITIVE_INFINITY;
   parent.appendChild(probe);
   const scale = scaleFor(probe.offsetParent instanceof HTMLElement ? probe.offsetParent : null);
@@ -273,19 +268,15 @@ export function useUiAnchor(
       // Resolved in the visible box's coordinates, then back in the window's.
       let box = visibleBox(overlayNode);
       const bound = boundary ? anchorNode.closest(boundary)?.getBoundingClientRect() : undefined;
-      if (bound)
-        box = {
-          left: Math.max(box.left, bound.left),
-          top: Math.max(box.top, bound.top),
-          right: Math.min(box.right, bound.right),
-          bottom: Math.min(box.bottom, bound.bottom),
-        };
-      const inBox = resolveUiOverlayPosition(
-        { left: a.left - box.left, top: a.top - box.top, right: a.right - box.left, bottom: a.bottom - box.top },
-        { width: o.width, height: o.height },
-        { width: box.right - box.left, height: box.bottom - box.top },
-        { align, direction, gap, margin, minHeight, side },
-      );
+      if (bound) box = intersectBox(box, bound);
+      const anchorBox = {
+        left: a.left - box.left,
+        top: a.top - box.top,
+        right: a.right - box.left,
+        bottom: a.bottom - box.top,
+      };
+      const boxSize = { width: box.right - box.left, height: box.bottom - box.top };
+      const inBox = resolveUiOverlayPosition(anchorBox, o, boxSize, { align, direction, gap, margin, minHeight, side });
       const parent = overlayNode.offsetParent instanceof HTMLElement ? overlayNode.offsetParent : null;
       const parentRect = parent?.getBoundingClientRect() ?? { left: 0, top: 0 };
       const scale = scaleFor(parent);
@@ -295,15 +286,16 @@ export function useUiAnchor(
       // A bound at or above the natural height changes nothing: that box is the one already read.
       if (!callerHeight) overlayNode.style.maxHeight = `${maxHeight}px`;
       const sized = callerHeight || o.height / scale.y <= maxHeight ? o : overlayNode.getBoundingClientRect();
-      const placed = resolveUiOverlayPosition(
-        { left: a.left - box.left, top: a.top - box.top, right: a.right - box.left, bottom: a.bottom - box.top },
-        { width: sized.width, height: sized.height },
-        { width: box.right - box.left, height: box.bottom - box.top },
-        { align, direction, gap, margin, minHeight, side: inBox.side },
-      );
-      const position = { ...placed, left: placed.left + box.left, top: placed.top + box.top };
-      const left = (position.left - parentRect.left) / scale.x + (parent?.scrollLeft ?? 0);
-      const top = (position.top - parentRect.top) / scale.y + (parent?.scrollTop ?? 0);
+      const placed = resolveUiOverlayPosition(anchorBox, sized, boxSize, {
+        align,
+        direction,
+        gap,
+        margin,
+        minHeight,
+        side: inBox.side,
+      });
+      const left = (placed.left + box.left - parentRect.left) / scale.x + (parent?.scrollLeft ?? 0);
+      const top = (placed.top + box.top - parentRect.top) / scale.y + (parent?.scrollTop ?? 0);
       // With a boundary, the width the overlay may take: the box less its margin on both sides.
       const room = Math.max(0, box.right - box.left - 2 * (margin ?? 8)) / scale.x;
       const nextStyle = {
@@ -317,12 +309,10 @@ export function useUiAnchor(
         ...(bound ? { "--available-width": `${room}px` } : {}),
       } as CSSProperties;
       if (!callerHeight) {
-        Object.assign(overlayNode.style, {
-          left: `${left}px`,
-          top: `${top}px`,
-          maxHeight: `${maxHeight}px`,
-          visibility: "visible",
-        });
+        overlayNode.style.left = `${left}px`;
+        overlayNode.style.top = `${top}px`;
+        overlayNode.style.maxHeight = `${maxHeight}px`;
+        overlayNode.style.visibility = "visible";
         if (!asIs && overlayNode.scrollTop !== scrolled) overlayNode.scrollTop = scrolled;
       }
       setStyle((prev) =>
@@ -339,61 +329,71 @@ export function useUiAnchor(
           : nextStyle,
       );
     };
+    const doc = anchor.current?.ownerDocument ?? overlay.current?.ownerDocument ?? document;
     let raf = 0;
     let pendingScroll = false;
     let pendingLayout = false;
+    const cancelRaf = () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      raf = 0;
+    };
+    const flush = () => {
+      raf = 0;
+      if (isPageHidden(doc)) return;
+      const scrollOnly = pendingScroll && !pendingLayout;
+      pendingScroll = pendingLayout = false;
+      update(scrollOnly);
+    };
     const schedule = (fromScroll: boolean) => {
       if (fromScroll) pendingScroll = true;
       else pendingLayout = true;
-      if (raf) return;
-      const flush = () => {
-        raf = 0;
-        const scrollOnly = pendingScroll && !pendingLayout;
-        pendingScroll = false;
-        pendingLayout = false;
-        update(scrollOnly);
-      };
-      if (typeof requestAnimationFrame !== "function") {
-        flush();
-        return;
-      }
+      if (raf || isPageHidden(doc)) return;
+      if (typeof requestAnimationFrame !== "function") return flush();
       raf = requestAnimationFrame(flush);
     };
     const relayout = () => schedule(false);
-    update();
-    // Only a scroller that contains the anchor (or the document/window) moves it; unrelated
-    // sibling scrollers and the overlay's own rows move nothing.
-    const onScroll = (event: Event) => {
-      const target = event.target;
-      if (target instanceof Node) {
-        if (overlay.current?.contains(target)) return;
-        const anchorNode = anchor.current;
-        if (anchorNode && !target.contains(anchorNode)) return;
-      }
+    if (isPageHidden(doc)) pendingLayout = true;
+    else update();
+    const onScroll = ({ target }: Event) => {
+      if (
+        target instanceof Node &&
+        (overlay.current?.contains(target) || (anchor.current && !target.contains(anchor.current)))
+      )
+        return;
       schedule(true);
     };
     // Anchor resize defers its DOM write + state commit to the hub's Phase-2 pass (still
     // synchronously pre-paint, without dirtying styles during sibling Phase-1 reads); overlay
     // resize stays rAF-coalesced because update writes overlay maxHeight.
-    const onAnchorResize = () => () => {
-      if (raf && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(raf);
-        raf = 0;
+    const onAnchorResize = () => {
+      if (isPageHidden(doc)) {
+        pendingLayout = true;
+        return;
       }
-      pendingScroll = false;
-      pendingLayout = false;
-      flushSync(() => update(false));
+      return () => {
+        cancelRaf();
+        if (isPageHidden(doc)) pendingLayout = true;
+        else {
+          pendingScroll = pendingLayout = false;
+          flushSync(() => update(false));
+        }
+      };
     };
     window.addEventListener("resize", relayout, { passive: true });
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     const stopAnchorResize = anchor.current ? observeElementResize(anchor.current, onAnchorResize) : undefined;
     const stopOverlayResize = overlay.current ? observeElementResize(overlay.current, relayout) : undefined;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelRaf();
+      else if (pendingScroll || pendingLayout) schedule(!pendingLayout);
+    }, doc);
     return () => {
-      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+      cancelRaf();
       window.removeEventListener("resize", relayout);
       window.removeEventListener("scroll", onScroll, true);
       stopAnchorResize?.();
       stopOverlayResize?.();
+      stopVisibility();
     };
   }, [align, anchor, boundary, gap, margin, minHeight, open, overlay, requestedDirection, side]);
   return style;

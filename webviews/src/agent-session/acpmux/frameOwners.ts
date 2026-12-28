@@ -24,28 +24,48 @@ export const MAX_SITES = 24;
 /** At most this many running animation groups in a report. */
 export const MAX_ANIMATIONS = 16;
 
+const STACK_POS_RE = /(?:\(|@|\s)((?:[a-z][\w+.-]*:\/\/?[^\s()]*|\/[^\s()]*)):(\d+):(\d+)\)?\s*$/i;
+const URL_CUT_RE = /[?#]/;
+const URL_ORIGIN_RE = /^[a-z][\w+.-]*:\/\/[^/]*\//i;
+const LEADING_SLASH_RE = /^\/+/;
+const STACK_FRAME_RE = /^\s*(at\s|[^\s@]*@)/;
+const SITE_POS_RE = /^(.*):(\d+):(\d+)$/;
+const LINE_COL_SUFFIX_RE = /:\d+:\d+$/;
+const OWN_SOURCE_EXT_RE = /\.(tsx?|jsx?|mjs)$/;
+const BUNDLE_SCRIPT_RE = /(^|\/)(pane|chunks\/[^/]+)\.js$/;
+const BUNDLE_SITE_RE = /(^|\s)(pane|chunks\/[^\s/]+)\.js:\d+:\d+$/;
+
 /** A stack's caller as `{ url, line, column }`; null when the line has no position. */
 export function stackPosition(line: string): { url: string; line: number; column: number } | null {
-  const match = /(?:\(|@|\s)((?:[a-z][\w+.-]*:\/\/?[^\s()]*|\/[^\s()]*)):(\d+):(\d+)\)?\s*$/i.exec(line);
+  const match = STACK_POS_RE.exec(line);
   if (!match) return null;
   return { url: match[1], line: Number(match[2]), column: Number(match[3]) };
 }
 
 /** A script URL as a path under its origin, with no query or fragment (`pane.js`, `src/x.ts`). */
 export function scriptPath(url: string): string {
-  const cut = url.search(/[?#]/);
+  const cut = url.search(URL_CUT_RE);
   const bare = cut < 0 ? url : url.slice(0, cut);
-  const origin = /^[a-z][\w+.-]*:\/\/[^/]*\//i.exec(bare);
+  const origin = URL_ORIGIN_RE.exec(bare);
   if (origin) return bare.slice(origin[0].length);
-  return bare.replace(/^\/+/, "");
+  return bare.replace(LEADING_SLASH_RE, "");
 }
 
 /** The caller of the wrapper that made `stack`: its third line (the error, the wrapper, the caller). */
 export function callerSite(stack: string | undefined): string {
-  const lines = (stack ?? "").split("\n");
+  if (!stack) return "(unknown)";
+  const nl0 = stack.indexOf("\n");
+  if (nl0 < 0) return "(unknown)";
+  const line0 = stack.slice(0, nl0);
   // V8 and Bun start with the message line ("Error"); JavaScriptCore does not.
-  const frames = /^\s*(at\s|[^\s@]*@)/.test(lines[0] ?? "") ? lines : lines.slice(1);
-  const position = stackPosition(frames[1] ?? "");
+  let start = nl0 + 1;
+  if (!STACK_FRAME_RE.test(line0)) {
+    const nl1 = stack.indexOf("\n", start);
+    if (nl1 < 0) return "(unknown)";
+    start = nl1 + 1;
+  }
+  const end = stack.indexOf("\n", start);
+  const position = stackPosition(end < 0 ? stack.slice(start) : stack.slice(start, end));
   if (!position) return "(unknown)";
   return `${scriptPath(position.url)}:${position.line}:${position.column}`;
 }
@@ -59,7 +79,7 @@ export type SiteTable = { sources: readonly string[]; files: Readonly<Record<str
  */
 export function resolveSite(table: SiteTable | null, site: string): string | null {
   if (!table) return null;
-  const match = /^(.*):(\d+):(\d+)$/.exec(site);
+  const match = SITE_POS_RE.exec(site);
   if (!match) return null;
   const marks = table.files[match[1]];
   if (!marks?.length) return null;
@@ -83,8 +103,8 @@ export function resolveSite(table: SiteTable | null, site: string): string | nul
 
 /** A source path for a site the table does not know: a dev server's own module path, else none. */
 function ownFile(site: string): string | null {
-  const path = site.replace(/:\d+:\d+$/, "");
-  return /\.(tsx?|jsx?|mjs)$/.test(path) && !/(^|\/)(pane|chunks\/[^/]+)\.js$/.test(path) ? path : null;
+  const path = site.replace(LINE_COL_SUFFIX_RE, "");
+  return OWN_SOURCE_EXT_RE.test(path) && !BUNDLE_SCRIPT_RE.test(path) ? path : null;
 }
 
 type Tally = Map<string, number>;
@@ -113,8 +133,15 @@ function sites(tally: Tally, seconds: number, table: SiteTable | null): OwnerSit
 export function describeTarget(target: unknown): string {
   const element = target as { tagName?: unknown; classList?: Iterable<string> } | null;
   if (!element || typeof element.tagName !== "string") return "?";
-  const classes = element.classList ? [...element.classList].slice(0, 2) : [];
-  return [element.tagName.toLowerCase(), ...classes].join(".");
+  let result = element.tagName.toLowerCase();
+  if (element.classList) {
+    let count = 0;
+    for (const name of element.classList) {
+      result += `.${name}`;
+      if (++count === 2) break;
+    }
+  }
+  return result;
 }
 
 /** The parts of an `Animation` the report reads. */
@@ -282,9 +309,11 @@ export function startFrameOwners(env: OwnersEnv = browserOwnersEnv()): FrameOwne
       } catch {
         animations = [];
       }
-      const needsTable = [...frames.keys(), ...timers.keys(), ...animate.keys()].some((site) =>
-        /(^|\s)(pane|chunks\/[^\s/]+)\.js:\d+:\d+$/.test(site),
-      );
+      const hasBundleSite = (tally: Tally) => {
+        for (const site of tally.keys()) if (BUNDLE_SITE_RE.test(site)) return true;
+        return false;
+      };
+      const needsTable = hasBundleSite(frames) || hasBundleSite(timers) || hasBundleSite(animate);
       const table = needsTable ? await env.loadSites() : null;
       const timerSites = sites(timers, seconds, null).map((site) => {
         const space = site.at.indexOf(" ");
