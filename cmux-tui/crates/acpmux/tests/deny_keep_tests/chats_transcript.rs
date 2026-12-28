@@ -813,7 +813,8 @@ async fn terminal_agent_history_600mib_socket_benchmark() {
 async fn packed_history_visible_600mib() {
     let bin = std::env::var_os("CMUX_HISTORY_BROWSER_BUN").expect("run the acceptance script");
     let pages = std::env::var_os("CMUX_HISTORY_PACKED_PAGES").expect("packed page resources");
-    let home = daemon_env::Scratch::under(Path::new("/tmp"), "acpmux-history-browser", false);
+    let home =
+        crate::daemon_env::Scratch::under(Path::new("/tmp"), "acpmux-history-browser", false);
     let root = home.path().canonicalize().unwrap();
     let cwd = Path::new("/work/api");
     let directory = root.join(".claude/projects/-work-api");
