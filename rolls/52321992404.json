@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52321992404",
+  "recorded_at": "2026-12-28T15:14:04Z",
+  "reason": "cmux-tui dc7fa59796ad changes the image's cmux-tui (pinned ca0da4d405c6)",
+  "dry_run": false,
+  "cmux_tui": "dc7fa59796ad107850b7c28053066dc9cdb1444f",
+  "fixes": [
+    {
+      "sha": "b06f10d7684879a8643ef533f5eaf51ef51a886d",
+      "mergedAt": "2026-12-28T14:13:59Z",
+      "subject": "perf(bundle): add cmux_embed::packed_files! solid bundles, pack app manifest schema, and pack remaining 22 localization catalogs (~-170 KiB/arch) (Wave 59) (#90556)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T15:14:04Z",
+    "snapshot_id": "sh-b19df149c850460399e060f79080b4b7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52321992404): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f6c168ddec999ce249094f1f8ed1215ed6cb6ed0",
+    "image": "cloud-native-auto-dc7fa597-52321992404-1",
+    "revision": "ci-52321992404-1",
+    "at": "2026-12-28T15:14:04Z"
+  },
+  "rolled_back": false
+}
