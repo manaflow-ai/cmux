@@ -242,7 +242,7 @@ fn move_targets_surfaces_paused_cloud_v3_peers_without_auto_picking_them() {
     assert!(target(&reply, "connected-box").get("paused").is_none());
 
     // When only paused Cloud V3 targets exist, Auto still stays null (strictly user-initiated wake).
-    let paused_only = targets(&[paused_link.clone()], None, None, None);
+    let paused_only = targets(std::slice::from_ref(&paused_link), None, None, None);
     assert!(paused_only["pick"].is_null());
     assert_eq!(
         target(&paused_only, "auto")["reason"],
@@ -273,7 +273,7 @@ fn move_targets_paused_cloud_v3_respects_holds_and_cloud_source_rule() {
     });
     let mut reg = registry(&["cloud-held"]);
     reg["machines"]["cloud-held"]["hold"] = json!("maintenance");
-    let reply = targets(&[paused.clone()], None, None, Some(&reg));
+    let reply = targets(std::slice::from_ref(&paused), None, None, Some(&reg));
     let entry = target(&reply, "cloud-held");
     assert_eq!(entry["kind"], "cloud");
     assert_eq!(entry["status"], PAUSED_CLOUD_STATUS);
