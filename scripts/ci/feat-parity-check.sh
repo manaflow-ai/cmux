@@ -123,10 +123,29 @@ finish() {
   exit "$first_rc"
 }
 # The pinned toolchain's own cargo first on PATH (as cmux-tui-rust-check.sh does), from DIR.
-use_pinned_cargo() { # DIR
-  local cargo_bin
-  (cd "$1" && rustup component add clippy rustfmt) || { echo "error: rustup component add clippy rustfmt failed in $1" >&2; return 3; }
-  cargo_bin="$(cd "$1" && rustup which cargo)" || { echo "error: rustup which cargo failed in $1" >&2; return 3; }
+# Pass component names (default: clippy rustfmt) or "none" when neither clippy nor rustfmt is needed.
+use_pinned_cargo() { # DIR [COMPONENT...|none]
+  local dir="$1" cargo_bin installed="" comp
+  shift
+  local need=()
+  if [[ "$#" -eq 0 ]]; then
+    need=(clippy rustfmt)
+  elif [[ "$#" -ne 1 || "$1" != "none" ]]; then
+    need=("$@")
+  fi
+  if [[ "${#need[@]}" -gt 0 ]]; then
+    installed="$(cd "$dir" && rustup component list --installed 2>/dev/null || true)"
+    local missing=()
+    for comp in "${need[@]}"; do
+      if ! printf '%s\n' "$installed" | grep -q -E "^${comp}(-|$)"; then
+        missing+=("$comp")
+      fi
+    done
+    if [[ "${#missing[@]}" -gt 0 ]]; then
+      (cd "$dir" && rustup component add "${missing[@]}") || { echo "error: rustup component add ${missing[*]} failed in $dir" >&2; return 3; }
+    fi
+  fi
+  cargo_bin="$(cd "$dir" && rustup which cargo)" || { echo "error: rustup which cargo failed in $dir" >&2; return 3; }
   PATH="$(dirname "$cargo_bin"):$PATH"
   export PATH
   echo "cargo: $cargo_bin"
@@ -390,7 +409,7 @@ if [[ "$mode" == notices ]]; then
   notices_dir="$root/.build/notices"
   rm -rf "$notices_dir/cargo-trees"
   mkdir -p "$notices_dir"
-  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui" none
   step "notices from the tree" env CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$notices_dir/cache" \
     ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
     --cargo-trees "$notices_dir/cargo-trees" --write-cargo-trees
@@ -717,7 +736,7 @@ if [[ "$mode" == clippy-changed ]]; then
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
-  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui" clippy
   if clippy_preseed_noop "$base"; then
     changed_host="$(git diff --no-renames --name-only "$base" HEAD 2>/dev/null || true)"
     if [[ -n "$changed_host" ]] && ! python3 scripts/ci/cargo_test_verdict.py touches cmux-tui/crates/cmux-host < <(printf "%s\n" "$changed_host"); then
@@ -797,7 +816,7 @@ if [[ "$mode" == head-check ]]; then
   ) > "$hc_tmp/ghostty.log" 2>&1 &
   hc_gh_pid=$!
   (
-    use_pinned_cargo "$root/cmux-tui" || exit 3
+    use_pinned_cargo "$root/cmux-tui" none || exit 3
     cargo_dir="$(dirname "$(cd "$root/cmux-tui" && rustup which cargo)")" || exit 3
     printf "%s\n" "$cargo_dir" > "$hc_tmp/cargo.dir"
   ) > "$hc_tmp/cargo.log" 2>&1 &
@@ -1056,7 +1075,7 @@ if [[ "$mode" == compile-rust ]]; then
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
   tools="$(mktemp -d)"
   cp .github/scripts/cmux-tui-clippy-changed.py .github/scripts/cmux-tui-fmt-changed.py "$tools/"
-  step "pinned cargo" use_pinned_cargo "$root/cmux-tui"
+  step "pinned cargo" use_pinned_cargo "$root/cmux-tui" none
   if clippy_preseed_noop "$base"; then
     step_rows+=("compile (changed cmux-tui crates)"$'\t'"pass (no workspace package)"$'\t'"0")
     finish

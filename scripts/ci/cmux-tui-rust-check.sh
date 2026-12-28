@@ -262,15 +262,32 @@ if [[ -n "$fleet_target_helper" ]]; then
 fi
 # The step's own RUSTUP_HOME auto-installed the pinned toolchain WITHOUT the
 # components rust-toolchain.toml lists (rustup 1.29.1, 2026-10-05: `cargo fmt`
-# failed with "no such command"). Install them explicitly; from this directory
-# the toolchain file selects the toolchain.
-if ! rustup component add clippy rustfmt; then
-  echo "error: rustup component add clippy rustfmt failed; no cargo command ran" >&2
-  exit 3
-fi
+# failed with "no such command"). Only install the components this mode needs,
+# and skip `rustup component add` when they are already installed so warm hosts
+# and non-lint modes (api-compat, channel, test, ...) avoid extra rustup syncs.
 active_toolchain="$(rustup show active-toolchain)" || { echo "error: rustup show active-toolchain failed; no cargo command ran" >&2; exit 3; }
 echo "rust toolchain: $active_toolchain"
-rustup component list --installed
+installed_components="$(rustup component list --installed)" || { echo "error: rustup component list --installed failed; no cargo command ran" >&2; exit 3; }
+need_components=()
+case "$mode" in
+  fmt) need_components=(rustfmt) ;;
+  clippy|panic|screen|vm-cli|files-host) need_components=(clippy) ;;
+  all|optchat-chief|rd-host|rb-testhost) need_components=(clippy rustfmt) ;;
+esac
+missing_components=()
+for comp in ${need_components[@]+"${need_components[@]}"}; do
+  if ! printf '%s\n' "$installed_components" | grep -q -E "^${comp}(-|$)"; then
+    missing_components+=("$comp")
+  fi
+done
+if [[ "${#missing_components[@]}" -gt 0 ]]; then
+  if ! rustup component add "${missing_components[@]}"; then
+    echo "error: rustup component add ${missing_components[*]} failed; no cargo command ran" >&2
+    exit 3
+  fi
+  installed_components="$(rustup component list --installed)" || true
+fi
+printf '%s\n' "$installed_components"
 # The toolchain cmux-tui/rust-toolchain.toml pins, the one the component add
 # above covers. A mode whose workspace has no toolchain file of its own
 # (optchat-chief, screen) runs under it through RUSTUP_TOOLCHAIN

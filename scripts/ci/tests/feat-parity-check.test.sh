@@ -246,7 +246,7 @@ STUB
 chmod +x "$W/scripts/cmux-next/generate-third-party-notices.sh"
 ARGS=(notices)
 out=$(run CMUX_CI_STEP_KEY=k) || fail "notices refused: $out"
-[[ "$(calls)" == "$(printf '%s\n' 'rustup cmux-tui component add clippy rustfmt' 'rustup cmux-tui which cargo' 'notices work allow=1 cache=.build/notices/cache --tui-source tree --cargo-trees .build/notices/cargo-trees --write-cargo-trees')" ]] || fail "notices: $(calls)"
+[[ "$(calls)" == "$(printf '%s\n' 'rustup cmux-tui which cargo' 'notices work allow=1 cache=.build/notices/cache --tui-source tree --cargo-trees .build/notices/cargo-trees --write-cargo-trees')" ]] || fail "notices: $(calls)"
 grep -q 'feat-parity-check: green' < <(printf '%s\n' "$out") || fail "no green summary for notices: $out"
 rm -f "$TMP/calls"
 out=$(run CMUX_CI_STEP_KEY=k NOTICES_RED=1) && fail "a red notices generation passed"
