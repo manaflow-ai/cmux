@@ -49,7 +49,7 @@ cred="$(printf '%s' "$user" | openssl dgst -sha1 -hmac "$secret" -binary | base6
 export CMUX_ETURNAL_URLS="turns:127.0.0.1:$port?transport=tcp" CMUX_ETURNAL_USER="$user" \
   CMUX_ETURNAL_CREDENTIAL="$cred" CMUX_ETURNAL_CA_DER="$work/etc/crt.der"
 cd "$repo/cmux-next-ios/rust"
-cargo test -p cmux-mobile-link --test it loopback::wireguard_with_udp_blocked_rides_a_real_eturnal_over_tls \
+cargo test -p cmux-mobile-link --test loopback wireguard_with_udp_blocked_rides_a_real_eturnal_over_tls \
   -- --ignored --nocapture 2>&1 | tee "$work/test.log" || { echo "--- eturnal log" >&2; tail -30 "$work/eturnal.log" >&2; exit 1; }
 grep -q "udp-blocked path: turn-tls" "$work/test.log" || { echo "FAIL: the link did not report turn-tls" >&2; exit 1; }
 grep -qi "allocat" "$work/eturnal.log" || echo "(eturnal log has no allocation line; the test above is the proof)"
