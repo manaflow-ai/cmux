@@ -70,9 +70,9 @@ mod conversation_store;
 pub mod daemon_env;
 mod server_hooks;
 mod thread_qos;
-use cmux_tui_util::debug_spans;
 #[cfg(unix)]
-pub mod blob_fetch;
+pub use cmux_tui_git::blob_fetch;
+use cmux_tui_util::debug_spans;
 mod browser_profile_ops;
 mod browser_site_engines;
 pub mod device_setup;
@@ -80,20 +80,20 @@ pub mod diagnostics;
 mod event_bus;
 pub use cmux_tui_apps::feed_client;
 #[cfg(unix)]
-pub mod fs_ops;
+pub use cmux_tui_git::fs_ops;
 mod git_ops;
 #[cfg(unix)]
-pub mod git_seed;
+pub use cmux_tui_git::git_seed;
 mod history_ops;
 pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.
 pub(crate) mod language_packs;
 #[cfg(unix)]
-pub mod live_sync;
+pub use cmux_tui_git::live_sync;
 #[cfg(unix)]
 pub mod projection;
 #[cfg(unix)]
-pub mod projection_ns;
+pub use cmux_tui_git::projection_ns;
 /// Tools few people use (`bin/cmux-mobile-host`), downloaded on first use.
 #[cfg(unix)]
 pub mod tool_packs;

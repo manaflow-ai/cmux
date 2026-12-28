@@ -143,8 +143,8 @@ R2 | cmux-tui/crates/cmux-server/src/process.rs | 2fc516519c9d | let mut command
 R2 | cmux-tui/crates/cmux-tui-apps/src/apps/servers.rs | e6a1571d7cf5 | let mut child = Command::new(binary)
 R2 | cmux-tui/crates/cmux-tui-core/src/chief_brains.rs | 2ab92584c294 | let spawned = std::process::Command::new(&self.config.executable)
 R2 | cmux-tui/crates/cmux-tui-apps/src/feed_client/github.rs | 15a571033714 | let mut child = cmux_process::Command::new(program)
-R2 | cmux-tui/crates/cmux-tui-core/src/git_ops/user_run.rs | 6d9dcf13b5d2 | let mut command = Command::new("git");
-R2 | cmux-tui/crates/cmux-tui-core/src/git_ops/worktree_setup.rs | da763fae4bd4 | let mut command = Command::new(&shell);
+R2 | cmux-tui/crates/cmux-tui-git/src/git_ops/user_run.rs | 6d9dcf13b5d2 | let mut command = Command::new("git");
+R2 | cmux-tui/crates/cmux-tui-git/src/git_ops/worktree_setup.rs | da763fae4bd4 | let mut command = Command::new(&shell);
 R2 | cmux-tui/crates/cmux-tui-core/src/holder_runtime/service.rs | 8820a328c754 | let mut command = cmux_process::Command::new(&path);
 R2 | cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs | 723b1fbf36a1 | let mut command = Command::new(program);
 R2 | cmux-tui/crates/cmux-tui-core/src/remote_host/macos.rs | 98f1c081ef06 | let mut command = Command::new(&staged.executable);
