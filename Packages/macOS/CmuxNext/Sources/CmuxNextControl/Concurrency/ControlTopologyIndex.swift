@@ -30,9 +30,30 @@ struct ControlTopologyIndex: Sendable {
         var tabBySurface: [String: TabRef] = [:]
         var tabByTerminal: [String: TabRef] = [:]
         var tabByTerminalID: [String: TabRef] = [:]
+        var screenCount = 0
+        var paneCount = 0
+        var tabCount = 0
+        for workspace in workspaces {
+            screenCount += workspace.screens.count
+            for screen in workspace.screens {
+                paneCount += screen.panes.count
+                for pane in screen.panes {
+                    tabCount += pane.tabs.count
+                }
+            }
+        }
         workspaceByKey.reserveCapacity(workspaces.count * 2)
         workspaceByExactID.reserveCapacity(workspaces.count)
         workspaceIndicesByID.reserveCapacity(workspaces.count)
+        screenByHandle.reserveCapacity(screenCount)
+        paneByKey.reserveCapacity(paneCount * 2)
+        paneByHandle.reserveCapacity(paneCount)
+        paneWorkspaceIndicesByID.reserveCapacity(paneCount)
+        tabByKey.reserveCapacity(tabCount * 2)
+        tabByID.reserveCapacity(tabCount)
+        tabBySurface.reserveCapacity(tabCount)
+        tabByTerminal.reserveCapacity(tabCount)
+        tabByTerminalID.reserveCapacity(tabCount)
 
         for (wi, workspace) in workspaces.enumerated() {
             if workspaceByKey[workspace.id] == nil { workspaceByKey[workspace.id] = wi }
@@ -123,8 +144,33 @@ public struct ControlWindowInfo: Sendable, Hashable {
     public static let publicPrefix = "win_"
 
     public static func publicID(forKey key: String) -> String {
-        guard let uuid = UUID(uuidString: key) else { return key }
-        return publicPrefix + uuid.uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let utf8 = key.utf8
+        guard utf8.count == 36 else { return key }
+        var out = [UInt8](repeating: 0, count: 36)
+        out[0] = 0x77 // w
+        out[1] = 0x69 // i
+        out[2] = 0x6E // n
+        out[3] = 0x5F // _
+        var pos = 0
+        var writePos = 4
+        for byte in utf8 {
+            if pos == 8 || pos == 13 || pos == 18 || pos == 23 {
+                guard byte == 0x2D else { return key }
+            } else {
+                let lowered: UInt8
+                if (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x66) {
+                    lowered = byte
+                } else if byte >= 0x41 && byte <= 0x46 {
+                    lowered = byte | 0x20
+                } else {
+                    return key
+                }
+                out[writePos] = lowered
+                writePos += 1
+            }
+            pos += 1
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     public init(id: String, workspaceID: String?, workspaceIDs: [String] = [], isKey: Bool, isVisible: Bool, focusedPaneID: String?) {

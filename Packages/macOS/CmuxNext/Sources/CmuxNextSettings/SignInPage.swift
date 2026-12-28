@@ -31,21 +31,87 @@ public nonisolated struct SignInPage: Sendable, Hashable {
 
     /// The page at `url`, or nil when `url` is not an http(s) sign-in or device-code page.
     public init?(url: URL) {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = url.host?.lowercased(), !host.isEmpty else { return nil }
-        let segments = url.pathComponents.map { $0.lowercased() }.filter { $0 != "/" }
-        let query = (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { $0.name.lowercased() }
-        let fragment = url.fragment?.lowercased() ?? ""
-        let last = segments.last ?? ""
-        let signIn = query.contains("user_code") || fragment.contains("user_code=")
-            || segments.contains("authorize") || segments.contains("devicelogin")
-            || Self.lastSegments.contains(last)
-            || (last == "device" && (query.contains("code") || segments.count <= 2))
-            || (last == "auth" && segments.dropLast().contains { $0 == "oauth" || $0 == "oauth2" })
-            || Self.hostPrefixes.contains { host.hasPrefix($0) }
-            || Self.isGitHubAppInstall(host: host, segments: segments)
-        guard signIn else { return nil }
-        self.url = url
+        guard let scheme = url.scheme,
+              Self.equalsASCII(scheme, "http") || Self.equalsASCII(scheme, "https"),
+              let host = url.host, !host.isEmpty else { return nil }
+        if Self.hasPrefixASCII(host, "signin.") || Self.hasPrefixASCII(host, "device.sso.") {
+            self.url = url
+            return
+        }
+        if let fragment = url.fragment, Self.containsASCII(fragment, "user_code=") {
+            self.url = url
+            return
+        }
+        let isGitHub = Self.equalsASCII(host, "github.com") || Self.equalsASCII(host, "www.github.com")
+        var segmentCount = 0
+        var lastSegment: String = ""
+        var prevHadOAuth = false
+        var sawOAuthBeforeCurrent = false
+        var gh0 = "", gh1 = "", gh2 = "", gh3 = "", gh4 = ""
+        let rawPath = url.path
+        if !rawPath.isEmpty && rawPath != "/" {
+            for component in url.pathComponents where component != "/" {
+                if Self.equalsASCII(component, "authorize") || Self.equalsASCII(component, "devicelogin") {
+                    self.url = url
+                    return
+                }
+                if prevHadOAuth { sawOAuthBeforeCurrent = true }
+                prevHadOAuth = Self.equalsASCII(component, "oauth") || Self.equalsASCII(component, "oauth2")
+                if isGitHub {
+                    switch segmentCount {
+                    case 0: gh0 = component
+                    case 1: gh1 = component
+                    case 2: gh2 = component
+                    case 3: gh3 = component
+                    case 4: gh4 = component
+                    default: break
+                    }
+                }
+                lastSegment = component
+                segmentCount += 1
+            }
+        }
+        if segmentCount > 0 {
+            if Self.isLastSignInSegment(lastSegment) {
+                self.url = url
+                return
+            }
+            let lastIsDevice = Self.equalsASCII(lastSegment, "device")
+            if lastIsDevice && segmentCount <= 2 {
+                self.url = url
+                return
+            }
+            if sawOAuthBeforeCurrent && Self.equalsASCII(lastSegment, "auth") {
+                self.url = url
+                return
+            }
+            if isGitHub && Self.isGitHubAppInstall(count: segmentCount, s0: gh0, s1: gh1, s2: gh2, s3: gh3, s4: gh4) {
+                self.url = url
+                return
+            }
+            if let rawQuery = url.query, !rawQuery.isEmpty {
+                let checkCode = lastIsDevice
+                if Self.queryMightContain(rawQuery, checkCode: checkCode),
+                   let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+                    for item in items {
+                        if Self.equalsASCII(item.name, "user_code") || (checkCode && Self.equalsASCII(item.name, "code")) {
+                            self.url = url
+                            return
+                        }
+                    }
+                }
+            }
+            return nil
+        }
+        if let rawQuery = url.query, !rawQuery.isEmpty,
+           Self.queryMightContain(rawQuery, checkCode: false),
+           let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems {
+            for item in items where Self.equalsASCII(item.name, "user_code") {
+                self.url = url
+                return
+            }
+        }
+        return nil
     }
 
     /// Whether a tab whose first page was `first` was opened for a sign-in or install flow, so it
@@ -53,18 +119,109 @@ public nonisolated struct SignInPage: Sendable, Hashable {
     public static func startedFlow(_ first: URL?) -> Bool { first.map { SignInPage(url: $0) != nil } ?? false }
 
     /// A GitHub App's install or configure page: where a person grants the app an account and repositories.
-    private static func isGitHubAppInstall(host: String, segments: [String]) -> Bool {
-        guard host == "github.com" || host == "www.github.com" else { return false }
-        switch segments.count {
-        case 4: return segments[0] == "apps" && segments[2] == "installations" && ["new", "select_target"].contains(segments[3])
-        case 3: return segments[0] == "settings" && segments[1] == "installations" && segments[2].allSatisfy(\.isNumber)
-        case 5: return segments[0] == "organizations" && segments[2] == "settings" && segments[3] == "installations" && segments[4].allSatisfy(\.isNumber)
-        default: return false
+    private static func isGitHubAppInstall(count: Int, s0: String, s1: String, s2: String, s3: String, s4: String) -> Bool {
+        switch count {
+        case 4:
+            return equalsASCII(s0, "apps") && equalsASCII(s2, "installations")
+                && (equalsASCII(s3, "new") || equalsASCII(s3, "select_target"))
+        case 3:
+            return equalsASCII(s0, "settings") && equalsASCII(s1, "installations") && s2.allSatisfy(\.isNumber)
+        case 5:
+            return equalsASCII(s0, "organizations") && equalsASCII(s2, "settings")
+                && equalsASCII(s3, "installations") && s4.allSatisfy(\.isNumber)
+        default:
+            return false
         }
     }
 
-    /// Last path segments that name a sign-in step.
-    private static let lastSegments: Set<String> = ["login", "signin", "sign-in", "sign_in", "activate"]
-    /// Host prefixes of hosts that serve only sign-ins.
-    private static let hostPrefixes = ["signin.", "device.sso."]
+    private static func isLastSignInSegment(_ segment: String) -> Bool {
+        switch segment.utf8.count {
+        case 5: return equalsASCII(segment, "login")
+        case 6: return equalsASCII(segment, "signin")
+        case 7: return equalsASCII(segment, "sign-in") || equalsASCII(segment, "sign_in")
+        case 8: return equalsASCII(segment, "activate")
+        default:
+            let lowered = segment.lowercased()
+            return lowered == "login" || lowered == "signin" || lowered == "sign-in" || lowered == "sign_in" || lowered == "activate"
+        }
+    }
+
+    private static func queryMightContain(_ query: String, checkCode: Bool) -> Bool {
+        for byte in query.utf8 where byte == 0x25 || byte >= 0x80 { return true } // '%' or non-ASCII
+        if containsASCII(query, "user_code") { return true }
+        return checkCode && containsASCII(query, "code")
+    }
+
+    private static func asciiLower(_ byte: UInt8) -> UInt8 {
+        (byte >= 0x41 && byte <= 0x5A) ? (byte | 0x20) : byte
+    }
+
+    private static func equalsASCII(_ text: String, _ expectedLower: String) -> Bool {
+        let a = text.utf8
+        let b = expectedLower.utf8
+        if a.count == b.count {
+            var i = a.startIndex
+            var j = b.startIndex
+            while i < a.endIndex {
+                let ba = a[i]
+                if ba >= 0x80 { return text.lowercased() == expectedLower }
+                if asciiLower(ba) != b[j] { return false }
+                a.formIndex(after: &i)
+                b.formIndex(after: &j)
+            }
+            return true
+        }
+        for byte in a where byte >= 0x80 { return text.lowercased() == expectedLower }
+        return false
+    }
+
+    private static func hasPrefixASCII(_ text: String, _ prefixLower: String) -> Bool {
+        let a = text.utf8
+        let b = prefixLower.utf8
+        guard a.count >= b.count else {
+            for byte in a where byte >= 0x80 { return text.lowercased().hasPrefix(prefixLower) }
+            return false
+        }
+        var i = a.startIndex
+        var j = b.startIndex
+        while j < b.endIndex {
+            let ba = a[i]
+            if ba >= 0x80 { return text.lowercased().hasPrefix(prefixLower) }
+            if asciiLower(ba) != b[j] { return false }
+            a.formIndex(after: &i)
+            b.formIndex(after: &j)
+        }
+        return true
+    }
+
+    private static func containsASCII(_ haystack: String, _ needleLower: String) -> Bool {
+        let h = haystack.utf8
+        let n = needleLower.utf8
+        let nCount = n.count
+        guard nCount > 0 else { return true }
+        for byte in h where byte >= 0x80 { return haystack.lowercased().contains(needleLower) }
+        guard h.count >= nCount else { return false }
+        let firstNeedle = n[n.startIndex]
+        var start = h.startIndex
+        let limit = h.index(h.endIndex, offsetBy: -nCount)
+        while start <= limit {
+            if asciiLower(h[start]) == firstNeedle {
+                var hi = h.index(after: start)
+                var ni = n.index(after: n.startIndex)
+                var matched = true
+                while ni < n.endIndex {
+                    if asciiLower(h[hi]) != n[ni] {
+                        matched = false
+                        break
+                    }
+                    h.formIndex(after: &hi)
+                    n.formIndex(after: &ni)
+                }
+                if matched { return true }
+            }
+            if start == limit { break }
+            h.formIndex(after: &start)
+        }
+        return false
+    }
 }

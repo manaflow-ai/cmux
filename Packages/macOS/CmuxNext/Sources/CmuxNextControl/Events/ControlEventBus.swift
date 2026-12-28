@@ -1,4 +1,5 @@
 public import CmuxNextSettings
+import Darwin
 import Foundation
 import CmuxNextCompat
 
@@ -20,10 +21,45 @@ public final class ControlEventBus: Sendable {
     let subscriberBuffer: Int
     private let state = Mutex(State())
 
+    struct RetainedEvent {
+        var sequence: Int64
+        var name: String
+        var category: String
+        var json: JSONValue
+    }
+
     struct State {
         var nextSequence: Int64 = 1
-        var retained: [JSONValue] = []
+        var retained: [RetainedEvent?] = []
+        var retainedHead: Int = 0
+        var retainedCount: Int = 0
         var subscribers: [UUID: Subscriber] = [:]
+
+        mutating func append(_ event: RetainedEvent, limit: Int) {
+            guard limit > 0 else { return }
+            if retained.count < limit {
+                retained.append(event)
+                retainedCount += 1
+            } else {
+                let writeIndex = (retainedHead + retainedCount) % limit
+                retained[writeIndex] = event
+                if retainedCount < limit {
+                    retainedCount += 1
+                } else {
+                    retainedHead = (retainedHead + 1) % limit
+                }
+            }
+        }
+
+        var oldestSequence: Int64? {
+            guard retainedCount > 0, !retained.isEmpty else { return nil }
+            return retained[retainedHead]?.sequence
+        }
+
+        func retainedEvent(atOffset offset: Int) -> RetainedEvent? {
+            guard offset >= 0, offset < retainedCount, !retained.isEmpty else { return nil }
+            return retained[(retainedHead + offset) % retained.count]
+        }
     }
 
     struct Subscriber {
@@ -64,9 +100,8 @@ public final class ControlEventBus: Sendable {
                 "occurred_at": .string(Self.timestamp()), "workspace_id": .null, "surface_id": .null, "pane_id": .null,
                 "window_id": .null, "payload": .object(payload),
             ])
-            state.retained.append(event)
-            if state.retained.count > retainLimit { state.retained.removeFirst(state.retained.count - retainLimit) }
-            for subscriber in state.subscribers.values where Self.matches(event, subscriber.names, subscriber.categories) {
+            state.append(RetainedEvent(sequence: sequence, name: name, category: category, json: event), limit: retainLimit)
+            for subscriber in state.subscribers.values where Self.matches(name: name, category: category, names: subscriber.names, categories: subscriber.categories) {
                 subscriber.continuation.yield(event)
             }
             return sequence
@@ -79,13 +114,24 @@ public final class ControlEventBus: Sendable {
         let id = UUID()
         let (ack, replay) = state.withLock { state -> (JSONValue, [JSONValue]) in
             let latest = state.nextSequence - 1
-            let oldest = state.retained.first?["seq"]?.intValue.map(Int64.init) ?? state.nextSequence
+            let oldest = state.oldestSequence ?? state.nextSequence
             let after = afterSequence ?? latest
-            let replay = state.retained.filter { event in
-                (event["seq"]?.intValue.map(Int64.init) ?? 0) > after && Self.matches(event, names, categories)
+            var replay: [JSONValue] = []
+            if state.retainedCount > 0, after < latest {
+                let startOffset = after < oldest ? 0 : Int(clamping: after - oldest + 1)
+                if startOffset < state.retainedCount {
+                    replay.reserveCapacity(state.retainedCount - startOffset)
+                    for offset in startOffset..<state.retainedCount {
+                        if let entry = state.retainedEvent(atOffset: offset),
+                           entry.sequence > after,
+                           Self.matches(name: entry.name, category: entry.category, names: names, categories: categories) {
+                            replay.append(entry.json)
+                        }
+                    }
+                }
             }
             var gap: String?
-            if let afterSequence, !state.retained.isEmpty, afterSequence < oldest - 1 { gap = "requested sequence is older than the retained event log" }
+            if let afterSequence, state.retainedCount > 0, afterSequence < oldest - 1 { gap = "requested sequence is older than the retained event log" }
             if let afterSequence, afterSequence > latest { gap = "requested sequence is newer than this cmux process; cmux probably restarted" }
             state.subscribers[id] = Subscriber(names: names, categories: categories, continuation: continuation)
             var resume: [String: JSONValue] = [
@@ -94,12 +140,14 @@ public final class ControlEventBus: Sendable {
                 "gap": .bool(gap != nil), "restore_gap": false,
             ]
             if let gap { resume["gap_reason"] = .string(gap) }
+            let sortedNames: [JSONValue] = names.isEmpty ? [] : names.sorted().map(JSONValue.string)
+            let sortedCategories: [JSONValue] = categories.isEmpty ? [] : categories.sorted().map(JSONValue.string)
             let ack: JSONValue = .object([
                 "type": "ack", "protocol": .string(Self.protocolName), "version": JSONValue(Self.protocolVersion),
                 "boot_id": .string(bootID), "subscription_id": .string(id.uuidString),
                 "heartbeat_interval_seconds": JSONValue(Self.heartbeatIntervalSeconds), "replay_count": JSONValue(replay.count),
                 "resume": .object(resume),
-                "filters": ["names": .array(names.sorted().map(JSONValue.string)), "categories": .array(categories.sorted().map(JSONValue.string))],
+                "filters": ["names": .array(sortedNames), "categories": .array(sortedCategories)],
             ])
             return (ack, replay)
         }
@@ -121,12 +169,74 @@ public final class ControlEventBus: Sendable {
     }
 
     static func matches(_ event: JSONValue, _ names: Set<String>, _ categories: Set<String>) -> Bool {
-        if !names.isEmpty, !names.contains(event["name"]?.stringValue ?? "") { return false }
-        if !categories.isEmpty, !categories.contains(event["category"]?.stringValue ?? "") { return false }
+        matches(name: event["name"]?.stringValue ?? "", category: event["category"]?.stringValue ?? "", names: names, categories: categories)
+    }
+
+    static func matches(name: String, category: String, names: Set<String>, categories: Set<String>) -> Bool {
+        if !names.isEmpty, !names.contains(name) { return false }
+        if !categories.isEmpty, !categories.contains(category) { return false }
         return true
     }
 
     static func timestamp() -> String {
-        Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+        var tv = timeval()
+        gettimeofday(&tv, nil)
+        return timestamp(epochSeconds: Int64(tv.tv_sec), milliseconds: Int(tv.tv_usec / 1_000))
+    }
+
+    static func timestamp(for date: Date) -> String {
+        let interval = date.timeIntervalSince1970
+        guard interval.isFinite else {
+            return date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+        }
+        let floored = floor(interval)
+        let sec = Int64(floored)
+        let ms = min(999, max(0, Int((interval - floored) * 1_000.0)))
+        return timestamp(epochSeconds: sec, milliseconds: ms)
+    }
+
+    static func timestamp(epochSeconds: Int64, milliseconds: Int) -> String {
+        var sec = time_t(clamping: epochSeconds)
+        var utc = tm()
+        guard gmtime_r(&sec, &utc) != nil else {
+            return Date(timeIntervalSince1970: Double(epochSeconds) + Double(milliseconds) / 1_000.0)
+                .formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+        }
+        let year = Int(utc.tm_year) + 1900
+        let month = Int(utc.tm_mon) + 1
+        let day = Int(utc.tm_mday)
+        let hour = Int(utc.tm_hour)
+        let minute = Int(utc.tm_min)
+        let second = Int(utc.tm_sec)
+        guard year >= 0, year <= 9999 else {
+            return Date(timeIntervalSince1970: Double(epochSeconds) + Double(milliseconds) / 1_000.0)
+                .formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+        }
+        let ms = min(999, max(0, milliseconds))
+        var buf = [UInt8](repeating: 0, count: 23)
+        buf[0] = UInt8(0x30 + (year / 1000) % 10)
+        buf[1] = UInt8(0x30 + (year / 100) % 10)
+        buf[2] = UInt8(0x30 + (year / 10) % 10)
+        buf[3] = UInt8(0x30 + year % 10)
+        buf[4] = 0x2D
+        buf[5] = UInt8(0x30 + month / 10)
+        buf[6] = UInt8(0x30 + month % 10)
+        buf[7] = 0x2D
+        buf[8] = UInt8(0x30 + day / 10)
+        buf[9] = UInt8(0x30 + day % 10)
+        buf[10] = 0x54
+        buf[11] = UInt8(0x30 + hour / 10)
+        buf[12] = UInt8(0x30 + hour % 10)
+        buf[13] = 0x3A
+        buf[14] = UInt8(0x30 + minute / 10)
+        buf[15] = UInt8(0x30 + minute % 10)
+        buf[16] = 0x3A
+        buf[17] = UInt8(0x30 + second / 10)
+        buf[18] = UInt8(0x30 + second % 10)
+        buf[19] = 0x2E
+        buf[20] = UInt8(0x30 + ms / 100)
+        buf[21] = UInt8(0x30 + (ms / 10) % 10)
+        buf[22] = UInt8(0x30 + ms % 10)
+        return String(decoding: buf, as: UTF8.self)
     }
 }
