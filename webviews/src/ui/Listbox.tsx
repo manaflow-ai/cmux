@@ -354,6 +354,7 @@ export function Listbox<T>({
   }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     listKeys(event);
     if (event.defaultPrevented) return;
     // Cmd, Ctrl and Option chords are the app's.
@@ -364,10 +365,10 @@ export function Listbox<T>({
       Home: 0,
       End: last,
     };
-    if (event.key in moves) {
+    if (!event.shiftKey && event.key in moves) {
       event.preventDefault();
       setCurrentHighlight(moves[event.key]);
-    } else if (event.key === "Enter" || event.key === " ") {
+    } else if (!event.shiftKey && (event.key === "Enter" || event.key === " ")) {
       event.preventDefault();
       const item = items[current];
       if (item) onOpen(item);
