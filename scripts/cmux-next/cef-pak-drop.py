@@ -55,6 +55,7 @@ WEBUI_PAGES = {
     "first-run feature showcase": {"feature_showcase.html"},
     # chrome://newtab is cmux's own blank page (BrowserNewTabPage).
     "New Tab page": {"new_tab_page.html"},
+    "New Tab page third-party": {"new_tab_page_third_party.html"},
     "New Tab page footer": {"new_tab_footer.html"},
     "split view New Tab page and tab search": {"split_new_tab_page.html", "tab_search.html"},
     # chrome://history, chrome://bookmarks and chrome://password-manager are
@@ -115,6 +116,33 @@ WEBUI_PAGES = {
     "Chrome feedback": {"feedback.html", "report_unsafe_site.html"},
     "Chrome support tool": {"support_tool_container.html", "url_generator_container.html"},
 }
+
+# Shared chrome://resources WebUI sub-components whose only callers are the Chrome-only
+# pages dropped in WEBUI_PAGES above (none are imported by Settings, Extensions, PDF,
+# Print Preview, Downloads, Policy, or chrome://*-internals). Shared-ID, header-named,
+# alias, and native_image guards still apply to every matched entry.
+WEBUI_PATH_PREFIXES = {
+    "AI composebox component": ("cr_components/composebox/",),
+    "New Tab searchbox component": ("cr_components/searchbox/", "cr_components/search/"),
+    "New Tab Most Visited component": ("cr_components/most_visited/",),
+    "History Clusters component": ("cr_components/history_clusters/",),
+    "Customize Chrome components": (
+        "cr_components/theme_color_picker/",
+        "cr_components/customize_color_scheme_mode/",
+    ),
+    "Chrome Lens shared component": ("lens/shared/",),
+    "Chrome sign-in animations": (
+        "animations/avatar_sign_in_celebration",
+        "cr_components/cr_lottie/",
+        "cr_components/signin/",
+    ),
+    "Chrome shopping component": ("cr_components/commerce/",),
+}
+
+# GRIT's ID-to-macro-name table (e.g. IDR_CR_COMPONENTS_COMPOSEBOX_*) has the same
+# (const char*, int) layout as WebUI resource maps; ignore pure uppercase C macro runs
+# when checking whether another WebUI page shares a resource id.
+MACRO_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]+$")
 
 # Strings of Chrome features cmux does not have: their pages above, and
 # browser-window UI CEF never draws.
@@ -376,12 +404,20 @@ def resource_maps(macho, ids):
     return [[(path, rid) for _, path, rid in run] for run in runs]
 
 
-def webui_ids(maps, named):
-    """({id: page group}, [page groups found]) of the maps WEBUI_PAGES names.
+def _prefix_group(path):
+    for label, prefixes in WEBUI_PATH_PREFIXES.items():
+        if path.startswith(prefixes):
+            return label
+    return None
 
-    Entries whose paths contain no '/' match a map's top-level .html files (preserving
-    exact matching for maps that also hold nested helper HTML); entries with '/' match
-    the map's full set of .html paths (e.g. app/read_anything.html or extension maps).
+
+def webui_ids(maps, named):
+    """({id: page group}, [page groups found]) of the maps WEBUI_PAGES and WEBUI_PATH_PREFIXES name.
+
+    Entries in WEBUI_PAGES whose paths contain no '/' match a map's top-level .html files
+    (preserving exact matching for maps that also hold nested helper HTML); entries with '/'
+    match the map's full set of .html paths. Unmatched WebUI maps still drop individual
+    entries matching WEBUI_PATH_PREFIXES unless another kept WebUI entry shares the id.
     """
     top_groups = {
         frozenset(files): label
@@ -393,19 +429,31 @@ def webui_ids(maps, named):
         for label, files in WEBUI_PAGES.items()
         if files and any("/" in f for f in files)
     }
-    drop, keep, found = {}, set(), []
+    drop, keep, found, found_set = {}, set(), [], set()
     for run in maps:
+        if run and all(MACRO_NAME_RE.match(path) for path, _ in run):
+            continue
         top_pages = frozenset(path for path, _ in run if path.endswith(".html") and "/" not in path)
         label = top_groups.get(top_pages) if top_pages else None
         if not label:
             all_pages = frozenset(path for path, _ in run if path.endswith(".html"))
             label = nested_groups.get(all_pages) if all_pages else None
         if label:
-            found.append(label)
+            if label not in found_set:
+                found.append(label)
+                found_set.add(label)
             for _, rid in run:
                 drop[rid] = label
         else:
-            keep.update(rid for _, rid in run)
+            for path, rid in run:
+                prefix_label = _prefix_group(path)
+                if prefix_label:
+                    drop[rid] = prefix_label
+                    if prefix_label not in found_set:
+                        found.append(prefix_label)
+                        found_set.add(prefix_label)
+                else:
+                    keep.add(rid)
     return {rid: label for rid, label in drop.items() if rid not in keep and rid not in named}, found
 
 
