@@ -4028,7 +4028,7 @@ Result<RenderRow> Codec<RenderRow>::decode(const Json& value) {
         return make_error(ErrorCode::decode, "missing required field 'row'");
     }
     if (field_row) {
-        auto decoded = decode_value<std::uint32_t>(*field_row);
+        auto decoded = decode_value<std::uint16_t>(*field_row);
         if (!decoded) return std::move(decoded).error();
         result.row = std::move(decoded).value();
     }

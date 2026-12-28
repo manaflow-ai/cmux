@@ -11,7 +11,7 @@ import java.util.Objects;
 
 
 public final class RenderRow implements WireValue {
-    private final long row;
+    private final int row;
     private final List<RenderRun> runs;
 
     private RenderRow(Builder builder) {
@@ -23,14 +23,14 @@ public final class RenderRow implements WireValue {
 
     public static Builder builder() { return new Builder(); }
 
-    public long row() { return row; }
+    public int row() { return row; }
     public List<RenderRun> runs() { return runs; }
 
     public static RenderRow fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "RenderRow");
         Builder builder = builder();
         Object rawRow = Wire.required(object, "row");
-        builder.row(Wire.uint32(rawRow, "RenderRow.row"));
+        builder.row(Wire.uint16(rawRow, "RenderRow.row"));
         Object rawRuns = Wire.required(object, "runs");
         builder.runs(Wire.array(rawRuns, "RenderRow.runs", item -> RenderRun.fromWire(item)));
         return builder.build();
@@ -57,12 +57,12 @@ public final class RenderRow implements WireValue {
     public String toString() { return "RenderRow" + toWire(); }
 
     public static final class Builder {
-        private Long row;
+        private Integer row;
         private boolean rowSet;
         private List<RenderRun> runs;
         private boolean runsSet;
 
-        public Builder row(long value) {
+        public Builder row(int value) {
             this.row = value;
             this.rowSet = true;
             return this;

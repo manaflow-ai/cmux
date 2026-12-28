@@ -2960,7 +2960,7 @@
     "row": {
      "type": {
       "kind": "scalar",
-      "name": "uint32"
+      "name": "uint16"
      },
      "presence": "required",
      "nullable": false
