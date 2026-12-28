@@ -73,6 +73,20 @@ import Testing
         #expect(WorkspacePaneShapeView.fillRect(for: CGSize(width: 50, height: 100), in: tile) == CGRect(x: 10, y: 20, width: 100, height: 200))
         // A wide picture: as tall as the tile, centered across.
         #expect(WorkspacePaneShapeView.fillRect(for: CGSize(width: 400, height: 40), in: tile) == CGRect(x: -140, y: 20, width: 400, height: 40))
+        // Centered vertical framing (agent chats & New Tab pages): shows the middle body instead of only the top header.
+        #expect(WorkspacePaneShapeView.fillRect(for: CGSize(width: 50, height: 100), in: tile, alignment: .center) == CGRect(x: 10, y: -60, width: 100, height: 200))
+    }
+
+    @Test func chatsAndNewTabTilesCenterTheirPicturesWhileBrowserPagesKeepTop() {
+        let chatPane = SidebarPaneShape.Pane(kind: .harness, tab: Self.chat)
+        let pagePane = SidebarPaneShape.Pane(kind: .browser, tab: Self.page)
+        let shellPane = SidebarPaneShape.Pane(kind: .terminal, tab: Self.chat)
+        let newTabLabel = WorkspacePaneShapeView.label(for: SidebarTab(id: Self.page, title: "", kind: .newTab))
+        let pageLabel = WorkspacePaneShapeView.label(for: SidebarTab(id: Self.page, title: "Docs", kind: .browser, host: "example.com"))
+        #expect(WorkspacePaneShapeView.alignment(for: chatPane, label: nil) == .center)
+        #expect(WorkspacePaneShapeView.alignment(for: pagePane, label: newTabLabel) == .center)
+        #expect(WorkspacePaneShapeView.alignment(for: pagePane, label: pageLabel) == .top)
+        #expect(WorkspacePaneShapeView.alignment(for: shellPane, label: nil) == .top)
     }
 
     // Each tab kind's tile says what it is until its picture comes (#51768: "make sure that they all work").

@@ -36,7 +36,7 @@ final class TabPreviewSource: TabPreviewProvider {
     /// and nothing for a flat capture, a page's or a terminal's (a cleared screen, nothing drawn: an empty gray
     /// well, Leo 2026-10-20). A shell at its prompt has its prompt's line, so it is kept where `prompts` asked for it.
     static func shown(_ image: CGImage?, key: String, cache: TabContentCache) async -> CGImage? {
-        if let page = cache.browsers[key]?.tab, BrowserNewTabPage.isNewTabPage(page.state.url) { return nil }
+        if let page = cache.browsers[key]?.tab, !BrowserNewTabPage.showsPreview(for: page.state.url, capturedURL: cache.pageThumbnailURLs[key]) { return nil }
         guard let image else { return nil }
         return await ThumbnailStats.measure(image)?.isBlank == true ? nil : image
     }
