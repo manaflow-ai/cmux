@@ -1510,9 +1510,8 @@ impl AgentTools {
         let mut rows: Vec<_> =
             self.servers.iter().map(|s| row(format!("mcp:{}", s.name), &s.name, toggles)).collect();
         if claude && self.plugin_dir.is_some() {
-            let skills = SKILL_FILES
-                .iter()
-                .filter_map(|(p, _)| p.strip_suffix("/SKILL.md"))
+            let skills = skill_files::all_paths()
+                .filter_map(|p| p.strip_suffix("/SKILL.md"))
                 .filter(|n| self.lists_skill(n));
             rows.extend(skills.map(|n| row(format!("skill:{PLUGIN_NAME}:{n}"), n, false)));
         }
@@ -1533,7 +1532,7 @@ impl AgentTools {
     /// in or out as the full folder has it. A folder that cannot be written keeps the full one.
     pub fn fit_skills(mut self) -> Self {
         let Some(dir) = &self.plugin_dir else { return self };
-        if SKILL_FILES.iter().all(|(p, _)| self.lists_skill(skill_of(p))) {
+        if skill_files::all_paths().all(|p| self.lists_skill(skill_of(p))) {
             return self;
         }
         let Some(state_dir) = dir.parent() else { return self };

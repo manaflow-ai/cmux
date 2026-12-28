@@ -95,3 +95,8 @@ pub(super) fn inflate_kept(keep: impl Fn(&str) -> bool) -> Vec<(&'static str, St
     out.extend(SHARED_SKILL_FILES.iter().filter(|(p, _)| keep(p)).map(|(p, s)| (*p, s.inflate())));
     out
 }
+
+/// Every bundled skill file path in declaration order without inflating payloads.
+pub(super) fn all_paths() -> impl Iterator<Item = &'static str> {
+    SKILL_FILES.keys().chain(SHARED_SKILL_FILES.iter().map(|(p, _)| *p))
+}
