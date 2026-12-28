@@ -60,8 +60,19 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
     private var measured: (name: String, count: String, font: NSFont, content: TabGroupChipLayout.Content)?
     /// The count an expanding chip still draws while its pill shrinks over
     /// it (cx-f6i7), and that count's width.
+    private struct RimPathKey: Equatable { let size: CGSize, corner: CGFloat, hairline: CGFloat }
+    private struct FadeMaskKey: Equatable { let textWidth: CGFloat, nameWidth: CGFloat, fadeWidth: CGFloat }
+    private struct IconCacheKey: Equatable {
+        let icon: TabIcon, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat, size: CGFloat, scale: CGFloat
+    }
     private var leavingCount: (text: String, width: CGFloat)?
     private var shadowPathKey: (size: CGSize, corner: CGFloat)?
+    private var rimPathKey: RimPathKey?
+    private var fadeMaskKey: FadeMaskKey?
+    private var renderedIconKey: IconCacheKey?
+    var resolveGroupChipIcon: @MainActor (TabIcon, NSColor, CGFloat, CGFloat) -> CGImage? = { icon, tint, size, scale in
+        icon.groupChipImage(tint: tint, size: size, scale: scale)
+    }
 
     init(group: TabGroupItem, memberCount: Int) {
         self.group = group
@@ -201,13 +212,18 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         nameLayer.opacity = nameWidth > 0 ? 1 : 0
         if content.nameWidth > nameWidth, nameWidth > 0 {
             // The tab title's fade (`TitleFadeGeometry`): never ending on a fragment of a word's first glyph.
-            let fade = TitleFadeGeometry(textWidth: content.nameWidth, span: nameWidth, visibleWidth: nameWidth, leadingPadding: 0,
-                                         trailingPadding: 0, fadeWidth: m.titleFadeWidth, wordStarts: nameLayer.wordStarts)
+            let nextFade = FadeMaskKey(textWidth: content.nameWidth, nameWidth: nameWidth, fadeWidth: m.titleFadeWidth)
             nameMask.frame = nameLayer.bounds
-            nameMask.locations = [0, fade.fadeStart, fade.fadeEnd].map { NSNumber(value: Double($0 / nameWidth)) }
-            nameLayer.mask = nameMask
+            if fadeMaskKey != nextFade || nameLayer.mask == nil {
+                let fade = TitleFadeGeometry(textWidth: content.nameWidth, span: nameWidth, visibleWidth: nameWidth, leadingPadding: 0,
+                                             trailingPadding: 0, fadeWidth: m.titleFadeWidth, wordStarts: nameLayer.wordStarts)
+                nameMask.locations = [0, fade.fadeStart, fade.fadeEnd].map { NSNumber(value: Double($0 / nameWidth)) }
+                fadeMaskKey = nextFade
+            }
+            if nameLayer.mask == nil { nameLayer.mask = nameMask }
         } else {
             nameLayer.mask = nil
+            fadeMaskKey = nil
         }
         if nameWidth > 0 { x += nameWidth + m.groupChipCountSpacing }
         let countWidth = content.countWidth ?? 0
@@ -224,10 +240,17 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         rimStroke.frame = bounds
         rimStroke.lineWidth = look.borders.width(hairline)
         let inset = bounds.insetBy(dx: hairline / 2, dy: hairline / 2)
+        guard inset.width > 0, inset.height > 0 else {
+            rimStroke.path = nil
+            rimPathKey = nil
+            return
+        }
         // CoreGraphics refuses a corner wider than half the rect.
-        let corner = min(max(radius - hairline / 2, 0), max(min(inset.width, inset.height) / 2, 0))
-        rimStroke.path = inset.width > 0 && inset.height > 0
-            ? CGPath(roundedRect: inset, cornerWidth: corner, cornerHeight: corner, transform: nil) : nil
+        let corner = min(max(radius - hairline / 2, 0), min(inset.width, inset.height) / 2)
+        let key = RimPathKey(size: bounds.size, corner: corner, hairline: hairline)
+        if rimPathKey == key, rimStroke.path != nil { return }
+        rimPathKey = key
+        rimStroke.path = CGPath(roundedRect: inset, cornerWidth: corner, cornerHeight: corner, transform: nil)
     }
 
     private func updateShadowPath() {
@@ -278,7 +301,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
             setEdge(rim: nil, border: nil)
             nameLayer.foregroundColor = Palette.textPrimary.cgColor
             countLayer.foregroundColor = Palette.textSecondary.cgColor
-            iconLayer.contents = group.icon?.groupChipImage(tint: Palette.textPrimary, size: metrics.groupChipIconSize, scale: scale)
+            applyIcon(tint: Palette.textPrimary)
         }
     }
 
@@ -291,7 +314,25 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         let ink = paint.ink.nsColor
         nameLayer.foregroundColor = ink.cgColor
         countLayer.foregroundColor = ink.withAlphaComponent(Self.countInkAlpha).cgColor
-        iconLayer.contents = group.icon?.groupChipImage(tint: ink, size: metrics.groupChipIconSize, scale: scale)
+        applyIcon(tint: ink)
+    }
+
+    private func applyIcon(tint: NSColor) {
+        guard let icon = group.icon else {
+            iconLayer.contents = nil
+            renderedIconKey = nil
+            return
+        }
+        let size = metrics.groupChipIconSize
+        let resolved = tint.usingColorSpace(.extendedSRGB)
+        let key = resolved.map {
+            IconCacheKey(icon: icon, red: $0.redComponent, green: $0.greenComponent, blue: $0.blueComponent,
+                         alpha: $0.alphaComponent, size: size, scale: scale)
+        }
+        if let key, renderedIconKey == key, iconLayer.contents != nil { return }
+        let image = resolveGroupChipIcon(icon, resolved ?? tint, size, scale)
+        iconLayer.contents = image
+        renderedIconKey = image == nil ? nil : key
     }
 
     /// The count's share of the ink on glass: secondary, as a sidebar header's count.
