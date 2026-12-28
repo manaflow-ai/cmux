@@ -5,7 +5,7 @@ use serde_json::Value;
 /// Parse a comma-separated `--status` value (e.g. `"running,waiting"`) into normalized lowercase tokens.
 pub(super) fn parse_status_filters(raw: Option<&str>) -> Vec<String> {
     let Some(s) = raw else { return Vec::new() };
-    s.split(,)
+    s.split(',')
         .map(|part| part.trim().to_ascii_lowercase())
         .filter(|part| !part.is_empty())
         .collect()
