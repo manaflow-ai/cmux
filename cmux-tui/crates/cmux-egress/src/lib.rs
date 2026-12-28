@@ -65,7 +65,7 @@ use std::sync::{Mutex, OnceLock};
 
 /// The `connects` hosts of docs/privacy.md, one per line; `*` stands for one
 /// part of a name filled in at run time (`*.atlassian.net`).
-const HOSTS_TXT: &str = include_str!("../hosts.txt");
+const HOSTS_TXT: &str = include_str!(concat!(env!("OUT_DIR"), "/hosts-stripped.txt"));
 
 /// Where github.com hands a release download by redirect. The gate checks each hop, so a
 /// release fetched from a github.com URL (an agent install, a fork's release asset, a job's

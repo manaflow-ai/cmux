@@ -32,7 +32,7 @@ export async function pack(dir: string, options: { sdk?: string } = {}): Promise
   const sdk = options.sdk ?? process.env.CMUX_EXTENSION_SDK
   writeFileSync(wrapper, `import * as app from "./main.ts"\n;(globalThis as any).__cmuxAppExports = { ...app }\n`)
   try {
-    const out = await Bun.build({ entrypoints: [wrapper], format: "iife", target: "browser", minify: false, root: dir, plugins: sdk ? [sdkFallback(sdk)] : [] })
+    const out = await Bun.build({ entrypoints: [wrapper], format: "iife", target: "browser", minify: { whitespace: true, syntax: true, identifiers: false }, root: dir, plugins: sdk ? [sdkFallback(sdk)] : [] })
     if (!out.success) throw new Error(out.logs.map(String).join("\n"))
     if (!existsSync(entry)) throw new Error(`${entry} not found`)
     const body = (await out.outputs[0]!.text()).replace(/^\s*\/\/ \S+\.(ts|json)\n/gm, "")
