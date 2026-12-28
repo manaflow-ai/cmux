@@ -107,7 +107,7 @@ rust-file	cmux-tui/crates/cmux-tui-hooks/src/lib.rs	3941	139
 rust-file	cmux-tui/crates/acpmux/src/placement.rs	1006	51
 rust-file	cmux-tui/crates/acpmux-client/src/lib.rs	2370	74
 rust-file	cmux-tui/crates/acpmux/src/cli/output.rs	1806	64
-rust-file	cmux-tui/crates/acpmux/src/cli/run/standard.rs	2139	32
+rust-file	cmux-tui/crates/acpmux/src/cli/run/standard.rs	2138	32
 rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat.rs	1506	64
 rust-file	cmux-tui/crates/cmux-tui/src/cli/agents/chat_control.rs	1015	27
 swift-file	CmuxNextUpdater/UpdaterService.swift	781	1
