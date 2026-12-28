@@ -96,16 +96,20 @@
 #             video   record the UI tests' iPhone screen (simctl recordVideo)
 #               to ui-video.mp4 in the artifact: before/after videos of a change;
 #               with ffmpeg on the host (Homebrew), also ui-video-small.mp4:
-#               540 wide, H.264 CRF 30, no audio, small enough for PR media
-#               (lane-gh media takes at most 25 MiB); with ffmpeg, also
-#               ui-video-shifts.md and ui-video.mp4.shifts.json: the jumps
-#               (layout shifts), blinks and staggered settles in the video
-#               (scripts/cmux-next/recording-shifts-report.py, report only)
-#             slim    leave the app zips (*.app.zip), any .mov and, when ui-video-small.mp4 exists,
-#               the full ui-video.mp4 out of evidence.zip, and list what was left out (with sizes)
-#               in slim.txt: ios_verify.py reads only the screenshots and the small video, and a
-#               whole 500+ MB zip over a lane VM's proxy route took past 19 minutes (2026-11-29).
-#               Rerun without slim for the app or the full video.
+#               15 fps (CMUX_IOS_SIM_VIDEO_SMALL_FPS), 540 wide, H.264 CRF 30,
+#               no audio, small enough for PR media (lane-gh media takes at most
+#               25 MiB, bounded by CMUX_IOS_SIM_FFMPEG_TIMEOUT_S); without slim
+#               (or with CMUX_IOS_SIM_SHIFTS=1), also ui-video-shifts.md and
+#               ui-video.mp4.shifts.json: the jumps (layout shifts), blinks and
+#               staggered settles in the video (recording-shifts-report.py,
+#               report only, bounded by CMUX_IOS_SIM_SHIFTS_TIMEOUT_S)
+#             slim    skip the simulator .app.zip archive and layout-shift video
+#               analysis, leave *.app.zip, any .mov and the full ui-video.mp4 out
+#               of evidence.zip, and list what was left out (with sizes) in
+#               slim.txt: ios_verify.py reads only the screenshots and the small
+#               video, and a whole 500+ MB zip over a lane VM's proxy route took
+#               past 19 minutes (2026-11-29). Rerun without slim for the app,
+#               layout-shift report, or the full video.
 #             profile record a CPU stack-sampling profile of the UI test run:
 #               `xctrace record --instrument 'Time Profiler' --attach PID` on
 #               the app the tests launch (a simulator app is a host process),
@@ -2730,12 +2734,28 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     if [[ -s "$out/ui-video.mp4" && -n "$ffmpeg_bin" ]]; then
       # Threads at the step's granted cores (CMUX_CI_CPU_BUDGET, from the fleet worker), not one per host core: the
       # simulator cores budget does not count this encode. Same cap in flicker-check.py's decode.
+      # Downsample to constant 15 fps (CMUX_IOS_SIM_VIDEO_SMALL_FPS): simctl recordVideo writes 60 fps VFR MP4s
+      # that took 1-6 min to scale/encode and hit FFmpeg MP4 muxer errors ("Not yet implemented") on long runs.
+      # Constant 15 fps cuts encode time ~3x, shrinks the small copy, and normalizes timestamps; bounded so a bad
+      # recording never holds a Mac.
       video_threads="${CMUX_CI_CPU_BUDGET:-0}"
       [[ "$video_threads" =~ ^[1-9][0-9]*$ ]] || video_threads="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-      if "$ffmpeg_bin" -v error -y -threads "$video_threads" -i "$out/ui-video.mp4" -filter_threads 1 \
-          -vf "scale=540:-2" -c:v libx264 -preset veryfast -threads "$video_threads" \
-          -crf 30 -pix_fmt yuv420p -an -movflags +faststart "$out/ui-video-small.mp4" </dev/null; then
-        note "- UI test video, small copy: ui-video-small.mp4 ($(du -h "$out/ui-video-small.mp4" | cut -f1))"
+      video_small_fps="${CMUX_IOS_SIM_VIDEO_SMALL_FPS:-15}"
+      [[ "$video_small_fps" =~ ^[1-9][0-9]*$ ]] || video_small_fps=15
+      video_small_preset="${CMUX_IOS_SIM_VIDEO_SMALL_PRESET:-veryfast}"
+      ffmpeg_timeout="${CMUX_IOS_SIM_FFMPEG_TIMEOUT_S:-300}"
+      [[ "$ffmpeg_timeout" =~ ^[1-9][0-9]*$ ]] || ffmpeg_timeout=300
+      ffmpeg_t0=$SECONDS
+      ffmpeg_rc=0
+      perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' \
+        "$ffmpeg_timeout" "$ffmpeg_bin" -v error -y -threads "$video_threads" -i "$out/ui-video.mp4" -filter_threads 1 \
+        -vf "fps=${video_small_fps},scale=540:-2" -c:v libx264 -preset "$video_small_preset" -threads "$video_threads" \
+        -crf 30 -pix_fmt yuv420p -an -movflags +faststart "$out/ui-video-small.mp4" </dev/null || ffmpeg_rc=$?
+      if [[ $ffmpeg_rc -eq 0 && -s "$out/ui-video-small.mp4" ]]; then
+        note "- UI test video, small copy: ui-video-small.mp4 ($(du -h "$out/ui-video-small.mp4" | cut -f1), $((SECONDS - ffmpeg_t0)) s)"
+      elif [[ $ffmpeg_rc -eq 142 ]]; then
+        rm -f "$out/ui-video-small.mp4"
+        note "- UI test video, small copy: ffmpeg timed out after ${ffmpeg_timeout} s, none"
       else
         rm -f "$out/ui-video-small.mp4"
         note "- UI test video, small copy: ffmpeg failed, none"
@@ -2746,11 +2766,26 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     # Layout shifts in the recording (Leo, 2026-11-24: "this on reviving had tons of layout shifts"): blocks that
     # jump in one frame, blinks and staggered settles, as ui-video.mp4.shifts.json and a table in the notes.
     # A report, never this step's failure; the seeded recordings in CI are what gate the detector.
+    # Skipped in slim mode (ios_verify.py reads only screenshots and ui-video-small.mp4; pure-Python 60 fps pixel
+    # analysis on 46k-248k frame multi-suite shards burned 6-31 min per shard and timed out long runs). Set
+    # CMUX_IOS_SIM_SHIFTS=1 (or omit slim) to run it; bounded by CMUX_IOS_SIM_SHIFTS_TIMEOUT_S.
     if [[ -s "$out/ui-video.mp4" && -n "$ffmpeg_bin" ]]; then
-      PATH="$(dirname "$ffmpeg_bin"):$PATH" python3 -I scripts/cmux-next/recording-shifts-report.py "$out/ui-video.mp4" \
-        --title "Layout shifts in ui-video.mp4" >"$out/ui-video-shifts.md" 2>"$work/ui-video-shifts.log" || true
-      note "- UI test video, layout shifts (ui-video-shifts.md): $(grep -m1 '^| `' "$out/ui-video-shifts.md" 2>/dev/null || echo "not read, see ui-video-shifts.log")"
-      cp "$work/ui-video-shifts.log" "$out/" 2>/dev/null || true
+      if [[ "$ui_slim" == 1 && "${CMUX_IOS_SIM_SHIFTS:-0}" != 1 ]]; then
+        note "- UI test video, layout shifts: skipped (slim; set CMUX_IOS_SIM_SHIFTS=1 or omit slim for ui-video-shifts.md)"
+      else
+        shifts_timeout="${CMUX_IOS_SIM_SHIFTS_TIMEOUT_S:-300}"
+        [[ "$shifts_timeout" =~ ^[1-9][0-9]*$ ]] || shifts_timeout=300
+        shifts_rc=0
+        PATH="$(dirname "$ffmpeg_bin"):$PATH" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' \
+          "$shifts_timeout" python3 -I scripts/cmux-next/recording-shifts-report.py "$out/ui-video.mp4" \
+          --title "Layout shifts in ui-video.mp4" >"$out/ui-video-shifts.md" 2>"$work/ui-video-shifts.log" || shifts_rc=$?
+        if [[ $shifts_rc -eq 142 ]]; then
+          note "- UI test video, layout shifts: timed out after ${shifts_timeout} s (see ui-video-shifts.log)"
+        else
+          note "- UI test video, layout shifts (ui-video-shifts.md): $(grep -m1 '^| `' "$out/ui-video-shifts.md" 2>/dev/null || echo "not read, see ui-video-shifts.log")"
+        fi
+        cp "$work/ui-video-shifts.log" "$out/" 2>/dev/null || true
+      fi
     fi
   fi
   if [[ $ui_profile -eq 1 ]]; then
@@ -3479,7 +3514,7 @@ else
     if [[ -n "${app_zip_pid:-}" ]]; then
       wait "$app_zip_pid"
       app_zip_pid=""
-    elif [[ -z "$ui_products_job" ]]; then
+    elif [[ -z "$ui_products_job" && "$ui_slim" != 1 ]]; then
       ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
     fi
   fi
@@ -3495,13 +3530,12 @@ else
   fi
   slim_out=(-x evidence.zip)
   if [[ "$ui_slim" == 1 ]]; then
-    slim_out+=('*.app.zip' '*.mov')
-    [[ -s "$out/ui-video-small.mp4" ]] && slim_out+=(ui-video.mp4)
+    slim_out+=('*.app.zip' '*.mov' ui-video.mp4)
     (cd "$out" && for pat in "${slim_out[@]:1}"; do
       find . -type f -name "$pat" -exec du -k {} + 2>/dev/null
     done | sort -rn | awk '{ printf "%d KB %s\n", $1, $2 }' > slim.txt)
   fi
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . "${slim_out[@]}")
+  (cd "$out" && rm -f evidence.zip && zip -qr -1 -n .png:.mp4:.jpg:.jpeg:.zip:.gz evidence.zip . "${slim_out[@]}")
 fi
 if [[ -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then
   cat "$summary"
