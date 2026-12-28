@@ -4,7 +4,7 @@ import CmuxNextAgentPane
 
 // The Dock icon's menu (DockMenuController): one-line forwards to the paths Cmd-I and a session link take.
 extension AppServices: DockMenuHost {
-    func dockMenuHarnesses() async -> [AcpmuxHarnessRow] { (try? await AcpmuxEnvironment.resolvedApp(build: environment.build, mock: environment.showcase)?.harnessRows()) ?? [] }
+    func dockMenuHarnesses() async -> [AcpmuxHarnessRow] { await agentHarnesses.statusSession.harnessRows(build: environment.build, mock: environment.showcase) }
     func dockMenuMachines() async -> [AgentChatDestinations.Destination] { await AgentChatDestinations(services: self).load() }
     var dockMenuWindow: DockMenuWindow { windows.controllers.isEmpty ? .closed : windows.active?.workspaceContent?.modelPanes.isEmpty == false ? .pane : .noPane }
     func dockMenuReopenWindow() { windows.reopenOrCreateWindow() }

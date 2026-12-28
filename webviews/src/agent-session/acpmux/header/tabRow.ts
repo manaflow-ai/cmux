@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } f
 import { viewStore } from "../paneViewStore";
 import { setPopupInsetTop } from "../../../ui/popupInset";
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The pane's tab row the chat header's tools may sit in (CmuxNextAgentPane AgentPaneTabRow; Leo
 /// 2026-10-14, "why is there even a top bar"). The App offers it with the `tabRow` event only while
@@ -219,9 +220,27 @@ export function useTabRowTools(
       reportedNeed.current = fit.need;
       report(fit.width, fit.need);
     };
-    const stopResize = observeElementsResize([element, rowElement], measure);
+    const doc = element.ownerDocument;
+    let pending = false;
+    const onResize = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      measure();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measure();
+      }
+    }, doc);
+    const stopResize = observeElementsResize([element, rowElement], onResize);
     measure();
-    stop.current = stopResize;
+    stop.current = () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [row, report, parked]);
   useEffect(() => {
     follow();

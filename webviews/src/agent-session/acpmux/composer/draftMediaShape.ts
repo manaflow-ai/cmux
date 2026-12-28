@@ -6,6 +6,10 @@ import { imageSize, thumbRatio } from "./imageWork";
 import { videoShapeOf } from "./videoShape";
 
 export const localDraftShape = Symbol("local draft tile shape");
+const VIDEO_EXT_RE = /\.(mov|mp4|m4v)$/i;
+const VIDEO_MIME_RE = /video\/(quicktime|mp4)/;
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp)$/i;
+const IMAGE_MIME_RE = /image\/(png|jpeg|gif|webp)/;
 export type LocalDraftShape = {
   read(): number;
   /** The box the draft drew, or a known header ratio when the file was sent before mounting. */
@@ -15,8 +19,8 @@ export type LocalDraftShape = {
 
 export function draftShapeOf(file: File, video: boolean): LocalDraftShape {
   const hasSizeHeader = video
-    ? /\.(mov|mp4|m4v)$/i.test(file.name) || /video\/(quicktime|mp4)/.test(file.type)
-    : /\.(png|jpe?g|gif|webp)$/i.test(file.name) || /image\/(png|jpeg|gif|webp)/.test(file.type);
+    ? VIDEO_EXT_RE.test(file.name) || VIDEO_MIME_RE.test(file.type)
+    : IMAGE_EXT_RE.test(file.name) || IMAGE_MIME_RE.test(file.type);
   let ratio = hasSizeHeader ? 0 : 1;
   let measured: number | undefined;
   let displayed: number | undefined;
