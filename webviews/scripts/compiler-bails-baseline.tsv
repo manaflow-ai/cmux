@@ -3,4 +3,4 @@ src/agent-session/acpmux/App.tsx	1
 src/agent-session/acpmux/ComposerQueue.tsx	1
 src/agent-session/acpmux/ModelPicker.tsx	1
 src/agent-session/acpmux/QuickModelColumns.tsx	1
-src/agent-session/acpmux/VirtualTranscript.tsx	3
+src/agent-session/acpmux/VirtualTranscript.tsx	1
