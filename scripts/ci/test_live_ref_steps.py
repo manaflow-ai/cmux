@@ -388,7 +388,7 @@ class Overlay(unittest.TestCase):
                                  f"exec {real} \"$@\"\n")
         (tmp / "git").chmod(0o755)
         start = time.monotonic()
-        r, ws, _, _ = self.run_overlay({"CI_INFRA_OVERLAY_BUDGET_S": "6"}, path_prefix=f"{tmp}:")
+        r, ws, _, _ = self.run_overlay({"CI_INFRA_OVERLAY_BUDGET_S": "2"}, path_prefix=f"{tmp}:")
         self.assertLess(time.monotonic() - start, 30, r.stderr)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("could not fetch cmux's ci-infra refs/heads/ci-infra/stable", r.stdout)
@@ -432,11 +432,11 @@ class StalledFetchStillLaysTheTree(unittest.TestCase):
             f'exec "{real}" "$@"\n')
         (tmp / "bin/git").chmod(0o755)
         start = time.monotonic()
-        r, ws, _, _ = Overlay.run_overlay(self, {"FETCH_TEST_DIR": str(tmp), "CI_INFRA_FETCH_CAP_S": "12"},
+        r, ws, _, _ = Overlay.run_overlay(self, {"FETCH_TEST_DIR": str(tmp), "CI_INFRA_FETCH_CAP_S": "2"},
                                           path_prefix=f"{tmp / 'bin'}:")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertLess(time.monotonic() - start, 40, r.stderr)
-        self.assertIn("stalled past its 12 s bound", r.stderr)
+        self.assertIn("stalled past its 2 s bound", r.stderr)
         self.assertEqual((ws / "scripts/ci/a.sh").read_text(), "new\n")
 
     def test_stalled_tree_fetch_is_retried(self):
