@@ -238,6 +238,24 @@ def on_gateway(job: dict) -> bool:
 # client runs `--sign-in` was refused there ("controller HTTP 400: script is not a ci-step script", chat-move
 # readback run 48891418363, after #78954 moved it), so it runs on mac-gateway, a tailnet peer.
 SIGN_IN = re.compile(r"(?<![\w-])--sign-in\b")
+# A job's client call can sit in a script its step runs, not in the step: cmux-next-head-compile.yml runs
+# scripts/ci/head-compile.sh, so the two checks below read past it, and from #78954 (2026-12-11) to 12-25 no merge to
+# feat-cmux-next that needed a compile got a verdict ("cmux-ci is not installed on ...; no verdict").
+CI_SCRIPT = re.compile(r"(?:scripts/ci/|\$here/)([\w./-]+\.sh)\b")
+
+
+def step_text(step: dict) -> str:
+    """The step's commands and those of every scripts/ci shell script they run, comment lines left out."""
+    def code(text: str) -> str:
+        return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    texts, seen = [code(str(step.get("run", "")))], set()
+    for text in texts:  # grows as scripts name further scripts
+        for name in CI_SCRIPT.findall(text):
+            path = ROOT / "scripts" / "ci" / name
+            if name not in seen and path.is_file():
+                texts.append(code(path.read_text(encoding="utf-8")))
+            seen.add(name)
+    return "\n".join(texts)
 
 
 def signs_in(job: dict) -> bool:
@@ -250,12 +268,13 @@ def signs_in(job: dict) -> bool:
 # 10:07Z ended "the build fleet could not give a compile verdict (HTTPError)" in seconds (runs 48961414096 ..
 # 49086404221), so the base verdict every land judge waits on stayed red. Such a client stays on mac-gateway too.
 COMPILE_CHECK = re.compile(r"(?:\bcmux-ci|\$\{?(?:client|CMUX_CI_CLIENT)\}?\"?)\s+compile-check\b")
+# cmux-tui-compile-beside.sh asks head-compile.sh for its linux leg alone, a ci-step the public route carries.
+LINUX_LEG_ONLY = re.compile(r"scripts/ci/cmux-tui-compile-beside\.sh\b")
 
 
 def submits_compile_check(job: dict) -> bool:
-    runs = (str(step.get("run", "")) for step in job.get("steps") or [] if isinstance(step, dict))
-    return any(COMPILE_CHECK.search(line) for run in runs for line in run.splitlines()
-               if not line.lstrip().startswith("#"))
+    steps = (step for step in job.get("steps") or [] if isinstance(step, dict))
+    return any(COMPILE_CHECK.search(step_text(step)) for step in steps if not LINUX_LEG_ONLY.search(str(step.get("run", ""))))
 
 
 def tailnet_only(job: dict) -> bool:
@@ -282,7 +301,7 @@ def runs_without_an_installed_client(job: dict) -> bool:
 
 
 def reads_installed_client(steps: list[dict]) -> bool:
-    return any(INSTALLED_CLIENT.search(str(step.get("run", ""))) for step in steps)
+    return any(INSTALLED_CLIENT.search(step_text(step)) for step in steps)
 
 
 def packed_jobs_without_a_client() -> list[str]:
@@ -373,6 +392,9 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         signed_in = sorted(key for key, job in jobs() if on_gateway(job) and tailnet_only(job))
         self.assertIn("chat-move-nightly-readback.yml#readback-fleet", signed_in)
         self.assertIn("fleet-compile-check.yml#compile-check", signed_in)
+        self.assertIn("cmux-next-head-compile.yml#compile-fleet", signed_in)  # its call is in head-compile.sh
+        beside = (ROOT / "scripts/ci/cmux-tui-compile-beside.sh").read_text(encoding="utf-8")
+        self.assertRegex(beside, r'"\$sha" "\$base" linux ')  # LINUX_LEG_ONLY's reason
         for key, job in jobs():
             if key not in signed_in:
                 continue

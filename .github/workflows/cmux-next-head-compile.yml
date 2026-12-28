@@ -72,8 +72,11 @@ jobs:
   compile-fleet:
     name: cmux-next head compile
     if: ${{ github.repository == 'manaflow-ai/cmux' && (github.ref == 'refs/heads/feat-cmux-next' || inputs.head != '') && vars.CI_COMPILE_CHECK_GATEWAY != '' && vars.CI_HEAD_COMPILE == 'on' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
-    container: ubuntu:24.04
+    # mac-gateway, a tailnet peer, as fleet-compile-check.yml (#82164): the app leg submits a compile-check job, which a
+    # packed cmux-ctl-linux-x64 slot cannot (its tailnet submit is refused 403 and the public route carries only ci-step
+    # scripts). From #78954 (2026-12-11 22:42Z) this job sat on such a slot with no client on it: every push that needed
+    # a compile ended "cmux-ci is not installed on ...; no verdict" in under a minute and cancelled itself.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
     permissions:
       contents: read
       actions: read
@@ -81,7 +84,6 @@ jobs:
     # One compile at a time; GitHub keeps one newer one pending and drops older pending ones, and the next covers
     # every push since the last verified commit. A replay is keyed by its head, so it never evicts the push's run.
     # Job-level, so each push's merged-unverified record still runs.
-      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}
       cancel-in-progress: false
@@ -93,6 +95,9 @@ jobs:
       head: ${{ steps.plan.outputs.head }}
       report: ${{ steps.run.outputs.report }}
       culprit_pr: ${{ steps.run.outputs.culprit_pr }}
+    defaults:
+      run:
+        working-directory: head
     steps:
       - name: Checkout the head
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -102,6 +107,9 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
+          # Its own path, so a sparse tree never turns a reused full checkout in the workspace sparse
+          # (tests/test_ci_sparse_checkout_own_path.py).
+          path: head
           # The coordinator only reads Git history and CI scripts. Source trees
           # are checked out by the fleet workers at the requested commit.
           sparse-checkout-cone-mode: false
@@ -109,12 +117,18 @@ jobs:
             /scripts/ci/
             /.gitmodules
             .github/actions/ci-infra-lay
+            .github/actions/fleet-client
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
-        uses: ./.github/actions/ci-infra-lay
+        uses: ./head/.github/actions/ci-infra-lay
         with:
-          path: scripts/ci
+          path: head/scripts/ci
+      # The controller's current client (sha256-checked); no client fails the job, so a push without a compile is seen.
+      - name: Fetch the fleet client
+        uses: ./head/.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Plan the checks the change since the last verified commit reaches
         id: plan
         env:

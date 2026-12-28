@@ -361,6 +361,10 @@
     },
     "cmux-next-ios-kit.yml#kit-tests": "apple-swift-tests",
     "cmux-next-media.yml#tour": "apple-gui",
+    "cmux-next-head-compile.yml#compile-fleet": {
+      "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-perf-budgets.yml#blacksmith-mac": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
