@@ -210,14 +210,14 @@ fn shrink_oversized_entry(
     //    to strictly bounded scalar state fields (`queued`, `queuePaused`, `pendingPermissions`, etc.).
     if let Some(info_obj) = entry.get("info").and_then(Value::as_object) {
         for field_set in [COMPACT_INFO_FIELDS, SCALAR_INFO_FIELDS] {
-            let mut compact = Map::new();
+            let mut kept_fields = Map::new();
             for key in field_set {
                 if let Some(val) = info_obj.get(*key) {
-                    compact.insert((*key).to_owned(), val.clone());
+                    kept_fields.insert((*key).to_owned(), val.clone());
                 }
             }
             let candidate =
-                json!({"name": name, "info": Value::Object(compact), "infoTruncated": true});
+                json!({"name": name, "info": Value::Object(kept_fields), "infoTruncated": true});
             let section = format_entry_section(name, &candidate);
             if serialized_result_len(
                 std::slice::from_ref(&candidate),
