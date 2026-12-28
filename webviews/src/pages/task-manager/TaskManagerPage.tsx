@@ -81,6 +81,8 @@ export function TaskManagerPage({ store, state, strings }: TaskManagerPageProps)
   const selectedRow = state.rows.find((row) => row.id === state.selected);
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
     const next = steppedSelection(state.rows, state.selected, event.key === "ArrowDown" ? 1 : -1);
     store.select(next);

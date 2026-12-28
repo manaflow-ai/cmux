@@ -1,7 +1,7 @@
 // Sent and inline chat image cache: preserves measured/header sizes (LRU) so frames never snap,
 // reuses decoded sent image entries across remounts without placeholders, and fades in once only.
 
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { localImagePreview } from "../composer/imagePool";
 import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
@@ -445,36 +445,80 @@ export const IMAGE_READ_MS = 15_000;
 /// (`meta`, else a previous draw or its header), and whether it should fade in (its first draw only).
 /// The reader is held, not depended on: App rebuilds it whenever a turn moves, and an id names the
 /// image's bytes, so a new reader never means a new image.
+function createStableImageCache() {
+  let held: { id: string; entry: ImageEntry } | undefined;
+  let fade: { src: string; fresh: boolean } | undefined;
+  return {
+    resolveEntry(
+      id: string | undefined,
+      loadedEntry: ImageEntry | undefined,
+      cachedEntry: ImageEntry | undefined,
+    ): ImageEntry | undefined {
+      if (id === undefined) return undefined;
+      const entry = loadedEntry ?? cachedEntry ?? (held?.id === id ? held.entry : undefined);
+      if (entry && (held?.id !== id || held.entry !== entry)) held = { id, entry };
+      return entry;
+    },
+    matchesHeld(id: string, entry: ImageEntry): boolean {
+      return held?.id === id && held.entry === entry;
+    },
+    isFresh(src: string | undefined): boolean {
+      if (src !== undefined && fade?.src !== src) fade = { src, fresh: !hasDrawn(src) };
+      return fade?.fresh ?? true;
+    },
+  };
+}
+
+function resolveStableImageSize(
+  id: string | undefined,
+  src: string | undefined,
+  meta: { width?: number; height?: number } | undefined,
+  entry: ImageEntry | undefined,
+  _measuredTick: number,
+): ImageSize | undefined {
+  return (
+    (id !== undefined ? readSize(`id:${id}`) : undefined) ??
+    (src !== undefined ? readSize(`src:${sourceKey(src)}`) : undefined) ??
+    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
+    entry?.size ??
+    (src !== undefined ? knownImageSize(src) : undefined)
+  );
+}
+
+function isStableImageDecoded(entry: ImageEntry | undefined, src: string | undefined, _measuredTick: number): boolean {
+  return entry?.decoded === true || (src !== undefined && (hasDrawn(src) || decodedSrcs.has(sourceKey(src))));
+}
+
 export function useStableImage(source: StableImageSource, meta?: { width?: number; height?: number }): StableImage {
   const id = "id" in source ? source.id : undefined;
   const direct = "src" in source ? source.src : undefined;
   const read = "id" in source ? source.read : undefined;
   const reader = useRef(read);
-  reader.current = read;
+  useLayoutEffect(() => {
+    reader.current = read;
+  }, [read]);
   const canRead = read !== undefined;
   const [loaded, setLoaded] = useState<{ id: string; entry?: ImageEntry; failed?: boolean }>();
   /// Bumped by Retry: the read effect runs again.
   const [attempt, again] = useReducer((count: number) => count + 1, 0);
-  const [, measured] = useReducer((count: number) => count + 1, 0);
+  const [measuredTick, measured] = useReducer((count: number) => count + 1, 0);
   /// The id whose read passed IMAGE_READ_MS unanswered: its slot stops waiting and says so.
   const [late, setLate] = useState<string>();
   // The entry this image drew from stays with it: the cache may forget the image (other images
   // pushed it out) while the bubble is still on screen, and the effect below reads only on mount
   // or a new id, so the bubble must never depend on the cache still holding what it shows.
-  const held = useRef<{ id: string; entry: ImageEntry }>(undefined);
-  const entry =
-    id === undefined
-      ? undefined
-      : ((loaded?.id === id ? loaded.entry : undefined) ??
-        sentImageEntry(id) ??
-        (held.current?.id === id ? held.current.entry : undefined));
-  if (id !== undefined && entry && held.current?.entry !== entry) held.current = { id, entry };
+  const [cache] = useState(createStableImageCache);
+  const entry = cache.resolveEntry(
+    id,
+    loaded && loaded.id === id ? loaded.entry : undefined,
+    id !== undefined ? sentImageEntry(id) : undefined,
+  );
   useEffect(() => {
     if (id === undefined || !canRead) return;
     // Kept between this render and its effect (the pane's priming landed): draw it now.
     const kept = sentImageEntry(id);
     if (kept) {
-      if (held.current?.id !== id || held.current.entry !== kept) setLoaded({ id, entry: kept });
+      if (!cache.matchesHeld(id, kept)) setLoaded({ id, entry: kept });
       return;
     }
     let live = true;
@@ -498,17 +542,11 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
       clearTimeout(timer);
       stop();
     };
-  }, [id, canRead, attempt]);
+  }, [id, canRead, attempt, cache]);
   const src = direct ?? entry?.src;
-  const fade = useRef<{ src: string; fresh: boolean }>(undefined);
-  if (src !== undefined && fade.current?.src !== src) fade.current = { src, fresh: !hasDrawn(src) };
+  const fresh = cache.isFresh(src);
   // A size the pane measured wins, then the producer's metadata, then the image's header.
-  const size =
-    (id !== undefined ? readSize(`id:${id}`) : undefined) ??
-    (src !== undefined ? readSize(`src:${sourceKey(src)}`) : undefined) ??
-    (meta?.width && meta.height ? { width: meta.width, height: meta.height } : undefined) ??
-    entry?.size ??
-    (src !== undefined ? knownImageSize(src) : undefined);
+  const size = resolveStableImageSize(id, src, meta, entry, measuredTick);
   const status =
     src !== undefined
       ? "ready"
@@ -533,8 +571,8 @@ export function useStableImage(source: StableImageSource, meta?: { width?: numbe
     ...(entry?.thumbnail && { thumbnail: true }),
     ...(size && { width: size.width, height: size.height }),
     status,
-    fresh: fade.current?.fresh ?? true,
-    decoded: entry?.decoded === true || (src !== undefined && (hasDrawn(src) || decodedSrcs.has(sourceKey(src)))),
+    fresh,
+    decoded: isStableImageDecoded(entry, src, measuredTick),
     onLoad,
     retry: () => {
       setLoaded(undefined);

@@ -44,6 +44,46 @@ const SESSION_ID = /^(?!\.+$)[A-Za-z0-9._:-]{1,256}$/;
 /// The opaque id of a public link (`?id=aid-...`), which acpmux reads only where it holds the key
 /// (opaque_agent_id.rs); elsewhere it resolves nothing and the link opens its web page.
 const OPAQUE_ID = /^aid-[0-9a-f]{20}$/;
+const AMP_RE = /&amp;/g;
+
+function parseAgentLinkQuery(rawQuery: string): { harness: string | null; session: string | null; opaque: boolean } {
+  if (!rawQuery) return { harness: null, session: null, opaque: false };
+  if (rawQuery.includes("%") || rawQuery.includes("+")) {
+    const params = new URLSearchParams(rawQuery.includes("&amp;") ? rawQuery.replace(AMP_RE, "&") : rawQuery);
+    const ids = params.getAll("id");
+    return {
+      harness: params.get("harness"),
+      session: params.get("session"),
+      opaque: ids.length === 1 && OPAQUE_ID.test(ids[0] ?? ""),
+    };
+  }
+  let harness: string | null = null;
+  let session: string | null = null;
+  let idCount = 0;
+  let firstId = "";
+  const len = rawQuery.length;
+  let pos = 0;
+  while (pos <= len) {
+    const amp = rawQuery.indexOf("&", pos);
+    const segEnd = amp < 0 ? len : amp;
+    if (segEnd > pos) {
+      const eq = rawQuery.indexOf("=", pos);
+      const keyEnd = eq >= 0 && eq < segEnd ? eq : segEnd;
+      const keyLen = keyEnd - pos;
+      if (keyLen === 7 && harness === null && rawQuery.startsWith("harness", pos)) {
+        harness = eq >= 0 && eq < segEnd ? rawQuery.slice(eq + 1, segEnd) : "";
+      } else if (keyLen === 7 && session === null && rawQuery.startsWith("session", pos)) {
+        session = eq >= 0 && eq < segEnd ? rawQuery.slice(eq + 1, segEnd) : "";
+      } else if (keyLen === 2 && rawQuery.startsWith("id", pos)) {
+        idCount += 1;
+        if (idCount === 1) firstId = eq >= 0 && eq < segEnd ? rawQuery.slice(eq + 1, segEnd) : "";
+      }
+    }
+    if (amp < 0) break;
+    pos = rawQuery.startsWith("amp;", amp + 1) ? amp + 5 : amp + 1;
+  }
+  return { harness, session, opaque: idCount === 1 && OPAQUE_ID.test(firstId) };
+}
 
 /// The agent reference `text` (a code span's content) is, or undefined.
 export function agentRef(text: string): AgentRef | undefined {
@@ -54,14 +94,10 @@ export function agentRef(text: string): AgentRef | undefined {
   if (web) {
     const href = safeHref(value);
     if (!href) return undefined;
-    const params = new URLSearchParams((web[1] ?? "").replace(/&amp;/g, "&"));
-    const harness = params.get("harness");
-    const session = params.get("session");
+    const { harness, session, opaque } = parseAgentLinkQuery(web[1] ?? "");
     // A link with its harness is acpmux's to read whole (agent_link.rs); one that names only the
     // session (`?host=&session=`, as lanes print them) is resolved by the session's id. An opaque
     // `?id=` link goes to acpmux whole too.
-    const id = params.getAll("id");
-    const opaque = id.length === 1 && OPAQUE_ID.test(id[0] ?? "");
     const query = (harness && session) || opaque ? value : session && SESSION_ID.test(session) ? session : undefined;
     return { kind: "link", href, ...(query && { query }) };
   }
