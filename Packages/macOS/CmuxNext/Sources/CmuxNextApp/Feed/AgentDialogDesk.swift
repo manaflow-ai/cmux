@@ -257,7 +257,7 @@ protocol AgentDialogAppAsks: AnyObject {
 extension AgentDialogPrompt {
     /// The prompt as a question this socket may answer; nil for a tool permission.
     var question: AgentQuestion? {
-        guard let data = try? JSONSerialization.data(withJSONObject: request),
+        guard let data = JSONCoders.jsonData(foundation: request, fragmentsAllowed: false),
               let json = try? AgentQuestionJSON(data: data),
               let question = AgentQuestion(permissionRequest: json, permissionId: permission, session: session),
               question.source.harness != .acp else { return nil }

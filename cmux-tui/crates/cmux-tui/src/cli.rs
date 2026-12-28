@@ -2119,8 +2119,8 @@ USAGE
   cmux agent notices [ARGS...]
   cmux agent open <session id> [--name NAME] [--key UUID] [--cwd DIR] [--host HOST] [--group GROUP] [--placement top] [--focus]
   cmux agent open-tab <session id> [--target PANE_OR_TAB] [--host HOST] [--focus]
-  cmux agent accounts [--family claude|codex|antigravity] [--usage] [--cached] [--session SESSION] [--json]
-  cmux agent switch-account [SESSION...] --to ROUTE_ID|EMAIL [--replace-tab] [--wake] [--from ROUTE|EMAIL] [--pane PANE] [--only-quota-blocked] [--after-turn] [--json]
+  cmux agent accounts [--family claude|codex|antigravity] [--usage] [--cached] [--peer PEER] [--session SESSION] [--json]
+  cmux agent switch-account [SESSION...] --to ROUTE_ID|EMAIL [--peer PEER] [--replace-tab] [--wake] [--from ROUTE|EMAIL] [--pane PANE] [--only-quota-blocked] [--after-turn] [--json]
   cmux agent message <agent> [--from <name>] [--thread <id>] [--] <text...|->
   cmux agent message --reply-to <message-id> [--from <name>] [--] <text...|->
   cmux agent message release <message-id> --recipient <agent> --approve|--decline

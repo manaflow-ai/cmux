@@ -98,6 +98,17 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
           openSubagent(task.ownerId!);
         },
         onKeyDown: (event: KeyboardEvent) => {
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
             event.stopPropagation();

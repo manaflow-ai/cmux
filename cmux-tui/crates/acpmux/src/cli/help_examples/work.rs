@@ -273,6 +273,14 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("List configured accounts across Claude, Codex, and Antigravity", "acpmux accounts"),
             ("Include 5-hour and weekly usage numbers", "acpmux accounts --usage"),
+            (
+                "Inspect accounts and usage on a connected peer machine",
+                "acpmux accounts --peer leo-home --usage",
+            ),
+            (
+                "Inspect cached usage for one family on a connected peer",
+                "acpmux accounts --peer leo-home --family claude --usage --cached",
+            ),
         ],
     ),
     (
@@ -285,6 +293,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             (
                 "Switch a peer chat onto the peer's default account",
                 "acpmux switch-account leo-home/my-chat --to default",
+            ),
+            (
+                "Switch quota-blocked chats on a connected peer onto another peer account",
+                "acpmux switch-account --peer leo-home --only-quota-blocked --to codex-2",
             ),
         ],
     ),

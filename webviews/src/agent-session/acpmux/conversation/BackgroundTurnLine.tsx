@@ -139,6 +139,17 @@ function BackgroundSource({ source, title }: { source: AcpmuxBackgroundSource; t
             data-deeplink={`#subagent:${ownerId}`}
             onClick={open}
             onKeyDown={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.shiftKey
+              ) {
+                return;
+              }
               if (event.key === "Enter" || event.key === " ") open(event);
             }}
           >

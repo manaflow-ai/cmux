@@ -52,12 +52,19 @@ CHUNK_ARCHIVE_DIRS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("markdown-viewer/webviews-app/chunks", PACKED_EXTENSIONS, True),
     ("markdown-viewer/webviews-app/assets", ASSET_ARCHIVE_EXTENSIONS, True),
     ("CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane/chunks", PACKED_EXTENSIONS, True),
+    ("CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures", (".json",), False),
 )
 # Mac-only root assets packed as `<name>.xz` when XZ saves at least one 4 KiB APFS block over deflate.
 # `pane.js` stays raw-DEFLATE to preserve first-open JS inflate latency.
 XZ_ROOT_FILES: dict[str, tuple[str, ...]] = {
-    "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane": ("pane.css",),
+    "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane": (
+        "pane.css",
+        "highlight-worker.js",
+        "pane-copy.css",
+    ),
 }
+# First-window pages whose `index.html` stays raw (uncompressed) for zero-inflate initial paint.
+HOT_PAGE_DIRS = frozenset({"__shared", "sidebar-chats", "home-channels"})
 ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs", "agent-session.html")
 PACKED_DIRS = ("chunks", "assets", "locales", "pane-locales")
 NESTED_LOCALE_DIRS = ("locales", "pane-locales")
@@ -71,10 +78,6 @@ APP_RESOURCE_FOLDERS = (
 # (NSData.decompressed(using: .zlib)) while falling back to the raw file in `swift test` and dev trees.
 SWIFT_BUNDLE_ASSETS = (
     ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources", ("springs.json",)),
-    (
-        "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources",
-        ("Fixtures/pending-with-html-preview.request.json",),
-    ),
     ("CmuxNext_CmuxNextIcons.bundle/Contents/Resources", ("cmux-icons.json", "icon-catalog.json", "cmux-icons-custom.json")),
     ("CmuxNext_CmuxNextAgentActivity.bundle/Contents/Resources", ("agent-activity/index.html",)),
     (
@@ -239,6 +242,7 @@ def pack_folder(
     cache: Path | None = None,
     *,
     xz_root_assets: tuple[str, ...] = (),
+    pack_cold_subpage_html: bool = False,
 ) -> list[tuple[str, int, int]]:
     """Packs eligible root assets, chunks/assets/locales dirs, and page locale dirs that pack into fewer blocks.
 
@@ -250,10 +254,14 @@ def pack_folder(
             candidates.append(p)
     for subdir in PACKED_DIRS:
         _collect_dir(app / subdir, candidates)
-    # Pages bundle layout: pages/<page>/{locales,pane-locales}/*.js.
+    # Pages bundle layout: pages/<page>/{locales,pane-locales}/*.js and (in app builds) cold index.html.
     for child in sorted(app.iterdir()):
         if child.is_symlink() or not child.is_dir() or child.name in PACKED_DIRS:
             continue
+        if pack_cold_subpage_html and child.name not in HOT_PAGE_DIRS:
+            idx = child / "index.html"
+            if not idx.is_symlink() and idx.is_file():
+                candidates.append(idx)
         for locale_dir in NESTED_LOCALE_DIRS:
             _collect_dir(child / locale_dir, candidates)
     xz_set = {app / name for name in xz_root_assets}
@@ -309,7 +317,10 @@ def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[t
         if folder.is_symlink() or not folder.is_dir():
             continue
         xz_roots = XZ_ROOT_FILES.get(rel_folder, ())
-        for rel, raw, packed in pack_folder(folder, cache=cache, xz_root_assets=xz_roots):
+        cold_html = rel_folder.endswith("/pages")
+        for rel, raw, packed in pack_folder(
+            folder, cache=cache, xz_root_assets=xz_roots, pack_cold_subpage_html=cold_html
+        ):
             done.append((f"{rel_folder}/{rel}", raw, packed))
     resolved_root = resources_dir.resolve()
     swift_candidates: list[Path] = []

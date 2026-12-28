@@ -6,6 +6,7 @@ import babel from "@babel/core";
 import reactCompiler from "babel-plugin-react-compiler";
 import { JSDOM } from "jsdom";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
+import { TEXT_ROLL_WIDTH } from "../src/ui/motion/TextRoll";
 
 const WEBVIEW_ROOT = path.resolve(import.meta.dir, "..");
 const TARGET_FILES = [
@@ -177,10 +178,21 @@ describe("wave17 compiled subagent tray motion hooks", () => {
       expect(animations.length).toBe(2);
       expect(animations[1]!.keyframes[0]).toEqual({ translate: "-20px 0" });
 
+      // Row re-render during an ongoing TextRoll width ease (SLIDE) does not start a competing glide.
+      dom.window.Element.prototype.getAnimations = function (options?: GetAnimationsOptions) {
+        return options?.subtree ? ([{ id: TEXT_ROLL_WIDTH }] as unknown as Animation[]) : [];
+      };
+      partLeft = 65;
+      act(() => root.render(createElement(Row, { tick: 2 })));
+      expect(animations.length).toBe(2);
+      dom.window.Element.prototype.getAnimations = function () {
+        return [];
+      };
+
       // Row width resize suppresses glide.
       rowWidth = 260;
       partLeft = 70;
-      act(() => root.render(createElement(Row, { tick: 2 })));
+      act(() => root.render(createElement(Row, { tick: 3 })));
       expect(animations.length).toBe(2);
 
       act(() => root.unmount());
