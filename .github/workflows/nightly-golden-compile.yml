@@ -144,8 +144,7 @@ jobs:
         id: reuse
         if: >-
           github.event_name == 'push' &&
-          github.ref == 'refs/heads/feat-cmux-next' &&
-          vars.CI_GOLDEN_REUSE != '0'
+          github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         timeout-minutes: 2
         run: |
