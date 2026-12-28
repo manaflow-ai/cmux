@@ -488,6 +488,7 @@ pub fn download(pack: &Pack, archive: &Path) -> Result<(), Code> {
         return Err(Code::BadManifest);
     }
     let mut file = std::fs::File::create(archive).map_err(|_| Code::Io)?;
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| Code::Io)?;

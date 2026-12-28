@@ -2,7 +2,6 @@
 
 use super::*;
 use std::fs;
-use std::path::{Path, PathBuf};
 
 const PROMPT: &str = "new-terminal-prompt> ";
 
