@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52308344585",
+  "recorded_at": "2026-12-28T13:57:01Z",
+  "reason": "cmux-tui 0b8840a23a6b changes the image's cmux-tui (pinned 3a18fd95ff7a)",
+  "dry_run": false,
+  "cmux_tui": "0b8840a23a6b8e8870d92c903dcb6ec260f4bd60",
+  "fixes": [
+    {
+      "sha": "0b8840a23a6b8e8870d92c903dcb6ec260f4bd60",
+      "mergedAt": "2026-12-28T13:34:47Z",
+      "subject": "perf(cmux-terminal-sizing): zero-alloc priority-key matching/device-kind visitor, single-pass decide, and no-op mutation fast paths (#90571)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T13:57:01Z",
+    "snapshot_id": "sh-a7115125704241a0a480f5d37a69bebd",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52308344585): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ae2e9c5b041a9402728e1a8539df5f828448348a",
+    "image": "cloud-native-auto-0b8840a2-52308344585-1",
+    "revision": "ci-52308344585-1",
+    "at": "2026-12-28T13:57:01Z"
+  },
+  "rolled_back": false
+}
