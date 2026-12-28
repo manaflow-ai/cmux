@@ -6,6 +6,7 @@
 //! timestamp (AppKit's synthesized key bindings) matches by identity only.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 use super::page_first_key::DEVICE_INDEPENDENT;
 
@@ -35,7 +36,7 @@ impl KeySignature {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DecidedKeys {
-    recent: Vec<KeySignature>,
+    recent: VecDeque<KeySignature>,
 }
 
 impl DecidedKeys {
@@ -44,16 +45,25 @@ impl DecidedKeys {
         if key.timestamp == 0.0 {
             return;
         }
-        self.recent.push(key.masked());
-        if self.recent.len() > LIMIT {
-            self.recent.drain(..self.recent.len() - LIMIT);
+        while self.recent.len() >= LIMIT {
+            self.recent.pop_front();
         }
+        self.recent.push_back(key.masked());
     }
 
     /// Whether a key with this signature was decided (never for a zero
     /// timestamp: the app's identity match answers those).
     pub fn contains(&self, key: &KeySignature) -> bool {
-        key.timestamp != 0.0 && self.recent.contains(&key.masked())
+        if key.timestamp == 0.0 {
+            return false;
+        }
+        let masked_mods = key.modifiers & DEVICE_INDEPENDENT;
+        self.recent.iter().any(|entry| {
+            entry.timestamp == key.timestamp
+                && entry.key_code == key.key_code
+                && entry.modifiers == masked_mods
+                && entry.characters == key.characters
+        })
     }
 
     pub fn len(&self) -> usize {

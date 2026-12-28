@@ -10,6 +10,7 @@
 //! which must not get them.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 /// How long given-back keys wait by default (3 s).
 pub const DEFAULT_LIMIT_NS: i64 = 3_000_000_000;
@@ -30,7 +31,7 @@ struct Piece {
 pub struct GivenBackInput {
     held: Vec<Piece>,
     /// The creating terminals the person closed, oldest first.
-    closed: Vec<String>,
+    closed: VecDeque<String>,
     /// The window the held keys were typed in.
     window: Option<String>,
     since_ns: Option<i64>,
@@ -45,7 +46,7 @@ impl Default for GivenBackInput {
 
 impl GivenBackInput {
     pub fn new(limit_ns: i64) -> Self {
-        Self { held: Vec::new(), closed: Vec::new(), window: None, since_ns: None, limit_ns }
+        Self { held: Vec::new(), closed: VecDeque::new(), window: None, since_ns: None, limit_ns }
     }
 
     /// Whether no keys are held.
@@ -72,17 +73,33 @@ impl GivenBackInput {
             if self.window.as_deref() != Some(window) {
                 self.drop_held();
             }
+            // Fast path: nothing else held and a target is ready in this window.
+            if self.held.is_empty() && has_target {
+                self.drop_held();
+                return Some(more.to_vec());
+            }
             if self.held.is_empty() {
                 self.since_ns = Some(now_ns);
             }
-            self.window = Some(window.to_owned());
+            if self.window.as_deref() != Some(window) {
+                self.window = Some(window.to_owned());
+            }
             self.held.push(Piece { terminal: terminal.map(str::to_owned), bytes: more.to_vec() });
         }
         let window = window?;
         if self.held.is_empty() || self.window.as_deref() != Some(window) || !has_target {
             return None;
         }
-        let bytes = self.held.iter().flat_map(|piece| piece.bytes.iter().copied()).collect();
+        let bytes = if self.held.len() == 1 {
+            self.held.pop().map(|piece| piece.bytes).unwrap_or_default()
+        } else {
+            let total: usize = self.held.iter().map(|piece| piece.bytes.len()).sum();
+            let mut out = Vec::with_capacity(total);
+            for piece in &self.held {
+                out.extend_from_slice(&piece.bytes);
+            }
+            out
+        };
         self.drop_held();
         Some(bytes)
     }
@@ -95,11 +112,10 @@ impl GivenBackInput {
             self.drop_held();
         }
         self.closed.retain(|closed| closed != terminal);
-        self.closed.push(terminal.to_owned());
-        if self.closed.len() > CLOSED_LIMIT {
-            let extra = self.closed.len() - CLOSED_LIMIT;
-            self.closed.drain(..extra);
+        while self.closed.len() >= CLOSED_LIMIT {
+            self.closed.pop_front();
         }
+        self.closed.push_back(terminal.to_owned());
     }
 
     fn drop_held(&mut self) {

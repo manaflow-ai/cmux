@@ -10,6 +10,7 @@
 //! The held action stays in the app, by the id it gives here.
 
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 /// Keys held at most: older ones are dropped first.
 pub const LIMIT: usize = 16;
@@ -62,7 +63,7 @@ impl Entry {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PageFirstKeyOffer {
-    entries: Vec<Entry>,
+    entries: VecDeque<Entry>,
 }
 
 impl PageFirstKeyOffer {
@@ -79,11 +80,15 @@ impl PageFirstKeyOffer {
 
     /// Holds `held` for `key`, offered to `tab`, after the keys held already.
     pub fn offer(&mut self, key: OfferedKey, held: u64, tab: u64) {
-        self.entries.push(Entry { event: key.event, signature: key.signature.masked(), held, tab });
-        if self.entries.len() > LIMIT {
-            let extra = self.entries.len() - LIMIT;
-            self.entries.drain(..extra);
+        while self.entries.len() >= LIMIT {
+            self.entries.pop_front();
         }
+        self.entries.push_back(Entry {
+            event: key.event,
+            signature: key.signature.masked(),
+            held,
+            tab,
+        });
     }
 
     /// The held action when `key` is a held key reported by `tab`, the tab it
