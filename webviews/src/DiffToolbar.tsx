@@ -1,7 +1,7 @@
 // Diff toolbar controls: the source menu pill, the jump-to-file palette, the
 // floating toolbar pill and its "..." options menu. State lives in App; the
 // models (what each control shows and does) are in toolbar-model.ts.
-import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useInPlaceGlassBlur } from "./ui/glass/pageGlassBlur";
 import { useScrollEdges } from "./ui/scrollEdges";
@@ -42,7 +42,7 @@ const VIEWPORT_MARGIN = 8;
  */
 function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, width: number) {
   const [style, setStyle] = useState<AnchorStyle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setStyle(null);
       return;
@@ -51,6 +51,7 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
       const fitted = Math.min(width, window.innerWidth - VIEWPORT_MARGIN * 2);
       const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, window.innerWidth - fitted - VIEWPORT_MARGIN));
       const top = rect.bottom + POPOVER_GAP;
@@ -63,12 +64,19 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
           : { top, left, width: fitted, maxHeight },
       );
     };
+    const onScroll = (event: Event) => {
+      const anchor = anchorRef.current;
+      if (!anchor) return;
+      const target = event.target;
+      if (target instanceof Node && !target.contains(anchor)) return;
+      reposition();
+    };
     reposition();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
+    window.addEventListener("resize", reposition, { passive: true });
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [anchorRef, open, width]);
   return style;
