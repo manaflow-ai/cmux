@@ -21,7 +21,7 @@ extension CEFEngine {
                 // A tab that cannot answer (not started, closing) leaves the cache; cookies still clear.
                 _ = try? await tab.devTools(method: "Network.clearBrowserCache", params: [:])
             } else if !hasOpened(profile) {
-                await Self.removeCaches(in: directory, since: since)
+                Self.removeCaches(in: directory, since: since)
             }
         }
         guard cookies else { return }
@@ -49,12 +49,15 @@ extension CEFEngine {
     /// goes with them. Call it only for a profile Chromium has not opened.
     /// Returns that delete, for a test to wait for; nil when nothing moved.
     @discardableResult
-    static func removeCaches(in directory: URL, since: Date?) async -> Task<Void, Never>? {
+    static func removeCaches(in directory: URL, since: Date?) -> Task<Void, Never>? {
         let manager = FileManager.default
         var aside = ((try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix(movedAsidePrefix) }
-        let names = cacheDirectories + (since == nil ? [cacheStorageDirectory] : [])
-        aside.append(contentsOf: await CEFCacheMover.moveAside(in: directory, names: names, prefix: movedAsidePrefix))
+        for name in cacheDirectories + (since == nil ? [cacheStorageDirectory] : []) {
+            let from = directory.appending(path: name)
+            let to = directory.appending(path: movedAsidePrefix + UUID().uuidString)
+            if (try? manager.moveItem(at: from, to: to)) != nil { aside.append(to) }
+        }
         guard !aside.isEmpty else { return nil }
         // task-owner: one-shot delete of moved-aside cache directories
         return Task.detached(priority: .utility) {
@@ -75,19 +78,5 @@ extension CEFEngine {
         _ = try await runtime.profileWrite(profile, label: "cookie clear", timeout: CEFRuntime.cookieImportTimeout) { path, id in
             shim.clearCookies(path, id, start)
         }
-    }
-}
-
-private nonisolated enum CEFCacheMover {
-    @concurrent
-    static func moveAside(in directory: URL, names: [String], prefix: String) async -> [URL] {
-        let manager = FileManager.default
-        var moved: [URL] = []
-        for name in names {
-            let from = directory.appending(path: name)
-            let to = directory.appending(path: prefix + UUID().uuidString)
-            if (try? manager.moveItem(at: from, to: to)) != nil { moved.append(to) }
-        }
-        return moved
     }
 }

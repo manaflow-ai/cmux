@@ -63,7 +63,7 @@ import Testing
 
     /// The clear, and its delete off the main thread to the end.
     private static func clear(_ profile: URL, since: Date?) async {
-        _ = await (await CEFEngine.removeCaches(in: profile, since: since))?.value
+        _ = await CEFEngine.removeCaches(in: profile, since: since)?.value
     }
 
     /// A directory laid out as a Chromium profile: two caches and the stored data, one file in each.
