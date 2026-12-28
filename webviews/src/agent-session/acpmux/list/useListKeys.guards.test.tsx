@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../../../test/support/domTeardown";
 import type { AcpmuxRow } from "../model";
-import { toLatestKey } from "../transcript/rowKeys";
+import { scrollerHandlesLatestArrowDown, toLatestKey } from "../transcript/rowKeys";
 import { useListKeys } from "./useListKeys";
 
 const scope = globalThis as Record<string, unknown>;
@@ -197,5 +197,108 @@ describe("toLatestKey and useListKeys keyboard guards", () => {
     });
     expect(latestCalls).toBe(1);
     expect(activeId).toBe("r3");
+  });
+
+  test("scrollerHandlesLatestArrowDown yields Cmd+ArrowDown on a focused [data-row-id] row so useListKeys updates focus and clears range", async () => {
+    const rows = [
+      { id: "r1", kind: "user", text: "first" },
+      { id: "r2", kind: "assistant", text: "second" },
+      { id: "r3", kind: "assistant", text: "third" },
+    ] as unknown as AcpmuxRow[];
+    const nodes = new Map<string, HTMLElement>();
+    let scrollerEl: HTMLDivElement | null = null;
+    let scrollerJumps = 0;
+    let rowJumps = 0;
+    let activeId: string | undefined;
+    let selectedCount = 0;
+
+    function Harness() {
+      const keys = useListKeys(
+        {
+          node: (id) => nodes.get(id),
+          scrollToRow: () => true,
+        },
+        {
+          rows,
+          sessionId: "sess-keys-cmd-down",
+          window: { first: 0, last: 3 },
+          toLatest: () => {
+            rowJumps += 1;
+          },
+        },
+      );
+      activeId = keys.activeRowId;
+      selectedCount = keys.selectedRows.size;
+      return (
+        <div
+          ref={(el) => {
+            scrollerEl = el;
+          }}
+        >
+          {rows.map((row, index) => (
+            <button
+              type="button"
+              key={row.id}
+              data-row-id={row.id}
+              tabIndex={keys.tabStopId === row.id ? 0 : -1}
+              ref={(el) => {
+                if (el) nodes.set(row.id, el);
+                else nodes.delete(row.id);
+              }}
+              onFocus={() => keys.onFocus(row.id)}
+              onKeyDown={(e) => keys.onRowKeyDown(index, e)}
+            >
+              <span>{row.id}</span>
+            </button>
+          ))}
+        </div>
+      );
+    }
+
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<Harness />);
+    });
+
+    // Attach a native scroller listener (mirrors TanStackTranscript, which runs before React delegation).
+    const onScrollerKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (scrollerHandlesLatestArrowDown(event)) {
+        event.preventDefault();
+        scrollerJumps += 1;
+      }
+    };
+    scrollerEl!.addEventListener("keydown", onScrollerKeyDown);
+    try {
+      const row1 = nodes.get("r1")!;
+      // Build a range r1..r2 first
+      await act(async () => {
+        row1.dispatchEvent(keyEvent("ArrowDown", { shiftKey: true }));
+      });
+      expect(activeId).toBe("r2");
+      expect(selectedCount).toBe(2);
+
+      // Cmd+ArrowDown on focused row r2: scroller yields, useListKeys focuses r3, clears range, calls toLatest once
+      const row2 = nodes.get("r2")!;
+      await act(async () => {
+        row2.dispatchEvent(keyEvent("ArrowDown", { metaKey: true }));
+      });
+      expect(scrollerJumps).toBe(0);
+      expect(rowJumps).toBe(1);
+      expect(activeId).toBe("r3");
+      expect(selectedCount).toBe(0);
+
+      // Cmd+ArrowDown on a non-row child (span inside row) is handled by the scroller
+      const innerSpan = row2.querySelector("span")!;
+      await act(async () => {
+        innerSpan.dispatchEvent(keyEvent("ArrowDown", { metaKey: true }));
+      });
+      expect(scrollerJumps).toBe(1);
+      expect(rowJumps).toBe(1);
+    } finally {
+      scrollerEl!.removeEventListener("keydown", onScrollerKeyDown);
+    }
   });
 });

@@ -21,3 +21,11 @@ export function toLatestKey(event: LatestKeyEvent): boolean {
   if (event.shiftKey || event.ctrlKey || event.altKey) return false;
   return (event.key === "End" && !event.metaKey) || (event.metaKey && event.key === "ArrowDown");
 }
+
+/// Whether a transcript scroller's native keydown listener should handle `Cmd+ArrowDown` itself
+/// (yielding to a directly focused `[data-row-id]` row so `useListKeys` owns both scroll and
+/// focus/selection updates).
+export function scrollerHandlesLatestArrowDown(event: LatestKeyEvent & { target?: EventTarget | null }): boolean {
+  if (!toLatestKey(event) || event.key !== "ArrowDown") return false;
+  return !(event.target instanceof Element && event.target.hasAttribute("data-row-id"));
+}

@@ -93,7 +93,7 @@ import { type TranscriptReferences } from "../transcript/references";
 import { THREAD_TOP } from "../transcript/RowFrame";
 import { drawRowFrames, type RowFrameSources } from "../transcript/rowFrames";
 import { mountedIndexOf } from "../transcript/rowIndex";
-import { toLatestKey } from "../transcript/rowKeys";
+import { scrollerHandlesLatestArrowDown, toLatestKey } from "../transcript/rowKeys";
 import { restingAnchor, type ScrollAnchor } from "../transcript/scrollAnchors";
 import { paintSoftEdges } from "../transcript/softEdges";
 import { drawTranscriptShell, type TranscriptShellDeps } from "../transcript/transcriptShell";
@@ -3658,9 +3658,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (reservePlanner.setDragging(false)) setReserveTick((t) => t + 1);
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (editableTarget(event.target)) return;
       adapter.noteInput();
-      if (event.metaKey && event.key === "ArrowDown" && !event.shiftKey) {
+      if (scrollerHandlesLatestArrowDown(event)) {
         event.preventDefault();
         inputHandlersRef.current.jumpToLatest(false);
       } else if (
