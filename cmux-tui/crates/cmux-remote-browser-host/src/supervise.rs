@@ -323,12 +323,27 @@ fn closed(id: &str) -> String {
     json!({"tab": id, "closed": true}).to_string()
 }
 
+/// Encodes `bytes` as lowercase hex without per-byte `format!` allocations.
+pub fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        if let (Some(&hi), Some(&lo)) =
+            (HEX.get(usize::from(b >> 4)), HEX.get(usize::from(b & 0x0f)))
+        {
+            out.push(hi);
+            out.push(lo);
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
 /// 32 random bytes as 64 lowercase hex characters (the rd session token).
 pub fn random_token() -> std::io::Result<String> {
     use std::io::Read;
     let mut bytes = [0u8; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(encode_hex(&bytes))
 }
 
 #[cfg(unix)]
@@ -375,17 +390,28 @@ pub mod run {
         exit: Option<OwnedFd>,
     }
 
-    /// Bytes read so far, split into lines.
+    /// Bytes read so far, split into lines in O(N) with a single compaction per chunk.
     #[derive(Default)]
-    struct Lines(Vec<u8>);
+    pub(crate) struct Lines(Vec<u8>);
 
     impl Lines {
-        fn push(&mut self, bytes: &[u8]) -> Vec<String> {
+        pub(crate) fn push(&mut self, bytes: &[u8]) -> Vec<String> {
             self.0.extend_from_slice(bytes);
             let mut lines = Vec::new();
-            while let Some(end) = self.0.iter().position(|&b| b == b'\n') {
-                let line: Vec<u8> = self.0.drain(..=end).collect();
-                lines.push(String::from_utf8_lossy(&line[..end]).into_owned());
+            let mut pos = 0usize;
+            while let Some(rel) =
+                self.0.get(pos..).and_then(|rest| rest.iter().position(|&b| b == b'\n'))
+            {
+                if let Some(slice) = self.0.get(pos..pos + rel) {
+                    lines.push(String::from_utf8_lossy(slice).into_owned());
+                }
+                pos += rel + 1;
+            }
+            if pos == self.0.len() {
+                self.0.clear();
+            } else if pos > 0 {
+                self.0.copy_within(pos.., 0);
+                self.0.truncate(self.0.len() - pos);
             }
             lines
         }
@@ -430,11 +456,10 @@ pub mod run {
         (set == 0).then_some(kq)
     }
 
-    fn read_some(fd: &mut impl Read) -> Option<Vec<u8>> {
-        let mut buf = [0u8; 16 * 1024];
-        match fd.read(&mut buf) {
+    fn read_into<'a>(fd: &mut impl Read, buf: &'a mut [u8]) -> Option<&'a [u8]> {
+        match fd.read(buf) {
             Ok(0) | Err(_) => None,
-            Ok(n) => Some(buf[..n].to_vec()),
+            Ok(n) => buf.get(..n),
         }
     }
 
@@ -468,20 +493,38 @@ pub mod run {
         let mut app = Lines::default();
         let mut app_open = true;
         let mut stdin = std::io::stdin();
+        let mut read_buf = [0u8; 16 * 1024];
+        let mut actions = Vec::new();
         loop {
             // What to wait on: the app, the host's lines, the host's exit.
-            let mut fds: Vec<libc::pollfd> = Vec::with_capacity(3);
             let pollfd = |fd: RawFd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-            if app_open {
-                fds.push(pollfd(0));
-            }
-            let out_at = host.as_ref().and_then(|h| h.stdout.as_ref()).map(|o| {
-                fds.push(pollfd(o.as_raw_fd()));
-                fds.len() - 1
+            let mut fds = [pollfd(-1); 3];
+            let mut fds_len = 0usize;
+            let app_at = if app_open {
+                let idx = fds_len;
+                if let Some(slot) = fds.get_mut(idx) {
+                    *slot = pollfd(0);
+                    fds_len += 1;
+                    Some(idx)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let out_at = host.as_ref().and_then(|h| h.stdout.as_ref()).and_then(|o| {
+                let idx = fds_len;
+                let slot = fds.get_mut(idx)?;
+                *slot = pollfd(o.as_raw_fd());
+                fds_len += 1;
+                Some(idx)
             });
-            let exit_at = host.as_ref().and_then(|h| h.exit.as_ref()).map(|e| {
-                fds.push(pollfd(e.as_raw_fd()));
-                fds.len() - 1
+            let exit_at = host.as_ref().and_then(|h| h.exit.as_ref()).and_then(|e| {
+                let idx = fds_len;
+                let slot = fds.get_mut(idx)?;
+                *slot = pollfd(e.as_raw_fd());
+                fds_len += 1;
+                Some(idx)
             });
             let ended_already = host.as_ref().is_some_and(|h| h.exit.is_none());
             let timeout = if ended_already {
@@ -492,20 +535,21 @@ pub mod run {
                     libc::c_int::try_from(ms.saturating_add(1)).unwrap_or(libc::c_int::MAX)
                 })
             };
-            // SAFETY: `fds` is a valid array of `fds.len()` pollfds for the call.
-            let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+            // SAFETY: `fds` is a valid stack array of at least `fds_len` pollfds for the call.
+            let n = unsafe { libc::poll(fds.as_mut_ptr(), fds_len as libc::nfds_t, timeout) };
             if n < 0 {
                 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
                     continue;
                 }
                 return 1;
             }
-            let ready = |i: Option<usize>| i.is_some_and(|i: usize| fds[i].revents != 0);
-            let mut actions = Vec::new();
-            if app_open && fds[0].revents != 0 {
-                match read_some(&mut stdin) {
+            let ready =
+                |i: Option<usize>| i.and_then(|idx| fds.get(idx)).is_some_and(|p| p.revents != 0);
+            actions.clear();
+            if ready(app_at) {
+                match read_into(&mut stdin, &mut read_buf) {
                     Some(bytes) => {
-                        for line in app.push(&bytes) {
+                        for line in app.push(bytes) {
                             actions.extend(core.app_line(&line, || {
                                 random_token().unwrap_or_else(|e| {
                                     // No token, no tab: an empty token admits nobody.
@@ -524,9 +568,9 @@ pub mod run {
             if ready(out_at)
                 && let Some(h) = host.as_mut()
             {
-                match h.stdout.as_mut().and_then(read_some) {
+                match h.stdout.as_mut().and_then(|s| read_into(s, &mut read_buf)) {
                     Some(bytes) => {
-                        for line in h.out.push(&bytes) {
+                        for line in h.out.push(bytes) {
                             actions.extend(core.host_line(h.generation, &line));
                         }
                     }
@@ -544,7 +588,7 @@ pub mod run {
             if n == 0 && !ended_already {
                 actions.extend(core.tick(Instant::now()));
             }
-            for action in actions {
+            for action in actions.drain(..) {
                 match action {
                     Action::Spawn { generation, lines } => {
                         host = start(&opts, &listener, generation, &lines);
@@ -627,5 +671,27 @@ pub mod run {
         }
         let stdout = child.stdout.take();
         Some(Host { generation, child, stdin, stdout, out: Lines::default(), exit })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_hex_matches_lowercase_byte_formatting() {
+        let sample: [u8; 8] = [0x00, 0x09, 0x0a, 0x1f, 0x7e, 0x80, 0xfe, 0xff];
+        assert_eq!(encode_hex(&sample), "00090a1f7e80feff");
+        assert_eq!(encode_hex(&[]), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lines_push_handles_multi_line_chunks_partials_and_empty_lines() {
+        let mut lines = run::Lines::default();
+        assert_eq!(lines.push(b"first\n\nsecond\npart"), vec!["first", "", "second"]);
+        assert_eq!(lines.push(b"ial"), Vec::<String>::new());
+        assert_eq!(lines.push(b"-end\nlast\n"), vec!["partial-end", "last"]);
+        assert_eq!(lines.push(b"bad-\xff-utf8\n"), vec!["bad-\u{FFFD}-utf8"]);
     }
 }

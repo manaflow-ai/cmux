@@ -37,8 +37,7 @@ use cmux_rd_core::flow::Rect;
 use cmux_rd_engine::EngineConfig;
 use cmux_rd_proto::control::Control as RdControl;
 use cmux_rd_proto::{
-    MAX_DATAGRAM_DEFAULT, SERVICE_REMOTE_BROWSER, STREAM_CONTROL, STREAM_DATAGRAM,
-    encode_stream_frame,
+    MAX_DATAGRAM_DEFAULT, SERVICE_REMOTE_BROWSER, STREAM_DATAGRAM, encode_stream_frame,
 };
 use cmux_remote_browser::proto::{Control, InputEvent, PointerKind};
 use serde_json::{Value, json};
@@ -276,15 +275,20 @@ impl Slot {
     }
 
     fn send_rd(&self, control: &RdControl) {
-        if let Ok(json) = serde_json::to_vec(control) {
-            self.send_frame(STREAM_CONTROL, &json);
+        let Some(v) = self.viewer.as_ref() else { return };
+        if let Some(frame) = crate::handshake::encode_control_frame(control) {
+            let _ = v.writer.send(frame);
         }
     }
 
     fn send_rb(&self, controls: Vec<Control>) {
-        for c in controls {
-            let Ok(body) = serde_json::to_value(&c) else { continue };
-            self.send_rd(&RdControl::Service { service: SERVICE_REMOTE_BROWSER.into(), body });
+        let Some(v) = self.viewer.as_ref() else { return };
+        for c in &controls {
+            if let Some(frame) =
+                crate::handshake::encode_service_control_frame(SERVICE_REMOTE_BROWSER, c)
+            {
+                let _ = v.writer.send(frame);
+            }
         }
     }
 

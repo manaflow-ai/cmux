@@ -50,14 +50,14 @@ pub struct Summary {
 }
 
 impl Summary {
-    fn of(us: &[u64]) -> Self {
-        let mut v = us.to_vec();
-        v.sort_unstable();
+    fn of_mut(us: &mut [u64]) -> Self {
+        us.sort_unstable();
         let at = |q: f64| {
-            let last = v.len().checked_sub(1)?;
-            Some(ms(v[((q * last as f64).round() as usize).min(last)]))
+            let last = us.len().checked_sub(1)?;
+            let idx = ((q * last as f64).round() as usize).min(last);
+            us.get(idx).map(|&v| ms(v))
         };
-        Self { n: v.len(), p50: at(0.5), p95: at(0.95), max: v.last().map(|&us| ms(us)) }
+        Self { n: us.len(), p50: at(0.5), p95: at(0.95), max: us.last().map(|&v| ms(v)) }
     }
 }
 
@@ -147,20 +147,20 @@ impl Meter {
                 fps: round1(self.frames as f64 / secs),
                 kbps: round1(self.bytes as f64 * 8.0 / 1000.0 / secs),
                 target_kbps,
-                encode_ms: Summary::of(&self.encode_us),
+                encode_ms: Summary::of_mut(&mut self.encode_us),
                 input_to_frame_ms: self.input_us.iter().map(|&us| ms(us)).collect(),
                 total_frames: self.total_frames,
                 total_bytes: self.total_bytes,
             }
         });
-        let (total_frames, total_bytes) = (self.total_frames, self.total_bytes);
-        *self = Self {
-            start_us: (busy || pending.is_some()).then_some(now_us),
-            pending_input_us: pending,
-            total_frames,
-            total_bytes,
-            ..Self::default()
-        };
+        // Reuse sample buffer capacities across 1-second streaming windows.
+        self.start_us = (busy || pending.is_some()).then_some(now_us);
+        self.frames = 0;
+        self.keyframes = 0;
+        self.bytes = 0;
+        self.encode_us.clear();
+        self.input_us.clear();
+        self.pending_input_us = pending;
         line
     }
 }

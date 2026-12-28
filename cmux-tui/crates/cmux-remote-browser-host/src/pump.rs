@@ -89,6 +89,9 @@ pub struct PumpStats {
     pub foreign_input: u64,
 }
 
+const MIN_AU_CAP: usize = 4 * 1024;
+const MAX_AU_CAP: usize = 256 * 1024;
+
 /// One display stream: its encoder and its latest frame.
 struct Slot<E: FrameEncoder> {
     encoder: E,
@@ -96,11 +99,13 @@ struct Slot<E: FrameEncoder> {
     held: Option<(E::Frame, u64)>,
     /// A request that waits for the first captured frame.
     pending: Option<EncodeRequest>,
+    /// Capacity hint for the next encoded Annex-B access unit.
+    last_au_cap: usize,
 }
 
 impl<E: FrameEncoder> Slot<E> {
     fn new(encoder: E) -> Self {
-        Self { encoder, held: None, pending: None }
+        Self { encoder, held: None, pending: None, last_au_cap: MIN_AU_CAP }
     }
 }
 
@@ -282,17 +287,28 @@ impl<E: FrameEncoder> Pump<E> {
             release_all: engine_out.release_all,
             ..PumpOut::default()
         };
-        let seqs = injected_seqs(&out.datagrams, engine_out.inject.len(), out.release_all);
-        for (event, seq) in engine_out.inject.into_iter().zip(seqs) {
-            match event {
-                RdInput::Service { bytes, .. } => match serde_json::from_slice(&bytes) {
-                    Ok(event) => {
-                        out.input.push(event);
-                        out.input_seqs.push(seq);
-                    }
-                    Err(_) => self.stats.bad_input += 1,
-                },
-                _ => self.stats.foreign_input += 1,
+        let count = engine_out.inject.len();
+        if count > 0 {
+            let applied = (!out.release_all)
+                .then(|| out.datagrams.iter().rev().find_map(|d| input_ack(d.as_slice())))
+                .flatten();
+            out.input.reserve(count);
+            out.input_seqs.reserve(count);
+            for (i, event) in engine_out.inject.into_iter().enumerate() {
+                let seq = applied.and_then(|last| {
+                    let back = u32::try_from(count - 1 - i).ok()?;
+                    Some(last.wrapping_sub(back))
+                });
+                match event {
+                    RdInput::Service { bytes, .. } => match serde_json::from_slice(&bytes) {
+                        Ok(event) => {
+                            out.input.push(event);
+                            out.input_seqs.push(seq);
+                        }
+                        Err(_) => self.stats.bad_input += 1,
+                    },
+                    _ => self.stats.foreign_input += 1,
+                }
             }
         }
         if engine_out.halve_bitrate {
@@ -327,11 +343,12 @@ impl<E: FrameEncoder> Pump<E> {
         if req.target_kbps > 0 && req.target_kbps != slot.encoder.kbps() {
             slot.encoder.set_kbps(req.target_kbps);
         }
-        let mut access_unit = Vec::new();
+        let mut access_unit = Vec::with_capacity(slot.last_au_cap);
         let pts = i64::try_from(t_capture_us).unwrap_or(i64::MAX);
         let result = slot.encoder.encode(frame, req.damage, req.force_idr, pts, &mut access_unit);
         let encoded = match result {
             Ok(idr) => {
+                slot.last_au_cap = access_unit.len().clamp(MIN_AU_CAP, MAX_AU_CAP);
                 self.stats.encoded += 1;
                 self.stats.idr += u64::from(idr);
                 Some(Encoded { access_unit, idr, t_capture_us, ltr_token: None })
@@ -360,22 +377,6 @@ impl<E: FrameEncoder> Pump<E> {
 fn halve<E: FrameEncoder>(encoder: &mut E) {
     let kbps = encoder.kbps() / 2;
     encoder.set_kbps(kbps.max(1));
-}
-
-/// The rd seq of each of `count` injected events. The engine applies input
-/// in sequence order, so without a skipped gap the events end at the seq its
-/// input ack names (the ack goes out with every input datagram). Unknown
-/// (`None`) after a skipped gap or without an ack (a tick).
-fn injected_seqs(datagrams: &[Vec<u8>], count: usize, skipped_gap: bool) -> Vec<Option<u32>> {
-    let applied = (!skipped_gap)
-        .then(|| datagrams.iter().rev().find_map(|d| input_ack(d.as_slice())))
-        .flatten();
-    (0..count)
-        .map(|i| {
-            let back = u32::try_from(count - 1 - i).ok()?;
-            applied.map(|last| last.wrapping_sub(back))
-        })
-        .collect()
 }
 
 /// The applied seq of an input ack datagram.
