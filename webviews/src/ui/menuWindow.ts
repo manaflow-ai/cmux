@@ -102,7 +102,16 @@ export class MenuWindow {
 
   /** The keys Base UI would take over the mounted items only. True when it took the key. */
   keyDown(event: KeyboardEvent<HTMLElement>): boolean {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || this.total === 0) return false;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent?.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      this.total === 0
+    )
+      return false;
     const scope = event.currentTarget;
     const on = (event.target as Element).closest?.(`[${ROW_ATTRIBUTE}]`);
     // A key before the last one's row has drawn moves on from that row.
@@ -169,6 +178,15 @@ export class MenuWindow {
       if (!this.swallowSpaceUp) return;
       this.swallowSpaceUp = false;
     } else {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      )
+        return;
       const scope = (event.target as Element | null)?.closest?.<HTMLElement>(".ui-popup");
       const on = (event.target as Element).closest?.(`[${ROW_ATTRIBUTE}]`);
       if (this.typed === "" || !scope || !on || !scope.contains(on)) return;

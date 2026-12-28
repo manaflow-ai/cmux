@@ -303,6 +303,58 @@ def test_an_alias_a_kept_page_lists_keeps_the_entry_it_points_to():
         assert after.get(30011) == b"shared()" and after[30010] == b"<settings>", after
 
 
+def test_nested_webui_groups_match_full_html_set_and_keep_unmatched_nested_maps():
+    # Nested .html maps (reading mode side panel, New Tab page extension) match their full
+    # .html path set; top-level groups (Chrome feedback) still match top-level HTML even when
+    # nested helper HTMLs are present; unrelated nested maps (pdf/index.html) stay untouched.
+    read_anything = [("images/empty_state.svg", 40001), ("app/read_anything.html", 40002), ("read_anything.js", 40003)]
+    ntp_ext = [("new_tab_page_extension/new_tab_page.html", 40010), ("new_tab_page_extension/new_tab_page.js", 40011)]
+    feedback = [("feedback.html", 40020), ("report_unsafe_site.html", 40021),
+                ("html/system_info.html", 40022), ("feedback.js", 40023)]
+    pdf = [("pdf/index.html", 40030), ("pdf/main.js", 40031)]
+    mixed_nested = [("app/read_anything.html", 40040), ("app/extra.html", 40041)]
+    maps = [read_anything, ntp_ext, feedback, pdf, mixed_nested]
+    binary = macho(sorted({p for run in maps for p, _ in run}), maps)
+    ids = {rid for run in maps for _, rid in run}
+    pages, found = tool.webui_ids(tool.resource_maps(binary, ids), {})
+    assert sorted(found) == ["Chrome feedback", "New Tab page extension", "reading mode side panel"], found
+    assert set(pages) == {40001, 40002, 40003, 40010, 40011, 40020, 40021, 40022, 40023}, sorted(pages)
+    assert 40030 not in pages and 40031 not in pages
+    assert 40040 not in pages and 40041 not in pages
+
+
+def test_webui_path_prefixes_drop_dead_components_while_keeping_shared_and_kept_entries():
+    # A shared chrome://resources map holds both kept components (color_change_listener) and
+    # dead Chrome-only components (composebox, searchbox). GRIT's parallel IDR_* macro table
+    # must not block dropping dead component entries, while a kept WebUI entry sharing an id
+    # (or a header-named id) must still preserve it.
+    resources_map = [
+        ("cr_components/color_change_listener/colors.js", 50001),
+        ("cr_components/composebox/composebox.js", 50002),
+        ("cr_components/searchbox/searchbox.js", 50003),
+        ("cr_components/most_visited/most_visited.js", 50004),
+        ("cr_components/search/audio_wave.js", 50005),
+    ]
+    macro_map = [
+        ("IDR_CR_COMPONENTS_COLOR_CHANGE_LISTENER_COLORS_JS", 50001),
+        ("IDR_CR_COMPONENTS_COMPOSEBOX_COMPOSEBOX_JS", 50002),
+        ("IDR_CR_COMPONENTS_SEARCHBOX_SEARCHBOX_JS", 50003),
+        ("IDR_CR_COMPONENTS_MOST_VISITED_MOST_VISITED_JS", 50004),
+        ("IDR_CR_COMPONENTS_SEARCH_AUDIO_WAVE_JS", 50005),
+    ]
+    kept_page = [("settings.html", 50010), ("reused.js", 50004)]
+    maps = [resources_map, macro_map, kept_page]
+    binary = macho(sorted({p for run in maps for p, _ in run}), maps)
+    ids = {rid for run in maps for _, rid in run}
+    pages, found = tool.webui_ids(tool.resource_maps(binary, ids), {50005: "IDR_NAMED_SEARCH"})
+    assert 50001 not in pages, pages  # kept component
+    assert 50002 in pages and pages[50002] == "AI composebox component"
+    assert 50003 in pages and pages[50003] == "New Tab searchbox component"
+    assert 50004 not in pages, pages  # shared with kept settings.html map
+    assert 50005 not in pages, pages  # named in cef_pack_resources.h
+    assert "AI composebox component" in found and "New Tab searchbox component" in found
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

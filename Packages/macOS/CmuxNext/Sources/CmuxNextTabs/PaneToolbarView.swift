@@ -329,7 +329,7 @@ public final class PaneToolbarView: NSView {
         let allButtons = buttons + nativeButtons
         let count = max(shownCount, reservedCount)
         guard count > 0 else { return NSSize(width: 0, height: NSView.noIntrinsicMetric) }
-        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth }
+        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth } + PaneToolbarChangesSlot(pinnedCount: buttons.count, nativeItems: nativeItems).extraWidth(gap: Self.toolGap)
         let reservedWidth = CGFloat(max(0, count - allButtons.count)) * Metrics.tabBarControlSide // the zoom button, pins another tab shows
         let gaps = CGFloat(max(count - 1, 0)) * Self.toolGap
         return NSSize(width: buttonWidth + reservedWidth + gaps + Self.trailingGap, height: NSView.noIntrinsicMetric)
@@ -344,7 +344,7 @@ public final class PaneToolbarView: NSView {
     /// sits on the pane's trailing control column in every pane.
     public var tabRowWidth: CGFloat {
         let allButtons = buttons + nativeButtons
-        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth }
+        let buttonWidth = allButtons.reduce(CGFloat.zero) { $0 + $1.preferredWidth } + PaneToolbarChangesSlot(pinnedCount: buttons.count, nativeItems: nativeItems).extraWidth(gap: Self.toolGap)
         let gaps = CGFloat(max(shownCount - 1, 0)) * Self.toolGap
         return buttonWidth + (zoomed ? 1 : 0) * Metrics.tabBarControlSide + gaps + Self.trailingGap
     }
@@ -442,8 +442,9 @@ public final class PaneToolbarView: NSView {
 
     /// The plan for buttons that must fit `room` points (the bar's width less its trailing gap).
     func foldPlan(room: CGFloat) -> FoldPlan {
-        Self.foldPlan(widths: (buttons + nativeButtons).map(\.preferredWidth), order: foldOrder, gap: Self.toolGap,
-                      fixed: zoomed ? Metrics.tabBarControlSide + Self.toolGap : 0, room: room)
+        let inputs = PaneToolbarChangesSlot(items: items, nativeItems: nativeItems, allButtons: buttons + nativeButtons)
+        return Self.foldPlan(widths: inputs.widths, order: inputs.order, gap: Self.toolGap,
+                             fixed: zoomed ? Metrics.tabBarControlSide + Self.toolGap : 0, room: room)
     }
 
     /// `widths` laid from the trailing end with `gap` between, after `fixed` points (Exit Zoom's slot): while they pass
@@ -486,39 +487,34 @@ public final class PaneToolbarView: NSView {
         let y = buttonTop
         appliedButtonTop = y
         let allButtons = buttons + nativeButtons
-        let widths = allButtons.map(\.preferredWidth)
+        let inputs = PaneToolbarChangesSlot(items: items, nativeItems: nativeItems, allButtons: allButtons)
         // One plan with tabRowWidth(fitting:): the folded buttons hide (the chat's "..." offers a page's tool, the tab
         // bar's right-click and the palette a pin), the one at the edge narrows, its glyph scaling down with its frame
         // (TitlebarBandButton `scaleProportionallyDown`) and fading (applyTint), as the web row's did.
-        let plan = foldPlan(room: bounds.width - Self.trailingGap)
-        var cursor = bounds.width - Self.trailingGap + PaneToolbarHeaderGlyph.nudge(allButtons, folded: plan.folded, zoomed: zoomed, side: side)
+        let plan = Self.foldPlan(widths: inputs.widths, order: inputs.order, gap: gap, fixed: zoomed ? side + gap : 0, room: bounds.width - Self.trailingGap)
+        let foldedButtons = inputs.foldedButtonIndices(plan.folded)
+        var cursor = bounds.width - Self.trailingGap + PaneToolbarHeaderGlyph.nudge(allButtons, folded: foldedButtons, zoomed: zoomed, side: side)
         zoomButton.frame = zoomFrame(trailing: bounds.width - Self.trailingGap)
         if zoomed { cursor -= side + gap }
         shrinkLeft = nil
-        for index in allButtons.indices.reversed() {
-            let button = allButtons[index]
-            if plan.folded.contains(index) {
-                button.isHidden = true
-                hideGlass(of: index)
+        for slotIndex in inputs.widths.indices.reversed() {
+            let buttonIndex = inputs.buttonIndex(forSlot: slotIndex)
+            if plan.folded.contains(slotIndex) {
+                if let index = buttonIndex { allButtons[index].isHidden = true; hideGlass(of: index) }
                 continue
             }
-            var width = widths[index], slot = widths[index] + gap
-            if plan.shrinking == index {
-                width = max(0, widths[index] - plan.shrink)
-                slot = max(0, slot - plan.shrink)
-                shrinkLeft = (index, max(0, 1 - plan.shrink / (widths[index] + gap)))
+            var width = inputs.widths[slotIndex], slot = width + gap
+            if plan.shrinking == slotIndex {
+                width = max(0, width - plan.shrink); slot = max(0, slot - plan.shrink)
+                if let index = buttonIndex { shrinkLeft = (index, max(0, 1 - plan.shrink / (inputs.widths[slotIndex] + gap))) }
             }
-            let x = cursor - width
+            guard let index = buttonIndex else { cursor -= slot; continue }
+            let button = allButtons[index], x = cursor - width
             // A button with no room left at all (nothing more can fold) hides instead of drawing over its neighbor.
             button.isHidden = width < 1 || x < 0
             button.frame = PaneToolbarHeaderGlyph.frame(button, x: max(0, x), y: y, width: max(1, width), row: side)
-            if index >= buttons.count {
-                let nativeIndex = index - buttons.count
-                if nativeGlassSurfaces.indices.contains(nativeIndex) {
-                    let surface = nativeGlassSurfaces[nativeIndex]
-                    surface.frame = button.frame
-                    surface.isHidden = button.isHidden
-                }
+            if index >= buttons.count, nativeGlassSurfaces.indices.contains(index - buttons.count) {
+                let surface = nativeGlassSurfaces[index - buttons.count]; surface.frame = button.frame; surface.isHidden = button.isHidden
             }
             cursor -= slot
         }

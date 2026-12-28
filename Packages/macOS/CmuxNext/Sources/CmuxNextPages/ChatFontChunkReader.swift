@@ -45,6 +45,13 @@ public nonisolated struct ChatFontChunkReader: Sendable {
                 return woff2
             }
         }
+        for archivedName in archivedChunkNames(in: base)
+        where matchesChunk(filename: archivedName, stem: stem) {
+            if let raw = PagePackedFile.read(base.appendingPathComponent(archivedName)),
+               let woff2 = extractWoff2(from: raw) {
+                return woff2
+            }
+        }
         return nil
     }
 
@@ -80,6 +87,42 @@ public nonisolated struct ChatFontChunkReader: Sendable {
                 || (byte >= 0x61 && byte <= 0x7A)
                 || (byte >= 0x30 && byte <= 0x39)
         }
+    }
+
+    private func archivedChunkNames(in resolvedDirectory: URL) -> [String] {
+        let archiveMagic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x31] // "CMUXPK01"
+        let headerSize = 12
+        let entrySize = 16
+        let archive = resolvedDirectory.appendingPathComponent(PagePackedFile.archiveName)
+            .standardizedFileURL.resolvingSymlinksInPath()
+        guard archive.deletingLastPathComponent().path == resolvedDirectory.path,
+              let mapped = try? Data(blockingContentsOf: archive, options: .mappedIfSafe) else { return [] }
+        return mapped.withUnsafeBytes { raw -> [String] in
+            let total = raw.count
+            guard total >= headerSize, let base = raw.baseAddress else { return [] }
+            for i in 0..<archiveMagic.count where raw[i] != archiveMagic[i] { return [] }
+            let count = UInt64(readLE32(raw, at: 8))
+            let tableEnd = UInt64(headerSize) + count * UInt64(entrySize)
+            guard count > 0, tableEnd <= UInt64(total) else { return [] }
+            var names: [String] = []
+            names.reserveCapacity(Int(count))
+            for i in 0..<Int(count) {
+                let rec = headerSize + i * entrySize
+                let nameOff = UInt64(readLE32(raw, at: rec))
+                let nameLen = UInt64(readLE32(raw, at: rec + 4))
+                guard nameOff >= tableEnd, nameOff + nameLen <= UInt64(total) else { return [] }
+                let bytes = UnsafeRawBufferPointer(start: base.advanced(by: Int(nameOff)), count: Int(nameLen))
+                names.append(String(decoding: bytes, as: UTF8.self))
+            }
+            return names
+        }
+    }
+
+    private func readLE32(_ raw: UnsafeRawBufferPointer, at offset: Int) -> UInt32 {
+        UInt32(raw[offset])
+            | (UInt32(raw[offset + 1]) << 8)
+            | (UInt32(raw[offset + 2]) << 16)
+            | (UInt32(raw[offset + 3]) << 24)
     }
 
     private func extractWoff2(from chunk: Data) -> Data? {

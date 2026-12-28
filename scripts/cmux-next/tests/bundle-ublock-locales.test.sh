@@ -17,7 +17,24 @@ printf '%s\n' "uBlock Origin 1.0 (https://github.com/gorhill/uBlock), GPL-3.0." 
   "Bundled libraries keep their own licenses." > "$tmp/src/SOURCE.txt"
 for locale in en en_GB de pt_BR zh_TW fi he eo no; do
   mkdir -p "$tmp/src/_locales/$locale"
-  echo '{}' > "$tmp/src/_locales/$locale/messages.json"
+  cat > "$tmp/src/_locales/$locale/messages.json" <<'JSON'
+{
+  "extName": {
+    "message": "uBlock₀",
+    "description": "translator note dropped in bundle"
+  },
+  "greeting": {
+    "message": "Hello $USER$",
+    "description": "greeting with placeholder",
+    "placeholders": {
+      "user": {
+        "content": "$1",
+        "example": "Alice"
+      }
+    }
+  }
+}
+JSON
 done
 
 urlhaus_rel="assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt"
@@ -25,6 +42,29 @@ mkdir -p "$tmp/src/$(dirname "$urlhaus_rel")"
 printf '%s\n' "! Title: Online Malicious URL Blocklist" "! Expires: 12 hours (update frequency)" \
   "1.2.3.4" "||raw.githubusercontent.com/evil/payload.exe" "! a later comment" > "$tmp/src/$urlhaus_rel"
 echo "license" > "$tmp/src/$(dirname "$urlhaus_rel")/LICENSE.md"
+
+psl_rel="assets/thirdparties/publicsuffix.org/list/effective_tld_names.dat"
+mkdir -p "$tmp/src/$(dirname "$psl_rel")"
+cat > "$tmp/src/$psl_rel" <<'PSL'
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0.
+// VERSION: 2026-11-14_18-45-38_UTC
+
+// ===BEGIN ICANN DOMAINS===
+
+// ac : http://nic.ac/rules.htm
+ac
+com.ac // inline comment
+*.ck
+!www.ck
+
+// ===END ICANN DOMAINS===
+
+// ===BEGIN PRIVATE DOMAINS===
+// Submitted by Example
+github.io
+// ===END PRIVATE DOMAINS===
+PSL
 
 mkdir -p "$tmp/src/js/wasm" "$tmp/src/img/flags-of-the-world" "$tmp/src/lib/lz4"
 cat > "$tmp/src/js/i18n.js" <<'JS'
@@ -88,3 +128,44 @@ TARGET_BUILD_DIR="$tmp/build" WRAPPER_NAME=cmux.app "$tmp/scripts/bundle-ublock.
 kept_flags_fc="$(cd "$dest/img/flags-of-the-world" && ls | tr '\n' ' ')"
 [[ "$kept_flags_fc" == "README de.png fr.png us.png xx.png zz.png " ]] || { echo "FAIL: fail-closed flags $kept_flags_fc" >&2; exit 1; }
 echo "ok bundle-ublock prunes unreferenced flags and compiled-to-wasm .wat sources"
+
+# Kept _locales/*/messages.json omit translator-only "description" and whitespace while
+# preserving message text (including UTF-8), placeholders, and the cached source copy.
+python3 -I - "$dest/_locales/en/messages.json" "$tmp/src/_locales/en/messages.json" <<'CHECK_PY'
+import json, sys
+bundled_raw = open(sys.argv[1], "rb").read()
+src_raw = open(sys.argv[2], "rb").read()
+assert b"\n" not in bundled_raw, "bundled messages.json should be single-line compact JSON"
+assert b"translator note" not in bundled_raw, "description leaked into bundled messages.json"
+assert b"translator note" in src_raw, "cached source messages.json was modified"
+assert "uBlock₀".encode("utf-8") in bundled_raw, "UTF-8 message text was mangled or escaped"
+data = json.loads(bundled_raw.decode("utf-8"))
+assert data == {
+    "extName": {"message": "uBlock₀"},
+    "greeting": {
+        "message": "Hello $USER$",
+        "placeholders": {"user": {"content": "$1", "example": "Alice"}},
+    },
+}, f"unexpected bundled locale payload: {data!r}"
+CHECK_PY
+
+# effective_tld_names.dat preserves MPL header, ===BEGIN/===END markers, and all rules
+# while stripping non-header // comments, inline comments, and blank lines.
+psl_dest="$dest/$psl_rel"
+grep -q "^// This Source Code Form is subject to the terms of the Mozilla Public$" "$psl_dest" || { echo "FAIL: PSL MPL header lost" >&2; exit 1; }
+grep -q "^// VERSION: 2026-11-14_18-45-38_UTC$" "$psl_dest" || { echo "FAIL: PSL VERSION lost" >&2; exit 1; }
+grep -q "^// ===BEGIN ICANN DOMAINS===$" "$psl_dest" || { echo "FAIL: PSL BEGIN ICANN marker lost" >&2; exit 1; }
+grep -q "^// ===END ICANN DOMAINS===$" "$psl_dest" || { echo "FAIL: PSL END ICANN marker lost" >&2; exit 1; }
+grep -q "^// ===BEGIN PRIVATE DOMAINS===$" "$psl_dest" || { echo "FAIL: PSL BEGIN PRIVATE marker lost" >&2; exit 1; }
+grep -q "^// ===END PRIVATE DOMAINS===$" "$psl_dest" || { echo "FAIL: PSL END PRIVATE marker lost" >&2; exit 1; }
+grep -q "^com\.ac$" "$psl_dest" || { echo "FAIL: PSL inline comment not stripped cleanly" >&2; exit 1; }
+grep -q "^\*\.ck$" "$psl_dest" || { echo "FAIL: PSL wildcard rule lost" >&2; exit 1; }
+grep -q "^!www\.ck$" "$psl_dest" || { echo "FAIL: PSL exception rule lost" >&2; exit 1; }
+grep -q "^github\.io$" "$psl_dest" || { echo "FAIL: PSL private rule lost" >&2; exit 1; }
+! grep -q "nic\.ac" "$psl_dest" || { echo "FAIL: PSL prose comment kept" >&2; exit 1; }
+! grep -q "Submitted by Example" "$psl_dest" || { echo "FAIL: PSL private prose comment kept" >&2; exit 1; }
+! grep -q "^$" "$psl_dest" || { echo "FAIL: PSL blank line kept" >&2; exit 1; }
+grep -q "nic\.ac" "$tmp/src/$psl_rel" || { echo "FAIL: cached source PSL was modified" >&2; exit 1; }
+grep -q "^cmux changes (2026-12-28): 5 kept _locales/\*/messages\.json catalogs omit translator-only" "$dest/SOURCE.txt" || { echo "FAIL: SOURCE.txt missing 2026-12-28 locale/PSL notice" >&2; exit 1; }
+[[ "$out" == *"5 locale catalogs compacted, public suffix list comments stripped"* ]] || { echo "FAIL: output missing compaction summary: $out" >&2; exit 1; }
+echo "ok bundle-ublock compacts kept locales and strips PSL comments"

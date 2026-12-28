@@ -113,7 +113,10 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
               url.host?.lowercased() == AgentPaneSource.bundledHost
         else { return nil }
         let components = url.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
+        guard let last = components.last,
+              last != PagePackedFile.archiveName,
+              !last.hasSuffix(PagePackedFile.suffix),
+              !components.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let file = components.reduce(base) { $0.appendingPathComponent($1) }.standardizedFileURL.resolvingSymlinksInPath()
         guard file.path.hasPrefix(base.path + "/") else { return nil }

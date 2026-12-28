@@ -1,3 +1,4 @@
+import { useFrameKeys } from "./frameKeys";
 // The Agent Activity frame viewer: every screenshot the helper kept for a session, in order, one at
 // a time. Previous and Next (and Left / Right, Home / End) step through them; the bar names the step
 // that made the frame, its time and the position ("4 of 12"); the filmstrip under it shows every
@@ -47,24 +48,6 @@ export const FrameLoaderProvider = FrameLoaderContext.Provider;
 
 /** The frame step a key asks for: Left / Right one frame, Home / End the first or last; undefined for
  * any other key or a chord (those belong to the host). */
-export function frameKeyStep(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">) {
-  if (event.metaKey || event.ctrlKey || event.altKey) return undefined;
-  if (event.key === "ArrowLeft") return -1;
-  if (event.key === "ArrowRight") return 1;
-  if (event.key === "Home") return -Infinity;
-  if (event.key === "End") return Infinity;
-  return undefined;
-}
-
-/** A key typed into a field, or one a control uses to move inside itself, is not a frame step. */
-function ownsArrows(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (target instanceof HTMLElement && target.isContentEditable) return true;
-  return (
-    target.closest("input, textarea, select, [role=toolbar], [role=radiogroup], [role=listbox], [role=menu]") !== null
-  );
-}
-
 const timeFormat = intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
 export const frameTime = (event: ActivityEvent) => timeFormat.format(event.time);
 
@@ -80,38 +63,6 @@ function useInView(): [(element: Element | null) => void, boolean] {
     });
   }, [element]);
   return [setElement, inView];
-}
-
-/** Left / Right (Home / End) step the shown frames wherever focus is not in a field or a control that
- * moves with the arrows: in the split layout and in the dialog over the timeline or grid alike (only
- * one viewer is ever shown). F turns Full Screen on or off and Escape leaves it. A chord stays the
- * host's. */
-function useFrameKeys(step: (delta: number) => void, full: boolean, setFull: ((on: boolean) => void) | undefined) {
-  const latest = useRef({ step, full, setFull });
-  latest.current = { step, full, setFull };
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || ownsArrows(event.target)) return;
-      const chord = event.metaKey || event.ctrlKey || event.altKey;
-      const { setFull } = latest.current;
-      if (!chord && setFull && (event.key === "f" || event.key === "F")) {
-        event.preventDefault();
-        setFull(!latest.current.full);
-        return;
-      }
-      if (!chord && event.key === "Escape" && latest.current.full) {
-        event.preventDefault();
-        setFull?.(false);
-        return;
-      }
-      const delta = frameKeyStep(event);
-      if (delta === undefined) return;
-      event.preventDefault();
-      latest.current.step(delta);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 }
 
 /** A frame's image while `enabled`; dropped again when it is not (out of view). */

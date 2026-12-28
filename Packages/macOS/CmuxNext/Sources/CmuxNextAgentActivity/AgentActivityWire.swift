@@ -167,6 +167,31 @@ nonisolated enum AgentActivityWire {
     private static func int(_ value: Any?) -> Int { (value as? NSNumber)?.intValue ?? 0 }
 
     private static func nonEmpty(_ value: Any?) -> String? { (value as? String).flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// One decoded line of an `activity_subscribe` stream, built off the main actor on the socket queue.
+    enum SubscriptionEvent: Sendable {
+        case unreachable
+        case sessions([AgentActivitySession])
+        case events(String)
+        case other
+
+        static func decode(_ line: Data, machine: String, machineName: String) -> SubscriptionEvent? {
+            guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+            guard reply["ok"] as? Bool == true, let result = reply["result"] as? [String: Any] else {
+                return .unreachable
+            }
+            switch result["type"] as? String {
+            case "sessions":
+                let rows = result["sessions"] as? [[String: Any]] ?? []
+                return .sessions(rows.compactMap { AgentActivityWire.session($0, machine: machine, machineName: machineName) })
+            case "events":
+                if let session = result["session"] as? String { return .events(session) }
+                return .other
+            default:
+                return .other
+            }
+        }
+    }
 }
 
 private extension String {

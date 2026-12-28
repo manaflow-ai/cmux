@@ -399,7 +399,17 @@ export function useStripReorder(
       press = undefined;
     };
     const key = (event: KeyboardEvent) => {
-      if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (
+        !event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+      )
+        return;
       const id = idOf(slotOf(event.target));
       const { ids: order, onReorder: reorder } = live.current;
       if (!id || !reorder) return;
