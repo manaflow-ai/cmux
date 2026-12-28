@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52303143718",
+  "recorded_at": "2026-12-28T13:33:45Z",
+  "reason": "cmux-tui 503650a959e1 changes the image's cmux-tui (pinned cd2ee506a619)",
+  "dry_run": false,
+  "cmux_tui": "503650a959e1c723fe54cefbf8b78588614032ef",
+  "fixes": [
+    {
+      "sha": "503650a959e1c723fe54cefbf8b78588614032ef",
+      "mergedAt": "2026-12-28T05:02:07-08:00",
+      "subject": "perf(cmux-session-cloud): zero-alloc transcript path matching, single-pass pass() stats, and pre-sized root trees (#90597)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T13:33:45Z",
+    "snapshot_id": "sh-818e3130028748989ebad5b12e1f20df",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52303143718): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2775255ccfd82e691fcd3e887b1e72786eeb3dce",
+    "image": "cloud-native-auto-503650a9-52303143718-1",
+    "revision": "ci-52303143718-1",
+    "at": "2026-12-28T13:33:45Z"
+  },
+  "rolled_back": false
+}
