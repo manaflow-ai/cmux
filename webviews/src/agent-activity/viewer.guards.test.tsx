@@ -3,7 +3,7 @@ import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { settleReact } from "../../test/support/domTeardown";
-import { frameKeyStep, useFrameKeys } from "./viewer";
+import { frameKeyStep, useFrameKeys } from "./frameKeys";
 
 const scope = globalThis as Record<string, unknown>;
 let dom: JSDOM;
