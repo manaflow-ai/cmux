@@ -373,8 +373,8 @@ fn format_table_for_peer_renders_peer_header_and_preserves_local_output() {
         usage: None,
     };
     assert_eq!(
-        format_table_for_peer(&[row.clone()], false, None),
-        format_table(&[row.clone()], false)
+        format_table_for_peer(std::slice::from_ref(&row), false, None),
+        format_table(std::slice::from_ref(&row), false)
     );
     let peer_lines = format_table_for_peer(&[row], false, Some("leo-home"));
     assert_eq!(peer_lines[0], "Accounts on leo-home:");
