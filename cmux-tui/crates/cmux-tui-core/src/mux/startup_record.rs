@@ -109,6 +109,7 @@ impl Mux {
         let (workspaces, surfaces) =
             self.with_state(|state| (state.workspaces.len(), state.surfaces.len()));
         log.started(StartInfo {
+            version: crate::release::distribution_version(),
             session_hash: session_dir
                 .file_name()
                 .and_then(|name| name.to_str())

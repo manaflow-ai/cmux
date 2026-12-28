@@ -5,7 +5,6 @@
 .cargo/**
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/PublicSuffixList.dat
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 Resources/cmux-cli-path/bash/agent-shims.bash
@@ -485,6 +484,8 @@ cmux-tui/crates/cmux-tui-git/src/**
 cmux-tui/crates/cmux-tui-hooks/Cargo.toml
 cmux-tui/crates/cmux-tui-hooks/assets/**
 cmux-tui/crates/cmux-tui-hooks/src/**
+cmux-tui/crates/cmux-tui-hosts/Cargo.toml
+cmux-tui/crates/cmux-tui-hosts/src/**
 cmux-tui/crates/cmux-tui-image-paste/Cargo.toml
 cmux-tui/crates/cmux-tui-image-paste/src/**
 cmux-tui/crates/cmux-tui-lib/Cargo.toml
