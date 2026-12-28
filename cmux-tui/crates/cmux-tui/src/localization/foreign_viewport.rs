@@ -26,8 +26,12 @@ impl ForeignViewportMessages {
     }
 }
 
-pub(super) const ENGLISH: ForeignViewportMessages =
-    ForeignViewportMessages { terminal_grid: "terminal grid" };
+#[rustfmt::skip]
+pub(super) fn english() -> ForeignViewportMessages {
+    cmux_embed::packed_struct!(ForeignViewportMessages { terminal_grid: "terminal grid" })
+}
 
-pub(super) const JAPANESE: ForeignViewportMessages =
-    ForeignViewportMessages { terminal_grid: "端末グリッド" };
+#[rustfmt::skip]
+pub(super) fn japanese() -> ForeignViewportMessages {
+    cmux_embed::packed_struct!(ForeignViewportMessages { terminal_grid: "端末グリッド" })
+}

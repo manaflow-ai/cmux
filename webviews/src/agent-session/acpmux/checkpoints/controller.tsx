@@ -3,6 +3,7 @@ import { CheckpointClient, type CheckpointClientOptions, type CheckpointClientSt
 import type { CheckpointTarget } from "./protocol";
 import { CheckpointReview } from "./Review";
 import type { CheckpointStrings } from "./strings";
+import { useSessionScopedState } from "../useSessionScopedState";
 
 /** The client state's fields the pane reads (the rest, `target` and `capabilities`, only the client does). */
 const REVIEW_FIELDS = ["supported", "error", "record", "list", "busy", "pending"] as const;
@@ -46,8 +47,15 @@ export function useCheckpoints({
     return kept;
   }, [client]);
   const state = useSyncExternalStore(subscribe, read);
-  const [open, setOpen] = useState(false);
-  const [copyError, setCopyError] = useState(false);
+  const cwd = target?.cwd;
+  const sessionId = target?.sessionId;
+  const hostKind = target?.hostKind;
+  const currentTarget = useMemo(() => (cwd ? { cwd, sessionId, hostKind } : undefined), [cwd, sessionId, hostKind]);
+  const targetKey = currentTarget
+    ? `${currentTarget.cwd}\0${currentTarget.sessionId ?? ""}\0${currentTarget.hostKind ?? ""}`
+    : "";
+  const [open, setOpen] = useSessionScopedState(targetKey, false);
+  const [copyError, setCopyError] = useSessionScopedState(targetKey, false);
   const mountedRef = useRef(true);
   const copySeqRef = useRef(0);
   useEffect(() => {
@@ -57,15 +65,9 @@ export function useCheckpoints({
       copySeqRef.current += 1;
     };
   }, []);
-  const cwd = target?.cwd;
-  const sessionId = target?.sessionId;
-  const hostKind = target?.hostKind;
-  const currentTarget = useMemo(() => (cwd ? { cwd, sessionId, hostKind } : undefined), [cwd, sessionId, hostKind]);
   useEffect(() => {
     client.select(currentTarget);
     copySeqRef.current += 1;
-    setOpen(false);
-    setCopyError(false);
   }, [client, currentTarget]);
   // Mount and reconnect are the only capability reads. There is no catalog fetch or polling.
   useEffect(() => {
@@ -90,7 +92,7 @@ export function useCheckpoints({
           await client.list({ include_candidates: true });
       })(),
     );
-  }, [client]);
+  }, [client, setCopyError, setOpen]);
   const error = state.error;
   const message = copyError
     ? strings.failed

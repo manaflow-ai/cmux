@@ -13,6 +13,7 @@
 
 use crate::page_request::prefix;
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
@@ -65,20 +66,37 @@ fn rows(value: Option<&Value>) -> Option<Vec<&Map<String, Value>>> {
 
 /// The canonical form two Swift strings compare equal under.
 fn canonical(text: &str) -> String {
-    text.nfc().collect()
+    if text.is_ascii() { text.to_owned() } else { text.nfc().collect() }
+}
+
+fn canonical_cow(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() { Cow::Borrowed(text) } else { Cow::Owned(text.nfc().collect()) }
 }
 
 /// Swift `text == literal` for an ASCII `literal`.
 fn is(text: &str, literal: &str) -> bool {
-    text.nfc().eq(literal.chars())
+    if text.is_ascii() { text == literal } else { text.nfc().eq(literal.chars()) }
+}
+
+/// Swift `upper(text) == literal` for an uppercase ASCII `literal`.
+fn is_upper(text: &str, literal: &str) -> bool {
+    if text.is_ascii() { text.eq_ignore_ascii_case(literal) } else { is(&upper(text), literal) }
 }
 
 fn lower(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.chars().flat_map(char::to_lowercase).collect()
+    }
 }
 
 fn upper(text: &str) -> String {
-    text.chars().flat_map(char::to_uppercase).collect()
+    if text.is_ascii() {
+        text.to_ascii_uppercase()
+    } else {
+        text.chars().flat_map(char::to_uppercase).collect()
+    }
 }
 
 /// Swift `text.hasPrefix("https://") && !text.contains(where: \.isWhitespace)`.
@@ -117,25 +135,48 @@ pub fn identity(check: &Map<String, Value>) -> String {
     format!("{workflow}\u{0}{}", name(check))
 }
 
+/// A check run's raw `conclusion` or commit status `state` before uppercasing.
+fn raw_conclusion(check: &Map<String, Value>) -> &str {
+    string(check.get("conclusion")).or_else(|| string(check.get("state"))).unwrap_or("")
+}
+
 /// A check run's `conclusion` or a commit status's `state`, upper-cased.
 pub fn conclusion_of(check: &Map<String, Value>) -> String {
-    upper(string(check.get("conclusion")).or_else(|| string(check.get("state"))).unwrap_or(""))
+    upper(raw_conclusion(check))
 }
 
 /// One check's outcome: `passed`, `failed` or `pending`.
 pub fn outcome(check: &Map<String, Value>) -> &'static str {
     if let Some(status) = string(check.get("status"))
-        && !is(&upper(status), "COMPLETED")
+        && !is_upper(status, "COMPLETED")
     {
         return "pending";
     }
-    let conclusion = conclusion_of(check);
-    if ["SUCCESS", "SKIPPED", "NEUTRAL"].iter().any(|l| is(&conclusion, l)) {
-        "passed"
-    } else if ["PENDING", "EXPECTED", "STALE", ""].iter().any(|l| is(&conclusion, l)) {
-        "pending"
+    let raw = raw_conclusion(check);
+    if raw.is_ascii() {
+        if raw.eq_ignore_ascii_case("SUCCESS")
+            || raw.eq_ignore_ascii_case("SKIPPED")
+            || raw.eq_ignore_ascii_case("NEUTRAL")
+        {
+            "passed"
+        } else if raw.is_empty()
+            || raw.eq_ignore_ascii_case("PENDING")
+            || raw.eq_ignore_ascii_case("EXPECTED")
+            || raw.eq_ignore_ascii_case("STALE")
+        {
+            "pending"
+        } else {
+            "failed"
+        }
     } else {
-        "failed"
+        let conclusion = upper(raw);
+        if ["SUCCESS", "SKIPPED", "NEUTRAL"].iter().any(|l| is(&conclusion, l)) {
+            "passed"
+        } else if ["PENDING", "EXPECTED", "STALE", ""].iter().any(|l| is(&conclusion, l)) {
+            "pending"
+        } else {
+            "failed"
+        }
     }
 }
 
@@ -143,21 +184,23 @@ pub fn outcome(check: &Map<String, Value>) -> &'static str {
 /// workflow's newest, and every context of no run.
 pub fn latest_runs(rollup: &[&Map<String, Value>]) -> Vec<usize> {
     let mut newest: BTreeMap<String, i64> = BTreeMap::new();
+    let mut parsed: Vec<Option<(String, i64)>> = Vec::with_capacity(rollup.len());
     for check in rollup {
         if let Some((workflow, run)) = run_of(check) {
-            let slot = newest.entry(canonical(&workflow)).or_insert(run);
+            let key = canonical(&workflow);
+            let slot = newest.entry(key.clone()).or_insert(run);
             *slot = (*slot).max(run);
+            parsed.push(Some((key, run)));
+        } else {
+            parsed.push(None);
         }
     }
-    (0..rollup.len())
-        .filter(|&i| {
-            let Some(check) = rollup.get(i) else { return false };
-            match run_of(check) {
-                None => true,
-                Some((workflow, run)) => {
-                    run >= newest.get(&canonical(&workflow)).copied().unwrap_or(run)
-                }
-            }
+    parsed
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, entry)| match entry {
+            None => Some(i),
+            Some((key, run)) => (run >= newest.get(&key).copied().unwrap_or(run)).then_some(i),
         })
         .collect()
 }
@@ -169,7 +212,7 @@ pub fn failing(rollup: &[&Map<String, Value>]) -> Vec<String> {
     let mut out = Vec::new();
     for i in latest_runs(rollup) {
         let Some(check) = rollup.get(i) else { continue };
-        if outcome(check) == "failed" && !is(&conclusion_of(check), "CANCELLED") {
+        if outcome(check) == "failed" && !is_upper(raw_conclusion(check), "CANCELLED") {
             let id = identity(check);
             if seen.insert(canonical(&id)) {
                 out.push(id);
@@ -192,33 +235,48 @@ fn supersession_key(check: &Map<String, Value>) -> Option<(String, i64)> {
     if workflow.is_empty() || event.is_empty() || !check.get("name").is_some_and(Value::is_string) {
         return None;
     }
-    Some((canonical(&format!("{workflow}\u{0}{event}\u{0}{}", name(check))), run))
+    let check_name = name(check);
+    let mut raw = String::with_capacity(workflow.len() + 1 + event.len() + 1 + check_name.len());
+    raw.push_str(&workflow);
+    raw.push('\u{0}');
+    raw.push_str(event);
+    raw.push('\u{0}');
+    raw.push_str(check_name);
+    let key = if raw.is_ascii() { raw } else { raw.nfc().collect() };
+    Some((key, run))
 }
 
 /// The indices of `rollup` that Swift `counted(_:)` keeps: skipped contexts dropped, then
 /// every run a newer run of the same workflow, event and name proves superseded.
 pub fn counted(rollup: &[&Map<String, Value>]) -> Vec<usize> {
-    let ran: Vec<usize> = (0..rollup.len())
-        .filter(|&i| rollup.get(i).is_some_and(|c| !is(&conclusion_of(c), "SKIPPED")))
-        .collect();
     let mut newest: BTreeMap<String, i64> = BTreeMap::new();
-    for check in ran.iter().filter_map(|&i| rollup.get(i)) {
-        if let Some((key, run)) = supersession_key(check) {
-            let slot = newest.entry(key).or_insert(run);
-            *slot = (*slot).max(run);
+    let mut ran: Vec<(usize, Option<(String, i64)>)> = Vec::with_capacity(rollup.len());
+    for (i, check) in rollup.iter().enumerate() {
+        if is_upper(raw_conclusion(check), "SKIPPED") {
+            continue;
         }
+        let key_run = supersession_key(check);
+        if let Some((key, run)) = &key_run {
+            if let Some(slot) = newest.get_mut(key.as_str()) {
+                *slot = (*slot).max(*run);
+            } else {
+                newest.insert(key.clone(), *run);
+            }
+        }
+        ran.push((i, key_run));
     }
     ran.into_iter()
-        .filter(|&i| match rollup.get(i).and_then(|c| supersession_key(c)) {
-            None => true,
-            Some((key, run)) => run >= newest.get(&key).copied().unwrap_or(run),
+        .filter_map(|(i, key_run)| match key_run {
+            None => Some(i),
+            Some((key, run)) => (run >= newest.get(&key).copied().unwrap_or(run)).then_some(i),
         })
         .collect()
 }
 
 /// Swift `Set<String>.contains` over canonical forms.
 fn on_base(set: &BTreeSet<String>, check: &Map<String, Value>) -> bool {
-    set.contains(&canonical(&identity(check)))
+    let id = identity(check);
+    set.contains(canonical_cow(&id).as_ref())
 }
 
 /// Swift `checkList(_:failingOnBase:)`: failed first, then pending, passed, at most
@@ -253,25 +311,37 @@ pub fn check_list(rollup: &[&Map<String, Value>], base: &BTreeSet<String>) -> Ve
 
 /// Swift `checks(_:failingOnBase:)`.
 pub fn checks(rollup: &[&Map<String, Value>], base: &BTreeSet<String>) -> Value {
-    let outcomes: Vec<&str> = rollup.iter().map(|c| outcome(c)).collect();
-    let state = if outcomes.is_empty() {
+    let mut has_failed = false;
+    let mut has_pending = false;
+    let mut passed = 0usize;
+    let mut on = 0usize;
+    let check_base = !base.is_empty();
+    for check in rollup {
+        match outcome(check) {
+            "failed" => {
+                has_failed = true;
+                if check_base && on_base(base, check) {
+                    on += 1;
+                }
+            }
+            "pending" => has_pending = true,
+            "passed" => passed += 1,
+            _ => {}
+        }
+    }
+    let state = if rollup.is_empty() {
         "none"
-    } else if outcomes.contains(&"failed") {
+    } else if has_failed {
         "failing"
-    } else if outcomes.contains(&"pending") {
+    } else if has_pending {
         "pending"
     } else {
         "passing"
     };
-    let on = if base.is_empty() {
-        0
-    } else {
-        rollup.iter().filter(|c| outcome(c) == "failed" && on_base(base, c)).count()
-    };
     json!({
         "state": state,
-        "passed": outcomes.iter().filter(|o| **o == "passed").count(),
-        "total": outcomes.len(),
+        "passed": passed,
+        "total": rollup.len(),
         "failingOnBase": on,
     })
 }

@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDesignTokens
 import CmuxNextHibernation
