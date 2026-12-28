@@ -207,8 +207,6 @@ mod mcp;
 #[cfg(unix)]
 #[path = "../mcp_code_runtime.rs"]
 mod mcp_code_runtime;
-#[path = "../mcp_hub.rs"]
-mod mcp_hub;
 #[path = "../memory_edit.rs"]
 mod memory_edit;
 #[path = "../memory_rebuild_dedupe.rs"]

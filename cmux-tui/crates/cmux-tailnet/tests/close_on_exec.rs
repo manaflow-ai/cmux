@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 use cmux_tailnet::{Node, NodeConfig};
 
-const NAME: &str = "spawned_processes_do_not_inherit_libtailscale_sockets";
+const NAME: &str = "close_on_exec::spawned_processes_do_not_inherit_libtailscale_sockets";
 
 /// The sockets `pid` holds: (fd, `socket:[inode]`), from `/proc/<pid>/fd`.
 fn sockets(pid: &str) -> Vec<(i32, String)> {
