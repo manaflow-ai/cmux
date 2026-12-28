@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52280205917",
+  "recorded_at": "2026-12-28T11:05:30Z",
+  "reason": "cmux-tui 19c058c007be changes the image's cmux-tui (pinned 854c6f94e127)",
+  "dry_run": false,
+  "cmux_tui": "19c058c007be0d6570026b892717a078921eedb7",
+  "fixes": [
+    {
+      "sha": "b73667b1fc46fe3506137947807c42e5ca3fbc29",
+      "mergedAt": "2026-12-28T02:30:43-08:00",
+      "subject": "perf(cmux-web-route): prefilter regex scans, single-pass zero-alloc query/path parsing, and zero-alloc route resolution (#90544)"
+    },
+    {
+      "sha": "905aaa1095efd1ea0cbd460cf19e6cf5c82bb7c4",
+      "mergedAt": "2026-12-28T02:29:14-08:00",
+      "subject": "perf(bundle): add cmux_embed::packed_struct! and pack top 18 cmux-tui localization catalogs (Wave 56) (#90492)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T11:05:30Z",
+    "snapshot_id": "sh-5ee535817cf348c5a669479a4f376251",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52280205917): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3f62eca5ec95f18ba7089c96bcd452d609023c7e",
+    "image": "cloud-native-auto-19c058c0-52280205917-1",
+    "revision": "ci-52280205917-1",
+    "at": "2026-12-28T11:05:30Z"
+  },
+  "rolled_back": false
+}
