@@ -61,17 +61,90 @@ pub(crate) async fn tail(
     }
 }
 
-/// Collect a non-following tail snapshot for one session (used by multi-session batch `acpmux tail`).
-pub(crate) async fn collect_tail(
+/// Stream a non-following tail snapshot for one session directly to stdout (one page at a time,
+/// O(1) memory, stopping immediately on broken pipe).
+pub(crate) async fn stream_snapshot(
     client: &Arc<Client>,
     key: &str,
     last: u64,
     since: Option<String>,
     suppress_reads: bool,
-) -> Result<(String, Vec<Value>)> {
+) -> Result<Flow> {
     let id = resolve_id(client, &expand_session_key(key)?).await?;
-    let mut buf: Vec<u8> = Vec::new();
-    let mut out = Out::new(&id, suppress_reads, &mut buf);
+    let mut out = Out::new(&id, suppress_reads, io::stdout());
+    match since {
+        Some(cursor) if cursor == "seen" => stream_seen(client, &id, &mut out).await,
+        Some(cursor) => {
+            let seq = parse_cursor(&cursor, &id)?;
+            stream_after(client, &id, seq, None, |page| out.events(page)).await
+        }
+        None => stream_last(client, &id, last, &mut out).await,
+    }
+}
+
+/// Line-oriented `Write` sink that parses each JSON line directly into `Vec<Value>` while enforcing
+/// a strict byte budget (signalling `BrokenPipe` -> `Flow::Stop` so paging stops immediately).
+pub(crate) struct BoundedEventSink {
+    events: Vec<Value>,
+    pending: Vec<u8>,
+    used_bytes: usize,
+    max_bytes: usize,
+    truncated: bool,
+}
+
+impl BoundedEventSink {
+    pub(crate) fn new(max_bytes: usize) -> Self {
+        Self { events: Vec::new(), pending: Vec::new(), used_bytes: 0, max_bytes, truncated: false }
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<Value>, usize, bool) {
+        (self.events, self.used_bytes, self.truncated)
+    }
+}
+
+impl Write for BoundedEventSink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.truncated {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "tail byte budget reached"));
+        }
+        if self.used_bytes.saturating_add(buf.len()) > self.max_bytes {
+            self.truncated = true;
+            self.pending.clear();
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "tail byte budget reached"));
+        }
+        self.used_bytes = self.used_bytes.saturating_add(buf.len());
+        self.pending.extend_from_slice(buf);
+        while let Some(pos) = self.pending.iter().position(|&b| b == b'\n') {
+            let line_bytes: Vec<u8> = self.pending.drain(..=pos).collect();
+            let line = std::str::from_utf8(&line_bytes)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+                .trim();
+            if !line.is_empty() {
+                let value: Value = serde_json::from_str(line)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+                self.events.push(value);
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Collect a bounded non-following tail snapshot for one session (used by batch `acpmux tail --json`).
+/// Stops paging immediately via `Flow::Stop` if `max_bytes` is reached; returns `(id, events, bytes_used, truncated)`.
+pub(crate) async fn collect_tail_bounded(
+    client: &Arc<Client>,
+    key: &str,
+    last: u64,
+    since: Option<String>,
+    suppress_reads: bool,
+    max_bytes: usize,
+) -> Result<(String, Vec<Value>, usize, bool)> {
+    let id = resolve_id(client, &expand_session_key(key)?).await?;
+    let mut out = Out::new(&id, suppress_reads, BoundedEventSink::new(max_bytes));
     match since {
         Some(cursor) if cursor == "seen" => {
             stream_seen(client, &id, &mut out).await?;
@@ -84,15 +157,8 @@ pub(crate) async fn collect_tail(
             stream_last(client, &id, last, &mut out).await?;
         }
     }
-    let text = String::from_utf8(buf)?;
-    let mut events = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if !trimmed.is_empty() {
-            events.push(serde_json::from_str(trimmed)?);
-        }
-    }
-    Ok((id, events))
+    let (events, used, truncated) = out.into_writer().into_parts();
+    Ok((id, events, used, truncated))
 }
 
 async fn run(
@@ -285,6 +351,10 @@ impl<W: Write> Out<W> {
             printed_seq: 0,
             w,
         }
+    }
+
+    pub(crate) fn into_writer(self) -> W {
+        self.w
     }
 
     /// Writes a page's events; [`Flow::Stop`] once the output is gone.
