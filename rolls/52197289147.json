@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52197289147",
+  "recorded_at": "2026-12-28T01:11:50Z",
+  "reason": "cmux-tui 4fe401013fd5 changes the image's cmux-tui (pinned b1d848d594a9)",
+  "dry_run": false,
+  "cmux_tui": "4fe401013fd51cc9e011adb533a58e4eea88d17b",
+  "fixes": [
+    {
+      "sha": "ce8f586b16c5aa3c2b25bc3f4a57426377592046",
+      "mergedAt": "2026-12-28T00:18:36Z",
+      "subject": "perf(bundle): consolidate pages/__shared/*.deflate into indexed chunks.pack (-1,284 KiB APFS) (#90246)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T01:11:50Z",
+    "snapshot_id": "sh-4c00eee7a6194648952c7cc4de63267f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52197289147): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b738cccb50aba7eaaf5bf02c9b2305e44e69baf5",
+    "image": "cloud-native-auto-4fe40101-52197289147-1",
+    "revision": "ci-52197289147-1",
+    "at": "2026-12-28T01:11:50Z"
+  },
+  "rolled_back": false
+}
