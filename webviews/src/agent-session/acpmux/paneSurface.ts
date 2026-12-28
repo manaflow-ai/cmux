@@ -64,6 +64,7 @@ export function useEscapeToDismiss(enabled: boolean, onDismiss: () => void, opti
   }, [onDismiss]);
   useEffect(() => {
     if (!enabled) return;
+    let active = true;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // During IME composition Escape cancels the composition, and closes nothing.
@@ -79,12 +80,15 @@ export function useEscapeToDismiss(enabled: boolean, onDismiss: () => void, opti
         return;
       }
       queueMicrotask(() => {
-        if (event.defaultPrevented) return;
+        if (!active || event.defaultPrevented) return;
         event.preventDefault();
         latest.current();
       });
     };
     document.addEventListener("keydown", onKey, options.capture);
-    return () => document.removeEventListener("keydown", onKey, options.capture);
+    return () => {
+      active = false;
+      document.removeEventListener("keydown", onKey, options.capture);
+    };
   }, [enabled, options.capture]);
 }
