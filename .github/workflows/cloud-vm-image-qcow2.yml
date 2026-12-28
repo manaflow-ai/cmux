@@ -5,7 +5,7 @@ run-name: Cloud VM image qcow2 ${{ inputs.run_id || 'registration' }}
 # roll it shared the roll's single concurrency group (cancel-in-progress: false), so a queued grant job (23 min on
 # cmux-linux) or a 75-minute export blocked every newer roll after the roll itself had promoted and reported.
 # Here it starts when a roll completes, reads the candidate and revision the roll's bake uploaded, and runs only when
-# the roll's promote job succeeded. Its own group holds only the next export, never a roll.
+# the roll's promote job succeeded. Ordinary exports share one pending slot and never block a roll.
 
 # Started by the roll (cloud-vm-image-roll.yml qcow2-dispatch) once its promote succeeds, on feat-cmux-next. It was a
 # workflow_run trigger, which GitHub reads only from the default branch's (main's) copy of a workflow; this file is
@@ -28,7 +28,16 @@ on:
 permissions: {}
 
 concurrency:
-  group: cloud-vm-image-qcow2-${{ github.event_name }}
+  # A new dispatch replaces the pending export even with cancel-in-progress off.
+  # To reserve one revision, set CLOUD_VM_QCOW2_RESERVED_REVISION to ci-<roll>-<attempt>
+  # before dispatch. Leave it unset normally. The fixed reserved group can run beside
+  # an unrelated export. Never move a queued or running revision between groups or
+  # dispatch it twice. Clear the selection after the reserved run finishes.
+  group: >-
+    cloud-vm-image-qcow2-${{ github.event_name }}${{
+    github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' &&
+    vars.CLOUD_VM_QCOW2_RESERVED_REVISION == format('ci-{0}-{1}', inputs.run_id, inputs.run_attempt)
+    && '-reserved' || '' }}
   cancel-in-progress: false
 
 # Loads the gh-call log in every job (tests/test_ci_api_call_log_bootstrap.py; the value is ci.yml's).
