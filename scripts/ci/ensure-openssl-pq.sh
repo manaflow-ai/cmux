@@ -453,7 +453,11 @@ build_from_source() { # CACHE_DIR
     echo "ensure-openssl-pq: $OPENSSL_URL has sha256 $got, not the pinned $OPENSSL_SHA256" >&2
     return 1
   fi
-  tar -xzf "$work/src.tar.gz" -C "$work"
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$work/src.tar.gz" | tar -xf - -C "$work"
+  else
+    tar -xzf "$work/src.tar.gz" -C "$work"
+  fi
   jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
   read -r -a cfg_args < <(printf '%s\n' "$OPENSSL_CONFIGURE_FLAGS")
   (

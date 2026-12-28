@@ -49,7 +49,11 @@ log="$out/run.log"
 
 pack() {
   local rc=$?
-  tar -C "$out" --exclude result.tgz -czf "$work/result.tgz" . 2>/dev/null && mv "$work/result.tgz" "$out/result.tgz" || true
+  if command -v pigz >/dev/null 2>&1; then
+    (tar -C "$out" --exclude result.tgz -cf - . | pigz -1 > "$work/result.tgz") 2>/dev/null && mv "$work/result.tgz" "$out/result.tgz" || true
+  else
+    GZIP=-1 tar -C "$out" --exclude result.tgz -czf "$work/result.tgz" . 2>/dev/null && mv "$work/result.tgz" "$out/result.tgz" || true
+  fi
   exit "$rc"
 }
 trap pack EXIT
@@ -73,8 +77,16 @@ find_tarball() {
   echo "$hit"
 }
 
-tar -xzf "$(find_tarball ios-sim-build)" -C "$work/build"
-tar -xzf "$(find_tarball ios-sim-xctest-platform)" -C "$work/plat"
+unpack_tgz() {
+  local archive="$1" dest="$2"
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$archive" | tar -xf - -C "$dest"
+  else
+    tar -xzf "$archive" -C "$dest"
+  fi
+}
+unpack_tgz "$(find_tarball ios-sim-build)" "$work/build"
+unpack_tgz "$(find_tarball ios-sim-xctest-platform)" "$work/plat"
 run="$(find "$work/build" -maxdepth 3 -name '*.xctestrun' | sort | head -1)"
 if [[ -z "$run" ]]; then
   echo "ios-sim-linux-test: no .xctestrun in the build products" >&2
@@ -90,7 +102,7 @@ env_args=()
 fixtures="$(find_tarball ios-sim-repo-fixtures optional)"
 if [[ -n "$fixtures" ]]; then
   mkdir -p "$work/repo"
-  tar -xzf "$fixtures" -C "$work/repo"
+  unpack_tgz "$fixtures" "$work/repo"
   env_args=(--env "CMUX_REPO_ROOT=/Volumes/SystemRoot$work/repo")
   echo "ios-sim-linux-test: repo fixtures at $work/repo" | tee -a "$log"
 else

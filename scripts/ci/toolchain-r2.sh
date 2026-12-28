@@ -238,7 +238,7 @@ restore_node() {
   restore_archive "$name" "$work" || return 0
   mkdir -p "$(dirname "$tool")"
   stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
-  if tar -xzf "$work/$name" -C "$stage" --strip-components=1 && [[ "$("$stage/bin/node" --version 2>/dev/null)" == "v$ver" ]]; then
+  if { if command -v pigz >/dev/null 2>&1; then pigz -dc "$work/$name" | tar -xf - -C "$stage" --strip-components=1; else tar -xzf "$work/$name" -C "$stage" --strip-components=1; fi; } && [[ "$("$stage/bin/node" --version 2>/dev/null)" == "v$ver" ]]; then
     rm -rf "$tool"
     mv "$stage" "$tool" && touch "$tool.complete" && say "node $ver restored into $tool"
   else
@@ -389,7 +389,7 @@ restore_go() {
   restore_archive "$name" "$work" || return 0
   mkdir -p "$(dirname "$tool")" || return 0
   stage="$(mktemp -d "$tool.XXXXXX")"; scratch+=("$stage")
-  if tar -xzf "$work/$name" -C "$stage" --strip-components=1 &&
+  if { if command -v pigz >/dev/null 2>&1; then pigz -dc "$work/$name" | tar -xf - -C "$stage" --strip-components=1; else tar -xzf "$work/$name" -C "$stage" --strip-components=1; fi; } &&
       go_is_sound "$stage" "$expected"; then
     # Each runner's tool cache is local to that runner. If an installer filled the path meanwhile,
     # leave it in place; a checked archive should never overwrite the other install.

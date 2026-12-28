@@ -57,7 +57,11 @@ if [[ "$mode" == pack ]]; then
   echo "pack=true" >> "${GITHUB_OUTPUT:-/dev/null}"
   built="$(derived_app)"
   mkdir -p "$RUNNER_TEMP/crash-gate"
-  tar -C "$(dirname "$built")" -czf "$RUNNER_TEMP/crash-gate/app.tgz" "$(basename "$built")"
+  if command -v pigz >/dev/null 2>&1; then
+    tar -C "$(dirname "$built")" -cf - "$(basename "$built")" | pigz -1 > "$RUNNER_TEMP/crash-gate/app.tgz"
+  else
+    GZIP=-1 tar -C "$(dirname "$built")" -czf "$RUNNER_TEMP/crash-gate/app.tgz" "$(basename "$built")"
+  fi
   ls -l "$RUNNER_TEMP/crash-gate/app.tgz"
   exit 0
 fi
@@ -73,7 +77,11 @@ unpacked="$RUNNER_TEMP/crash-gate/unpacked"
 mkdir -p "$RUNNER_TEMP/crash-gate/out"
 if [[ "$mode" == gate ]]; then
   mkdir -p "$unpacked"
-  tar -C "$unpacked" -xzf "$RUNNER_TEMP/crash-gate/app.tgz"
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$RUNNER_TEMP/crash-gate/app.tgz" | tar -C "$unpacked" -xf -
+  else
+    tar -C "$unpacked" -xzf "$RUNNER_TEMP/crash-gate/app.tgz"
+  fi
   built="$(find "$unpacked" -maxdepth 1 -type d -name 'cmux DEV*.app' -print -quit)"
   [[ -d "$built" ]] || { echo "::error::crash gate: the handed-on app holds no cmux DEV app (not a crash freeze)"; exit 1; }
   /bin/mv "$built" "$app"

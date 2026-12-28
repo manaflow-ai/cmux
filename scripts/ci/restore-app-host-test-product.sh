@@ -78,7 +78,11 @@ trap report_restore_measurement EXIT
 archive="$RUNNER_TEMP/app-host-products/app-host-products.tar.gz"
 if [ "${CMUX_LAYER_RESTORED:-}" != "true" ]; then
   echo "$EXPECTED_SHA256  $archive" | shasum -a 256 -c -
-  tar -xzf "$archive" -C "$CMUX_DERIVED_DATA_PATH"
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$archive" | tar -xf - -C "$CMUX_DERIVED_DATA_PATH"
+  else
+    tar -xzf "$archive" -C "$CMUX_DERIVED_DATA_PATH"
+  fi
 fi
 products="$CMUX_DERIVED_DATA_PATH/Build/Products/Debug"
 # The product's Mach-O files look for package frameworks first at the

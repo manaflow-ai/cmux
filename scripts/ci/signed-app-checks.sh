@@ -61,7 +61,11 @@ case "${1:-}" in
     # returns on failure.
     package_handoff() {
       mkdir -p signed-app-handoff || return 1
-      tar -C "$(dirname "$app")" -czf signed-app-handoff/cmux-signed-app.tar.gz "$(basename "$app")" || return 1
+      if command -v pigz >/dev/null 2>&1; then
+        (set -o pipefail; tar -C "$(dirname "$app")" -cf - "$(basename "$app")" | pigz -1 > signed-app-handoff/cmux-signed-app.tar.gz) || return 1
+      else
+        GZIP=-1 tar -C "$(dirname "$app")" -czf signed-app-handoff/cmux-signed-app.tar.gz "$(basename "$app")" || return 1
+      fi
       (cd signed-app-handoff && shasum -a 256 cmux-signed-app.tar.gz > cmux-signed-app.tar.gz.sha256) || return 1
     }
     package_zip() {

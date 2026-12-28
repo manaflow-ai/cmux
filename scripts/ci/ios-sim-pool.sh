@@ -98,9 +98,17 @@ pack)
   out="$dir/products"
   rm -rf "$out"
   mkdir -p "$out"
-  tar -C "$derived/Build" -czf "$out/ios-sim-build.tar.gz" Products
+  if command -v pigz >/dev/null 2>&1; then
+    tar -C "$derived/Build" -cf - Products | pigz -1 > "$out/ios-sim-build.tar.gz"
+  else
+    GZIP=-1 tar -C "$derived/Build" -czf "$out/ios-sim-build.tar.gz" Products
+  fi
   plat="$(xcode-select -p)/Platforms/iPhoneSimulator.platform/Developer"
-  tar -C "$plat" -czf "$out/ios-sim-xctest-platform.tar.gz" Library/Frameworks Library/PrivateFrameworks Library/Xcode/Agents usr/lib
+  if command -v pigz >/dev/null 2>&1; then
+    tar -C "$plat" -cf - Library/Frameworks Library/PrivateFrameworks Library/Xcode/Agents usr/lib | pigz -1 > "$out/ios-sim-xctest-platform.tar.gz"
+  else
+    GZIP=-1 tar -C "$plat" -czf "$out/ios-sim-xctest-platform.tar.gz" Library/Frameworks Library/PrivateFrameworks Library/Xcode/Agents usr/lib
+  fi
   # Older checkouts predate the kit's repository fixture manifest.
   if [[ -f scripts/ci/ios-sim-repo-fixtures.txt ]]; then
     bash scripts/ci/ios-sim-pool.sh pack-fixtures "$out" || echo "::warning title=repo fixtures::not packed; tests that read repo files fail on the pool"
@@ -249,7 +257,13 @@ collect)
         || python3 "$dir/fleet-client/ci-client.py" artifact --failed "$step" "$dir/result.tgz" >&2 || true
     fi
     if [[ -s "$dir/result.tgz" ]]; then
-      mkdir -p "$dir/result" && tar -xzf "$dir/result.tgz" -C "$dir/result" 2>/dev/null || true
+      mkdir -p "$dir/result" && {
+        if command -v pigz >/dev/null 2>&1; then
+          pigz -dc "$dir/result.tgz" | tar -xf - -C "$dir/result"
+        else
+          tar -xzf "$dir/result.tgz" -C "$dir/result"
+        fi
+      } 2>/dev/null || true
     fi
     if [[ -f "$dir/result/summary.txt" ]]; then
       cat "$dir/result/summary.txt" >&2

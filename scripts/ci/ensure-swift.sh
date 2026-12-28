@@ -70,7 +70,11 @@ if [ -z "$bin" ]; then
   curl -fsSL --retry 3 -o "$tmp/swift.tgz" "$SWIFT_URL"
   echo "${SWIFT_SHA256}  $tmp/swift.tgz" | sha256sum -c - >/dev/null
   mkdir -p "$tmp/x"
-  tar -xzf "$tmp/swift.tgz" -C "$tmp/x" --strip-components=1
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$tmp/swift.tgz" | tar -xf - -C "$tmp/x" --strip-components=1
+  else
+    tar -xzf "$tmp/swift.tgz" -C "$tmp/x" --strip-components=1
+  fi
   mkdir -p "$(dirname "$dest")"
   rm -rf "$dest.new"; mv "$tmp/x" "$dest.new"; rm -rf "$dest"; mv "$dest.new" "$dest"
   bin="$dest/usr/bin"

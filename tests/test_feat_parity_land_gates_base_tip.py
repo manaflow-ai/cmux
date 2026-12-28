@@ -9,6 +9,7 @@ re-read at the tip; only a red there is the PR's.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -33,21 +34,55 @@ def git(cwd, *args):
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
+_TEMPLATE_DIR: Path | None = None
+_TEMPLATE_RECORDED: str = ""
+
+
+def _ensure_template() -> tuple[Path, str]:
+    global _TEMPLATE_DIR, _TEMPLATE_RECORDED
+    if _TEMPLATE_DIR is not None and _TEMPLATE_DIR.is_dir():
+        return _TEMPLATE_DIR, _TEMPLATE_RECORDED
+    root = Path(tempfile.mkdtemp(prefix="land-gates-tip-tpl-"))
+    origin = root / "origin.git"
+    git(root, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
+    work = root / "work"
+    git(root, "clone", "-q", str(origin), str(work))
+    (work / "scripts" / "ci").mkdir(parents=True)
+    (work / "scripts" / "ci" / "ci_steps.py").write_text(STEPS)
+    (work / "a.yml").write_text("a\n")
+    (work / "listed.txt").write_text("a.yml gone.yml\n")  # the recorded base's own red: gone.yml is listed
+    git(work, "add", "-A")
+    git(work, "commit", "-qm", "base with a stale list")
+    recorded = git(work, "rev-parse", "HEAD")
+    git(work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+    _TEMPLATE_DIR = root
+    _TEMPLATE_RECORDED = recorded
+    return root, recorded
+
+
+def setUpModule():
+    _ensure_template()
+
+
+def tearDownModule():
+    global _TEMPLATE_DIR, _TEMPLATE_RECORDED
+    if _TEMPLATE_DIR is not None:
+        shutil.rmtree(_TEMPLATE_DIR, ignore_errors=True)
+        _TEMPLATE_DIR = None
+        _TEMPLATE_RECORDED = ""
+
+
 class LandGatesReadAtTheTip(unittest.TestCase):
     def setUp(self):
+        tpl, recorded = _ensure_template()
         self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
         self.origin = self.dir / "origin.git"
-        git(self.dir, "init", "-q", "--bare", "-b", "feat-cmux-next", str(self.origin))
         self.work = self.dir / "work"
-        git(self.dir, "clone", "-q", str(self.origin), str(self.work))
-        (self.work / "scripts" / "ci").mkdir(parents=True)
-        (self.work / "scripts" / "ci" / "ci_steps.py").write_text(STEPS)
-        (self.work / "a.yml").write_text("a\n")
-        (self.work / "listed.txt").write_text("a.yml gone.yml\n")  # the recorded base's own red: gone.yml is listed
-        git(self.work, "add", "-A")
-        git(self.work, "commit", "-qm", "base with a stale list")
-        self.recorded = git(self.work, "rev-parse", "HEAD")
-        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        shutil.copytree(tpl / "origin.git", self.origin)
+        shutil.copytree(tpl / "work", self.work)
+        git(self.work, "remote", "set-url", "origin", str(self.origin))
+        self.recorded = recorded
 
     def fix_on_base(self):
         git(self.work, "checkout", "-q", "-b", "fix", self.recorded)
@@ -183,25 +218,57 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.assertEqual(self._fetch_lines(log_file), [], f"expected 0 fetches when tip is in alternates: {self._fetch_lines(log_file)}")
 
     def test_shallow_checkout_uses_progressive_depth_not_1000(self):
-        # Build >55 commits of history so --depth=50 in required_base keeps the repo shallow
+        # Build >55 commits of history via git fast-import so --depth=50 in required_base keeps the repo shallow
         # (matching Blacksmith shallow depth-1 clones of manaflow-ai/cmux).
-        git(self.work, "checkout", "-q", "-B", "deep-base", self.recorded)
+        def _fi_blob(text: str) -> bytes:
+            raw = text.encode("utf-8")
+            return f"data {len(raw)}\n".encode("ascii") + raw + b"\n"
+
+        marks_file = self.dir / "deep.marks"
+        stream: list[bytes] = []
+        ts = 1700000000
         for i in range(55):
-            (self.work / "a.yml").write_text(f"a-{i}\n")
-            git(self.work, "commit", "-qam", f"base-{i}")
-        deep_recorded = git(self.work, "rev-parse", "HEAD")
-        git(self.work, "push", "-q", "-f", "origin", "HEAD:feat-cmux-next")
+            ts += 1
+            mark = i + 1
+            parent_line = f"from {self.recorded}\n" if i == 0 else f"from :{mark - 1}\n"
+            stream.append(
+                f"commit refs/heads/feat-cmux-next\nmark :{mark}\n"
+                f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+                + _fi_blob(f"base-{i}")
+                + parent_line.encode("ascii")
+                + b"M 100644 inline a.yml\n"
+                + _fi_blob(f"a-{i}\n")
+            )
+        deep_mark = 55
         # PR branch from deep_recorded
-        git(self.work, "checkout", "-q", "-B", "pr-shallow", deep_recorded)
-        (self.work / "b.txt").write_text("b\n")
-        git(self.work, "add", "-A")
-        git(self.work, "commit", "-qm", "pr-shallow")
-        git(self.work, "push", "-q", "origin", "HEAD:refs/heads/pr-shallow")
+        ts += 1
+        stream.append(
+            f"commit refs/heads/pr-shallow\nmark :56\n"
+            f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+            + _fi_blob("pr-shallow")
+            + f"from :{deep_mark}\n".encode("ascii")
+            + b"M 100644 inline b.txt\n"
+            + _fi_blob("b\n")
+        )
         # Advance feat-cmux-next by 1 commit fixing the base red
-        git(self.work, "checkout", "-q", "-B", "fix-deep", deep_recorded)
-        (self.work / "listed.txt").write_text("a.yml\n")
-        git(self.work, "commit", "-qam", "fix-deep")
-        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+        ts += 1
+        stream.append(
+            f"commit refs/heads/feat-cmux-next\nmark :57\n"
+            f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+            + _fi_blob("fix-deep")
+            + f"from :{deep_mark}\n".encode("ascii")
+            + b"M 100644 inline listed.txt\n"
+            + _fi_blob("a.yml\n")
+        )
+        subprocess.run(
+            ["git", "-C", str(self.origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
+            input=b"".join(stream),
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        marks = {int(ln.split()[0].lstrip(":")): ln.split()[1] for ln in marks_file.read_text(encoding="utf-8").splitlines()}
+        deep_recorded = marks[deep_mark]
 
         shallow = self.dir / "shallow-work"
         git(self.dir, "clone", "-q", "--depth=1", "--branch", "pr-shallow", "file://" + str(self.origin), str(shallow))
@@ -224,27 +291,69 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.assertEqual(git(shallow, "rev-parse", "--is-shallow-repository"), "true")
 
     def test_shallow_checkout_fetches_moved_tip_without_retruncating_merge_base(self):
-        git(self.work, "checkout", "-q", "-B", "feat-cmux-next", self.recorded)
+        def _fi_blob(text: str) -> bytes:
+            raw = text.encode("utf-8")
+            return f"data {len(raw)}\n".encode("ascii") + raw + b"\n"
+
+        marks_file = self.dir / "moved-tip.marks"
+        stream: list[bytes] = []
+        ts = 1700001000
+        mark = 0
         for i in range(6):
-            (self.work / f"base-{i}.txt").write_text(f"{i}\n")
-            git(self.work, "add", f"base-{i}.txt")
-            git(self.work, "commit", "-qm", f"base {i}")
-        recorded_after = git(self.work, "rev-parse", "HEAD")
-        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
-        git(self.work, "checkout", "-q", "-B", "pr-shallow", self.recorded)
-        (self.work / "pr-shallow.txt").write_text("ok\n")
-        git(self.work, "add", "pr-shallow.txt")
-        git(self.work, "commit", "-qm", "pr shallow")
-        pr_head = git(self.work, "rev-parse", "HEAD")
-        git(self.work, "push", "-q", "origin", "HEAD:refs/heads/pr-shallow")
-        git(self.work, "checkout", "-q", "-B", "feat-cmux-next", recorded_after)
-        (self.work / "listed.txt").write_text("a.yml\n")
-        git(self.work, "commit", "-qam", "fix on tip")
+            ts += 1
+            mark += 1
+            parent_line = f"from {self.recorded}\n" if i == 0 else f"from :{mark - 1}\n"
+            stream.append(
+                f"commit refs/heads/feat-cmux-next\nmark :{mark}\n"
+                f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+                + _fi_blob(f"base {i}")
+                + parent_line.encode("ascii")
+                + f"M 100644 inline base-{i}.txt\n".encode("ascii")
+                + _fi_blob(f"{i}\n")
+            )
+        recorded_mark = mark
+        ts += 1
+        mark += 1
+        pr_mark = mark
+        stream.append(
+            f"commit refs/heads/pr-shallow\nmark :{pr_mark}\n"
+            f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+            + _fi_blob("pr shallow")
+            + f"from {self.recorded}\n".encode("ascii")
+            + b"M 100644 inline pr-shallow.txt\n"
+            + _fi_blob("ok\n")
+        )
+        ts += 1
+        mark += 1
+        stream.append(
+            f"commit refs/heads/feat-cmux-next\nmark :{mark}\n"
+            f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+            + _fi_blob("fix on tip")
+            + f"from :{recorded_mark}\n".encode("ascii")
+            + b"M 100644 inline listed.txt\n"
+            + _fi_blob("a.yml\n")
+        )
         for i in range(3):
-            (self.work / f"tip-{i}.txt").write_text(f"{i}\n")
-            git(self.work, "add", f"tip-{i}.txt")
-            git(self.work, "commit", "-qm", f"tip {i}")
-        git(self.work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+            ts += 1
+            mark += 1
+            stream.append(
+                f"commit refs/heads/feat-cmux-next\nmark :{mark}\n"
+                f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii")
+                + _fi_blob(f"tip {i}")
+                + f"from :{mark - 1}\n".encode("ascii")
+                + f"M 100644 inline tip-{i}.txt\n".encode("ascii")
+                + _fi_blob(f"{i}\n")
+            )
+        subprocess.run(
+            ["git", "-C", str(self.origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
+            input=b"".join(stream),
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        marks = {int(ln.split()[0].lstrip(":")): ln.split()[1] for ln in marks_file.read_text(encoding="utf-8").splitlines()}
+        recorded_after = marks[recorded_mark]
+        pr_head = marks[pr_mark]
         git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
 
         shallow = self.dir / "shallow-work"

@@ -41,7 +41,11 @@ fi
 set -e
 printf 'head=%s\nbase=%s\nharness_status=%s\nbootstrap_status=%s\n' \
   "$head_sha" "$base_sha" "$harness_status" "$bootstrap_status" > "$evidence/status.txt"
-tar -C "$evidence" -czf "$task_root/evidence.tar.gz" .
+if command -v pigz >/dev/null 2>&1; then
+  tar -C "$evidence" -cf - . | pigz -1 > "$task_root/evidence.tar.gz"
+else
+  GZIP=-1 tar -C "$evidence" -czf "$task_root/evidence.tar.gz" .
+fi
 if [[ -n "${FAST_CHECKS_OUT:-}" ]]; then
   # fast-checks uploads FAST_CHECKS_OUT as its fast-checks-output artifact, which a long log can't truncate.
   cp "$task_root/evidence.tar.gz" "$FAST_CHECKS_OUT/web-perf-evidence.tar.gz"

@@ -11,4 +11,8 @@ app="$1"
 archive="$2"
 [ -d "$app/Contents" ] || { echo "archive-recovery-app.sh: not an app bundle: $app" >&2; exit 1; }
 rm -f "$archive"
-COPYFILE_DISABLE=1 tar -C "$(dirname "$app")" -czf "$archive" "$(basename "$app")"
+if command -v pigz >/dev/null 2>&1; then
+  COPYFILE_DISABLE=1 tar -C "$(dirname "$app")" -cf - "$(basename "$app")" | pigz -1 > "$archive"
+else
+  COPYFILE_DISABLE=1 GZIP=-1 tar -C "$(dirname "$app")" -czf "$archive" "$(basename "$app")"
+fi

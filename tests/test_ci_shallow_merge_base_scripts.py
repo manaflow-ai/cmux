@@ -43,6 +43,8 @@ def clean_git_env() -> dict[str, str]:
     for key in list(env):
         if key.startswith("GIT_"):
             env.pop(key, None)
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     return env
 
 
@@ -55,6 +57,33 @@ def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProces
         env=clean_git_env(),
         timeout=60,
     )
+
+
+def _fi_data(text: str) -> bytes:
+    raw = text.encode("utf-8")
+    return f"data {len(raw)}\n".encode("ascii") + raw + b"\n"
+
+
+def _fi_commit(
+    ref: str,
+    mark: int,
+    msg: str,
+    ts: int,
+    *,
+    parent_mark: int | None = None,
+    files: dict[str, str] | None = None,
+) -> bytes:
+    parts = [
+        f"commit {ref}\nmark :{mark}\n".encode("ascii"),
+        f"author t <t@t> {ts} +0000\ncommitter t <t@t> {ts} +0000\n".encode("ascii"),
+        _fi_data(msg),
+    ]
+    if parent_mark is not None:
+        parts.append(f"from :{parent_mark}\n".encode("ascii"))
+    for path, content in (files or {}).items():
+        parts.append(f"M 100644 inline {path}\n".encode("ascii"))
+        parts.append(_fi_data(content))
+    return b"".join(parts)
 
 
 def build_diverged_origin(
@@ -70,50 +99,74 @@ def build_diverged_origin(
     Returns (origin_bare_path, fork_sha, head_sha, recorded_sha, tip_sha).
     """
     origin = tmp / "origin.git"
-    seed = tmp / "seed"
     git(tmp, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
     git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
     git(origin, "config", "uploadpack.allowFilter", "true")
-    git(tmp, "clone", "-q", origin.as_uri(), str(seed))
-    git(seed, "checkout", "-q", "-b", "feat-cmux-next")
 
-    (seed / "scripts" / "ci").mkdir(parents=True)
-    (seed / "scripts" / "ci" / "ci_steps.py").write_text(CI_STEPS_STUB)
-    (seed / "shared.txt").write_text("line1\n")
-    git(seed, "add", "-A")
-    git(seed, "commit", "-qm", "root")
+    marks_file = tmp / "fast-import.marks"
+    stream: list[bytes] = []
+    ts = 1700000000
+    mark = 1
+    stream.append(
+        _fi_commit(
+            "refs/heads/feat-cmux-next",
+            mark,
+            "root",
+            ts,
+            files={"scripts/ci/ci_steps.py": CI_STEPS_STUB, "shared.txt": "line1\n"},
+        )
+    )
     for idx in range(1, 60):
-        git(seed, "commit", "--allow-empty", "-qm", f"pre-fork {idx}")
-    fork = git(seed, "rev-parse", "HEAD").stdout.strip()
+        ts += 1
+        mark += 1
+        stream.append(_fi_commit("refs/heads/feat-cmux-next", mark, f"pre-fork {idx}", ts, parent_mark=mark - 1))
+    fork_mark = mark
 
-    git(seed, "checkout", "-q", "-b", "pr", fork)
-    if conflict:
-        (seed / "shared.txt").write_text("pr conflict\n")
-    else:
-        (seed / "pr_only.txt").write_text("pr change\n")
-    git(seed, "add", "-A")
-    git(seed, "commit", "-qm", "pr commit")
-    head = git(seed, "rev-parse", "HEAD").stdout.strip()
-    git(seed, "push", "-q", "origin", "pr")
-    git(seed, "push", "-q", "origin", f"{head}:refs/pull/7/head")
+    ts += 1
+    mark += 1
+    pr_files = {"shared.txt": "pr conflict\n"} if conflict else {"pr_only.txt": "pr change\n"}
+    stream.append(_fi_commit("refs/heads/pr", mark, "pr commit", ts, parent_mark=fork_mark, files=pr_files))
+    head_mark = mark
+    stream.append(f"reset refs/pull/7/head\nfrom :{head_mark}\n".encode("ascii"))
 
-    git(seed, "checkout", "-q", "feat-cmux-next")
+    parent = fork_mark
     for idx in range(1, base_commits + 1):
-        if idx == base_commits and conflict:
-            (seed / "shared.txt").write_text("base conflict\n")
-        else:
-            (seed / "base_log.txt").write_text(f"base {idx}\n")
-        git(seed, "add", "-A")
-        git(seed, "commit", "-qm", f"base {idx}")
-    recorded = git(seed, "rev-parse", "HEAD").stdout.strip()
+        ts += 1
+        mark += 1
+        bfiles = {"shared.txt": "base conflict\n"} if (idx == base_commits and conflict) else {"base_log.txt": f"base {idx}\n"}
+        stream.append(_fi_commit("refs/heads/feat-cmux-next", mark, f"base {idx}", ts, parent_mark=parent, files=bfiles))
+        parent = mark
+    recorded_mark = parent
 
     for idx in range(1, newer_tip_commits + 1):
-        (seed / "newer_log.txt").write_text(f"newer {idx}\n")
-        git(seed, "add", "-A")
-        git(seed, "commit", "-qm", f"newer {idx}")
-    tip = git(seed, "rev-parse", "HEAD").stdout.strip()
-    git(seed, "push", "-q", "origin", "feat-cmux-next")
-    return origin, fork, head, recorded, tip
+        ts += 1
+        mark += 1
+        stream.append(
+            _fi_commit(
+                "refs/heads/feat-cmux-next",
+                mark,
+                f"newer {idx}",
+                ts,
+                parent_mark=parent,
+                files={"newer_log.txt": f"newer {idx}\n"},
+            )
+        )
+        parent = mark
+    tip_mark = parent
+
+    subprocess.run(
+        ["git", "-C", str(origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
+        input=b"".join(stream),
+        check=True,
+        capture_output=True,
+        env=clean_git_env(),
+        timeout=60,
+    )
+    marks: dict[int, str] = {}
+    for line in marks_file.read_text(encoding="utf-8").splitlines():
+        m_id, sha = line.split()
+        marks[int(m_id.lstrip(":"))] = sha
+    return origin, marks[fork_mark], marks[head_mark], marks[recorded_mark], marks[tip_mark]
 
 
 class FeatParityShallowMergeBaseTests(unittest.TestCase):
