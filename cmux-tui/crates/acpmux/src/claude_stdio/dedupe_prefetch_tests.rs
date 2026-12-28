@@ -36,7 +36,7 @@ fn call(
     text: &str,
     now: Instant,
 ) -> Option<String> {
-    run_call(d, id, agent, input, text, now)
+    run_call(d, id, agent, input, text, now).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The block the hub's prefetch attaches for `prompt` in `dir` (`hub/prefetch.rs`).

@@ -896,12 +896,12 @@ pub fn run_call(
     input: &Value,
     text: &str,
     now: Instant,
-) -> Option<String> {
-    let c = Call::of(input).expect("a call dedupe knows");
-    let fp = c.fingerprint().expect("a fingerprint");
+) -> Result<Option<String>, &'static str> {
+    let c = Call::of(input).ok_or("a call dedupe knows")?;
+    let fp = c.fingerprint().ok_or("a fingerprint")?;
     let stub = d.decide(id, agent, c, fp, now);
     if stub.is_none() {
         d.result(id, false, text);
     }
-    stub
+    Ok(stub)
 }
