@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52232207829",
+  "recorded_at": "2026-12-28T05:44:03Z",
+  "reason": "cmux-tui dd3a60bfad2d changes the image's cmux-tui (pinned ccb252944c9f)",
+  "dry_run": false,
+  "cmux_tui": "dd3a60bfad2d9597eb62f547d0e3664e3c941c2b",
+  "fixes": [
+    {
+      "sha": "dd3a60bfad2d9597eb62f547d0e3664e3c941c2b",
+      "mergedAt": "2026-12-28T05:15:38Z",
+      "subject": "perf(bundle): compress macOS-only agent-pane and webviews-app chunks with XZ/LZMA2 (-711 KiB) (#90351)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T05:44:03Z",
+    "snapshot_id": "sh-e78aa2c9e6664d59953f5af673d5141d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52232207829): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6c661e35291bbf4dcec90d5e01709d9ddf0e4967",
+    "image": "cloud-native-auto-dd3a60bf-52232207829-1",
+    "revision": "ci-52232207829-1",
+    "at": "2026-12-28T05:44:03Z"
+  },
+  "rolled_back": false
+}
