@@ -329,6 +329,11 @@ export function TimelineRunBoard({
     stateRef.current = state;
   }, [state]);
 
+  const [replaying, setReplaying] = useState(false);
+  const mountedRef = useRef(true);
+  const replayingRef = useRef(false);
+  const actionPendingRef = useRef(false);
+  const actionSeqRef = useRef(0);
   const lastRunId = useRef(snapshot.id);
   useEffect(() => {
     if (lastRunId.current === snapshot.id) return;
@@ -355,11 +360,6 @@ export function TimelineRunBoard({
   // "Reconnect and replay" button: a replay is a read with no cost (Leo, 2026-11-22: "vacuous
   // decisions like that should be just done"). Only a failure that lasts the deadline shows one
   // quiet line. With no client and no `recovered` fixture there is nothing to replay.
-  const [replaying, setReplaying] = useState(false);
-  const mountedRef = useRef(true);
-  const replayingRef = useRef(false);
-  const actionPendingRef = useRef(false);
-  const actionSeqRef = useRef(0);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
