@@ -35,7 +35,24 @@ export interface Rect {
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
 
+const WS_SEP_RE = /[ \t\n]+/;
+const FLOAT_RE = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+const TRAILING_ZERO_RE = /0+$/;
+const TRAILING_DOT_RE = /\.$/;
+const DIGITS_RE = /^[0-9]+$/;
+const PLACEMENT_MODE_SET: ReadonlySet<string> = new Set(PLACEMENT_MODES);
+
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+const isPositive = (n: number) => Number.isFinite(n) && n > 0;
+const parseFloatPart = (part: string) => (FLOAT_RE.test(part) ? Number(part) : null);
+const parseUnitPart = (part: string) => {
+  const value = parseFloatPart(part);
+  return value !== null && value >= 0 && value <= 1 ? value : null;
+};
+const formatPlacementNum = (n: number) => {
+  const text = n.toFixed(3).replace(TRAILING_ZERO_RE, "").replace(TRAILING_DOT_RE, "");
+  return text === "-0" ? "0" : text;
+};
 
 /** A placement with the anchor clamped to 0...1 and the zoom to 1...4 (NaN is the default). */
 export function placement(mode: PlacementMode = "fill", x = 0.5, y = 0.5, zoom = 1): Placement {
@@ -57,42 +74,35 @@ export function isCenteredFill(value: Placement): boolean {
 /** Reads one placement text (`fill`, `fit 0.25 0.5`, `fill 0.3 0.7 2`); null when it does not read. */
 export function parsePlacement(text: unknown): Placement | null {
   if (typeof text !== "string") return null;
-  const parts = text.split(/[ \t\n]+/).filter(Boolean);
-  const mode = parts[0] as PlacementMode | undefined;
-  if (!mode || !PLACEMENT_MODES.includes(mode)) return null;
-  const number = (part: string) => (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(part) ? Number(part) : null);
-  const unit = (part: string) => {
-    const value = number(part);
-    return value !== null && value >= 0 && value <= 1 ? value : null;
-  };
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(WS_SEP_RE);
+  const mode = parts[0] as PlacementMode;
+  if (!PLACEMENT_MODE_SET.has(mode)) return null;
   if (parts.length === 1) return placement(mode);
   if (parts.length !== 3 && parts.length !== 4) return null;
-  const x = unit(parts[1]!);
-  const y = unit(parts[2]!);
+  const x = parseUnitPart(parts[1]!);
+  const y = parseUnitPart(parts[2]!);
   if (x === null || y === null) return null;
   if (parts.length === 3) return placement(mode, x, y);
-  const zoom = number(parts[3]!);
+  const zoom = parseFloatPart(parts[3]!);
   if (zoom === null || zoom < ZOOM_MIN || zoom > ZOOM_MAX) return null;
   return placement(mode, x, y, zoom);
 }
 
 /** The shortest text that reads back the same. */
 export function placementText(value: Placement): string {
-  const number = (n: number) => {
-    let text = n.toFixed(3);
-    text = text.replace(/0+$/, "").replace(/\.$/, "");
-    return text === "-0" ? "0" : text;
-  };
   let out: string = value.mode;
-  if (value.x !== 0.5 || value.y !== 0.5 || value.zoom !== 1) out += ` ${number(value.x)} ${number(value.y)}`;
-  if (value.zoom !== 1) out += ` ${number(value.zoom)}`;
+  if (value.x !== 0.5 || value.y !== 0.5 || value.zoom !== 1)
+    out += ` ${formatPlacementNum(value.x)} ${formatPlacementNum(value.y)}`;
+  if (value.zoom !== 1) out += ` ${formatPlacementNum(value.zoom)}`;
   return out;
 }
 
 /** Where the whole picture is drawn in a `view`-sized view; null when either has no area. */
 export function placementRect(value: Placement, image: Size, view: Size): Rect | null {
-  const positive = (n: number) => Number.isFinite(n) && n > 0;
-  if (![image.width, image.height, view.width, view.height].every(positive)) return null;
+  if (!isPositive(image.width) || !isPositive(image.height) || !isPositive(view.width) || !isPositive(view.height))
+    return null;
   let width: number;
   let height: number;
   if (value.mode === "fill" || value.mode === "fit") {
@@ -144,14 +154,14 @@ export function placementDragged(value: Placement, image: Size, view: Size, dx: 
   );
 }
 
-const NO_PICTURE = ["none", "daily", "appearance", "schedule"];
+const NO_PICTURE: ReadonlySet<string> = new Set(["none", "daily", "appearance", "schedule"]);
 
 /** The id `appearance.backgroundPlacement` keys a shown picture by (Rust `placement_key`): a dynamic
  * wallpaper's moment (`system:PATH|frame:N|dark`) keys its file, so every frame shares one place;
  * a Light & Dark pair, a mode, a folder shuffle or no picture keys nothing (null). */
 export function placementKey(pictureID: string): string | null {
   const id = pictureID.trim();
-  if (id === "" || NO_PICTURE.includes(id) || id.startsWith("folder:") || id.startsWith("appearance:")) return null;
+  if (id === "" || NO_PICTURE.has(id) || id.startsWith("folder:") || id.startsWith("appearance:")) return null;
   if (id.startsWith("system:")) {
     const cut = id.lastIndexOf("|frame:");
     if (cut > 0) {
@@ -161,7 +171,7 @@ export function placementKey(pictureID: string): string | null {
         : moment.endsWith("|dark")
           ? moment.slice(0, -5)
           : null;
-      if (frame !== null && /^[0-9]+$/.test(frame)) return id.slice(0, cut);
+      if (frame !== null && DIGITS_RE.test(frame)) return id.slice(0, cut);
     }
   }
   return id;
@@ -171,8 +181,10 @@ export function placementKey(pictureID: string): string | null {
 export function readPlacements(value: unknown): Record<string, Placement> {
   const out: Record<string, Placement> = {};
   if (typeof value !== "object" || value === null || Array.isArray(value)) return out;
-  for (const [id, text] of Object.entries(value)) {
-    const read = id.trim() ? parsePlacement(text) : null;
+  const record = value as Record<string, unknown>;
+  for (const id in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, id)) continue;
+    const read = id.trim() ? parsePlacement(record[id]) : null;
     if (read) out[id] = read;
   }
   return out;
@@ -181,18 +193,25 @@ export function readPlacements(value: unknown): Record<string, Placement> {
 /** The setting's next value with picture `id` at `next`: a centered fill drops its entry; null when none is left. */
 export function placementsValue(current: unknown, id: string, next: Placement): Record<string, string> | null {
   const out: Record<string, string> = {};
-  for (const [key, read] of Object.entries(readPlacements(current))) out[key] = placementText(read);
+  const existing = readPlacements(current);
+  for (const key in existing) {
+    if (Object.prototype.hasOwnProperty.call(existing, key)) out[key] = placementText(existing[key]!);
+  }
   if (isCenteredFill(next)) delete out[id];
   else out[id] = placementText(next);
-  return Object.keys(out).length > 0 ? out : null;
+  for (const key in out) {
+    if (Object.prototype.hasOwnProperty.call(out, key)) return out;
+  }
+  return null;
 }
 
 /** Whether a value is a map of picture ids to placement texts (the setting's validation). */
 export function isPlacementMap(value: unknown): boolean {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.entries(value).every(([id, text]) => id.trim() !== "" && parsePlacement(text) !== null)
-  );
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  for (const id in record) {
+    if (!Object.prototype.hasOwnProperty.call(record, id)) continue;
+    if (id.trim() === "" || parsePlacement(record[id]) === null) return false;
+  }
+  return true;
 }
