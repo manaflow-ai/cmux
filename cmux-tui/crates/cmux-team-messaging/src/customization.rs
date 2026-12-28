@@ -197,11 +197,18 @@ pub fn resolve(team: &Customization, person: Option<&Customization>) -> Effectiv
     }
 
     let mut agent_labels = BTreeMap::new();
-    for (agent, label) in team.agent_labels.iter().chain(&person.agent_labels) {
-        match clean_label(label) {
-            Some(l) => agent_labels.insert(agent.clone(), l),
-            None => agent_labels.remove(agent),
-        };
+    for (agent, label) in &team.agent_labels {
+        if person.agent_labels.contains_key(agent) {
+            continue;
+        }
+        if let Some(l) = clean_label(label) {
+            agent_labels.insert(agent.clone(), l);
+        }
+    }
+    for (agent, label) in &person.agent_labels {
+        if let Some(l) = clean_label(label) {
+            agent_labels.insert(agent.clone(), l);
+        }
     }
 
     let mut templates: Vec<TeamTemplate> = Vec::new();
@@ -230,27 +237,61 @@ pub fn resolve(team: &Customization, person: Option<&Customization>) -> Effectiv
 
 /// Trimmed, control characters dropped, at most [`LABEL_MAX`] characters; empty is no label.
 fn clean_label(label: &str) -> Option<String> {
-    let cleaned: String = label
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .chars()
-        .take(LABEL_MAX)
-        .collect();
-    let cleaned = cleaned.trim_end().to_owned();
-    (!cleaned.is_empty()).then_some(cleaned)
+    let mut out = String::with_capacity(label.len().min(LABEL_MAX.saturating_mul(4)));
+    let mut count = 0usize;
+    let mut started = false;
+    for ch in label.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if !started {
+            if ch.is_whitespace() {
+                continue;
+            }
+            started = true;
+        }
+        if count == LABEL_MAX {
+            break;
+        }
+        out.push(ch);
+        count = count.saturating_add(1);
+    }
+    let trimmed_len = out.trim_end().len();
+    out.truncate(trimmed_len);
+    (!out.is_empty()).then_some(out)
 }
 
 impl Effective {
     /// `visible` reordered: pinned spaces first in pin order, then the rest as given. Only spaces in
     /// `visible` come back, so a pin never reaches a space the viewer cannot read.
     pub fn order_spaces<'a>(&self, visible: &'a [Space]) -> Vec<&'a Space> {
-        let mut out: Vec<&Space> = Vec::with_capacity(visible.len());
-        let pinned =
-            self.spaces_first.iter().filter_map(|pin| visible.iter().find(|s| &s.id == pin));
-        for s in pinned.chain(visible) {
-            if !out.iter().any(|o| std::ptr::eq(*o, s)) {
+        let refs: Vec<&'a Space> = visible.iter().collect();
+        self.order_space_refs(&refs)
+    }
+
+    pub(crate) fn order_space_refs<'a>(&self, visible: &[&'a Space]) -> Vec<&'a Space> {
+        if self.spaces_first.is_empty() || visible.len() <= 1 {
+            return visible.to_vec();
+        }
+        let mut out: Vec<&'a Space> = Vec::with_capacity(visible.len());
+        let mut used = vec![false; visible.len()];
+        let mut by_id: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::with_capacity(visible.len());
+        for (idx, s) in visible.iter().enumerate() {
+            by_id.entry(s.id.as_str()).or_insert(idx);
+        }
+        for pin in &self.spaces_first {
+            if let Some(&idx) = by_id.get(pin.as_str())
+                && let Some(slot) = used.get_mut(idx)
+                && !*slot
+                && let Some(&s) = visible.get(idx)
+            {
+                *slot = true;
+                out.push(s);
+            }
+        }
+        for (&s, was_used) in visible.iter().zip(used) {
+            if !was_used {
                 out.push(s);
             }
         }
@@ -270,6 +311,18 @@ impl Effective {
         });
         let mode = owner_choice.map_or(self.compose_mode, |g| g.default_mode);
         if mode == DeliveryMode::Wake && !wake_allowed(space, agent) {
+            DeliveryMode::Ask
+        } else {
+            mode
+        }
+    }
+
+    pub(crate) fn compose_mode_member(&self, space: &Space, agent: &Principal) -> DeliveryMode {
+        let owner_choice = space.agent_policy.get(&agent.id).filter(|g| {
+            agent.owner_person_id.as_deref().is_some_and(|owner| owner == g.granted_by)
+        });
+        let mode = owner_choice.map_or(self.compose_mode, |g| g.default_mode);
+        if mode == DeliveryMode::Wake && !crate::permission::wake_allowed_member(space, agent) {
             DeliveryMode::Ask
         } else {
             mode
