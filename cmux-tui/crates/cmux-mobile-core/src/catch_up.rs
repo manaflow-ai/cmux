@@ -14,7 +14,9 @@
 //! Sans-I/O: [`Cursors::encode`] and [`Cursors::decode`] give the bytes the app keeps in its
 //! read store, so a relaunch keeps every cursor.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 #[cfg(feature = "relay-snapshot")]
 pub mod relay;
@@ -145,39 +147,59 @@ pub enum Reply {
 /// only: a terminal is not synced in the background). Chats share what the lists leave of
 /// `budget`; the plan stops when it is spent.
 pub fn plan(cursors: &Cursors, wake: &Wake, budget: u64) -> Vec<Request> {
-    let mut requests = vec![
-        Request::Workspaces {
-            known: cursors.list.tree_revision.clone(),
-            since: cursors.workspace_delta.then(|| {
-                match (&cursors.list.tree_epoch, cursors.list.tree_seq) {
-                    (Some(epoch), Some(seq)) => (epoch.clone(), seq),
-                    _ => (String::new(), 0),
-                }
-            }),
-        },
-        Request::ChatList {
-            after_seq: cursors.list.list_seq,
-            list_epoch: cursors.list.list_epoch.clone(),
-        },
-    ];
+    let mut requests = Vec::with_capacity(6);
+    requests.push(Request::Workspaces {
+        known: cursors.list.tree_revision.clone(),
+        since: cursors.workspace_delta.then(|| {
+            match (&cursors.list.tree_epoch, cursors.list.tree_seq) {
+                (Some(epoch), Some(seq)) => (epoch.clone(), seq),
+                _ => (String::new(), 0),
+            }
+        }),
+    });
+    requests.push(Request::ChatList {
+        after_seq: cursors.list.list_seq,
+        list_epoch: cursors.list.list_epoch.clone(),
+    });
     let mut left = budget.saturating_sub(2 * LIST_ESTIMATE_BYTES);
     let (first, recent) = match wake {
         Wake::Foreground { chat, .. } => (chat.as_deref(), 0),
         Wake::Push { chat } => (chat.as_deref(), RECENT_CHATS),
         Wake::Refresh => (None, RECENT_CHATS),
     };
-    let mut chats: Vec<&str> = first.into_iter().collect();
-    let mut by_recency: Vec<(&String, &ChatCursor)> = cursors.chats.iter().collect();
-    by_recency.sort_by(|a, b| b.1.opened_at.cmp(&a.1.opened_at).then(a.0.cmp(b.0)));
-    chats.extend(
-        by_recency
-            .into_iter()
-            .map(|(id, _)| id.as_str())
-            .filter(|id| Some(*id) != first)
-            .take(recent),
-    );
+    let mut chats: Vec<(&str, u64)> = Vec::with_capacity(usize::from(first.is_some()) + recent);
+    if let Some(session) = first {
+        let after_seq = cursors.chats.get(session).map_or(0, |cursor| cursor.last_seq);
+        chats.push((session, after_seq));
+    }
+    if recent > 0 && left > 0 {
+        let mut top: Vec<(&str, &ChatCursor)> = Vec::with_capacity(recent);
+        for (id, cursor) in &cursors.chats {
+            let id = id.as_str();
+            if Some(id) == first {
+                continue;
+            }
+            let pos = top.iter().position(|&(cur_id, cur)| {
+                cursor.opened_at.cmp(&cur.opened_at).reverse().then_with(|| id.cmp(cur_id))
+                    == Ordering::Less
+            });
+            match pos {
+                Some(idx) => {
+                    if top.len() == recent {
+                        top.pop();
+                    }
+                    top.insert(idx, (id, cursor));
+                }
+                None if top.len() < recent => top.push((id, cursor)),
+                None => {}
+            }
+        }
+        for (id, cursor) in top {
+            chats.push((id, cursor.last_seq));
+        }
+    }
     let count = chats.len() as u64;
-    for (index, session) in chats.into_iter().enumerate() {
+    for (index, (session, after_seq)) in chats.into_iter().enumerate() {
         if left == 0 {
             break;
         }
@@ -185,7 +207,6 @@ pub fn plan(cursors: &Cursors, wake: &Wake, budget: u64) -> Vec<Request> {
         let share = if index == 0 && count > 1 { left / 2 } else { left / (count - index as u64) };
         let share = share.max(1).min(left);
         left -= share;
-        let after_seq = cursors.chats.get(session).map_or(0, |cursor| cursor.last_seq);
         requests.push(Request::Chat { session: session.to_string(), after_seq, max_bytes: share });
     }
     if let Wake::Foreground { terminal: Some(surface), .. } = wake
@@ -256,10 +277,11 @@ impl Cursors {
 
     /// The person opened a chat or a terminal: it ranks first among the recent ones.
     pub fn opened_chat(&mut self, session: &str, now: u64) {
-        self.chats
-            .entry(session.to_string())
-            .or_insert(ChatCursor { last_seq: 0, opened_at: now })
-            .opened_at = now;
+        if let Some(cursor) = self.chats.get_mut(session) {
+            cursor.opened_at = now;
+        } else {
+            self.chats.insert(session.to_string(), ChatCursor { last_seq: 0, opened_at: now });
+        }
         self.trim();
     }
 
@@ -284,35 +306,44 @@ impl Cursors {
 
     /// The bytes the app keeps: one line per cursor, fields separated by tabs.
     pub fn encode(&self) -> Vec<u8> {
-        let mut out = String::from(FORMAT);
+        let cap = FORMAT.len() + 64 + self.chats.len() * 48 + self.terminals.len() * 64;
+        let mut out = String::with_capacity(cap);
+        out.push_str(FORMAT);
         out.push('\n');
-        let opt = |value: Option<String>| value.unwrap_or_else(|| "-".to_string());
-        out.push_str(&format!(
-            "list\t{}\t{}\t{}\n",
-            opt(self.list.tree_revision.as_deref().map(escape)),
-            opt(self.list.list_seq.map(|seq| seq.to_string())),
-            opt(self.list.list_epoch.as_deref().map(escape)),
-        ));
+        out.push_str("list\t");
+        match self.list.tree_revision.as_deref() {
+            Some(rev) => push_escaped(&mut out, rev),
+            None => out.push('-'),
+        }
+        out.push('\t');
+        match self.list.list_seq {
+            Some(seq) => {
+                let _ = write!(&mut out, "{seq}");
+            }
+            None => out.push('-'),
+        }
+        out.push('\t');
+        match self.list.list_epoch.as_deref() {
+            Some(epoch) => push_escaped(&mut out, epoch),
+            None => out.push('-'),
+        }
+        out.push('\n');
         if let (Some(epoch), Some(seq)) = (&self.list.tree_epoch, self.list.tree_seq) {
-            out.push_str(&format!("tree\t{}\t{seq}\n", escape(epoch)));
+            out.push_str("tree\t");
+            push_escaped(&mut out, epoch);
+            let _ = writeln!(&mut out, "\t{seq}");
         }
         for (id, cursor) in &self.chats {
-            out.push_str(&format!(
-                "chat\t{}\t{}\t{}\n",
-                escape(id),
-                cursor.last_seq,
-                cursor.opened_at
-            ));
+            out.push_str("chat\t");
+            push_escaped(&mut out, id);
+            let _ = writeln!(&mut out, "\t{}\t{}", cursor.last_seq, cursor.opened_at);
         }
         for (id, cursor) in &self.terminals {
-            out.push_str(&format!(
-                "term\t{}\t{}\t{}\t{}\t{}\n",
-                escape(id),
-                cursor.offset,
-                escape(&cursor.generation),
-                cursor.replay_bytes,
-                cursor.opened_at
-            ));
+            out.push_str("term\t");
+            push_escaped(&mut out, id);
+            let _ = write!(&mut out, "\t{}\t", cursor.offset);
+            push_escaped(&mut out, &cursor.generation);
+            let _ = writeln!(&mut out, "\t{}\t{}", cursor.replay_bytes, cursor.opened_at);
         }
         out.into_bytes()
     }
@@ -330,27 +361,59 @@ impl Cursors {
             return None;
         }
         let mut cursors = Self::default();
+        let opt = |field: &str| (field != "-").then(|| unescape(field)).flatten();
         for line in lines {
-            let fields: Vec<&str> = line.split('\t').collect();
-            let opt = |field: &str| (field != "-").then(|| unescape(field)).flatten();
-            match fields.as_slice() {
-                ["list", revision, seq, epoch] => {
+            let mut fields = line.split('\t');
+            match fields.next()? {
+                "list" => {
+                    let (Some(revision), Some(seq), Some(epoch), None) =
+                        (fields.next(), fields.next(), fields.next(), fields.next())
+                    else {
+                        return None;
+                    };
                     cursors.list.tree_revision = opt(revision);
-                    cursors.list.list_seq =
-                        if *seq == "-" { None } else { Some(seq.parse().ok()?) };
+                    cursors.list.list_seq = if seq == "-" { None } else { Some(seq.parse().ok()?) };
                     cursors.list.list_epoch = opt(epoch);
                 }
-                ["tree", epoch, seq] => {
+                "tree" => {
+                    let (Some(epoch), Some(seq), None) =
+                        (fields.next(), fields.next(), fields.next())
+                    else {
+                        return None;
+                    };
                     cursors.list.tree_epoch = Some(unescape(epoch)?);
                     cursors.list.tree_seq = Some(seq.parse().ok()?);
                 }
-                ["chat", id, seq, opened] => {
+                "chat" => {
+                    let (Some(id), Some(seq), Some(opened), None) =
+                        (fields.next(), fields.next(), fields.next(), fields.next())
+                    else {
+                        return None;
+                    };
                     cursors.chats.insert(
                         unescape(id)?,
                         ChatCursor { last_seq: seq.parse().ok()?, opened_at: opened.parse().ok()? },
                     );
                 }
-                ["term", id, offset, generation, replay, opened] => {
+                "term" => {
+                    let (
+                        Some(id),
+                        Some(offset),
+                        Some(generation),
+                        Some(replay),
+                        Some(opened),
+                        None,
+                    ) = (
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                        fields.next(),
+                    )
+                    else {
+                        return None;
+                    };
                     cursors.terminals.insert(
                         unescape(id)?,
                         TerminalCursor {
@@ -368,12 +431,16 @@ impl Cursors {
     }
 }
 
-/// Percent-escapes `%`, tab, newline and a lone `-`, so any id fits one field.
-fn escape(value: &str) -> String {
+/// Appends `value` with `%`, tab, newline and a lone `-` percent-escaped, so any id fits one field.
+fn push_escaped(out: &mut String, value: &str) {
     if value == "-" {
-        return "%2D".to_string();
+        out.push_str("%2D");
+        return;
     }
-    let mut out = String::with_capacity(value.len());
+    if !value.bytes().any(|b| matches!(b, b'%' | b'\t' | b'\n' | b'\r')) {
+        out.push_str(value);
+        return;
+    }
     for ch in value.chars() {
         match ch {
             '%' => out.push_str("%25"),
@@ -383,12 +450,18 @@ fn escape(value: &str) -> String {
             _ => out.push(ch),
         }
     }
-    out
 }
 
 fn unescape(value: &str) -> Option<String> {
-    let mut out = Vec::with_capacity(value.len());
-    let mut bytes = value.bytes();
+    let raw = value.as_bytes();
+    let Some(first_pct) = raw.iter().position(|&b| b == b'%') else {
+        return Some(value.to_owned());
+    };
+    let mut out = Vec::with_capacity(raw.len());
+    if let Some(prefix) = raw.get(..first_pct) {
+        out.extend_from_slice(prefix);
+    }
+    let mut bytes = raw.get(first_pct..)?.iter().copied();
     while let Some(byte) = bytes.next() {
         if byte == b'%' {
             let high = char::from(bytes.next()?).to_digit(16)?;
