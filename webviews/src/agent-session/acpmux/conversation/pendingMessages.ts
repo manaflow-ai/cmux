@@ -104,9 +104,7 @@ export function bySender(rows: readonly AcpmuxRow[]): { key: string; rows: Acpmu
 /// "thinking shimmer not being at the bottom looks bad").
 const WAITING_HISTORY = 4;
 type WaitingRunEntry = { rows: WeakRef<AcpmuxRow[]>; out: WeakRef<AcpmuxRow[]>; keepLimit: number };
-const lastWaitingRuns: (WaitingRunEntry | undefined)[] = [];
-let lastWaitingHead = 0;
-let lastWaitingCount = 0;
+const lastWaitingRuns: WaitingRunEntry[] = [];
 
 export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]): AcpmuxRow[] {
   if (waiting.length === 0) return rows;
@@ -114,26 +112,46 @@ export function withWaitingRows(rows: AcpmuxRow[], waiting: readonly AcpmuxRow[]
   const hasLiveTail = Boolean(last && isLiveLine(last));
   const prefixLen = hasLiveTail ? rows.length - 1 : rows.length;
   const out = keptWith(rows, prefixLen, hasLiveTail ? [...waiting, last!] : waiting);
-  for (let offset = 0; offset < lastWaitingCount; offset += 1) {
-    const idx = (lastWaitingHead - 1 - offset + WAITING_HISTORY) % WAITING_HISTORY;
-    const entry = lastWaitingRuns[idx];
-    if (!entry) continue;
+  let matched = false;
+  let hasDead = false;
+  for (let i = lastWaitingRuns.length - 1; i >= 0; i -= 1) {
+    const entry = lastWaitingRuns[i]!;
     const prevRows = entry.rows.deref();
     const prevOut = entry.out.deref();
     if (!prevRows || !prevOut) {
-      lastWaitingRuns[idx] = undefined;
+      hasDead = true;
       continue;
     }
-    const common = notedKeptPrefix(prevRows, rows);
-    if (common > 0) {
-      const kept = Math.min(common, entry.keepLimit, prefixLen);
-      if (kept > 0) noteKeptPrefix(out, prevOut, kept, true);
-      break;
+    if (!matched) {
+      const common = notedKeptPrefix(prevRows, rows);
+      if (common > 0) {
+        const kept = Math.min(common, entry.keepLimit, prefixLen);
+        if (kept > 0) noteKeptPrefix(out, prevOut, kept, true);
+        matched = true;
+      }
     }
   }
-  lastWaitingRuns[lastWaitingHead] = { rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen };
-  lastWaitingHead = (lastWaitingHead + 1) % WAITING_HISTORY;
-  if (lastWaitingCount < WAITING_HISTORY) lastWaitingCount += 1;
+  // Compact surviving entries in place before deciding whether to evict the oldest live entry.
+  if (hasDead) {
+    let write = 0;
+    for (let i = 0; i < lastWaitingRuns.length; i += 1) {
+      const entry = lastWaitingRuns[i]!;
+      if (entry.rows.deref() && entry.out.deref()) {
+        if (write !== i) lastWaitingRuns[write] = entry;
+        write += 1;
+      }
+    }
+    lastWaitingRuns.length = write;
+  }
+  const nextEntry: WaitingRunEntry = { rows: new WeakRef(rows), out: new WeakRef(out), keepLimit: prefixLen };
+  if (lastWaitingRuns.length >= WAITING_HISTORY) {
+    for (let i = 1; i < lastWaitingRuns.length; i += 1) {
+      lastWaitingRuns[i - 1] = lastWaitingRuns[i]!;
+    }
+    lastWaitingRuns[lastWaitingRuns.length - 1] = nextEntry;
+  } else {
+    lastWaitingRuns.push(nextEntry);
+  }
   return out;
 }
 
