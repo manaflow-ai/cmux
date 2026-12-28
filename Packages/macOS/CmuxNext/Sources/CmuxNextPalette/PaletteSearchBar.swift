@@ -48,6 +48,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     private var style: PaletteScopeChipStyle = .token
     private var depth = 0
     private var isLoading = false
+    private var cachedMagnifierSize: CGFloat?
     private var renderedPlaceholderKey: PlaceholderKey?
     private var chromeState: ChromeState?
     var fitPlaceholder: @MainActor (String, CGFloat, [NSAttributedString.Key: Any]) -> String = PaletteSearchBar.fitted
@@ -65,7 +66,9 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         // An AX client reads the field through its cell (`PaletteSearchFieldCell`), so both carry its name.
         field.setAccessibilityIdentifier("palette.search")
         field.cell?.setAccessibilityIdentifier("palette.search")
-        magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
+        let magnifierSize = PaletteLayout.magnifierPointSize
+        magnifier.image = PaletteText.symbol("magnifyingglass", size: magnifierSize)
+        cachedMagnifierSize = magnifierSize
         magnifier.imageScaling = .scaleProportionallyDown
         breadcrumb.addSubview(breadcrumbLabel)
         breadcrumb.onClick = { [weak self] in
@@ -99,14 +102,18 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
             tokenTitles: chosen.map(\.title), tokenSymbols: chosen.map(\.symbol)
         )
         if chromeState == nextChrome, field.placeholderAttributedString != nil { return }
+        let previousMagnifierSize = chromeState?.magnifierSize
         chromeState = nextChrome
         tokens.update(chips: chosen)
         if escChip.isHidden == showsEscChip { escChip.isHidden = !showsEscChip }
         // The placeholder carries its own font, so a text size change redraws it too (#26606).
-        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != fieldFont {
+        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != fieldFont || previousMagnifierSize != nextChrome.magnifierSize {
             self.placeholder = placeholder
             field.font = fieldFont
-            magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
+            if cachedMagnifierSize != nextChrome.magnifierSize || magnifier.image == nil {
+                magnifier.image = PaletteText.symbol("magnifyingglass", size: nextChrome.magnifierSize)
+                cachedMagnifierSize = nextChrome.magnifierSize
+            }
             applyColors()
         }
         self.style = style

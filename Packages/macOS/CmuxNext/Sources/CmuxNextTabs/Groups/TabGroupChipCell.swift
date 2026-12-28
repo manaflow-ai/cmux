@@ -61,7 +61,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
     /// The count an expanding chip still draws while its pill shrinks over
     /// it (cx-f6i7), and that count's width.
     private struct RimPathKey: Equatable { let size: CGSize, corner: CGFloat, hairline: CGFloat }
-    private struct FadeMaskKey: Equatable { let textWidth: CGFloat, nameWidth: CGFloat, fadeWidth: CGFloat }
+    private struct FadeMaskKey: Equatable { let name: String, font: NSFont, textWidth: CGFloat, nameWidth: CGFloat, fadeWidth: CGFloat }
     private struct IconCacheKey: Equatable {
         let icon: TabIcon, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat, size: CGFloat, scale: CGFloat
     }
@@ -212,7 +212,7 @@ final class TabGroupChipCell: ReduceTransparencyFollower {
         nameLayer.opacity = nameWidth > 0 ? 1 : 0
         if content.nameWidth > nameWidth, nameWidth > 0 {
             // The tab title's fade (`TitleFadeGeometry`): never ending on a fragment of a word's first glyph.
-            let nextFade = FadeMaskKey(textWidth: content.nameWidth, nameWidth: nameWidth, fadeWidth: m.titleFadeWidth)
+            let nextFade = FadeMaskKey(name: group.name, font: font, textWidth: content.nameWidth, nameWidth: nameWidth, fadeWidth: m.titleFadeWidth)
             nameMask.frame = nameLayer.bounds
             if fadeMaskKey != nextFade || nameLayer.mask == nil {
                 let fade = TitleFadeGeometry(textWidth: content.nameWidth, span: nameWidth, visibleWidth: nameWidth, leadingPadding: 0,
