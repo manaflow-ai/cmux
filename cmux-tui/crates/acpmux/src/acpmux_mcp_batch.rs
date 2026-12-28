@@ -349,7 +349,7 @@ fn pack_batch_results(
     let mut remaining_names: Vec<String> = Vec::new();
     let mut truncated = false;
 
-    for (idx, (name, slot)) in names.iter().zip(rows.into_iter()).enumerate() {
+    for (idx, (name, slot)) in names.iter().zip(rows).enumerate() {
         let (entry, section) = slot.unwrap_or_else(|| {
             let err = json!({"name": name, "error": "session lookup task did not finish"});
             let sec = format_entry_section(name, &err);
