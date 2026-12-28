@@ -2196,7 +2196,7 @@ function settle(run: () => void | Promise<unknown>): Promise<boolean> {
   }
 }
 
-function AccessMenu({
+export function AccessMenu({
   label,
   modes,
   current,
@@ -2396,6 +2396,7 @@ function AccessMenu({
           className="acpmux-access-menu"
           // ui-allow: 1-9 pick the mode in that place while the menu is open, as in Claude's.
           onKeyDown={(event) => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) {
               menu?.keyDown(event);
               return;
