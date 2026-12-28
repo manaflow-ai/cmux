@@ -49,7 +49,10 @@ export function useGlide(rowRef: { readonly current: HTMLElement | null }, selec
     rowRendered.current = false;
     const node = rowRef.current;
     if (!node) return;
-    const first = laid.current ? stillDrawnAt(laid.current) : undefined;
+    // While a TextRoll width ease (SLIDE) is running in the row, that ease owns horizontal movement
+    // and laid.current does not reflect its mid-flight offset: skip starting a glide on top of it.
+    const easing = node.getAnimations({ subtree: true }).some((animation) => animation.id === SLIDE);
+    const first = !easing && laid.current ? stillDrawnAt(laid.current) : undefined;
     laid.current = glideFrom(node, selector, first);
     // Watch every child the row has now, so a child that changes size on its own moves the parts too.
     if (!observer.current)
