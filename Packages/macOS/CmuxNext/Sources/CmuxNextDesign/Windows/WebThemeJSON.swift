@@ -223,7 +223,7 @@ nonisolated enum WebThemeJSON {
             } ?? nil
         } ?? nil
         if let fast { return fast }
-        return (a as NSString).compare(b, options: [.numeric]) == .orderedAscending
+        return a.localizedStandardCompare(b) == .orderedAscending
     }
 
     /// Lowercase ASCII letters and `-` sort identically in raw UTF-8 and in Foundation's `compare(_:options: .numeric)`
