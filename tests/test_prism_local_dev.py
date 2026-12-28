@@ -927,6 +927,148 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                     srv.shutdown()
                     srv.server_close()
 
+    def test_install_post_doctor_has_no_argv_index_error(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for tool in ("prismd", "prism-bench", "prism-attach", "prism-artifact"):
+                p = bin_dir / tool
+                p.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 testsha'\n", encoding="utf-8")
+                os.chmod(p, 0o755)
+            launchctl = bin_dir / "launchctl"
+            launchctl.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            os.chmod(launchctl, 0o755)
+
+            cfg_dir = root / "cfg"
+            cfg_dir.mkdir()
+            (cfg_dir / "routes.env").write_text("export PRISM_REMOTE_URL=https://prism-blobs.debussy.workers.dev\n", encoding="utf-8")
+            tok = cfg_dir / "r2-token"
+            tok.write_text("test-dummy-token-value\n", encoding="utf-8")
+            os.chmod(tok, 0o600)
+
+            env = {
+                "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                "HOME": str(root),
+            }
+            proc = subprocess.run(
+                [
+                    "bash",
+                    str(SETUP_SH),
+                    "install",
+                    "--skip-download",
+                    "--no-probe-upstream",
+                    "--bin-dir",
+                    str(bin_dir),
+                    "--store",
+                    str(root / "store"),
+                    "--socket",
+                    str(root / "prismd.sock"),
+                    "--ac-cache-dir",
+                    str(root / "ac"),
+                    "--log-dir",
+                    str(root / "logs"),
+                    "--env-dropin",
+                    str(root / "env.sh"),
+                    "--plist",
+                    str(root / "com.cmuxterm.hq.prismd.plist"),
+                    "--prism-config-dir",
+                    str(cfg_dir),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("Traceback", proc.stderr)
+            self.assertNotIn("IndexError", proc.stderr)
+            json_start = proc.stdout.find("{")
+            self.assertNotEqual(json_start, -1, proc.stdout)
+            report = json.loads(proc.stdout[json_start:])
+            self.assertEqual(report["upstream_ac"]["status"], "skipped")
+            self.assertTrue(report["launch_agent"]["installed"])
+            self.assertTrue(report["env_dropin"]["installed"])
+
+    def test_cmux_worktree_prism_git_index_fast_path_and_fallback(self) -> None:
+        wt_py = REPO_ROOT / "scripts" / "cmux_worktree.py"
+        if not wt_py.is_file():
+            self.skipTest("scripts/cmux_worktree.py not present")
+        spec = importlib.util.spec_from_file_location("cmux_worktree_mod", wt_py)
+        assert spec and spec.loader
+        wt_mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = wt_mod
+        spec.loader.exec_module(wt_mod)
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (repo / "README.md").write_text("hello\n", encoding="utf-8")
+            (repo / "dir").mkdir()
+            (repo / "dir" / "run.sh").write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+            os.chmod(repo / "dir" / "run.sh", 0o755)
+            os.symlink("README.md", repo / "link.md")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "update-index", "--add", "--cacheinfo", f"160000,{'1'*40},vendor/sub"],
+                check=True,
+                timeout=10,
+            )
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True,
+                timeout=10,
+            )
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, timeout=10).strip()
+
+            store = root / "store"
+            store.mkdir()
+            log_file = root / "bench.log"
+            fake_bench = root / "fake-prism-bench"
+            fake_bench.write_text(
+                "#!/bin/sh\n"
+                f'echo "$*" >> "{log_file}"\n'
+                'if [ "$1" = "materialize" ]; then\n'
+                f'  mkdir -p "$4" && cp -R "{repo}/." "$4/" && rm -rf "$4/.git" && mkdir -p "$4/vendor/sub"\n'
+                "  exit 0\n"
+                "fi\n"
+                'if [ "$1" = "git-index" ]; then\n'
+                '  if [ "${FAIL_GIT_INDEX:-0}" = "1" ]; then exit 2; fi\n'
+                '  git -C "$2" read-tree "$3" && git -C "$2" update-index --refresh -q\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_bench, 0o755)
+
+            wt_fast = root / "wt-fast"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "--no-checkout", "--detach", str(wt_fast), sha], check=True, timeout=10)
+            ok_fast = wt_mod._try_prism_materialize(wt_fast, sha, store, "d" * 64, str(fake_bench))
+            self.assertTrue(ok_fast)
+            self.assertIn("git-index ", log_file.read_text(encoding="utf-8"))
+            self.assertEqual(subprocess.check_output(["git", "-C", str(wt_fast), "status", "--porcelain"], text=True).strip(), "")
+            self.assertEqual(subprocess.check_output(["git", "-C", str(wt_fast), "diff-files", "--name-only"], text=True).strip(), "")
+            self.assertTrue((wt_fast / ".git").is_file())
+
+            wt_fb = root / "wt-fb"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "--no-checkout", "--detach", str(wt_fb), sha], check=True, timeout=10)
+            orig = os.environ.get("FAIL_GIT_INDEX")
+            os.environ["FAIL_GIT_INDEX"] = "1"
+            try:
+                ok_fb = wt_mod._try_prism_materialize(wt_fb, sha, store, "d" * 64, str(fake_bench))
+            finally:
+                if orig is None:
+                    os.environ.pop("FAIL_GIT_INDEX", None)
+                else:
+                    os.environ["FAIL_GIT_INDEX"] = orig
+            self.assertTrue(ok_fb)
+            self.assertEqual(subprocess.check_output(["git", "-C", str(wt_fb), "status", "--porcelain"], text=True).strip(), "")
+            self.assertTrue((wt_fb / ".git").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

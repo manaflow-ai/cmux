@@ -195,6 +195,50 @@ cmux_prism_git_checkout() {
                 cmd+=(--include "$inc")
               done
               "${cmd[@]}" >/dev/null 2>&1 || exit 1
+              local indexed="0"
+              if [[ ${#includes[@]} -eq 0 ]]; then
+                if python3 -I - "$dest" "$stage_dir" "$common_git_dir" "$commit" <<'PY'
+import errno, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+dest, stage, common, sha = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+dot_git = dest / ".git"
+if not dot_git.is_file() or not (common / "objects").is_dir():
+    sys.exit(1)
+raw = dot_git.read_text(encoding="utf-8").strip()
+if not raw.startswith("gitdir: "):
+    sys.exit(1)
+wt_gitdir = Path(raw[len("gitdir: "):])
+if not wt_gitdir.is_absolute():
+    wt_gitdir = (dest / wt_gitdir).resolve()
+shim = stage / ".git"
+try:
+    shim.mkdir()
+    os.symlink(common / "objects", shim / "objects")
+    for extra in ("refs", "packed-refs"):
+        if (common / extra).exists():
+            os.symlink(common / extra, shim / extra)
+    (shim / "HEAD").write_text(f"{sha}\n", encoding="utf-8")
+    p = subprocess.run(["prism-bench", "git-index", str(stage), sha], capture_output=True, timeout=30, check=False)
+    idx = shim / "index"
+    if p.returncode != 0 or not idx.is_file():
+        sys.exit(1)
+    dst_idx = wt_gitdir / "index"
+    try:
+        os.replace(idx, dst_idx)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        fd, tmp_name = tempfile.mkstemp(prefix=".cmux-prism-index-", dir=str(wt_gitdir))
+        os.close(fd)
+        shutil.copyfile(idx, tmp_name)
+        os.replace(tmp_name, dst_idx)
+finally:
+    shutil.rmtree(shim, ignore_errors=True)
+PY
+                then
+                  indexed="1"
+                fi
+              fi
               python3 -I - "$dest" "$stage_dir" <<'PY'
 import os, sys
 from pathlib import Path
@@ -205,8 +249,10 @@ for name in os.listdir(stage):
         continue
     os.replace(stage / name, dest / name)
 PY
-              git -C "$dest" read-tree HEAD >/dev/null 2>&1 || exit 1
-              git -C "$dest" update-index --refresh -q >/dev/null 2>&1 || true
+              if [[ "$indexed" != "1" ]]; then
+                git -C "$dest" read-tree HEAD >/dev/null 2>&1 || exit 1
+                git -C "$dest" update-index --refresh -q >/dev/null 2>&1 || true
+              fi
             ); then
               rm -rf "$stage_parent"
               git -C "$dest" hook run --ignore-missing post-checkout -- "0000000000000000000000000000000000000000" "$commit" 1 >/dev/null 2>&1 || true
