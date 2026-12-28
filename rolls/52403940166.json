@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52403940166",
+  "recorded_at": "2026-12-28T23:11:02Z",
+  "reason": "cmux-tui b73fdc5fe11c changes the image's cmux-tui (pinned ccf46611a5c6)",
+  "dry_run": false,
+  "cmux_tui": "b73fdc5fe11ce229e2fa1f0bda2f1086251e348e",
+  "fixes": [
+    {
+      "sha": "b73fdc5fe11ce229e2fa1f0bda2f1086251e348e",
+      "mergedAt": "2026-12-28T14:41:13-08:00",
+      "subject": "perf(cmux-agent-customize): fast flat YAML frontmatter, streaming JSON/hooks/switches, single-read settings layers, and zero-alloc secret/URL masking (Wave 70) (#90679)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T23:11:02Z",
+    "snapshot_id": "sh-0802a009565a4d6bbba46780cf6d25eb",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52403940166): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "85e2baeb83efb4fcd8e1d373ae7610d63bb33992",
+    "image": "cloud-native-auto-b73fdc5f-52403940166-1",
+    "revision": "ci-52403940166-1",
+    "at": "2026-12-28T23:11:02Z"
+  },
+  "rolled_back": false
+}
