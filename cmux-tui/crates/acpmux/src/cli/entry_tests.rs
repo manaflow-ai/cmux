@@ -47,7 +47,11 @@ fn an_agent_s_guess_at_a_session_s_events_runs_session_tail() {
             .spawn(move || {
                 let cli = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{e}"));
                 match cli.command.map(flatten) {
-                    Some(Command::Tail { session, last, follow, .. }) => (session, last, follow),
+                    Some(Command::Tail(args)) => (
+                        args.sessions.into_iter().next().unwrap_or_default(),
+                        args.last,
+                        args.follow,
+                    ),
                     _ => panic!("not tail"),
                 }
             })
