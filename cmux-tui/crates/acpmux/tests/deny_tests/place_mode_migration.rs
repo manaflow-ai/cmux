@@ -183,11 +183,16 @@ async fn the_migration_pins_every_older_chat_here_and_loses_nothing() {
     assert_eq!(start(&b, true).await, None, "the migration ran twice");
     assert_eq!(read_back(&b), after, "a second start changed a chat");
 
-    // A chat made after the cutoff has no pin and is Auto; an older one without a pin (one the
-    // migration has not reached) reads as pinned here.
+    // A chat with no pin reads as pinned here, made after the cutoff or before it (one the
+    // migration has not reached): Auto only when picked.
     let cutoff = place_pin::cutoff();
     assert!(cutoff > 0);
-    assert_eq!(place_pin::effective(None, &here, cutoff, cutoff), PlaceMode::Auto);
+    assert_eq!(
+        place_pin::effective(None, &here, cutoff, cutoff),
+        PlaceMode::Machine { id: here.clone() }
+    );
+    let picked = place_pin::effective(Some(PlaceMode::Auto), &here, cutoff, cutoff);
+    assert_eq!(picked, PlaceMode::Auto);
     assert_eq!(
         place_pin::effective(None, &here, cutoff - 1, cutoff),
         PlaceMode::Machine { id: here.clone() }
