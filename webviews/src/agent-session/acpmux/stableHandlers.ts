@@ -3,7 +3,7 @@
 // handed the composer new functions that do the same thing and drew it again for nothing. Each `on*`
 // function prop is replaced by one function per prop name that calls the latest one passed, so a
 // `memo` around the component sees the same handler until the prop comes or goes.
-import { useEffect, useInsertionEffect, useRef } from "react";
+import { useEffect, useInsertionEffect, useRef, useState } from "react";
 
 type Handler = (...args: unknown[]) => unknown;
 
@@ -14,26 +14,39 @@ const isHandlerKey = (key: string) => /^on[A-Z]/.test(key);
 /// The handlers are for events: they read the props of the parent's last committed render. `callTime` names
 /// other function props that are only called from an event (a send's `holdsSend`), held the same way;
 /// a prop read while drawing must not be named there, or the memo would draw with its stale result.
+function createStableHandlersStore<P extends object>(initial: P) {
+  let latest: P = initial;
+  const handlers = new Map<string, Handler>();
+  return {
+    publish(next: P) {
+      latest = next;
+    },
+    wrap(props: P, callTime: readonly (keyof P & string)[]): P {
+      const stable = { ...props } as Record<string, unknown>;
+      for (const [key, value] of Object.entries(props)) {
+        if (typeof value !== "function" || !(isHandlerKey(key) || (callTime as readonly string[]).includes(key)))
+          continue;
+        let handler = handlers.get(key);
+        if (!handler) {
+          handler = (...args: unknown[]) =>
+            ((latest as Record<string, unknown>)[key] as Handler | undefined)?.(...args);
+          handlers.set(key, handler);
+        }
+        stable[key] = handler;
+      }
+      return stable as P;
+    },
+  };
+}
+
 export function useStableHandlers<P extends object>(props: P, callTime: readonly (keyof P & string)[] = []): P {
-  const latest = useRef(props);
+  const [store] = useState(() => createStableHandlersStore(props));
   // An interrupted or suspended render must not retarget the handlers of the still-visible
   // composer. Publish the new callbacks during commit, before layout effects can call them.
   useInsertionEffect(() => {
-    latest.current = props;
+    store.publish(props);
   });
-  const handlers = useRef(new Map<string, Handler>());
-  const stable = { ...props } as Record<string, unknown>;
-  for (const [key, value] of Object.entries(props)) {
-    if (typeof value !== "function" || !(isHandlerKey(key) || (callTime as readonly string[]).includes(key))) continue;
-    let handler = handlers.current.get(key);
-    if (!handler) {
-      handler = (...args: unknown[]) =>
-        ((latest.current as Record<string, unknown>)[key] as Handler | undefined)?.(...args);
-      handlers.current.set(key, handler);
-    }
-    stable[key] = handler;
-  }
-  return stable as P;
+  return store.wrap(props, callTime);
 }
 
 /// Counts, under `name.prop:KEY` in acpmuxPerf's renders, each prop of a memoized component whose
