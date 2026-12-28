@@ -54,7 +54,7 @@ struct SidebarPendingChief: Hashable {
     }
 
     private static func decode<Value: Decodable>(_ type: Value.Type, _ object: Any?) -> Value? {
-        guard let object, let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+        guard let object, let data = JSONCoders.jsonData(foundation: object, fragmentsAllowed: false) else { return nil }
         return try? JSONCoders.decode(type, from: data)
     }
 }

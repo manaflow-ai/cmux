@@ -206,7 +206,7 @@ export function ImageViewer({
   }, [stageElement]);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
     // Space closes, as Quick Look does; on a bar button it presses that button instead.

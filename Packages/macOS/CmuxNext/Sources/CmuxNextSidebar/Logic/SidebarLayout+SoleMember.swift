@@ -23,8 +23,7 @@ nonisolated extension SidebarLayout {
 
     /// Whether `title` is `group`'s name (both trimmed, the name not empty).
     static func names(_ group: SidebarGroup, _ title: String) -> Bool {
-        let name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !name.isEmpty && title.trimmingCharacters(in: .whitespacesAndNewlines) == name
+        SidebarUTF8Helpers.trimmedEqualNonEmpty(group.name, title)
     }
 
     /// The session-tree depth `ws` draws at when it is `group`'s one live row, or nil when the group keeps its header

@@ -133,6 +133,15 @@ export function HomeChannelsPage({
     openRun ? book.get(openRun.conversation, openRun.author, openRun.id) : undefined,
   );
   const noticeTimer = useRef<number | undefined>(undefined);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = undefined;
+    };
+  }, []);
   /** The status each root was last asked to take, until the owner's event shows it (two quick
    * presses of E resolve, then reopen). */
   const asked = useRef(new Map<string, "open" | "resolved">());
@@ -225,9 +234,13 @@ export function HomeChannelsPage({
     .map((id) => people.get(id)?.name ?? id);
 
   const say = (text: string) => {
+    if (!mountedRef.current) return;
     setNotice(text);
     window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(undefined), NOTICE_MS);
+    noticeTimer.current = window.setTimeout(() => {
+      noticeTimer.current = undefined;
+      if (mountedRef.current) setNotice(undefined);
+    }, NOTICE_MS);
   };
   // New Cloud Machine runs the app's own action, which shows its sheet; only the app host has it.
   const host = store.host;

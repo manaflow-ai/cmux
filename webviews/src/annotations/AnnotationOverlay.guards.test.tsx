@@ -33,6 +33,12 @@ let dom: JSDOM;
 let saved: Array<[string, boolean, unknown]> = [];
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
+const pendingRafs = new Map<number, FrameRequestCallback>();
+function flushRafs() {
+  const entries = [...pendingRafs.entries()];
+  pendingRafs.clear();
+  for (const [, cb] of entries) cb(0);
+}
 
 function keyEvent(key: string, init: KeyboardEventInit & { keyCode?: number } = {}) {
   const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
@@ -46,8 +52,14 @@ beforeAll(() => {
   dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
   const win = dom.window;
   let rafId = 0;
-  win.requestAnimationFrame = () => ++rafId;
-  win.cancelAnimationFrame = () => {};
+  win.requestAnimationFrame = (cb: FrameRequestCallback) => {
+    const id = ++rafId;
+    pendingRafs.set(id, cb);
+    return id;
+  };
+  win.cancelAnimationFrame = (id: number) => {
+    pendingRafs.delete(id);
+  };
   const Rect =
     win.DOMRect ??
     class DOMRect {
@@ -81,6 +93,7 @@ beforeAll(() => {
     NodeFilter: win.NodeFilter,
     Element: win.Element,
     HTMLElement: win.HTMLElement,
+    HTMLTextAreaElement: win.HTMLTextAreaElement,
     DOMRect: Rect,
     Event: win.Event,
     MouseEvent: win.MouseEvent,
@@ -102,6 +115,7 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
+  pendingRafs.clear();
   await settleReact();
 });
 
@@ -175,6 +189,77 @@ describe("AnnotationOverlay Escape IME and modifier guards", () => {
     await act(async () => {
       document.dispatchEvent(keyEvent("Escape"));
     });
+    expect(opened).toEqual([undefined]);
+
+    scroller.remove();
+  });
+
+  test("note textarea ignores IME/defaultPrevented/Alt/wrong-OS Enter and Cmd+Enter when !canSend; saves on plain Enter", async () => {
+    container = document.createElement("div");
+    const scroller = document.createElement("div");
+    const text = document.createTextNode("Annotated prose");
+    scroller.appendChild(text);
+    document.body.append(scroller, container);
+
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, 9);
+    range.getClientRects = () => [new DOMRect(100, 100, 80, 20)] as unknown as DOMRectList;
+    range.getBoundingClientRect = () => new DOMRect(100, 100, 80, 20);
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+
+    const annotation: OverlayAnnotation = {
+      id: "ann-1",
+      annotation: "updated note",
+    };
+    const savedComments: Array<[string, string]> = [];
+    const opened: Array<OverlayEditing | undefined> = [];
+
+    const surface: AnnotationSurface<OverlayAnnotation, Candidate> = {
+      candidate: () => undefined,
+      range: () => range,
+      clip: () => ({ top: 0, bottom: 600 }),
+      bounds: () => ({ left: 0, right: 800 }),
+      watched: () => ({ root: scroller }),
+      keeps: () => false,
+      scroller: () => scroller,
+    };
+    const store: AnnotationOverlayStore<OverlayAnnotation, Candidate> = {
+      draft: { annotations: [annotation], editing: { id: annotation.id, mode: "edit" } },
+      add: () => {},
+      setComment: (id, note) => savedComments.push([id, note]),
+      remove: () => {},
+      open: (id) => opened.push(id),
+      focus: () => {},
+    };
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(<AnnotationOverlay doc={document} enabled surface={surface} store={store} labels={LABELS} />);
+      flushRafs();
+    });
+
+    const textarea = document.body.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(textarea).not.toBeNull();
+
+    await act(async () => {
+      const prevented = keyEvent("Enter");
+      prevented.preventDefault();
+      textarea.dispatchEvent(prevented);
+      textarea.dispatchEvent(keyEvent("Enter", { isComposing: true }));
+      textarea.dispatchEvent(keyEvent("Enter", { keyCode: 229 }));
+      textarea.dispatchEvent(keyEvent("Enter", { altKey: true }));
+      textarea.dispatchEvent(keyEvent("Enter", { metaKey: true }));
+      textarea.dispatchEvent(keyEvent("Enter", { ctrlKey: true }));
+      textarea.dispatchEvent(keyEvent("Enter", { shiftKey: true }));
+    });
+    expect(savedComments).toEqual([]);
+    expect(opened).toEqual([]);
+
+    await act(async () => {
+      textarea.dispatchEvent(keyEvent("Enter"));
+    });
+    expect(savedComments).toEqual([["ann-1", "updated note"]]);
     expect(opened).toEqual([undefined]);
 
     scroller.remove();

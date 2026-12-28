@@ -886,8 +886,10 @@ function lastMentionedRepoFromHash(prose: string): { at: number; repo: string } 
   return lastRepo !== undefined ? { at: lastAt, repo: lastRepo } : undefined;
 }
 
+const MENTIONED_REPO_HASH_HINT = /#[1-9]/;
+
 function scanMentionedRepository(text: string): string | undefined {
-  if (!text.includes("#") && !text.includes("github.com")) return undefined;
+  if (!MENTIONED_REPO_HASH_HINT.test(text) && !text.includes("github.com/")) return undefined;
   const prose = stripCodeForMentionedRepo(text);
   const hashHit = lastMentionedRepoFromHash(prose);
   let at = hashHit ? hashHit.at : -1;
@@ -950,7 +952,7 @@ function scanMentionedRepository(text: string): string | undefined {
 
 /** The repository `text` mentions last in prose (`owner/repo#N` or a github.com address). */
 export function mentionedRepository(text: string): string | undefined {
-  if (!text.includes("#") && !text.includes("github.com")) return undefined;
+  if (!MENTIONED_REPO_HASH_HINT.test(text) && !text.includes("github.com/")) return undefined;
   if (text.length <= MAX_MENTIONED_REPO_CHARS && machineRepositories.size === 0) {
     const hit = mentionedRepoCurr.get(text);
     if (hit !== undefined || mentionedRepoCurr.has(text)) return hit;

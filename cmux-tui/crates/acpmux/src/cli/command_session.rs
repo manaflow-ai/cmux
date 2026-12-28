@@ -20,14 +20,7 @@ pub enum SessionCmd {
     /// Read one mesh lifecycle receipt without waiting.
     Receipt { message_id: String },
     /// Show session details.
-    Info {
-        session: String,
-        /// Print only these comma-separated fields, one per line as `field<TAB>value` (a single
-        /// field prints its bare value); a dotted path reads a nested one (`turn.activity`).
-        /// With --json, an object of just those fields.
-        #[arg(long, value_name = "FIELD[,FIELD…]")]
-        fields: Option<String>,
-    },
+    Info(crate::cli::run::InfoArgs),
     /// Cancel the running turn.
     Cancel { session: String },
     /// Stop the agent process. The session stays resumable. The stop is recorded with who asked,
@@ -368,11 +361,7 @@ pub enum SessionCmd {
         opts: SessionInboxOpts,
     },
     /// One line per turn.
-    History {
-        session: String,
-        #[arg(long, short = 'n', default_value_t = 20)]
-        limit: usize,
-    },
+    History(crate::cli::history_read::HistoryArgs),
     /// Find the session's messages that hold every word of TEXT, newest first.
     Search(crate::cli::session_search::SearchArgs),
     /// The prompts waiting for the running turn: list, remove PROMPT_ID..., clear --from-agents.

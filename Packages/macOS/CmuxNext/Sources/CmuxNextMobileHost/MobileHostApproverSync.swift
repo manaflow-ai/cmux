@@ -176,8 +176,7 @@ final class MobileHostApproverSync {
     }
 
     private static func frame(id: Int, method: String, params: [String: Any]) -> Data {
-        var data = (try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "method": method,
-                                                                 "params": params])) ?? Data()
+        var data = JSONCoders.jsonData(foundation: ["jsonrpc": "2.0", "id": id, "method": method, "params": params], fragmentsAllowed: false) ?? Data()
         data.append(0x0A)
         return data
     }

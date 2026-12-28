@@ -234,6 +234,14 @@ function EnvironmentPickerRows({
   const lastSeenStyle = lastSeenLook ?? experimentArm(cloudLastSeenLook);
   // Retry's fresh read is in flight (banner reads Checking cmux Cloud…).
   const [retrying, setRetrying] = useState(false);
+  const retryMountedRef = useRef(true);
+  const retryingRef = useRef(false);
+  useEffect(() => {
+    retryMountedRef.current = true;
+    return () => {
+      retryMountedRef.current = false;
+    };
+  }, []);
   // A picked saved environment is the current row, so every machine row is a change; a folder-only one leaves This Mac current.
   const listedSaved = useMemo(
     () => (saved?.environments ?? []).filter((environment) => !savedEnvironmentIsFolder(environment)),
@@ -1413,8 +1421,16 @@ function EnvironmentPickerRows({
                 onClick={() => {
                   // One fresh read (the app waits for the server, never re-answers the kept list); the notice reads
                   // Checking cmux Cloud… until it lands.
+                  if (retrying || retryingRef.current) return;
+                  retryingRef.current = true;
                   setRetrying(true);
-                  void retryCloudMachines().finally(() => setRetrying(false));
+                  void Promise.resolve()
+                    .then(() => retryCloudMachines())
+                    .catch(() => {})
+                    .finally(() => {
+                      retryingRef.current = false;
+                      if (retryMountedRef.current) setRetrying(false);
+                    });
                 }}
               >
                 {t("composer.envCloudRetry")}

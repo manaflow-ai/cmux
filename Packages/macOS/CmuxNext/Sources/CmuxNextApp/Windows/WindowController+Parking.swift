@@ -19,7 +19,7 @@ extension WindowController {
     /// (the zoomed pane alone when one is zoomed), this window's selection when it is parked here, else
     /// the daemon's default tab. None for the workspace this window shows.
     func shownTabsIfSelected(_ id: String) -> [String] {
-        guard id != state.workspaceID else { return [] }
+        guard state.page != nil || id != state.workspaceID else { return [] }
         let kept = parked[id]
         guard let workspace = kept?.workspace ?? services.machines.workspace(id: id)?.0,
               let screen = workspace.screens.first(where: \.isActive) ?? workspace.screens.first else { return [] }
@@ -39,7 +39,7 @@ extension WindowController {
     /// The window's half of the warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md): a premounted view is built as the
     /// next Cmd-N's is, parked off screen; its shown tabs' content is made hidden; terminals attach ahead hidden.
     var prewarmHooks: WorkspacePrewarmer<WorkspaceContentController>.Hooks {
-        .init(shown: { [weak self] in self?.state.workspaceID }, parked: { [weak self] in self?.parked[$0] },
+        .init(shown: { [weak self] in self.flatMap { $0.state.page == nil ? $0.state.workspaceID : nil } }, parked: { [weak self] in self?.parked[$0] },
               order: { [weak self] in self?.sidebar.container.sidebarView.workspaceListOrder.map(\.rawValue) ?? [] },
               budget: { [weak self] in .live(pressure: self?.services.memoryPressure.levelForWarming() ?? .normal, lowPower: LowPowerMode.system.isEnabled) }, // the app's level, read again while not normal
               build: { [weak self] id in
