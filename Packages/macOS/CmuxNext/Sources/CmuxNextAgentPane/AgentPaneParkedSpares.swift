@@ -192,6 +192,15 @@ public final class AgentPaneParkedSpares {
     /// one page a call. Its callers: a turn at rest (``released(_:atRest:)``); the pool's warm, before it makes a
     /// page that this one stands for; a New Tab key that finds no page ready. A split prefetch ends with no layout,
     /// and the page keeps its pane's size until the fit of a turn at rest. The page after it takes a turn of its own.
+    /// Promotes pending closed New Tab pages until a parked spare matches `ready` or no returns remain.
+    public func settleReturns(until ready: (AgentPaneView) -> Bool) {
+        while returns.pending() > 0 && !host.views().contains(where: ready) {
+            let before = returns.pending()
+            settleReturned()
+            if returns.pending() >= before { break }
+        }
+    }
+
     public func settleReturned() {
         guard let view = returns.next(in: parking, of: parking.window) else { return }
         acted()
