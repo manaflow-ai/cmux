@@ -147,7 +147,7 @@ public final class AcpmuxStatusSessionSlot {
     }
 
     public func harnessRows(build: BuildIdentity?, mock: Bool) async -> [AcpmuxHarnessRow] {
-        guard let acpmux = AcpmuxEnvironment.resolvedApp(build: build, mock: mock) else { return [] }
+        guard let acpmux = await AcpmuxEnvironment.resolvedApp(build: build, mock: mock) else { return [] }
         return (try? await acpmux.harnessRows(session: session(for: acpmux.socketPath))) ?? []
     }
 }
