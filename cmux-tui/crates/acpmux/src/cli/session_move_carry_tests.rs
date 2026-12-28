@@ -1083,7 +1083,7 @@ fn target_head_moving_during_payload_receipt_refuses_under_the_lock() {
         "git -c user.name=t -c user.email=t@t commit-tree HEAD^{tree} -p HEAD -m moved",
     );
     let index = std::fs::read(dst.path().join(".git/index")).unwrap();
-    let receipt = "tar -xf - -C \"$s\" staged patch intent intent-placeholders paths recovery-paths || exit 2";
+    let receipt = "tar -xzf - -C \"$s\" staged patch intent intent-placeholders paths recovery-paths || exit 2";
     let racing = APPLY_SCRIPT.replace(
         receipt,
         &format!("{receipt}\ngit -C \"$top\" update-ref HEAD {} || exit 2", next.trim()),
@@ -1149,7 +1149,7 @@ printf '%s' "$staged" | base64 -d >"$s/staged"
 printf '%s' "$patch" | base64 -d >"$s/patch""#;
     let new_script = r#"s=$(mktemp -d); trap 'rm -rf -- "$s"' EXIT
 read -r d; read -r base
-tar -xf - -C "$s" staged patch intent intent-placeholders paths"#;
+tar -xzf - -C "$s" staged patch intent intent-placeholders paths"#;
     for round in 0..3 {
         let start = std::time::Instant::now();
         assert!(here(old_script, old.as_bytes()).unwrap().ok);
@@ -1434,4 +1434,45 @@ fn registered_data_path_matching_is_literal_and_component_bounded() {
     for invalid in ["", "/data", "../data", "data/../other", "data/", "data//other"] {
         assert!(snapshot_excluding(&here, src.path(), true, &[invalid.into()]).is_err());
     }
+}
+
+#[test]
+fn apply_input_is_gzip_compressed_and_fresh_script_matches_full_apply() {
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    repo(src.path());
+    // Write a repetitive edit so gzip-1 compression ratio is unmistakable.
+    let big = "pub fn carried_line() -> usize { 42 }\n".repeat(400);
+    std::fs::write(src.path().join("kept.txt"), format!("one\n{big}")).unwrap();
+    sh(
+        src.path(),
+        "git add kept.txt && printf 'unstaged_tail\n' >> kept.txt && rm gone.txt && printf 'new_file\n' > added.rs",
+    );
+
+    let carry = snapshot(&here, src.path(), true).unwrap();
+    let raw_bytes = carry.staged_patch.len() + carry.patch.len();
+    let framed = apply_input(&dst.path().to_string_lossy(), &carry).unwrap();
+    let header_end = framed.iter().enumerate().filter(|(_, b)| **b == b'\n').nth(1).unwrap().0 + 1;
+    let payload = &framed[header_end..];
+    // Gzip magic bytes (0x1f, 0x8b) and >5x compression over raw patch bytes.
+    assert_eq!(&payload[..2], &[0x1f, 0x8b], "carry wire payload must be gzip-compressed");
+    assert!(
+        payload.len() * 5 < raw_bytes,
+        "expected >5x gzip-1 compression: payload={} raw={raw_bytes}",
+        payload.len()
+    );
+
+    sh(dst.path(), &format!("git clone -q --branch lane/t {} .", src.path().display()));
+    let out = here(APPLY_FRESH_SCRIPT, &framed).unwrap();
+    assert!(out.ok, "{}", out.stderr);
+    assert!(sh(dst.path(), "git diff --cached -- kept.txt").contains("+pub fn carried_line"));
+    assert!(sh(dst.path(), "git diff -- kept.txt").contains("+unstaged_tail"));
+    assert!(!dst.path().join("gone.txt").exists());
+    assert_eq!(std::fs::read_to_string(dst.path().join("added.rs")).unwrap(), "new_file\n");
+
+    // Fresh script still refuses a mismatched HEAD (exit 4).
+    sh(dst.path(), "git add -A && git -c user.name=t -c user.email=t@t commit -qm moved_head");
+    let bad = here(APPLY_FRESH_SCRIPT, &framed).unwrap();
+    assert!(!bad.ok, "fresh apply must refuse mismatched HEAD");
+    assert!(bad.stderr.contains("not"), "{}", bad.stderr);
 }

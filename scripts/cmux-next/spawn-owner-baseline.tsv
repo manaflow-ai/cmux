@@ -230,12 +230,12 @@ cmux-tui/crates/cmux-server/src/health/inhibit.rs	1
 cmux-tui/crates/cmux-server/src/pairing/machine_join.rs	1
 cmux-tui/crates/cmux-server/src/process.rs	2
 cmux-tui/crates/cmux-tasks/src/server.rs	1
-cmux-tui/crates/cmux-tui-core/src/apps/servers.rs	1
+cmux-tui/crates/cmux-tui-apps/src/apps/servers.rs	1
 cmux-tui/crates/cmux-tui-core/src/browser_host.rs	1
 cmux-tui/crates/cmux-tui-core/src/chief_brains.rs	2
-cmux-tui/crates/cmux-tui-core/src/feed_client/github.rs	1
-cmux-tui/crates/cmux-tui-core/src/git_ops/user_run.rs	2
-cmux-tui/crates/cmux-tui-core/src/git_seed/git.rs	2
+cmux-tui/crates/cmux-tui-apps/src/feed_client/github.rs	1
+cmux-tui/crates/cmux-tui-git/src/git_ops/user_run.rs	2
+cmux-tui/crates/cmux-tui-git/src/git_seed/git.rs	1
 cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs	1
 cmux-tui/crates/cmux-tui-core/src/journal_plugin.rs	1
 cmux-tui/crates/cmux-tui-core/src/mux/lifecycle.rs	1

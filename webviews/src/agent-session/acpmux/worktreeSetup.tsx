@@ -323,7 +323,9 @@ export function WorktreeSetupNotice({
   };
   const final = view ? isFinalSetupState(view.run.state) : false;
   const finalRef = useRef(final);
-  finalRef.current = final;
+  useLayoutEffect(() => {
+    finalRef.current = final;
+  }, [final]);
   useEffect(
     () => () => {
       // A chat left after its setup ended does not show the line again.

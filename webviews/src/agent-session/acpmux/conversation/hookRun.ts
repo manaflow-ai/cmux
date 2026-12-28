@@ -76,9 +76,17 @@ export function hookRunTone(run: HookRun): HookRunTone {
 
 /// The first line of the run's most telling text, for its folded line.
 export function hookRunPreview(run: HookRun): string | undefined {
-  const text = run.reason ?? run.message ?? run.context ?? run.stderr ?? run.output;
-  const line = text?.text.split("\n").find((l) => l.trim() !== "");
-  return line?.trim();
+  const raw = (run.reason ?? run.message ?? run.context ?? run.stderr ?? run.output)?.text;
+  if (!raw) return undefined;
+  let start = 0;
+  while (start <= raw.length) {
+    const nl = raw.indexOf("\n", start);
+    const trimmed = (nl === -1 ? raw.slice(start) : raw.slice(start, nl)).trim();
+    if (trimmed) return trimmed;
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return undefined;
 }
 
 /// The rows a level draws: hook runs only at Verbose (chatDetail.ts `detailParts.hooks`). `rows`

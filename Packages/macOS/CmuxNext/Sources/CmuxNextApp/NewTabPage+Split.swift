@@ -81,7 +81,7 @@ extension NewTabPage {
         // Read the target before showing the split's ratio overrides. Its cached cover was rendered at this size.
         let targetSize = insertion.flatMap { NewTabSparePool.dividerContentSize(in: source, insertion: $0) } ?? split.flatMap { NewTabSparePool.splitContentSize(in: source, zone: $0 == .right ? .right : .bottom) }
         let still: AgentPaneSpareRefiller.Still = { [weak layout = source.workspace?.layoutView, weak mainWork = services.mainWork] work in if let layout, let mainWork { layout.whenStill("newTab.split.refill", on: FrameBatchQueue(owner: "NewTabSplitRefill", budgeted: .background, on: mainWork), work) } else { work() } }
-        let taken = split != nil && source.daemon.isLocal ? BenchSpans.measure("newTab.take") { services.newTabSpares.take(for: source.view.window, size: targetSize, still: still) } : nil
+        let idle = split != nil && source.daemon.isLocal ? services.agentTabs.idlePage() : nil; let taken = split != nil && source.daemon.isLocal && idle == nil ? BenchSpans.measure("newTab.take") { services.newTabSpares.take(for: source.view.window, size: targetSize, still: still) } : nil
         let layoutModel = source.workspace?.layoutModel, sizingPolicy = split != nil && insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: source.daemon, layoutModel: layoutModel) : nil
         let sizing = sizingPolicy != nil ? [] : (split.flatMap { insertion?.sizing ?? layoutModel?.splitSizingChanges(splitting: source.layoutPaneID, axis: $0 == .right ? .horizontal : .vertical) } ?? [])
         let shownSizing = split == nil || sizing.isEmpty ? nil : layoutModel?.showSplitSizing(sizing)
@@ -113,7 +113,7 @@ extension NewTabPage {
         } failed: { release() }
         if !started { release() }
         // The split's provisional pane lays out in the key's turn; flush ready keys and record spare telemetry now.
-        if started, split != nil { BenchSpans.measure("split.layout") { source.workspace?.applyCurrent() }; input.flushAll(); services.newTabSpares.record(.init(spare: taken != nil, crossWindow: taken?.crossWindow == true, milliseconds: NewTabSparePool.milliseconds(since: start), refit: taken?.refit == true)) }
+        if started, split != nil { BenchSpans.measure("split.layout") { source.workspace?.applyCurrent() }; input.flushAll(); services.newTabSpares.record(.init(spare: taken != nil, idle: taken == nil && idle != nil && services.agentTabs.idlePage() !== idle, crossWindow: taken?.crossWindow == true, milliseconds: NewTabSparePool.milliseconds(since: start), refit: taken?.refit == true)) }
         if started { fillPaletteActions(services) }
         return started
     }

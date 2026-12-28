@@ -16,6 +16,7 @@
 //
 // Libraries with their own scrollers (Monaco, @pierre/diffs, @pierre/trees) follow the same rule: hidden at rest and on hover, shown while scrolling.
 
+import { motionToken } from "./ui/motion/motionTokens";
 import { observeRootAttributes } from "./ui/rootAttributeObserver";
 import { observeElementsResize } from "./ui/sharedResizeObserver";
 import { isPageHidden } from "./ui/visibleInterval";
@@ -88,7 +89,7 @@ export type ScrollerNearMotion = "fade" | "thin" | "instant";
 
 /** A duration custom property's value in ms (`120ms`, `0.18s`); 0 if unset or invalid. */
 function durationMs(element: Element, property: string): number {
-  const value = element.ownerDocument.defaultView?.getComputedStyle(element).getPropertyValue(property).trim() ?? "";
+  const value = motionToken(element, property, element.ownerDocument);
   const match = /^(\d*\.?\d+)(ms|s)$/.exec(value);
   if (!match) return 0;
   return Number(match[1]) * (match[2] === "s" ? 1000 : 1);

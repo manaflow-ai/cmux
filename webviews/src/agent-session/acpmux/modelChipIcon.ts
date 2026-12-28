@@ -42,8 +42,12 @@ export function setModelChipIcon(next: boolean) {
   if (next === modelChipIconShown()) return;
   on = next;
   try {
-    if (next) globalThis.localStorage?.removeItem(STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STORAGE_KEY, "off");
+    const store = globalThis.localStorage;
+    const raw = next ? null : "off";
+    if (store && store.getItem(STORAGE_KEY) !== raw) {
+      if (raw === null) store.removeItem(STORAGE_KEY);
+      else store.setItem(STORAGE_KEY, raw);
+    }
   } catch {
     // A blocked store keeps the choice for this page only.
   }

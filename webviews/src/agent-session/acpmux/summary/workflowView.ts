@@ -19,6 +19,7 @@ import type { BackgroundCommand } from "../session-info/processes";
 import { phaseAgents, phaseState, tally } from "./foldWorkflows";
 import type { WorkflowAgent, WorkflowPhase, WorkflowSummary } from "./workflow";
 import { shownOfCut } from "../conversation/markdownCut";
+import { compareLocale } from "../../../ui/compareLocale";
 import { intl } from "../../../ui/intl";
 
 /// An agent that ended: done, failed or cancelled.
@@ -36,7 +37,7 @@ export function splitAgents(agents: readonly WorkflowAgent[]): {
 } {
   return {
     running: agents.filter((agent) => !agentEnded(agent)),
-    finished: agents.filter(agentEnded).sort((a, b) => endOf(b) - endOf(a) || a.id.localeCompare(b.id)),
+    finished: agents.filter(agentEnded).sort((a, b) => endOf(b) - endOf(a) || compareLocale(a.id, b.id)),
   };
 }
 

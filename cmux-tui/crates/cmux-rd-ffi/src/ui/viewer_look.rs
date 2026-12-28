@@ -16,15 +16,14 @@
 //!   details?, secondary: [Button], primary?, signInPrimary}` (`makeSpec`).
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::card::{
     Button, Card, Text, ask_again, close_tab, connect_again, key, keyed, open_home, reconnect,
     refused_body, refused_title, retry_connect, retry_request, scope_buttons, token, view_instead,
 };
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
         "style" => args::<LookArgs>(a).and_then(|l| answer(&style(&l.look))),
         "isQuietOutage" => args::<StateArgs>(a).and_then(|s| answer(&is_quiet_outage(&s))),
@@ -743,6 +742,14 @@ fn refused(f: &FullPaneArgs, base: FullPane) -> FullPane {
             spec
         }
     }
+}
+
+#[cfg(test)]
+use serde_json::Value;
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

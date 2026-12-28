@@ -17,6 +17,13 @@ final class ThemedPopUpButtonCell: NSPopUpButtonCell {
         return super.drawTitle(inked, withFrame: frame, in: controlView)
     }
 
+    static func renderChevron(pullsDown: Bool, ink: NSColor, pointSize: CGFloat) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [ink]))
+        return NSImage(systemSymbolName: pullsDown ? "chevron.down" : "chevron.up.chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+    }
+
     override func drawBezel(withFrame frame: NSRect, in controlView: NSView) {
         guard let fill, let ink, isBordered else { return super.drawBezel(withFrame: frame, in: controlView) }
         let path = themedBezelPath(frame, in: controlView)
@@ -24,11 +31,8 @@ final class ThemedPopUpButtonCell: NSPopUpButtonCell {
         path.fill()
         // The chevron AppKit's bezel drew, in the title's ink: one down for a pull-down menu, up and down for a pop-up.
         let size = (font ?? .systemFont(ofSize: NSFont.systemFontSize)).pointSize * 0.7
-        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .semibold)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [ink]))
-        guard let chevron = NSImage(systemSymbolName: pullsDown ? "chevron.down" : "chevron.up.chevron.down", accessibilityDescription: nil)?
-            .withSymbolConfiguration(config)
-        else { return }
+        guard let chevron = (controlView as? ThemedPopUpButton)?.chevronImage(pullsDown: pullsDown, ink: ink, pointSize: size)
+            ?? Self.renderChevron(pullsDown: pullsDown, ink: ink, pointSize: size) else { return }
         let box = path.bounds
         let origin = NSPoint(x: box.maxX - Metrics.space3 - chevron.size.width, y: box.midY - chevron.size.height / 2)
         chevron.draw(in: NSRect(origin: origin, size: chevron.size), from: .zero, operation: .sourceOver, fraction: 1,

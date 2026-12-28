@@ -45,8 +45,12 @@ export function setQueueing(next: boolean) {
   if (next === queueingOn()) return;
   on = next;
   try {
-    if (next) globalThis.localStorage?.removeItem(STORAGE_KEY);
-    else globalThis.localStorage?.setItem(STORAGE_KEY, "off");
+    const store = globalThis.localStorage;
+    if (store) {
+      if (next) {
+        if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
+      } else if (store.getItem(STORAGE_KEY) !== "off") store.setItem(STORAGE_KEY, "off");
+    }
   } catch {
     // A blocked store keeps the choice for this page only.
   }

@@ -78,8 +78,74 @@ pub fn key_name(code: u16) -> Option<&'static str> {
 
 /// One printable ASCII character (no space): what the daemon names a chord by.
 fn one_printable(text: &str) -> bool {
-    let mut chars = text.chars();
-    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_ascii() && u32::from(c) > 0x20)
+    text.len() == 1 && text.as_bytes().first().is_some_and(|&b| b.is_ascii() && b > 0x20)
+}
+
+/// Formats `[cmd+][ctrl+][alt+][shift+]<key>` in a single exact-sized allocation.
+fn format_chord(flags: u64, key: &str) -> String {
+    let mut cap = key.len();
+    for (bit, len) in [(COMMAND, 4), (CONTROL, 5), (OPTION, 4), (SHIFT, 6)] {
+        if flags & bit != 0 {
+            cap += len;
+        }
+    }
+    let mut out = String::with_capacity(cap);
+    for (bit, name) in [(COMMAND, "cmd"), (CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift")] {
+        if flags & bit != 0 {
+            out.push_str(name);
+            out.push('+');
+        }
+    }
+    out.push_str(key);
+    out
+}
+
+enum BorrowedInput<'a> {
+    Text(&'a str),
+    Key(String),
+}
+
+fn classify<'a>(key: &'a KeyFacts, option_as_alt: Option<&str>) -> Option<BorrowedInput<'a>> {
+    let flags = key.flags;
+    if let Some(name) = key_name(key.key_code) {
+        return Some(BorrowedInput::Key(format_chord(flags, name)));
+    }
+    let plain = flags & (COMMAND | CONTROL) == 0;
+    if plain {
+        let side = flags & (LEFT_OPTION | RIGHT_OPTION);
+        let alt_key = flags & OPTION != 0
+            && (option_as_alt == Some("true")
+                || (option_as_alt == Some("left") && side & LEFT_OPTION != 0)
+                || (option_as_alt == Some("right") && side & RIGHT_OPTION != 0));
+        if alt_key {
+            let base =
+                key.characters_ignoring_modifiers.as_deref().filter(|base| one_printable(base))?;
+            let mut out = String::with_capacity(4 + base.len());
+            out.push_str("alt+");
+            out.push_str(base);
+            return Some(BorrowedInput::Key(out));
+        }
+        let text = key.characters.as_deref().filter(|text| !text.is_empty())?;
+        return Some(BorrowedInput::Text(text));
+    }
+    let raw = key.characters_ignoring_modifiers.as_deref()?;
+    if raw.is_ascii() {
+        if raw.len() != 1 {
+            return None;
+        }
+        let byte = *raw.as_bytes().first()?;
+        if byte <= 0x20 {
+            return None;
+        }
+        let buf = [byte.to_ascii_lowercase()];
+        let ch = std::str::from_utf8(&buf).ok()?;
+        return Some(BorrowedInput::Key(format_chord(flags, ch)));
+    }
+    let character = raw.to_lowercase();
+    if !one_printable(&character) {
+        return None;
+    }
+    Some(BorrowedInput::Key(format_chord(flags, &character)))
 }
 
 /// `key` as the daemon takes it: a named key, a chord with Control or
@@ -87,39 +153,10 @@ fn one_printable(text: &str) -> bool {
 /// `macos-option-as-alt`: `true`, `left`, `right`) makes Alt is a `key`; other
 /// typing is `text`. None: a key with no daemon name.
 pub fn input(key: &KeyFacts, option_as_alt: Option<&str>) -> Option<HeldKeyInput> {
-    let flags = key.flags;
-    let side = flags & (LEFT_OPTION | RIGHT_OPTION);
-    let has = |bit: u64| flags & bit != 0;
-    let alt_key = has(OPTION)
-        && (option_as_alt == Some("true")
-            || (option_as_alt == Some("left") && side & LEFT_OPTION != 0)
-            || (option_as_alt == Some("right") && side & RIGHT_OPTION != 0));
-    let mut mods: Vec<&str> = Vec::new();
-    for (bit, name) in [(COMMAND, "cmd"), (CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift")] {
-        if has(bit) {
-            mods.push(name);
-        }
+    match classify(key, option_as_alt)? {
+        BorrowedInput::Text(text) => Some(HeldKeyInput::Text(text.to_owned())),
+        BorrowedInput::Key(chord) => Some(HeldKeyInput::Key(chord)),
     }
-    if let Some(name) = key_name(key.key_code) {
-        mods.push(name);
-        return Some(HeldKeyInput::Key(mods.join("+")));
-    }
-    let plain = !has(COMMAND) && !has(CONTROL);
-    if plain && alt_key {
-        let base =
-            key.characters_ignoring_modifiers.as_deref().filter(|base| one_printable(base))?;
-        return Some(HeldKeyInput::Key(format!("alt+{base}")));
-    }
-    if plain {
-        let text = key.characters.as_deref().filter(|text| !text.is_empty())?;
-        return Some(HeldKeyInput::Text(text.to_owned()));
-    }
-    let character = key.characters_ignoring_modifiers.as_deref()?.to_lowercase();
-    if !one_printable(&character) {
-        return None;
-    }
-    mods.push(&character);
-    Some(HeldKeyInput::Key(mods.join("+")))
 }
 
 /// The inputs of `keys`, in order, consecutive text merged; the count of keys
@@ -128,15 +165,16 @@ pub fn inputs(keys: &[KeyFacts], option_as_alt: Option<&str>) -> (Vec<HeldKeyInp
     let mut out: Vec<HeldKeyInput> = Vec::new();
     let mut skipped = 0;
     for key in keys {
-        let Some(one) = input(key, option_as_alt) else {
+        let Some(one) = classify(key, option_as_alt) else {
             skipped += 1;
             continue;
         };
         match (one, out.last_mut()) {
-            (HeldKeyInput::Text(more), Some(HeldKeyInput::Text(earlier))) => {
-                earlier.push_str(&more);
+            (BorrowedInput::Text(more), Some(HeldKeyInput::Text(earlier))) => {
+                earlier.push_str(more);
             }
-            (one, _) => out.push(one),
+            (BorrowedInput::Text(text), _) => out.push(HeldKeyInput::Text(text.to_owned())),
+            (BorrowedInput::Key(chord), _) => out.push(HeldKeyInput::Key(chord)),
         }
     }
     (out, skipped)

@@ -131,6 +131,29 @@ const OFFSCREEN: React.CSSProperties = {
 let rehearsed = false;
 const noToggle = () => {};
 
+function scheduleRehearsalHold(onEnd: () => void): () => void {
+  let frames = HOLD_FRAMES;
+  let frame = 0;
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  const end = () => {
+    cancelAnimationFrame(frame);
+    if (bound !== undefined) clearTimeout(bound);
+    onEnd();
+  };
+  const tick = () => {
+    frames -= 1;
+    if (frames > 0) frame = requestAnimationFrame(tick);
+    else end();
+  };
+  frame = requestAnimationFrame(tick);
+  // A page that hides meanwhile draws no frames: the sample still goes now, not on the open's first frame.
+  bound = setTimeout(end, HOLD_BOUND_MS);
+  return () => {
+    cancelAnimationFrame(frame);
+    if (bound !== undefined) clearTimeout(bound);
+  };
+}
+
 /// Draws the sample once per page, when the page is idle, shown or not, then nothing.
 export function SpareRehearsal() {
   const [rows, setRows] = useState<ReturnType<typeof turnView> | undefined>();
@@ -157,24 +180,11 @@ export function SpareRehearsal() {
   }, []);
   useEffect(() => {
     if (!rows) return;
-    let frames = HOLD_FRAMES;
-    const end = () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(bound);
+    return scheduleRehearsalHold(() => {
       setRows(undefined);
       // When it ended, for the restart bench's A/B (it adopts only after this).
       document.documentElement.dataset.spareRehearsed = String(Math.round(performance.now()));
-    };
-    let frame = requestAnimationFrame(function tick() {
-      if (--frames > 0) frame = requestAnimationFrame(tick);
-      else end();
     });
-    // A page that hides meanwhile draws no frames: the sample still goes now, not on the open's first frame.
-    const bound = setTimeout(end, HOLD_BOUND_MS);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(bound);
-    };
   }, [rows]);
   if (!rows) return null;
   return (

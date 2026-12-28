@@ -216,11 +216,7 @@ pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u
         RetryReason::Capacity | RetryReason::RateLimit => true,
         RetryReason::Disk => !delays.is_empty(),
         RetryReason::Transport => {
-            let outage = super::turn_errors::is_refused_connection(error)
-                || super::turn_errors::is_route_refused(error)
-                || super::turn_errors::is_route_account_signed_out(error)
-                || super::turn_errors::is_gateway_error(error);
-            outage && !delays.is_empty()
+            super::turn_errors::is_transport_outage(error) && !delays.is_empty()
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     }

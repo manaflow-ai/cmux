@@ -31,7 +31,7 @@
 //! the client keeps today's per-source path.
 
 #[cfg(feature = "hub-seal")]
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 #[cfg(feature = "hub-seal")]
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 
@@ -246,16 +246,20 @@ pub fn seal(key: &HubKey, header: &HubHeader, event: &[u8]) -> Result<Vec<u8>, H
         return Err(HubSealError::TooLarge(event.len()));
     }
     let clear = header.encode();
-    let mut plaintext = Vec::with_capacity(HUB_INNER_LEN + event.len());
-    plaintext.extend_from_slice(&inner(header));
-    plaintext.extend_from_slice(event);
-    let cipher = XChaCha20Poly1305::new((&key.0).into());
-    let body = cipher
-        .encrypt(&nonce(header), Payload { msg: &plaintext, aad: &clear })
-        .map_err(|_| HubSealError::Seal)?;
-    let mut out = Vec::with_capacity(HUB_HEADER_LEN + body.len());
+    let total = HUB_HEADER_LEN
+        .saturating_add(HUB_INNER_LEN)
+        .saturating_add(event.len())
+        .saturating_add(HUB_TAG_LEN);
+    let mut out = Vec::with_capacity(total);
     out.extend_from_slice(&clear);
-    out.extend_from_slice(&body);
+    out.extend_from_slice(&inner(header));
+    out.extend_from_slice(event);
+    let cipher = XChaCha20Poly1305::new((&key.0).into());
+    let body_mut = out.get_mut(HUB_HEADER_LEN..).ok_or(HubSealError::Seal)?;
+    let tag = cipher
+        .encrypt_in_place_detached(&nonce(header), &clear, body_mut)
+        .map_err(|_| HubSealError::Seal)?;
+    out.extend_from_slice(&tag);
     Ok(out)
 }
 
@@ -300,26 +304,29 @@ pub enum HubOpenError {
 #[cfg(feature = "hub-seal")]
 pub fn open(key: &HubKey, payload: &[u8]) -> Result<Opened, HubOpenError> {
     let header = HubHeader::decode(payload).map_err(HubOpenError::Header)?;
-    let (clear, body) = payload.split_at(HUB_HEADER_LEN);
+    let Some((clear, body)) = payload.split_at_checked(HUB_HEADER_LEN) else {
+        return Err(HubOpenError::Header(HubHeaderError::Short));
+    };
+    let Some((ct, tag_bytes)) = body.split_last_chunk::<HUB_TAG_LEN>() else {
+        return Err(HubOpenError::Seal);
+    };
     let cipher = XChaCha20Poly1305::new((&key.0).into());
-    let plaintext = cipher
-        .decrypt(&nonce(&header), Payload { msg: body, aad: clear })
+    let mut buf = ct.to_vec();
+    cipher
+        .decrypt_in_place_detached(&nonce(&header), clear, &mut buf, tag_bytes.into())
         .map_err(|_| HubOpenError::Seal)?;
-    let Some((inner, event)) = plaintext.split_first_chunk::<HUB_INNER_LEN>() else {
+    let Some((inner, _)) = buf.split_first_chunk::<HUB_INNER_LEN>() else {
         return Err(HubOpenError::Inner);
     };
     let inner_err = HubOpenError::Inner;
     let inner_source = HubRole::from_byte(inner[32]).ok_or(inner_err)?;
-    Ok(Opened {
-        header,
-        inner_session: take::<16>(inner, 0).ok_or(inner_err)?,
-        inner_pos: HubPos::new(
-            be_u64(inner, 16).ok_or(inner_err)?,
-            be_u64(inner, 24).ok_or(inner_err)?,
-        ),
-        inner_source,
-        event: event.to_vec(),
-    })
+    let inner_session = take::<16>(inner, 0).ok_or(inner_err)?;
+    let inner_pos =
+        HubPos::new(be_u64(inner, 16).ok_or(inner_err)?, be_u64(inner, 24).ok_or(inner_err)?);
+    let event_len = buf.len().saturating_sub(HUB_INNER_LEN);
+    buf.copy_within(HUB_INNER_LEN.., 0);
+    buf.truncate(event_len);
+    Ok(Opened { header, inner_session, inner_pos, inner_source, event: buf })
 }
 
 /// Where the relay sends one hub frame.

@@ -98,7 +98,7 @@ pub(crate) async fn within<T>(
     deadline: Duration,
     fut: impl std::future::Future<Output = Result<T>>,
 ) -> Result<T> {
-    tokio::time::timeout(deadline, fut)
+    crate::timeout(deadline, fut)
         .await
         .unwrap_or_else(|_| Err(anyhow::anyhow!("no answer within {}s", deadline.as_secs_f32())))
 }

@@ -26,7 +26,16 @@ const MOTION_ROOT_ATTRIBUTES = [
   "data-theme",
 ];
 
-type Kept = { epoch: number; key: string; value: string };
+type TokenKey = {
+  minimal: string;
+  entrance: string;
+  pop: string;
+  rise: string;
+  rootStyle: string;
+  ownStyle: string;
+};
+
+type Kept = TokenKey & { epoch: number; value: string };
 
 const epochs = new WeakMap<Document, { epoch: number }>();
 const kept = new WeakMap<Element, Map<string, Kept>>();
@@ -95,10 +104,82 @@ function epochOf(doc: Document): { epoch: number } | undefined {
 /// its send entrance. Attribute reads only: no style or layout.
 /// The root's inline style is in it too: the host's theme writes the tokens there, and a read in the same
 /// task as that write (before the observer's callback) must see them.
-function keyOf(node: Element, doc: Document): string {
-  const minimal = node.closest('[data-chat-motion="minimal"]') ? "minimal" : "";
-  const entrance = node.closest("[data-send-entrance]")?.getAttribute("data-send-entrance") ?? "";
-  return `${minimal}|${entrance}|${doc.documentElement?.getAttribute("style") ?? ""}`;
+function docHidden(doc: Document | null | undefined): boolean {
+  return doc?.visibilityState === "hidden" || doc?.documentElement?.hasAttribute?.("data-cmux-page-hidden") === true;
+}
+
+function attrOf(el: Element | null, name: string): string {
+  return el && typeof el.getAttribute === "function" ? (el.getAttribute(name) ?? "") : "";
+}
+
+const scratchKey: TokenKey = {
+  minimal: "",
+  entrance: "",
+  pop: "",
+  rise: "",
+  rootStyle: "",
+  ownStyle: "",
+};
+
+function readKeyInto(node: Element, doc: Document, out: TokenKey): void {
+  const root = doc.documentElement;
+  if (node === root && typeof node.getAttribute === "function") {
+    out.minimal = node.getAttribute("data-chat-motion") === "minimal" ? "1" : "";
+    out.entrance = node.getAttribute("data-send-entrance") ?? "";
+    out.pop = node.getAttribute("data-send-pop") ?? "";
+    out.rise = node.getAttribute("data-send-rise") ?? "";
+    out.rootStyle = node.getAttribute("style") ?? "";
+    out.ownStyle = "";
+    return;
+  }
+  if (typeof node.getAttribute === "function" && "parentElement" in node) {
+    let minimal = "";
+    let entrance: string | null = null;
+    let pop: string | null = null;
+    let rise: string | null = null;
+    let cur: Element | null = node;
+    while (cur) {
+      if (!minimal && cur.getAttribute("data-chat-motion") === "minimal") minimal = "1";
+      if (entrance === null) {
+        const v = cur.getAttribute("data-send-entrance");
+        if (v !== null) entrance = v;
+      }
+      if (pop === null) {
+        const v = cur.getAttribute("data-send-pop");
+        if (v !== null) pop = v;
+      }
+      if (rise === null) {
+        const v = cur.getAttribute("data-send-rise");
+        if (v !== null) rise = v;
+      }
+      if (minimal && entrance !== null && pop !== null && rise !== null) break;
+      cur = cur.parentElement;
+    }
+    out.minimal = minimal;
+    out.entrance = entrance ?? "";
+    out.pop = pop ?? "";
+    out.rise = rise ?? "";
+    out.rootStyle = attrOf(root, "style");
+    out.ownStyle = node !== root ? (node.getAttribute("style") ?? "") : "";
+    return;
+  }
+  out.minimal = node.closest('[data-chat-motion="minimal"]') ? "1" : "";
+  out.entrance = attrOf(node.closest("[data-send-entrance]"), "data-send-entrance");
+  out.pop = attrOf(node.closest("[data-send-pop]"), "data-send-pop");
+  out.rise = attrOf(node.closest("[data-send-rise]"), "data-send-rise");
+  out.rootStyle = attrOf(root, "style");
+  out.ownStyle = node !== root ? attrOf(node, "style") : "";
+}
+
+function sameKey(known: Kept, key: TokenKey): boolean {
+  return (
+    known.minimal === key.minimal &&
+    known.entrance === key.entrance &&
+    known.pop === key.pop &&
+    known.rise === key.rise &&
+    known.rootStyle === key.rootStyle &&
+    known.ownStyle === key.ownStyle
+  );
 }
 
 /// The computed value of the custom property `name` on `node` (trimmed), read through getComputedStyle only
@@ -114,26 +195,76 @@ export function motionToken(
   // A stand-in node that cannot be watched or keyed (no document, no `closest`) reads every time.
   const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
   if (!state) return read();
-  const key = keyOf(node, doc!);
+  readKeyInto(node, doc!, scratchKey);
   let names = kept.get(node);
   const known = names?.get(name);
-  if (known && known.epoch === state.epoch && known.key === key) return known.value;
+  if (known && known.epoch === state.epoch && sameKey(known, scratchKey)) return known.value;
   const value = read();
   if (!names) kept.set(node, (names = new Map()));
-  names.set(name, { epoch: state.epoch, key, value });
+  names.set(name, {
+    epoch: state.epoch,
+    minimal: scratchKey.minimal,
+    entrance: scratchKey.entrance,
+    pop: scratchKey.pop,
+    rise: scratchKey.rise,
+    rootStyle: scratchKey.rootStyle,
+    ownStyle: scratchKey.ownStyle,
+    value,
+  });
   return value;
+}
+
+/// Reads multiple custom properties on `node` with at most one `getComputedStyle(node)` call
+/// across all cache-missed names, caching each result under the same epoch/key as `motionToken`.
+export function motionTokens(
+  node: Element,
+  tokenNames: readonly string[],
+  doc: Document | null | undefined = node.ownerDocument,
+): string[] {
+  const state = doc && typeof node.closest === "function" ? epochOf(doc) : undefined;
+  if (!state) {
+    const style = doc?.defaultView?.getComputedStyle(node);
+    return tokenNames.map((n) => style?.getPropertyValue(n).trim() ?? "");
+  }
+  readKeyInto(node, doc!, scratchKey);
+  let names = kept.get(node);
+  const out: string[] = [];
+  let style: CSSStyleDeclaration | null | undefined;
+  for (let i = 0; i < tokenNames.length; i += 1) {
+    const name = tokenNames[i]!;
+    const known = names?.get(name);
+    if (known && known.epoch === state.epoch && sameKey(known, scratchKey)) {
+      out.push(known.value);
+      continue;
+    }
+    if (style === undefined) style = doc?.defaultView?.getComputedStyle(node) ?? null;
+    const value = style?.getPropertyValue(name).trim() ?? "";
+    if (!names) kept.set(node, (names = new Map()));
+    names.set(name, {
+      epoch: state.epoch,
+      minimal: scratchKey.minimal,
+      entrance: scratchKey.entrance,
+      pop: scratchKey.pop,
+      rise: scratchKey.rise,
+      rootStyle: scratchKey.rootStyle,
+      ownStyle: scratchKey.ownStyle,
+      value,
+    });
+    out.push(value);
+  }
+  return out;
 }
 
 function warmNow(): void {
   for (const [node, names] of warm) {
     if (!node.isConnected) warm.delete(node);
-    else for (const name of names) motionToken(node, name, node.ownerDocument);
+    else if (!docHidden(node.ownerDocument)) motionTokens(node, names, node.ownerDocument);
   }
 }
 
 /// Reads the kept nodes' tokens again in an idle moment after the page's tokens changed.
 function scheduleRewarm(view: Window): void {
-  if (rewarm || warm.size === 0) return;
+  if (rewarm || warm.size === 0 || docHidden(view.document)) return;
   const done = () => {
     rewarm = undefined;
     warmNow();

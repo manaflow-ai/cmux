@@ -1,3 +1,4 @@
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
@@ -144,7 +145,7 @@ export function SceneParticles({ node }: { node: SceneNode }) {
       }
     };
     const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion"], recheck);
-    const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const reduced = getMediaQuery(REDUCED_MOTION_QUERY, view);
     reduced?.addEventListener?.("change", recheck);
     const stopPageVisibility = onPageVisibilityChange(recheck, doc);
     return () => {

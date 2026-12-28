@@ -784,8 +784,8 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
 .acpmux-cols-row[aria-disabled="true"] { color: var(--agent-muted); }
 /* A Cloud family with no connection yet: only its Connect row shows (two lines, the action over "Not connected").
    Its models, levels and Fast still lay out, invisible and not pickable, so the menu keeps the local picker's size. */
-.acpmux-cols-list[data-locked] > :not(.acpmux-cols-unlock),
-.acpmux-cols-tune[data-locked] .acpmux-cols-tune-scroll > *,
+.acpmux-cols-list[data-locked] > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span):not(.acpmux-cols-unlock),
+.acpmux-cols-tune[data-locked] .acpmux-cols-tune-scroll > :where(div, section, nav, aside, form, fieldset, output, header, footer, main, p, ul, ol, button, a, span),
 .acpmux-cols-tune[data-locked] .acpmux-cols-tune-foot {
   visibility: hidden;
   pointer-events: none;

@@ -6,7 +6,7 @@ use serde_json::json;
 use super::super::call;
 use super::*;
 
-fn ok(op: &str, args: serde_json::Value) -> serde_json::Value {
+fn ok(op: &str, args: Value) -> Value {
     let reply = call(json!({"op": op, "args": args}).to_string().as_bytes());
     reply.get("ok").cloned().unwrap_or_else(|| panic!("{op}: {reply}"))
 }

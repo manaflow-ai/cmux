@@ -360,7 +360,7 @@ impl HttpHub {
             let status = child.wait().await?;
             Ok::<_, std::io::Error>((out, len, Some(status)))
         };
-        let (out, len, status) = tokio::time::timeout(TOKEN_COMMAND_WAIT, run)
+        let (out, len, status) = crate::timeout(TOKEN_COMMAND_WAIT, run)
             .await
             .map_err(|_| HubError::local("the token command did not answer in 30 s"))?
             .map_err(|e| HubError::local(format!("the token command: {e}")))?;

@@ -134,7 +134,8 @@ function ask(url: string, cached = false) {
         ...(cached && (answers.get(url)?.cacheOnly ?? !answers.has(url)) ? { cacheOnly: true } : {}),
       };
       if (same(answers.get(url), answer)) return;
-      if (!answers.has(url) && answers.size >= MAX_KEPT) {
+      if (answers.has(url)) answers.delete(url);
+      else if (answers.size >= MAX_KEPT) {
         evicted = answers.keys().next().value!;
         answers.delete(evicted);
       }

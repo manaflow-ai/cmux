@@ -21,6 +21,7 @@ export default defineConfig({
         test: {
           name: "node",
           environment: "node",
+          pool: "threads",
           include: nodeCompatibleWorkerTests,
           testTimeout: 30_000,
           // gdp-ts ships TypeScript sources; let Vite transform them.

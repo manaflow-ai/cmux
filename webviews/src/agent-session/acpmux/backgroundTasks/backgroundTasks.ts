@@ -342,55 +342,82 @@ export function backgroundGroups(input: BackgroundInput, cache: TaskCache = new 
     const tasks = isWorkflow ? workflowTasks(agent, sessionId) : [...toolTasks(agent, views?.[agent.id], cache)];
     // Every descendant, not only the direct children, so an agent nested two deep (A spawns B,
     // B spawns C) still shows, opens and stops from A's group.
+    const directChildren = children.get(agent.id);
     const descendants: Subagent[] = [];
-    const stack = [...(children.get(agent.id) ?? [])];
-    const seen = new Set<string>([agent.id]);
-    while (stack.length > 0) {
-      const next = stack.shift()!;
-      if (seen.has(next.id)) continue;
-      seen.add(next.id);
-      descendants.push(next);
-      stack.push(...(children.get(next.id) ?? []));
+    if (directChildren && directChildren.length > 0) {
+      const queue = directChildren.slice();
+      const seen = new Set<string>([agent.id]);
+      for (let head = 0; head < queue.length; head += 1) {
+        const next = queue[head]!;
+        if (seen.has(next.id)) continue;
+        seen.add(next.id);
+        descendants.push(next);
+        const nested = children.get(next.id);
+        if (nested) for (let j = 0; j < nested.length; j += 1) queue.push(nested[j]!);
+      }
+      for (let i = 0; i < descendants.length; i += 1) {
+        const child = descendants[i]!;
+        const childState = nodeState(child);
+        tasks.push({
+          id: child.id,
+          kind: "agent",
+          title: child.task?.trim() || child.name,
+          state: childState,
+          startedAt: child.startedAt,
+          endedAt: child.endedAt,
+          // A nested workflow has no transcript of its own to open (its agents' are in its run).
+          ...(child.kind !== "workflow" && {
+            agentId: child.id,
+            ...(child.agentId ? { transcriptAgentId: child.agentId, subagent: child } : {}),
+          }),
+          ...(childState === "running" && { stop: { kind: "agent", id: child.id } as StopTarget }),
+        });
+      }
+      // A nested workflow's agents are tasks of the top agent too, each opening its own transcript.
+      for (let i = 0; i < descendants.length; i += 1) {
+        const child = descendants[i]!;
+        if (child.kind === "workflow") tasks.push(...workflowTasks(child, sessionId));
+      }
     }
-    for (const child of descendants)
-      tasks.push({
-        id: child.id,
-        kind: "agent",
-        title: child.task?.trim() || child.name,
-        state: nodeState(child),
-        startedAt: child.startedAt,
-        endedAt: child.endedAt,
-        // A nested workflow has no transcript of its own to open (its agents' are in its run).
-        ...(child.kind !== "workflow" && {
-          agentId: child.id,
-          ...(child.agentId ? { transcriptAgentId: child.agentId, subagent: child } : {}),
-        }),
-        ...(nodeState(child) === "running" && { stop: { kind: "agent", id: child.id } as StopTarget }),
-      });
-    // A nested workflow's agents are tasks of the top agent too, each opening its own transcript.
-    for (const child of descendants) if (child.kind === "workflow") tasks.push(...workflowTasks(child, sessionId));
     // The Bash call that started one of its commands is that command: one row, the process's, with
     // its state and Stop.
     // A workflow agent's command nests under that agent's task: its tasks by Claude's agent id, read
     // once for the group.
-    const commandsHere = agentCommands.get(agent.id) ?? [];
-    const taskOfAgent = new Map<string, string>();
-    if (commandsHere.some((task) => startedBy.has(task.id))) {
-      const shown = new Set(tasks.flatMap((each) => (each.kind === "agent" ? [each.id] : [])));
-      for (const each of [agent, ...descendants])
-        if (each.kind === "workflow")
+    const commandsHere = agentCommands.get(agent.id);
+    if (commandsHere && commandsHere.length > 0) {
+      let taskOfAgent: Map<string, string> | undefined;
+      if (commandsHere.some((task) => startedBy.has(task.id))) {
+        taskOfAgent = new Map<string, string>();
+        const shown = new Set<string>();
+        for (let i = 0; i < tasks.length; i += 1) {
+          const each = tasks[i]!;
+          if (each.kind === "agent") shown.add(each.id);
+        }
+        const collectWorkflow = (each: Subagent) => {
+          if (each.kind !== "workflow") return;
           for (const run of workflowOf(each, sessionId ?? "").agents)
-            if (run.agentId !== undefined && shown.has(run.id)) taskOfAgent.set(run.agentId, run.id);
-    }
-    const started = commandsHere.map((task) => {
-      const parent = taskOfAgent.get(startedBy.get(task.id) ?? "");
-      return parent !== undefined ? { ...task, parent } : task;
-    });
-    if (started.length > 0) {
-      const calls = new Set(started.flatMap((task) => (task.toolCallId ? [task.toolCallId] : [])));
-      const kept = tasks.filter((task) => !(task.kind === "tool" && calls.has(task.id)));
-      tasks.length = 0;
-      tasks.push(...kept, ...started);
+            if (run.agentId !== undefined && shown.has(run.id)) taskOfAgent!.set(run.agentId, run.id);
+        };
+        collectWorkflow(agent);
+        for (let i = 0; i < descendants.length; i += 1) collectWorkflow(descendants[i]!);
+      }
+      const calls = new Set<string>();
+      const started: BackgroundTask[] = new Array(commandsHere.length);
+      for (let i = 0; i < commandsHere.length; i += 1) {
+        const task = commandsHere[i]!;
+        const parent = taskOfAgent?.get(startedBy.get(task.id) ?? "");
+        started[i] = parent !== undefined ? { ...task, parent } : task;
+        if (task.toolCallId) calls.add(task.toolCallId);
+      }
+      if (calls.size > 0) {
+        let writeIdx = 0;
+        for (let i = 0; i < tasks.length; i += 1) {
+          const task = tasks[i]!;
+          if (!(task.kind === "tool" && calls.has(task.id))) tasks[writeIdx++] = task;
+        }
+        tasks.length = writeIdx;
+      }
+      for (let i = 0; i < started.length; i += 1) tasks.push(started[i]!);
     }
     const state = nodeState(agent);
     groups.push({

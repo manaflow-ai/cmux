@@ -31,16 +31,38 @@ export function usePromptMarks(sessionId: string | undefined): {
   const session = markedSession(sessionId);
   const { marks, toggle } = useBookmarks(session, readOnly);
   const can = (prompt: MarkedPrompt) => !readOnly && session !== undefined && markSeq(prompt.id) !== undefined;
-  const marked = (prompt: MarkedPrompt) =>
-    (prompt.members ?? [prompt.id]).map(markSeq).filter((seq): seq is number => seq !== undefined && marks.has(seq));
+  const has = (prompt: MarkedPrompt): boolean => {
+    const members = prompt.members;
+    if (!members) {
+      const seq = markSeq(prompt.id);
+      return seq !== undefined && marks.has(seq);
+    }
+    for (let i = 0; i < members.length; i += 1) {
+      const seq = markSeq(members[i]!);
+      if (seq !== undefined && marks.has(seq)) return true;
+    }
+    return false;
+  };
   return {
-    has: (prompt) => marked(prompt).length > 0,
+    has,
     can,
     toggle: (prompt) => {
       if (readOnly) return;
-      const on = marked(prompt);
-      if (on.length) for (const seq of on) toggle(seq);
-      else {
+      const members = prompt.members;
+      if (!members) {
+        const seq = markSeq(prompt.id);
+        if (seq !== undefined) toggle(seq);
+        return;
+      }
+      let anyMarked = false;
+      for (let i = 0; i < members.length; i += 1) {
+        const seq = markSeq(members[i]!);
+        if (seq !== undefined && marks.has(seq)) {
+          anyMarked = true;
+          toggle(seq);
+        }
+      }
+      if (!anyMarked) {
         const seq = markSeq(prompt.id);
         if (seq !== undefined) toggle(seq);
       }

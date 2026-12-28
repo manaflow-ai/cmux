@@ -7,6 +7,8 @@
 // Cost: one read per selection change, coalesced to a frame: the computed styles of the two ends'
 // ancestors, never the page. The property changes only when the fill does, so a drag across one
 // surface restyles nothing.
+import { getMediaQuery } from "./mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   fitHighlightOn,
   highlightCss,
@@ -67,17 +69,32 @@ export function installAdaptiveSelection(doc: Document = document): void {
   if (!view || installed.has(doc)) return;
   installed.add(doc);
   let frame = 0;
+  let pending = false;
   const run = () => {
     frame = 0;
     updateSelectionFill(doc);
   };
-  doc.addEventListener("selectionchange", () => {
-    if (!frame) frame = view.requestAnimationFrame(run);
-  });
-  // A theme or color scheme change moves the surfaces and the base: refit a selection that stays.
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = view.requestAnimationFrame(run);
   };
+  doc.addEventListener("selectionchange", schedule);
+  // A theme or color scheme change moves the surfaces and the base: refit a selection that stays.
   view.addEventListener("cmux-theme", schedule);
-  view.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", schedule);
+  getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", schedule);
+  onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
 }

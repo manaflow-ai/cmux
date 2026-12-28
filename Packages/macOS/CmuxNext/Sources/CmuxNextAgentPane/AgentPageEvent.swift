@@ -2,6 +2,7 @@ public import CmuxNextPageContract
 public import CmuxNextDesign
 public import CmuxNextDictation
 public import CmuxNextSettings
+import CmuxNextCompat
 import CryptoKit
 public import Foundation
 
@@ -31,7 +32,7 @@ public nonisolated struct AgentPageEvent: Equatable, Sendable {
         guard let web = try? JSONValue.parse(Data(AgentPaneTheme.webTheme(tokens, surface: surface).payloadJSON.utf8)),
               let agent = JSONValue(foundation: AgentPaneTheme.values(tokens, surface: surface)) else { return nil }
         let theme: JSONValue = ["web": web, "agent": agent]
-        let digest = SHA256.hash(data: Data(theme.compactText.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+        let digest = HexEncoding.lowercase(SHA256.hash(data: Data(theme.compactText.utf8)).prefix(16))
         return AgentPageEvent(kind: "theme", value: ["web": web, "agent": agent, "key": .string(digest)])
     }
 

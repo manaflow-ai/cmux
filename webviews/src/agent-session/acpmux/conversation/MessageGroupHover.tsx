@@ -120,12 +120,17 @@ function Threads({ list }: { list: GroupHoverList }) {
 /// A message's first lines as they read, for two lines in the hover: each line's Markdown marks out
 /// (messagePreview), the broker's label out, joined.
 function hoverText(text: string): string {
-  return withoutRelayLabelOfMessage(text)
-    .split("\n")
-    .filter((line) => line.trim())
-    .slice(0, 3)
-    .map((line) => messagePreview(line))
-    .join(" ");
+  const clean = withoutRelayLabelOfMessage(text);
+  const parts: string[] = [];
+  let start = 0;
+  while (start <= clean.length && parts.length < 3) {
+    const nl = clean.indexOf("\n", start);
+    const line = nl === -1 ? clean.slice(start) : clean.slice(start, nl);
+    if (line.trim()) parts.push(messagePreview(line));
+    if (nl === -1) break;
+    start = nl + 1;
+  }
+  return parts.join(" ");
 }
 
 export function MessageGroupHover({ list }: { list: GroupHoverList }) {

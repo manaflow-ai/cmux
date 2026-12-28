@@ -5,6 +5,7 @@
 // (cmux-cloud-start-core `moves`, `computer_status`); this only picks the words and which rows draw.
 //
 // Leo, 2026-12-01: "that area is where we can have our machine sort of drop down thing".
+import type { OffloadKind } from "../environments";
 import type { HeaderMoveTarget } from "../header/headerState";
 import type { StringKey, Translate } from "../i18n";
 import { MOVE_STEPS, type MoveView, type PlaceState } from "../place/placeModel";
@@ -173,7 +174,7 @@ export function machineMenuRows({
     cancel,
     // Retry stands in for Move to Cloud after a failed move: never two rows that start the same move.
     toCloud: !moving && !retry && !onCloud && canMoveToCloud,
-    devices: !moving && onCloud && hasDevice,
+    devices: !moving && hasDevice,
     nowhere: !moving && onCloud && !hasDevice,
     failed,
     retry,
@@ -203,6 +204,40 @@ export function otherMoveTargets(
 /// Whether any row follows the head: the separator under it draws only then.
 export function anyMachineMenuRow(rows: MachineMenuRows): boolean {
   return rows.cancel || rows.toCloud || rows.devices || rows.nowhere || rows.failed || rows.retry;
+}
+
+/// Whether Session Info's machine row has at least one menu item to show (a Cloud machine card, place
+/// choices, an active/failed move, an applicable offload, or another target device). Matches
+/// MachineChip.tsx so non-Cloud rows never render an empty dropdown for local-only or self-only targets.
+export function hasMachineRowMenu({
+  machine,
+  shownName,
+  place,
+  hasChoices = false,
+  offloads = [],
+  targets = [],
+}: {
+  machine: MachineChipWhere;
+  shownName?: string | undefined;
+  place?: PlaceState | undefined;
+  hasChoices?: boolean | undefined;
+  offloads?: readonly OffloadKind[] | undefined;
+  targets?: readonly HeaderMoveTarget[] | undefined;
+}): boolean {
+  const where = machineWhere(place, machine);
+  if (where.kind === "cloud" || hasChoices) return true;
+  const localTarget = where.kind !== "local" ? targets.find((target) => target.kind === "local") : undefined;
+  const devices = otherMoveTargets(targets, where, shownName);
+  return anyMachineMenuRow(
+    machineMenuRows({
+      onCloud: false,
+      move: place?.move,
+      status: place?.status,
+      canMoveToCloud: offloads.includes("move"),
+      canBringBack: offloads.includes("bringBack") || Boolean(localTarget),
+      devices: devices.length,
+    }),
+  );
 }
 
 /// Where the chat runs now: a move in flight still runs where it was (`runsAt`) until it commits.

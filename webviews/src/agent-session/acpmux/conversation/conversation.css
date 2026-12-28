@@ -970,11 +970,11 @@ img.cv-user__image {
   opacity: 1;
 }
 /* At rest only the pending state shows; the row's buttons come with the pointer, as on any prompt. */
-.cv-user:not(:hover, :focus-within) .cv-user__actions--pending .cv-message-footer-row > :not(.cv-user__pending-state) {
+.cv-user:not(:hover, :focus-within) .cv-user__actions--pending .cv-message-footer-row > :where(button, span, div, a, time):not(.cv-user__pending-state) {
   opacity: 0;
 }
 /* The keyboard's row stop brings them too (as specific, and later, so it wins). */
-.acpmux-user:focus-visible .cv-user__actions--pending .cv-message-footer-row > :not(.cv-user__pending-state) {
+.acpmux-user:focus-visible .cv-user__actions--pending .cv-message-footer-row > :where(button, span, div, a, time):not(.cv-user__pending-state) {
   opacity: 1;
 }
 /* Four classes: the age's rule (.cv-user__time, later in this file) is three and made this slot
@@ -1367,38 +1367,6 @@ img.cv-user__image {
   inset-inline: 0;
   inset-block: min(0px, calc((100% - var(--cv-reveal-target, var(--ds-control-row))) / 2));
 }
-/* A rewind on its way or done (MessageActions.tsx RewindButton) keeps its prompt's row shown with the
-   pointer elsewhere, as Read aloud keeps a reply's: the spinner and then its time stay in view, in
-   the same 24 square, so nothing moves. */
-.cv-user__actions:has(.cv-turn-rewind:is([data-rewind-state="pending"], [data-rewind-state="done"])) {
-  opacity: 1;
-}
-/* The rewind's words show only in the gallery's labelled placement (UserBubble.gallery.ts, B). */
-.cv-turn-rewind__label {
-  display: none;
-}
-:root[data-turn-rewind-look="label"] .cv-user__actions .cv-iconbtn--compact.cv-turn-rewind {
-  width: auto;
-  gap: var(--grid-half-step);
-  padding-inline: var(--grid-base);
-  font-size: var(--text-caption);
-  letter-spacing: var(--text-caption--letter-spacing);
-  white-space: nowrap;
-}
-:root[data-turn-rewind-look="label"] .cv-turn-rewind[data-rewind-state="idle"] > svg {
-  display: none;
-}
-:root[data-turn-rewind-look="label"] .cv-turn-rewind__label {
-  display: inline;
-}
-/* The gallery's corner placement (C, the arrow in the bubble's corner): the same button out of
-   the row, inside the bubble's bottom-right corner. The row is laid under the bubble, so its own
-   offset below the bubble is taken back. */
-:root[data-turn-rewind-look="corner"] .cv-user__actions .cv-turn-rewind {
-  position: absolute;
-  right: calc(var(--cv-action-inset) + var(--grid-base));
-  bottom: calc(100% + (var(--grid-gap-turn) - var(--cv-meta-row)) / 2 + var(--grid-base));
-}
 /* The rows' icon buttons are Claude's 24px squares (--cv-action-button), not the 20px compact ones. */
 :is(.cv-user__actions, .cv-received-actions) .cv-iconbtn--compact:not(.cv-turn-retry-menu) {
   width: var(--cv-action-button);
@@ -1599,9 +1567,6 @@ img.cv-user__image {
   font-family: var(--cv-font);
   letter-spacing: var(--cv-tracking, var(--instrument-type-chat-tracking, 0px));
 }
-.cv-md > :first-child {
-  margin-top: 0;
-}
 .cv-p {
   margin: 0 0 var(--cv-para-after, var(--grid-gap-inner));
 }
@@ -1610,9 +1575,6 @@ img.cv-user__image {
 }
 .cv-p + .cv-list {
   margin-top: var(--cv-list-before, 3.5px);
-}
-.cv-md > :last-child {
-  margin-bottom: 0;
 }
 .cv-h {
   margin: 0;
@@ -1893,7 +1855,7 @@ img.cv-user__image {
   border-radius: 2px;
   background: var(--cv-strong-rule);
 }
-.cv-quote > :last-child {
+.cv-quote > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-bottom: 0;
 }
 /* A quote's paragraphs draw as consecutive lines ("“…”" then "— Design notebook"). */
@@ -2542,7 +2504,7 @@ img.cv-user__image {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.cv-edit-diff__stack > * {
+.cv-edit-diff__stack > :where(.cv-edit-diff__hunks, .cv-edit-diff__loading) {
   grid-area: 1 / 1;
   min-width: 0;
 }
@@ -3303,7 +3265,7 @@ body {
   min-width: 0;
   vertical-align: top;
 }
-.cv-status-verb > *,
+.cv-status-verb > :where(span),
 .cv-status-verb::before {
   grid-area: 1 / 1;
   min-width: 0;
@@ -3829,7 +3791,7 @@ body {
     transform: translateX(50%);
   }
   /* Marks with their own colour (edit counts, a failure word) keep it inside the band. */
-  .cv-tool.is-live .cv-row-shimmer__lit *:not(.cv-edit-diff__add, .cv-edit-diff__del, .cv-tool__failed) {
+  .cv-tool.is-live .cv-row-shimmer__lit :where(span, code, strong, em, b, i, a, svg, small, kbd, time, mark):not(.cv-edit-diff__add, .cv-edit-diff__del, .cv-tool__failed) {
     color: inherit;
   }
 }
@@ -5281,7 +5243,7 @@ button.cv-video-frames__frame:focus-visible {
 }
 /* Every child names row 1: the meta comes before the chevron in the markup, and sparse
    auto-placement would otherwise move the chevron to a second row. */
-:root:is([data-tool-steps-look="card"], [data-tool-steps-look="tree"], [data-tool-steps-look="zebra"]) .cv-step > .cv-tool > * {
+:root:is([data-tool-steps-look="card"], [data-tool-steps-look="tree"], [data-tool-steps-look="zebra"]) .cv-step > .cv-tool > :where(span, button, svg, div, time, a) {
   grid-row: 1;
 }
 :root:is([data-tool-steps-look="card"], [data-tool-steps-look="tree"], [data-tool-steps-look="zebra"]) .cv-step > .cv-tool > :is(.cv-tool__text, .cv-command__text) {
@@ -6016,12 +5978,6 @@ button.cv-received__host:focus-visible > .cv-received__host-name {
 }
 /* The text sits flush with the panel's padding: no paragraph margin above the first line or below
    the last. */
-.cv-received__text > .cv-md > :first-child {
-  margin-top: 0;
-}
-.cv-received__text > .cv-md > :last-child {
-  margin-bottom: 0;
-}
 /* A commit SHA in a message: quiet monospace, a link to its commit when its repository is known. */
 .cv-sha {
   font-family: var(--cv-code-font, var(--cv-mono));
@@ -6228,8 +6184,8 @@ a.cv-sha:focus-visible {
 .cv-tool-detail__value.is-markdown :is(p, ul, ol, blockquote) {
   margin-block: 0 var(--ds-space-1);
 }
-.cv-tool-detail__value.is-markdown > :first-child,
-.cv-tool-detail__value.is-markdown > :first-child > :first-child {
+.cv-tool-detail__value.is-markdown > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child,
+.cv-tool-detail__value.is-markdown > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child {
   margin-top: 0;
 }
 .cv-tool-detail__value > pre {
@@ -7606,7 +7562,7 @@ a.cv-sha:focus-visible {
       backwards;
   }
   /* The text comes in a beat behind the bubble's edge, so no letter shows cut at the edge. */
-  .acpmux-user.acpmux-row--message-enter .cv-user__bubble > * {
+  .acpmux-user.acpmux-row--message-enter .cv-user__bubble > :where(div, p, span, ul, ol, pre, blockquote, figure, img, video, button, a) {
     animation: cv-message-enter calc(var(--agent-motion-send-fade, var(--agent-motion-send, 180ms)) * 0.7)
       var(--agent-ease-send, cubic-bezier(0.16, 1, 0.3, 1)) calc(var(--agent-motion-send, 180ms) * 0.3) backwards;
   }
@@ -7623,7 +7579,7 @@ a.cv-sha:focus-visible {
      with no fade or opening of its own after it. */
   .acpmux-user.acpmux-row--message-enter[data-send-morphed] .acpmux-row__message-presentation,
   .acpmux-user.acpmux-row--message-enter[data-send-morphed] .cv-user__bubble,
-  .acpmux-user.acpmux-row--message-enter[data-send-morphed] .cv-user__bubble > *,
+  .acpmux-user.acpmux-row--message-enter[data-send-morphed] .cv-user__bubble > :where(div, p, span, ul, ol, pre, blockquote, figure, img, video, button, a),
   .acpmux-user.acpmux-row--message-enter[data-send-morphed] .cv-user .cv-enter {
     animation: none;
   }
@@ -7631,7 +7587,7 @@ a.cv-sha:focus-visible {
   :is([data-send-entrance="grow"], [data-send-entrance="slide"], [data-send-entrance="fade"])
     .acpmux-user.acpmux-row--message-enter
     .cv-user__bubble
-    > * {
+    > :where(div, p, span, ul, ol, pre, blockquote, figure, img, video, button, a) {
     animation: none;
   }
 }
@@ -8391,17 +8347,6 @@ a.cv-sha:focus-visible {
 .acpmux-pane-failed p {
   margin: 0;
 }
-.acpmux-pane-failed__retry {
-  height: 28px;
-  padding: 0 var(--ds-space-3);
-  border: 0;
-  border-radius: var(--ds-radius-popup);
-  background: var(--agent-control, var(--ds-surface-inset));
-  box-shadow: inset 0 0 0 1px var(--agent-border);
-  color: var(--agent-text);
-  font: inherit;
-  cursor: default;
-}
 
 /* Charts in replies (DiagramBlock). */
 .cv-diagram {
@@ -8567,6 +8512,16 @@ a.cv-sha:focus-visible {
 :root:not([data-glass="lens"], [data-glass="spectrum"]) .acpmux-jump-latest {
   --glass-tint: color-mix(in srgb, var(--agent-page-bg) var(--ds-glass-popover-tint), transparent);
 }
+/* WebKit scroll compositor: a 32px Gaussian blur on a 32px disc samples a ~192px footprint of the
+   actively scrolling transcript on every wheel frame. Using the design scale's 6px lens blur
+   cuts the kernel area by 28x while keeping frosted glass over scrolling text and wallpaper. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-reduce-transparency], [data-glass="off"], [data-glass="lens"], [data-glass="spectrum"])
+    .acpmux-stage
+    > .ui-glass.acpmux-jump-latest:is(.acpmux-jump-latest, [data-look]) {
+    --glass-backdrop: var(--ds-glass-lens-blur);
+  }
+}
 /* Hover and press lay a wash of the text over the glass, in every mode, on the composer controls'
    ink ladder (hq docs/design/design-system-decisions A1: hover 8, pressed 16, pressed is fill only;
    Leo, 2026-11-23: "nor style properly"). */
@@ -8706,7 +8661,7 @@ a.cv-sha:focus-visible {
    --acpmux-find-y, --acpmux-find-width), from its top edge down, its sides feathered over
    --acpmux-find-soft so its drop is not cut. Rows above and beside it keep fading; rows pass under
    its glass. With no bar the layer is empty (0 by 0). */
-.acpmux-scroll:has(> .acpmux-find) {
+.acpmux-scroll[data-has-find] {
   --acpmux-find-soft: 16px;
   --acpmux-find-hole: linear-gradient(
     to right,
@@ -8777,7 +8732,7 @@ a.cv-sha:focus-visible {
    out its bottom ticks; the rail's box does not follow the stack (VirtualTranscript `railBox`), and
    nothing over it changes how it draws (Leo, 2026-11-01: "the left side scroll rail needs to not
    really get affected by most other layout things"). */
-.acpmux-scroll:has(> .acpmux-minimap):is([data-fade-top], [data-fade-bottom], [data-docked]) {
+.acpmux-scroll[data-minimap-side]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
   -webkit-mask-image:
     var(--acpmux-view-mask),
     linear-gradient(#000, #000),
@@ -8815,7 +8770,7 @@ a.cv-sha:focus-visible {
     var(--acpmux-find-hole-position, 0 0),
     var(--acpmux-beside-positions, 0 0);
 }
-.acpmux-scroll:has(> .acpmux-minimap[data-side="right"]):is([data-fade-top], [data-fade-bottom], [data-docked]) {
+.acpmux-scroll[data-minimap-side="right"]:is([data-fade-top], [data-fade-bottom], [data-docked]) {
   -webkit-mask-position:
     0 0,
     100% 0,
@@ -8841,6 +8796,93 @@ a.cv-sha:focus-visible {
 :root[data-reduce-transparency] .acpmux-scroll[data-fade-bottom] {
   --acpmux-fade-top: 0px;
   --acpmux-fade-bottom: 0px;
+}
+/* WebKit scroll compositor fast path: any mask-image on an overflow scroll container forces WebKit
+   to allocate and alpha-composite a full-viewport offscreen surface on every scroll frame.
+   - On opaque windows (no see-through wallpaper, no Find hole, no experimental dock-band/see-through
+     dock mask), clear .acpmux-scroll's mask and render the exact 9-stop smoothstep 24px top fade as
+     a sticky pointer-transparent strip while bottomStack.css covers the floating dock's footprint,
+     leaving both the scrollbar track and minimap rail uncovered to the pane's bottom corner.
+   - On see-through/wallpaper windows, keep the alpha mask so rows dissolve into the wallpaper, but
+     drop the empty 0x0 Find layer when Find is closed and drop the radial-gradient corner layers
+     during active scrolling ([data-cmux-scrolling]) to avoid software raster spikes. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through])
+    .acpmux-scroll:not([data-has-find], [data-dock-holes], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  :root:not([data-cmux-see-through], [data-reduce-transparency])
+    .acpmux-scroll[data-fade-top]:not([data-has-find], [data-dock-holes], [data-mask-required])::before {
+    content: "";
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-sticky);
+    display: block;
+    height: var(--acpmux-fade-top, 24px);
+    margin-bottom: calc(-1 * var(--acpmux-fade-top, 24px));
+    margin-left: var(--cv-inset);
+    margin-right: var(--cv-inset-end, var(--cv-inset));
+    pointer-events: none;
+    --acpmux-top-veil: var(--cmux-surface-solid, var(--ds-color-surface));
+    background: linear-gradient(
+      to bottom,
+      var(--acpmux-top-veil) 0px,
+      color-mix(in srgb, var(--acpmux-top-veil) 95.7%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.125),
+      color-mix(in srgb, var(--acpmux-top-veil) 84.4%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.25),
+      color-mix(in srgb, var(--acpmux-top-veil) 68.4%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.375),
+      color-mix(in srgb, var(--acpmux-top-veil) 50%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.5),
+      color-mix(in srgb, var(--acpmux-top-veil) 31.6%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.625),
+      color-mix(in srgb, var(--acpmux-top-veil) 15.6%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.75),
+      color-mix(in srgb, var(--acpmux-top-veil) 4.3%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.875),
+      transparent var(--acpmux-fade-top, 24px)
+    );
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :root:not([data-cmux-see-through])
+      .acpmux-scroll[data-fade-top]:not([data-has-find], [data-dock-holes], [data-mask-required])::before {
+      display: none;
+    }
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000);
+    mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000);
+    -webkit-mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%;
+    mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%;
+    -webkit-mask-position: 0 0, 100% 0;
+    mask-position: 0 0, 100% 0;
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-minimap-side][data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000), linear-gradient(#000, #000);
+    mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000), linear-gradient(#000, #000);
+    -webkit-mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%, var(--cv-inset) 100%;
+    mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%, var(--cv-inset) 100%;
+    -webkit-mask-position: 0 0, 100% 0, 0 0;
+    mask-position: 0 0, 100% 0, 0 0;
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-minimap-side="right"][data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-position: 0 0, 100% 0, 100% 0;
+    mask-position: 0 0, 100% 0, 100% 0;
+  }
 }
 
 /* ---------- A background shell's end (BackgroundTaskNote.tsx, cx-ncc.84) ---------- */
@@ -9068,7 +9110,7 @@ article.acpmux-row.acpmux-assistant[data-popup-within] {
 article.acpmux-row.acpmux-date,
 article.acpmux-row.acpmux-sinceDivider,
 article.acpmux-row[data-empty-row],
-article.acpmux-row.acpmux-turnSummary:has(.cv-turn-actions--empty),
+article.acpmux-row.acpmux-turnSummary[data-empty-footer],
 article.acpmux-row:not(:has(> :not(.acpmux-row__gap))),
 article.acpmux-row.acpmux-date:hover,
 article.acpmux-row.acpmux-sinceDivider:hover,
@@ -9076,7 +9118,7 @@ article.acpmux-row[data-empty-row]:hover,
 article.acpmux-row[data-empty-row]:focus-visible,
 article.acpmux-row[data-empty-row]:has(:focus-visible),
 article.acpmux-row[data-empty-row][data-popup-within],
-article.acpmux-row.acpmux-turnSummary:has(.cv-turn-actions--empty):hover,
+article.acpmux-row.acpmux-turnSummary[data-empty-footer]:hover,
 article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):focus-visible,
 article.acpmux-row:not(:has(> :not(.acpmux-row__gap))):has(:focus-visible),
 article.acpmux-row:not(:has(> :not(.acpmux-row__gap)))[data-popup-within],
@@ -9095,7 +9137,7 @@ article.acpmux-row.acpmux-row--offscreen {
 }
 /* An empty footer (turns.ts isEmptyFooter) takes no height: its hover controls lie over the gap. A
    reply's footer is a row of its own (model.ts isOverlayFooter). */
-article.acpmux-turnSummary:has(.cv-turn-actions--empty) {
+article.acpmux-turnSummary[data-empty-footer] {
   height: 0;
 }
 /* A status row between two replies sits in the middle of the gap (model.ts `statusEdge`,
@@ -9423,8 +9465,8 @@ button.cv-user__file-open:focus-visible {
 }
 /* Markdown is one block stack. Text metrics stay independent of the spacing grid. */
 .cv-md > :is(.cv-p, .cv-h, .cv-list, .cv-quote, .cv-code, .cv-pre, .cv-table-wrap, .cv-math-display, hr),
-.cv-md > :first-child,
-.cv-md > :last-child {
+.cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child,
+.cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-block: 0;
 }
 .cv-list {
@@ -9714,7 +9756,7 @@ article.acpmux-row--before-indicator .cv-user > .cv-user__body > .cv-user__bubbl
    (transcriptGrid.ts MARK_WORKED; Lucas, 2026-11-07; Leo, 2026-11-09: "we need to reduce the
    after"). model.ts `WORKED_GAP_PT` estimates the room.
    Its chevron is every row's (`.cv-rotor`). */
-button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
+button.cv-worked.is-toggle:is(:hover, :focus-visible) :where(span, svg, time) {
   color: var(--cv-text);
 }
 /* The running turn's "Working for ›" (WorkingFor.tsx, #50987): its label is the toggle that opens
@@ -9748,7 +9790,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   white-space: nowrap;
 }
 /* With nothing under the fold yet (`disabled`, WorkingFor.tsx) the label opens nothing, so it does not light. */
-.cv-worked__toggle:not(:disabled):is(:hover, :focus-visible) * {
+.cv-worked__toggle:not(:disabled):is(:hover, :focus-visible) :where(span, svg, time) {
   color: var(--cv-text);
 }
 .cv-worked__toggle:focus-visible {
@@ -9998,7 +10040,6 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 .acpmux-agent-line__time,
 .acpmux-done-mark__time,
 .acpmux-bg__time,
-.acpmux-agents-list__time,
 .acpmux-queued-video-time {
   white-space: nowrap;
   font-variant-numeric: var(--instrument-type-numerals, tabular-nums);
@@ -10074,7 +10115,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 :root[data-transcript-timestamps="always"] :is(.cv-user__time, .cv-turn-time) {
   opacity: 1;
 }
-:root[data-transcript-timestamps="always"] .cv-user__actions .cv-message-footer-row > :not(.cv-user__time) {
+:root[data-transcript-timestamps="always"] .cv-user__actions .cv-message-footer-row > :where(button, span, div, a, time):not(.cv-user__time) {
   transition: opacity 0s linear var(--cv-reveal-delay, 0s);
 }
 /* At rest the row carries --cv-footer-at-rest and its children's rule asks for it: a `:has()` before
@@ -10099,14 +10140,14 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
     .cv-user:not(:hover)
     .cv-user__actions
     .cv-message-footer-row
-    > :not(.cv-user__time) {
+    > :where(button, span, div, a, time):not(.cv-user__time) {
     opacity: 0;
   }
   :root[data-transcript-timestamps="always"]
     .acpmux-assistant:not(:hover, :focus-visible)
     .cv-reply-actions
     .cv-message-footer-row
-    > :not(.cv-turn-time) {
+    > :where(button, span, div, a, time):not(.cv-turn-time) {
     opacity: 0;
   }
 }

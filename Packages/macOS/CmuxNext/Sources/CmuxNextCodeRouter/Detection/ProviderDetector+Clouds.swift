@@ -41,14 +41,7 @@ extension ProviderDetector {
 
     /// `[default]`, `[profile work]` and `[work]` section names; `[sso-session …]` is not a profile.
     static func iniProfiles(_ text: String) -> [String] {
-        text.split(whereSeparator: \.isNewline).compactMap { raw in
-            let line = raw.trimmingCharacters(in: .whitespaces)
-            guard line.hasPrefix("["), line.hasSuffix("]") else { return nil }
-            let name = line.dropFirst().dropLast().trimmingCharacters(in: .whitespaces)
-            if name.hasPrefix("sso-session") || name.hasPrefix("services") { return nil }
-            let profile = name.hasPrefix("profile ") ? String(name.dropFirst(8)).trimmingCharacters(in: .whitespaces) : name
-            return profile.isEmpty ? nil : profile
-        }
+        ConfigLineScanner().parseINIProfiles(text)
     }
 
     /// Vertex AI: `$GOOGLE_APPLICATION_CREDENTIALS`, or gcloud's application

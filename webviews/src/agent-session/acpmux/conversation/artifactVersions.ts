@@ -73,7 +73,11 @@ function versionGroup(documents: readonly Artifact[], kind: Artifact["kind"], na
   }
   const key = `${kind}:${name}`;
   const cached = groups?.get(key);
-  if (cached) return cached;
+  if (cached) {
+    groups!.delete(key);
+    groups!.set(key, cached);
+    return cached;
+  }
   const versions: Artifact[] = [];
   const seen = new Set<string>();
   for (const document of documents) {

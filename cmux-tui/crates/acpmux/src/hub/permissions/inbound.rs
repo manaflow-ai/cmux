@@ -617,7 +617,9 @@ impl Hub {
             super::native_messaging::HOLD_UPDATE if !replayed => {
                 self.note_peer_message_hold(session, update);
             }
-            "available_commands_update" => m.available_commands = Some(update.clone().into()),
+            "available_commands_update" => {
+                m.available_commands = Some(crate::store::CompactJson::intern_value(update));
+            }
             "current_mode_update" => {
                 // Evaluated and applied atomically under `meta`'s lock in
                 // `write_mode_state_settling` (`ModeWrite::HarnessCurrentMode`), so synthetic

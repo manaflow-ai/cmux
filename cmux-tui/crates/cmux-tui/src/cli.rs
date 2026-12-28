@@ -1866,7 +1866,7 @@ fn print_scope_help(scope: Option<&str>, surface: Surface) {
     let _ = stdout.flush();
 }
 
-fn scope_help(scope: &str) -> Cow<'static, str> {
+pub(crate) fn scope_help(scope: &str) -> Cow<'static, str> {
     scope_help_for(scope, crate::localization::catalog())
 }
 
@@ -2111,8 +2111,6 @@ USAGE
   cmux agent resume NAME [the same options]
   cmux agent move|teleport|evacuate [SESSION...] --to MACHINE|auto|here [OPTIONS]
                   (the same as cmux move; cmux move --help)
-  cmux agent ls [--json]
-  cmux agent send SESSION [TEXT...]
   cmux agent history SESSION
   cmux agent search QUERY...
   cmux agent resolve SESSION
@@ -2121,6 +2119,8 @@ USAGE
   cmux agent notices [ARGS...]
   cmux agent open <session id> [--name NAME] [--key UUID] [--cwd DIR] [--host HOST] [--group GROUP] [--placement top] [--focus]
   cmux agent open-tab <session id> [--target PANE_OR_TAB] [--host HOST] [--focus]
+  cmux agent accounts [--family claude|codex|antigravity] [--usage] [--cached] [--peer PEER] [--session SESSION] [--json]
+  cmux agent switch-account [SESSION...] --to ROUTE_ID|EMAIL [--peer PEER] [--replace-tab] [--wake] [--from ROUTE|EMAIL] [--pane PANE] [--only-quota-blocked] [--after-turn] [--json]
   cmux agent message <agent> [--from <name>] [--thread <id>] [--] <text...|->
   cmux agent message --reply-to <message-id> [--from <name>] [--] <text...|->
   cmux agent message release <message-id> --recipient <agent> --approve|--decline

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
@@ -366,6 +366,24 @@ export function EnvironmentScript({
   const script = state.draft?.script ?? state.derivedScript ?? "";
   const [copied, setCopied] = useState(false);
   const lines = useRef<HTMLPreElement>(null);
+  const mountedRef = useRef(true);
+  const copyGenRef = useRef(0);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      copyGenRef.current += 1;
+      clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = undefined;
+    };
+  }, []);
+  useEffect(() => {
+    copyGenRef.current += 1;
+    clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = undefined;
+    setCopied(false);
+  }, [script]);
   return (
     <div className="env-fields">
       <div className="env-editor">
@@ -390,9 +408,22 @@ export function EnvironmentScript({
             title={t(copied ? L.envCopied : L.envCopy)}
             onClick={() => {
               if (!navigator.clipboard) return store.error("copy");
+              const gen = ++copyGenRef.current;
               void navigator.clipboard.writeText(script).then(
-                () => setCopied(true),
-                () => store.error("copy"),
+                () => {
+                  if (!mountedRef.current || copyGenRef.current !== gen) return;
+                  clearTimeout(copyTimerRef.current);
+                  setCopied(true);
+                  const handle = setTimeout(() => {
+                    if (copyTimerRef.current !== handle) return;
+                    copyTimerRef.current = undefined;
+                    if (mountedRef.current) setCopied(false);
+                  }, 1500);
+                  copyTimerRef.current = handle;
+                },
+                () => {
+                  if (mountedRef.current && copyGenRef.current === gen) store.error("copy");
+                },
               );
             }}
           >

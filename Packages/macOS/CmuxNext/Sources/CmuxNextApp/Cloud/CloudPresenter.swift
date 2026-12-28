@@ -39,11 +39,16 @@ enum CloudPresenter {
     }
 
     /// One short line: the body itself, else its first non-empty line with "…".
-    static func summary(_ body: String, limit: Int = 120) -> String {
-        let lines = body.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard let first = lines.first else { return body }
-        if lines.count == 1, first.count <= limit { return first }
-        return String(first.prefix(limit)) + "…"
+    nonisolated static func summary(_ body: String, limit: Int = 120) -> String {
+        var first: Substring?, hasSecond = false, i = body.startIndex
+        while i < body.endIndex {
+            var lineEnd = i; while lineEnd < body.endIndex, !body[lineEnd].isNewline { lineEnd = body.index(after: lineEnd) }
+            var s = i; while s < lineEnd, body[s].isWhitespace { s = body.index(after: s) }
+            var e = lineEnd; while e > s { let p = body.index(before: e); if !body[p].isWhitespace { break }; e = p }
+            if s < e { if first == nil { first = body[s..<e] } else { hasSecond = true; break } }
+            i = lineEnd < body.endIndex ? body.index(after: lineEnd) : body.endIndex
+        }
+        return first.map { !hasSecond && $0.count <= limit ? String($0) : String($0.prefix(limit)) + "…" } ?? body
     }
 
     /// An error, copyable (the whole text goes to the clipboard on Copy).

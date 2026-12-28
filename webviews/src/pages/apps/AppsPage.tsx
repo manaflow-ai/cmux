@@ -21,6 +21,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { getMediaQuery } from "../../ui/mediaQuery";
 import type { Strings } from "../shared/i18n";
 import { AppDetailView } from "./AppDetailView";
 import { CloudFeature } from "./CloudFeature";
@@ -130,7 +131,16 @@ export function AppsPage({
   };
   const direction = useUiDirection() === "rtl" ? -1 : 1;
   const moveTab = (event: KeyboardEvent<HTMLButtonElement>, tab: ToolbarTab) => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     const step = event.key === "ArrowRight" ? direction : event.key === "ArrowLeft" ? -direction : null;
     if (event.key !== "Home" && event.key !== "End" && step === null) return;
     const index = tabs.indexOf(tab);
@@ -174,8 +184,18 @@ export function AppsPage({
             onCommunity ? community!.setQuery(event.target.value) : store.setQuery(event.target.value)
           }
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.keyCode === 229 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.altKey ||
+              event.shiftKey
+            )
+              return;
             const query = onCommunity ? communitySnap!.query : snap.query;
-            if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && query) {
+            if (event.key === "Escape" && query) {
               if (onCommunity) community!.setQuery("");
               else store.setQuery("");
               event.preventDefault();
@@ -317,10 +337,7 @@ function Discover({ snap, store, strings }: { snap: AppsSnapshot; store: AppsSto
 /** Whether the split view stacks its list above the detail (styles.css, max-width 640 px). */
 const STACKED = "(max-width: 640px)";
 function useStackedSplit(split: boolean): boolean {
-  const query = useMemo(
-    () => (split && typeof window.matchMedia === "function" ? window.matchMedia(STACKED) : undefined),
-    [split],
-  );
+  const query = useMemo(() => (split ? getMediaQuery(STACKED) : undefined), [split]);
   const subscribe = useCallback(
     (changed: () => void) => {
       query?.addEventListener("change", changed);

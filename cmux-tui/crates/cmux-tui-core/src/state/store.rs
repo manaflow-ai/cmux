@@ -268,6 +268,30 @@ impl WorkspaceRegistry {
         expected_revision: Option<u64>,
         apply: impl FnOnce(&Transaction<'_>) -> anyhow::Result<StateChanges>,
     ) -> anyhow::Result<StateCommit> {
+        let mut apply = Some(apply);
+        self.commit_state_mutation_dyn(
+            mutation,
+            operation,
+            fingerprint,
+            expected_revision,
+            &mut |transaction| {
+                let Some(apply) = apply.take() else {
+                    anyhow::bail!("commit_state_mutation apply ran twice");
+                };
+                apply(transaction)
+            },
+        )
+    }
+
+    #[inline(never)]
+    pub(crate) fn commit_state_mutation_dyn(
+        &mut self,
+        mutation: &WorkspaceMutation,
+        operation: &str,
+        fingerprint: &Value,
+        expected_revision: Option<u64>,
+        apply: &mut dyn FnMut(&Transaction<'_>) -> anyhow::Result<StateChanges>,
+    ) -> anyhow::Result<StateCommit> {
         validate_identifier("mutation id", &mutation.id)?;
         validate_identifier("mutation origin", &mutation.origin)?;
         validate_identifier("resource operation", operation)?;

@@ -19,19 +19,3 @@ memchr.workspace = true
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-[[test]]
-name = "prediction_break_delete"
-path = "tests/prediction_break_delete.rs"
-
-[[test]]
-name = "prediction_break_engine"
-path = "tests/prediction_break_engine.rs"
-
-[[test]]
-name = "prediction_break_render_race"
-path = "tests/prediction_break_render_race.rs"
-
-[[test]]
-name = "simulation"
-path = "tests/simulation.rs"

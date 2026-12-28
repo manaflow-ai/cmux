@@ -82,22 +82,7 @@ public struct RemoteRelayPolicy: Sendable {
     }
 
     public func decide(method: String, params: [String: RelayValue], owned: Ownership) -> Decision {
-        guard allowed.contains(method) else { return .deny(.notAllowlisted(method)) }
-        for key in params.keys.sorted() where Self.commandParams.contains(key) {
-            return .deny(.commandParam(key))
-        }
-        for (key, value) in params.sorted(by: { $0.key < $1.key }) {
-            guard let kind = Self.idKind(key) else { continue }
-            let owners: Set<String> = switch kind {
-            case .workspace: owned.workspaces
-            case .surface: owned.surfaces
-            case .tab: owned.tabs
-            }
-            for id in Self.strings(value) where !owners.contains(id) {
-                return .deny(.unownedTarget(key, id))
-            }
-        }
-        return .allow
+        RemoteRelayPolicyScanner.shared.decide(allowed: allowed, method: method, params: params, owned: owned)
     }
 
     /// The URL a browser record from a remote machine's tree may load here:
@@ -105,25 +90,13 @@ public struct RemoteRelayPolicy: Sendable {
     /// app schemes and every other scheme would open local content or
     /// launch local apps on the remote machine's say-so.
     public static func remoteBrowserURL(_ text: String?) -> URL? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-              let url = URL(string: text), let scheme = url.scheme?.lowercased() else { return nil }
-        switch scheme {
-        case "http", "https": return url.host?.isEmpty == false ? url : nil
-        case "about": return text.lowercased() == "about:blank" ? url : nil
-        default: return nil
-        }
+        RemoteRelayPolicyScanner.shared.remoteBrowserURL(text)
     }
 
     enum IDKind { case workspace, surface, tab }
 
     static func idKind(_ key: String) -> IDKind? {
-        let lower = key.lowercased()
-        let base = lower.hasSuffix("_ids") ? String(lower.dropLast(4)) : lower.hasSuffix("_id") ? String(lower.dropLast(3)) : nil
-        guard let base else { return nil }
-        if base == "workspace" || base.hasSuffix("_workspace") { return .workspace }
-        if base == "surface" || base.hasSuffix("_surface") || base == "terminal" || base.hasSuffix("_terminal") { return .surface }
-        if base == "tab" || base.hasSuffix("_tab") || base == "pane" || base.hasSuffix("_pane") { return .tab }
-        return nil
+        RemoteRelayPolicyScanner.shared.idKind(key)
     }
 
     static func strings(_ value: RelayValue) -> [String] {
@@ -136,8 +109,6 @@ public struct RemoteRelayPolicy: Sendable {
     }
 
     static func isNeverAllowed(_ method: String) -> Bool {
-        let words = Set(method.lowercased().split { !$0.isLetter }.map(String.init))
-        if !words.isDisjoint(with: neverAllowedWords) { return true }
-        return !words.isDisjoint(with: spawningNouns) && !words.isDisjoint(with: spawningVerbs)
+        RemoteRelayPolicyScanner.shared.isNeverAllowed(method)
     }
 }

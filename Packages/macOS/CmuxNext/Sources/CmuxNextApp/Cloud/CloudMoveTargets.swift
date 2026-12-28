@@ -4,28 +4,24 @@ import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextRemote
 import CmuxNextServer
+import CmuxNextTabs
 
 /// Where a started chat's Move to… can take it (SSH machines and acpmux peers via ``SSHChatMoveRun``).
 @MainActor
 enum CloudMoveTargets {
-    /// What the rule reads of the chat whose tab names `record`, on the daemon of `machine`.
+    static func chat(for key: AgentTabKey, services: AppServices) -> CloudMoveTargetRules.Chat? {
+        guard var record = services.agentTabs.record(for: key)?.record else { return nil }
+        record.session = record.session ?? services.agentTabs.sessions[key]; return chat(record: record, machine: key.machine, services: services)
+    }
+
     static func chat(record: AgentSessionRef?, machine: String, services: AppServices) -> CloudMoveTargetRules.Chat? {
         guard let record else { return nil }
-        let registry = record.host.hasPrefix(MachineRegistry.registryHostPrefix)
-        let onSSH = services.machines.ssh.first { session in
-            session.machineID == machine || AgentTabStore.registryHost(of: session.daemon) == record.host
-        }
-        let isSSH = onSSH != nil
+        let onSSH = services.machines.ssh.first { $0.machineID == machine || AgentTabStore.registryHost(of: $0.daemon) == record.host }
+        let elsewhere = record.host.hasPrefix(MachineRegistry.registryHostPrefix) || (!(machine.isEmpty || machine == MachineRegistry.localID) && onSSH == nil)
         return CloudMoveTargetRules.Chat(
-            offered: false,
-            started: record.session != nil, chief: record.host.hasPrefix(ChiefHomeAcpmux.hostPrefix), running: nil,
-            // An SSH chat is handled by acpmux even though its host is not a Cloud registry host.
-            elsewhere: registry || (!(machine.isEmpty || machine == MachineRegistry.localID) && !isSSH),
-            backHome: false,
-            machines: [],
-            movedHere: false,
-            session: record.session, onSsh: onSSH?.machineID, peer: record.session.flatMap { services.agentLanes.lane($0)?.peer },
-            ssh: sshMachines(services))
+            offered: false, started: record.session != nil, chief: record.host.hasPrefix(ChiefHomeAcpmux.hostPrefix), running: nil,
+            elsewhere: elsewhere, backHome: false, machines: [], movedHere: false,
+            session: record.session, onSsh: onSSH?.machineID, peer: record.session.flatMap { services.agentLanes.lane($0)?.peer }, ssh: sshMachines(services))
     }
 
     /// The sidebar's SSH machines, then the acpmux peers Settings > Devices lists (`cmux setup machine`

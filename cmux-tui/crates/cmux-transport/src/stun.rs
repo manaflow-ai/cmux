@@ -18,12 +18,11 @@ pub type TransactionId = [u8; 12];
 /// A binding request with no attributes. The caller picks a random
 /// transaction id and keeps it to match the answer.
 pub fn binding_request(transaction: TransactionId) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(STUN_HEADER_LEN);
-    bytes.extend_from_slice(&BINDING_REQUEST.to_be_bytes());
-    bytes.extend_from_slice(&0u16.to_be_bytes());
-    bytes.extend_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
-    bytes.extend_from_slice(&transaction);
-    bytes
+    let mut buf = [0u8; STUN_HEADER_LEN];
+    buf[0..2].copy_from_slice(&BINDING_REQUEST.to_be_bytes());
+    buf[4..8].copy_from_slice(&STUN_MAGIC_COOKIE.to_be_bytes());
+    buf[8..20].copy_from_slice(&transaction);
+    buf.to_vec()
 }
 
 /// The transaction id of a binding request, for a server answering it
@@ -132,26 +131,46 @@ fn decode_address(value: &[u8], xor: Option<&TransactionId>) -> Result<SocketAdd
 /// answers STUN itself.
 pub fn binding_success(transaction: TransactionId, reflexive: SocketAddr) -> Vec<u8> {
     let cookie = STUN_MAGIC_COOKIE.to_be_bytes();
-    let port = reflexive.port() ^ u16::from_be_bytes([cookie[0], cookie[1]]);
-    let (family, address): (u8, Vec<u8>) = match reflexive.ip() {
-        IpAddr::V4(ip) => (FAMILY_V4, ip.octets().iter().zip(cookie).map(|(a, m)| a ^ m).collect()),
-        IpAddr::V6(ip) => {
-            let mask: Vec<u8> = cookie.iter().chain(transaction.iter()).copied().collect();
-            (FAMILY_V6, ip.octets().iter().zip(mask).map(|(a, m)| a ^ m).collect())
+    let port = (reflexive.port() ^ u16::from_be_bytes([cookie[0], cookie[1]])).to_be_bytes();
+    match reflexive.ip() {
+        IpAddr::V4(ip) => {
+            let raw = ip.octets();
+            let mut buf = [0u8; STUN_HEADER_LEN + 4 + 8];
+            buf[0..2].copy_from_slice(&BINDING_SUCCESS.to_be_bytes());
+            buf[2..4].copy_from_slice(&12u16.to_be_bytes());
+            buf[4..8].copy_from_slice(&cookie);
+            buf[8..20].copy_from_slice(&transaction);
+            buf[20..22].copy_from_slice(&ATTR_XOR_MAPPED_ADDRESS.to_be_bytes());
+            buf[22..24].copy_from_slice(&8u16.to_be_bytes());
+            buf[25] = FAMILY_V4;
+            buf[26..28].copy_from_slice(&port);
+            buf[28] = raw[0] ^ cookie[0];
+            buf[29] = raw[1] ^ cookie[1];
+            buf[30] = raw[2] ^ cookie[2];
+            buf[31] = raw[3] ^ cookie[3];
+            buf.to_vec()
         }
-    };
-    let mut value = vec![0, family];
-    value.extend_from_slice(&port.to_be_bytes());
-    value.extend_from_slice(&address);
-    let mut bytes = Vec::with_capacity(STUN_HEADER_LEN + 4 + value.len());
-    bytes.extend_from_slice(&BINDING_SUCCESS.to_be_bytes());
-    bytes.extend_from_slice(&u16::try_from(4 + value.len()).unwrap_or(u16::MAX).to_be_bytes());
-    bytes.extend_from_slice(&cookie);
-    bytes.extend_from_slice(&transaction);
-    bytes.extend_from_slice(&ATTR_XOR_MAPPED_ADDRESS.to_be_bytes());
-    bytes.extend_from_slice(&u16::try_from(value.len()).unwrap_or(u16::MAX).to_be_bytes());
-    bytes.extend_from_slice(&value);
-    bytes
+        IpAddr::V6(ip) => {
+            let mut addr = ip.octets();
+            let mut mask = [0u8; 16];
+            mask[0..4].copy_from_slice(&cookie);
+            mask[4..16].copy_from_slice(&transaction);
+            for (a, m) in addr.iter_mut().zip(mask) {
+                *a ^= m;
+            }
+            let mut buf = [0u8; STUN_HEADER_LEN + 4 + 20];
+            buf[0..2].copy_from_slice(&BINDING_SUCCESS.to_be_bytes());
+            buf[2..4].copy_from_slice(&24u16.to_be_bytes());
+            buf[4..8].copy_from_slice(&cookie);
+            buf[8..20].copy_from_slice(&transaction);
+            buf[20..22].copy_from_slice(&ATTR_XOR_MAPPED_ADDRESS.to_be_bytes());
+            buf[22..24].copy_from_slice(&20u16.to_be_bytes());
+            buf[25] = FAMILY_V6;
+            buf[26..28].copy_from_slice(&port);
+            buf[28..44].copy_from_slice(&addr);
+            buf.to_vec()
+        }
+    }
 }
 
 #[cfg(test)]

@@ -42,7 +42,7 @@ enum SettingsHandlers {
         registry.bind("browser.defaultEngine.chromium", run: { _ in try setDefaultEngine(.chromium, context) })
         registry.bind("browser.defaultEngine.webkit", run: { _ in try setDefaultEngine(.webkit, context) })
         // Send Feedback: composer (email, message, images/videos), posted to cmux.com's feedback route.
-        registry.bindEffect("sendFeedback", effect: SendFeedbackPresenter(window: { context.activeWindow?.window }, defaultEmail: { context.services.cloud.auth.user?.primaryEmail }).effect)
+        registry.bindEffect("sendFeedback", effect: { let presenter = SendFeedbackPresenter(window: { context.activeWindow?.window }, defaultEmail: { context.services.cloud.auth.user?.primaryEmail }); return { presenter.present(allowsViewChange: $0.allowsViewChange); return .done } }())
         registry.bind("help.showCrashLogs", run: { _ in context.services.crashRecovery.showCrashLogs() })
         // The menu bar menu's and the Help menu's community and support links (user 2026-10-27).
         let links: [(ActionID, StaticURL)] = [("help.troubleshooting", .support), ("help.discord", .discord), ("help.followOnX", .x), ("help.github", .github)]

@@ -48,10 +48,10 @@
   font-size: var(--text-detail);
   letter-spacing: var(--text-detail--letter-spacing);
 }
-.cv-inbox__message > .cv-md > :first-child {
+.cv-inbox__message > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):first-child {
   margin-top: 0;
 }
-.cv-inbox__message > .cv-md > :last-child {
+.cv-inbox__message > .cv-md > :where(p, div, ul, ol, pre, blockquote, h1, h2, h3, h4, h5, h6, table, hr, section, figure, details, dl):last-child {
   margin-bottom: 0;
 }
 /* `card` (a gallery version, inboxNoticeLook.ts): the threads' lines in one quiet bordered card. */

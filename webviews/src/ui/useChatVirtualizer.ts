@@ -464,7 +464,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         if (index >= instance.range.startIndex && index <= instance.range.endIndex) {
           const item = instance.measurementsCache[index];
           const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
-          if (item && size !== cachedSize) visibleSizeChange.current = true;
+          if (item && Math.abs(size - cachedSize) > 0.01) visibleSizeChange.current = true;
         }
       }
       return size;
@@ -636,32 +636,73 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   // session (e.g. collapsing "Working for" / "Worked for" whose inner disclosures were forgotten)
   // while keeping other sessions' entries intact for warm session switches.
   const prevKeysRef = useRef<Set<VirtualItem["key"]> | undefined>(undefined);
+  const prevEdgesRef = useRef<{
+    count: number;
+    first: VirtualItem["key"] | undefined;
+    last: VirtualItem["key"] | undefined;
+  }>({
+    count: 0,
+    first: undefined,
+    last: undefined,
+  });
   useLayoutEffect(() => {
     const cache = virtualizer.itemSizeCache;
     const prev = prevKeysRef.current;
-    const live = new Set<VirtualItem["key"]>();
-    for (let i = 0; i < options.count; i += 1) {
-      live.add(getItemKey(i));
-    }
-    if (prev && prev.size > 0 && live.size > 0) {
-      let shared = false;
-      for (const key of live) {
-        if (prev.has(key)) {
-          shared = true;
-          break;
-        }
+    const prevEdges = prevEdgesRef.current;
+    const count = options.count;
+    const firstKey = count > 0 ? getItemKey(0) : undefined;
+    const lastKey = count > 0 ? getItemKey(count - 1) : undefined;
+    // Fast-path O(delta): pure tail append or pure older-page prepend keeps every prior key live,
+    // avoiding O(N) Set allocations and full-key diffs on every streamed row or history page.
+    let live: Set<VirtualItem["key"]> | undefined;
+    if (prev && prevEdges.count > 0 && count >= prevEdges.count) {
+      if (count === prevEdges.count && firstKey === prevEdges.first && lastKey === prevEdges.last) {
+        // Count and edge keys unchanged; check if all keys still belong to `prev` only when needed.
+        // Note: `getItemKey` identity only changes on structural edits (`itemKeyVersion`), so fall
+        // through when `count === prevEdges.count` to evict any in-place replaced key.
+      } else if (
+        count > prevEdges.count &&
+        firstKey === prevEdges.first &&
+        getItemKey(prevEdges.count - 1) === prevEdges.last
+      ) {
+        for (let i = prevEdges.count; i < count; i += 1) prev.add(getItemKey(i));
+        live = prev;
+      } else if (
+        count > prevEdges.count &&
+        lastKey === prevEdges.last &&
+        getItemKey(count - prevEdges.count) === prevEdges.first
+      ) {
+        const added = count - prevEdges.count;
+        for (let i = 0; i < added; i += 1) prev.add(getItemKey(i));
+        live = prev;
       }
-      if (shared) {
-        for (const key of prev) {
-          if (!live.has(key)) {
-            cache.delete(key);
-            gapHolder.deleteKey(key);
+    }
+    if (!live) {
+      live = new Set<VirtualItem["key"]>();
+      for (let i = 0; i < count; i += 1) {
+        live.add(getItemKey(i));
+      }
+      if (prev && prev.size > 0 && live.size > 0) {
+        let shared = false;
+        for (const key of live) {
+          if (prev.has(key)) {
+            shared = true;
+            break;
+          }
+        }
+        if (shared) {
+          for (const key of prev) {
+            if (!live.has(key)) {
+              cache.delete(key);
+              gapHolder.deleteKey(key);
+            }
           }
         }
       }
+      prevKeysRef.current = live;
     }
-    prevKeysRef.current = live;
-    const limit = Math.max(options.count * 2, 1024);
+    prevEdgesRef.current = { count, first: firstKey, last: lastKey };
+    const limit = Math.max(count * 2, 1024);
     if (cache.size <= limit) return;
     for (const key of cache.keys()) {
       if (!live.has(key)) cache.delete(key);

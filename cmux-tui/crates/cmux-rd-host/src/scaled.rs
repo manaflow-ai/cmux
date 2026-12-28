@@ -11,6 +11,14 @@ pub struct Scale {
     stream: (usize, usize),
 }
 
+#[derive(Clone, Copy)]
+struct AxisTap {
+    i0: usize,
+    i1: usize,
+    f: f64,
+    inv_f: f64,
+}
+
 impl Scale {
     /// A picture of `picture` pixels shown at `stream` pixels.
     pub fn new(picture: (usize, usize), stream: (usize, usize)) -> Self {
@@ -23,9 +31,19 @@ impl Scale {
     }
 
     /// The picture coordinate under the centre of stream pixel `i` along one axis.
+    #[inline]
     fn source(i: usize, picture: usize, stream: usize) -> f64 {
         let at = (i as f64 + 0.5) * picture as f64 / stream.max(1) as f64 - 0.5;
         at.clamp(0.0, picture.saturating_sub(1) as f64)
+    }
+
+    #[inline]
+    fn tap(i: usize, picture: usize, stream: usize) -> AxisTap {
+        let s = Self::source(i, picture, stream);
+        let i0 = s.floor() as usize;
+        let i1 = (i0 + 1).min(picture.saturating_sub(1));
+        let f = s - i0 as f64;
+        AxisTap { i0, i1, f, inv_f: 1.0 - f }
     }
 
     /// The value at stream pixel (`x`, `y`) of a plane of `channels` interleaved bytes per
@@ -39,22 +57,19 @@ impl Scale {
         y: usize,
         c: usize,
     ) -> Option<u8> {
-        let (sx, sy) = (
-            Self::source(x, self.picture.0, self.stream.0),
-            Self::source(y, self.picture.1, self.stream.1),
-        );
-        let (x0, y0) = (sx.floor() as usize, sy.floor() as usize);
-        let (x1, y1) = (
-            (x0 + 1).min(self.picture.0.saturating_sub(1)),
-            (y0 + 1).min(self.picture.1.saturating_sub(1)),
-        );
-        let (fx, fy) = (sx - x0 as f64, sy - y0 as f64);
-        let get = |px: usize, py: usize| -> Option<f64> {
-            plane.get(py * stride + px * channels + c).map(|&v| f64::from(v))
-        };
-        let top = get(x0, y0)? * (1.0 - fx) + get(x1, y0)? * fx;
-        let bottom = get(x0, y1)? * (1.0 - fx) + get(x1, y1)? * fx;
-        Some((top * (1.0 - fy) + bottom * fy).round() as u8)
+        let xt = Self::tap(x, self.picture.0, self.stream.0);
+        let yt = Self::tap(y, self.picture.1, self.stream.1);
+        let row0 = yt.i0 * stride;
+        let row1 = yt.i1 * stride;
+        let x0 = xt.i0 * channels + c;
+        let x1 = xt.i1 * channels + c;
+        let p00 = f64::from(*plane.get(row0 + x0)?);
+        let p10 = f64::from(*plane.get(row0 + x1)?);
+        let p01 = f64::from(*plane.get(row1 + x0)?);
+        let p11 = f64::from(*plane.get(row1 + x1)?);
+        let top = p00 * xt.inv_f + p10 * xt.f;
+        let bottom = p01 * xt.inv_f + p11 * xt.f;
+        Some((top * yt.inv_f + bottom * yt.f).round() as u8)
     }
 
     /// One luma sample at stream pixel (`x`, `y`).
@@ -69,24 +84,77 @@ impl Scale {
         stride: usize,
         (x, y, width, height): (usize, usize, usize, usize),
     ) -> Option<Vec<u8>> {
-        if x + width > self.stream.0 || y + height > self.stream.1 {
+        if x.saturating_add(width) > self.stream.0 || y.saturating_add(height) > self.stream.1 {
             return None;
         }
-        (y..y + height)
-            .flat_map(|row| (x..x + width).map(move |col| (col, row)))
-            .map(|(col, row)| self.luma(plane, stride, col, row))
-            .collect()
+        let mut out = Vec::with_capacity(width.saturating_mul(height));
+        if width == 0 || height == 0 {
+            return Some(out);
+        }
+        if self.is_identity() {
+            for row in y..y + height {
+                let start = row.checked_mul(stride)?.checked_add(x)?;
+                let end = start.checked_add(width)?;
+                out.extend_from_slice(plane.get(start..end)?);
+            }
+            return Some(out);
+        }
+        let x_taps: Vec<AxisTap> =
+            (x..x + width).map(|col| Self::tap(col, self.picture.0, self.stream.0)).collect();
+        for row in y..y + height {
+            let yt = Self::tap(row, self.picture.1, self.stream.1);
+            let row0 = plane.get(yt.i0.checked_mul(stride)?..)?;
+            let row1 = plane.get(yt.i1.checked_mul(stride)?..)?;
+            for xt in &x_taps {
+                let top =
+                    f64::from(*row0.get(xt.i0)?) * xt.inv_f + f64::from(*row0.get(xt.i1)?) * xt.f;
+                let bottom =
+                    f64::from(*row1.get(xt.i0)?) * xt.inv_f + f64::from(*row1.get(xt.i1)?) * xt.f;
+                out.push((top * yt.inv_f + bottom * yt.f).round() as u8);
+            }
+        }
+        Some(out)
     }
 
     /// A packed RGB picture scaled up to the stream: (width, height, pixels).
     pub fn rgb(&self, rgb: &[u8]) -> (usize, usize, Vec<u8>) {
         let (w, h) = self.stream;
-        let stride = self.picture.0 * 3;
-        let mut out = Vec::with_capacity(w * h * 3);
+        let total = w.saturating_mul(h).saturating_mul(3);
+        if total == 0 {
+            return (w, h, Vec::new());
+        }
+        let stride = self.picture.0.saturating_mul(3);
+        if self.is_identity() && rgb.len() >= total {
+            return (w, h, rgb.get(..total).unwrap_or(&[]).to_vec());
+        }
+        // Precompute horizontal taps once instead of recomputing per row and per RGB channel.
+        let x_taps: Vec<(usize, usize, f64, f64)> = (0..w)
+            .map(|x| {
+                let xt = Self::tap(x, self.picture.0, w);
+                (xt.i0.saturating_mul(3), xt.i1.saturating_mul(3), xt.f, xt.inv_f)
+            })
+            .collect();
+        let mut out = vec![0u8; total];
         for y in 0..h {
-            for x in 0..w {
-                for c in 0..3 {
-                    out.push(self.at(rgb, stride, 3, x, y, c).unwrap_or(0));
+            let yt = Self::tap(y, self.picture.1, h);
+            let Some(dst_row) = out.get_mut(y * w * 3..(y + 1) * w * 3) else { break };
+            let r0 = rgb.get(yt.i0.saturating_mul(stride)..);
+            let r1 = rgb.get(yt.i1.saturating_mul(stride)..);
+            let (Some(row0), Some(row1)) = (r0, r1) else { continue };
+            for (dst_px, &(x0, x1, fx, inv_fx)) in dst_row.chunks_exact_mut(3).zip(&x_taps) {
+                if let (Some(p00), Some(p10), Some(p01), Some(p11)) = (
+                    row0.get(x0..x0 + 3),
+                    row0.get(x1..x1 + 3),
+                    row1.get(x0..x0 + 3),
+                    row1.get(x1..x1 + 3),
+                ) {
+                    for ((out_c, (&a00, &a10)), (&a01, &a11)) in
+                        dst_px.iter_mut().zip(p00.iter().zip(p10)).zip(p01.iter().zip(p11))
+                    {
+                        let top = f64::from(a00) * inv_fx + f64::from(a10) * fx;
+                        let bottom = f64::from(a01) * inv_fx + f64::from(a11) * fx;
+                        *out_c = (top * yt.inv_f + bottom * yt.f).round() as u8;
+                    }
                 }
             }
         }

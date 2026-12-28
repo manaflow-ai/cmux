@@ -78,7 +78,22 @@ public final class GroupHoverCardView: NSView {
 
     /// The text the card shows, one entry per line (tests, `debug.hover_cards`).
     public var lines: [String] {
-        [titleLabel.stringValue] + rows.filter { !$0.isHidden }.flatMap { $0.textLabel.stringValue.components(separatedBy: "\n") }
+        var out = [titleLabel.stringValue]
+        for row in rows where !row.isHidden {
+            Self.appendLines(of: row.textLabel.stringValue, to: &out)
+        }
+        return out
+    }
+
+    private nonisolated static func appendLines(of text: String, to out: inout [String]) {
+        let utf8 = text.utf8
+        var start = utf8.startIndex
+        var done = false
+        while !done {
+            let nl = utf8[start..<utf8.endIndex].firstIndex(of: 0x0A)
+            out.append(String(text[start..<(nl ?? utf8.endIndex)]))
+            if let nl { start = utf8.index(after: nl) } else { done = true }
+        }
     }
 
     /// Recolors in the card's theme scope; the panel runs it on adopt and on every scope change.

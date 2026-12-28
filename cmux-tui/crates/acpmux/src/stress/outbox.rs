@@ -3,6 +3,7 @@
 //! lose nothing a sender was told is kept, and a restart loop holds no file or memory.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 use crate::hub::outbox::{Delivery, KEEP_SETTLED_MS, Outbox, State};
 use proptest::prelude::*;
 use serde_json::json;
@@ -337,7 +338,7 @@ fn change_p99_on_slow_disk(change: fn(&Outbox, &str, u32)) -> std::time::Duratio
     let _slow = crate::config::startup_seams::slow_syncs(dir.path(), SLOW_SYNC);
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let mut waits = runtime.block_on(async {
+    let mut waits = runtime.block_on_erased(async {
         let until = Instant::now() + Duration::from_millis(1500);
         let changers: Vec<_> = (0..24)
             .map(|i| {

@@ -251,10 +251,10 @@ pub unsafe extern "C" fn cmux_rd_bulk_sender_cancel(
             s.inner.cancel(transfer);
             s.queued.retain(|e| e.0 != transfer);
             if s.pending.as_ref().is_some_and(|pending| {
-                pending.len() >= cmux_rd_proto::STREAM_PREFIX_LEN
-                    && pending[0] == STREAM_BULK
-                    && BulkFrame::decode(&pending[cmux_rd_proto::STREAM_PREFIX_LEN..])
-                        .is_ok_and(|frame| frame.transfer == transfer)
+                pending.first() == Some(&STREAM_BULK)
+                    && pending.get(cmux_rd_proto::STREAM_PREFIX_LEN..).is_some_and(|rest| {
+                        BulkFrame::decode(rest).is_ok_and(|frame| frame.transfer == transfer)
+                    })
             }) {
                 s.pending = None;
             }
@@ -401,7 +401,7 @@ pub unsafe extern "C" fn cmux_rd_bulk_receiver_accept(
         let chunk = CmuxRdBulkChunk {
             transfer: frame.transfer,
             offset: frame.offset,
-            bytes: bytes[prefix..].as_ptr(),
+            bytes: bytes.get(prefix..).unwrap_or_default().as_ptr(),
             len: frame.bytes.len(),
         };
         // SAFETY: `out` is non-NULL and writable (checked above, contract).

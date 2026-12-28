@@ -12,8 +12,12 @@ struct CEFCookieStore {
     func cookies() async throws -> [BrowserCookie] {
         guard let browserID = tab.browserID, !tab.isClosed else { throw BrowserTabError.closed }
         let json = try await tab.runtime.devTools(browserID, method: "Network.getAllCookies")
-        guard let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        return try await Self.decodeCookies(from: json)
+    }
+
+    @concurrent
+    private nonisolated static func decodeCookies(from json: String) async throws -> [BrowserCookie] {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
               let list = object["cookies"] as? [[String: Any]] else { throw BrowserTabError.unsupported("Network.getAllCookies") }
         return list.compactMap { entry in
             guard let name = entry["name"] as? String, let domain = entry["domain"] as? String else { return nil }

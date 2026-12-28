@@ -28,6 +28,7 @@
 //! line on stdout and exits with its code (2 unknown host, 3 not authorized, 4 paused,
 //! 5 unreachable, 6 link unavailable).
 
+use crate::block_on::BlockOnErased as _;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -218,7 +219,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     let Ok(runtime) = super::tokio_runtime() else {
         return dial_failed(Failure::LinkUnavailable, None);
     };
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         let stream = match connect_because(&socket, &args.host, Service::Daemon).await {
             Ok(stream) => stream,
             Err((failure, detail)) => return dial_failed(failure, detail.as_deref()),

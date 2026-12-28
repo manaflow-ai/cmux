@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useLayoutEffect } from "react";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { FOCUS_CONTENT_COMMAND, nothingFocused } from "../../pages/shared/pageFocus";
 import { subscribePageStreams } from "../../pages/shared/pageStreams";
@@ -58,18 +58,19 @@ export type KeyLike = {
   ctrlKey: boolean;
   altKey: boolean;
   isComposing: boolean;
+  keyCode?: number;
   defaultPrevented: boolean;
 };
 
 /// Controls that own their keys: text fields, and widgets that move or pick with keys.
 const OWNS_KEYS =
-  'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="tree"], [role="grid"], [role="combobox"]';
+  'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [role="tree"], [role="grid"], [role="combobox"]';
 const PRESSABLE =
   'button, a[href], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], summary';
 
 /// Whether a key typed with `target` focused should go into the composer.
 export function routesToComposer(event: KeyLike, target: Element | null): boolean {
-  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   // One printed character: named keys (Enter, arrows, Escape, Tab) keep their meaning.
   if (event.key.length > 1 && /^[A-Za-z0-9]+$/.test(event.key)) return false;
@@ -81,7 +82,7 @@ export function routesToComposer(event: KeyLike, target: Element | null): boolea
 
 /// Whether a key is a plain Tab pressed with nothing in the page focused.
 export function tabsToComposer(event: KeyLike & { shiftKey: boolean }, doc: Document): boolean {
-  if (event.key !== "Tab" || event.defaultPrevented || event.isComposing) return false;
+  if (event.key !== "Tab" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
   return nothingFocused(doc);
 }
@@ -117,7 +118,9 @@ export function idleForComposer(doc: Document): boolean {
 /// responder, claims an idle keyboard too (pane-focus-DESIGN.md P18).
 export function useComposerKeyboard(focusComposer: () => boolean, page: PageClient | null = null) {
   const latest = useRef(focusComposer);
-  latest.current = focusComposer;
+  useLayoutEffect(() => {
+    latest.current = focusComposer;
+  }, [focusComposer]);
   useEffect(() => {
     const claimIfIdle = () => {
       if (idleForComposer(document)) latest.current();

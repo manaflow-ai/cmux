@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties } f
 import { viewStore } from "../paneViewStore";
 import { setPopupInsetTop } from "../../../ui/popupInset";
 import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The pane's tab row the chat header's tools may sit in (CmuxNextAgentPane AgentPaneTabRow; Leo
 /// 2026-10-14, "why is there even a top bar"). The App offers it with the `tabRow` event only while
@@ -219,9 +220,27 @@ export function useTabRowTools(
       reportedNeed.current = fit.need;
       report(fit.width, fit.need);
     };
-    const stopResize = observeElementsResize([element, rowElement], measure);
+    const doc = element.ownerDocument;
+    let pending = false;
+    const onResize = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      measure();
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measure();
+      }
+    }, doc);
+    const stopResize = observeElementsResize([element, rowElement], onResize);
     measure();
-    stop.current = stopResize;
+    stop.current = () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [row, report, parked]);
   useEffect(() => {
     follow();
@@ -230,22 +249,42 @@ export function useTabRowTools(
       stop.current = undefined;
     };
   }, [follow]);
+  const latest = useRef(follow);
+  const pendingFollow = useRef(false);
+  const scheduledFollow = useRef(false);
   // Unmounted: the tools left the row.
   useEffect(
     () => () => {
+      pendingFollow.current = false;
       if (reported.current > 0) report(0, 0);
       reported.current = 0;
       reportedNeed.current = 0;
     },
     [report],
   );
+  // Runs after ref callbacks commit in the same render, so a keyed subtree swap alongside a
+  // `parked` or `row` change follows once with the current values rather than the prior render's.
+  useLayoutEffect(() => {
+    latest.current = follow;
+    if (!pendingFollow.current) return;
+    pendingFollow.current = false;
+    follow();
+  });
   // One ref callback for the hook's life: a new one per row had React detach the old with null first, and that
-  // reported 0 before the new one reported the width again.
-  const latest = useRef(follow);
-  latest.current = follow;
+  // reported 0 before the new one reported the width again. If a child mounts or unmounts the tools
+  // element without re-rendering this hook, the microtask runs the latest `follow` right after commit.
   return useCallback((element: HTMLElement | null) => {
     if (tools.current === element) return;
     tools.current = element;
-    latest.current();
+    pendingFollow.current = true;
+    if (!scheduledFollow.current) {
+      scheduledFollow.current = true;
+      queueMicrotask(() => {
+        scheduledFollow.current = false;
+        if (!pendingFollow.current) return;
+        pendingFollow.current = false;
+        latest.current();
+      });
+    }
   }, []);
 }

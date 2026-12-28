@@ -22,13 +22,14 @@ and Rust crates the app links, derived from compile.swift_roots and
 compile.cargo_roots, plus with compile.ffi_closure every crate
 CmuxMobileLinkFFI compiles, read from its Cargo graph by
 scripts/ci/ios_link_ffi_key.py) or any flow's paths. Selected = smoke flows + flows whose
-paths match + build_for_testing flows when compile matched.
+paths match + pathless build_for_testing flows when compile matched.
 """
 from __future__ import annotations
 
 import argparse
 import functools
 import json
+import math
 import os
 import re
 import subprocess
@@ -43,6 +44,8 @@ FLOWS_DIR = "flows"  # beside the manifest: one flow per file, <id>.json
 FLOWS_DIR_PATH = "cmux-next-ios/FlowSuite/flows"
 REGRESSION_ROWS = 20
 README = HERE / "README.md"
+MAX_UI_PER_SHARD = 6
+MAX_KIT_PER_SHARD = 25
 
 
 def build_manifest(text: str, files: dict[str, str]) -> dict:
@@ -237,7 +240,11 @@ def select(manifest: dict, changed: list[str], root: Path = REPO, edited: list[s
     selected = []
     if ios:
         for flow in manifest["flows"]:
-            if flow.get("smoke") or flow in chosen or (compile_hits and flow.get("build_for_testing")):
+            # A flow with non-empty `paths` is path-scoped even if its only check is `build_for_testing`:
+            # only pathless `build_for_testing` flows (e.g. compile-app-and-tests) run on every compile hit.
+            if flow.get("smoke") or flow in chosen or (
+                compile_hits and flow.get("build_for_testing") and not flow.get("paths")
+            ):
                 selected.append(flow)
 
     def union(key: str) -> list:
@@ -268,12 +275,19 @@ def select(manifest: dict, changed: list[str], root: Path = REPO, edited: list[s
     }
 
 
-def sim_args(result: dict, shards: int) -> list[str]:
+def sim_args(result: dict, shards: int, *,
+             max_ui_per_shard: int | None = MAX_UI_PER_SHARD,
+             max_kit_per_shard: int | None = MAX_KIT_PER_SHARD) -> list[str]:
     if not result["ios"]:
         return []
-    # A step accepts a single only= and ui=, each at most 2048 bytes (ciStepMaxArgLen).
-    # Keep the round-robin assignment, adding shards for changes spanning many screens.
+    # A step accepts a single only= and ui=, each at most 2048 bytes (ciStepMaxArgLen), and
+    # each simulator shard runs under an 1800 s step timeout: cap suites per shard so a
+    # broad UI PR fans out across more shards instead of timing out mid-XCUITests.
     shards = max(1, shards)
+    if max_ui_per_shard and max_ui_per_shard > 0 and result.get("ui"):
+        shards = max(shards, math.ceil(len(result["ui"]) / max_ui_per_shard))
+    if max_kit_per_shard and max_kit_per_shard > 0 and result.get("kit"):
+        shards = max(shards, math.ceil(len(result["kit"]) / max_kit_per_shard))
     while True:
         kit = [result["kit"][i::shards] for i in range(shards)]
         ui = [result["ui"][i::shards] for i in range(shards)]
@@ -399,6 +413,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--manifest", default=str(MANIFEST))
     ap.add_argument("--sim-args", action="store_true")
     ap.add_argument("--shards", type=int, default=1)
+    ap.add_argument("--max-ui-per-shard", type=int, default=MAX_UI_PER_SHARD,
+                    help=f"cap UI test suites per simulator shard (0 disables; default {MAX_UI_PER_SHARD})")
+    ap.add_argument("--max-kit-per-shard", type=int, default=MAX_KIT_PER_SHARD,
+                    help=f"cap kit test suites per simulator shard (0 disables; default {MAX_KIT_PER_SHARD})")
     ap.add_argument("--print-compile-paths", action="store_true")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args(argv)
@@ -421,7 +439,9 @@ def main(argv: list[str] | None = None) -> int:
         edited = edited_flows(manifest, a.base, a.head)
     result = select(manifest, [c.strip() for c in changed], edited=edited)
     if a.sim_args:
-        print("\n".join(sim_args(result, a.shards)))
+        print("\n".join(sim_args(result, a.shards,
+                                 max_ui_per_shard=a.max_ui_per_shard,
+                                 max_kit_per_shard=a.max_kit_per_shard)))
     else:
         print(json.dumps(result, indent=2))
     return 0

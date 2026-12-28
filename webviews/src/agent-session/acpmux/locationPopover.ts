@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useContext } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { UiVirtualAnchor } from "../../ui/Popover";
 import type { UiPopupFlip, UiPopupSide } from "../../ui/openSide";
 import { resolveUiSide } from "../../ui/anchor";
@@ -53,27 +53,29 @@ export function sideAwayFromChat(
 /// list cap when it is not the shared one (the folder menu's taller list, FOLDER_MENU_LIST_CAP).
 /// `shortest`: its own shortest useful height at the default Text Size; `setOpen(true, height)`
 /// gives it for this open instead (the folder menu's, `folderMenuShortest` of the rows it has now).
+function createLocationAnchor(): { control: RefObject<HTMLSpanElement | null>; anchor: UiVirtualAnchor } {
+  const control: RefObject<HTMLSpanElement | null> = { current: null };
+  const anchor: UiVirtualAnchor = {
+    getBoundingClientRect: () => control.current?.getBoundingClientRect() ?? new DOMRect(),
+    get contextElement() {
+      return control.current ?? undefined;
+    },
+  };
+  return { control, anchor };
+}
+
 export function useLocationPopover({
   listCap = LOCATION_FOLDERS_CAP,
   shortest = LOCATION_MENU_MIN_HEIGHT,
 }: { listCap?: number; shortest?: number } = {}) {
-  const control = useRef<HTMLSpanElement>(null);
-  const anchor = useMemo<UiVirtualAnchor>(
-    () => ({
-      getBoundingClientRect: () => control.current?.getBoundingClientRect() ?? new DOMRect(),
-      get contextElement() {
-        return control.current ?? undefined;
-      },
-    }),
-    [],
-  );
+  const [{ control, anchor }] = useState(createLocationAnchor);
   const [state, setState] = useState<{ open: boolean; side: UiPopupSide }>({ open: false, side: "bottom" });
   const setOpen = useCallback(
     (open: boolean, shortestNow = shortest) => {
       const side = open ? locationMenuSide(control.current, window.innerHeight, listCap, shortestNow) : undefined;
       setState((last) => (last.open === open ? last : { open, side: side ?? last.side }));
     },
-    [listCap, shortest],
+    [control, listCap, shortest],
   );
   // The side is fixed on open and the popup fits the room there: it never flips or shifts onto its control.
   const flip: UiPopupFlip = false;
@@ -168,7 +170,9 @@ export function locationMenuHeights(
 /// registers nothing.
 export function useLocationOpener(name: string | undefined, open: () => void) {
   const latest = useRef(open);
-  latest.current = open;
+  useLayoutEffect(() => {
+    latest.current = open;
+  });
   const parked = useContext(ChatViewParked);
   useEffect(() => {
     if (!name || parked) return;

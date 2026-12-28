@@ -228,13 +228,15 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         let connection = AgentActivityLineConnection(path: config.socketPath, acceptsServer: Self.isOwnUser)
         subscription = connection
         subscriptionAnsweredAt = nil
+        let machine = config.machine
+        let machineName = config.machineName
         connection.start(
             send: AgentActivityWire.requestLine(method: "activity_subscribe", args: ["sessions": true, "events_for": []],
                                                 authToken: config.authToken, hostAuthToken: config.hostAuthToken),
-            // One main-actor batch at a time, never a Task per line (MainActorLineBatch).
-            decode: { $0 }) { [weak self, weak connection] drain in
+            // Decode and map sessions off the main actor on the socket queue (MainActorLineBatch).
+            decode: { AgentActivityWire.SubscriptionEvent.decode($0, machine: machine, machineName: machineName) }) { [weak self, weak connection] drain in
                 guard let self, let connection, subscription === connection else { return }
-                for line in drain.values { handle(line) }
+                for event in drain.values { apply(event) }
                 if drain.overflowed, !drain.closed { connection.cancel() }
                 if drain.overflowed || drain.closed { lost(connection) }
             }
@@ -242,9 +244,14 @@ public final class AgentActivitySocketSource: AgentActivitySource {
 
     /// One line of the running subscription. `now` is when it arrived (tests pass their own).
     func handle(_ line: Data, now: ContinuousClock.Instant = .now) {
+        guard let config = configuration,
+              let event = AgentActivityWire.SubscriptionEvent.decode(line, machine: config.machine, machineName: config.machineName) else { return }
+        apply(event, now: now)
+    }
+
+    private func apply(_ event: AgentActivityWire.SubscriptionEvent, now: ContinuousClock.Instant = .now) {
         guard let config = configuration else { return }
-        guard let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
-        guard reply["ok"] as? Bool == true, let result = reply["result"] as? [String: Any] else {
+        if case .unreachable = event {
             sink?(.connection(machine: config.machine, .unreachable))
             return
         }
@@ -253,15 +260,15 @@ public final class AgentActivitySocketSource: AgentActivitySource {
         // and drops (or overflows) right away again and again backs off instead of redialing at
         // the initial step forever.
         if subscriptionAnsweredAt == nil { subscriptionAnsweredAt = now }
-        switch result["type"] as? String {
-        case "sessions":
-            let rows = result["sessions"] as? [[String: Any]] ?? []
-            let sessions = rows.compactMap { AgentActivityWire.session($0, machine: config.machine, machineName: config.machineName) }
+        switch event {
+        case .unreachable:
+            break
+        case let .sessions(sessions):
             sink?(.connection(machine: config.machine, .connected))
             sink?(.sessions(machine: config.machine, sessions))
-        case "events":
-            if let session = result["session"] as? String, followed.contains(session) { fetchTimeline(session) }
-        default:
+        case let .events(session):
+            if followed.contains(session) { fetchTimeline(session) }
+        case .other:
             break
         }
     }

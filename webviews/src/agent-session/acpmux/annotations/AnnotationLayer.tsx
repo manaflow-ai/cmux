@@ -7,12 +7,13 @@ import type { DroppedKind } from "../attachments";
 import { prepareAnnotationAttachments } from "./annotationAttachments";
 import { ATTACHMENT_LABELS } from "../composer/attachmentIntakeModel";
 import { transcriptClip, transcriptRoot } from "../conversation/selectionReplyModel";
-import {
-  AnnotationOverlay,
-  type AnnotationLabels,
-  type AnnotationOverlayStore,
-  type AnnotationSurface,
+import { useEffect, useState } from "react";
+import type {
+  AnnotationLabels,
+  AnnotationOverlayStore,
+  AnnotationSurface,
 } from "../../../annotations/AnnotationOverlay";
+import { loadAnnotationOverlay, loadedAnnotationOverlay } from "../lazyAgentPaneChunks";
 import {
   addAnnotation,
   addAnnotationAttachments,
@@ -99,6 +100,41 @@ export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: str
     attach: (id, files, kind = "choose") => readAnnotationFiles(session, id, files, kind, t),
     detach: (id, attachmentId) => removeAnnotationAttachment(session, id, attachmentId),
   };
+  const [overlayMod, setOverlayMod] = useState(loadedAnnotationOverlay);
+  const needsOverlay =
+    Boolean(sessionId) && (numberedDraft.annotations.length > 0 || numberedDraft.editing !== undefined);
+  useEffect(() => {
+    if (overlayMod || !sessionId) return;
+    let live = true;
+    const loadNow = () => {
+      void loadAnnotationOverlay().then(
+        (loaded) => {
+          if (live) setOverlayMod(() => loaded);
+        },
+        () => undefined,
+      );
+    };
+    if (needsOverlay) {
+      loadNow();
+      return () => {
+        live = false;
+      };
+    }
+    const onSelectionChange = () => {
+      const sel = doc.getSelection?.();
+      if (sel && !sel.isCollapsed) {
+        doc.removeEventListener("selectionchange", onSelectionChange);
+        loadNow();
+      }
+    };
+    doc.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      live = false;
+      doc.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [overlayMod, sessionId, needsOverlay, doc]);
+  if (!overlayMod) return null;
+  const AnnotationOverlay = overlayMod.AnnotationOverlay;
   return (
     <AnnotationOverlay
       doc={doc}

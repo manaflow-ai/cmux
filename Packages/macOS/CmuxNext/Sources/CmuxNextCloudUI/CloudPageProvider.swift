@@ -1,7 +1,6 @@
 package import CmuxNextCloud
 import CmuxNextCompat
 package import CmuxNextDaemon
-package import CmuxNextPages
 package import CmuxNextPageContract
 import Foundation
 import Observation

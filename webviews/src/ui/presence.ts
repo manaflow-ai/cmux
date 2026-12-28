@@ -43,7 +43,12 @@ function transitionMs(element: HTMLElement): number {
     });
   const durations = times(style.transitionDuration ?? "");
   const delays = times(style.transitionDelay ?? "");
-  return Math.max(0, ...durations.map((duration, index) => duration + (delays[index % delays.length] ?? 0)));
+  let longest = 0;
+  for (let i = 0; i < durations.length; i += 1) {
+    const total = durations[i]! + (delays[i % delays.length] ?? 0);
+    if (total > longest) longest = total;
+  }
+  return longest;
 }
 
 /// Presence of a surface that enters from `edge` while `shown`. With `appear`, a surface mounted

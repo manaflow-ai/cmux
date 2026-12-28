@@ -390,6 +390,10 @@ impl Hub {
                 .filter(|(n, p)| {
                     p.kind == crate::config::HarnessKind::Acp
                         && (force || self.model_lists.acp_freshness(n) != Freshness::Fresh)
+                        && (wait
+                            || force
+                            || retry.is_some()
+                            || !self.probe_is_running(n, super::probe_retry::ProbeKind::Acp))
                         && self.probes_when(n, asked)
                         && picked(n)
                 })
@@ -611,11 +615,7 @@ impl Hub {
             .then_some(crate::routes::places(&*self.config.read().await));
         let probe_places = places.clone();
         let (binary, auth, owed, signed_in_on_file) = tokio::task::spawn_blocking(move || {
-            if family == "antigravity"
-                && let Some((dir, state)) = &probe_places
-            {
-                early_options::apply_antigravity_route_env(dir.as_deref(), state, &mut env);
-            }
+            early_options::apply_fingerprint_route_env(&family, probe_places.as_ref(), &mut env);
             let binary = program.as_deref().and_then(crate::live_models::CacheKey::of);
             let auth = crate::harness_health::agent_files::auth_fingerprint(&family, &env);
             let owed = efforts::setup_owed_refusal(&family, program.as_deref(), &env);
@@ -791,6 +791,10 @@ impl Hub {
             crate::probe_cleanup::remove_probe_transcripts(&folder)
         })
         .await;
+        self.acp_ages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .started(name, std::time::Instant::now());
         result.map_err(|_| anyhow::anyhow!("model probe timed out"))?
     }
 
@@ -811,7 +815,12 @@ impl Hub {
                 .map(|(name, _)| name.clone())
                 .collect()
         };
-        let names = names.iter().filter(|name| self.probes(name)).map(String::as_str);
+        let names = names
+            .iter()
+            .filter(|n| {
+                self.probes(n) && !self.probe_is_active(n, super::probe_retry::ProbeKind::Acp)
+            })
+            .map(String::as_str);
         let failed = self.probe_reprobe_ages();
         let max_age = super::probe_retry::reprobe_age(&failed);
         self.acp_ages
@@ -843,7 +852,10 @@ impl Hub {
                         // The auth files it saw stand in too: a sign-in after it is seen at once.
                         None => self.probed_stamps(name),
                     };
-                    if read_binary.is_none() && read_auth.is_none() {
+                    if read_binary.is_none()
+                        && read_auth.is_none()
+                        && !self.probe_is_missing_executable(name)
+                    {
                         return None;
                     }
                     let resolved_argv = self.resolved_launcher_argv(profile.argv.clone());

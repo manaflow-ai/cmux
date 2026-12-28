@@ -49,8 +49,3 @@ windows-sys = { version = "0.61", features = [
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
-
-[[test]]
-name = "it_net"
-required-features = ["net"]
-path = "tests/it_net/main.rs"

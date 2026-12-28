@@ -33,30 +33,38 @@ enum UiGalleryShoot {
         var shots: [UiGalleryShot] = []
         let looks: [UiShellAppearance?] = appearances.isEmpty ? [nil] : appearances
         for group in UiGalleryCatalog.groups() {
-            // One listing per host: a segment-variant scene's segments are read by opening its window once.
-            let listing = UiShellShooter.list(host: group.product, scenes: group.make(themes))
-            for scene in listing.scenes where only.isEmpty || only.contains(scene.name) {
+            // Filter before listing: sharded runs only open the scenes assigned to this shard.
+            let listing: UiShellListing? = autoreleasepool {
+                let wanted = group.make(themes).filter { only.isEmpty || only.contains($0.name) }
+                guard !wanted.isEmpty else { return nil }
+                return UiShellShooter.list(host: group.product, scenes: wanted)
+            }
+            guard let listing else { continue }
+            for scene in listing.scenes {
                 let variants: [String?] = scene.variants.isEmpty ? [nil] : scene.variants.map(Optional.some)
                 for variant in variants {
                     for look in looks {
-                        let options = UiShellShootOptions(output: output, scenes: [scene.name], themes: themes,
-                                                          variant: variant, appearances: look.map { [$0] } ?? [])
-                        var shot = UiGalleryShot(id: variant.map { "\(scene.name)/\($0)" } ?? scene.name,
-                                                 group: group.name, product: group.product, scene: scene.name,
-                                                 module: scene.module, variant: variant, appearance: look?.rawValue,
-                                                 files: [], ms: 0, error: nil)
-                        do {
-                            // A fresh set of the host's scenes per shot, as a host's own --shoot makes per look.
-                            let receipt = try UiShellShooter.run(options) {
-                                group.make(themes).filter { $0.name == scene.name }
+                        let shot: UiGalleryShot = autoreleasepool {
+                            let options = UiShellShootOptions(output: output, scenes: [scene.name], themes: themes,
+                                                              variant: variant, appearances: look.map { [$0] } ?? [])
+                            var shot = UiGalleryShot(id: variant.map { "\(scene.name)/\($0)" } ?? scene.name,
+                                                     group: group.name, product: group.product, scene: scene.name,
+                                                     module: scene.module, variant: variant, appearance: look?.rawValue,
+                                                     files: [], ms: 0, error: nil)
+                            do {
+                                // A fresh set of the host's scenes per shot, as a host's own --shoot makes per look.
+                                let receipt = try UiShellShooter.run(options) {
+                                    group.make(themes).filter { $0.name == scene.name }
+                                }
+                                for one in receipt.shots {
+                                    shot.files += one.files
+                                    shot.ms += one.ms
+                                    if let error = one.error { shot.error = error }
+                                }
+                            } catch {
+                                shot.error = "\(error)"
                             }
-                            for one in receipt.shots {
-                                shot.files += one.files
-                                shot.ms += one.ms
-                                if let error = one.error { shot.error = error }
-                            }
-                        } catch {
-                            shot.error = "\(error)"
+                            return shot
                         }
                         print("ui-gallery: \(shot.id) \(shot.appearance ?? "system") \(Int(shot.ms)) ms "
                               + "\(shot.files.joined(separator: " "))\(shot.error.map { " ERROR \($0)" } ?? "")")

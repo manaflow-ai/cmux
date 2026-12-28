@@ -32,7 +32,9 @@ pub(crate) struct WelcomeMessages {
     pub run_report_bug: &'static str,
 }
 
-pub(super) const ENGLISH: WelcomeMessages = WelcomeMessages {
+#[rustfmt::skip]
+pub(super) fn english() -> WelcomeMessages {
+    cmux_embed::packed_struct!(WelcomeMessages {
     usage: "Usage: cmux welcome [--json]\n\nShow a welcome screen with the cmux logo and the default shortcuts.\n",
     unknown_arg: "welcome: unexpected argument '{arg}'. Usage: cmux welcome [--json]",
     tagline_1: "the open source terminal",
@@ -46,9 +48,12 @@ pub(super) const ENGLISH: WelcomeMessages = WelcomeMessages {
     run_all_commands: "Run {cmd} for all commands.",
     run_edit_shortcuts: "Run {cmd} to edit shortcuts.",
     run_report_bug: "Run {cmd} to report a bug.",
-};
+})
+}
 
-pub(super) const JAPANESE: WelcomeMessages = WelcomeMessages {
+#[rustfmt::skip]
+pub(super) fn japanese() -> WelcomeMessages {
+    cmux_embed::packed_struct!(WelcomeMessages {
     usage: "使い方: cmux welcome [--json]\n\ncmux のロゴと既定のショートカットを含むウェルカム画面を表示します。\n",
     unknown_arg: "welcome: 予期しない引数 '{arg}' です。使い方: cmux welcome [--json]",
     tagline_1: "オープンソースのターミナル",
@@ -62,4 +67,5 @@ pub(super) const JAPANESE: WelcomeMessages = WelcomeMessages {
     run_all_commands: "すべてのコマンドは {cmd} を実行してください。",
     run_edit_shortcuts: "ショートカットを編集するには {cmd} を実行してください。",
     run_report_bug: "バグを報告するには {cmd} を実行してください。",
-};
+})
+}

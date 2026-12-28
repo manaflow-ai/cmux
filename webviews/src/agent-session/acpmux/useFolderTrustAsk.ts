@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   KEPT_TRUST_KEY,
   agentHomeTrust,
@@ -309,6 +309,392 @@ function sameAsk(left: FolderTrustAsk | undefined, right: FolderTrustAsk | undef
 /// The trust question for the chat in `cwd`, asked once the folder is known (a new chat before its first prompt). No prompt goes while it is open or after Don't trust: `blocked` says why, and acpmux refuses too (`trust_gate.rs`). Another chat or folder asks again; Trust's answer goes on the next prompt (`prompts` grows), Don't trust's stays with its Undo.
 ///
 /// A refusal for a folder the pane did not know (host-filled new chat) asks about the folder acpmux named (`refused`); Trust then resends the held prompt; Don't trust leaves it in the composer with the reason.
+type HeldTrustRetry = {
+  again: () => void;
+  declined?: () => void;
+  cwds: (string | undefined)[];
+  family?: string;
+  ready: boolean;
+};
+
+type TrustCurrent = {
+  sessionId: string | undefined;
+  cwd: string | undefined;
+  canAnswer: boolean;
+  local: boolean;
+  authorityEpoch: number;
+};
+
+type TrustSwitchDecision =
+  | { kind: "known"; ask: FolderTrustAsk | undefined; trusted: boolean; scope: TrustScope | undefined }
+  | { kind: "ownRefusal"; ask: FolderTrustAsk | undefined }
+  | { kind: "fromOther"; reading: boolean }
+  | { kind: "clearTrustedDecided" }
+  | {
+      kind: "otherFolder";
+      ask: FolderTrustAsk | undefined;
+      trusted: boolean;
+      scope: TrustScope | undefined;
+      reading: boolean;
+    };
+
+function retryKeysOf(chat: string | undefined, visit: unknown): string[] {
+  return chat === undefined && typeof visit === "string"
+    ? [retryKey(chat, visit), retryKey(chat, undefined)]
+    : [retryKey(chat, undefined)];
+}
+
+function createFolderTrustStore(
+  initialAuthority: { value: unknown; canAnswer: boolean; local: boolean },
+  initialCurrent: Omit<TrustCurrent, "authorityEpoch">,
+  initialFamily: string | undefined,
+) {
+  let authorityState = { ...initialAuthority, epoch: 0 };
+  let owner = { key: "", epoch: 0, initialized: false };
+  let lastRead: { cwd: string; trust: FolderTrust } | undefined;
+  const refusedTrust = new Map<string | undefined, Refused>();
+  const resend = new Map<string, HeldTrustRetry>();
+  const answers = new Map<string, number>();
+  let askFromRefusal: { sessionId?: string } | undefined;
+  let saving = false;
+  let decidedAt: number | undefined;
+  let undoTimer: ReturnType<typeof setTimeout> | undefined;
+  let mounted = true;
+  let current: TrustCurrent = { ...initialCurrent, authorityEpoch: 0 };
+  let familyNow = initialFamily;
+
+  return {
+    advanceAuthority(value: unknown, canAnswer: boolean, local: boolean): number {
+      if (authorityState.value !== value || authorityState.canAnswer !== canAnswer || authorityState.local !== local) {
+        authorityState = { value, canAnswer, local, epoch: authorityState.epoch + 1 };
+        lastRead = undefined;
+        refusedTrust.clear();
+        resend.clear();
+        answers.clear();
+        askFromRefusal = undefined;
+        saving = false;
+        decidedAt = undefined;
+        clearTimeout(undoTimer);
+      }
+      return authorityState.epoch;
+    },
+    authorityEpochNow(): number {
+      return authorityState.epoch;
+    },
+    advanceOwner(chatKey: string): number {
+      if (!owner.initialized) {
+        owner = { key: chatKey, epoch: 0, initialized: true };
+      } else if (owner.key !== chatKey) {
+        owner = { key: chatKey, epoch: owner.epoch + 1, initialized: true };
+      }
+      return owner.epoch;
+    },
+    ownerEpochNow(): number {
+      return owner.epoch;
+    },
+    syncRender(nextCurrent: TrustCurrent, nextFamily: string | undefined) {
+      current = nextCurrent;
+      familyNow = nextFamily;
+    },
+    currentNow(): TrustCurrent {
+      return current;
+    },
+    familyNow(): string | undefined {
+      return familyNow;
+    },
+    setFamilyNow(next: string | undefined) {
+      familyNow = next;
+    },
+    isMounted(): boolean {
+      return mounted;
+    },
+    setMounted(value: boolean) {
+      mounted = value;
+    },
+    isSaving(): boolean {
+      return saving;
+    },
+    setSaving(value: boolean) {
+      saving = value;
+    },
+    getDecidedAt(): number | undefined {
+      return decidedAt;
+    },
+    setDecidedAt(value: number | undefined) {
+      decidedAt = value;
+    },
+    clearUndoTimer() {
+      clearTimeout(undoTimer);
+    },
+    scheduleUndoTimer(fn: () => void, ms: number) {
+      clearTimeout(undoTimer);
+      undoTimer = setTimeout(fn, ms);
+    },
+    getLastRead() {
+      return lastRead;
+    },
+    setLastRead(value: { cwd: string; trust: FolderTrust } | undefined) {
+      lastRead = value;
+    },
+    getRefused(sessionId: string | undefined): Refused | undefined {
+      return refusedTrust.get(sessionId);
+    },
+    setRefused(sessionId: string | undefined, value: Refused) {
+      refusedTrust.set(sessionId, value);
+    },
+    deleteRefused(sessionId: string | undefined) {
+      refusedTrust.delete(sessionId);
+    },
+    getAskFromRefusal(): { sessionId?: string } | undefined {
+      return askFromRefusal;
+    },
+    setAskFromRefusal(value: { sessionId?: string } | undefined) {
+      askFromRefusal = value;
+    },
+    getAnswerCount(folder: string): number {
+      return answers.get(folder) ?? 0;
+    },
+    bumpAnswerCount(folder: string) {
+      answers.set(folder, (answers.get(folder) ?? 0) + 1);
+    },
+    heldRetry(chat: string | undefined, visit: unknown): { key: string; held: HeldTrustRetry } | undefined {
+      for (const key of retryKeysOf(chat, visit)) {
+        const held = resend.get(key);
+        if (held) return { key, held };
+      }
+      return undefined;
+    },
+    setRetry(key: string, held: HeldTrustRetry) {
+      resend.set(key, held);
+    },
+    deleteRetry(key: string) {
+      resend.delete(key);
+    },
+    clearRetries(chat: string | undefined, visit: unknown) {
+      for (const key of retryKeysOf(chat, visit)) resend.delete(key);
+    },
+    pruneForeignReadyRetries(chat: string | undefined, visit: unknown) {
+      const mine = new Set(retryKeysOf(chat, visit));
+      for (const [key, waiting] of resend) if (!mine.has(key) && waiting.ready) resend.delete(key);
+    },
+    reconcileSwitch(
+      sameFolder: boolean,
+      sessionId: string | undefined,
+      cwd: string | undefined,
+      familyGate: string | undefined,
+      canAnswer: boolean,
+      remembers: boolean,
+      local: boolean,
+    ): TrustSwitchDecision {
+      const known = lastRead && sameFolder && lastRead.cwd === cwd ? lastRead.trust : undefined;
+      if (sameFolder && known && cwd) {
+        const read = shownTrust(known, cwd, familyGate, canAnswer);
+        const forced = refusedShown(refusedTrust.get(sessionId), cwd, read, known.repo, familyGate, canAnswer);
+        askFromRefusal = forced ? { sessionId } : undefined;
+        const shown = forced ?? read;
+        return { kind: "known", ask: shown.ask, trusted: shown.trusted, scope: shown.scope };
+      }
+      if (sameFolder) {
+        const own = cwd
+          ? refusedShown(refusedTrust.get(sessionId), cwd, undefined, undefined, familyGate, canAnswer)
+          : undefined;
+        const fromOther = askFromRefusal && askFromRefusal.sessionId !== sessionId;
+        askFromRefusal = own ? { sessionId } : undefined;
+        if (own) return { kind: "ownRefusal", ask: own.ask };
+        if (fromOther) return { kind: "fromOther", reading: Boolean(cwd) };
+        return { kind: "clearTrustedDecided" };
+      }
+      const trust = cwd && remembers ? knownTrust().get(cwd) : undefined;
+      const seeded = trust ?? (cwd && local ? agentHomeTrust(cwd) : undefined);
+      const shown =
+        seeded && cwd
+          ? shownTrust(seeded, cwd, familyGate, canAnswer)
+          : { ask: undefined, trusted: false, scope: undefined };
+      return {
+        kind: "otherFolder",
+        ask: shown.ask,
+        trusted: shown.trusted,
+        scope: shown.scope,
+        reading: Boolean(cwd) && !seeded,
+      };
+    },
+    readRefusalFlags(
+      sessionId: string | undefined,
+      _revision: number,
+      _ask: FolderTrustAsk | undefined,
+      _reading: boolean,
+      _reads: number,
+      _authorityEpoch: number,
+    ) {
+      return {
+        hasRefused: refusedTrust.has(sessionId),
+        fromAnyRefusal: askFromRefusal !== undefined,
+        fromThisSession: askFromRefusal?.sessionId === sessionId,
+      };
+    },
+  };
+}
+
+type FolderTrustStore = ReturnType<typeof createFolderTrustStore>;
+
+async function runFolderTrustSave(params: {
+  store: FolderTrustStore;
+  source: TrustSource;
+  level: TrustLevel;
+  folder: string | undefined;
+  ask: FolderTrustAsk | undefined;
+  cwd: string | undefined;
+  scope: TrustScope | undefined;
+  sessionId: string | undefined;
+  prompts: number;
+  remembers: boolean;
+  canAnswer: boolean;
+  local: boolean;
+  authorityEpoch: number;
+  ownerEpoch: number;
+  visitValue: unknown;
+  bumpRevision: () => void;
+  sameAuthority: () => boolean;
+  sameVisit: () => boolean;
+  setReading: (value: boolean) => void;
+  setReads: (update: (count: number) => number) => void;
+  setAsk: (value: FolderTrustAsk | undefined) => void;
+  setTrusted: (value: boolean) => void;
+  setScope: (update: TrustScope | undefined | ((was: TrustScope | undefined) => TrustScope | undefined)) => void;
+  setJustTrusted: (value: boolean) => void;
+}) {
+  const {
+    store,
+    source,
+    level,
+    folder,
+    ask,
+    cwd,
+    scope,
+    sessionId,
+    prompts,
+    remembers,
+    canAnswer,
+    local,
+    authorityEpoch,
+    ownerEpoch,
+    visitValue,
+    bumpRevision,
+    sameAuthority,
+    sameVisit,
+    setReading,
+    setReads,
+    setAsk,
+    setTrusted,
+    setScope,
+    setJustTrusted,
+  } = params;
+  if ((!ask && !cwd) || store.isSaving() || !store.isMounted() || !sameAuthority() || !sameVisit()) return;
+  bumpRevision();
+  store.setSaving(true);
+  const asked = { sessionId, cwd: ask?.cwd ?? cwd! };
+  // The chat the answer was made in; the asked folder may be another spelling of its folder
+  // (the one acpmux named in a refusal).
+  const chatCwd = store.currentNow().cwd;
+  const refusalBeforeSave = store.getRefused(sessionId);
+  const repo = ask?.repo ?? (scope?.cwd === asked.cwd ? scope.repo : undefined);
+  const recorded = folder ?? asked.cwd;
+  const stillHere = () => {
+    const now = store.currentNow();
+    return (
+      store.isMounted() &&
+      sameAuthority() &&
+      sameVisit() &&
+      now.authorityEpoch === authorityEpoch &&
+      store.ownerEpochNow() === ownerEpoch &&
+      now.sessionId === asked.sessionId &&
+      now.cwd === chatCwd
+    );
+  };
+  try {
+    await source.set(recorded, level);
+    // Fence every effect (cache/refusal mutations, forced composer replay): the same UUID and
+    // cwd can belong to another machine or newer connection.
+    if (!store.isMounted() || !sameAuthority()) return;
+    // A newer refusal for this chat, arriving mid-save, owns the question and its replay even
+    // on the same render/visit; don't replace it with the older save's folder or callback.
+    if (store.getRefused(asked.sessionId) !== refusalBeforeSave) return;
+    if (store.getRefused(asked.sessionId) === refusalBeforeSave) store.deleteRefused(asked.sessionId);
+    if (store.getAskFromRefusal()?.sessionId === asked.sessionId) store.setAskFromRefusal(undefined);
+    // With an alternate-cwd refusal, `asked.cwd` is acpmux's folder and `chatCwd` the folder
+    // whose read is in flight. Invalidate both generations so a late answer can't revive the
+    // question after Trust.
+    const answerFolders = [asked.cwd, recorded, chatCwd].filter((value): value is string => Boolean(value));
+    for (const key of new Set(answerFolders)) {
+      store.bumpAnswerCount(key);
+    }
+    // Undo leaves each agent's own level to answer: the next read says which.
+    const where = { ...(repo ? { repo } : {}), ...(recorded !== asked.cwd ? { via: recorded } : {}) };
+    const answer: FolderTrust | undefined =
+      level === "unknown" ? undefined : { cwd: asked.cwd, level, decided: true, ...where };
+    if (remembers) {
+      // The repository's kept answer may be the one just changed: read again.
+      if (recorded !== asked.cwd) forgetUnder(recorded);
+      rememberTrust(asked.cwd, answer);
+    }
+    store.setLastRead(answer && { cwd: asked.cwd, trust: answer });
+    if (!stillHere()) {
+      // The user may have switched to another chat in the same folder mid-save, whose refresh
+      // may have drawn the pre-answer question. Reconcile it, keeping that chat's own later
+      // refusal. Never resend A in B.
+      const now = store.currentNow();
+      if (!store.isMounted() || !chatCwd || now.cwd !== chatCwd || now.canAnswer !== canAnswer || now.local !== local)
+        return;
+      // Equal paths on different peers are different folders. Only a local answer projects by
+      // path; a remote chat asks its source again.
+      if (!answer || !remembers) {
+        setReading(Boolean(chatCwd));
+        setReads((count) => count + 1);
+        return;
+      }
+      const read = shownTrust({ ...answer, cwd: chatCwd }, chatCwd, store.familyNow(), canAnswer);
+      const forced = refusedShown(
+        store.getRefused(now.sessionId),
+        chatCwd,
+        read,
+        answer.repo,
+        store.familyNow(),
+        canAnswer,
+      );
+      const shown = forced ?? read;
+      store.setAskFromRefusal(forced ? { sessionId: now.sessionId } : undefined);
+      setReading(false);
+      setAsk(shown.ask);
+      setTrusted(shown.trusted);
+      setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
+      return;
+    }
+    store.setDecidedAt(level === "unknown" ? undefined : prompts);
+    setTrusted(level === "trusted");
+    setScope(level === "unknown" ? { cwd: asked.cwd, ...(repo ? { repo } : {}) } : { cwd: asked.cwd, ...where });
+    store.clearUndoTimer();
+    setJustTrusted(level === "trusted");
+    if (level === "trusted") store.scheduleUndoTimer(() => setJustTrusted(false), 4000);
+    setAsk(
+      level === "unknown"
+        ? { cwd: asked.cwd, ...(repo ? { repo } : {}), state: "ask" }
+        : { cwd: asked.cwd, ...where, state: "decided", level },
+    );
+    // The refused prompt goes now the folder is trusted; another answer keeps it.
+    const found = store.heldRetry(asked.sessionId, visitValue);
+    if (level === "trusted") {
+      if (found) found.held.ready = true;
+    } else if (found) {
+      store.deleteRetry(found.key);
+      found.held.declined?.();
+    }
+  } catch (error) {
+    if (stillHere()) setAsk(failedAsk(asked.cwd, error));
+  } finally {
+    if (sameAuthority()) store.setSaving(false);
+  }
+}
+
 export function useFolderTrustAsk(
   source: TrustSource,
   chat: {
@@ -336,20 +722,20 @@ export function useFolderTrustAsk(
   // A live getter also fences the gap between the client's route change and React's render.
   const authorityValue = typeof authority === "function" ? authority() : authority;
   const visitValue = typeof visit === "function" ? visit() : visit;
-  const authorityState = useRef({ value: authorityValue, canAnswer, local, epoch: 0 });
-  const priorAuthority = authorityState.current;
-  if (
-    priorAuthority.value !== authorityValue ||
-    priorAuthority.canAnswer !== canAnswer ||
-    priorAuthority.local !== local
-  )
-    authorityState.current = { value: authorityValue, canAnswer, local, epoch: priorAuthority.epoch + 1 };
-  const authorityEpoch = authorityState.current.epoch;
+  const familyGate = gateFamily(sessionId, family);
+  const [store] = useState(() =>
+    createFolderTrustStore(
+      { value: authorityValue, canAnswer, local },
+      { sessionId, cwd: chat.cwd, canAnswer, local },
+      familyGate,
+    ),
+  );
+  const authorityEpoch = store.advanceAuthority(authorityValue, canAnswer, local);
   const sameAuthority = useCallback(
     () =>
-      authorityState.current.epoch === authorityEpoch &&
+      store.authorityEpochNow() === authorityEpoch &&
       (typeof authority === "function" ? authority() : authority) === authorityValue,
-    [authority, authorityValue, authorityEpoch],
+    [store, authority, authorityValue, authorityEpoch],
   );
   // A New Tab has no client generation on first render, and its client may select the session before paint: accept that one initial bind; every already-bound visit stays exact.
   const visitWasUnbound = visitValue === undefined;
@@ -376,7 +762,6 @@ export function useFolderTrustAsk(
   const [justTrusted, setJustTrusted] = useState(false);
   const [revision, setRevision] = useState(0);
   const bumpRevision = useCallback(() => setRevision((value) => value + 1), []);
-  const undoTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [reading, setReading] = useState(first.reading);
   // The host's wait follows the question the page has committed (`pageTrustRead`).
   useLayoutEffect(() => {
@@ -387,185 +772,93 @@ export function useFolderTrustAsk(
   const [reads, setReads] = useState(0);
 
   const [refusal, setRefusal] = useState<{ sessionId?: string; cwd?: string; authorityEpoch: number }>();
-  /// Each chat's refused prompt, resent after Trust there; kept until Trust has saved and no folder choice or auth refusal holds the chat. Keyed by `retryKey`: fresh chats share no session id.
-  const resend = useRef(
-    new Map<
-      string,
-      { again: () => void; declined?: () => void; cwds: (string | undefined)[]; family?: string; ready: boolean }
-    >(),
-  );
-  /// Keys a chat's held retry may sit under: its visit's, then the unbound one (a New Tab's first render has no visit; its retry stays its own once bound).
-  const retryKeys = (chat: string | undefined, visit: unknown) =>
-    chat === undefined && typeof visit === "string"
-      ? [retryKey(chat, visit), retryKey(chat, undefined)]
-      : [retryKey(chat, undefined)];
-  const heldRetry = (chat: string | undefined, visit: unknown) => {
-    for (const key of retryKeys(chat, visit)) {
-      const held = resend.current.get(key);
-      if (held) return { key, held };
-    }
-    return undefined;
-  };
-  /// What acpmux's last refusal said of each chat's folder, until an answer there: the question draws from it when the read gets no timely answer (peer link) or disagrees with the gate. Per chat, so a switch keeps it.
-  const refusedTrust = useRef(new Map<string | undefined, Refused>());
-  /// The chat whose refusal drew the on-screen question: another chat in the folder does not take it.
-  const askFromRefusal = useRef<{ sessionId?: string } | undefined>(undefined);
   const cwd =
     chat.cwd ??
     (refusal?.authorityEpoch === authorityEpoch && refusal.sessionId === sessionId ? refusal.cwd : undefined);
 
-  // The chat a reply belongs to; a late reply for another is dropped.
-  const current = useRef({ sessionId, cwd, canAnswer, local, authorityEpoch });
-  current.current = { sessionId, cwd, canAnswer, local, authorityEpoch };
-  const decidedAt = useRef<number | undefined>(undefined);
-  // One answer at a time: a second click while saving is ignored.
-  const saving = useRef(false);
-  // Trust may finish after the pane unmounts: don't resend or write state then.
-  const mounted = useRef(true);
-  /// Answers saved per folder: a read started before one is older and dropped. Another folder's answer leaves the read standing.
-  const answers = useRef(new Map<string, number>());
   // A chat that can't answer here (peer or remote) is another machine's folder, which can share a local path: its answer is never kept by path.
   const remembers = canAnswer && local;
 
-  /// The folder's trust as last read or answered here, for another chat or agent in it.
-  const lastRead = useRef<{ cwd: string; trust: FolderTrust } | undefined>(undefined);
-  /// The family a read applies (the read is the folder's; each agent's level comes from it).
-  const familyNow = useRef(family);
-  familyNow.current = gateFamily(sessionId, family);
-  const keptAuthority = useRef(authorityEpoch);
-  if (keptAuthority.current !== authorityEpoch) {
-    keptAuthority.current = authorityEpoch;
-    lastRead.current = undefined;
-    refusedTrust.current.clear();
-    resend.current.clear();
-    answers.current.clear();
-    askFromRefusal.current = undefined;
-    saving.current = false;
-    decidedAt.current = undefined;
-    clearTimeout(undoTimer.current);
-  }
+  useLayoutEffect(() => {
+    store.syncRender({ sessionId, cwd, canAnswer, local, authorityEpoch }, familyGate);
+  }, [store, sessionId, cwd, canAnswer, local, authorityEpoch, familyGate]);
 
   // Another chat, folder or agent draws in this render, so no frame shows it unread. The same folder keeps its answer without rereading (Leo 2026-10-19); another agent takes its own level from it. Another folder draws from known trust, reading only if never read.
   const chatKey = chatKeyOf(authorityEpoch, sessionId, cwd, family, canAnswer, local, visitValue);
   const folderKey = folderKeyOf(authorityEpoch, cwd, canAnswer, local);
-  const owner = useRef({ key: chatKey, epoch: 0 });
-  if (owner.current.key !== chatKey) owner.current = { key: chatKey, epoch: owner.current.epoch + 1 };
-  const ownerEpoch = owner.current.epoch;
+  const ownerEpoch = store.advanceOwner(chatKey);
   const sameVisit = useCallback(
     () =>
-      owner.current.epoch === ownerEpoch &&
+      store.ownerEpochNow() === ownerEpoch &&
       (visitWasUnbound || (typeof visit === "function" ? visit() : visit) === visitValue),
-    [ownerEpoch, visit, visitValue, visitWasUnbound],
+    [store, ownerEpoch, visit, visitValue, visitWasUnbound],
   );
   const [shownChat, setShownChat] = useState<{ chat: string; folder: string }>(first.shown);
   if (shownChat?.chat !== chatKey) {
     const sameFolder = shownChat?.folder === folderKey;
     setShownChat({ chat: chatKey, folder: folderKey });
     setJustTrusted(false);
-    const last = lastRead.current;
-    const known = last && sameFolder && last.cwd === cwd ? last.trust : undefined;
-    if (sameFolder && known && cwd) {
-      // The folder's answer, unless acpmux refused this chat since: then its question.
-      const read = shownTrust(known, cwd, familyNow.current, canAnswer);
-      const forced = refusedShown(
-        refusedTrust.current.get(sessionId),
-        cwd,
-        read,
-        known.repo,
-        familyNow.current,
-        canAnswer,
-      );
-      askFromRefusal.current = forced ? { sessionId } : undefined;
-      const shown = forced ?? read;
-      setAsk(shown.ask);
-      setTrusted(shown.trusted);
-      setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
-    } else if (sameFolder) {
-      const own = cwd
-        ? refusedShown(refusedTrust.current.get(sessionId), cwd, undefined, undefined, familyNow.current, canAnswer)
-        : undefined;
-      const fromOther = askFromRefusal.current && askFromRefusal.current.sessionId !== sessionId;
-      askFromRefusal.current = own ? { sessionId } : undefined;
-      if (own) {
-        setAsk(own.ask);
-        setTrusted(false);
-      } else if (fromOther) {
-        // Another chat's refusal drew the question: this one reads the folder itself.
-        setAsk(undefined);
-        setReading(Boolean(cwd));
-        setReads((count) => count + 1);
-      } else {
-        // The answer belongs to the last chat: another starts with the folder's question or none.
-        setAsk((was) => (was?.state === "decided" && was.level === "trusted" ? undefined : was));
-      }
+    const decision = store.reconcileSwitch(sameFolder, sessionId, cwd, familyGate, canAnswer, remembers, local);
+    if (decision.kind === "known") {
+      setAsk(decision.ask);
+      setTrusted(decision.trusted);
+      setScope((was) => (sameScope(was, decision.scope) ? was : decision.scope));
+    } else if (decision.kind === "ownRefusal") {
+      setAsk(decision.ask);
+      setTrusted(false);
+    } else if (decision.kind === "fromOther") {
+      setAsk(undefined);
+      setReading(decision.reading);
+      setReads((count) => count + 1);
+    } else if (decision.kind === "clearTrustedDecided") {
+      setAsk((was) => (was?.state === "decided" && was.level === "trusted" ? undefined : was));
     } else {
-      // The persisted path cache belongs to this page's initial local authority; once the route changes, read the new authority. A no-project chat's local agent-home folder has a known answer: drawn now, read after.
-      const trust = cwd && remembers ? knownTrust().get(cwd) : undefined;
-      const seeded = trust ?? (cwd && local ? agentHomeTrust(cwd) : undefined);
-      const shown =
-        seeded && cwd
-          ? shownTrust(seeded, cwd, familyNow.current, canAnswer)
-          : { ask: undefined, trusted: false, scope: undefined };
-      setAsk(shown.ask);
-      setTrusted(shown.trusted);
-      setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
-      setReading(Boolean(cwd) && !seeded);
+      setAsk(decision.ask);
+      setTrusted(decision.trusted);
+      setScope((was) => (sameScope(was, decision.scope) ? was : decision.scope));
+      setReading(decision.reading);
     }
   }
   useEffect(() => {
-    clearTimeout(undoTimer.current);
-    decidedAt.current = undefined;
-  }, [sessionId, cwd]);
+    store.clearUndoTimer();
+    store.setDecidedAt(undefined);
+  }, [store, sessionId, cwd]);
   useEffect(() => {
     if (!cwd) return;
     let live = true;
-    const answered = answers.current.get(cwd) ?? 0;
+    const answered = store.getAnswerCount(cwd);
     // The chat the read asks for (the client names the one on screen): `family` is that chat's.
-    const askedFor = current.current.sessionId;
+    const askedFor = store.currentNow().sessionId;
     void readFolderTrust(source, cwd).then((read) => {
       if (!live || !sameAuthority()) return;
       setReading(false);
       // An answer saved since this read began is newer: it stands.
-      if ((answers.current.get(cwd) ?? 0) !== answered) return;
+      if (store.getAnswerCount(cwd) !== answered) return;
       // An unreadable folder is not asked about (a known answer stays); acpmux still refuses its prompts, and that refusal draws the question for the folder it named.
-      const chatNow = current.current.sessionId;
+      const chatNow = store.currentNow().sessionId;
       // The gate's agent for this chat; a read made for another chat names that one's.
       if (read?.family && chatNow !== undefined && chatNow === askedFor) {
         rememberGateFamily(chatNow, read.family);
-        familyNow.current = read.family;
+        store.setFamilyNow(read.family);
       }
       const trust = read && (chatNow === askedFor ? read : folderOnly(read));
       if (!trust) {
-        const shown = refusedShown(
-          refusedTrust.current.get(chatNow),
-          cwd,
-          undefined,
-          undefined,
-          familyNow.current,
-          canAnswer,
-        );
+        const shown = refusedShown(store.getRefused(chatNow), cwd, undefined, undefined, store.familyNow(), canAnswer);
         if (shown) {
-          askFromRefusal.current = { sessionId: chatNow };
+          store.setAskFromRefusal({ sessionId: chatNow });
           setAsk((was) => (sameAsk(was, shown.ask) ? was : shown.ask));
           setTrusted(false);
         }
         return;
       }
-      const fresh = shownTrust(trust, cwd, familyNow.current, canAnswer);
-      const forced = refusedShown(
-        refusedTrust.current.get(chatNow),
-        cwd,
-        fresh,
-        trust.repo,
-        familyNow.current,
-        canAnswer,
-      );
-      askFromRefusal.current = forced ? { sessionId: chatNow } : undefined;
+      const fresh = shownTrust(trust, cwd, store.familyNow(), canAnswer);
+      const forced = refusedShown(store.getRefused(chatNow), cwd, fresh, trust.repo, store.familyNow(), canAnswer);
+      store.setAskFromRefusal(forced ? { sessionId: chatNow } : undefined);
       const shown = forced ?? fresh;
       if (!forced) {
         // The folder's answer, for any chat there: the chat's own agent stays with the chat.
         if (remembers) rememberTrust(cwd, folderOnly(trust));
-        lastRead.current = { cwd, trust: folderOnly(trust) };
+        store.setLastRead({ cwd, trust: folderOnly(trust) });
       }
       setAsk((was) => (sameAsk(was, shown.ask) ? was : shown.ask));
       setTrusted(shown.trusted);
@@ -574,131 +867,52 @@ export function useFolderTrustAsk(
     return () => {
       live = false;
     };
-  }, [source, cwd, reads, reread, canAnswer, remembers, sameAuthority]);
+  }, [store, source, cwd, reads, reread, canAnswer, remembers, sameAuthority]);
 
   useEffect(() => {
-    if (
-      ask?.state === "decided" &&
-      ask.level === "trusted" &&
-      decidedAt.current !== undefined &&
-      prompts > decidedAt.current
-    )
+    const decided = store.getDecidedAt();
+    if (ask?.state === "decided" && ask.level === "trusted" && decided !== undefined && prompts > decided)
       setAsk(undefined);
-  }, [ask, prompts]);
+  }, [store, ask, prompts]);
   useEffect(() => {
-    mounted.current = true;
+    store.setMounted(true);
     return () => {
-      mounted.current = false;
-      clearTimeout(undoTimer.current);
+      store.setMounted(false);
+      store.clearUndoTimer();
     };
-  }, []);
+  }, [store]);
 
   /// Records `level` for `folder` (the chat's folder, its repository, or for Undo the folder the answer was made for); the chat's folder takes it from there.
   const save = useCallback(
-    async (level: TrustLevel, folder?: string) => {
-      if ((!ask && !cwd) || saving.current || !mounted.current || !sameAuthority() || !sameVisit()) return;
-      bumpRevision();
-      saving.current = true;
-      const asked = { sessionId, cwd: ask?.cwd ?? cwd! };
-      // The chat the answer was made in; the asked folder may be another spelling of its folder
-      // (the one acpmux named in a refusal).
-      const chatCwd = current.current.cwd;
-      const refusalBeforeSave = refusedTrust.current.get(sessionId);
-      const repo = ask?.repo ?? (scope?.cwd === asked.cwd ? scope.repo : undefined);
-      const recorded = folder ?? asked.cwd;
-      const stillHere = () =>
-        mounted.current &&
-        sameAuthority() &&
-        sameVisit() &&
-        current.current.authorityEpoch === authorityEpoch &&
-        owner.current.epoch === ownerEpoch &&
-        current.current.sessionId === asked.sessionId &&
-        current.current.cwd === chatCwd;
-      try {
-        await source.set(recorded, level);
-        // Fence every effect (cache/refusal mutations, forced composer replay): the same UUID and
-        // cwd can belong to another machine or newer connection.
-        if (!mounted.current || !sameAuthority()) return;
-        // A newer refusal for this chat, arriving mid-save, owns the question and its replay even
-        // on the same render/visit; don't replace it with the older save's folder or callback.
-        if (refusedTrust.current.get(asked.sessionId) !== refusalBeforeSave) return;
-        if (refusedTrust.current.get(asked.sessionId) === refusalBeforeSave)
-          refusedTrust.current.delete(asked.sessionId);
-        if (askFromRefusal.current?.sessionId === asked.sessionId) askFromRefusal.current = undefined;
-        // With an alternate-cwd refusal, `asked.cwd` is acpmux's folder and `chatCwd` the folder
-        // whose read is in flight. Invalidate both generations so a late answer can't revive the
-        // question after Trust.
-        const answerFolders = [asked.cwd, recorded, chatCwd].filter((value): value is string => Boolean(value));
-        for (const key of new Set(answerFolders)) {
-          answers.current.set(key, (answers.current.get(key) ?? 0) + 1);
-        }
-        // Undo leaves each agent's own level to answer: the next read says which.
-        const where = { ...(repo ? { repo } : {}), ...(recorded !== asked.cwd ? { via: recorded } : {}) };
-        const answer: FolderTrust | undefined =
-          level === "unknown" ? undefined : { cwd: asked.cwd, level, decided: true, ...where };
-        if (remembers) {
-          // The repository's kept answer may be the one just changed: read again.
-          if (recorded !== asked.cwd) forgetUnder(recorded);
-          rememberTrust(asked.cwd, answer);
-        }
-        lastRead.current = answer && { cwd: asked.cwd, trust: answer };
-        if (!stillHere()) {
-          // The user may have switched to another chat in the same folder mid-save, whose refresh
-          // may have drawn the pre-answer question. Reconcile it, keeping that chat's own later
-          // refusal. Never resend A in B.
-          const now = current.current;
-          if (!mounted.current || !chatCwd || now.cwd !== chatCwd || now.canAnswer !== canAnswer || now.local !== local)
-            return;
-          // Equal paths on different peers are different folders. Only a local answer projects by
-          // path; a remote chat asks its source again.
-          if (!answer || !remembers) {
-            setReading(Boolean(chatCwd));
-            setReads((count) => count + 1);
-            return;
-          }
-          const read = shownTrust({ ...answer, cwd: chatCwd }, chatCwd, familyNow.current, canAnswer);
-          const forced = refusedShown(
-            refusedTrust.current.get(now.sessionId),
-            chatCwd,
-            read,
-            answer.repo,
-            familyNow.current,
-            canAnswer,
-          );
-          const shown = forced ?? read;
-          askFromRefusal.current = forced ? { sessionId: now.sessionId } : undefined;
-          setReading(false);
-          setAsk(shown.ask);
-          setTrusted(shown.trusted);
-          setScope((was) => (sameScope(was, shown.scope) ? was : shown.scope));
-          return;
-        }
-        decidedAt.current = level === "unknown" ? undefined : prompts;
-        setTrusted(level === "trusted");
-        setScope(level === "unknown" ? { cwd: asked.cwd, ...(repo ? { repo } : {}) } : { cwd: asked.cwd, ...where });
-        clearTimeout(undoTimer.current);
-        setJustTrusted(level === "trusted");
-        if (level === "trusted") undoTimer.current = setTimeout(() => setJustTrusted(false), 4000);
-        setAsk(
-          level === "unknown"
-            ? { cwd: asked.cwd, ...(repo ? { repo } : {}), state: "ask" }
-            : { cwd: asked.cwd, ...where, state: "decided", level },
-        );
-        // The refused prompt goes now the folder is trusted; another answer keeps it.
-        const found = heldRetry(asked.sessionId, visitValue);
-        if (level === "trusted") {
-          if (found) found.held.ready = true;
-        } else if (found) {
-          resend.current.delete(found.key);
-          found.held.declined?.();
-        }
-      } catch (error) {
-        if (stillHere()) setAsk(failedAsk(asked.cwd, error));
-      } finally {
-        if (sameAuthority()) saving.current = false;
-      }
-    },
+    (level: TrustLevel, folder?: string) =>
+      runFolderTrustSave({
+        store,
+        source,
+        level,
+        folder,
+        ask,
+        cwd,
+        scope,
+        sessionId,
+        prompts,
+        remembers,
+        canAnswer,
+        local,
+        authorityEpoch,
+        ownerEpoch,
+        visitValue,
+        bumpRevision,
+        sameAuthority,
+        sameVisit,
+        setReading,
+        setReads,
+        setAsk,
+        setTrusted,
+        setScope,
+        setJustTrusted,
+      }),
     [
+      store,
       ask,
       cwd,
       scope,
@@ -714,6 +928,12 @@ export function useFolderTrustAsk(
       sameAuthority,
       sameVisit,
       visitValue,
+      setReading,
+      setReads,
+      setAsk,
+      setTrusted,
+      setScope,
+      setJustTrusted,
     ],
   );
 
@@ -723,33 +943,33 @@ export function useFolderTrustAsk(
     // A retry Trust already released waits only on the folder choice: leaving its chat drops it.
     // One still awaiting Trust stays with its chat.
     // Fresh chats share no session id: the visit a retry was refused in tells them apart.
-    const mine = new Set(retryKeys(sessionId, visitValue));
-    for (const [key, waiting] of resend.current) if (!mine.has(key) && waiting.ready) resend.current.delete(key);
-    const found = heldRetry(sessionId, visitValue);
+    store.pruneForeignReadyRetries(sessionId, visitValue);
+    const found = store.heldRetry(sessionId, visitValue);
     if (!found) return;
     const { key, held } = found;
     if (!held.cwds.includes(cwd) || held.family !== family) {
-      resend.current.delete(key);
+      store.deleteRetry(key);
       return;
     }
-    if (!held.ready || !trusted || blockSend || !cwd || !mounted.current) return;
+    if (!held.ready || !trusted || blockSend || !cwd || !store.isMounted()) return;
     // The client may have selected another chat or connection while React still shows this
     // one: render-time values pass, live ones don't. Keep the callback; the next render drops it.
     if (!sameAuthority() || !sameVisit()) return;
-    resend.current.delete(key);
+    store.deleteRetry(key);
     try {
       held.again();
     } catch (error) {
       // A failed retry stays in its row/draft, keeping the question recoverable.
       setAsk(failedAsk(cwd, error));
     }
-  }, [ask, trusted, blockSend, sessionId, cwd, family, sameAuthority, sameVisit, visitValue]);
+  }, [store, ask, trusted, blockSend, sessionId, cwd, family, sameAuthority, sameVisit, visitValue]);
 
+  const refusalFlags = store.readRefusalFlags(sessionId, revision, ask, reading, reads, authorityEpoch);
   // A running chat's open question is the viewer's read, not the gate's: the gate passes its
   // prompts (`trust_gate.rs` `pending_passes`), and on another machine its folder is that
   // machine's. Leo, 2026-12-08, viewing a Codex lane on another machine that had run for 1 h 27 min: "and it
   // asks for trust". Only acpmux refusing this chat (`refused`) asks again.
-  const quiet = runs && (ask?.state === "ask" || ask?.state === "remote") && !refusedTrust.current.has(sessionId);
+  const quiet = runs && (ask?.state === "ask" || ask?.state === "remote") && !refusalFlags.hasRefused;
   const shownAsk = quiet ? undefined : ask;
   const blocked: SendBlock | undefined = reading
     ? READING
@@ -766,20 +986,13 @@ export function useFolderTrustAsk(
   const launchSeed = cwd
     ? ((remembers ? knownTrust().get(cwd) : undefined) ?? (local ? agentHomeTrust(cwd) : undefined))
     : undefined;
-  const drawnAtLaunch = askDrawnAtLaunch(
-    shownAsk,
-    cwd,
-    launchSeed,
-    family,
-    canAnswer,
-    askFromRefusal.current !== undefined,
-  );
+  const drawnAtLaunch = askDrawnAtLaunch(shownAsk, cwd, launchSeed, family, canAnswer, refusalFlags.fromAnyRefusal);
 
   return {
     ask: shownAsk,
     /// acpmux refused a prompt or start of this chat for its folder's trust: the open question
     /// draws now (``trustQuestionDrawn``), not before anything was sent.
-    askedOnSend: refusedTrust.current.has(sessionId) || askFromRefusal.current?.sessionId === sessionId,
+    askedOnSend: refusalFlags.hasRefused || refusalFlags.fromThisSession,
     /// The next launch's first frame draws this ask too (``askDrawnAtLaunch``).
     drawnAtLaunch,
     revision,
@@ -793,13 +1006,13 @@ export function useFolderTrustAsk(
     /// the prompt isn't sent twice.
     retry: <T>(again: () => Promise<T>): Promise<T | undefined> => {
       if (blockSend) return Promise.resolve(undefined);
-      for (const key of retryKeys(sessionId, visitValue)) resend.current.delete(key);
+      store.clearRetries(sessionId, visitValue);
       return again();
     },
     /// Cancel leaves the draft or failed row in place for a later explicit send/retry.
     cancelResend: useCallback(() => {
-      for (const key of retryKeys(sessionId, visitValue)) resend.current.delete(key);
-    }, [sessionId, visitValue]),
+      store.clearRetries(sessionId, visitValue);
+    }, [store, sessionId, visitValue]),
     /// Trust only the chat's folder.
     trust: () => void save("trusted"),
     /// Trust the repository holding the folder: every worktree of it takes the answer.
@@ -812,23 +1025,22 @@ export function useFolderTrustAsk(
     /// The pending peer's own session/new succeeded. Retire only this visit's refusal and
     /// refresh its answer from that peer; success never grants local trust by folder path.
     started: useCallback(() => {
-      if (!mounted.current || !sameAuthority() || !sameVisit()) return;
-      const refused = refusedTrust.current.get(sessionId);
-      refusedTrust.current.delete(sessionId);
-      for (const key of retryKeys(sessionId, visitValue)) resend.current.delete(key);
-      askFromRefusal.current = undefined;
-      for (const folder of [refused?.cwd, cwd])
-        if (folder) answers.current.set(folder, (answers.current.get(folder) ?? 0) + 1);
-      lastRead.current = undefined;
+      if (!store.isMounted() || !sameAuthority() || !sameVisit()) return;
+      const refused = store.getRefused(sessionId);
+      store.deleteRefused(sessionId);
+      store.clearRetries(sessionId, visitValue);
+      store.setAskFromRefusal(undefined);
+      for (const folder of [refused?.cwd, cwd]) if (folder) store.bumpAnswerCount(folder);
+      store.setLastRead(undefined);
       setAsk(undefined);
       setReading(Boolean(cwd));
       setReads((count) => count + 1);
-    }, [sessionId, cwd, visitValue, sameAuthority, sameVisit]),
+    }, [store, sessionId, cwd, visitValue, sameAuthority, sameVisit, setAsk, setReading, setReads]),
     /// Takes a refusal from acpmux: for its folder trust it reads the folder it named again (the
     /// question shows), keeps `again` to send after Trust, and is true; any other refusal is false.
     refused: useCallback(
       (error: unknown, again?: () => void, declined?: () => void): boolean => {
-        if (!mounted.current || !sameAuthority() || !sameVisit()) return false;
+        if (!store.isMounted() || !sameAuthority() || !sameVisit()) return false;
 
         const said = trustRefusal(error);
         if (!said) return false;
@@ -837,20 +1049,20 @@ export function useFolderTrustAsk(
         if (named) setRefusal({ sessionId, cwd: named, authorityEpoch });
         const refusedFolder = named ?? cwd;
         if (refusedFolder)
-          refusedTrust.current.set(sessionId, {
+          store.setRefused(sessionId, {
             cwd: refusedFolder,
             level: said.reason === "trust.untrusted" ? "untrusted" : "unknown",
             ...(named ? {} : { unnamed: true }),
           });
-        else refusedTrust.current.delete(sessionId);
+        else store.deleteRefused(sessionId);
         // acpmux says the folder is not trusted now: its record is stale, and Send waits for the read.
         for (const folder of [named, cwd]) if (typeof folder === "string" && folder) rememberTrust(folder, undefined);
-        lastRead.current = undefined;
+        store.setLastRead(undefined);
         setTrusted(false);
         setReading(true);
         // A refusal without its own re-run (a prompt the client routed first) keeps the one set.
         if (again)
-          resend.current.set(retryKey(sessionId, visitValue), {
+          store.setRetry(retryKey(sessionId, visitValue), {
             again,
             declined,
             cwds: [cwd, refusedFolder],
@@ -858,14 +1070,28 @@ export function useFolderTrustAsk(
             ready: false,
           });
         else {
-          const found = heldRetry(sessionId, visitValue);
+          const found = store.heldRetry(sessionId, visitValue);
           if (found) found.held.ready = false;
         }
 
         setReads((count) => count + 1);
         return true;
       },
-      [sessionId, cwd, family, authorityEpoch, bumpRevision, sameAuthority, sameVisit, visitValue],
+      [
+        store,
+        sessionId,
+        cwd,
+        family,
+        authorityEpoch,
+        bumpRevision,
+        sameAuthority,
+        sameVisit,
+        visitValue,
+        setRefusal,
+        setTrusted,
+        setReading,
+        setReads,
+      ],
     ),
   };
 }

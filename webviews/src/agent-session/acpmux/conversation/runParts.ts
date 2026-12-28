@@ -13,6 +13,7 @@
 // otherwise on its own (toolGroups reads earlier calls: a message file a later send reads) is not
 // made.
 import { isEditCard, type AcpmuxActivity, type AcpmuxRow } from "../model";
+import { registerHiddenCacheTrimmer } from "./hiddenStringCache";
 import { RUN_PART } from "./runPartId";
 import { visibleToolItems } from "./mcpPresentation";
 import { runStretches, toolGroups, type ToolGroup } from "./toolGroups";
@@ -126,6 +127,13 @@ function cut(row: AcpmuxRow): AcpmuxRow[] {
 /// skips a row whose version holds) for a call in another part.
 const PART_VERSIONS_KEPT = 512;
 const partVersions = new Map<string, { items: readonly AcpmuxActivity[]; epoch: number }>();
+
+registerHiddenCacheTrimmer(() => {
+  const dropped = partVersions.size;
+  if (dropped === 0) return 0;
+  partVersions.clear();
+  return dropped;
+});
 /// One count for every part, so a part dropped from the map and made again never takes a version it
 /// had for other items.
 let nextEpoch = 0;
@@ -134,7 +142,10 @@ function partVersion(id: string, items: readonly AcpmuxActivity[], row: AcpmuxRo
   const same =
     was !== undefined && was.items.length === items.length && was.items.every((item, at) => item === items[at]);
   const epoch = same ? was.epoch : (nextEpoch = (nextEpoch + 1) % 100_000_000);
-  if (!same) {
+  if (same) {
+    partVersions.delete(id);
+    partVersions.set(id, was);
+  } else {
     partVersions.delete(id);
     partVersions.set(id, { items, epoch });
     if (partVersions.size > PART_VERSIONS_KEPT) partVersions.delete(partVersions.keys().next().value!);

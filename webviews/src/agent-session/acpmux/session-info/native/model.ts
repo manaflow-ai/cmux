@@ -18,6 +18,7 @@ export type NativeInfoRect = { left: number; top: number; right: number; bottom:
 export type NativeInfoButton = {
   /// Its accessible name and tooltip; shown as text when it has no symbol.
   label: string;
+  subtitle?: string;
   symbol?: string;
   action: string;
   disabled?: boolean;

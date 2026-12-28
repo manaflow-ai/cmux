@@ -17,8 +17,8 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Wait { .. }
             | Command::Ensure { .. }
             | Command::Continue(..)
-            | Command::History { .. }
-            | Command::Search { .. }
+            | Command::History(..)
+            | Command::Search(..)
             | Command::SessionSearch(..)
             | Command::TagCmd { .. }
             | Command::UnsettleCmd { .. }
@@ -35,7 +35,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Schema
             | Command::Defaults { .. }
             | Command::Skill
-            | Command::Last { .. }
+            | Command::Last(..)
             | Command::LastMessage { .. }
             | Command::Pending
             | Command::Ls(..)
@@ -53,11 +53,13 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Fetch(..)
             | Command::Group(..)
             | Command::Account(..)
+            | Command::Accounts(..)
+            | Command::SwitchAccount(..)
             | Command::ShareHost(..)
             | Command::Attach { .. }
             | Command::ResumeHere { .. }
-            | Command::Tail { .. }
-            | Command::Info { .. }
+            | Command::Tail(..)
+            | Command::Info(..)
     )
 }
 
@@ -111,6 +113,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             regex,
             notify,
         } => {
+            let sessions = super::batch_read::expand_session_targets(&sessions)?;
             let client = connect(true).await?;
             let matcher = match (match_text, regex) {
                 (Some(t), _) => Some(orchestrate::Matcher::Text(t)),
@@ -167,12 +170,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::Continue(args) => {
             crate::cli::handoff::run(connect(true).await?, args, json_out).await
         }
-        Command::History { session, limit } => {
-            orchestrate::history(connect(true).await?, &session, limit, json_out).await
+        Command::History(args) => {
+            crate::cli::history_read::run(connect(true).await?, args, json_out).await
         }
-        Command::Search { query, limit } => {
-            crate::cli::session_search::all(connect(true).await?, query.join(" "), limit, json_out)
-                .await
+        Command::Search(args) => {
+            crate::cli::search_batch::run(connect(true).await?, args, json_out).await
         }
         Command::SessionSearch(args) => {
             crate::cli::session_search::run(connect(true).await?, args, json_out).await
@@ -267,28 +269,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             let _ = std::io::stdout().write_all(orchestrate::guide().as_bytes());
             Ok(())
         }
-        Command::Last { session, count } => {
-            let client = connect(true).await?;
-            // The daemon connection is the liveness boundary: a live peer may
-            // take as long as it needs to page a large transcript, while EOF
-            // still fails the request promptly.
-            let id = resolve_id(&client, &session).await?;
-            let replies = crate::cli::slow_notice::noted(
-                "the last replies",
-                last_replies(&client, &id, count),
-            )
-            .await?;
-            if json_out {
-                print_json(&json!({"sessionId": id, "replies": replies}));
-            } else {
-                for (i, r) in replies.iter().enumerate() {
-                    if i > 0 {
-                        println!("\n---\n");
-                    }
-                    println!("{r}");
-                }
-            }
-            Ok(())
+        Command::Last(crate::cli::run::LastArgs { sessions, count }) => {
+            super::batch_read::run_last(connect(true).await?, &sessions, count, json_out).await
         }
         Command::LastMessage(crate::cli::command::LastMessageArgs { session, count }) => {
             let client = connect(true).await?;
@@ -1152,7 +1134,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 // Leo, 2026-10-29, of a lane's report left behind its coordinator's 15-minute
                 // turn: "the drain guy came back but it's still not doing the right thing".
                 if no_wait {
-                    let _ = tokio::time::timeout(PRE_QUEUE_WAIT, announce_machine_wake(&client, &session)).await;
+                    let _ = crate::timeout(PRE_QUEUE_WAIT, announce_machine_wake(&client, &session)).await;
                     return super::send_async::queue(
                         &client,
                         &session,
@@ -1451,6 +1433,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::Fetch(args) => crate::cli::fetch::run(args, json_out).await,
         Command::Group(cmd) => crate::cli::group::run(cmd, json_out).await,
         Command::Account(cmd) => crate::cli::account::run(cmd, json_out).await,
+        Command::Accounts(args) => crate::cli::accounts::run(args, json_out).await,
+        Command::SwitchAccount(args) => crate::cli::switch_account::run(args, json_out).await,
         Command::ShareHost(cmd) => crate::share_host::cli::run(cmd, json_out).await,
         Command::Attach { session, plain } => {
             let client = connect(true).await?;
@@ -1467,26 +1451,24 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::ResumeHere { session, print, stop_background: bg } => {
             crate::cli::resume_here::run(connect(true).await?, &session, print, json_out, bg).await
         }
-        Command::Tail { session, last, follow, since } => {
-            crate::session_tail::tail(
-                connect(true).await?,
-                &session,
-                last,
-                since,
-                follow,
-                suppress_reads,
-            )
-            .await
+        Command::Tail(args) => {
+            super::batch_tail::run_tail(connect(true).await?, args, json_out, suppress_reads).await
         }
-        Command::Info { session, fields } => {
+        Command::Info(crate::cli::run::InfoArgs { sessions, fields }) => {
+            let sessions = super::batch_read::expand_session_targets(&sessions)?;
             let client = connect(true).await?;
+            if sessions.len() > 1 {
+                let f = fields.as_deref();
+                return super::batch_read::run_info_batch(client, &sessions, f, json_out).await;
+            }
+            let session = sessions.first().map(String::as_str).unwrap_or_default();
             let read = async {
                 match fields.as_deref() {
                     Some(text) => {
                         let paths = crate::cli::select::parse_fields(text)?;
-                        super::session_info_fields(&client, &session, &paths).await
+                        super::session_info_fields(&client, session, &paths).await
                     }
-                    None => session_info(&client, &session, false).await,
+                    None => session_info(&client, session, false).await,
                 }
             };
             let v = match crate::cli::slow_notice::noted("the session's details", read).await {

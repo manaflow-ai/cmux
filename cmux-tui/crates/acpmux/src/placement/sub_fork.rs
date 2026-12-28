@@ -564,7 +564,7 @@ async fn place_on<M: Machines, R: SubRun>(
                 async move { machines.fork(&machine, &client_key).await }
             };
             let mut forking = Box::pin(forking);
-            match tokio::time::timeout(opts.budget, &mut forking).await {
+            match crate::timeout(opts.budget, &mut forking).await {
                 Ok(Ok(id)) => (
                     ForkGuard::new(machines.clone(), id),
                     started.elapsed().as_millis() as u64,

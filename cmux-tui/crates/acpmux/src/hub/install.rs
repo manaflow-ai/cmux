@@ -73,6 +73,11 @@ impl Hub {
         let cut_off = fork_start::close_cut_off(&mut meta);
         let updated_at = meta.updated_at;
         let session = self.make_session(meta);
+        if deferred {
+            // Stored sessions installed during deferred startup stay subject to host readoption
+            // (`log_load.rs` `wait_chat_adopted`); only newly created sessions bypass it.
+            self.load_plan.lock().unwrap_or_else(|e| e.into_inner()).adopted.remove(&session.id);
+        }
         if deferred
             && !hosted
             && updated_at > 0
@@ -100,6 +105,13 @@ impl Hub {
         }
         self.update_live_session_index(&session);
         Some(session)
+    }
+
+    /// Whether `wait_chat_adopted(id)` would return immediately without blocking.
+    pub(crate) fn chat_adopted_now(&self, id: &str) -> bool {
+        let plan = self.load_plan.lock().unwrap_or_else(|e| e.into_inner());
+        plan.adopted.contains(id)
+            || (!plan.adopting.contains(id) && (!plan.listed || *self.adoption_ready.borrow()))
     }
 
     /// Wait until every chat log is read, or their load failed (immediate outside a deferred
@@ -269,6 +281,12 @@ impl Hub {
     }
 
     pub(crate) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
+        // A chat created after startup (new, forked, or imported) has no previous daemon host
+        // to readopt; `install_stored` removes stored startup sessions from `adopted` before
+        // publishing them.
+        if !*self.adoption_ready.borrow() || !self.store_loaded() {
+            self.chat_adopted(&meta.id);
+        }
         // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
         // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).

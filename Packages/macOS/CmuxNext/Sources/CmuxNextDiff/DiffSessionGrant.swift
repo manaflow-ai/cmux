@@ -122,8 +122,7 @@ nonisolated final class DiffSessionGrant: Sendable {
     }
 
     static func randomHex(bytes count: Int) -> String {
-        var generator = SystemRandomNumberGenerator()
-        return (0..<count).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }.joined()
+        DiffPathValidator().randomHex(bytes: count)
     }
 }
 
@@ -155,8 +154,8 @@ nonisolated enum DiffSessionRoot {
             let url = root.appending(path: name)
             // concurrency-allow: nonisolated sweep; DiffPageRuntime runs it from a @concurrent task
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count < 64 * 1024,
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let token = object["token"] as? String, DiffPatchResolver.isValidToken(token),
+                  let token = DiffPatchManifestScanner().parseBranchSessionToken(data: data),
+                  DiffPatchResolver.isValidToken(token),
                   !leaseIsHeld(root: root, token: token) else { continue }
             let resolver = DiffPatchResolver(root: root, token: token)
             for file in resolver.listedFiles() { try? FileManager.default.removeItem(at: file) }

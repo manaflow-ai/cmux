@@ -16,42 +16,46 @@ export function subscribeRecapDismissed(listener: () => void): () => void {
   return () => void listeners.delete(listener);
 }
 
-/// The last list read, by the text it was read from: a transcript reads it on each change.
-let cache: { raw: string; keys: string[] } | undefined;
+type RecapCache = { raw: string; keys: readonly string[]; set: ReadonlySet<string> };
+const EMPTY_CACHE: RecapCache = { raw: "[]", keys: NONE, set: new Set() };
 
-function read(): readonly string[] {
+/// The last list read, by the text it was read from: a transcript reads it on each change.
+let cache: RecapCache | undefined;
+
+function readEntry(): RecapCache {
   try {
     const raw = globalThis.localStorage?.getItem(DISMISSED) ?? "[]";
-    if (cache?.raw === raw) return cache.keys;
+    if (cache?.raw === raw) return cache;
     const value: unknown = JSON.parse(raw);
     const keys = Array.isArray(value) ? value.filter((key): key is string => typeof key === "string") : [];
-    cache = { raw, keys };
-    return keys;
+    cache = { raw, keys, set: new Set(keys) };
+    return cache;
   } catch {
-    return NONE;
+    return EMPTY_CACHE;
   }
 }
 
 /// Every recap key dismissed on this device (`chat:seq`), oldest first: the same array until the
 /// list changes, so it is a useSyncExternalStore snapshot.
 export function dismissedRecapKeys(): readonly string[] {
-  return read();
+  return readEntry().keys;
 }
 
 export function recapDismissed(key: string): boolean {
-  return read().includes(key);
+  return readEntry().set.has(key);
 }
 
 export function rememberRecapDismissed(key: string): void {
+  const next = [...readEntry().keys.filter((other) => other !== key), key].slice(-MAX_DISMISSED);
   try {
-    const kept = read().filter((other) => other !== key);
     const store = globalThis.localStorage;
-    const raw = JSON.stringify([...kept, key].slice(-MAX_DISMISSED));
+    const raw = JSON.stringify(next);
     if (store && store.getItem(DISMISSED) !== raw) store.setItem(DISMISSED, raw);
+    cache = { raw: store ? raw : "[]", keys: next, set: new Set(next) };
   } catch {
     // Storage refused: the recap is gone from this page only (the list read keeps it until the
     // stored text changes).
-    cache = { raw: cache?.raw ?? "[]", keys: [...read().filter((other) => other !== key), key] };
+    cache = { raw: cache?.raw ?? "[]", keys: next, set: new Set(next) };
   }
   for (const listener of Array.from(listeners)) listener();
 }

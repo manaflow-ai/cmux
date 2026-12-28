@@ -3,7 +3,7 @@
 // form that cannot work. Archive asks once, in the person's words: the Chief stops, leaves the
 // list, and its memory is kept for 30 days. New Chief and Edit Chief are no sheet: they are a
 // page on Home's right side (ChiefRoutePage, ChiefPage.tsx).
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
 import { ChiefPage } from "./ChiefPage";
 import { InviteSheet, NewMessageSheet } from "./ConversationSheets";
@@ -115,9 +115,25 @@ export function ChiefRoutePage({
 function ArchiveChiefSheet({ sheets, strings, chief }: { sheets: HomeSheets; strings: Strings; chief: HomeChief }) {
   const { t, format } = strings;
   const [busy, setBusy] = useState(false);
+  const mountedRef = useRef(true);
+  const archivingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const archive = () => {
+    if (busy || archivingRef.current) return;
+    archivingRef.current = true;
     setBusy(true);
-    void sheets.archiveChief(chief.id).finally(() => setBusy(false));
+    void sheets
+      .archiveChief(chief.id)
+      .catch(() => {})
+      .finally(() => {
+        archivingRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      });
   };
   return (
     <FormDialog

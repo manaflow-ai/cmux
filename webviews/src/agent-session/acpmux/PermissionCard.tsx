@@ -343,7 +343,9 @@ export function PermissionCard({
   };
   const fieldOpen = writing !== undefined;
   const draftListener = useRef(onDraft);
-  draftListener.current = onDraft;
+  useLayoutEffect(() => {
+    draftListener.current = onDraft;
+  }, [onDraft]);
   useEffect(() => {
     if (!fieldOpen) return;
     draftListener.current?.(true);
@@ -377,7 +379,9 @@ export function PermissionCard({
   const attempts = useRef(0);
   /// The ask shown now, read when an answer settles: only its own outcome changes what the card shows.
   const shown = useRef(permission.permissionId);
-  shown.current = permission.permissionId;
+  useLayoutEffect(() => {
+    shown.current = permission.permissionId;
+  }, [permission.permissionId]);
   /// The plan as the person is editing it, for the ask it was opened on (Edit plan).
   const [planEdit, setPlanEdit] = useState<{ permissionId: string; text: string }>();
   const editingPlan = Boolean(plan && onApproveEditedPlan && planEdit?.permissionId === permission.permissionId);
@@ -433,16 +437,12 @@ export function PermissionCard({
   const answer = (option: PermissionOption) => {
     const sent = begin();
     if (!sent) return;
-    let reply: unknown;
-    try {
-      // Approve plan after an edit: the edited plan goes with the approval.
-      reply =
-        option === allowOnce && editedText !== undefined && onApproveEditedPlan
-          ? onApproveEditedPlan(editedText)
-          : onAnswer(option.id);
-    } catch (error) {
-      reply = Promise.reject(error);
-    }
+    // Approve plan after an edit: the edited plan goes with the approval.
+    const reply = invokeAnswer(() =>
+      option === allowOnce && editedText !== undefined && onApproveEditedPlan
+        ? onApproveEditedPlan(editedText)
+        : onAnswer(option.id),
+    );
     focusComposer?.();
     // A refusal is never silent, and never leaves the ask unanswerable while it still waits.
     Promise.resolve(reply).then(
@@ -707,7 +707,16 @@ export function PermissionCard({
                 onKeyDown={(event) => {
                   // Typing stays in the field; Escape closes the edit without sending it.
                   event.stopPropagation();
-                  if (event.key === "Escape") {
+                  if (
+                    event.key === "Escape" &&
+                    !event.defaultPrevented &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229 &&
+                    !event.metaKey &&
+                    !event.ctrlKey &&
+                    !event.altKey &&
+                    !event.shiftKey
+                  ) {
                     event.preventDefault();
                     setPlanEdit(undefined);
                   }
@@ -812,9 +821,7 @@ export function PermissionCard({
                   shortcut={shortcuts && !alwaysAtSource ? allowChatShortcut : undefined}
                   cardKey={shortcuts && !alwaysAtSource ? ALWAYS_KEY : undefined}
                   title={alwaysAtSource ? t("permission.alwaysAtSource") : alwaysScope}
-                  aria-describedby={
-                    [scopeText && targetId, alwaysScope && ruleId].filter(Boolean).join(" ") || undefined
-                  }
+                  aria-describedby={joinDescribedBy(scopeText ? targetId : undefined, alwaysScope ? ruleId : undefined)}
                   kind="secondary"
                   disabled={alwaysAtSource}
                   onClick={() => answer(allowAlways)}
@@ -920,4 +927,17 @@ export function PermissionCard({
       )}
     </PermissionCardFrame>
   );
+}
+
+function invokeAnswer(fn: () => unknown): Promise<unknown> {
+  try {
+    return Promise.resolve(fn());
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+function joinDescribedBy(...ids: Array<string | undefined>): string | undefined {
+  const joined = ids.filter(Boolean).join(" ");
+  return joined || undefined;
 }

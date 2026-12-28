@@ -1,3 +1,4 @@
+import { utf8ByteLength, utf8ExceedsBytes, utf8TrimTailToBytes } from "../../../ui/utf8";
 import { HANDOFF_OPS, type Handoff, type StartReceipt } from "./protocol";
 
 /** Deterministic owner stand-in for pane interaction tests. Never used by a live daemon. */
@@ -38,9 +39,9 @@ export class MockHandoffs {
       const checkpoint = params.checkpoint ? this.checkpoint(params.checkpoint) : null;
       const targetId = this.create(source, params.harness);
       const captured = this.context(source.sessionId);
-      let text = captured.text;
-      while (new TextEncoder().encode(text).length > 65536) text = text.slice(1);
-      const contextBytes = new TextEncoder().encode(text).length;
+      const totalBytes = utf8ByteLength(captured.text);
+      const { text, bytes: contextBytes } =
+        totalBytes <= 65536 ? { text: captured.text, bytes: totalBytes } : utf8TrimTailToBytes(captured.text, 65536);
       const enforcement = source.enforcement ?? {
         policy: "default",
         label: "native_policy",
@@ -71,7 +72,7 @@ export class MockHandoffs {
             toSeq: captured.seq,
             truncated: text !== captured.text,
             bytes: contextBytes,
-            totalBytes: new TextEncoder().encode(captured.text).length,
+            totalBytes,
           },
           checkpoint,
           memoryRefs: params.memoryRefs ?? [],
@@ -107,7 +108,7 @@ export class MockHandoffs {
     if (method === HANDOFF_OPS.draft && this.writes.has(writeId)) return structuredClone(this.writes.get(writeId));
     if (record.state !== "draft") this.fail("not_draft", record);
     const text = params.capsule.text;
-    if (new TextEncoder().encode(text).length > record.capsule.maxBytes) this.fail("capsule_too_large");
+    if (utf8ExceedsBytes(text, record.capsule.maxBytes)) this.fail("capsule_too_large");
     const refs = params.capsule.memoryRefs ?? record.capsule.memoryRefs;
     const checkpoint =
       params.checkpoint === null

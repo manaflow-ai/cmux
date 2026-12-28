@@ -220,10 +220,9 @@ extension VerticalTabListView {
         // sidebar's group headers (`SidebarStyle.groupHeaderFont`): it was the smaller caption face (Leo 2026-11-05: "this
         // strange font of the group on the side"). The color sets the group apart, not a different face.
         let font = VerticalTabListView.groupNameFont
-        let name = group.name as NSString
         let iconSize = metrics.iconSize * 0.8
         let iconWidth = group.icon == nil ? 0 : iconSize + Metrics.space1
-        let textWidth = group.name.isEmpty ? 0 : ceil(name.size(withAttributes: [.font: font]).width)
+        let textWidth = cachedGroupNameWidth(group.name, font: font)
         let maxPill = max(pillHeight, frame.width - chevron - 2 * Metrics.space2)
         let pillWidth = textWidth + iconWidth == 0 ? pillHeight : min(maxPill, textWidth + iconWidth + 2 * TabTunables.groupChipPadding.value)
         let pill = CGRect(x: frame.minX, y: pixel(frame.midY - pillHeight / 2), width: pillWidth, height: pillHeight)

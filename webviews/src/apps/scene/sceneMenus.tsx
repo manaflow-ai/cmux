@@ -158,7 +158,11 @@ export function SceneContextMenu({
           setPoint({ x: event.clientX, y: event.clientY });
         }}
         onKeyDown={(event) => {
-          if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+          if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          const isContextKey =
+            event.key === "ContextMenu" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+          const isShiftF10 = event.key === "F10" && event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
+          if (!isContextKey && !isShiftF10) return;
           event.preventDefault();
           event.stopPropagation();
           target.current = event.target as HTMLElement;

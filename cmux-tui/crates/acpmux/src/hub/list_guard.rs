@@ -20,8 +20,10 @@ use super::*;
 use cmux_json::JsonSet as _;
 #[cfg(test)]
 pub(crate) use control_bus::is_control_event;
+#[cfg_attr(not(unix), allow(unused_imports))]
 pub(crate) use control_bus::{
-    ControlBus, STREAM_TELL_EVERY, StreamedRows, reaches_other_rows, streamed_chunk,
+    ActivityBus, ActivityEvent, ControlBus, STREAM_TELL_EVERY, StreamedRows, ToolPhaseStatus,
+    reaches_other_rows, streamed_chunk,
 };
 use std::collections::HashSet;
 #[cfg(test)]
@@ -32,6 +34,8 @@ pub(crate) struct Events {
     tx: broadcast::Sender<HubEvent>,
     /// Control-plane broadcast channel carrying non-streaming-chunk events (`control_bus.rs`).
     pub(super) control: ControlBus,
+    /// Compact local activity channel (`mux` + tool-call phase summaries) for `cloud_activity`.
+    pub(super) activity: ActivityBus,
     /// Changes that may reach any closed row: a send with no session of its own
     /// ([`Events::send`], [`Events::changed`]), a parent's tags, a session coming or going.
     /// Closed summary bytes carry this generation and their own session's
@@ -67,6 +71,7 @@ impl Events {
             router: Arc::new(crate::server::interest::Router::new(capacity)),
             tx: broadcast::channel(capacity).0,
             control: ControlBus::new(capacity),
+            activity: ActivityBus::new(capacity),
             summary_generation: Arc::new(AtomicU64::new(0)),
             rows: Default::default(),
             untold: Default::default(),
@@ -129,6 +134,7 @@ impl Events {
     fn broadcast(&self, event: HubEvent) -> Result<usize, broadcast::error::SendError<HubEvent>> {
         self.router.send(event, |event| {
             self.control.publish(&event);
+            self.activity.publish(&event);
             self.tx.send(event)
         })
     }
@@ -226,6 +232,11 @@ impl Events {
 
     pub(super) fn subscribe(&self) -> broadcast::Receiver<HubEvent> {
         self.tx.subscribe()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn raw_receiver_count(&self) -> usize {
+        self.tx.receiver_count()
     }
 
     /// Sends a live chat's streamed chunk ([`streamed_chunk`]): the closed rows' cached bytes stay
@@ -375,13 +386,24 @@ pub(crate) type Built = (String, Vec<Range<usize>>, Vec<Value>);
 /// builds rows until they pass `budget`, not the list: one daemon's whole list was 17 MB with
 /// tools on 2026-10-30, past the message limit, and was refused whole; on 2026-11-12 one of
 /// 11,000 chats took 6.77 s at p95 when it was built whole first.
+#[cfg(test)]
 pub(crate) fn bounded<R: PageRow, T: AsRef<str>>(
     sorted: &[R],
     text: impl Fn(&R) -> T,
     params: &Value,
     budget: usize,
 ) -> Result<String, RpcError> {
-    // A page's cursor (`h...`) is byte_page's; a session list cursor (`k...`) stays a filter, as
+    bounded_in(sorted, text, params, budget, false)
+}
+
+pub(crate) fn bounded_in<R: PageRow, T: AsRef<str>>(
+    sorted: &[R],
+    text: impl Fn(&R) -> T,
+    params: &Value,
+    budget: usize,
+    own_only: bool,
+) -> Result<String, RpcError> {
+    // A page's cursor (`h...` or `ho...`) is byte_page's; a session list cursor (`k...`) stays a filter, as
     // before: the rows after the session it names. A page of a list a `k` cursor started carries
     // it on (`h...~k...`), so every page keeps its cutoff.
     let mut filters = params.clone();
@@ -425,7 +447,8 @@ pub(crate) fn bounded<R: PageRow, T: AsRef<str>>(
         }
         made.borrow_mut().extend(page.into_iter().enumerate());
     }
-    let (page, next) = super::session_pages::byte_page(&rows, cursor, budget, row, String::len)?;
+    let (page, next) =
+        super::session_pages::byte_page_in(&rows, cursor, budget, row, String::len, own_only)?;
     let next = next.map(|next| after.map_or_else(|| next.clone(), |k| format!("{next}~{k}")));
     Ok(page_text(next.map(|next| Value::String(next).to_string()), &page))
 }
@@ -760,6 +783,13 @@ impl Hub {
         if let Some(hold) = self.list_guard.hold.get() {
             hold(stage, m, id).await;
         }
+    }
+
+    /// Subscribes to compact local activity events (`mux` transitions + parsed tool-call phase
+    /// fields) without pinning the raw 8,192-slot `Events.tx` broadcast ring.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn subscribe_activity(&self) -> broadcast::Receiver<ActivityEvent> {
+        self.events.activity.subscribe()
     }
 }
 

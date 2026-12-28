@@ -10,8 +10,14 @@ import CmuxNextIcons
 final class AppSceneIconNSView: AppSceneNodeNSView {
     private let image = NSImageView()
     private var side: CGFloat { node.number("size").map { CGFloat($0) } ?? Metrics.smallIconSize }
-    /// What the drawn system symbol was made from, so a repaint with the same inputs keeps the image.
+    /// What the drawn system symbol was made from, so a repaint or scene diff with the same inputs keeps the image.
     private var drawnSymbol: (name: String, mode: String, side: CGFloat, colors: [NSColor])?
+    /// What the drawn template icon was made from, so repeat scene diffs skip `NSImage.icon(symbol:size:)`.
+    private var drawnTemplate: (symbol: String, side: CGFloat)?
+    /// The last resolved unconfigured system symbol, shared between `configure` and `paint` to avoid double CoreUI lookups.
+    private var cachedSystemSymbol: (name: String, image: NSImage)?
+    var resolveSystemSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+    var resolveTemplateIcon: @MainActor (String, CGFloat) -> NSImage = { NSImage.icon(symbol: $0, size: $1) }
 
     override init(id: String, node: AppSceneNode) {
         super.init(id: id, node: node)
@@ -22,19 +28,35 @@ final class AppSceneIconNSView: AppSceneNodeNSView {
     /// The rendering mode that needs the system symbol, or nil for the template image.
     private var colorMode: String?
 
+    private func systemSymbol(named name: String) -> NSImage? {
+        if let cached = cachedSystemSymbol, cached.name == name { return cached.image }
+        guard let resolved = resolveSystemSymbol(name) else { return nil }
+        cachedSystemSymbol = (name, resolved)
+        return resolved
+    }
+
     override func configure(_ node: AppSceneNode) {
         super.configure(node)
         // With an `animation`, a new symbol or color crossfades in place.
         if let motion = changeMotion, ["symbol", "color", "symbolRendering", "symbolColors"].contains(where: { previousNode?.props[$0] != node.props[$0] }) {
             Motion.appScenes.sceneCrossfade(motion, on: image.layer, in: window)
         }
-        drawnSymbol = nil
         colorMode = node.string("symbolRendering").flatMap { mode in
             guard ["hierarchical", "palette", "multicolor"].contains(mode), let name = node.string("symbol"),
-                  NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil else { return nil }
+                  systemSymbol(named: name) != nil else { return nil }
             return mode
         }
-        if colorMode == nil { image.image = NSImage.icon(symbol: node.string("symbol") ?? "circle", size: side) }
+        if colorMode == nil {
+            drawnSymbol = nil
+            let symbol = node.string("symbol") ?? "circle"
+            let currentSide = side
+            if drawnTemplate?.symbol != symbol || drawnTemplate?.side != currentSide {
+                image.image = resolveTemplateIcon(symbol, currentSide)
+                drawnTemplate = (symbol, currentSide)
+            }
+        } else {
+            drawnTemplate = nil
+        }
     }
 
     override func paint() {
@@ -57,7 +79,7 @@ final class AppSceneIconNSView: AppSceneNodeNSView {
         // The tone first, so a layer the symbol leaves uncolored (a cloud) takes it, not black.
         default: config = config.applying(NSImage.SymbolConfiguration(paletteColors: colors)).applying(.preferringMulticolor())
         }
-        image.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        image.image = systemSymbol(named: name)?.withSymbolConfiguration(config)
         drawnSymbol = (name, mode, side, colors)
     }
 

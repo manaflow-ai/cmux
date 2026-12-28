@@ -40,6 +40,7 @@
 
 use super::Hub;
 use super::media_read::refused;
+use crate::block_on::BlockOnErased as _;
 use crate::rpc::RpcError;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -141,7 +142,7 @@ pub(crate) async fn handle(hub: &std::sync::Arc<Hub>, params: &Value) -> Result<
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .map_err(|e| RpcError::internal(e.to_string()))?;
-        let mut per_line = runtime.block_on(crate::claude_stdio::agent_transcript::replay(
+        let mut per_line = runtime.block_on_erased(crate::claude_stdio::agent_transcript::replay(
             &replayed,
             start - from,
             from == 0 && !truncated,

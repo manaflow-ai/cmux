@@ -10,6 +10,7 @@
 // Nothing here calls GitHub. The host answers from its own cache and reads gh in the background
 // (pullRequestStore.ts, AgentReplyPullRequests); when its answer is not fresh the card prints how
 // old it is instead of an error.
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useState, type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 import { FILE_KINDS, kindTotals, type FileKind } from "../../../fileKinds";
 import { usePaneLanguage, useT, type PaneLanguage, type StringKey, type Translate } from "../i18n";
@@ -203,7 +204,7 @@ function fadePlays(): boolean {
   if (typeof document === "undefined") return false;
   const motion = document.documentElement.dataset;
   if ([motion.agentMotion, motion.cmuxMotion].some((value) => value === "off" || value === "reduced")) return false;
-  return !globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return !prefersReducedMotion();
 }
 
 type PlaceholderRow = "status" | "who" | "changes" | "branches" | "labels";
@@ -330,37 +331,62 @@ function Slot({
   );
 }
 
+function runCopyBranch(text: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copyTextResult(text)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Translate }) {
   const [copied, setCopied] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // The latest click owns the feedback: an older clipboard write that settles late, or one that
-  // settles after the card closed, changes nothing.
+  // settles after the card closed or switched branches, changes nothing.
   const latest = useRef(0);
   const alive = useRef(true);
+  const headRef = read?.headRef;
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      if (timer.current !== undefined) window.clearTimeout(timer.current);
+      latest.current += 1;
+      clearTimeout(timer.current);
+      timer.current = undefined;
     };
   }, []);
-  if (!read?.headRef) return null;
-  const headRef = read.headRef;
+  useEffect(() => {
+    latest.current += 1;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    setCopied(false);
+  }, [headRef]);
+  if (!headRef) return null;
   return (
     <Button
       bare
       className="acpmux-pr-card__branches"
       aria-label={`${t("turn.copy")}: ${headRef}`}
       data-copied={copied || undefined}
-      onClick={async (event) => {
+      onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
         const click = ++latest.current;
-        const done = await copyTextResult(headRef);
-        if (!alive.current || click !== latest.current) return;
-        window.clearTimeout(timer.current);
-        setCopied(done);
-        if (done) timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+        void runCopyBranch(headRef).then((done) => {
+          if (!alive.current || click !== latest.current) return;
+          clearTimeout(timer.current);
+          timer.current = undefined;
+          setCopied(done);
+          if (done) {
+            const handle = setTimeout(() => {
+              if (timer.current !== handle) return;
+              timer.current = undefined;
+              if (alive.current) setCopied(false);
+            }, COPIED_MS);
+            timer.current = handle;
+          }
+        });
       }}
     >
       <span className="acpmux-pr-card__branchIcon" aria-hidden="true">
@@ -370,6 +396,7 @@ function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Transla
       <span className="acpmux-pr-card__branchCopy" aria-hidden="true">
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </span>
+      {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role */}
       <span className="acpmux-pr-card__sr" role="status">
         {copied ? t("code.copied") : ""}
       </span>

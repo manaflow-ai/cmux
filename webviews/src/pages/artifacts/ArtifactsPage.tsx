@@ -17,6 +17,7 @@ import { splitTextLines, TEXT_WINDOW_LINES } from "./virtualCopy";
 import { lineHunks } from "./lineDiff";
 import { textOf, type ArtifactsFailure, type ArtifactsSnapshot, type ArtifactsStore } from "./store";
 import { SIGNED_OUT, type ArtifactCommit, type ArtifactFile } from "./types";
+import { compareLocale } from "../../ui/compareLocale";
 import { intl } from "../../ui/intl";
 
 export function ArtifactsPage({ store, strings }: { store: ArtifactsStore; strings: Strings }) {
@@ -124,7 +125,7 @@ function FileTree({
       });
     }
     for (const list of byFolder.values())
-      list.sort((a, b) => Number(b.folder) - Number(a.folder) || a.name.localeCompare(b.name));
+      list.sort((a, b) => Number(b.folder) - Number(a.folder) || compareLocale(a.name, b.name));
     return byFolder;
   }, [paths]);
   // Each line keeps its object while its entry and openness are the same, so an expand draws the

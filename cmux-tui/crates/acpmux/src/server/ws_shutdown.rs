@@ -197,7 +197,7 @@ pub(super) async fn write_link<S>(
             loop {
                 let next = crate::link_v2::next_line(&mut outbound, slot.as_deref(), &mut streak);
                 let line = match deadline {
-                    Some(at) => tokio::time::timeout_at(at, next).await.ok().flatten(),
+                    Some(at) => crate::timeout_at(at, next).await.ok().flatten(),
                     None => tokio::select! {
                         line = next => line,
                         _ = &mut stopped => {
@@ -207,7 +207,7 @@ pub(super) async fn write_link<S>(
                         // A client that answers no ping is ended by the reader's idle bound.
                         _ = pings.tick() => {
                             if !matches!(
-                                tokio::time::timeout(CLOSE_BUDGET, sink.send(Frame::Ping(Default::default()))).await,
+                                crate::timeout(CLOSE_BUDGET, sink.send(Frame::Ping(Default::default()))).await,
                                 Ok(Ok(()))
                             ) {
                                 break;
@@ -221,7 +221,7 @@ pub(super) async fn write_link<S>(
                 let send = sink.send(frame);
                 tokio::pin!(send);
                 let sent = match deadline {
-                    Some(at) => tokio::time::timeout_at(at, send).await.ok(),
+                    Some(at) => crate::timeout_at(at, send).await.ok(),
                     // A frame that waits on a client reading nothing does not hold the end.
                     None => tokio::select! {
                         biased;
@@ -229,7 +229,7 @@ pub(super) async fn write_link<S>(
                         _ = &mut stopped => {
                             let at = tokio::time::Instant::now() + LAST_FRAMES_WAIT;
                             deadline = Some(at);
-                            tokio::time::timeout_at(at, send).await.ok()
+                            crate::timeout_at(at, send).await.ok()
                         }
                     },
                 };
@@ -245,7 +245,7 @@ pub(super) async fn write_link<S>(
 pub(super) async fn close<S: Sink<Frame> + Unpin>(sink: &mut S, restarting: bool) {
     let frame = restarting
         .then(|| CloseFrame { code: CloseCode::Restart, reason: "service restarting".into() });
-    let _ = tokio::time::timeout(CLOSE_BUDGET, sink.send(Frame::Close(frame))).await;
+    let _ = crate::timeout(CLOSE_BUDGET, sink.send(Frame::Close(frame))).await;
 }
 
 #[cfg(all(test, acpmux_tests_server))]

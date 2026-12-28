@@ -1,7 +1,7 @@
 //! End to end on loopback: a client goes through the proxy to a TLS
 //! upstream that echoes the credentials it received.
 
-mod common;
+use crate::common;
 
 use std::sync::Arc;
 

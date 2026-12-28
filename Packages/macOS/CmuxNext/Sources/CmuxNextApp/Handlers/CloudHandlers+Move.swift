@@ -12,42 +12,30 @@ extension CloudHandlers {
         invocation.origin == .mcp || invocation.callerAgentSession != nil
     }
 
-    /// Wires chat uploads (SSH peer + local) and Move to SSH Machine (`agent.moveToMachine`).
+    /// Wires chat uploads, Session Info / header move targets, and Move to Machine (`agent.moveToMachine`).
     static func bindMove(into registry: ActionRegistry, context: AppActionContext) {
         let services = context.services
-        // Files dropped or pasted into a chat of an ssh peer's acpmux go to that peer (``AgentPeerUploads``);
-        // in a chat on this Mac, files the composer can't attach are saved here (``AgentChatUploads``).
-        services.agentTabs.uploader = { [weak services] tab in
-            services.flatMap {
-                AgentPeerUploads.uploader(tab: tab, services: $0)
-                    ?? AgentChatUploads.uploader(tab: tab, services: $0)
-            }
+        services.agentTabs.uploader = { [weak services] tab in services.flatMap { AgentPeerUploads.uploader(tab: tab, services: $0) ?? AgentChatUploads.uploader(tab: tab, services: $0) } }
+        services.agentTabs.uploadStager = { [weak services] tab in services.flatMap { AgentPeerUploads.stager(tab: tab, services: $0) ?? AgentChatUploads.stager(tab: tab, services: $0) } }
+        services.agentTabs.localPaths = { [weak services] tab in services.map { AgentPeerUploads.target(tab: tab, services: $0) == nil && $0.agentTabs.gitLink?(tab)?.isLocal == true } ?? false }
+        services.agentTabs.machineTargets = { [weak services] key in
+            guard let services else { return [] }
+            services.devices.warmDevicesIfNeeded()
+            guard let chat = CloudMoveTargets.chat(for: key, services: services) else { return [] }
+            return CloudMoveTargetRules().targets(chat).map { AgentPaneMoveTarget(id: $0.id, label: $0.label, status: $0.status ?? "", kind: $0.kind) }
         }
-        services.agentTabs.uploadStager = { [weak services] tab in
-            services.flatMap {
-                AgentPeerUploads.stager(tab: tab, services: $0)
-                    ?? AgentChatUploads.stager(tab: tab, services: $0)
-            }
-        }
-        services.agentTabs.localPaths = { [weak services] tab in
-            guard let services else { return false }
-            return AgentPeerUploads.target(tab: tab, services: services) == nil
-                && services.agentTabs.gitLink?(tab)?.isLocal == true
+        services.agentTabs.moveAgentToMachine = { [weak services, weak registry] key, machine in
+            guard let services, let registry, let chat = CloudMoveTargets.chat(for: key, services: services),
+                  let target = CloudMoveTargetRules().target(id: machine, for: chat) else { return false }
+            let invocation = ActionInvocation(target: ActionTargetRef(kind: .tab, id: key.key), arguments: ["machine": .string(target.id)], origin: .user).onMachine(key.machine)
+            _ = registry.perform(ActionID(rawValue: target.action), invocation: invocation); return true
         }
         bindSSHMove(into: registry, context: context)
     }
 
-    /// Move to SSH Machine (`agent.moveToMachine`): a started chat to a machine added over SSH, between
-    /// two, or back to this Mac, through acpmux's own transfer (``SSHChatMoveRun``; Rust decides the
-    /// targets and the call). This reads the chat, runs the move, opens the chat where it went (as a
-    /// moved-in chat opens) and closes the old tab, whose chat moved away.
     static func bindSSHMove(into registry: ActionRegistry, context: AppActionContext) {
-        let services = context.services
-        var moveChoices: [ActionEnumCase] = []
-        let previousSuggestions = registry.argumentSuggestions
-        registry.argumentSuggestions = { source in
-            source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? [])
-        }
+        let services = context.services; var moveChoices: [ActionEnumCase] = []; let previousSuggestions = registry.argumentSuggestions
+        registry.argumentSuggestions = { source in source == "chatMoveTargets" ? moveChoices : (previousSuggestions?(source) ?? []) }
         registry.bindEffect("agent.moveToMachine") { invocation in
             guard !isAgent(invocation) else { return .refused(SSHChatMoveStrings.personOnly) }
             guard let (tab, _) = context.daemonTab(invocation) else { return .done }

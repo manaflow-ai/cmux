@@ -15,20 +15,30 @@ use serde_json::Value;
 /// binary carries one copy. Minified at compile time when `schema` (which already depends on
 /// `cmux-embed`) is enabled, keeping `app-manifest-schema` standalone zero-extra-dep.
 #[cfg(feature = "schema")]
-pub static MANIFEST_SCHEMA: &str = cmux_embed::minified_json_str!(include_str!(
-    "../../../cmux-app-host/schema/v2/cmux-app.schema.json"
-));
+static MANIFEST_SCHEMA_PACKED: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../../cmux-app-host/schema/v2/cmux-app.schema.json"));
 
-#[cfg(not(feature = "schema"))]
-pub static MANIFEST_SCHEMA: &str =
-    include_str!("../../../cmux-app-host/schema/v2/cmux-app.schema.json");
+/// Returns the cmux-app v2 manifest JSON Schema text (zstd-inflated on demand when
+/// `feature = "schema"` is enabled; borrowed directly in standalone `app-manifest-schema` builds).
+pub fn manifest_schema() -> std::borrow::Cow<'static, str> {
+    #[cfg(feature = "schema")]
+    {
+        std::borrow::Cow::Owned(MANIFEST_SCHEMA_PACKED.inflate())
+    }
+    #[cfg(not(feature = "schema"))]
+    {
+        std::borrow::Cow::Borrowed(include_str!(
+            "../../../cmux-app-host/schema/v2/cmux-app.schema.json"
+        ))
+    }
+}
 
 #[cfg(feature = "schema")]
 fn app_id_regex() -> Option<&'static regex::Regex> {
     static REGEX: OnceLock<Option<regex::Regex>> = OnceLock::new();
     REGEX
         .get_or_init(|| {
-            let schema: Value = serde_json::from_str(MANIFEST_SCHEMA).ok()?;
+            let schema: Value = serde_json::from_str(&manifest_schema()).ok()?;
             regex::Regex::new(schema.pointer("/properties/id/pattern")?.as_str()?).ok()
         })
         .as_ref()

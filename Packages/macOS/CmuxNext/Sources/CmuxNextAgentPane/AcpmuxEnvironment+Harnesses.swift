@@ -227,13 +227,12 @@ extension AcpmuxEnvironment {
         { [self] params in try await self.hunkSummary(params) }
     }
 
-    @concurrent public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:]) async throws -> Data {
-        if method.requiresPersonProof {
-            return try await personHarness(method, params: params)
-        }
+    @concurrent public nonisolated func harness(_ method: AcpmuxHarnessMethod, params: [String: any Sendable] = [:],
+                                               session: AcpmuxStatusSession? = nil) async throws -> Data {
+        if method.requiresPersonProof { return try await personHarness(method, params: params) }
         do {
-            let result = try await AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params,
-                                                           deadline: method.deadline, detailed: true)
+            let result: [String: Any] = if let session { try await session.call(method: method.rawValue, params: params, deadline: method.deadline, detailed: true) }
+            else { try await AcpmuxStatusClient.call(socketPath: socketPath, method: method.rawValue, params: params, deadline: method.deadline, detailed: true) }
             return try JSONSerialization.data(withJSONObject: result)
         } catch AcpmuxStatusClient.Failure.unreachable(let detail) {
             throw AcpmuxRPCError(name: AcpmuxRPCError.unreachable, message: detail)
@@ -271,8 +270,11 @@ extension AcpmuxEnvironment {
     /// written, removed or reloaded), until the task is cancelled or the daemon closes the
     /// connection. Event-driven: one `_acpmux/watch` connection, no polling.
     public nonisolated func watchHarnesses(_ onChange: @escaping @Sendable () -> Void) -> Task<Void, Never> {
-        watchNotifications(Self.harnessesChanged) { _ in onChange() }
+        watchNotifications(Self.harnessesChanged) { line in
+            if Self.isHarnessCatalogChange(line) { onChange() }
+        }
     }
+
 
     /// Calls `onChange` for each `_acpmux/connections.changed` (Settings > Models: an order, spread,
     /// sign-in or key change by any client), on the same kind of watch connection, with the

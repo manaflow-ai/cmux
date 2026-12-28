@@ -5,6 +5,7 @@ import { type AcpmuxRow, type PlacedLayout } from "../model";
 import { pressJumpUp, type JumpBack, type IdleTracker, type jumpUpTarget } from "../jumpUp";
 import { isAgentMotionOff } from "../../shared/motion";
 import { MOTION_MS } from "../../../motion/scale.generated";
+import { motionToken } from "../../../ui/motion/motionTokens";
 import { animateScroll } from "../threadMinimap/scrollMotion";
 import { JUMP_CURVE, jumpDuration, jumpGlideStart } from "../threadMinimap/model";
 import { cssTimeMs } from "../conversation/fold";
@@ -173,9 +174,7 @@ export function placeViewWith(
     writeScrollTop(node, glideFrom, "glide");
     flushSync(() => setScrollAt(node.scrollTop));
   }
-  const move = cssTimeMs(
-    node.ownerDocument.defaultView?.getComputedStyle(node).getPropertyValue("--agent-motion-move") ?? "",
-  );
+  const move = cssTimeMs(motionToken(node, "--agent-motion-move"));
   const duration = reduce
     ? 0
     : jumpDuration(target() - node.scrollTop) * ((move ?? MOTION_MS.standard) / MOTION_MS.standard);

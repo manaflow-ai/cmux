@@ -80,7 +80,7 @@ pub(crate) async fn restart(json_out: bool) -> Result<()> {
     // the bound listener when the configured credential already matches.
     // Bounded: a daemon whose queue nobody accepts from never answers the hello.
     let reach = restart_reach();
-    let reached = tokio::time::timeout(reach, async {
+    let reached = crate::timeout(reach, async {
         let client = connect(false).await?;
         let before = client.request(method::MUX_STATUS, json!({})).await?;
         anyhow::Ok(before)
@@ -189,7 +189,7 @@ async fn back_from_handoff(was: u64) -> Result<Option<Value>> {
             let client = connect(false).await.ok()?;
             client.request(method::MUX_STATUS, json!({})).await.ok()
         };
-        if let Ok(Some(status)) = tokio::time::timeout_at(deadline, dial).await
+        if let Ok(Some(status)) = crate::timeout_at(deadline, dial).await
             && status.get("handoffs").and_then(Value::as_u64).is_some_and(|n| n > was)
         {
             return Ok(Some(status));

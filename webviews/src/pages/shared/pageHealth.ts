@@ -129,7 +129,6 @@ export function installPageHealth(client: HealthClient, doc: Document = document
   );
 
   const key = () => KEPT_STATE_PREFIX + view.location.href;
-  let lastSaved = "";
   // Until the last load's state is back, an autosave would only write over it.
   let restoring = true;
   const save = () => {
@@ -137,11 +136,10 @@ export function installPageHealth(client: HealthClient, doc: Document = document
     // Keyed by URL too: a route change at the same place still saves the new route.
     const at = key();
     const state = JSON.stringify(captureState(doc));
-    if (at + "\n" + state === lastSaved) return;
-    lastSaved = at + "\n" + state;
     try {
-      if (state === "{}") view.sessionStorage.removeItem(at);
-      else view.sessionStorage.setItem(at, state);
+      const cur = view.sessionStorage.getItem(at);
+      if (state === "{}" && cur !== null) view.sessionStorage.removeItem(at);
+      else if (state !== "{}" && cur !== state) view.sessionStorage.setItem(at, state);
     } catch {
       // Storage may be full or off; the page keeps working, only the reload loses its place.
     }

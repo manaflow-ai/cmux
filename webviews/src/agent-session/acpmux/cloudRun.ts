@@ -412,10 +412,9 @@ export function cloudStartKeys(
   const write = (kept: Kept) => {
     if (!store) return;
     try {
-      store.setItem(CLOUD_START_KEYS, JSON.stringify(kept));
-    } catch {
-      // A full or refused store keeps nothing: the key still holds for this page's retries below.
-    }
+      const raw = JSON.stringify(kept);
+      if (store.getItem(CLOUD_START_KEYS) !== raw) store.setItem(CLOUD_START_KEYS, raw);
+    } catch {}
   };
   // Local keys, so a store that refuses writes still dedupes retries made here.
   const local: Kept = {};

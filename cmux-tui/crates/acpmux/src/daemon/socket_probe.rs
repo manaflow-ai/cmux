@@ -47,7 +47,7 @@ pub(crate) enum Probe {
 pub(crate) async fn probe(socket: &Path, delay: Duration) -> Probe {
     // A daemon whose accept backlog is full can leave the connect waiting: bound it like the read.
     let mut stream =
-        match tokio::time::timeout(ANSWER_WITHIN, tokio::net::UnixStream::connect(socket)).await {
+        match crate::timeout(ANSWER_WITHIN, tokio::net::UnixStream::connect(socket)).await {
             Ok(Ok(stream)) => stream,
             Ok(Err(e)) => return Probe::Unknown(format!("connect: {e}")),
             Err(_) => return Probe::Unknown("no connect in time".into()),
@@ -62,7 +62,7 @@ pub(crate) async fn probe(socket: &Path, delay: Duration) -> Probe {
         };
     }
     let mut first = [0u8; 1];
-    match tokio::time::timeout(ANSWER_WITHIN, stream.read(&mut first)).await {
+    match crate::timeout(ANSWER_WITHIN, stream.read(&mut first)).await {
         Ok(Ok(0)) => Probe::Dropped(format!(
             "closed without an answer to a line sent {} ms after connecting",
             delay.as_millis()

@@ -67,4 +67,11 @@ import Testing
         #expect(preview.place == "manaflow-ai/cmux")
         withExtendedLifetime(services) {}
     }
+
+    @Test func tailScreenLinesSkipsTrailingBlanksAndTrimsLineTails() {
+        let screen = "first  \nsecond\nthird   \n\nfourth \t\n   \n"
+        #expect(HomeLinkPreview.tailScreenLines(screen, maxLines: 2) == ["third", "fourth"])
+        #expect(HomeLinkPreview.tailScreenLines("  only  ", maxLines: 4) == ["  only"])
+        #expect(HomeLinkPreview.tailScreenLines("\n  \n", maxLines: 4) == [])
+    }
 }

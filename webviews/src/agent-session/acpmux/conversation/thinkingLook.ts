@@ -79,6 +79,16 @@ const STEPS_MAX = 120;
 const GLYPH_SIZE_MAX = 16;
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const glyphDocKeys = new WeakMap<object, string>();
+function glyphDocumentKey(document: unknown): string {
+  if (document === null || typeof document !== "object") return JSON.stringify(document) ?? "";
+  let cached = glyphDocKeys.get(document);
+  if (cached === undefined) {
+    cached = JSON.stringify(document) ?? "";
+    glyphDocKeys.set(document, cached);
+  }
+  return cached;
+}
 
 /** The look from the host's display map; a value out of the setting's range keeps its default. */
 export function resolveThinkingLook(values: Record<string, unknown> | undefined): ThinkingLook {
@@ -99,7 +109,7 @@ export function resolveThinkingLook(values: Record<string, unknown> | undefined)
     // "glyph" with no document to play keeps the arrow.
     jumpButton: jump === "dots" ? "dots" : jump === "glyph" && glyph ? "glyph" : "arrow",
     glyph,
-    glyphKey: glyph ? JSON.stringify(document) : "",
+    glyphKey: glyph ? glyphDocumentKey(document) : "",
     glyphSize: finite(glyphSize) && glyphSize > 0 && glyphSize <= GLYPH_SIZE_MAX ? glyphSize : 0,
   };
 }

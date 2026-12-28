@@ -415,23 +415,29 @@ const NeedsYouRow = memo(function NeedsYouRow({
   useEffect(() => {
     if (focused) row.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
+  const sendingRef = useRef(false);
   const answer = (choice: NeedsYouAnswer) => {
     // Review opens a guest's held message on its card, where the owner reads and answers it.
     if (choice.id === "review") {
       actions.goTo(item);
       return;
     }
-    if (sending) return;
+    if (sending || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(choice.id);
     setFailed(false);
-    actions.answer(item, choice).then(
-      () => onSent(),
-      () => {
-        setSending(undefined);
-        setFailed(true);
-        onRefused();
-      },
-    );
+    // RowMemory outlives scrolled-away rows, so settlement always updates shared memory and parent callbacks.
+    Promise.resolve()
+      .then(() => actions.answer(item, choice))
+      .then(
+        () => onSent(),
+        () => {
+          sendingRef.current = false;
+          setSending(undefined);
+          setFailed(true);
+          onRefused();
+        },
+      );
   };
   const compact = mode === "compact" && !expanded;
   // An expanded question takes its whole answer in the form; the one-click row is for the card.
@@ -661,6 +667,7 @@ function QuestionForm({
   const [other, setOther] = useRowState<Readonly<Record<string, string>>>(kept(id, "other"), NO_OTHER);
   const [busy, setBusy] = useRowState(kept(id, "formBusy"), false);
   const [failed, setFailed] = useRowState(kept(id, "formFailed"), false);
+  const submittingRef = useRef(false);
   const answered = (id: string) => (picks[id]?.length ?? 0) > 0 || Boolean(other[id]?.trim());
   const ready = question.items.every((item) => answered(item.id));
   const pick = (itemId: string, optionId: string, multi: boolean) => {
@@ -681,7 +688,7 @@ function QuestionForm({
     if (!multi && text.trim()) setPicks((before) => ({ ...before, [itemId]: [] }));
   };
   const submit = () => {
-    if (busy || !ready) return;
+    if (busy || !ready || submittingRef.current) return;
     let sent: QuestionReply;
     try {
       sent = questionReply(question, {
@@ -698,13 +705,20 @@ function QuestionForm({
       setFailed(true);
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
     setFailed(false);
-    send(sent).then(onSent, () => {
-      setBusy(false);
-      setFailed(true);
-      onRefused();
-    });
+    Promise.resolve()
+      .then(() => send(sent))
+      .then(
+        () => onSent(),
+        () => {
+          submittingRef.current = false;
+          setBusy(false);
+          setFailed(true);
+          onRefused();
+        },
+      );
   };
   return (
     <form
@@ -755,15 +769,28 @@ function SideQuestion({ item, ask, onAsked }: { item: NeedsYouItem; ask: NeedsYo
   const [draft, setDraft] = useRowState(kept(item.id, "draft"), t("needsYou.askSeed"));
   const [busy, setBusy] = useRowState(kept(item.id, "askBusy"), false);
   const [error, setError] = useRowState<string | undefined>(kept(item.id, "askError"), undefined);
+  const askingRef = useRef(false);
   const send = () => {
     const question = draft.trim();
-    if (!question || busy) return;
+    if (!question || busy || askingRef.current) return;
+    askingRef.current = true;
     setBusy(true);
     setError(undefined);
-    ask(item, sideQuestionPrompt(item, question)).then(onAsked, (failure: unknown) => {
-      setBusy(false);
-      setError(failure instanceof Error && failure.message ? failure.message : "");
-    });
+    // Clear persisted RowMemory askBusy even if the user closed "Ask about this" while the request was in flight.
+    Promise.resolve()
+      .then(() => ask(item, sideQuestionPrompt(item, question)))
+      .then(
+        () => {
+          askingRef.current = false;
+          setBusy(false);
+          onAsked();
+        },
+        (failure: unknown) => {
+          askingRef.current = false;
+          setBusy(false);
+          setError(failure instanceof Error && failure.message ? failure.message : "");
+        },
+      );
   };
   return (
     <div className="acpmux-needs-you-side">

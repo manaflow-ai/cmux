@@ -266,7 +266,18 @@ export function inboxNotice(notice: string, provenance: Record<string, unknown>)
     threads.push({
       threadId,
       label: shownLabel(text(p.label), threadId),
-      from: [...new Set(senders.map((sender) => sender.name).filter(Boolean))],
+      from: (() => {
+        const names: string[] = [];
+        const seenNames = new Set<string>();
+        for (let s = 0; s < senders.length; s += 1) {
+          const senderName = senders[s]!.name;
+          if (senderName && !seenNames.has(senderName)) {
+            seenNames.add(senderName);
+            names.push(senderName);
+          }
+        }
+        return names;
+      })(),
       ...(text(p.fromSession) && { fromSession: text(p.fromSession) }),
       ...(sender && { sender }),
       ...(harness && { fromHarness: harness }),

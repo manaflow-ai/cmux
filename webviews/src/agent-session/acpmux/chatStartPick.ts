@@ -27,6 +27,12 @@ export type ChatStartPick = {
   peer?: string;
 };
 
+/// Canonical key for a `startAs` pick so NewTabScreen tracks which split pick it applied in place.
+export function startAsKey(pick: ChatStartPick | undefined): string | undefined {
+  if (!pick) return undefined;
+  return `${pick.place ?? ""}\0${pick.peer ?? ""}\0${pick.harness ?? ""}\0${pick.model ?? ""}\0${pick.effort ?? ""}`;
+}
+
 /// Where a started chat runs, as a new chat's Where names it: Cloud for a chat on a Cloud machine, the peer
 /// for a chat acpmux runs on another machine it lists, This Mac for one this Mac's acpmux runs. Undefined for
 /// a chat reached over the app's wire to another machine that is no Cloud of the person's: this Mac's New Tab

@@ -1,5 +1,7 @@
 // Slack is an invariant product name; all connection copy uses the Settings catalog.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { subscribePageVisibilityWake } from "../../../ui/pageVisibilityWake";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { useSearch } from "@tanstack/react-router";
 import { shallowEqual, useSettingsRouter, useSettingsSelector, useStore } from "../context";
 import { stringifySettingsSearch, type SettingsSearch } from "../router";
@@ -60,14 +62,14 @@ function SlackAccountConnection({ cmuxSignedOut }: { cmuxSignedOut: boolean }) {
     if (cmuxSignedOut) return;
     void controller.refresh();
     const focused = () => {
-      if (document.visibilityState === "visible") void controller.refresh();
+      if (!isPageHidden(document)) void controller.refresh();
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       controller.dispose();
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [cmuxSignedOut, controller, store]);
   useEffect(() => {
@@ -102,14 +104,14 @@ function SlackAwakeSection() {
   useEffect(() => {
     void controller.refresh();
     const focused = () => {
-      if (document.visibilityState === "visible") void controller.refresh();
+      if (!isPageHidden(document)) void controller.refresh();
     };
     window.addEventListener("focus", focused);
-    document.addEventListener("visibilitychange", focused);
+    const stopVisibility = subscribePageVisibilityWake(focused);
     return () => {
       controller.dispose();
       window.removeEventListener("focus", focused);
-      document.removeEventListener("visibilitychange", focused);
+      stopVisibility();
     };
   }, [controller]);
   if (!state.awake) {

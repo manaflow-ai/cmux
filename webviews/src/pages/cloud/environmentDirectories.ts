@@ -12,12 +12,9 @@ export function normalizeDirectory(raw: string): string | null {
     const code = cleaned.charCodeAt(i);
     if (code < 0x20 || code === 0x7f) return null;
   }
-  let stripped = cleaned
-    .replace(/^(\.\/)+/, "")
-    .replace(/^\/+|\/+$/g, "")
-    .replace(/\/{2,}/g, "/");
+  let stripped = cleaned.replace(LEADING_DOT_SLASH_RE, "").replace(EDGE_SLASH_RE, "").replace(MULTI_SLASH_RE, "/");
   if (stripped === "" || stripped === "." || stripped === ".env") return ROOT_DIRECTORY;
-  if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(/\/+$/g, "");
+  if (stripped.endsWith("/.env")) stripped = stripped.slice(0, -5).replace(TRAILING_SLASH_RE, "");
   if (stripped === "" || stripped === ".") return ROOT_DIRECTORY;
   const parts = stripped.split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
@@ -27,11 +24,15 @@ export function normalizeDirectory(raw: string): string | null {
 /** Relative `.env` path in `environment.files` for a non-root directory (`apps/web` -> `apps/web/.env`). */
 export const directoryEnvFilePath = (directory: string) => `${directory}/.env`;
 
+const LEADING_DOT_SLASH_RE = /^(\.\/)+/;
+const EDGE_SLASH_RE = /^\/+|\/+$/g;
+const MULTI_SLASH_RE = /\/{2,}/g;
+const TRAILING_SLASH_RE = /\/+$/g;
+const LEADING_SLASH_RE = /^\/+/;
+const NEEDS_QUOTES_RE = /[\s#"'`\\\r\n]/;
+
 const cleanFilePath = (path: string) =>
-  path
-    .replaceAll("\\", "/")
-    .replace(/^(\.\/)+/, "")
-    .replace(/^\/+/, "");
+  path.replaceAll("\\", "/").replace(LEADING_DOT_SLASH_RE, "").replace(LEADING_SLASH_RE, "");
 
 /** All nested directories that currently have a `<dir>/.env` file stored in `files`. */
 export function nestedEnvDirectoriesFromFiles(files: readonly EnvironmentFile[] | undefined): string[] {
@@ -63,7 +64,7 @@ export function formatDotenv(variables: readonly EnvironmentVariable[]): string 
   return (
     variables
       .map(({ name, value }) => {
-        const needsQuotes = value === "" || /[\s#"'`\\\r\n]/.test(value);
+        const needsQuotes = value === "" || NEEDS_QUOTES_RE.test(value);
         if (!needsQuotes) return `${name}=${value}`;
         const escaped = value
           .replaceAll("\\", "\\\\")

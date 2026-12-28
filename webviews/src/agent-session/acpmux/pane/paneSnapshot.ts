@@ -32,7 +32,8 @@ import { setNowPlaying } from "../newtab/nowPlaying";
 import { setAttentionTabs } from "../needsYou/attentionTabs";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
-import { markDocumentBecameChat } from "../newtab/bootHandoff";
+import { dismissNewTabBoot, markDocumentBecameChat } from "../newtab/bootHandoff";
+import { removeChatSnapshot } from "../chatSnapshot/live";
 import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
@@ -2389,12 +2390,21 @@ export function paneSnapshotEffect({
           newTabStartGeneration.current += 1;
           harnessSwitch.cancel();
           const id = String(sessionId);
+          // Clear any inert chat snapshot or prerendered boot overlay immediately on switch so
+          // previous-tab DOM never stays painted over the newly selected chat.
+          if (id !== client.selectedSession) {
+            removeChatSnapshot();
+            dismissNewTabBoot();
+          }
           // Where the reader left the chat, before it draws, as an adoption reads it (App.tsx
           // `runAdoption`): the transcript opens at that place, never at the newest page first and then
           // scrolled up to it (Leo, 2026-12-10). A later pick while it is read stands.
           const reading = id !== client.selectedSession ? placeBeforeSwitch(id) : undefined;
           if (reading) {
             const ticket = ++selectPlace.current;
+            // Cancel superseded switch waits, pause background read-ahead, and prefetch host tail
+            // in parallel with the scroll-anchor read instead of serializing them.
+            client.preemptSwitch(id);
             const place = await reading;
             if (ticket !== selectPlace.current) return undefined;
             setScrollAnchor(place);

@@ -211,6 +211,8 @@ export function StopButton({
   const state = pending?.agentId === agent.id ? pending.kind : "idle";
   const currentId = useRef(agent.id);
   const mounted = useRef(true);
+  const stoppingId = useRef<string | undefined>(undefined);
+  const generation = useRef(0);
   useLayoutEffect(() => {
     currentId.current = agent.id;
   }, [agent.id]);
@@ -218,8 +220,15 @@ export function StopButton({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      generation.current += 1;
+      stoppingId.current = undefined;
     };
   }, []);
+  useEffect(() => {
+    generation.current += 1;
+    stoppingId.current = undefined;
+    setPending(undefined);
+  }, [agent.id]);
   const label = t(state === "failed" ? "subagents.stopFailed" : "subagents.stop", {
     name: subagentDisplayName(t, agent),
   });
@@ -232,12 +241,16 @@ export function StopButton({
       aria-label={label}
       title={label}
       onClick={() => {
-        if (state === "stopping") return;
         const agentId = agent.id;
+        if (state === "stopping" || stoppingId.current === agentId) return;
+        stoppingId.current = agentId;
+        const run = ++generation.current;
         setPending({ agentId, kind: "stopping" });
         Promise.resolve()
           .then(() => stop(agentId))
           .catch(() => {
+            if (generation.current !== run) return;
+            stoppingId.current = undefined;
             if (mounted.current && currentId.current === agentId) setPending({ agentId, kind: "failed" });
           });
       }}

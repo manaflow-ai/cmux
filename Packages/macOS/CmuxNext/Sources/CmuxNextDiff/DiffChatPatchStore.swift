@@ -29,7 +29,7 @@ public nonisolated final class DiffChatPatchStore: Sendable {
 
     /// Whether `id` is a saved copy's id (a UUID, never a path).
     public static func isID(_ id: String) -> Bool {
-        UUID(uuidString: id) != nil
+        DiffPathValidator().isUUID(id)
     }
 
     /// Saves `patch` as `id` after every earlier write (``save(_:as:)``), not waiting for it.

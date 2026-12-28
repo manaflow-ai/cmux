@@ -46,10 +46,10 @@ function readLastWallpaperOpacity(): number | null {
 function writeLastWallpaperOpacity(opacity: number): void {
   if (!Number.isFinite(opacity) || opacity <= 0 || opacity >= 1) return;
   try {
-    window.localStorage.setItem(LAST_WALLPAPER_OPACITY_STORAGE_KEY, String(opacity));
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
+    const raw = String(opacity);
+    if (window.localStorage.getItem(LAST_WALLPAPER_OPACITY_STORAGE_KEY) !== raw)
+      window.localStorage.setItem(LAST_WALLPAPER_OPACITY_STORAGE_KEY, raw);
+  } catch {}
 }
 const INITIAL_GALLERY_COUNT = 40;
 const GALLERY_STEP = 50;

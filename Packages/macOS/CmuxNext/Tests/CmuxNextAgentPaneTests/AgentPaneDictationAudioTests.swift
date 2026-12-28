@@ -397,6 +397,32 @@ struct AgentPaneDictationAudioTests {
         #expect(AgentPaneDictation.payload(DictationUpdate(phase: .idle, text: "fix the build"))["audioOmitted"] == nil)
     }
 
+    @Test func scriptMatchesPayloadAcrossVariants() throws {
+        let prefix = "window.cmuxAcpmuxBridge?.dictation?.("
+        let suffix = ");"
+        let inlineAudio = Data("RIFF".utf8)
+        let updates: [DictationUpdate] = [
+            DictationUpdate(phase: .listening, chat: "chat-42", text: "a \"quote\"\\path\nline\u{2028}sep\u{2029}end", level: 0.3456),
+            DictationUpdate(phase: .idle, text: "inline", cancelled: true, audio: DictationAudio(byteCount: inlineAudio.count, data: inlineAudio)),
+            DictationUpdate(phase: .idle, text: "file", audio: DictationAudio(file: URL(filePath: "/tmp/cmux-dictation/\"a\"\\b.wav"), byteCount: 9_600_044)),
+            DictationUpdate(phase: .idle, chat: "chat-9", text: "omitted", audioOmitted: .narrowband),
+            DictationUpdate(phase: .denied(.microphone), text: ""),
+            DictationUpdate(phase: .denied(.speechRecognition), text: ""),
+            DictationUpdate(phase: .failed(.transcriptionFailed("boom \"quoted\"\nline")), text: "partial"),
+        ]
+        for update in updates {
+            let script = try #require(AgentPaneDictation.script(update))
+            #expect(script.hasPrefix(prefix) && script.hasSuffix(suffix))
+            let json = String(script.dropFirst(prefix.count).dropLast(suffix.count))
+            #expect(!json.contains("\u{2028}") && !json.contains("\u{2029}"))
+            let parsed = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
+            let expected = AgentPaneDictation.payload(update) as NSDictionary
+            #expect(parsed == expected)
+        }
+        #expect(AgentPaneDictation.script(DictationUpdate(phase: .listening, text: "", level: .nan)) == nil)
+        #expect(AgentPaneDictation.script(DictationUpdate(phase: .listening, text: "", level: .infinity)) == nil)
+    }
+
     @Test func finalTextCallbackExcludesVolatileHypotheses() async throws {
         let engine = ScriptedDictationTranscriber()
         let session = DictationSession(authorizer: GrantedDictationAuthorizer(), makeTranscriber: { _ in engine })

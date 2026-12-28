@@ -230,6 +230,7 @@ fn linux_displays(capture: CaptureBackend, display: &str, pick: Option<&str>) ->
 /// Reads the app's later lines without blocking (stdin is non-blocking after setup).
 struct AppLines {
     buf: Vec<u8>,
+    head: usize,
 }
 
 impl AppLines {
@@ -238,17 +239,35 @@ impl AppLines {
         loop {
             match io::stdin().lock().read(&mut chunk) {
                 Ok(0) => return Err("the app closed the session's input".into()),
-                Ok(n) => self.buf.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    if let Some(slice) = chunk.get(..n) {
+                        self.buf.extend_from_slice(slice);
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => return Err(format!("app input failed: {e}")),
             }
         }
         let mut lines = Vec::new();
-        while let Some(end) = self.buf.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.buf.drain(..=end).collect();
-            if let Ok(later) = serde_json::from_slice::<Later>(&line) {
-                lines.push(later);
+        while let Some(rel) =
+            self.buf.get(self.head..).and_then(|s| s.iter().position(|b| *b == b'\n'))
+        {
+            let end = self.head.saturating_add(rel).saturating_add(1);
+            if let Some(line) = self.buf.get(self.head..end) {
+                if let Ok(later) = serde_json::from_slice::<Later>(line) {
+                    lines.push(later);
+                }
             }
+            self.head = end;
+        }
+        if self.head >= self.buf.len() {
+            self.buf.clear();
+            self.head = 0;
+        } else if self.head >= 4096 {
+            let remaining = self.buf.len().saturating_sub(self.head);
+            self.buf.copy_within(self.head.., 0);
+            self.buf.truncate(remaining);
+            self.head = 0;
         }
         Ok(lines)
     }
@@ -450,7 +469,7 @@ pub fn run(opts: &Opts) -> Res<()> {
     }
     let mut carrier = ServeCarrier {
         link: LinkCarrier::new(net, crate::wg_carrier::Role::Host, setup.peer_carrier)?,
-        app: AppLines { buf: Vec::new() },
+        app: AppLines { buf: Vec::new(), head: 0 },
     };
     let reason = match serve_session(opts, &setup, &display, capture, view_only, &mut carrier) {
         Ok(reason) => reason,

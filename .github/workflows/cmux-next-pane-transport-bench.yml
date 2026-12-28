@@ -122,6 +122,9 @@ jobs:
             if [[ -z "$id" && "$line" =~ $step_re ]]; then id="${BASH_REMATCH[1]}"; fi
             if [[ "$line" == *PANE-BUDGET* ]]; then printf '    %s\n' "${line#*PANE-BUDGET }" >> "$GITHUB_STEP_SUMMARY"; fi
           done < "$RUNNER_TEMP/pane-transport-bench.log"
+          if [[ "$status" == 75 && -n "$id" ]]; then
+            "$client" cancel "$id" --reason "pane transport bench: queued past 1200s; verdict unconsumed" || true
+          fi
           if [[ -n "$id" ]] && json="$("$client" status "$id" 2>&1)"; then
             if [[ "$json" =~ $state_re ]]; then state="${BASH_REMATCH[1]}"; fi
             if [[ "$json" =~ $code_re ]]; then code="${BASH_REMATCH[1]}"; fi

@@ -6,8 +6,18 @@ import { inlinePlainText } from "./messageMenu";
 export type Table = { align: Align[]; header: string[]; rows: string[][] };
 
 /// The table's columns: its header's, or a longer row's.
+const WS_RUN_RE = /\s+/g;
+const PIPE_RE = /\|/g;
+const HTML_ESCAPE_RE = /[&<>"]/g;
+const INLINE_WS_RE = /[ \t\r\f\v]+/g;
+
 function columnCount(table: Table): number {
-  return Math.max(table.header.length, ...table.rows.map((row) => row.length));
+  let max = table.header.length;
+  for (let i = 0; i < table.rows.length; i += 1) {
+    const len = table.rows[i]!.length;
+    if (len > max) max = len;
+  }
+  return max;
 }
 
 /// Whether the header has words; an all-blank one draws as no header row and pastes as none.
@@ -25,7 +35,7 @@ function padded(cells: string[], count: number): string[] {
 
 /// A cell's words without its inline syntax, on one line.
 function cellText(cell: string): string {
-  return inlinePlainText(cell).replace(/\s+/g, " ").trim();
+  return inlinePlainText(cell).replace(WS_RUN_RE, " ").trim();
 }
 
 export function tableMarkdown(table: Table): string {
@@ -33,7 +43,7 @@ export function tableMarkdown(table: Table): string {
   // A pipe in a cell is written escaped again, or the copied table would grow a column.
   const line = (cells: string[]) =>
     `| ${padded(cells, count)
-      .map((cell) => cell.replace(/\|/g, "\\|"))
+      .map((cell) => cell.replace(PIPE_RE, "\\|"))
       .join(" | ")} |`;
   const rule = padded([], count).map((_, i) => {
     const align = table.align[i];
@@ -50,13 +60,13 @@ export function tableTsv(table: Table): string {
 }
 
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
-const escape = (text: string) => text.replace(/[&<>"]/g, (c) => ESCAPES[c]!);
+const escape = (text: string) => text.replace(HTML_ESCAPE_RE, (c) => ESCAPES[c]!);
 
 /// A cell's plain text with `<br>` line breaks preserved as HTML `<br>` elements.
 function cellHtml(cell: string): string {
   return inlinePlainText(cell)
     .split("\n")
-    .map((line) => escape(line.replace(/[ \t\r\f\v]+/g, " ").trim()))
+    .map((line) => escape(line.replace(INLINE_WS_RE, " ").trim()))
     .join("<br>");
 }
 

@@ -70,7 +70,10 @@ pub(crate) fn chat_attach_line() -> Vec<u8> {
     line
 }
 
-fn assemble(assembler: &mut MuxLineAssembler, packets: Vec<Bytes>) -> Result<Bytes, MuxCodecError> {
+fn assemble(
+    assembler: &mut MuxLineAssembler,
+    packets: impl IntoIterator<Item = Bytes>,
+) -> Result<Bytes, MuxCodecError> {
     let mut line = None;
     for packet in packets {
         line = assembler.push_retaining(Lane::Bulk, packet, ())?;
@@ -172,4 +175,36 @@ fn plain_and_zlib_parts_of_one_message_do_not_mix() {
         assembler.push_retaining(Lane::Bulk, zlib[0].clone(), ()).err(),
         Some(MuxCodecError::InvalidPacket)
     );
+}
+
+#[test]
+fn single_part_fast_path_reuses_packet_buffer_and_enforces_in_flight_limit()
+-> Result<(), MuxCodecError> {
+    let line = b"{\"event\":\"output\",\"data\":\"hello\"}\n";
+    let encoded = encode_line(1, line)?;
+    assert!(matches!(encoded, EncodedMuxLine::One(_)));
+    let packet = encoded.first().cloned().ok_or(MuxCodecError::InvalidPacket)?;
+    let expected_ptr = packet.slice(HEADER_BYTES..).as_ptr();
+    let mut assembler = MuxLineAssembler::default();
+    let assembled =
+        assembler.push_retaining(Lane::Bulk, packet, ())?.ok_or(MuxCodecError::InvalidPacket)?;
+    assert_eq!(assembled.payload().as_ref(), line);
+    // Single-part plain assembly slices the incoming Bytes without copying.
+    assert_eq!(assembled.payload().as_ptr(), expected_ptr);
+
+    // Fill MAX_IN_FLIGHT_LINES partial multi-part lines, then confirm a
+    // single-part line still returns TooManyLines.
+    let multi = vec![b'x'; CHUNK_BYTES.saturating_add(16)];
+    for id in 1..=MAX_IN_FLIGHT_LINES as u64 {
+        let parts = encode_line(id, &multi)?;
+        let first = parts.first().cloned().ok_or(MuxCodecError::InvalidPacket)?;
+        assert!(assembler.push_retaining(Lane::Bulk, first, ())?.is_none());
+    }
+    let extra = encode_line((MAX_IN_FLIGHT_LINES as u64).saturating_add(1), line)?;
+    let extra_pkt = extra.first().cloned().ok_or(MuxCodecError::InvalidPacket)?;
+    assert_eq!(
+        assembler.push_retaining(Lane::Bulk, extra_pkt, ()).err(),
+        Some(MuxCodecError::TooManyLines)
+    );
+    Ok(())
 }

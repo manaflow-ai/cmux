@@ -257,7 +257,7 @@ impl Host {
                 self.open(caller, params)
             }
             "browser.repl.list" => Ok(self.list()),
-            "browser.repl.guide" => Ok(json!({"guide": bundle::GUIDE})),
+            "browser.repl.guide" => Ok(json!({"guide": bundle::GUIDE.inflate()})),
             "browser.repl.leases" => self.set_leases(caller, params),
             "browser.cookieBackups.list" => self.cookie_backups_list(caller),
             "browser.cookieBackups.purge" => self.cookie_backups_purge(caller, params),
@@ -402,7 +402,7 @@ impl Host {
                 .iter()
                 .chain(bundle::AGENT_SCRIPTS.iter())
                 .map(|(f, s)| ((*f).to_owned(), s.get().to_owned()))
-                .chain(std::iter::once(("guide.md".to_owned(), bundle::GUIDE.to_owned())))
+                .chain(std::iter::once(("guide.md".to_owned(), bundle::GUIDE.inflate())))
                 .collect(),
         };
         let vm = VmSession::spawn(config, gate.clone())

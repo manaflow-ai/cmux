@@ -3,6 +3,7 @@
 // machine daemon's `fs.*` ops behind the `fs-v1` gate, and their errors are the server's
 // (`unsupported` naming fs-v1, `file_ops_busy`, `file_too_large`, `transfer_busy`). Arguments the
 // catalog does not list are refused like the server does. Nothing here touches a real machine or port.
+import { utf8Decoder, utf8Encoder } from "../../ui/utf8";
 import { pageError } from "../shared/pageClient";
 import { sampleFiles, type SampleFile } from "./mockData";
 import { CloudErrors, CloudOps, type BrowserRoute, type FsEntry, type PortForward, type TransferChanged } from "./ops";
@@ -43,7 +44,7 @@ export function only(p: Params, allowed: readonly string[]): void {
 
 const parent = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const bytes = (text: string) => new TextEncoder().encode(text);
+const bytes = (text: string) => utf8Encoder.encode(text);
 
 function encode(text: string): string {
   let binary = "";
@@ -127,7 +128,7 @@ export class MockFiles {
           throw pageError("cmux.cloud.conflict", `${path} changed since it was read`);
         const next: SampleFile = {
           kind: "file",
-          text: new TextDecoder().decode(data),
+          text: utf8Decoder.decode(data),
           modifiedAt: (current?.modifiedAt ?? 0) + 1,
         };
         tree.set(path, next);

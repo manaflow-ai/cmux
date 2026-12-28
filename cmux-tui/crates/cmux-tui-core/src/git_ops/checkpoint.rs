@@ -5,13 +5,13 @@
 //! session's `resource_mutations` ledger, bound to their arguments and the
 //! repository and worktree their target resolved to. Reads take no lock.
 
-mod capture;
+pub(super) use cmux_tui_git::git_ops::checkpoint::capture;
 mod compare;
 pub(super) mod ledger;
 mod reads;
-pub(super) mod record;
-mod refs;
-mod scan;
+pub(super) use cmux_tui_git::git_ops::checkpoint::record;
+pub(super) use cmux_tui_git::git_ops::checkpoint::refs;
+pub(super) use cmux_tui_git::git_ops::checkpoint::scan;
 pub(super) mod store;
 
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use crate::{Actor, Mux};
 use capture::{Include, Request, Stamp};
 use ledger::Identity;
 use record::{Checkpoint, Limits, Pin, Stored, now_ms, rfc3339};
-use scan::{Layout, refused};
+use scan::Layout;
 use store::{Pending, Store, io_failed, mint};
 
 /// Pin ids with these prefixes belong to the handoff and restore owners.
@@ -49,7 +49,7 @@ pub(super) fn dispatch(
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
     let operation = request.envelope.operation.wire_name();
-    let store = Store::open(mux, operation)?;
+    let store = store::open(mux, operation)?;
     let result = match request.envelope.operation {
         ResourceOperation::GitCheckpointCreate => create(mux, &store, &request),
         ResourceOperation::GitCheckpointDiff => compare::diff(mux, &store, &request),
@@ -61,7 +61,7 @@ pub(super) fn dispatch(
         // crash-allow: pre-existing invariant; hidden from the ratchet behind a test module until the unit-test deletion (cx-034r)
         other => unreachable!("checkpoint does not handle {other:?}"),
     };
-    result.map_err(scan::normalized)
+    result.map_err(super::mutation::normalized)
 }
 
 /// The repository a request names, with its git directories and ids.
@@ -92,7 +92,7 @@ fn target(
 ) -> Result<Option<Target>, ResourceError> {
     let directory = super::target::directory(mux, request, operation)?;
     let repository = super::open_repository(&directory, operation)?;
-    let layout = Layout::locate(&repository, operation)?;
+    let layout = Layout::locate(&repository, operation).map_err(super::git_err)?;
     store.make_folders().map_err(|error| io_failed(operation, &error))?;
     let ids = if mint {
         store.identify(&layout.common_dir, &layout.git_dir).map(Some)
@@ -161,7 +161,7 @@ fn create(
         let pending = Pending { idempotency_key: key.clone(), fingerprint, draft: stored.clone() };
         // Journal the intent first: a retry after a crash finds the ref.
         store.journal(&pending).map_err(|error| io_failed(OPERATION, &error))?;
-        refs::publish(&git, &stored, OPERATION)?;
+        refs::publish(&git, &stored, OPERATION).map_err(super::git_err)?;
         let reply = finish(mux, store, &pending, false, &request.actor)?;
         refs::prune(store, &git, &target.repository_id);
         Ok(reply)
@@ -236,7 +236,8 @@ fn capture(
         &arguments.request,
         &stamp,
         OPERATION,
-    )?;
+    )
+    .map_err(super::git_err)?;
     drop(scratch);
     let mut stored = Stored {
         record: Checkpoint {
@@ -383,4 +384,8 @@ fn pin(
         let value = serde_json::to_value(&stored.record).expect("records serialize");
         ledger::commit(mux, &key, operation, &fingerprint, &value, false, &request.actor)
     })
+}
+
+fn refused(operation: &str, code: &str, message: impl Into<String>, extra: Value) -> ResourceError {
+    super::git_err(scan::refused(operation, code, message, extra))
 }

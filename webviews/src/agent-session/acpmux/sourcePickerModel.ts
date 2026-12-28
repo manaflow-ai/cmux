@@ -12,6 +12,9 @@ import type { StringKey } from "./i18n";
 import { activityTime, isAgentHome, projectLabel } from "./sessionList";
 
 type GitHubAction = "connect" | "refresh" | "retry";
+const HTTPS_PREFIX_RE = /^https:\/\//i;
+const WS_RE = /\s/;
+const AUTH_URL_RE = /^https?:\/\/[^/]*@/i;
 
 export function githubSource(state: GitHubPickerState): {
   status: StringKey;
@@ -168,11 +171,23 @@ export function cloudV2ChipFolder(on: boolean, folder: string | undefined): stri
 
 /// Why a typed Git URL names no repository to clone, or nothing when it is an https URL with an owner and a name.
 export function gitURLValidation(url: string): StringKey | undefined {
-  if (!/^https:\/\//i.test(url) || /\s/.test(url)) return "source.url.invalid";
+  if (!HTTPS_PREFIX_RE.test(url) || WS_RE.test(url)) return "source.url.invalid";
   try {
     const parsed = new URL(url);
     if (parsed.username || parsed.password || parsed.search || parsed.hash) return "source.url.credentials";
-    return parsed.pathname.split("/").filter(Boolean).length < 2 ? "source.url.invalid" : undefined;
+    const path = parsed.pathname;
+    let segments = 0;
+    let pos = 0;
+    while (pos < path.length) {
+      while (pos < path.length && path.charCodeAt(pos) === 47) pos += 1;
+      if (pos >= path.length) break;
+      segments += 1;
+      if (segments >= 2) return undefined;
+      const next = path.indexOf("/", pos);
+      if (next < 0) break;
+      pos = next + 1;
+    }
+    return "source.url.invalid";
   } catch {
     return "source.url.invalid";
   }
@@ -185,7 +200,7 @@ export function gitURLValidation(url: string): StringKey | undefined {
 export function cloudGitURLFolder(url: string): { folder: string } | { error: StringKey } {
   const typed = url.trim();
   const name = githubFullName(typed);
-  if (name && !/^https?:\/\/[^/]*@/i.test(typed)) return { folder: githubFolder(name) };
+  if (name && !AUTH_URL_RE.test(typed)) return { folder: githubFolder(name) };
   const invalid = gitURLValidation(typed);
   if (invalid) return { error: invalid };
   return { folder: gitURLFolder(typed) };

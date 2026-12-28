@@ -271,25 +271,35 @@ export function Tree({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Cmd, Ctrl and Option chords are the app's.
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    // Cmd, Ctrl and Option chords are the app's; ignore handled, IME, and editable child inputs.
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey
+    )
+      return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
     const handled = (() => {
       switch (event.key) {
         case "ArrowDown":
-          return (move(index + 1), true);
+          return event.shiftKey ? false : (move(index + 1), true);
         case "ArrowUp":
-          return (move(index < 0 ? 0 : index - 1), true);
+          return event.shiftKey ? false : (move(index < 0 ? 0 : index - 1), true);
         case "Home":
-          return (move(0), true);
+          return event.shiftKey ? false : (move(0), true);
         case "End":
-          return (move(items.length - 1), true);
+          return event.shiftKey ? false : (move(items.length - 1), true);
         case "ArrowRight":
-          if (!current?.expandable) return false;
+          if (event.shiftKey || !current?.expandable) return false;
           if (current.expanded) move(index + 1);
           else onExpand(current.key, true);
           return true;
         case "ArrowLeft": {
-          if (!current) return false;
+          if (event.shiftKey || !current) return false;
           const up = current.expanded ? undefined : items[model.parent[index]!];
           if (current.expanded) onExpand(current.key, false);
           else if (up) onSelect(up.key);
@@ -297,7 +307,7 @@ export function Tree({
         }
         case "Enter":
         case " ":
-          return current ? (onActivate(current), true) : false;
+          return !event.shiftKey && current ? (onActivate(current), true) : false;
       }
       if (event.key.length !== 1) return false;
       const now = event.timeStamp;

@@ -48,6 +48,14 @@ pub(crate) const CONNECT_BOUND: Duration = Duration::from_secs(5);
 pub(crate) const HANDSHAKE_BOUND: Duration = Duration::from_secs(3);
 /// How long a machine whose iroh path failed is dialed over the relay only.
 pub(crate) const MISS_HOLD: Duration = super::direct::MISS_HOLD;
+/// How long a machine that explicitly refused iroh (`service.off` / `service.unknown`) is held
+/// off iroh upgrades so peers do not repeatedly probe a machine where iroh is turned off.
+pub(crate) const SERVICE_OFF_HOLD: Duration = Duration::from_secs(24 * 3600);
+
+enum IrohUpgradeErr {
+    ServiceOff(String),
+    Other(String),
+}
 /// The far machine's iroh address answer is a few hundred bytes.
 const MAX_ADDR_BYTES: usize = 4096;
 /// At most this many iroh connections handshaking or carried at once.
@@ -98,6 +106,22 @@ impl Iroh {
             .unwrap_or_else(|e| e.into_inner())
             .insert(daemon.to_owned(), Instant::now() + MISS_HOLD);
         self.connections.lock().unwrap_or_else(|e| e.into_inner()).remove(daemon);
+    }
+
+    pub(crate) fn service_off(&self, daemon: &str) {
+        self.misses
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(daemon.to_owned(), Instant::now() + SERVICE_OFF_HOLD);
+        self.routes.lock().unwrap_or_else(|e| e.into_inner()).remove(daemon);
+        self.connections.lock().unwrap_or_else(|e| e.into_inner()).remove(daemon);
+    }
+
+    /// Remaining hold-off duration for `daemon`, if any.
+    #[cfg(test)]
+    pub(crate) fn hold_remaining(&self, daemon: &str) -> Option<Duration> {
+        let misses = self.misses.lock().unwrap_or_else(|e| e.into_inner());
+        misses.get(daemon).and_then(|until| until.checked_duration_since(Instant::now()))
     }
 
     pub(crate) fn held_off(&self, daemon: &str) -> bool {
@@ -209,6 +233,7 @@ impl HubCarrier {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(daemon.to_owned(), address);
+        self.iroh.misses.lock().unwrap_or_else(|e| e.into_inner()).remove(daemon);
     }
 
     /// How many kept iroh circuits to `daemon` are open now.
@@ -277,18 +302,36 @@ impl HubCarrier {
             return true;
         }
         drop(kept);
-        let key = (daemon.to_owned(), lane);
-        if !self.iroh.opening.lock().unwrap_or_else(|e| e.into_inner()).insert(key.clone()) {
-            return false;
-        }
         let Some(me) = self.iroh.me.read().unwrap_or_else(|e| e.into_inner()).clone() else {
             return false;
         };
+        let key = (daemon.to_owned(), lane);
+        {
+            let mut opening = self.iroh.opening.lock().unwrap_or_else(|e| e.into_inner());
+            // When the peer's iroh address is not yet known, allow only one probe per daemon
+            // across Cheap/Bulk lanes so two lanes never race duplicate `IrohAddr` streams.
+            if self.iroh.route(daemon).is_none() && opening.iter().any(|(d, _)| d == daemon) {
+                return false;
+            }
+            if !opening.insert(key.clone()) {
+                return false;
+            }
+        }
         scope().spawn_named("hub carrier iroh upgrade", async move {
             let Some(carrier) = me.upgrade() else { return };
-            if let Err(why) = carrier.upgrade_iroh(&key.0, key.1).await {
-                tracing::info!("hub carrier iroh: no iroh path ({why}); the relay");
-                carrier.iroh.miss(&key.0);
+            match carrier.upgrade_iroh(&key.0, key.1).await {
+                Ok(()) => {}
+                Err(IrohUpgradeErr::ServiceOff(why)) => {
+                    tracing::debug!(
+                        "hub carrier iroh: far machine has iroh off ({why}); holding off for {:?}; the relay",
+                        SERVICE_OFF_HOLD
+                    );
+                    carrier.iroh.service_off(&key.0);
+                }
+                Err(IrohUpgradeErr::Other(why)) => {
+                    tracing::info!("hub carrier iroh: no iroh path ({why}); the relay");
+                    carrier.iroh.miss(&key.0);
+                }
             }
             carrier.iroh.opening.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         });
@@ -296,7 +339,7 @@ impl HubCarrier {
     }
 
     /// Open the `lane` kept circuit to `daemon` over iroh, with no stream on it yet.
-    async fn upgrade_iroh(&self, daemon: &str, lane: CircuitLane) -> Result<(), String> {
+    async fn upgrade_iroh(&self, daemon: &str, lane: CircuitLane) -> Result<(), IrohUpgradeErr> {
         if self.iroh.route(daemon).is_none() {
             let address = self.ask_iroh_addr(daemon).await?;
             self.set_iroh_route(daemon, address);
@@ -306,7 +349,8 @@ impl HubCarrier {
         if kept.live.as_ref().is_some_and(|mux| !mux.is_closed()) {
             return Ok(());
         }
-        let (mux, said, stages) = self.open_kept(daemon, lane, super::Path::Iroh).await?;
+        let (mux, said, stages) =
+            self.open_kept(daemon, lane, super::Path::Iroh).await.map_err(IrohUpgradeErr::Other)?;
         match tokio::time::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 stages.log(daemon, "iroh");
@@ -318,17 +362,24 @@ impl HubCarrier {
             }
             Ok(Ok(Err(refusal))) => {
                 mux.close().await;
-                Err(format!("the machine keeps no circuits over iroh: {refusal}"))
+                let msg = format!("the machine keeps no circuits over iroh: {refusal}");
+                if matches!(refusal.reason.as_str(), "service.off" | "service.unknown") {
+                    Err(IrohUpgradeErr::ServiceOff(msg))
+                } else {
+                    Err(IrohUpgradeErr::Other(msg))
+                }
             }
             Ok(Err(_)) | Err(_) => {
                 mux.close().await;
-                Err(mux.ended().unwrap_or_else(|| "no answer to the kept hello".into()))
+                Err(IrohUpgradeErr::Other(
+                    mux.ended().unwrap_or_else(|| "no answer to the kept hello".into()),
+                ))
             }
         }
     }
 
     /// The far machine's iroh address, asked on the relay's kept circuit.
-    async fn ask_iroh_addr(&self, daemon: &str) -> Result<EndpointAddr, String> {
+    async fn ask_iroh_addr(&self, daemon: &str) -> Result<EndpointAddr, IrohUpgradeErr> {
         use tokio::io::AsyncReadExt;
         let hello = super::hello_record(super::CircuitService::IrohAddr);
         let mut report = super::DialReport::default();
@@ -337,9 +388,14 @@ impl HubCarrier {
             .await
         {
             super::KeptOpen::Stream(stream) => stream,
-            super::KeptOpen::Refused(refusal) => return Err(refusal.to_string()),
+            super::KeptOpen::Refused(refusal) => {
+                if matches!(refusal.reason.as_str(), "service.off" | "service.unknown") {
+                    return Err(IrohUpgradeErr::ServiceOff(refusal.to_string()));
+                }
+                return Err(IrohUpgradeErr::Other(refusal.to_string()));
+            }
             super::KeptOpen::Failed(e) | super::KeptOpen::Lost(e) | super::KeptOpen::Plain(e) => {
-                return Err(e);
+                return Err(IrohUpgradeErr::Other(e));
             }
         };
         let mut answer = Vec::new();
@@ -348,9 +404,10 @@ impl HubCarrier {
             stream.take(MAX_ADDR_BYTES as u64).read_to_end(&mut answer),
         )
         .await
-        .map_err(|_| "no iroh address in time".to_owned())?
-        .map_err(|e| format!("the iroh address: {e}"))?;
-        serde_json::from_slice(&answer).map_err(|e| format!("the iroh address: {e}"))
+        .map_err(|_| IrohUpgradeErr::Other("no iroh address in time".to_owned()))?
+        .map_err(|e| IrohUpgradeErr::Other(format!("the iroh address: {e}")))?;
+        serde_json::from_slice(&answer)
+            .map_err(|e| IrohUpgradeErr::Other(format!("the iroh address: {e}")))
     }
 
     /// Accept iroh connections from the person's other machines into [`super::Incoming`].

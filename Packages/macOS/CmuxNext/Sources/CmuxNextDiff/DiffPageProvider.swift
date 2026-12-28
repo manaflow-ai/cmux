@@ -1,4 +1,4 @@
-public import CmuxNextSettings
+public import CmuxNextPageContract
 public import CmuxNextAgentGit
 public import Foundation
 
@@ -55,7 +55,7 @@ public final class DiffPageProvider: PageProvider {
     /// Asks before Revert throws work away (DiffPageProvider+Revert.swift); nil reverts no file.
     public var confirmRevert: DiffRevertConfirming?
     /// Opens a pull request through this tab's existing external-link route.
-    public var onPullRequestOpened: ((URL) -> Void)? = { url in LinkRouter.shared.open(url) }
+    public var onPullRequestOpened: ((URL) -> Void)?
     /// The hunks Undo can put back, and the gesture the last revert spent.
     var revertState = DiffRevertState()
     /// Sessions of the current grant this tab named or was given, not closed yet.
@@ -83,16 +83,16 @@ public final class DiffPageProvider: PageProvider {
         let files: [JSONValue]
     }
 
-    private static let remoteHandshake: JSONValue = [
-        "type": "handshake", "value": ["protocolVersion": 1, "capabilities": ["session.fileContents"]],
-    ]
+    private static let remoteHandshake: JSONValue = ["type": "handshake", "value": ["protocolVersion": 1, "capabilities": ["session.fileContents"]]]
     private static let remoteFullFileContextLines = 100_000
 
     public init(ready: Task<DiffTabReady, any Error>?, sidecar: (any DiffSidecarRunning)?, languages: DiffLanguageFeed?,
          host: (any DiffTabHosting)? = nil, stores: DiffPageStores? = nil, git: (any DiffGitRunning)? = nil,
-         machine: String? = nil, chatPatch: Bool = false, lost: DiffTabLost? = nil) {
+         machine: String? = nil, chatPatch: Bool = false, lost: DiffTabLost? = nil,
+         onPullRequestOpened: ((URL) -> Void)? = nil) {
         self.chatPatch = chatPatch
         self.lost = lost
+        self.onPullRequestOpened = onPullRequestOpened
         self.ready = ready
         self.machine = machine
         self.stores = stores
@@ -391,75 +391,16 @@ public final class DiffPageProvider: PageProvider {
     }
 
     private static func isRepositoryPath(_ path: String) -> Bool {
-        !path.isEmpty && path.utf8.count <= 4096 && !path.hasPrefix("/") && !path.contains("\u{0}")
-            && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+        DiffPathValidator().isRepositoryPath(path)
     }
 
     private static func remoteSides(_ patch: String, status: String, contextLimit: Int) -> (old: String?, new: String?)? {
-        guard patch.contains("@@") else { return nil }
-        var old = "", new = ""
-        var inHunk = false
-        var expectedOld = 0, expectedNew = 0
-        var seenOld = 0, seenNew = 0
-        var leadingContext = 0, trailingContext = 0
-        var changed = false
-        for line in patch.split(separator: "\n", omittingEmptySubsequences: false) {
-            let text = String(line)
-            if text.hasPrefix("@@ ") {
-                if inHunk && (seenOld != expectedOld || seenNew != expectedNew) { return nil }
-                if inHunk && (leadingContext >= contextLimit || trailingContext >= contextLimit) { return nil }
-                guard let counts = hunkCounts(text) else { return nil }
-                expectedOld = counts.old
-                expectedNew = counts.new
-                seenOld = 0
-                seenNew = 0
-                leadingContext = 0
-                trailingContext = 0
-                changed = false
-                inHunk = true
-                continue
-            }
-            guard inHunk else { continue }
-            guard let first = line.first else { continue }
-            if first == "\\" { continue }
-            guard first == " " || first == "-" || first == "+" else { return nil }
-            let body = String(line.dropFirst()) + "\n"
-            switch first {
-            case " ":
-                seenOld += 1; seenNew += 1; old += body; new += body
-                if changed { trailingContext += 1 } else { leadingContext += 1 }
-            case "-":
-                seenOld += 1; old += body; changed = true; trailingContext = 0
-            case "+":
-                seenNew += 1; new += body; changed = true; trailingContext = 0
-            default: break
-            }
-        }
-        guard inHunk, seenOld == expectedOld, seenNew == expectedNew,
-              leadingContext < contextLimit, trailingContext < contextLimit else { return nil }
-        return (status == "added" || status == "untracked" ? nil : old,
-                status == "deleted" ? nil : new)
+        DiffUnifiedPatchEngine().remoteSides(patch, status: status, contextLimit: contextLimit)
     }
 
     /// The counts in a `@@ -a,b +c,d @@` header; nil when it has no two ranges (a remote patch is untrusted).
     static func hunkCounts(_ header: String) -> (old: Int, new: Int)? {
-        guard let start = header.index(header.startIndex, offsetBy: 3, limitedBy: header.endIndex),
-              let end = header[start...].range(of: " @@") else { return nil }
-        let ranges = header[start..<end.lowerBound]
-            .split(separator: " ")
-        guard ranges.count >= 2,
-              let old = hunkCount(ranges[0], prefix: "-"),
-              let new = hunkCount(ranges[1], prefix: "+") else { return nil }
-        return (old, new)
-    }
-
-    private static func hunkCount(_ range: Substring, prefix: Character) -> Int? {
-        guard range.first == prefix else { return nil }
-        let value = range.dropFirst().split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let start = Int(value[0]), start >= 0 else { return nil }
-        guard value.count == 2 else { return 1 }
-        guard let count = Int(value[1]), count >= 0 else { return nil }
-        return count
+        DiffUnifiedPatchEngine().hunkCounts(header)
     }
 
     /// Writes the tab's turn patch (``DiffTurnPatch``) from the session host's

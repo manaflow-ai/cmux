@@ -1,4 +1,3 @@
-#if os(iOS)
 import CmuxMobileSupport
 import Testing
 
@@ -38,4 +37,3 @@ struct MenuSnapshotTests {
         #expect(snapshot.model == [])
     }
 }
-#endif

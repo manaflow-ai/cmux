@@ -292,12 +292,12 @@ pub struct SessionMeta {
     /// Claude Code's `rate_limit_event`; none from any other harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_limits: Option<Value>,
-    /// The agent's newest `available_commands_update` (its slash commands), so
-    /// opening a chat names them without reading its log back to the start,
-    /// where an agent lists them once (perf100). Kept in `session.parts.json`, not
-    /// `session.json` (`store/meta_parts.rs`): every other metadata save leaves it unwritten.
-    #[serde(default, skip_serializing_if = "meta_parts::skip_commands")]
-    pub available_commands: Option<SharedValue>,
+    #[serde(
+        default,
+        skip_serializing_if = "meta_parts::skip_commands",
+        deserialize_with = "super::CompactJson::deserialize_opt_interned"
+    )]
+    pub available_commands: Option<CompactJson>,
     /// Last goal reported by the harness. Codex owns its persistence and continuation.
     #[serde(
         default,
@@ -699,40 +699,7 @@ pub struct StartLevel {
     pub level: u32,
 }
 
-/// Who created a session (`hub/created_by.rs`), the shape cmux-tui's
-/// `workspace.create {created_by}` takes.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-pub struct CreatedBy {
-    pub kind: CreatorKind,
-    /// The cmux workspace it was created from (lowercase UUID): the agent session's
-    /// workspace for an agent, else the one the create named.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<String>,
-    /// The acpmux session whose agent created it; only for `agent`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session: Option<String>,
-    /// For a `script`: the program that ran the create, as this machine's kernel shows the unix
-    /// socket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a
-    /// send's): `backup.py`, `rotate.py`. Provenance only, never proof.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub by: Option<String>,
-    /// For a `script`: the service-manager job that started it, a launchd label
-    /// (`com.example.backup`) or a systemd unit (`backup.service`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub via: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum CreatorKind {
-    /// This host's app, or a connection that proved it is the person.
-    Person,
-    /// An agent session: its shell's `acpmux new` (a proven caller token) or its
-    /// `start_session` tool.
-    Agent,
-    /// Any other client: a script or the CLI outside a chat.
-    Script,
-}
+pub use super::created_by::{CreatedBy, CreatorKind};
 
 /// A sub-session's place in its family (`hub/subsessions.rs`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

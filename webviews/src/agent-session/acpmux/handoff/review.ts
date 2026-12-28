@@ -1,3 +1,4 @@
+import { utf8Encoder } from "../../../ui/utf8";
 import type { Enforcement } from "./protocol";
 import { formatHandoff, handoffStrings, type HandoffStrings } from "./strings";
 export type HandoffReviewInput = {
@@ -6,6 +7,8 @@ export type HandoffReviewInput = {
   approvedMemoryReferences: string[];
   revision?: number;
 };
+const reviewUtf8 = utf8Encoder;
+
 function hasControlCharacters(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
@@ -31,7 +34,7 @@ export function reviewedContinuation(
     ),
   ];
   if (!capsule.trim()) throw new Error(strings.reviewContext);
-  if (new TextEncoder().encode(capsule).length > maxBytes)
+  if (capsule.length > maxBytes || (capsule.length * 3 > maxBytes && reviewUtf8.encode(capsule).byteLength > maxBytes))
     throw new Error(formatHandoff(strings.tooLarge, String(maxBytes)));
   if (!reference || !checkpointConfirmed) throw new Error(strings.saveCheckpoint);
   if (reference.length > 2048 || hasControlCharacters(reference)) throw new Error(strings.checkpointSingle);

@@ -16,7 +16,7 @@
 // The functions are for what runs after a render (events, effects, a menu opening): a function the
 // part calls while it renders reads what its parent had then, so the part must not take one whose
 // result can change without the rest of its props changing (`eager` below).
-import { createElement, isValidElement, useRef, useState, type ReactElement } from "react";
+import { createElement, isValidElement, useState, type ReactElement } from "react";
 
 type Fn = (...args: unknown[]) => unknown;
 type Path = readonly (string | number)[];
@@ -208,14 +208,23 @@ function sameFields(a: Record<string, unknown>, b: Record<string, unknown>): boo
 /// handed over the same way, so the component renders again when that result changes. `owner` is
 /// whose props these are (the chat): when it changes every value is new, and the functions handed
 /// out before keep calling the old owner's.
+function createStabilizerHolder() {
+  let held: { owner: unknown; stabilizer: Stabilizer } | undefined;
+  return {
+    forOwner(owner: unknown): Stabilizer {
+      if (!held || !Object.is(held.owner, owner)) held = { owner, stabilizer: new Stabilizer() };
+      return held.stabilizer;
+    },
+  };
+}
+
 export function useStableProps<P extends object>(
   props: P,
   eager?: { [K in keyof P]?: readonly unknown[][] },
   owner?: unknown,
 ): P {
-  const held = useRef<{ owner: unknown; stabilizer: Stabilizer } | undefined>(undefined);
-  if (!held.current || !Object.is(held.current.owner, owner)) held.current = { owner, stabilizer: new Stabilizer() };
-  const stabilizer = held.current.stabilizer;
+  const [holder] = useState(createStabilizerHolder);
+  const stabilizer = holder.forOwner(owner);
   const root: Record<string, unknown> = { ...(props as Record<string, unknown>) };
   const results: Record<string, unknown[]> = {};
   for (const [name, calls] of Object.entries(eager ?? {}) as [string, unknown[][] | undefined][]) {

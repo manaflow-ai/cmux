@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from "react";
 import { CheckpointClient, type CheckpointClientOptions, type CheckpointClientState, type Request } from "./client";
 import type { CheckpointTarget } from "./protocol";
 import { CheckpointReview } from "./Review";
 import type { CheckpointStrings } from "./strings";
+import { useSessionScopedState } from "../useSessionScopedState";
 
 /** The client state's fields the pane reads (the rest, `target` and `capabilities`, only the client does). */
 const REVIEW_FIELDS = ["supported", "error", "record", "list", "busy", "pending"] as const;
@@ -46,16 +47,27 @@ export function useCheckpoints({
     return kept;
   }, [client]);
   const state = useSyncExternalStore(subscribe, read);
-  const [open, setOpen] = useState(false);
-  const [copyError, setCopyError] = useState(false);
   const cwd = target?.cwd;
   const sessionId = target?.sessionId;
   const hostKind = target?.hostKind;
   const currentTarget = useMemo(() => (cwd ? { cwd, sessionId, hostKind } : undefined), [cwd, sessionId, hostKind]);
+  const targetKey = currentTarget
+    ? `${currentTarget.cwd}\0${currentTarget.sessionId ?? ""}\0${currentTarget.hostKind ?? ""}`
+    : "";
+  const [open, setOpen] = useSessionScopedState(targetKey, false);
+  const [copyError, setCopyError] = useSessionScopedState(targetKey, false);
+  const mountedRef = useRef(true);
+  const copySeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      copySeqRef.current += 1;
+    };
+  }, []);
   useEffect(() => {
     client.select(currentTarget);
-    setOpen(false);
-    setCopyError(false);
+    copySeqRef.current += 1;
   }, [client, currentTarget]);
   // Mount and reconnect are the only capability reads. There is no catalog fetch or polling.
   useEffect(() => {
@@ -64,10 +76,13 @@ export function useCheckpoints({
   }, [client, online]);
   const supported = state.supported && online && !!currentTarget?.cwd && currentTarget.hostKind !== "cloud";
   const valid = useRef(supported);
-  valid.current = supported;
+  useLayoutEffect(() => {
+    valid.current = supported;
+  }, [supported]);
   const ignore = (promise: Promise<unknown>) => void promise.catch(() => undefined);
   const show = useCallback(() => {
     if (!valid.current || !client.beginReview()) return;
+    copySeqRef.current += 1;
     setOpen(true);
     setCopyError(false);
     ignore(
@@ -77,7 +92,7 @@ export function useCheckpoints({
           await client.list({ include_candidates: true });
       })(),
     );
-  }, [client]);
+  }, [client, setCopyError, setOpen]);
   const error = state.error;
   const message = copyError
     ? strings.failed
@@ -103,7 +118,11 @@ export function useCheckpoints({
         error={message}
         strings={strings}
         variant={variant}
-        onCancel={() => setOpen(false)}
+        onCancel={() => {
+          copySeqRef.current += 1;
+          setOpen(false);
+          setCopyError(false);
+        }}
         onRefresh={() => ignore(client.list({ include_candidates: true }))}
         onRetry={() => ignore(client.retry())}
         onCreate={(paths) => {
@@ -127,14 +146,18 @@ export function useCheckpoints({
           )
         }
         onRelease={(record, pinId) => ignore(client.unpin({ checkpoint_id: record.checkpoint_id, pin_id: pinId }))}
-        onCopy={async (record) => {
+        onCopy={(record) => {
+          const seq = ++copySeqRef.current;
           setCopyError(false);
-          try {
-            await navigator.clipboard.writeText(record.ref);
-          } catch (error) {
-            setCopyError(true);
-            throw error;
+          const clipboard = navigator.clipboard;
+          if (!clipboard?.writeText) {
+            if (mountedRef.current && copySeqRef.current === seq) setCopyError(true);
+            return Promise.reject(new Error("Clipboard unavailable"));
           }
+          return clipboard.writeText(record.ref).catch((error) => {
+            if (mountedRef.current && copySeqRef.current === seq) setCopyError(true);
+            throw error;
+          });
         }}
       />
     ) : null;

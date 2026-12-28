@@ -213,12 +213,16 @@ pub(super) const GUARD_BINDING: &str = "__cmuxPageClipboard";
 
 /// js/page-clipboard.js, called with a `post` that hands `{ items }` to the
 /// binding (taken off the page's global before any page script runs).
+static PAGE_CLIPBOARD_JS: cmux_embed::PackedStr =
+    cmux_embed::packed_str!(include_str!("../../js/page-clipboard.js"));
+
 static GUARD_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let page_clipboard = PAGE_CLIPBOARD_JS.inflate();
     format!(
         "(() => {{ const g = globalThis; const send = g.{GUARD_BINDING}; if (typeof send !== 'function') return; \
          try {{ delete g.{GUARD_BINDING}; }} catch {{}} \
          ({})((payload) => {{ send(JSON.stringify(payload)); return Promise.resolve(); }}); }})();",
-        include_str!("../../js/page-clipboard.js").trim().trim_end_matches(';')
+        page_clipboard.trim().trim_end_matches(';')
     )
 });
 

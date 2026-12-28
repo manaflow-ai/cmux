@@ -23,7 +23,7 @@
 /// Total bytes kept, all chats (visible tab).
 export const SEALED_PAGES_MAX_BYTES = 16 * 1024 * 1024;
 /// Total bytes kept while a tab is hidden (active chat only).
-export const HIDDEN_SEALED_PAGES_MAX_BYTES = 4 * 1024 * 1024;
+export const HIDDEN_SEALED_PAGES_MAX_BYTES = 1 * 1024 * 1024;
 /// A page larger than this is not kept (one huge page would push out many small ones).
 export const SEALED_PAGE_MAX_BYTES = 4 * 1024 * 1024;
 

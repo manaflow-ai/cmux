@@ -13,8 +13,8 @@ extension AgentTabStore {
         let toggles = AgentChatSplitToggles(), pullRequest = AgentChatPullRequest()
         let watch = AgentChatHeaderWatch(state: { [weak self] in
             guard let self else { return AgentPaneHeaderState() }
-            let chat = resolve(provisional, machine: scoped.machine)
-            return toggles.headerState(chat: chat, store: record(for: resolvedKey(scoped))?.store, pullRequest: gitLinkScoped?(resolvedKey(scoped))?.isLocal == true ? pullRequest : nil)
+            let chat = resolve(provisional, machine: scoped.machine), key = resolvedKey(scoped)
+            var state = toggles.headerState(chat: chat, store: record(for: key)?.store, pullRequest: gitLinkScoped?(key)?.isLocal == true ? pullRequest : nil); state.moveTargets = machineTargets(key); return state
         }, push: { [weak self] state in
             guard let view = self?.existingView(provisional, machine: scoped.machine) else { return }
             AgentPaneHeaderState.push(state, to: view)

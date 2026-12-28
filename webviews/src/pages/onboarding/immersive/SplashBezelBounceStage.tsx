@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../../../ui/mediaQuery";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import type { Strings } from "../../shared/i18n";
@@ -451,8 +452,7 @@ export function SplashBezelBounceStage({
   // Starts IMMEDIATELY at t = 0ms on the dark studio backdrop so the `cmux welcome` intro and
   // particle break-apart run while the hidden real 3-pane `webapp` window prepares in RAM.
   useEffect(() => {
-    const reducedMotion =
-      typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reducedMotion = typeof window !== "undefined" && prefersReducedMotion(window);
     const curLayout = layoutRef.current;
     const r = curLayout.introBox;
     const win = curLayout.window;

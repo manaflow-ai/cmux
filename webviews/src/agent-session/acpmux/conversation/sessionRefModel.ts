@@ -4,6 +4,7 @@ import { useTranscriptReadOnly } from "./readOnly";
 import { openSessionAttributes } from "./menuParts";
 import {
   agentRef,
+  canSpeculateNameRef,
   knownSessionRef,
   resolveSessionRef,
   sessionRefsResolve,
@@ -23,6 +24,12 @@ export function useSessionRef(query: string | undefined, byName: boolean): Sessi
   const readKnown = () => (query ? knownSessionRef(query) : null);
   const known = useSyncExternalStore(subscribeSessionRefs, readKnown, readKnown);
   return listed ? { sessionId: listed } : known;
+}
+
+/// Whether `query` (`HOST/NAME` inline code) should be speculatively resolved on idle.
+export function useCanSpeculateNameRef(query: string | undefined): boolean {
+  const read = () => (query ? canSpeculateNameRef(query) : false);
+  return useSyncExternalStore(subscribeSessionRefs, read, read);
 }
 
 /// The handlers that make an agent link open the reader's own session (`target` resolved, or

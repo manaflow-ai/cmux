@@ -55,7 +55,7 @@ where
         Err(e) => return error_result(e),
     };
     let listing = params.get("list").is_some();
-    match tokio::time::timeout(READ_TIMEOUT, read(params)).await {
+    match crate::timeout(READ_TIMEOUT, read(params)).await {
         Ok(Ok(reply)) if listing => {
             let lines = crate::cli::run::sent_list_lines(&reply, crate::store::now_ms());
             ok(lines.join("\n"), reply)

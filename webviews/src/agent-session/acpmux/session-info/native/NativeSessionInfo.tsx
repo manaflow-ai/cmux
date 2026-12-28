@@ -11,6 +11,7 @@ import { OpenBackgroundTasks } from "../../backgroundTasks/openBackgroundTasks";
 import { usePaneLanguage, useT } from "../../i18n";
 import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
 import type { AcpmuxRow } from "../../model";
+import { callNative } from "../../callNative";
 import { postNative } from "../../native";
 import { screenSharingKind, useScreenSharing } from "../screenSharing";
 import { opensProcessTerminal } from "../../processTerminal";
@@ -73,7 +74,7 @@ import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
 import { useMachineRefresh } from "../../environmentPickerModel";
 import { SESSION_INFO_MACHINE_MOVES, sessionInfoMachineSource } from "../environmentSectionModel";
-import { useHeaderState } from "../../header/headerState";
+import { setHeaderState, useHeaderState } from "../../header/headerState";
 import { offloadReasonsOf } from "../../environments";
 import { machineChipActions } from "../../machine/machineChipActions";
 import { machineWhere } from "../../machine/machineChipModel";
@@ -369,8 +370,20 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
   const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
+  useEffect(() => {
+    if (!shown || !sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return;
+    let cancelled = false;
+    void callNative("pane.tabState", { refresh: true }).then(
+      (state) => {
+        if (!cancelled) setHeaderState(state);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [shown, sessionForMenu]);
   const machineMenu = useMemo(() => {
-    // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
     if (!sessionForMenu || !SESSION_INFO_MACHINE_MOVES) return undefined;
     const place = v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
     const offloads = offloadsOf(header.moves);
@@ -382,9 +395,11 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     return machineMenuEntries(
       {
         onCloud: where.kind === "cloud",
+        where,
         place,
         offloads,
         offloadReasons: offloadReasonsOf(offloads, header.moveReasons),
+        targets: header.moveTargets,
         actions: machineChipActions(sessionForMenu, moves.move, moves.moveTo, say),
         ...(props.machineName ? { localName: props.machineName } : {}),
         ...(cloud?.modes?.length
@@ -398,6 +413,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     v2Place,
     header.moves,
     header.moveReasons,
+    header.moveTargets,
     props.cloud,
     machineNow.kind,
     machineNow.name,

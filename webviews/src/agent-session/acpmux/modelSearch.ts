@@ -489,8 +489,12 @@ const harnessPartsCache = new Map<string, readonly string[]>();
 const UNICODE_WORDS_RE = /[\p{L}\p{N}]+/gu;
 
 function harnessParts(name: string): readonly string[] {
-  let parts = harnessPartsCache.get(name);
-  if (parts) return parts;
+  const hit = harnessPartsCache.get(name);
+  if (hit) {
+    harnessPartsCache.delete(name);
+    harnessPartsCache.set(name, hit);
+    return hit;
+  }
   const len = name.length;
   let hasNonAscii = false;
   const list: string[] = [];
@@ -500,8 +504,7 @@ function harnessParts(name: string): readonly string[] {
       hasNonAscii = true;
       break;
     }
-    const isAlnum = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57);
-    if (!isAlnum) {
+    if (!((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57))) {
       i += 1;
       continue;
     }
@@ -514,22 +517,17 @@ function harnessParts(name: string): readonly string[] {
         hasNonAscii = true;
         break;
       }
-      if (ch >= 97 && ch <= 122) {
-        i += 1;
-      } else if (ch >= 65 && ch <= 90) {
+      if ((ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57)) i += 1;
+      else if (ch >= 65 && ch <= 90) {
         hasUpper = true;
         i += 1;
-      } else if (ch >= 48 && ch <= 57) {
-        i += 1;
-      } else {
-        break;
-      }
+      } else break;
     }
     if (hasNonAscii) break;
     const token = name.slice(start, i);
     list.push(hasUpper ? token.toLowerCase() : token);
   }
-  parts = hasNonAscii ? (name.toLowerCase().match(UNICODE_WORDS_RE) ?? []) : list;
+  const parts = hasNonAscii ? (name.toLowerCase().match(UNICODE_WORDS_RE) ?? []) : list;
   if (harnessPartsCache.size >= HARNESS_PARTS_CAP) harnessPartsCache.delete(harnessPartsCache.keys().next().value!);
   harnessPartsCache.set(name, parts);
   return parts;

@@ -112,17 +112,52 @@ export function CopyVersion({
   children: string;
 }) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const mounted = useRef(true);
+  const copySeq = useRef(0);
+  const onCopiedRef = useRef(onCopied);
+  useLayoutEffect(() => {
+    onCopiedRef.current = onCopied;
+  }, [onCopied]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      copySeq.current += 1;
+      clearTimeout(timer.current);
+      timer.current = undefined;
+    };
+  }, []);
+  const prevVersion = useRef(version);
+  useEffect(() => {
+    if (prevVersion.current === version) return;
+    prevVersion.current = version;
+    copySeq.current += 1;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+    onCopiedRef.current(false);
+  }, [version]);
   const copy = (event: MouseEvent) => {
     // A pointer click that ends a selection drag selects; Return or Space (detail 0) always copies.
     if (event.detail !== 0 && globalThis.getSelection?.()?.isCollapsed === false) return;
+    const seq = ++copySeq.current;
     void copyVersion(version).then(
       () => {
-        onCopied(true);
+        if (!mounted.current || copySeq.current !== seq) return;
+        onCopiedRef.current(true);
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => onCopied(false), COPIED_MS);
+        const handle = setTimeout(() => {
+          if (timer.current !== handle) return;
+          timer.current = undefined;
+          if (mounted.current) onCopiedRef.current(false);
+        }, COPIED_MS);
+        timer.current = handle;
       },
-      () => undefined,
+      () => {
+        if (!mounted.current || copySeq.current !== seq) return;
+        clearTimeout(timer.current);
+        timer.current = undefined;
+        onCopiedRef.current(false);
+      },
     );
   };
   return (
@@ -657,7 +692,18 @@ function useHoverPreview({
     // card, so the key never passes through it (review F2 of #37615).
     const doc = element.ownerDocument;
     const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || !isOpen.current) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        !isOpen.current
+      )
+        return;
       event.preventDefault();
       intent.current?.close();
     };
@@ -739,7 +785,18 @@ export function UpdateReadyHighlights({
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       const list = scroller.current;
-      if (!list || event.defaultPrevented || event.target !== list.ownerDocument.body) return;
+      if (
+        !list ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey ||
+        event.target !== list.ownerDocument.body
+      )
+        return;
       const step = SCROLL_KEYS[event.key];
       if (step === undefined) return;
       event.preventDefault();

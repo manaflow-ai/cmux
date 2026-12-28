@@ -266,11 +266,8 @@ impl Scope {
         })
     }
 
-    fn spawn_as<F>(&self, name: TaskName, future: F) -> JoinHandle<F::Output>
-    where
-        F: Future + Send + 'static,
-        F::Output: Send + 'static,
-    {
+    #[inline(never)]
+    fn prepare_spawn(&self, name: TaskName) -> (u64, Vec<Arc<Live>>, Running, Arc<str>) {
         let id = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
         let mut tables = vec![self.live.clone()];
         tables.extend(self.ancestors.iter().map(|(_, live)| live.clone()));
@@ -282,19 +279,33 @@ impl Scope {
             tables: tables.clone(),
             _ancestors: self.ancestors.iter().map(|(tracker, _)| tracker.token()).collect(),
         };
+        let label: Arc<str> = Arc::from(name.to_string());
+        (id, tables, running, label)
+    }
+
+    #[inline(never)]
+    fn finish_spawn(tables: Vec<Arc<Live>>, id: u64, abort: &AbortHandle) {
+        for table in &tables {
+            table.fill_in(id, abort);
+        }
+    }
+
+    fn spawn_as<F>(&self, name: TaskName, future: F) -> JoinHandle<F::Output>
+    where
+        F: Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        let (id, tables, running, label) = self.prepare_spawn(name);
         // The task knows its own id: a task that holds the last handle of its owner drops the
         // owner, and this scope, as it ends, and that drop leaves the task itself out.
         // Named while polled: a stall watch reads which task a stuck thread is inside
         // (`polling.rs`).
-        let label: Arc<str> = Arc::from(name.to_string());
         let handle = self.tracker.spawn(CURRENT_TASK.scope(id, async move {
             let _running = running;
             polling::named(label, future).await
         }));
         let abort = handle.abort_handle();
-        for table in &tables {
-            table.fill_in(id, &abort);
-        }
+        Self::finish_spawn(tables, id, &abort);
         handle
     }
 

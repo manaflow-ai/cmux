@@ -10,7 +10,7 @@
 // command or details it asks about; the first such row also takes the permission shortcuts (⌥⌘1,
 // ⌥⌘3) unless the home's own chat shows a card that takes them. A refused answer says so on its
 // row, and the row answers again.
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useLayoutEffect } from "react";
 import { useStableCallback } from "./stableCallback";
 
 import { SessionMark } from "../shared/AgentMark";
@@ -210,7 +210,9 @@ const InboxRow = memo(function InboxRow({
   const denyShortcut = useShortcut(SHORTCUT_ACTIONS.permissionDeny);
   // The app's permission shortcuts arrive as page events; read the row's answer at the key.
   const onKey = useRef<(choice?: NeedsYouAnswer) => void>(() => undefined);
-  onKey.current = (choice) => choice && answer(choice);
+  useLayoutEffect(() => {
+    onKey.current = (choice) => choice && answer(choice);
+  });
   useEffect(() => {
     if (!keyed) return;
     const events = [

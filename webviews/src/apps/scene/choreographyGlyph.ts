@@ -4,6 +4,7 @@
 // only while some glyph is on screen, the page is visible and motion is full; Reduce Motion, calm motion
 // and `ui.animationSpeed: off` hold the glyph on its still (the first frame of what would play).
 // The scene's `Particles` node (SceneChoreography.tsx) and any other web surface mount it the same way.
+import { getMediaQuery, REDUCED_MOTION_QUERY } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
 import { onPageVisibilityChange } from "../../ui/visibleInterval";
 import { observeElementIntersection } from "../../ui/sharedIntersectionObserver";
@@ -97,7 +98,7 @@ function watchSwitches(doc: Document): void {
   if (!view) return;
   const again = () => recheck(doc);
   const stopSwitches = observeRootAttributes(doc, ["data-cmux-motion", "data-agent-motion", "style"], again);
-  const reduced = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const reduced = getMediaQuery(REDUCED_MOTION_QUERY, view);
   reduced?.addEventListener?.("change", again);
   const stopVisibility = onPageVisibilityChange(again, doc);
   watching = {

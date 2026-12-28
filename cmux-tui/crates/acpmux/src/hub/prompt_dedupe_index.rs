@@ -387,6 +387,16 @@ impl PromptDedupeIndex {
     /// participating in `prompt_id`. Returns `None` if historical records at or below
     /// `window_floor_seq` (or an unreadable head) may participate so the caller runs its
     /// exact `Store::scan_kinds_keyed` fallback.
+    fn may_fallback_to_disk(&self, prompt_id: &str) -> bool {
+        if self.has_unread || self.older_prompts.contains(&id_fingerprint(prompt_id)) {
+            return true;
+        }
+        if !self.by_prompt.contains_key(prompt_id) && !self.by_name.contains_key(prompt_id) {
+            return false;
+        }
+        self.records_for(prompt_id, DEDUPE_KINDS).is_none()
+    }
+
     fn records_for(&self, prompt_id: &str, kinds: &[&str]) -> Option<Vec<EventRecord>> {
         if self.has_unread || self.older_prompts.contains(&id_fingerprint(prompt_id)) {
             return None;
@@ -693,6 +703,21 @@ impl Hub {
         let guard = session.prompt_index.lock().unwrap_or_else(|e| e.into_inner());
         let index = guard.as_ref()?;
         index.stored_turn_result(turn_id)
+    }
+
+    /// Whether durable resend dedupe for `prompt_id` may touch disk (either because the
+    /// session's dedupe index is not loaded yet or because `prompt_id` may join historical
+    /// records below the recent in-memory window).
+    pub(super) fn prompt_dedupe_may_scan_disk(&self, session: &Session, prompt_id: &str) -> bool {
+        let guard = match session.prompt_index.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return true,
+        };
+        let Some(index) = guard.as_ref() else {
+            return true;
+        };
+        index.may_fallback_to_disk(prompt_id)
     }
 
     pub(super) fn prompt_dedupe_records(

@@ -67,7 +67,7 @@ final class DiffPageService: InternalPageProvider {
     private lazy var recentsStore = DiffRecents(url: DiffRecents.standardURL(launch: services.environment.launch))
     private(set) lazy var patchStore = DiffChatPatchStore(folder: DiffChatPatchStore.standardURL(recents: recentsStore.url)) // chat patches kept (#76283)
     /// Prefs (`diff.*` settings) and viewed marks (next to the recents), shared by every tab.
-    private lazy var stores = DiffPageStores(prefs: SettingsDiffPrefs { [weak services] in services?.settings },
+    private lazy var stores = DiffPageStores(prefs: SettingsDiffPrefs { [weak services] in services?.settings.map { SettingsDiffAccess($0) } },
                                              viewed: DiffViewedFiles(url: DiffViewedFiles.standardURL(recents: recentsStore.url)))
     /// The diff page draws at the display's full rate (120 Hz), as the agent pane does, not
     /// WebKit's default nearest 60 fps.
@@ -416,7 +416,7 @@ final class DiffPageService: InternalPageProvider {
         let chat = tab.route?.isChatPatch == true && lost == nil // a lost one takes a dropped folder like any empty tab
         let tabGit: (any DiffGitRunning)? = chat ? nil : tab.gitLink.map { DiffAgentGit(link: $0, local: .live) } ?? diffGit
         let provider = DiffPageProvider(ready: ready, sidecar: chat ? nil : tabRuntime.sidecar, languages: tabRuntime.languages, host: host,
-                                        stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost)
+                                        stores: stores, git: tabGit, machine: (tab.machine ?? remoteDaemon(for: tab.gitLink)).map { machineName($0) }, chatPatch: chat, lost: lost, onPullRequestOpened: { LinkRouter.shared.open($0) })
         let native = AppPageNativeProvider(services: services, page: .diff)
         // The page keeps its annotations of selected code until its send dock sends them (ViewerSendPageProvider).
         let send = services.agentTabs.paneShared.viewerAnnotations.map {

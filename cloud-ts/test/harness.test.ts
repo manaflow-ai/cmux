@@ -364,7 +364,7 @@ test("a turn's thinking, plan, tool calls with diff and terminal output, subagen
     { t: "raw", kind: "_fake/notice", data: { sessionId: expect.any(String), note: "kept" } },
   ]);
   expect(said(evs)).toBe("rich done");
-  expect(evs.at(-2)).toEqual({ t: "turn_end", stop: "end_turn" });
+  expect(evs.at(-2)).toEqual({ t: "turn_end", id: of(evs, "turn_start")[0]!.id, stop: "end_turn" });
   expect(evs.at(-1)).toEqual({ t: "status", status: "idle" });
 });
 
@@ -455,7 +455,7 @@ test("an adapter's error reaches the chat with its readable reason", async () =>
   const s = await open(makeHost());
   const evs = await turn(s, "!fail");
   expect(of(evs, "error")).toEqual([{ t: "error", message: "usage limit reached" }]);
-  expect(of(evs, "turn_end")).toEqual([{ t: "turn_end", stop: "error" }]);
+  expect(of(evs, "turn_end")).toEqual([{ t: "turn_end", id: of(evs, "turn_start")[0]!.id, stop: "error" }]);
 });
 
 // ---------- cancel, queue, steering ----------
@@ -466,7 +466,7 @@ test("cancel stops the running turn", async () => {
   await until(() => said(s.evs).includes("tick1"));
   s.session.cancel();
   await running;
-  expect(of(s.evs, "turn_end")).toEqual([{ t: "turn_end", stop: "cancelled" }]);
+  expect(of(s.evs, "turn_end")).toEqual([{ t: "turn_end", id: of(s.evs, "turn_start")[0]!.id, stop: "cancelled" }]);
   expect(said(s.evs)).not.toContain("tick399");
 });
 
@@ -482,6 +482,7 @@ test("prompts sent during a turn queue behind it, run in order, and can be dropp
   expect(of(s.evs, "queue").at(-1)!.items.map((i) => i.id)).toEqual(["p2", "p4"]);
   await running;
   expect(of(s.evs, "turn_start").map((e) => e.id)).toEqual(["p1", "p2", "p4"]);
+  expect(of(s.evs, "turn_end").map((e) => e.id)).toEqual(["p1", "p2", "p4"]);
   expect(of(s.evs, "turn_end").map((e) => e.stop)).toEqual(["end_turn", "end_turn", "end_turn"]);
   expect(of(s.evs, "error")).toEqual([]); // the agent never saw two turns at once
   expect(said(s.evs)).toEndWith("secondfourth");
@@ -496,7 +497,7 @@ test("prompts sent during a turn queue behind it, run in order, and can be dropp
   s.session.cancel();
   await again;
   expect(said(s.evs)).not.toContain("never");
-  expect(of(s.evs.slice(from), "turn_end")).toEqual([{ t: "turn_end", stop: "cancelled" }]);
+  expect(of(s.evs.slice(from), "turn_end")).toEqual([{ t: "turn_end", id: of(s.evs.slice(from), "turn_start")[0]!.id, stop: "cancelled" }]);
 });
 
 test("a cancel that arrives before the prompt reached the agent still stops that turn", async () => {
@@ -504,7 +505,7 @@ test("a cancel that arrives before the prompt reached the agent still stops that
   const running = s.session.prompt("!slow 400");
   s.session.cancel(); // same tick: the prompt request has not been written yet
   await running;
-  expect(of(s.evs, "turn_end")).toEqual([{ t: "turn_end", stop: "cancelled" }]);
+  expect(of(s.evs, "turn_end")).toEqual([{ t: "turn_end", id: of(s.evs, "turn_start")[0]!.id, stop: "cancelled" }]);
   expect(said(s.evs)).toBe("");
   expect(said(await turn(s, "still works"))).toBe("still works");
 });
@@ -539,7 +540,7 @@ test("after the agent process crashes, the next prompt loads the session again w
   await turn(s, "remember this");
   const crash = await turn(s, "!crash");
   expect(of(crash, "error")).toEqual([{ t: "error", message: "agent process exited" }]);
-  expect(of(crash, "turn_end")).toEqual([{ t: "turn_end", stop: "error" }]);
+  expect(of(crash, "turn_end")).toEqual([{ t: "turn_end", id: of(crash, "turn_start")[0]!.id, stop: "error" }]);
   const evs = await turn(s, "!history");
   expect(of(evs, "resumed")).toEqual([{ t: "resumed", how: "load", reason: "the agent process exited" }]);
   expect(said(evs)).toBe("history=2"); // the agent still has the earlier prompts

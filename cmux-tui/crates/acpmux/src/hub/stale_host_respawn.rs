@@ -385,9 +385,7 @@ impl Hub {
                 .await
                 .unwrap_or(false)
         };
-        tokio::time::timeout(super::prompt_admission::ADMISSION_BOUND, restart)
-            .await
-            .unwrap_or(false)
+        crate::timeout(super::prompt_admission::ADMISSION_BOUND, restart).await.unwrap_or(false)
     }
 
     fn required_prompt_restart_eligible(&self, session: &Session, cancels: u64) -> bool {

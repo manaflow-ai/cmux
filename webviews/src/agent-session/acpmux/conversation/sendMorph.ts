@@ -532,7 +532,7 @@ class Flight {
     // Hidden under their copies until they land.
     for (const element of [bubble, ...this.copies.map((piece) => piece.target)]) if (element) this.hide(element);
     // The send motion's clock: the copies' progress each frame is its eased progress.
-    const easing = getComputedStyle(this.scroller).getPropertyValue("--agent-ease-send").trim() || MOTION_EASE_SEND;
+    const easing = motionToken(this.scroller, "--agent-ease-send") || MOTION_EASE_SEND;
     this.clock = this.layer.animate([], { duration: this.duration, easing });
     this.clock.oncancel = () => this.land();
     this.draw(0);

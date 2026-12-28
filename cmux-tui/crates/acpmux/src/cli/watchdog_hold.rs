@@ -17,7 +17,7 @@ pub(crate) const BOUND: Duration = Duration::from_millis(1_500);
 
 /// `acpmux daemon watchdog-hold [--json]`: the line is JSON either way, for the platform.
 pub async fn run() -> Result<()> {
-    let answer = tokio::time::timeout(BOUND, async {
+    let answer = crate::timeout(BOUND, async {
         let client = crate::daemon::connect(false).await?;
         client.request(method::MUX_WATCHDOG_HOLD, json!({})).await.map_err(|e| anyhow!("{e}"))
     })

@@ -25,14 +25,16 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Answer, answer, args};
+use super::{Answer, RawArgs, answer, args};
 
-pub(crate) fn handle(name: &str, a: &Value) -> Answer {
+pub(crate) fn handle_raw(name: &str, a: RawArgs<'_>) -> Answer {
     Some(match name {
         "normalizedDeviceId" => {
             args::<TextArgs>(a).and_then(|t| answer(&normalized_device_id(&t.text)))
         }
-        "deviceId" => args::<DeviceIdArgs>(a).map(|d| device_id_answer(&d.text, &d.devices)),
+        "deviceId" => {
+            args::<DeviceIdArgs>(a).and_then(|d| answer(&device_id_answer(&d.text, &d.devices)))
+        }
         "missingDevice" => args::<DevicesArgs>(a).and_then(|d| answer(&missing_device(&d.devices))),
         "unlistedName" => args::<UnlistedArgs>(a)
             .and_then(|u| answer(&unlisted_name(u.device.as_ref(), &u.devices))),
@@ -153,13 +155,15 @@ pub(crate) fn device_id(text: &str, devices: &[Device]) -> Result<String, Failur
             continue;
         }
         let matches: Vec<&Device> = devices.iter().filter(|d| key(&d.name) == wanted).collect();
-        if matches.len() == 1 {
-            return Ok(matches[0].id.clone());
+        if let [only] = matches.as_slice() {
+            return Ok(only.id.clone());
         }
         let live: Vec<&&Device> =
             matches.iter().filter(|d| d.online && d.mac_screen_shared).collect();
-        if matches.len() > 1 && live.len() == 1 {
-            return Ok(live[0].id.clone());
+        if matches.len() > 1
+            && let [only] = live.as_slice()
+        {
+            return Ok(only.id.clone());
         }
         if matches.len() > 1 {
             return Err(Failure {
@@ -515,6 +519,11 @@ struct ViewerArgs {
     pending: bool,
     #[serde(default)]
     streaming: bool,
+}
+
+#[cfg(test)]
+pub(crate) fn handle(name: &str, raw: &Value) -> Option<Result<Value, String>> {
+    super::handle_value(handle_raw(name, RawArgs::Value(raw)))
 }
 
 #[cfg(test)]

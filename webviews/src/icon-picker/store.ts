@@ -115,19 +115,45 @@ export const MIN_PITCH = 52;
 export const DEFAULT_CELL = 72;
 export const HEADER_SIZE = 34;
 
+const EMPTY_BOOST: ReadonlyMap<number, number> = new Map();
+const MAX_EMPTY_LAYOUT_CACHE = 4;
+
 type State = Pick<PickerSnapshot, "view" | "category" | "query" | "tone" | "active" | "reveal">;
+
+interface ComputeCache {
+  readonly category: string;
+  readonly query: string;
+  readonly tone: SkinTone;
+  readonly columns: number;
+  readonly cell: number;
+  readonly prefsVersion: number;
+  readonly layout: GridLayout<PickerCell>;
+  readonly categories: readonly CategoryOption[];
+}
+
+interface EmojiCellsCache {
+  readonly tone: SkinTone;
+  readonly cells: readonly PickerCell[];
+  byGroup?: Map<string, readonly PickerCell[]>;
+}
 
 export class PickerStore {
   private snapshot: PickerSnapshot;
   private readonly listeners = new Set<() => void>();
+  private readonly emojiGroupSet: ReadonlySet<string>;
   private emoji: readonly EmojiRecord[] = [];
   /** Emoji key -> position in `emoji`. */
   private readonly emojiPos = new Map<string, number>();
+  /** `record.index` -> position in `emoji` (-1 if excluded by maxEmojiVersion). */
+  private emojiPosByIndex = new Int32Array(0);
+  /** Pre-bucketed positions in `this.emoji` per group id. */
+  private readonly emojiGroupPositions = new Map<string, number[]>();
   private language?: string;
-  private emojiCells?: { tone: SkinTone; cells: readonly PickerCell[] };
+  private emojiCells?: EmojiCellsCache;
   private symbols: readonly SymbolItem[] = [];
   private symbolCells: readonly PickerCell[] = [];
-  private symbolByName = new Map<string, number>();
+  /** Built lazily on first symbol recent lookup (empty during catalog configure and search). */
+  private symbolByName: Map<string, number> | null = null;
   /** Shown system categories, in the system's order. */
   private symbolCategories: readonly SymbolCategory[] = [];
   /** Indices of names in no shown category (the last section). */
@@ -135,12 +161,21 @@ export class PickerStore {
   private memberSets = new Map<string, ReadonlySet<number>>();
   private prefs: PickerPrefs = EMPTY_PREFS;
   private prefsVersion = 0;
+  private catalogVersion = 0;
   private columns = MAX_COLUMNS;
   private cell = DEFAULT_CELL;
-  private cache?: { key: string; layout: GridLayout<PickerCell>; categories: readonly CategoryOption[] };
+  private cache?: ComputeCache;
+  private cachedCategories?: {
+    readonly catalogVersion: number;
+    readonly language: string | undefined;
+    readonly prefsVersion: number;
+    readonly options: readonly CategoryOption[];
+  };
+  private readonly emptyLayoutCache = new Map<string, GridLayout<PickerCell>>();
 
   constructor(private readonly options: PickerStoreOptions) {
     this.language = options.language;
+    this.emojiGroupSet = new Set(options.emoji.groups);
     this.load(options.symbols ?? [], options.maxEmojiVersion);
     this.snapshot = this.compute({ view: "grid", category: ALL_CATEGORIES, query: "", tone: 0, active: 0, reveal: 0 });
     const loaded = options.prefs?.load();
@@ -163,29 +198,105 @@ export class PickerStore {
   }
 
   private load(symbols: SymbolCatalog | readonly string[], maxEmojiVersion = Infinity) {
-    this.emoji = this.options.emoji.records.filter((record) => record.version <= maxEmojiVersion);
+    const allRecords = this.options.emoji.records;
+    const filteredEmoji: EmojiRecord[] = [];
     this.emojiPos.clear();
-    this.emoji.forEach((record, position) => this.emojiPos.set(`emoji:${record.emoji}`, position));
+    this.emojiGroupPositions.clear();
+    let maxRecordIndex = -1;
+    for (let i = 0; i < allRecords.length; i += 1) {
+      const record = allRecords[i]!;
+      if (record.version <= maxEmojiVersion) {
+        const position = filteredEmoji.length;
+        filteredEmoji.push(record);
+        this.emojiPos.set(`emoji:${record.emoji}`, position);
+        if (record.index > maxRecordIndex) maxRecordIndex = record.index;
+        let groupList = this.emojiGroupPositions.get(record.group);
+        if (!groupList) {
+          groupList = [];
+          this.emojiGroupPositions.set(record.group, groupList);
+        }
+        groupList.push(position);
+      }
+    }
+    this.emoji = filteredEmoji;
+    const posByIndex = new Int32Array(maxRecordIndex + 1);
+    posByIndex.fill(-1);
+    for (let position = 0; position < filteredEmoji.length; position += 1) {
+      posByIndex[filteredEmoji[position]!.index] = position;
+    }
+    this.emojiPosByIndex = posByIndex;
     this.emojiCells = undefined;
+
     const catalog = asCatalog(symbols);
-    const count = catalog.names.length;
-    this.symbols = symbolItems(catalog.names, catalog.keywords);
-    this.symbolByName = new Map(this.symbols.map((item) => [item.name, item.index]));
-    const valid = (members: readonly number[]) => members.filter((index) => index >= 0 && index < count);
+    const names = catalog.names;
+    const count = names.length;
+    this.symbols = symbolItems(names, catalog.keywords);
+    this.symbolByName = null;
+
     const categories = catalog.categories ?? [];
-    const multicolor = new Set(
-      valid(categories.find((category) => category.key === MULTICOLOR_CATEGORY)?.members ?? []),
-    );
-    this.symbolCells = this.symbols.map((item) => symbolCell(item.name, multicolor.has(item.index)));
-    this.symbolCategories = categories
-      .filter((category) => !HIDDEN_SYMBOL_CATEGORIES.has(category.key))
-      .map((category) => ({ ...category, members: valid(category.members) }))
-      .filter((category) => category.members.length > 0);
-    const placed = new Set(this.symbolCategories.flatMap((category) => category.members));
-    this.uncategorized = this.symbolCategories.length
-      ? [...Array(count).keys()].filter((index) => !placed.has(index))
-      : [];
+    const multicolorFlags = new Uint8Array(count);
+    for (let i = 0; i < categories.length; i += 1) {
+      const cat = categories[i]!;
+      if (cat.key === MULTICOLOR_CATEGORY) {
+        const members = cat.members;
+        for (let m = 0; m < members.length; m += 1) {
+          const idx = members[m]!;
+          if (idx >= 0 && idx < count) multicolorFlags[idx] = 1;
+        }
+        break;
+      }
+    }
+
+    const cells: PickerCell[] = [];
+    cells.length = count;
+    for (let i = 0; i < count; i += 1) {
+      cells[i] = symbolCell(names[i]!, multicolorFlags[i] === 1);
+    }
+    this.symbolCells = cells;
+
+    const placed = new Uint8Array(count);
+    const shownCategories: SymbolCategory[] = [];
+    for (let i = 0; i < categories.length; i += 1) {
+      const cat = categories[i]!;
+      if (HIDDEN_SYMBOL_CATEGORIES.has(cat.key)) continue;
+      const members = cat.members;
+      const mLen = members.length;
+      let allValid = true;
+      for (let m = 0; m < mLen; m += 1) {
+        const idx = members[m]!;
+        if (idx >= 0 && idx < count) {
+          placed[idx] = 1;
+        } else {
+          allValid = false;
+        }
+      }
+      if (allValid) {
+        if (mLen > 0) shownCategories.push(cat);
+      } else {
+        const filtered: number[] = [];
+        for (let m = 0; m < mLen; m += 1) {
+          const idx = members[m]!;
+          if (idx >= 0 && idx < count) filtered.push(idx);
+        }
+        if (filtered.length > 0) shownCategories.push({ ...cat, members: filtered });
+      }
+    }
+    this.symbolCategories = shownCategories;
+
+    if (shownCategories.length > 0) {
+      const uncategorized: number[] = [];
+      for (let i = 0; i < count; i += 1) {
+        if (placed[i] === 0) uncategorized.push(i);
+      }
+      this.uncategorized = uncategorized;
+    } else {
+      this.uncategorized = [];
+    }
+
     this.memberSets.clear();
+    this.catalogVersion += 1;
+    this.cachedCategories = undefined;
+    this.emptyLayoutCache.clear();
   }
 
   /**
@@ -203,6 +314,8 @@ export class PickerStore {
     this.language = language;
     this.emojiCells = undefined;
     this.cache = undefined;
+    this.cachedCategories = undefined;
+    this.emptyLayoutCache.clear();
     this.update({});
   }
 
@@ -276,7 +389,7 @@ export class PickerStore {
   pick(cell: PickerCell): IconValue {
     const position = this.emojiPos.get(cell.key);
     // Recents keep the base emoji; the tone applies when it shows.
-    const key = position === undefined ? cell.key : `emoji:${this.emoji[position].emoji}`;
+    const key = position === undefined ? cell.key : `emoji:${this.emoji[position]!.emoji}`;
     this.prefs = recordUse(this.prefs, key, this.now());
     this.prefsVersion++;
     this.options.prefs?.save(this.prefs);
@@ -320,9 +433,9 @@ export class PickerStore {
     if (sections.length === 0) return null;
     let current = 0;
     for (let index = 0; index < sections.length; index++) {
-      if (sections[index].first <= this.snapshot.active) current = index;
+      if (sections[index]!.first <= this.snapshot.active) current = index;
     }
-    const target = sections[Math.min(sections.length - 1, Math.max(0, current + step))];
+    const target = sections[Math.min(sections.length - 1, Math.max(0, current + step))]!;
     return this.jump(target.id);
   }
 
@@ -340,12 +453,47 @@ export class PickerStore {
 
   private compute(state: State): PickerSnapshot {
     // Moving the active cell reuses the grid; only category, query, tone, width or recents rebuild it.
-    const key = [state.category, state.query, state.tone, this.columns, this.cell, this.prefsVersion].join("\u0000");
-    if (this.cache?.key !== key) {
-      const layout = layoutGrid(this.sections(state), this.columns, { cell: this.cell, header: HEADER_SIZE });
-      this.cache = { key, layout, categories: this.categoryOptions() };
+    let cached = this.cache;
+    if (
+      !cached ||
+      cached.category !== state.category ||
+      cached.query !== state.query ||
+      cached.tone !== state.tone ||
+      cached.columns !== this.columns ||
+      cached.cell !== this.cell ||
+      cached.prefsVersion !== this.prefsVersion
+    ) {
+      const trimmed = state.query.trim();
+      let layout: GridLayout<PickerCell>;
+      if (trimmed.length === 0) {
+        const emptyKey = `${state.category}\u0000${state.tone}\u0000${this.columns}\u0000${this.cell}\u0000${this.prefsVersion}`;
+        const hit = this.emptyLayoutCache.get(emptyKey);
+        if (hit) {
+          layout = hit;
+        } else {
+          layout = layoutGrid(this.sections(state, trimmed), this.columns, { cell: this.cell, header: HEADER_SIZE });
+          if (this.emptyLayoutCache.size >= MAX_EMPTY_LAYOUT_CACHE) {
+            const oldest = this.emptyLayoutCache.keys().next().value;
+            if (oldest !== undefined) this.emptyLayoutCache.delete(oldest);
+          }
+          this.emptyLayoutCache.set(emptyKey, layout);
+        }
+      } else {
+        layout = layoutGrid(this.sections(state, trimmed), this.columns, { cell: this.cell, header: HEADER_SIZE });
+      }
+      cached = {
+        category: state.category,
+        query: state.query,
+        tone: state.tone,
+        columns: this.columns,
+        cell: this.cell,
+        prefsVersion: this.prefsVersion,
+        layout,
+        categories: this.getCategories(),
+      };
+      this.cache = cached;
     }
-    const { layout, categories } = this.cache;
+    const { layout, categories } = cached;
     const active = layout.items.length === 0 ? -1 : Math.min(Math.max(0, state.active), layout.items.length - 1);
     const grid = state.view === "grid";
     return {
@@ -363,6 +511,26 @@ export class PickerStore {
     };
   }
 
+  private getCategories(): readonly CategoryOption[] {
+    const cached = this.cachedCategories;
+    if (
+      cached &&
+      cached.catalogVersion === this.catalogVersion &&
+      cached.language === this.language &&
+      cached.prefsVersion === this.prefsVersion
+    ) {
+      return cached.options;
+    }
+    const options = this.categoryOptions();
+    this.cachedCategories = {
+      catalogVersion: this.catalogVersion,
+      language: this.language,
+      prefsVersion: this.prefsVersion,
+      options,
+    };
+    return options;
+  }
+
   private categoryOptions(): CategoryOption[] {
     const title = this.options.titles;
     const recents = this.recentCount();
@@ -376,13 +544,12 @@ export class PickerStore {
     ];
     if (recents > 0)
       options.push({ id: RECENT_CATEGORY, label: title(RECENT_CATEGORY), count: recents, kind: "recent" });
-    const counts = new Map<string, number>();
-    for (const record of this.emoji) counts.set(record.group, (counts.get(record.group) ?? 0) + 1);
     for (const group of this.options.emoji.groups) {
-      const count = counts.get(group) ?? 0;
+      const positions = this.emojiGroupPositions.get(group);
+      const count = positions?.length ?? 0;
       if (count === 0) continue;
       // A group a newer table adds shows its first emoji.
-      const glyph = GROUP_GLYPHS[group] ?? this.emoji.find((record) => record.group === group)?.emoji;
+      const glyph = GROUP_GLYPHS[group] ?? this.emoji[positions![0]!]?.emoji;
       options.push({ id: group, label: title(group), count, kind: "emoji", glyph });
     }
     if (this.symbols.length === 0) return options;
@@ -402,38 +569,93 @@ export class PickerStore {
     return options;
   }
 
-  private emojiCellsFor(tone: SkinTone): readonly PickerCell[] {
+  private emojiCellsEntry(tone: SkinTone): EmojiCellsCache {
     if (this.emojiCells?.tone !== tone) {
       const ja = this.language === "ja";
-      const cells = this.emoji.map((record): PickerCell => {
-        const emoji = withTone(record, tone);
+      const emoji = this.emoji;
+      const len = emoji.length;
+      const cells: PickerCell[] = [];
+      cells.length = len;
+      for (let i = 0; i < len; i += 1) {
+        const record = emoji[i]!;
+        const glyph = withTone(record, tone);
         const code = record.shortcodes[0];
         const label = ja ? record.names.ja : record.names.en;
-        return { key: `emoji:${record.emoji}`, value: { emoji }, label, detail: code ? `:${code}:` : undefined, emoji };
-      });
+        cells[i] = {
+          key: `emoji:${record.emoji}`,
+          value: { emoji: glyph },
+          label,
+          detail: code ? `:${code}:` : undefined,
+          emoji: glyph,
+        };
+      }
       this.emojiCells = { tone, cells };
     }
-    return this.emojiCells.cells;
+    return this.emojiCells;
+  }
+
+  private emojiCellsFor(tone: SkinTone): readonly PickerCell[] {
+    return this.emojiCellsEntry(tone).cells;
+  }
+
+  private emojiGroupCellsFor(tone: SkinTone): Map<string, readonly PickerCell[]> {
+    const entry = this.emojiCellsEntry(tone);
+    if (!entry.byGroup) {
+      const byGroup = new Map<string, readonly PickerCell[]>();
+      const cells = entry.cells;
+      for (const [group, positions] of this.emojiGroupPositions) {
+        const pLen = positions.length;
+        const groupCells: PickerCell[] = [];
+        groupCells.length = pLen;
+        for (let i = 0; i < pLen; i += 1) {
+          groupCells[i] = cells[positions[i]!]!;
+        }
+        byGroup.set(group, groupCells);
+      }
+      entry.byGroup = byGroup;
+    }
+    return entry.byGroup;
+  }
+
+  private getSymbolIndex(name: string): number | undefined {
+    let byName = this.symbolByName;
+    if (byName === null) {
+      byName = new Map<string, number>();
+      const symbols = this.symbols;
+      for (let i = 0; i < symbols.length; i += 1) {
+        const item = symbols[i]!;
+        byName.set(item.name, item.index);
+      }
+      this.symbolByName = byName;
+    }
+    return byName.get(name);
   }
 
   /** How many Frequently Used icons have a cell. */
   private recentCount(): number {
-    return this.prefs.recents.filter((entry) => this.emojiPos.has(entry.key) || entry.key.startsWith("symbol:")).length;
+    const recents = this.prefs.recents;
+    let count = 0;
+    for (let i = 0; i < recents.length; i += 1) {
+      const key = recents[i]!.key;
+      if (this.emojiPos.has(key) || key.startsWith("symbol:")) count += 1;
+    }
+    return count;
   }
 
   /** Frequently Used, best first: emoji and symbols (images and SVGs have no cell). */
   private recentCells(tone: SkinTone, limit: number): PickerCell[] {
+    if (this.prefs.recents.length === 0) return [];
     const emoji = this.emojiCellsFor(tone);
     const cells: PickerCell[] = [];
     for (const key of rankedKeys(this.prefs, this.now())) {
       if (cells.length >= limit) break;
       const position = this.emojiPos.get(key);
-      if (position !== undefined) cells.push(emoji[position]);
+      if (position !== undefined) cells.push(emoji[position]!);
       else if (key.startsWith("symbol:")) {
         const name = key.slice("symbol:".length);
-        const index = this.symbolByName.get(name);
+        const index = this.getSymbolIndex(name);
         // A symbol picked on another system that this catalog lacks still shows by name.
-        cells.push(index === undefined ? symbolCell(name, false) : this.symbolCells[index]);
+        cells.push(index === undefined ? symbolCell(name, false) : this.symbolCells[index]!);
       }
     }
     return cells;
@@ -442,7 +664,7 @@ export class PickerStore {
   /** The emoji a category shows: every emoji, one group's (its id), or null for none. */
   private emojiPool(category: string): string | null {
     if (category === ALL_CATEGORIES || category === RECENT_CATEGORY) return "every";
-    return this.options.emoji.groups.includes(category as never) ? category : null;
+    return this.emojiGroupSet.has(category) ? category : null;
   }
 
   /** The symbols a category shows: every symbol, one category's members, or null for none. */
@@ -463,11 +685,9 @@ export class PickerStore {
     return members;
   }
 
-  private sections(state: State): GridSection<PickerCell>[] {
+  private sections(state: State, query: string): GridSection<PickerCell>[] {
     const { category, tone } = state;
-    const query = state.query.trim();
     const title = this.options.titles;
-    const emoji = this.emojiCellsFor(tone);
     if (query) return this.resultSections(category, query, tone);
     if (category === RECENT_CATEGORY)
       return [{ id: RECENT_CATEGORY, title: title(RECENT_CATEGORY), items: this.recentCells(tone, Infinity) }];
@@ -478,35 +698,47 @@ export class PickerStore {
         title: title(RECENT_CATEGORY),
         items: this.recentCells(tone, this.columns * 2),
       });
-    const groups = this.options.emoji.groups.filter((group) => category === ALL_CATEGORIES || group === category);
-    if (groups.length > 0) {
-      const byGroup = new Map<string, PickerCell[]>();
-      this.emoji.forEach((record, position) => {
-        let cells = byGroup.get(record.group);
-        if (!cells) byGroup.set(record.group, (cells = []));
-        cells.push(emoji[position]);
-      });
-      for (const group of groups) sections.push({ id: group, title: title(group), items: byGroup.get(group) ?? [] });
+    if (category === ALL_CATEGORIES || this.emojiGroupSet.has(category)) {
+      const byGroup = this.emojiGroupCellsFor(tone);
+      if (category === ALL_CATEGORIES) {
+        for (const group of this.options.emoji.groups) {
+          sections.push({ id: group, title: title(group), items: byGroup.get(group) ?? [] });
+        }
+      } else {
+        sections.push({ id: category, title: title(category), items: byGroup.get(category) ?? [] });
+      }
     }
     if (category === ALL_CATEGORIES) {
       sections.push({ id: SYMBOLS_CATEGORY, title: title(SYMBOLS_CATEGORY), items: this.symbolCells });
     } else if (category === SYMBOLS_CATEGORY) {
-      if (this.symbolCategories.length === 0)
-        sections.push({ id: "allSymbols", title: title("allSymbols"), items: this.symbolCells });
-      for (const entry of this.symbolCategories) {
-        const id = `${SYMBOL_CATEGORY_PREFIX}${entry.key}`;
-        sections.push({ id, title: title(id), items: entry.members.map((index) => this.symbolCells[index]) });
+      const symbolCells = this.symbolCells;
+      if (this.symbolCategories.length === 0) {
+        sections.push({ id: "allSymbols", title: title("allSymbols"), items: symbolCells });
+      } else {
+        for (let c = 0; c < this.symbolCategories.length; c += 1) {
+          const entry = this.symbolCategories[c]!;
+          const id = `${SYMBOL_CATEGORY_PREFIX}${entry.key}`;
+          const members = entry.members;
+          const mLen = members.length;
+          const items: PickerCell[] = [];
+          items.length = mLen;
+          for (let i = 0; i < mLen; i += 1) items[i] = symbolCells[members[i]!]!;
+          sections.push({ id, title: title(id), items });
+        }
+        const uncat = this.uncategorized;
+        const uLen = uncat.length;
+        const uItems: PickerCell[] = [];
+        uItems.length = uLen;
+        for (let i = 0; i < uLen; i += 1) uItems[i] = symbolCells[uncat[i]!]!;
+        sections.push({ id: OTHER_SYMBOLS, title: title(OTHER_SYMBOLS), items: uItems });
       }
-      if (this.symbolCategories.length > 0)
-        sections.push({
-          id: OTHER_SYMBOLS,
-          title: title(OTHER_SYMBOLS),
-          items: this.uncategorized.map((index) => this.symbolCells[index]),
-        });
     } else if (category.startsWith(SYMBOL_CATEGORY_PREFIX)) {
       const pool = this.symbolPool(category);
       const members = pool instanceof Set ? [...pool].sort((a, b) => a - b) : [];
-      sections.push({ id: category, title: title(category), items: members.map((index) => this.symbolCells[index]) });
+      const items: PickerCell[] = [];
+      items.length = members.length;
+      for (let i = 0; i < members.length; i += 1) items[i] = this.symbolCells[members[i]!]!;
+      sections.push({ id: category, title: title(category), items });
     }
     return sections;
   }
@@ -514,39 +746,75 @@ export class PickerStore {
   /** Search results: an Emoji section and a Symbols section, each ranked, within the category. */
   private resultSections(category: string, query: string, tone: SkinTone): GridSection<PickerCell>[] {
     const title = this.options.titles;
-    const now = this.now();
-    const recentOnly = category === RECENT_CATEGORY ? new Set(rankedKeys(this.prefs, now)) : null;
+    const hasRecents = this.prefs.recents.length > 0;
+    const now = hasRecents ? this.now() : 0;
+    const recentOnly = category === RECENT_CATEGORY ? new Set(hasRecents ? rankedKeys(this.prefs, now) : []) : null;
     const sections: GridSection<PickerCell>[] = [];
     const emojiPool = this.emojiPool(category);
     if (emojiPool !== null) {
       const emoji = this.emojiCellsFor(tone);
-      const boost = searchBoost(
-        this.prefs,
-        (key) => {
-          const position = this.emojiPos.get(key);
-          return position === undefined ? undefined : this.emoji[position].index;
-        },
-        now,
-      );
-      const hits = search(this.emoji, query, boost).filter(
-        (record) =>
-          (emojiPool === "every" || record.group === emojiPool) &&
-          (!recentOnly || recentOnly.has(`emoji:${record.emoji}`)),
-      );
-      const items = hits.map((record) => emoji[this.emojiPos.get(`emoji:${record.emoji}`)!]);
+      const boost = hasRecents
+        ? searchBoost(
+            this.prefs,
+            (key) => {
+              const position = this.emojiPos.get(key);
+              return position === undefined ? undefined : this.emoji[position]!.index;
+            },
+            now,
+          )
+        : EMPTY_BOOST;
+      const hits = search(this.emoji, query, boost);
+      const posByIndex = this.emojiPosByIndex;
+      let items: PickerCell[];
+      if (emojiPool === "every" && recentOnly === null) {
+        const len = hits.length;
+        items = [];
+        items.length = len;
+        for (let i = 0; i < len; i += 1) {
+          items[i] = emoji[posByIndex[hits[i]!.index]!]!;
+        }
+      } else {
+        items = [];
+        for (let i = 0; i < hits.length; i += 1) {
+          const record = hits[i]!;
+          if (
+            (emojiPool === "every" || record.group === emojiPool) &&
+            (recentOnly === null || recentOnly.has(`emoji:${record.emoji}`))
+          ) {
+            items.push(emoji[posByIndex[record.index]!]!);
+          }
+        }
+      }
       sections.push({ id: "results.emoji", title: title("results.emoji"), items });
     }
     const symbolPool = this.symbolPool(category);
     if (symbolPool !== null && this.symbols.length > 0) {
-      const hits = (search(this.symbols as readonly Searchable[], query) as SymbolItem[]).filter(
-        (item) =>
-          (symbolPool === "every" || symbolPool.has(item.index)) &&
-          (!recentOnly || recentOnly.has(`symbol:${item.name}`)),
-      );
+      const hits = search(this.symbols as readonly Searchable[], query) as SymbolItem[];
+      const symbolCells = this.symbolCells;
+      let items: PickerCell[];
+      if (symbolPool === "every" && recentOnly === null) {
+        const len = hits.length;
+        items = [];
+        items.length = len;
+        for (let i = 0; i < len; i += 1) {
+          items[i] = symbolCells[hits[i]!.index]!;
+        }
+      } else {
+        items = [];
+        for (let i = 0; i < hits.length; i += 1) {
+          const item = hits[i]!;
+          if (
+            (symbolPool === "every" || symbolPool.has(item.index)) &&
+            (recentOnly === null || recentOnly.has(`symbol:${item.name}`))
+          ) {
+            items.push(symbolCells[item.index]!);
+          }
+        }
+      }
       sections.push({
         id: "results.sfSymbols",
         title: title("results.sfSymbols"),
-        items: hits.map((item) => this.symbolCells[item.index]),
+        items,
       });
     }
     return sections;

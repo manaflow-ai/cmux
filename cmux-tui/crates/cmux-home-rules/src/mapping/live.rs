@@ -9,6 +9,7 @@ use super::{Identity, author};
 use crate::ops::{self, OpError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::borrow::Cow;
 
 // MARK: wire
 
@@ -28,7 +29,7 @@ fn string(value: Option<&Value>) -> Option<String> {
 }
 
 fn strings(value: Option<&Value>) -> Option<Vec<String>> {
-    value.and_then(|v| serde_json::from_value(v.clone()).ok())
+    value?.as_array()?.iter().map(|item| item.as_str().map(str::to_owned)).collect()
 }
 
 impl ToolInput {
@@ -80,20 +81,27 @@ pub struct Tool {
 
 impl<'de> Deserialize<'de> for Tool {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        let Some(fields) = value.as_object() else {
+        let mut value = Value::deserialize(deserializer)?;
+        let Some(fields) = value.as_object_mut() else {
             return Ok(Self::default());
         };
-        let input = |key: &str| fields.get(key).filter(|v| !v.is_null()).map(ToolInput::from_value);
-        Ok(Self {
-            name: string(fields.get("name"))
-                .or_else(|| string(fields.get("tool")))
-                .unwrap_or_default(),
-            input: input("input").or_else(|| input("arguments")),
-            status: string(fields.get("status")),
-            output: string(fields.get("output")),
-            started_at: fields.get("started_at").and_then(Value::as_f64),
-        })
+        let take_str = |map: &mut serde_json::Map<String, Value>, key: &str| -> Option<String> {
+            match map.remove(key) {
+                Some(Value::String(s)) => Some(s),
+                _ => None,
+            }
+        };
+        let input = fields
+            .get("input")
+            .filter(|v| !v.is_null())
+            .or_else(|| fields.get("arguments").filter(|v| !v.is_null()))
+            .map(ToolInput::from_value);
+        let started_at = fields.get("started_at").and_then(Value::as_f64);
+        let name =
+            take_str(fields, "name").or_else(|| take_str(fields, "tool")).unwrap_or_default();
+        let status = take_str(fields, "status");
+        let output = take_str(fields, "output");
+        Ok(Self { name, input, status, output, started_at })
     }
 }
 
@@ -232,28 +240,167 @@ pub enum Frame {
     Unknown,
 }
 
+const KIND_STEP_DELTA: &str = "step.delta";
+const KIND_RUN_ACTIVITY: &str = "run.activity";
+const KIND_RUN_LIVE: &str = "run.live";
+
+fn decode_frame_from_map<E: serde::de::Error>(
+    fields: serde_json::Map<String, Value>,
+) -> Result<Frame, E> {
+    let kind = match (fields.get("type"), fields.get("t")) {
+        (Some(Value::String(kind)), _) | (None | Some(Value::Null), Some(Value::String(kind))) => {
+            Some(kind.clone())
+        }
+        (None | Some(Value::Null), None | Some(Value::Null)) => None,
+        _ => return Err(E::custom("a frame type that is not a string")),
+    };
+    let value = Value::Object(fields);
+    Ok(match kind.as_deref() {
+        Some(KIND_STEP_DELTA) => Frame::Delta(serde_json::from_value(value).map_err(E::custom)?),
+        Some(KIND_RUN_ACTIVITY) => {
+            Frame::Activity(serde_json::from_value(value).map_err(E::custom)?)
+        }
+        Some(KIND_RUN_LIVE) => Frame::Snapshot(serde_json::from_value(value).map_err(E::custom)?),
+        _ => Frame::Unknown,
+    })
+}
+
+struct FrameVisitor;
+
+impl<'de> serde::de::Visitor<'de> for FrameVisitor {
+    type Value = Frame;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a live frame object")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Frame, A::Error> {
+        use serde::de::{Error, IgnoredAny};
+
+        let Some(first_key) = map.next_key::<Cow<'de, str>>()? else {
+            return Ok(Frame::Unknown);
+        };
+        if first_key.as_ref() == "type" {
+            let first_val = map.next_value::<Value>()?;
+            if let Some(kind) = first_val.as_str() {
+                match kind {
+                    KIND_STEP_DELTA => {
+                        let mut conversation: Option<String> = None;
+                        let mut run: Option<String> = None;
+                        let mut step: Option<String> = None;
+                        let mut step_kind: Option<String> = None;
+                        let mut seq: Option<u64> = None;
+                        let mut text: Option<String> = None;
+                        let mut is_final: Option<bool> = None;
+                        let mut author: Option<String> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "conversation" => conversation = Some(map.next_value()?),
+                                "run" => run = Some(map.next_value()?),
+                                "step" => step = Some(map.next_value()?),
+                                "kind" => step_kind = Some(map.next_value()?),
+                                "seq" => seq = Some(map.next_value()?),
+                                "text" => text = Some(map.next_value()?),
+                                "final" => is_final = map.next_value()?,
+                                "author" => author = map.next_value()?,
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
+                            }
+                        }
+                        return Ok(Frame::Delta(StepDelta {
+                            conversation: conversation
+                                .ok_or_else(|| A::Error::missing_field("conversation"))?,
+                            run: run.ok_or_else(|| A::Error::missing_field("run"))?,
+                            step: step.ok_or_else(|| A::Error::missing_field("step"))?,
+                            kind: step_kind.ok_or_else(|| A::Error::missing_field("kind"))?,
+                            seq: seq.ok_or_else(|| A::Error::missing_field("seq"))?,
+                            text: text.ok_or_else(|| A::Error::missing_field("text"))?,
+                            r#final: is_final,
+                            author,
+                        }));
+                    }
+                    KIND_RUN_ACTIVITY => {
+                        let mut conversation: Option<String> = None;
+                        let mut run: Option<String> = None;
+                        let mut line: Option<String> = None;
+                        let mut since: Option<f64> = None;
+                        let mut at: Option<f64> = None;
+                        let mut author: Option<String> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "conversation" => conversation = Some(map.next_value()?),
+                                "run" => run = Some(map.next_value()?),
+                                "line" => line = Some(map.next_value()?),
+                                "since" => since = Some(map.next_value()?),
+                                "at" => at = map.next_value()?,
+                                "author" => author = map.next_value()?,
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
+                            }
+                        }
+                        return Ok(Frame::Activity(RunActivity {
+                            conversation: conversation
+                                .ok_or_else(|| A::Error::missing_field("conversation"))?,
+                            run: run.ok_or_else(|| A::Error::missing_field("run"))?,
+                            line: line.ok_or_else(|| A::Error::missing_field("line"))?,
+                            since: since.ok_or_else(|| A::Error::missing_field("since"))?,
+                            at,
+                            author,
+                        }));
+                    }
+                    KIND_RUN_LIVE => {
+                        let mut conversation: Option<String> = None;
+                        let mut runs: Option<Vec<LiveRun>> = None;
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            match k.as_ref() {
+                                "type" => return Err(A::Error::duplicate_field("type")),
+                                "conversation" => conversation = Some(map.next_value()?),
+                                "runs" => runs = Some(map.next_value()?),
+                                _ => {
+                                    let _ = map.next_value::<IgnoredAny>()?;
+                                }
+                            }
+                        }
+                        return Ok(Frame::Snapshot(RunLive {
+                            conversation: conversation
+                                .ok_or_else(|| A::Error::missing_field("conversation"))?,
+                            runs: runs.ok_or_else(|| A::Error::missing_field("runs"))?,
+                        }));
+                    }
+                    _ => {
+                        while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                            if k.as_ref() == "type" {
+                                return Err(A::Error::duplicate_field("type"));
+                            }
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                        return Ok(Frame::Unknown);
+                    }
+                }
+            }
+            let mut fields = serde_json::Map::new();
+            fields.insert(first_key.into_owned(), first_val);
+            while let Some((k, v)) = map.next_entry::<String, Value>()? {
+                fields.insert(k, v);
+            }
+            return decode_frame_from_map(fields);
+        }
+        let mut fields = serde_json::Map::new();
+        fields.insert(first_key.into_owned(), map.next_value()?);
+        while let Some((k, v)) = map.next_entry::<String, Value>()? {
+            fields.insert(k, v);
+        }
+        decode_frame_from_map(fields)
+    }
+}
+
 impl<'de> Deserialize<'de> for Frame {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        use serde::de::Error;
-        let value = Value::deserialize(deserializer)?;
-        let kind = match (value.get("type"), value.get("t")) {
-            (Some(Value::String(kind)), _)
-            | (None | Some(Value::Null), Some(Value::String(kind))) => Some(kind.clone()),
-            (None | Some(Value::Null), None | Some(Value::Null)) => None,
-            _ => return Err(D::Error::custom("a frame type that is not a string")),
-        };
-        Ok(match kind.as_deref() {
-            Some("step.delta") => {
-                Frame::Delta(serde_json::from_value(value).map_err(D::Error::custom)?)
-            }
-            Some("run.activity") => {
-                Frame::Activity(serde_json::from_value(value).map_err(D::Error::custom)?)
-            }
-            Some("run.live") => {
-                Frame::Snapshot(serde_json::from_value(value).map_err(D::Error::custom)?)
-            }
-            _ => Frame::Unknown,
-        })
+        deserializer.deserialize_map(FrameVisitor)
     }
 }
 
@@ -717,4 +864,52 @@ pub fn agent_run_op(request: &Value) -> Result<Value, OpError> {
         request.identity.as_ref(),
         request.failure_label.as_deref(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frame_decodes_fast_path_and_fallback_variants() -> Result<(), serde_json::Error> {
+        let delta: Frame = serde_json::from_str(
+            r#"{"type":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":4,"text":"hi","final":false,"author":"chief"}"#,
+        )?;
+        assert!(matches!(delta, Frame::Delta(d) if d.seq == 4 && d.text == "hi"));
+
+        let act: Frame = serde_json::from_str(
+            r#"{"type":"run.activity","conversation":"c1","run":"r1","line":"thinking","since":10.5,"at":12.0}"#,
+        )?;
+        assert!(matches!(act, Frame::Activity(a) if a.line == "thinking"));
+
+        let snap: Frame = serde_json::from_str(
+            r#"{"type":"run.live","conversation":"c1","runs":[{"run":"r1","steps":[{"step":"s1","kind":"talk","seq":1,"text":"ok"}]}]}"#,
+        )?;
+        assert!(matches!(snap, Frame::Snapshot(s) if s.runs.len() == 1));
+
+        let t_only: Frame = serde_json::from_str(
+            r#"{"t":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":5,"text":"t-key"}"#,
+        )?;
+        assert!(matches!(t_only, Frame::Delta(d) if d.seq == 5 && d.text == "t-key"));
+
+        let type_wins: Frame = serde_json::from_str(
+            r#"{"t":"unknown","type":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":6,"text":"wins"}"#,
+        )?;
+        assert!(matches!(type_wins, Frame::Delta(d) if d.seq == 6));
+
+        let unknown: Frame = serde_json::from_str(r#"{"type":"future.event","x":1}"#)?;
+        assert!(matches!(unknown, Frame::Unknown));
+
+        assert!(serde_json::from_str::<Frame>(r#"{"type":123}"#).is_err());
+        // Repeated `type` keys are rejected on typed decode rather than silently ignoring the second tag.
+        assert!(serde_json::from_str::<Frame>(
+            r#"{"type":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":1,"text":"hi","type":"run.live","runs":[]}"#,
+        )
+        .is_err());
+        assert!(serde_json::from_str::<Frame>(
+            r#"{"type":"future.event","type":"step.delta","conversation":"c1","run":"r1","step":"s1","kind":"talk","seq":1,"text":"hi"}"#,
+        )
+        .is_err());
+        Ok(())
+    }
 }

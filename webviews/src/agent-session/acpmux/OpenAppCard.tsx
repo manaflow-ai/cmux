@@ -20,14 +20,11 @@ export function OpenAppCard({ enabled = true, ports: suppliedPorts, onOpen }: Pr
   const open = async (port: number) => {
     setOpening(port);
     setErrors((current) => ({ ...current, [port]: "" }));
-    try {
-      await (onOpen ? onOpen(port) : postNative("cloud.preview.open", { port }));
-    } catch (error) {
-      const message = error instanceof Error ? error.message : t("cloudPreview.openError");
-      setErrors((current) => ({ ...current, [port]: message }));
-    } finally {
-      setOpening((current) => (current === port ? undefined : current));
+    const failed = await runOpenPort(port, onOpen, t("cloudPreview.openError"));
+    if (failed !== undefined) {
+      setErrors((current) => ({ ...current, [port]: failed }));
     }
+    setOpening((current) => (current === port ? undefined : current));
   };
   return (
     <div className="acpmux-open-app-cards" aria-label={t("cloudPreview.newApps")}>
@@ -72,4 +69,13 @@ export function OpenAppCard({ enabled = true, ports: suppliedPorts, onOpen }: Pr
       ))}
     </div>
   );
+}
+
+async function runOpenPort(port: number, onOpen: Props["onOpen"], fallbackError: string): Promise<string | undefined> {
+  try {
+    await (onOpen ? onOpen(port) : postNative("cloud.preview.open", { port }));
+    return undefined;
+  } catch (error) {
+    return error instanceof Error ? error.message : fallbackError;
+  }
 }

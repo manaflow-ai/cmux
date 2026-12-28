@@ -216,7 +216,7 @@ impl HubCarrier {
         }
         let (circuit, said, stages) = self.open_kept(daemon, lane, path).await?;
         let circuit = Loose(Some(circuit));
-        match tokio::time::timeout(self.timings.handshake, said).await {
+        match crate::timeout(self.timings.handshake, said).await {
             Ok(Ok(Ok(()))) => {
                 stages.log(daemon, "fresh beside a silent kept circuit");
                 Ok(Fresh::New(kept, circuit))

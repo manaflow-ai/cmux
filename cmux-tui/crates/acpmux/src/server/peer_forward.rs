@@ -26,7 +26,7 @@ pub(super) fn refuse_peer_selector(
     let selects = match m {
         method::ACP_TRUST_GET | method::ACP_TRUST_SET => params.get("peer").is_some(),
         method::SESSION_NEW => params.pointer("/_meta/acpmux/peer").is_some(),
-        _ => false,
+        _ => super::accounts::selects_peer(m, params),
     };
     if origin == Origin::Peer && selects {
         return Err(RpcError::invalid_params("a peer cannot select another peer on this daemon")
@@ -215,6 +215,8 @@ const MOVED_FORWARDED: &[&str] = &[
     method::MUX_QUEUE_EDIT,
     method::MUX_QUEUE_TEXT,
     method::MUX_STEER_WITHDRAW,
+    method::MUX_ROUTE_LIST,
+    method::MUX_CHAT_ROUTE_SET,
 ];
 
 /// Where request `m` for `key` goes when not here: a peer's chat, or for a request of
@@ -441,6 +443,7 @@ pub(super) async fn forward(
     // path first so a refused request cannot wake or dial a peer before that guard runs. A listing
     // read of any other peer left undialed is answered from its last-known row, with no dial.
     if !super::remote_guard::cloud_mobile(params)
+        && !super::routes::peer_switch_blocked(conn, m, params)
         && let Some(row) = super::peer_demand_wait::use_peer(hub, m, params).await
     {
         return Some(Ok(row));
@@ -1467,16 +1470,14 @@ pub(super) fn strip_new_meta(p: &mut Value) {
 }
 
 #[cfg(all(test, acpmux_tests_server))]
-#[path = "peer_forward_tests.rs"]
-mod tests;
-
-#[cfg(all(test, acpmux_tests_server))]
 #[path = "peer_forward_message_identity_tests.rs"]
 mod message_identity_tests;
-
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "row_read_tests.rs"]
 mod row_read_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "peer_forward_tests.rs"]
+mod tests;
 
 /// A method `features` gate, for a peer that listed none of them: its build does not serve it.
 fn peer_feature_unsupported(peer: &crate::peer::Peer, m: &str, features: &[&str]) -> RpcError {
@@ -1493,9 +1494,8 @@ fn peer_feature_unsupported(peer: &crate::peer::Peer, m: &str, features: &[&str]
 #[path = "peer_read_tests.rs"]
 mod peer_read_tests;
 #[cfg(all(test, acpmux_tests_server))]
-#[path = "prompt_link_wait_tests.rs"]
-mod prompt_link_wait_tests;
-
-#[cfg(all(test, acpmux_tests_server))]
 #[path = "prompt_held_tests.rs"]
 mod prompt_held_tests;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "prompt_link_wait_tests.rs"]
+mod prompt_link_wait_tests;

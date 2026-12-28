@@ -101,7 +101,7 @@ pub(crate) fn open_segment(path: &Path) -> Result<SegmentFile> {
 pub(crate) struct ColdFile {
     file: File,
     path: PathBuf,
-    index: Index,
+    index: std::sync::Arc<Index>,
     pos: u64,
     /// The last two chunks decoded, `(chunk, bytes)`: a backwards block read that spans two
     /// chunks decodes each once.
@@ -114,7 +114,7 @@ impl ColdFile {
     fn open(path: &Path) -> Result<Self> {
         let (session, index) = session_and_index(path)
             .ok_or_else(|| anyhow::anyhow!("{} is not a cold segment", path.display()))?;
-        let index = read_index(session, index)?;
+        let index = read_index_cached(session, index)?;
         let file = crate::config::private_state_file(path)
             .with_context(|| format!("open cold segment {}", path.display()))?;
         let decoder = ChunkDecoder::new(&file)
@@ -219,16 +219,41 @@ pub(super) const CHUNK_MAX: u64 = 4 * CHUNK_RAW as u64 + LINE_MAX + (1 << 20);
 /// Reusable zstd chunk decoder: keeps one `DCtx`, one compressed scratch buffer, and the
 /// archive's length across sequential reads (eliminating per-chunk `fstat`, `ZSTD_createDCtx`,
 /// and repeated buffer allocations).
+const COLD_DECOMPRESSOR_POOL_CAP: usize = 16;
+
+static COLD_DECOMPRESSOR_POOL: std::sync::Mutex<Vec<zstd::bulk::Decompressor<'static>>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn take_cold_decompressor() -> std::io::Result<zstd::bulk::Decompressor<'static>> {
+    if let Ok(mut pool) = COLD_DECOMPRESSOR_POOL.lock()
+        && let Some(dec) = pool.pop()
+    {
+        return Ok(dec);
+    }
+    zstd::bulk::Decompressor::new()
+}
+
 pub(super) struct ChunkDecoder {
-    decompressor: zstd::bulk::Decompressor<'static>,
+    decompressor: Option<zstd::bulk::Decompressor<'static>>,
     comp: Vec<u8>,
     file_len: u64,
+}
+
+impl Drop for ChunkDecoder {
+    fn drop(&mut self) {
+        if let Some(dec) = self.decompressor.take()
+            && let Ok(mut pool) = COLD_DECOMPRESSOR_POOL.lock()
+            && pool.len() < COLD_DECOMPRESSOR_POOL_CAP
+        {
+            pool.push(dec);
+        }
+    }
 }
 
 impl ChunkDecoder {
     pub(super) fn new(file: &File) -> std::io::Result<Self> {
         let file_len = file.metadata()?.len();
-        Ok(Self { decompressor: zstd::bulk::Decompressor::new()?, comp: Vec::new(), file_len })
+        Ok(Self { decompressor: Some(take_cold_decompressor()?), comp: Vec::new(), file_len })
     }
 
     /// Decodes one chunk into `raw`, checking its frame checksum and exact length. A length the
@@ -261,7 +286,11 @@ impl ChunkDecoder {
         file.read_exact(&mut self.comp)?;
         let cap = (raw_len as usize).saturating_add(1);
         raw.resize(cap, 0);
-        let n = self.decompressor.decompress_to_buffer(&self.comp, raw)?;
+        let decompressor = self
+            .decompressor
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("cold segment decompressor already released"))?;
+        let n = decompressor.decompress_to_buffer(&self.comp, raw)?;
         if n as u64 != raw_len {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,

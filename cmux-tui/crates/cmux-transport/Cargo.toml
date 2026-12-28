@@ -32,15 +32,7 @@ workspace = true
 name = "it"
 path = "tests/it/main.rs"
 
-[[test]]
-name = "hub_scoreboard"
-path = "tests/hub_scoreboard.rs"
-required-features = ["hub-seal"]
 
-[[test]]
-name = "hub_vectors"
-path = "tests/hub_vectors.rs"
-required-features = ["hub-seal"]
 
 [[test]]
 name = "wire_lockstep"

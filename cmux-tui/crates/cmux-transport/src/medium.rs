@@ -118,20 +118,25 @@ pub fn medium_of(remote: IpAddr, networks: &[LocalNetwork]) -> Medium {
     if is_overlay(remote) {
         return Medium::Routed;
     }
-    let Some(longest) = networks
-        .iter()
-        .filter(|network| network.contains(remote))
-        .map(|network| network.prefix)
-        .max()
-    else {
-        return Medium::Routed;
-    };
-    networks
-        .iter()
-        .filter(|network| network.prefix == longest && network.contains(remote))
-        .map(|network| interface_medium(&network.interface))
-        .max()
-        .unwrap_or(Medium::Routed)
+    let mut best: Option<(u8, Medium)> = None;
+    for network in networks {
+        if let Some((best_prefix, _)) = best
+            && network.prefix < best_prefix
+        {
+            continue;
+        }
+        if !network.contains(remote) {
+            continue;
+        }
+        let medium = interface_medium(&network.interface);
+        best = match best {
+            Some((best_prefix, best_medium)) if network.prefix == best_prefix => {
+                Some((best_prefix, best_medium.max(medium)))
+            }
+            _ => Some((network.prefix, medium)),
+        };
+    }
+    best.map_or(Medium::Routed, |(_, medium)| medium)
 }
 
 /// This machine's up interface addresses and prefixes (getifaddrs).

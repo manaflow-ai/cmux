@@ -10,6 +10,8 @@
 mod aliases_and_stems;
 #[path = "../corpus.rs"]
 mod corpus;
+#[path = "../global_search.rs"]
+mod global_search;
 #[path = "../handles.rs"]
 mod handles;
 #[path = "../model_rules.rs"]

@@ -308,8 +308,10 @@ impl Store {
     }
 
     /// Writes a chunk file directly without re-stating its destination (caller already checked).
+    /// Skips per-chunk `sync_data()`: chunks are content-addressed and unreferenced until
+    /// `Manifest::save` commits and syncs the manifest.
     pub(crate) fn put_stored_new(&self, id: &Id, file: &[u8]) -> Result<()> {
-        write_atomic(&self.chunk_path(id), file)
+        write_atomic_mode(&self.chunk_path(id), file, false)
     }
 
     /// Where `name`'s manifest is.
@@ -399,10 +401,40 @@ impl Store {
     /// leaves keeps a chunk a reader that loaded an older manifest may still ask for, and one a
     /// receive wrote before its manifest.
     pub fn sweep_unnamed(&self, before: std::time::SystemTime) -> Result<Swept> {
-        let mut named = std::collections::HashSet::new();
+        self.sweep_unnamed_inner(before, None)
+    }
+
+    /// [`Self::sweep_unnamed`], reusing an already-loaded `known` manifest instead of re-reading
+    /// and re-parsing its JSON from `sessions/<name>.json` (any other manifests in `sessions/` are
+    /// still read from disk).
+    pub fn sweep_unnamed_with_manifest(
+        &self,
+        before: std::time::SystemTime,
+        known: &crate::Manifest,
+    ) -> Result<Swept> {
+        self.sweep_unnamed_inner(before, Some(known))
+    }
+
+    fn sweep_unnamed_inner(
+        &self,
+        before: std::time::SystemTime,
+        known: Option<&crate::Manifest>,
+    ) -> Result<Swept> {
+        let initial_cap = known.map_or(0, |m| m.segments.len().saturating_mul(3));
+        let mut named = std::collections::HashSet::with_capacity(initial_cap);
+        let known_file = if let Some(manifest) = known {
+            named.extend(manifest.chunk_ids()?);
+            Some(format!("{}.json", manifest.name))
+        } else {
+            None
+        };
         if let Ok(manifests) = fs::read_dir(self.root.join("sessions")) {
             for entry in manifests {
-                let path = entry?.path();
+                let entry = entry?;
+                if known_file.as_deref().is_some_and(|k| entry.file_name().to_str() == Some(k)) {
+                    continue;
+                }
+                let path = entry.path();
                 if path.extension().is_none_or(|e| e != "json") {
                     continue;
                 }
@@ -447,6 +479,10 @@ pub struct Swept {
 /// Writes `bytes` beside `path` and renames the file into place, so a reader sees the old file or
 /// the whole new one.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_mode(path, bytes, true)
+}
+
+fn write_atomic_mode(path: &Path, bytes: &[u8], sync: bool) -> Result<()> {
     let dir = path.parent().ok_or("a path with no folder")?;
     let mut tmp = match tempfile::NamedTempFile::new_in(dir) {
         Ok(f) => f,
@@ -457,7 +493,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         Err(e) => return Err(e.into()),
     };
     tmp.write_all(bytes)?;
-    tmp.as_file().sync_data()?;
+    if sync {
+        tmp.as_file().sync_data()?;
+    }
     tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

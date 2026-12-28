@@ -2,6 +2,7 @@
 // answers (cmux-api, cmux#57375) and the pure reads the card draws from it. The meter, the cap and
 // the allowance's bounds are the server's; this file only picks today's rows, words seconds, and
 // holds the controller that reads and sets the allowance through `cmux.settings.slack.awake`.
+import { compareLocale } from "../../ui/compareLocale";
 import type { SettingsClient } from "./ops";
 import { t } from "./strings";
 
@@ -59,7 +60,7 @@ export function spentToday(awake: SlackAwake, today: string, names: SlackNames =
       used: owner ? null : awake.allowance_seconds > 0 ? Math.min(seconds / awake.allowance_seconds, 1) : 1,
     });
   }
-  return [...byUser.values()].sort((a, b) => b.seconds - a.seconds || a.name.localeCompare(b.name));
+  return [...byUser.values()].sort((a, b) => b.seconds - a.seconds || compareLocale(a.name, b.name));
 }
 
 /** `2 h`, `1 h 20 min`, `45 min`, `under 1 min`, `0 min`, in the page's language. */

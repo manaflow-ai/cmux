@@ -59,6 +59,9 @@ impl ChildAgent {
             // A link that broke on an entry it could not store (`start_reader`) is marked under
             // this lock, and its notice answers every request open then: one added after it would
             // wait for a reattach nothing starts. It is answered now; the next request reattaches.
+            if let Some(err) = p.terminal_error.clone() {
+                return Err(err);
+            }
             if self.is_broken() {
                 return Err(RpcError::internal(LINK_UNLOGGED));
             }
@@ -86,7 +89,12 @@ impl ChildAgent {
             // Dropped before its message is handed on (a turn that ends first): it is cut, so
             // no holder waits on it.
             let mut unhanded = CutOnDrop(fence);
-            self.write_fenced(&msg, fence).await.map_err(|e| RpcError::internal(e.to_string()))?;
+            if let Err(e) = self.write_fenced(&msg, fence).await {
+                if let Some(err) = self.pending.lock().await.terminal_error.clone() {
+                    return Err(err);
+                }
+                return Err(RpcError::internal(e.to_string()));
+            }
             unhanded.0 = None;
             let mut rx = rx;
             if confirmed && let Some(fence) = fence {
@@ -185,7 +193,7 @@ impl ChildAgent {
             self.pending.lock().await.map.remove(&key(&Value::from(id)));
             return Some(Err(RpcError::internal(e.to_string())));
         }
-        let answer = tokio::time::timeout(limit, rx).await;
+        let answer = crate::timeout(limit, rx).await;
         abandoned.armed = false;
         match answer {
             Ok(answer) => Some(
@@ -276,12 +284,12 @@ impl ChildAgent {
                 }
                 // `changed` ends only with progress: the sender lives as long
                 // as this agent, so a dead link ends the wait by the stall.
-                if tokio::time::timeout(stall, rx.changed()).await.is_err() {
+                if crate::timeout(stall, rx.changed()).await.is_err() {
                     return false;
                 }
             }
         };
-        tokio::time::timeout(ceiling, progress).await.unwrap_or(false)
+        crate::timeout(ceiling, progress).await.unwrap_or(false)
     }
 
     /// Whether the agent answers now: a hosted agent's host answers a query

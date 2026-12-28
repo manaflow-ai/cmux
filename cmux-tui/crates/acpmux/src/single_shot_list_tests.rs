@@ -178,6 +178,18 @@ const V1_LIST_USES: &[(&str, &str, usize, &str)] = &[
     // Row 7b part one's callers, moved to `cli/list_read.rs`: each v1 read is the fallback for a
     // daemon without the list surface or `info-rows-v1` (`Via::open` gave none).
     ("cli/run/ls.rs", "method::MUX_SESSIONS", 1, "`ls`'s fallback (`V1_PAGES`)"),
+    (
+        "cli/run/ls_follow_cache.rs",
+        "method::MUX_WATCH",
+        1,
+        "`ls`'s v1 follow cache (`session-list-follow-v1` cursor stamp + incremental delta)",
+    ),
+    (
+        "cli/run/ls_follow_cache.rs",
+        "method::MUX_SESSIONS",
+        1,
+        "`ls`'s v1 follow cache (cold seed paging + 1-row usage refresh trigger)",
+    ),
     ("cli/run/standard.rs", "method::MUX_SESSIONS", 1, "`pending`'s fallback"),
     ("cli/run/fanout.rs", "method::MUX_SESSIONS", 1, "`send --tag`'s fallback"),
     ("cli/search_all.rs", "method::MUX_SESSIONS", 1, "search's fallback for the whole view"),

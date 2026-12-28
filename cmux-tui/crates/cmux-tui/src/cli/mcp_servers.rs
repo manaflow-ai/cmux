@@ -12,6 +12,7 @@
 //! CLI's (`cli.invalid_args`, `api.unreachable`, `api.bad_answer`, `auth.no_token`). A deployment
 //! with no catalog yet answers `"available": false`, which the page shows calmly.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{IsTerminal, Read};
 use std::time::Duration;
 
@@ -594,7 +595,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
             return Some(1);
         }
     };
-    let answer = runtime.block_on(run(&common, &verb, key));
+    let answer = runtime.block_on_erased(run(&common, &verb, key));
     print(&answer, json_out);
     Some(if answer.get("ok").and_then(Value::as_bool) == Some(true) { 0 } else { 1 })
 }

@@ -38,6 +38,9 @@ done
 urlhaus_rel="assets/thirdparties/urlhaus-filter/urlhaus-filter-online.txt"
 mkdir -p "$ub_dir/src/$(dirname "$urlhaus_rel")"
 printf '%s\n' "! Title: Online Malicious URL Blocklist" "1.2.3.4" > "$ub_dir/src/$urlhaus_rel"
+psl_rel="assets/thirdparties/publicsuffix.org/list/effective_tld_names.dat"
+mkdir -p "$ub_dir/src/$(dirname "$psl_rel")"
+printf '%s\n' "// MPL header" "// ===BEGIN ICANN DOMAINS===" "// prose comment" "com" "// ===END ICANN DOMAINS===" > "$ub_dir/src/$psl_rel"
 
 ub_dest="$ub_dir/build/cmux.app/Contents/Resources/Extensions/ublock-origin"
 ub_key="$ub_dir/temp/bundle-ublock.input-key"
@@ -74,6 +77,19 @@ grep -q "^cmux changes (2026-11-12):" "$ub_dest/SOURCE.txt" || fail "ublock SOUR
 printf '(module)\n' > "$ub_dest/stray.wat"
 out="$(run_ublock)"
 [[ "$out" == *"bundled uBlock Origin from"* && ! -e "$ub_dest/stray.wat" ]] || fail "ublock stray .wat did not invalidate cache" "$out"
+
+# Tampering with a kept locale messages.json invalidates output_sig and restores compacted output.
+printf '{"tampered":{"message":"x","description":"drop"}}\n' > "$ub_dest/_locales/en/messages.json"
+out="$(run_ublock)"
+[[ "$out" == *"bundled uBlock Origin from"* ]] || fail "ublock locale tampering did not invalidate cache" "$out"
+! grep -q '"tampered"' "$ub_dest/_locales/en/messages.json" || fail "ublock locale was not restored"
+
+# Tampering with effective_tld_names.dat invalidates output_sig and restores stripped output.
+printf '// tampered\ncom\n' > "$ub_dest/$psl_rel"
+out="$(run_ublock)"
+[[ "$out" == *"bundled uBlock Origin from"* ]] || fail "ublock PSL tampering did not invalidate cache" "$out"
+! grep -q 'tampered' "$ub_dest/$psl_rel" || fail "ublock PSL was not restored"
+! grep -q 'prose comment' "$ub_dest/$psl_rel" || fail "ublock PSL prose comment was not stripped"
 
 # Skip removes both $ub_dest and $ub_key; next run re-bundles cleanly.
 out="$(run_ublock env CMUX_NEXT_SKIP_UBLOCK=1)"

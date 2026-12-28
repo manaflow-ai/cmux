@@ -1,5 +1,5 @@
 #if DEBUG || CMUX_BENCH_HOOKS
-public import CmuxNextSettings
+public import CmuxNextDesign
 
 extension ComputerUsePreviewRouter {
     /// Toggle for `debug.computer_use.floating_preview {shown}` (DEBUG and bench builds): shows or hides
@@ -7,7 +7,7 @@ extension ComputerUsePreviewRouter {
     /// calls, so a ui-proof look can open it without a live Computer Use session. Returns nil while
     /// `computerUse.floatingPreview` is off, else whether the panel shows now. A method on the router so
     /// asking for it builds the panel's owner.
-    public func floatingPreviewDebugToggle(menu: MenuBarExtra) -> @MainActor @Sendable (Bool) -> Bool? {
+    public func floatingPreviewDebugToggle(menu: any FloatingPreviewMenuHost) -> @MainActor @Sendable (Bool) -> Bool? {
         { [weak menu] shown in
             guard let preview = menu?.floatingPreview else { return nil }
             preview.setShown(shown)

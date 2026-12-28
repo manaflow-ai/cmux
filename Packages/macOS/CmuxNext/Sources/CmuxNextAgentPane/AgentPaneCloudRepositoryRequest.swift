@@ -42,8 +42,7 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
     init?(method: String, params: [String: Any]?) {
         let raw = params ?? [:]
         guard Self.methods.contains(method),
-              let data = try? JSONSerialization.data(withJSONObject: raw),
-              let value = try? JSONCoders.decode(JSONValue.self, from: data),
+              let value = JSONValue(foundation: raw),
               Self.valid(method: method, params: value) else { return nil }
         self.method = method
         self.params = value
@@ -69,11 +68,15 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
         }
     }
 
-    private static let sessionRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_.:-]{1,128}$"#)
-
     private static func session(_ value: JSONValue?) -> String? {
-        guard let value, let string = value.stringValue,
-              sessionRegex?.firstMatch(in: string, range: NSRange(string.startIndex..., in: string)) != nil else { return nil }
+        guard let value, let string = value.stringValue else { return nil }
+        let utf8 = string.utf8
+        guard !utf8.isEmpty, utf8.count <= 128 else { return nil }
+        for b in utf8 {
+            let valid = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+                || b == 0x5F || b == 0x2E || b == 0x3A || b == 0x2D
+            if !valid { return nil }
+        }
         return string
     }
 
@@ -117,8 +120,8 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
                 }
                 data = try await request(method, sendable, deadline)
             }
-            let value = (try JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-            return AgentPaneReply.success(value)
+            let decoded = try await Self.decodeReply(data)
+            return AgentPaneReply.success(decoded.foundationObject as? [String: Any] ?? [:])
         } catch let error as AgentSessionRemoteError {
             return AgentPaneReply.failure(code: error.code, message: error.message)
         } catch let error as AgentSessionAttachError {
@@ -126,5 +129,10 @@ public nonisolated struct AgentPaneCloudRepositoryRequest: Equatable, Sendable {
         } catch {
             return AgentPaneReply.failure(code: "cloud_repo.unavailable", message: "Cloud repository service unavailable.")
         }
+    }
+
+    @concurrent
+    private static func decodeReply(_ data: Data) async throws -> JSONValue {
+        try JSONCoders.decode(JSONValue.self, from: data)
     }
 }

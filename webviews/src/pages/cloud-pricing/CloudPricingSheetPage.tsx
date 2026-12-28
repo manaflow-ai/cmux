@@ -2,6 +2,7 @@
 // component (CloudPricingCards.tsx) inside the native sheet panel (CloudPricingSheet.swift).
 // Reports its rendered height via `cmux.cloudPricing.ready` so the native panel fits tightly.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CloudPricingCards } from "../../agent-session/acpmux/CloudPricingCards";
 import type { CloudPlanId } from "../../agent-session/acpmux/cloudPlans";
@@ -18,12 +19,32 @@ const CloudPricingOps = {
   close: "cmux.cloudPricing.close",
 } as const;
 
+function callSubscribe(client: PageClient, plan: CloudPlanId): Promise<boolean> {
+  try {
+    return Promise.resolve(client.call(CloudPricingOps.subscribe, { plan })).then(
+      () => true,
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 export function CloudPricingSheetPage({ client, strings }: { client: PageClient | null; strings?: Strings }) {
   const t = useMemo(() => createPricingTranslate(strings), [strings]);
   const [pendingPlan, setPendingPlan] = useState<CloudPlanId | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const cardRef = useRef<HTMLDivElement>(null);
   const primaryButtonRef = useRef<HTMLButtonElement>(null);
+  const mounted = useRef(true);
+  const subscribing = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      subscribing.current = false;
+    };
+  }, []);
   // Pricing off by release flag: the sheet draws nothing and asks the host to close it.
   const pricingOn = useReleaseFlag("pricingRelease");
   useEffect(() => {
@@ -31,48 +52,81 @@ export function CloudPricingSheetPage({ client, strings }: { client: PageClient 
   }, [pricingOn, client]);
 
   useLayoutEffect(() => {
+    const doc = cardRef.current?.ownerDocument;
+    let frame = 0;
+    let pending = false;
     const reportSize = () => {
+      frame = 0;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const el = cardRef.current;
       if (!el || !client) return;
       const height = Math.ceil(el.getBoundingClientRect().height);
       if (height > 0) void client.call(CloudPricingOps.ready, { height }).catch(() => undefined);
     };
-    const frame = requestAnimationFrame(reportSize);
-    const stopResize = cardRef.current ? observeElementResize(cardRef.current, reportSize) : undefined;
+    const schedule = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      if (!frame) frame = requestAnimationFrame(reportSize);
+    };
+    schedule();
+    const stopResize = cardRef.current ? observeElementResize(cardRef.current, schedule) : undefined;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+      } else if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, doc);
     return () => {
-      cancelAnimationFrame(frame);
+      if (frame) cancelAnimationFrame(frame);
       stopResize?.();
+      stopVisibility();
     };
   }, [client]);
 
   useEffect(() => {
     focusRoute(primaryButtonRef.current, "person", "opened Cloud pricing sheet");
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) {
-        event.preventDefault();
-        void client?.call(CloudPricingOps.close, {}).catch(() => undefined);
-      }
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
+      event.preventDefault();
+      void client?.call(CloudPricingOps.close, {}).catch(() => undefined);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [client]);
 
   const subscribe = (plan: CloudPlanId) => {
-    if (pendingPlan !== undefined) return;
+    if (subscribing.current || pendingPlan !== undefined || !client) return;
+    subscribing.current = true;
     setError(undefined);
     setPendingPlan(plan);
-    if (!client) {
+    void callSubscribe(client, plan).then((ok) => {
+      subscribing.current = false;
+      if (!mounted.current) return;
+      if (!ok) setError(t("cloudStart.plans.subscribeFailed"));
       setPendingPlan(undefined);
-      return;
-    }
-    void client
-      .call(CloudPricingOps.subscribe, { plan })
-      .catch(() => {
-        setError(t("cloudStart.plans.subscribeFailed"));
-      })
-      .finally(() => {
-        setPendingPlan(undefined);
-      });
+    });
   };
 
   if (!pricingOn) return null;

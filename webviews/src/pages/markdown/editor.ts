@@ -13,7 +13,7 @@ import {
 } from "@milkdown/kit/core";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { history } from "@milkdown/kit/plugin/history";
-import { imageSchema, linkSchema } from "@milkdown/kit/preset/commonmark";
+import { headingIdGenerator, imageSchema, linkSchema } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
 import type { Mark, Node as ProseNode, Schema } from "@milkdown/kit/prose/model";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@milkdown/kit/prose/state";
@@ -74,7 +74,13 @@ import {
 import { NearCodeBlocks } from "./nearCode";
 import { NearRunBlocks, runControls, type RunButtonHost } from "./runButtons";
 import { isRunnableLanguage, runbookSteps, runnableCommand, type RunbookBlock, type RunbookStep } from "./runbook";
-import { boundedCommonmark } from "./commonmarkSync";
+import {
+  adjustHeadingCounts,
+  boundedCommonmark,
+  containsHeading,
+  isHeadingIdSync,
+  stampHeadingIds,
+} from "./commonmarkSync";
 import { imageSize, obsidianSyntaxPlugin } from "./obsidian";
 import { paddingSelectPlugin } from "./paddingSelect";
 import { isPointerSelecting, pointerChanged, pointerSelectPlugin } from "./pointerSelect";
@@ -332,7 +338,12 @@ export class MarkdownEditor {
   private schema: Schema | null = null;
   private remark: RemarkLike | null = null;
   private serializeDoc: ((doc: ProseNode) => string) | null = null;
+  private headingId: ((node: ProseNode) => string) | null = null;
   private baseline: SourceMap = { text: "", blocks: [] };
+  private baselineDoc: ProseNode | null = null;
+  private baselineHasDefinition = false;
+  private baselineRunnable: boolean | null = null;
+  private lastSnapshot: { doc: ProseNode; map: SourceMap } | null = null;
   /** The file's viewer comments, redrawn after each load. */
   private comments: ViewerComment[] = [];
   private readOnly: boolean;
@@ -438,6 +449,7 @@ export class MarkdownEditor {
       this.schema = ctx.get(schemaCtx);
       this.remark = ctx.get(remarkCtx) as unknown as RemarkLike;
       this.serializeDoc = ctx.get(serializerCtx);
+      this.headingId = ctx.get(headingIdGenerator.key);
     });
   }
 
@@ -532,6 +544,9 @@ export class MarkdownEditor {
     if (!this.options.onOutline && !this.options.onOutlinePositions) return;
     // Keep the heading BlockIndex stepped incrementally even when brokenLinkPlugin is not installed.
     if (previous && !this.options.host.links) stepHeadings(previous, doc);
+    // While a long file loads in slices, keep the first screen's outline steady and publish the
+    // complete outline once slicing finishes instead of churning OutlineRail DOM + layout per slice.
+    if (this.slicing) return;
     this.outlineDoc = doc;
     if (this.outlineFrame) return;
     this.outlineFrame = requestAnimationFrame(() => {
@@ -640,17 +655,20 @@ export class MarkdownEditor {
     const build = (root: MdastRoot) => buildNodes(schema, root);
     const raw = (kind: RawKind, value: string) => rawNode(schema, kind, value);
     const previous = this.baseline;
-    if (previous.blocks.length && !DEFINITION_LINE.test(text) && !DEFINITION_LINE.test(previous.text)) {
+    if (previous.blocks.length && !this.baselineHasDefinition) {
       // Only from where the texts differ; earlier blocks are the editor's own nodes.
       const same = commonPrefixLength(previous.text, text);
-      if (same === text.length && same === previous.text.length) return this.show(previous);
-      if (text.length - same <= SLICE_CHARS) {
-        const { kept, tail } = reparseTail(previous.blocks, text, same, remark, build, raw);
-        return this.show({ text, blocks: [...previous.blocks.slice(0, kept), ...tail] });
+      if (same === text.length && same === previous.text.length) return this.show(previous, false);
+      const lineStart = same > 0 ? text.lastIndexOf("\n", same - 1) + 1 : 0;
+      if (!DEFINITION_LINE.test(text.slice(lineStart))) {
+        if (text.length - same <= SLICE_CHARS) {
+          const { kept, tail } = reparseTail(previous.blocks, text, same, remark, build, raw);
+          return this.show({ text, blocks: [...previous.blocks.slice(0, kept), ...tail] }, false);
+        }
+        // More than a slice changed: the rest comes in slices after the kept blocks, if the document
+        // still holds the baseline's nodes (no edits since last load or save).
+        if (this.holdsBaseline()) return this.loadInSlices(text, { blocks: previous.blocks, same });
       }
-      // More than a slice changed: the rest comes in slices after the kept blocks, if the document
-      // still holds the baseline's nodes (no edits since last load or save).
-      if (this.holdsBaseline()) return this.loadInSlices(text, { blocks: previous.blocks, same });
     }
     if (text.length > FIRST_SLICE_CHARS) return this.loadInSlices(text);
     this.show(parseSourceMap(text, remark, build, raw));
@@ -694,6 +712,26 @@ export class MarkdownEditor {
     let cut: number;
     let placeholder = false;
     const blocks: SourceBlock[] = [];
+    const getHeadingId = this.headingId;
+    const headingCounts = new Map<string, number>();
+    const stampBlockRange = (fromIndex: number, toIndex: number) => {
+      if (!getHeadingId) return;
+      for (let i = fromIndex; i < toIndex; i++) {
+        const block = blocks[i]!;
+        let changed = false;
+        let nextNodes: ProseNode[] | null = null;
+        for (let j = 0; j < block.nodes.length; j++) {
+          const node = block.nodes[j]!;
+          const stamped = stampHeadingIds(node, getHeadingId, headingCounts);
+          if (stamped !== node && !changed) {
+            changed = true;
+            nextNodes = block.nodes.slice(0, j);
+          }
+          if (changed) nextNodes!.push(stamped);
+        }
+        if (changed) blocks[i] = { ...block, nodes: nextNodes! };
+      }
+    };
     // How many of `blocks` the document shows.
     let showing: number;
     if (prior) {
@@ -701,12 +739,18 @@ export class MarkdownEditor {
       cut = prior.same;
       blocks.push(...prior.blocks);
       showing = blocks.length;
+      if (getHeadingId) {
+        for (const block of blocks) {
+          for (const node of block.nodes) adjustHeadingCounts(node, getHeadingId, headingCounts, 1);
+        }
+      }
     } else {
       cut = sliceEnd(text, FIRST_SLICE_CHARS);
       const first = parseSourceMap(text.slice(0, cut), remark, build, raw);
       blocks.push(...first.blocks);
       // A screen's worth: 16 KB of small tables is hundreds of table views.
       showing = Math.min(blocks.length, FIRST_SLICE_BLOCKS);
+      stampBlockRange(0, showing);
       // The first slice replaces the whole document; ProseMirror needs one block, so an empty
       // slice shows an empty paragraph that the next replaces.
       const nodes = blocks.slice(0, showing).flatMap((block) => block.nodes);
@@ -726,10 +770,17 @@ export class MarkdownEditor {
       const view = this.view!;
       const doc = view.state.doc;
       let dropped = 0;
-      for (let index = dirty; index < shown.length; index++) dropped += shown[index]!.nodes.length;
+      for (let index = dirty; index < shown.length; index++) {
+        const droppedNodes = shown[index]!.nodes;
+        dropped += droppedNodes.length;
+        if (getHeadingId) {
+          for (const node of droppedNodes) adjustHeadingCounts(node, getHeadingId, headingCounts, -1);
+        }
+      }
       if (placeholder) dropped = doc.childCount;
       let from = doc.content.size;
       for (let index = 0; index < dropped; index++) from -= doc.child(doc.childCount - 1 - index).nodeSize;
+      stampBlockRange(dirty, blocks.length);
       const added = blocks.slice(dirty).flatMap((block) => block.nodes);
       placeholder = from === 0 && added.length === 0;
       const tr = view.state.tr.replaceWith(
@@ -777,7 +828,9 @@ export class MarkdownEditor {
       this.slicing = null;
       const parse = (whole: string) => parseSourceMap(whole, remark, build, raw);
       // A definition resolves links in earlier slices: such a text is parsed whole again.
-      this.show(DEFINITION_LINE.test(text) ? parse(text) : { text, blocks });
+      const hasDefinition = DEFINITION_LINE.test(text);
+      this.show(hasDefinition ? parse(text) : { text, blocks }, hasDefinition);
+      this.outlineChanged(this.view.state.doc, null);
     };
     const cancel = () => {
       if (timer !== null) clearTimeout(timer);
@@ -797,62 +850,123 @@ export class MarkdownEditor {
     this.slicing = slicing;
     // Held until the last slice: no blocks, so nothing is written from them.
     this.baseline = { text, blocks: [] };
+    this.baselineDoc = null;
+    this.baselineHasDefinition = false;
+    this.baselineRunnable = null;
+    this.lastSnapshot = null;
     // A reload's first slice now, so the change shows this task; an open's next slice next task.
     if (prior) next();
     else timer = setTimeout(next, 0);
   }
 
   /** Puts `map` into the document (only differing blocks) as the baseline. */
-  private show(map: SourceMap): void {
+  private show(map: SourceMap, hasDefinition?: boolean): void {
     const { view, schema } = this.required();
     const text = map.text;
     const nodes = sourceMapNodes(map);
+    const wasBaseline = this.baselineDoc === view.state.doc && this.baselineRunnable !== null;
     // Only differing blocks are replaced (reload from disk): the selection maps through and stays
     // on its words, unchanged blocks keep their DOM.
-    const before = this.topNodes();
-    const after = nodes.length ? [...nodes] : [schema.nodes.paragraph.create()];
+    const prevDoc = view.state.doc;
+    const beforeCount = prevDoc.childCount;
+    const after = nodes.length ? nodes : [schema.nodes.paragraph.create()];
     let head = 0;
-    while (head < before.length && head < after.length && sameBlock(before[head]!, after[head]!)) head++;
+    let from = 0;
+    while (head < beforeCount && head < after.length) {
+      const held = prevDoc.child(head);
+      if (held !== after[head] && !sameBlock(held, after[head]!)) break;
+      from += held.nodeSize;
+      head++;
+    }
     let tail = 0;
-    while (
-      tail < before.length - head &&
-      tail < after.length - head &&
-      sameBlock(before[before.length - 1 - tail]!, after[after.length - 1 - tail]!)
-    )
+    let tailSize = 0;
+    while (tail < beforeCount - head && tail < after.length - head) {
+      const held = prevDoc.child(beforeCount - 1 - tail);
+      const loaded = after[after.length - 1 - tail]!;
+      if (held !== loaded && !sameBlock(held, loaded)) break;
+      tailSize += held.nodeSize;
       tail++;
-    if (head < before.length - tail || head < after.length - tail) {
-      let from = 0;
-      for (let index = 0; index < head; index++) from += before[index]!.nodeSize;
-      let to = from;
-      for (let index = head; index < before.length - tail; index++) to += before[index]!.nodeSize;
-      const tr = view.state.tr.replaceWith(from, to, after.slice(head, after.length - tail));
+    }
+    const changed = head < beforeCount - tail || head < after.length - tail;
+    if (changed) {
+      const to = prevDoc.content.size - tailSize;
+      let replacement = after.slice(head, after.length - tail);
+      const getHeadingId = this.headingId;
+      if (getHeadingId && replacement.some(containsHeading)) {
+        const counts = new Map<string, number>();
+        for (let index = 0; index < head; index++) adjustHeadingCounts(prevDoc.child(index), getHeadingId, counts, 1);
+        replacement = replacement.map((node) => stampHeadingIds(node, getHeadingId, counts));
+      }
+      const tr = view.state.tr.replaceWith(from, to, replacement);
       tr.setMeta(LOAD_META, true).setMeta("addToHistory", false);
       view.dispatch(tr);
     }
     // The baseline is the document as the editor holds it after its own normalization.
-    const current = this.topNodes();
+    const currentDoc = view.state.doc;
+    const currentCount = currentDoc.childCount;
     let index = 0;
-    this.baseline = {
-      text,
-      blocks: map.blocks.map((block) => ({ ...block, nodes: block.nodes.map(() => current[index++] ?? null) })),
-    };
-    if (index !== current.length || this.baseline.blocks.some((block) => block.nodes.includes(null as never))) {
-      this.baseline = map;
+    let syncedBlocks: SourceBlock[] | null = null;
+    let validBaseline = true;
+    for (let blockIndex = 0; blockIndex < map.blocks.length; blockIndex++) {
+      const block = map.blocks[blockIndex]!;
+      let blockChanged = false;
+      let nextNodes: ProseNode[] | null = null;
+      for (let nodeIndex = 0; nodeIndex < block.nodes.length; nodeIndex++) {
+        if (index >= currentCount) {
+          validBaseline = false;
+          break;
+        }
+        const held = currentDoc.child(index++);
+        if (held !== block.nodes[nodeIndex]) {
+          if (!blockChanged) {
+            blockChanged = true;
+            nextNodes = block.nodes.slice(0, nodeIndex);
+          }
+        }
+        if (blockChanged) nextNodes!.push(held);
+      }
+      if (!validBaseline) break;
+      if (blockChanged) {
+        if (!syncedBlocks) syncedBlocks = map.blocks.slice(0, blockIndex);
+        syncedBlocks.push({ ...block, nodes: nextNodes! });
+      } else if (syncedBlocks) {
+        syncedBlocks.push(block);
+      }
     }
+    this.baseline =
+      validBaseline && index === currentCount ? (syncedBlocks ? { text, blocks: syncedBlocks } : map) : map;
+    this.baselineDoc = currentDoc;
+    this.baselineHasDefinition = hasDefinition ?? DEFINITION_LINE.test(text);
+    this.lastSnapshot = null;
     // Lines moved with the new text: markers go where their lines now are.
     if (this.comments.length) this.setComments(this.comments);
     if (this.options.onRunnable) {
-      let runnable = false;
-      view.state.doc.descendants((node) => {
-        if (runnable) return false;
-        // A paragraph or heading holds no code block; skip its text.
-        if (node.type.name !== "code_block") return !node.isTextblock;
-        runnable =
-          isRunnableLanguage(String(node.attrs.language ?? "")) &&
-          !!runnableCommand(String(node.attrs.language), node.textContent);
-        return false;
-      });
+      let runnable: boolean;
+      if (wasBaseline && !changed) {
+        runnable = this.baselineRunnable!;
+      } else if (wasBaseline) {
+        let addedRunnable = false;
+        for (let i = head; i < after.length - tail && !addedRunnable; i++) {
+          if (blockHasRunnable(after[i]!)) addedRunnable = true;
+        }
+        if (addedRunnable) {
+          runnable = true;
+        } else if (!this.baselineRunnable) {
+          runnable = false;
+        } else {
+          let removedRunnable = false;
+          for (let i = head; i < beforeCount - tail && !removedRunnable; i++) {
+            if (blockHasRunnable(prevDoc.child(i))) removedRunnable = true;
+          }
+          runnable = removedRunnable ? docHasRunnable(currentDoc) : true;
+        }
+      } else {
+        runnable = docHasRunnable(currentDoc);
+      }
+      this.baselineRunnable = runnable;
       this.options.onRunnable(runnable);
+    } else {
+      this.baselineRunnable = null;
     }
   }
 
@@ -860,18 +974,25 @@ export class MarkdownEditor {
   snapshot(): SourceMap {
     // Before the last slice the file is unchanged (read only page): it is the text.
     if (this.slicing) return { text: this.slicing.text, blocks: [] };
-    const { schema } = this.required();
+    const { view, schema } = this.required();
+    const doc = view.state.doc;
+    if (this.baselineDoc === doc) return this.baseline;
+    if (this.lastSnapshot?.doc === doc) return this.lastSnapshot.map;
     const serialize = this.serializeDoc!;
-    return serializeWithSourceMap(this.baseline, this.topNodes(), (nodes) => {
+    const map = serializeWithSourceMap(this.baseline, this.topNodes(), (nodes) => {
       const text = serialize(schema.topNodeType.create(null, [...nodes]));
       return this.eol === "\n" ? text : text.replace(/\r?\n/g, this.eol);
     });
+    this.lastSnapshot = { doc, map };
+    return map;
   }
 
   /** Makes `map` (a snapshot that was saved) the baseline. */
   commit(map: SourceMap): void {
     if (this.slicing) return;
     this.baseline = map;
+    this.baselineDoc = this.lastSnapshot?.map === map ? this.lastSnapshot.doc : null;
+    this.baselineHasDefinition = DEFINITION_LINE.test(map.text);
   }
 
   /**
@@ -1034,6 +1155,41 @@ export class MarkdownEditor {
  * Whether a loaded block is the held one: equal, or a heading differing only in the `id` derived
  * after load (a fresh parse has none).
  */
+function blockHasRunnable(block: ProseNode): boolean {
+  let runnable = false;
+  if (block.type.name === "code_block") {
+    return (
+      isRunnableLanguage(String(block.attrs.language ?? "")) &&
+      !!runnableCommand(String(block.attrs.language), block.textContent)
+    );
+  }
+  if (block.isTextblock) return false;
+  block.descendants((node) => {
+    if (runnable) return false;
+    // A paragraph or heading holds no code block; skip its text.
+    if (node.type.name !== "code_block") return !node.isTextblock;
+    runnable =
+      isRunnableLanguage(String(node.attrs.language ?? "")) &&
+      !!runnableCommand(String(node.attrs.language), node.textContent);
+    return false;
+  });
+  return runnable;
+}
+
+function docHasRunnable(doc: ProseNode): boolean {
+  let runnable = false;
+  doc.descendants((node) => {
+    if (runnable) return false;
+    // A paragraph or heading holds no code block; skip its text.
+    if (node.type.name !== "code_block") return !node.isTextblock;
+    runnable =
+      isRunnableLanguage(String(node.attrs.language ?? "")) &&
+      !!runnableCommand(String(node.attrs.language), node.textContent);
+    return false;
+  });
+  return runnable;
+}
+
 function sameBlock(held: ProseNode, loaded: ProseNode): boolean {
   if (held.eq(loaded)) return true;
   if (held.type !== loaded.type || held.type.name !== "heading" || !held.content.eq(loaded.content)) return false;
@@ -1068,11 +1224,11 @@ function githubReferencePlugin(repository: () => string | undefined) {
         key: githubReferenceKey,
         state: {
           init: (_config, state) =>
-            decorateAll(state.doc, (from, to) => githubReferenceDecorations(state.doc, from, to, repository())),
+            decorateAll(state.doc, (from, to, scope) => githubReferenceDecorations(scope, from, to, repository())),
           apply: (tr, previous) =>
-            tr.docChanged
-              ? redecorate(previous, tr, changedBlocks(tr), (from, to) =>
-                  githubReferenceDecorations(tr.doc, from, to, repository()),
+            tr.docChanged && !isHeadingIdSync(tr)
+              ? redecorate(previous, tr, changedBlocks(tr), (from, to, scope) =>
+                  githubReferenceDecorations(scope, from, to, repository()),
                 )
               : previous,
         },
@@ -1105,13 +1261,21 @@ function githubReferenceDecorations(doc: ProseNode, from: number, to: number, re
 /** Draws the agent reply renderer's custom task checkbox, as a widget (not a pseudo-element)
  * so task state reaches assistive technology. */
 function taskCheckboxPlugin() {
+  let checkedTemplate: HTMLElement | null = null;
+  let openTemplate: HTMLElement | null = null;
   const checkbox = (checked: boolean): HTMLElement => {
-    const template = document.createElement("template");
-    template.innerHTML = renderToStaticMarkup(createElement(TaskCheckbox, { checked }));
-    const element = template.content.firstElementChild;
-    if (!(element instanceof HTMLElement)) throw new Error("task checkbox primitive did not render an element");
-    element.contentEditable = "false";
-    return element;
+    let source = checked ? checkedTemplate : openTemplate;
+    if (!source) {
+      const template = document.createElement("template");
+      template.innerHTML = renderToStaticMarkup(createElement(TaskCheckbox, { checked }));
+      const element = template.content.firstElementChild;
+      if (!(element instanceof HTMLElement)) throw new Error("task checkbox primitive did not render an element");
+      element.contentEditable = "false";
+      source = element;
+      if (checked) checkedTemplate = source;
+      else openTemplate = source;
+    }
+    return source.cloneNode(true) as HTMLElement;
   };
 
   const decorations = (doc: ProseNode, from: number, to: number): Decoration[] => {
@@ -1136,10 +1300,10 @@ function taskCheckboxPlugin() {
       new Plugin<DecorationSet>({
         key: taskCheckboxKey,
         state: {
-          init: (_config, state) => decorateAll(state.doc, (from, to) => decorations(state.doc, from, to)),
+          init: (_config, state) => decorateAll(state.doc, (from, to, scope) => decorations(scope, from, to)),
           apply: (tr, previous) =>
-            tr.docChanged
-              ? redecorate(previous, tr, changedBlocks(tr), (from, to) => decorations(tr.doc, from, to))
+            tr.docChanged && !isHeadingIdSync(tr)
+              ? redecorate(previous, tr, changedBlocks(tr), (from, to, scope) => decorations(scope, from, to))
               : previous,
         },
         props: {
@@ -1316,13 +1480,13 @@ function codeHighlightPlugin(host: MarkdownEditorHost) {
           const near = NearCodeBlocks.supported ? [] : null;
           return {
             near,
-            decorations: decorateAll(state.doc, (from, to) => decorate(state.doc, near, refresh, from, to)),
+            decorations: decorateAll(state.doc, (from, to, scope) => decorate(scope, near, refresh, from, to)),
           };
         },
         apply: (tr, previous, _old, state) => {
           const meta = tr.getMeta(highlightKey) as HighlightMeta | undefined;
           let near = previous.near;
-          if (near && tr.docChanged)
+          if (near && tr.docChanged && !isHeadingIdSync(tr))
             near = near.flatMap((pos) => {
               const mapped = tr.mapping.mapResult(pos, 1);
               return mapped.deleted ? [] : [mapped.pos];
@@ -1331,11 +1495,11 @@ function codeHighlightPlugin(host: MarkdownEditorHost) {
           if (meta)
             return {
               near,
-              decorations: decorateAll(state.doc, (from, to) => decorate(state.doc, near, refresh, from, to)),
+              decorations: decorateAll(state.doc, (from, to, scope) => decorate(scope, near, refresh, from, to)),
             };
-          if (!tr.docChanged) return { near, decorations: previous.decorations };
-          const decorations = redecorate(previous.decorations, tr, changedBlocks(tr), (from, to) =>
-            decorate(tr.doc, near, refresh, from, to),
+          if (!tr.docChanged || isHeadingIdSync(tr)) return { near, decorations: previous.decorations };
+          const decorations = redecorate(previous.decorations, tr, changedBlocks(tr), (from, to, scope) =>
+            decorate(scope, near, refresh, from, to),
           );
           return { near, decorations };
         },

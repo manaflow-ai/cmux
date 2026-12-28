@@ -84,14 +84,44 @@ pub fn classify(
     }
 }
 
-/// Verify the filesystem mounted at a held directory fd. The fd is borrowed
-/// only for these bounded fstatfs/ioctl calls; no path is reconstructed here.
-/// Convert a Linux `statfs::f_type` field into a `u64` magic number without
-/// unchecked sign-loss casts across 32/64-bit targets.
+/// Linux `statfs::f_type` integer types across glibc (`i64`/`i32`) and musl (`u64`/`u32`).
+pub(crate) trait FsType {
+    fn into_fs_magic(self) -> u64;
+}
+
+impl FsType for i64 {
+    #[inline]
+    fn into_fs_magic(self) -> u64 {
+        self.cast_unsigned()
+    }
+}
+
+impl FsType for u64 {
+    #[inline]
+    fn into_fs_magic(self) -> u64 {
+        self
+    }
+}
+
+impl FsType for i32 {
+    #[inline]
+    fn into_fs_magic(self) -> u64 {
+        u64::from(self.cast_unsigned())
+    }
+}
+
+impl FsType for u32 {
+    #[inline]
+    fn into_fs_magic(self) -> u64 {
+        u64::from(self)
+    }
+}
+
+/// Convert a Linux `statfs::f_type` field into a `u64` magic number across
+/// signed glibc and unsigned musl 32/64-bit ABIs without lossy casts.
 #[inline]
-#[allow(clippy::useless_conversion)]
-pub(crate) fn fs_magic(f_type: impl Into<i64>) -> u64 {
-    f_type.into().cast_unsigned()
+pub(crate) fn fs_magic(f_type: impl FsType) -> u64 {
+    f_type.into_fs_magic()
 }
 
 /// Verify the filesystem mounted at a held directory fd using an already-read
