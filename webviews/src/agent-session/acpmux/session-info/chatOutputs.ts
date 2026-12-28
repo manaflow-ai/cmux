@@ -47,15 +47,18 @@ const extension = (path: string) => {
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
 };
 
+const TRAILING_SLASHES_RE = /\/+$/;
+const LEADING_DOT_SLASH_RE = /^\.\//;
+
 /// `path` from the chat's folder when it is relative; `~` paths stay as written (the host expands them).
 const absolute = (path: string, cwd: string | undefined) =>
   path.startsWith("/") || path.startsWith("~") || !cwd
     ? path
-    : `${cwd.replace(/\/+$/, "")}/${path.replace(/^\.\//, "")}`;
+    : `${cwd.replace(TRAILING_SLASHES_RE, "")}/${path.replace(LEADING_DOT_SLASH_RE, "")}`;
 
 /// The path shown: from the chat's folder when it is inside it, else from home.
 function shown(path: string, cwd: string | undefined): string {
-  const top = cwd?.replace(/\/+$/, "");
+  const top = cwd?.replace(TRAILING_SLASHES_RE, "");
   if (top && path.startsWith(`${top}/`)) return path.slice(top.length + 1);
   return homePath(path);
 }
@@ -148,13 +151,19 @@ function rowOutputs(row: AcpmuxRow): RowOutputs {
 /// The files the chat's file tools changed, each once under its first edit's spelling, as
 /// `turnFiles` lists them, with only what Outputs reads.
 function changedFiles(rows: readonly RowOutputs[]): Pick<TurnFile, "path" | "created" | "deleted">[] {
-  const hidden = new Set(rows.flatMap((row) => row.changes.flatMap((change) => (change.hides ? [change.key] : []))));
-  const files = new Map<string, Pick<TurnFile, "path" | "created" | "deleted">>();
-  for (const row of rows)
-    for (const change of row.changes)
-      if (!change.skip && !hidden.has(change.key) && !files.has(change.key))
-        files.set(change.key, { path: change.path, created: change.created });
-  return [...files.values()];
+  const hidden = new Set<string>();
+  for (const row of rows) for (const change of row.changes) if (change.hides) hidden.add(change.key);
+  const seen = new Set<string>();
+  const out: Pick<TurnFile, "path" | "created" | "deleted">[] = [];
+  for (const row of rows) {
+    for (const change of row.changes) {
+      if (!change.skip && !hidden.has(change.key) && !seen.has(change.key)) {
+        seen.add(change.key);
+        out.push({ path: change.path, created: change.created });
+      }
+    }
+  }
+  return out;
 }
 
 /// The chat's output files, oldest first, each once: the documents its replies link to, then the
