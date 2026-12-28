@@ -760,7 +760,11 @@ function sessionFor(sessionId: string, hint?: SessionResume): Promise<AgentSessi
   }
   // The environment comes from the control plane's hint only (it is never in the index on disk).
   const { env, ...kept } = resume;
-  const opts: StartOpts = { sessionId, model: resume.model, effort: resume.effort, mode: resume.mode, config: resume.config, cwd: resume.cwd, env: modelDirect.env(hint?.env ?? env), resume: kept };
+  if (hint?.modelPinned) {
+    kept.modelPinned = true;
+    kept.model = hint.model;
+  }
+  const opts: StartOpts = { sessionId, model: kept.model, effort: kept.effort, mode: kept.mode, config: kept.config, cwd: kept.cwd, env: modelDirect.env(hint?.env ?? env), resume: kept };
   return openSession(sessionId, `resume ${JSON.stringify(kept)}`, async () => {
     for (const e of MACHINE_EXTS) await e.ready?.(opts);
     return { host, opts };

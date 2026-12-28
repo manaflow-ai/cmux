@@ -18,10 +18,23 @@ export function isModelSetting(id: string, options?: ConfigOption[]): boolean {
   return id === "model" || !!options?.some((c) => c.id === id && c.category === "model");
 }
 
-/** Older controllers and machine indexes could save a second model in the generic settings. */
-export function restoredConfig(config: Record<string, string> | null | undefined, options?: ConfigOption[]) {
-  if (!config) return undefined;
-  return Object.fromEntries(Object.entries(config).filter(([id]) => !isModelSetting(id, options)));
+/** Older sessions applied generic settings last. Migrate that choice once, unless the
+ * controller has pinned the model. Never use this to accept a new settings patch. */
+export function migrateLegacyModel(
+  saved: { model?: string | null; config?: Record<string, string> | null },
+  options: ConfigOption[] | undefined,
+  pinned: boolean,
+) {
+  if (!saved.config) return;
+  let model = saved.model ?? undefined;
+  let config: Record<string, string> | undefined;
+  for (const [id, value] of Object.entries(saved.config)) {
+    if (!isModelSetting(id, options)) continue;
+    config ??= { ...saved.config };
+    if (!pinned) model = value;
+    delete config[id];
+  }
+  if (config) return { model, config };
 }
 
 /**
@@ -105,6 +118,8 @@ export type SessionResume = {
   acpSessionId: string;
   cwd?: string;
   model?: string;
+  /** The controller's model overrides an older machine index. The billing and privacy mode stays on the controller. */
+  modelPinned?: true;
   effort?: string;
   mode?: string;
   config?: Record<string, string>;

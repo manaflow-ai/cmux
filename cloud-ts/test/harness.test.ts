@@ -606,14 +606,14 @@ test("session/resume is used when the adapter has it; without load or resume the
   expect(said(lost)).toBe("history=0");
 });
 
-test("a machine restart drops an old duplicate model setting and keeps other settings", async () => {
+test("a machine restart drops an old duplicate model setting for a pinned chat and keeps other settings", async () => {
   const a = makeHost();
   const first = await open(a, { model: "beta", config: { fast: "on" } });
   await turn(first, "before the restart");
   const resume = first.session.resumeInfo!()!;
   first.session.close();
   const config = { model: "alpha", fast: "on" };
-  const restored = await open(makeHost("", {}, a.dir), { model: resume.model, config, resume: { ...resume, config } });
+  const restored = await open(makeHost("", {}, a.dir), { model: resume.model, config, resume: { ...resume, config, modelPinned: true } });
   expect(of(restored.evs, "error")).toEqual([]);
   expect(said(await turn(restored, "!config"))).toBe("model=beta effort=medium mode=default fast=on");
   expect(restored.session.resumeInfo!()?.config).toEqual({ fast: "on" });

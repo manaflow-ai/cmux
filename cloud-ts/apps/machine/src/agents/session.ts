@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import type { ChatEvent, PromptPart, QueuedPrompt, SessionOptions, SessionResume, SlashCommand } from "@cloud-ts/protocol";
-import { newId, restoredConfig } from "@cloud-ts/protocol";
+import { migrateLegacyModel, newId } from "@cloud-ts/protocol";
 import type { AcpHost, AcpProcess, Live } from "./acp.ts";
 import { type Json, UpdateMapper, questionFields, slashCommands, toAcpPrompt, toolContent, toolLocations, turnUsage } from "./map.ts";
 import { type AcpState, type Want, applyUpdate, applyWant, configOptions, stateFrom, toOptions } from "./options.ts";
@@ -227,9 +227,9 @@ export class AcpSession implements AgentSession {
    * to a new session; the error is thrown), by session/load so the harness replays its history,
    * and the replay past the first `skipUserTurns` user turns is emitted as chat events.
    */
-  async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; cwd?: string; replay?: { skipUserTurns: number; watch?: LoadWatch } } = {}): Promise<void> {
+  async revive(reason: string, o: { acp?: AcpProcess; acpSessionId?: string; resume?: SessionResume; cwd?: string; replay?: { skipUserTurns: number; watch?: LoadWatch } } = {}): Promise<void> {
     const cwd = o.cwd ?? this.cwd;
-    const wanted = o.acpSessionId ?? this.acpSessionId;
+    const wanted = o.resume?.acpSessionId ?? o.acpSessionId ?? this.acpSessionId;
     mkdirSync(cwd, { recursive: true });
     const watch = o.replay?.watch;
     const acp = o.acp ?? (await this.host.spawnInitialized(cwd, this.env, watch));
@@ -282,8 +282,11 @@ export class AcpSession implements AgentSession {
     const st = stateFrom(result);
     // A load/resume answer may leave settings out; keep what we knew then.
     this.state = { ...this.state, ...st };
-    // The machine's on-disk index can predate model confirmation on the controller.
-    if (this.want.config) this.want.config = restoredConfig(this.want.config, configOptions(this.state));
+    // Only a saved session can contain a legacy model choice. A new start or move cannot supply one this way.
+    if (o.resume && this.want.config) {
+      const saved = migrateLegacyModel(this.want, configOptions(this.state), !!o.resume.modelPinned);
+      if (saved) Object.assign(this.want, saved);
+    }
     // A moved chat arriving is the thread's start (or its return), not a restart to report.
     if (!o.replay) this.emit({ t: "resumed", how, reason });
     for (const message of await applyWant(this.setter(), this.state, this.host.harness, this.want)) this.emit({ t: "error", message });

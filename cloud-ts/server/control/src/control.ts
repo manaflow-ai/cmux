@@ -22,10 +22,10 @@ import {
   changesInferenceMode,
   isInferenceMode,
   isModelSetting,
+  migrateLegacyModel,
   MODEL_FIELD_REQUIRED,
   NEW_INFERENCE_CHAT,
   newId,
-  restoredConfig,
   TYPED_MS,
   speaksProtocol,
 } from "@cloud-ts/protocol";
@@ -1658,6 +1658,10 @@ export class Control {
         const pending = t.pendingInference;
         if (msg.ev.t === "config") {
           const { options, configMid } = msg.ev;
+          // A machine can identify a model option that the controller did not know when the
+          // patch arrived. Never replay that rejected setting as a saved model on a later boot.
+          const cleaned = migrateLegacyModel(t, options.config, true);
+          if (cleaned) t.config = cleaned.config;
           // A resumed session and unsolicited picker updates also emit config. Neither can
           // confirm a request, even if the model happens to match.
           if (pending && pending.mid === configMid) {
@@ -2381,6 +2385,10 @@ export class Control {
 
   /** What a machine that no longer holds the thread's session loads it from (after a restart from disk). */
   private resumeOf(t: ThreadInfo): SessionResume | undefined {
+    // Do this before merging another patch, so neither a speed change nor a later
+    // explicit model choice can bring the old generic setting back.
+    const saved = migrateLegacyModel(t, t.options?.config, !!t.inferenceMode);
+    if (saved) this.setThread(t, { model: saved.model ?? null, config: saved.config });
     if (!t.acpSessionId) return undefined;
     let env: Record<string, string> | undefined;
     for (const f of this.features) {
@@ -2393,9 +2401,10 @@ export class Control {
       acpSessionId: t.acpSessionId,
       cwd: t.cwd ?? undefined,
       model: t.model ?? undefined,
+      config: t.config ?? undefined,
+      ...(t.inferenceMode ? { modelPinned: true } : {}),
       effort: t.effort ?? undefined,
       mode: t.mode ?? undefined,
-      config: restoredConfig(t.config, t.options?.config),
     };
   }
 
@@ -2511,7 +2520,7 @@ export class Control {
     }
     if (patch.effort !== undefined) next.effort = patch.effort;
     if (patch.mode !== undefined) next.mode = patch.mode;
-    if (patch.config) next.config = { ...restoredConfig(t.config, t.options?.config), ...patch.config };
+    if (patch.config) next.config = { ...t.config, ...patch.config };
     this.setThread(t, next);
     this.sendNamed(t, link, { op: "session.config", sessionId: t.sessionId, model: patch.model, effort: patch.effort, mode: patch.mode, config: patch.config, resume }, mid);
     return next.pendingInference ? { configMid: mid } : undefined;
