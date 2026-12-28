@@ -8,12 +8,14 @@ use anyhow::{Result, bail};
 use clap::Args;
 use futures_util::stream::{self, StreamExt as _};
 use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::io::BufRead;
 use std::sync::Arc;
 
 /// Arguments for `acpmux last`.
 #[derive(Args, Debug, Clone)]
 pub struct LastArgs {
-    /// One or more session names, ids, or host/name targets.
+    /// One or more session names, ids, or host/name targets (pass `-` to read from stdin).
     #[arg(required = true, value_name = "SESSION")]
     pub sessions: Vec<String>,
     /// How many replies, newest last.
@@ -24,7 +26,7 @@ pub struct LastArgs {
 /// Arguments for `acpmux info` and `acpmux session info`.
 #[derive(Args, Debug, Clone)]
 pub struct InfoArgs {
-    /// One or more session names, ids, or host/name targets.
+    /// One or more session names, ids, or host/name targets (pass `-` to read from stdin).
     #[arg(required = true, value_name = "SESSION")]
     pub sessions: Vec<String>,
     /// Print only these comma-separated fields, one per line as `field<TAB>value` (a single
@@ -35,6 +37,60 @@ pub struct InfoArgs {
 }
 
 const BATCH_CONCURRENCY: usize = 8;
+
+/// Expand any `-` entries in a session list by reading whitespace/newline-separated session keys
+/// from `reader` (for example `acpmux ls -q | acpmux last -`). Deduplicates exact repeats while
+/// preserving order, and returns an error if `-` yields no session keys at all.
+pub(crate) fn expand_session_targets_with<R: BufRead>(
+    raw: &[String],
+    mut reader: R,
+) -> Result<Vec<String>> {
+    if !raw.iter().any(|item| item.trim() == "-") {
+        return Ok(raw.to_vec());
+    }
+    let mut stdin_tokens: Vec<String> = Vec::new();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let n = reader.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        for tok in line.split_whitespace() {
+            stdin_tokens.push(tok.to_owned());
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut used_stdin = false;
+    for item in raw {
+        let trimmed = item.trim();
+        if trimmed == "-" {
+            if !used_stdin {
+                used_stdin = true;
+                for tok in &stdin_tokens {
+                    if seen.insert(tok.clone()) {
+                        out.push(tok.clone());
+                    }
+                }
+            }
+        } else if !trimmed.is_empty() && seen.insert(trimmed.to_owned()) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    if out.is_empty() {
+        bail!("no session names or ids read from stdin (pipe `acpmux ls -q` into `-`)");
+    }
+    Ok(out)
+}
+
+/// Expand any `-` entries in `raw` from `std::io::stdin()` (no-op when `-` is absent).
+pub(crate) fn expand_session_targets(raw: &[String]) -> Result<Vec<String>> {
+    if !raw.iter().any(|item| item.trim() == "-") {
+        return Ok(raw.to_vec());
+    }
+    expand_session_targets_with(raw, std::io::stdin().lock())
+}
 
 /// Format one `last` session row for multi-session batch JSON.
 pub(super) fn last_batch_item(query: &str, res: Result<(String, Vec<String>), String>) -> Value {
@@ -87,8 +143,9 @@ pub(super) async fn run_last(
     count: usize,
     json_out: bool,
 ) -> Result<()> {
+    let sessions = expand_session_targets(sessions)?;
     if sessions.len() > 1 {
-        return run_last_batch(client, sessions, count, json_out).await;
+        return run_last_batch(client, &sessions, count, json_out).await;
     }
     let session = sessions.first().map(String::as_str).unwrap_or_default();
     let id = super::resolve_id(&client, session).await?;

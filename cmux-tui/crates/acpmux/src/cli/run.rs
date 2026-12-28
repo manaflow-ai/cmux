@@ -16,7 +16,7 @@ mod permission;
 pub(crate) use permission::{Answer, answer_permission, answer_question};
 pub(crate) use send_async::{list_lines as sent_list_lines, status_line as sent_status_line};
 
-mod batch_read;
+pub(crate) mod batch_read;
 mod extra;
 pub(crate) mod fanout;
 mod history_upkeep;
