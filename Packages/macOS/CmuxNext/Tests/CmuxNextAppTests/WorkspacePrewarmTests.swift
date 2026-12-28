@@ -99,6 +99,40 @@ struct WorkspacePrewarmTests {
         }
     }
 
+    /// While a top page (Home / Settings / Apps) covers the window, `state.workspaceID` still names
+    /// the workspace parked behind it. Hovering that workspace's row must still resolve its shown
+    /// tabs (for browser hover-wake and terminal attach-ahead) and let `WorkspacePrewarmer` warm or
+    /// premount it so clicking back from the top page swaps in warm content.
+    @Test func hoveringParkedWorkspaceFromTopPageWarmsTabsAndViews() async throws {
+        try await LargeSessionWindowFixture.withController(.large) { _, controller in
+            controller.prewarm.budgetOverride = Self.roomy
+            let parkedID = try #require(controller.state.workspaceID, "fixture: no initial workspace")
+
+            // On the workspace itself, it is shown: neither hover tabs nor prewarm treat it as hidden.
+            #expect(controller.prewarmHooks.shown() == parkedID)
+            #expect(controller.shownTabsIfSelected(parkedID).isEmpty)
+
+            // Open a top page over the workspace: `state.workspaceID` stays set, content is parked.
+            controller.state.page = .home
+            controller.parkContentForPage()
+            #expect(controller.content == nil)
+            #expect(controller.prewarmHooks.shown() == nil, "top page must not report the parked workspace as shown")
+            #expect(!controller.shownTabsIfSelected(parkedID).isEmpty, "hovering the parked workspace from a top page must still report its tabs for hibernation wake and terminal attach-ahead")
+
+            // If the parked view was released (pressure/hibernation) while on the top page, a hover
+            // rest on its row premounts it and leaving the top page takes that premounted view.
+            controller.parked.removeValue(forKey: parkedID)?.teardown()
+            controller.prewarm.intent(parkedID, cause: "row")
+            try await Self.until("parked workspace is premounted from top page") { controller.prewarm.views[parkedID] != nil }
+            let warmed = try #require(controller.prewarm.views[parkedID])
+
+            controller.leaveTopPage()
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.content === warmed, "leaving the top page did not take the premounted view")
+            #expect(controller.prewarm.shownPrewarmed.last == parkedID)
+        }
+    }
+
     @Test func aSweepAcrossTheRowsMountsNothing() async throws {
         try await LargeSessionWindowFixture.withController(.large) { store, controller in
             controller.prewarm.budgetOverride = Self.roomy
