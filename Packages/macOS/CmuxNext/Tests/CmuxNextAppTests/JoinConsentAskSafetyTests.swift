@@ -112,7 +112,7 @@ import Testing
         let sheet = await Sheet(asked())
         defer { sheet.panel.hide() }
         let lines = try #require(sheet.panel.content.card?.spec.lines)
-        #expect(lines.count == 3 && lines.contains { $0.contains("name") }, "\(lines)")
+        #expect(lines.count == 4 && lines.contains { $0.contains("mouse") } && lines.contains { $0.contains("name") }, "\(lines)")
     }
 
     @Test func anAskOfAnotherAccountClosesAndItsAllowGrantsNothing() async throws {
@@ -150,6 +150,75 @@ import Testing
         fake.record.lastRefusalAt = 3000
         await model.refresh()
         #expect(model.ask != nil, "a new ask shows")
+    }
+
+    /// An error line moves the buttons: a click aimed at where they were is not taken. A program's next refused click
+    /// moves nothing, so it never holds the person off.
+    @Test func aClickAsTheButtonsMoveAnswersNothing() async throws {
+        let fake = asked()
+        let sheet = await Sheet(fake)
+        defer { sheet.panel.hide() }
+        sheet.panel.personClick.shown(at: 0) // the sheet is up for long
+        let before = sheet.panel.frame
+        try await sheet.click("allow", after: 0, person: false)
+        #expect(sheet.model.askError != nil && sheet.panel.frame != before, "the reason makes the sheet larger")
+        try await sheet.click("allow", after: 0)
+        #expect(fake.confirms.isEmpty && fake.writes.isEmpty)
+        let other = asked()
+        let shown = await Sheet(other)
+        defer { shown.panel.hide() }
+        try await shown.click("allow", after: 0, person: false)
+        shown.panel.personClick.shown(at: 0)
+        try await shown.click("allow", after: 0, person: false)
+        try await shown.click("allow", after: 0)
+        #expect(other.writes == ["signedInMachines true"])
+        // Another process moved the sheet under the pointer.
+        let last = asked()
+        let moved = await Sheet(last)
+        defer { moved.panel.hide() }
+        moved.panel.personClick.shown(at: 0)
+        moved.panel.setFrameOrigin(NSPoint(x: moved.panel.frame.minX - 40, y: moved.panel.frame.minY))
+        try await moved.click("deny", after: 0)
+        #expect(last.writes.isEmpty && moved.model.ask != nil)
+        try await moved.click("deny", after: 60)
+        #expect(last.writes == ["signedInMachines false"])
+    }
+
+    /// An ask put away with no answer comes back when cmux next comes to the front, ten minutes later at the earliest.
+    @Test func anAskPutAwayComesBackLaterAndNotNowDoesNot() async {
+        let fake = asked()
+        let model = JoinConsentModel(services: fake.services())
+        await model.refresh()
+        let start = ContinuousClock.now
+        model.putAway(at: start)
+        await model.cameForward(at: start + .seconds(9 * 60))
+        #expect(model.ask == nil)
+        await model.refresh()
+        #expect(model.ask == nil, "only cmux coming to the front shows it")
+        await model.cameForward(at: start + .seconds(10 * 60))
+        #expect(model.ask?.requester == "studio-mini")
+        // The person's Not now is final, also when acpmux did not take it.
+        fake.takes = false
+        _ = await model.answer(allow: false)
+        await model.cameForward(at: start + .seconds(3600))
+        #expect(model.ask == nil && fake.writes == ["signedInMachines false"])
+    }
+
+    /// Not now is kept for good, so it too is only for the account that was asked. Turning the switch off always goes through.
+    @Test func notNowIsForTheAccountThatWasAsked() async {
+        let fake = asked(account: "user_1")
+        let model = JoinConsentModel(services: fake.services())
+        await model.refresh()
+        fake.record.account = "user_2"
+        #expect(await model.answer(allow: false) == nil)
+        #expect(fake.writes.isEmpty && model.ask == nil && model.lastError == nil)
+        #expect(await model.set(.signedInMachines, on: false) == nil)
+        #expect(fake.writes == ["signedInMachines false"])
+        let same = asked(account: "user_1")
+        let other = JoinConsentModel(services: same.services())
+        await other.refresh()
+        _ = await other.answer(allow: false)
+        #expect(same.writes == ["signedInMachines false"])
     }
 
     /// Counts join status reads (each starts a process and asks the hub).

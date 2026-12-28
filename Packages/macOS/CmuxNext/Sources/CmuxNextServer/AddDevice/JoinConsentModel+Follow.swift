@@ -105,9 +105,12 @@ extension JoinConsentModel {
     }
 
     /// The sheet goes away with no answer written; the same ask does not show again here.
-    func putAway() {
+    func putAway(at now: ContinuousClock.Instant = .now) {
         if !writing { dismissAsk() }
     }
+
+    /// cmux came to the front.
+    public func cameForward(at now: ContinuousClock.Instant = .now) async { await refresh() }
 
     /// SECURITY: every settings load (the Labs switch moves only through one) invalidates the grant gate as
     /// it happens, in the load itself (``SettingsController/onEveryLoad(_:)``, on the main actor, before the
