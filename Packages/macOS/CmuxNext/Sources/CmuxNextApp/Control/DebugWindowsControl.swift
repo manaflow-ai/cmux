@@ -16,7 +16,7 @@ enum DebugWindowsControl {
             // Chrome text weight vs a stock label (text-weight-e2e.py).
             .async("debug.text_weight") { call in .object(await TextWeightProbe(dark: call.params["dark"]?.boolValue ?? true).measure().mapValues { .number($0) }) },
             // ChromeLabel layout, ink, layer drawing and accessibility vs a stock label (text-weight-e2e.py).
-            .async("debug.label_parity") { call in JSONValue(foundation: await LabelParityProbe(imageDirectory: call.params["dir"]?.stringValue.map { URL(fileURLWithPath: $0) }).measure().foundation) ?? .null },
+            .async("debug.label_parity") { @MainActor call in JSONValue(foundation: await LabelParityProbe(imageDirectory: call.params["dir"]?.stringValue.map { URL(fileURLWithPath: $0) }).measure().foundation) ?? .null },
             // Every click target of a window and whether one press acts now (`FirstClickAudit`, first-click-live.py).
             .mainActor("debug.first_click") { [weak services] call in
                 guard let window = services?.windows.controllers.first?.window else { return .value(.null) }
