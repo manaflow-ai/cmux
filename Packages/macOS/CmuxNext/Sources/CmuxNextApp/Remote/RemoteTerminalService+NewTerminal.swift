@@ -25,4 +25,18 @@ extension RemoteTerminalService {
         }
         return true
     }
+
+    /// Routes a peer chat's Terminal in a local workspace to its peer daemon (failing closed when offline).
+    func openPeerTerminalIfNeeded(for tab: TabModel, from source: PaneController, cwd: String?) -> Bool {
+        switch services.machines.toolMachine(for: tab, listedOn: source.daemon, tabs: services.agentTabs) {
+        case .local: return false
+        case .unresolvedRemote: services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true
+        case .remote(let machine):
+            _ = services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, focusing: .content) { target, placed in
+                if let failure = self.openTerminal(on: machine, in: target.pane, home: target.daemon, cwd: cwd, placed: placed) { self.services.registry.refuse(failure: failure); return false }
+                return true
+            }
+            return true
+        }
+    }
 }
