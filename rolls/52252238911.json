@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52252238911",
+  "recorded_at": "2026-12-28T08:10:55Z",
+  "reason": "cmux-tui 79b060d0d4a5 changes the image's cmux-tui (pinned b72f935faf02)",
+  "dry_run": false,
+  "cmux_tui": "79b060d0d4a5ba32bd28681f0beafc1976e3a94e",
+  "fixes": [
+    {
+      "sha": "9ef857d1e13b03a3c5125b7b15e3d096d7124c98",
+      "mergedAt": "2026-12-28T07:30:25Z",
+      "subject": "perf(cmux-cloud-machine): zero-alloc capability/name checks, Value borrow deserialize, and single-buffer URL/error formatting (#90463)"
+    },
+    {
+      "sha": "b025ae92f3d6145af61a6965199491a17202c198",
+      "mergedAt": "2026-12-27T23:26:21-08:00",
+      "subject": "perf(bundle): pack cold subpage index.html, AgentQuestion fixtures archive, and agent-pane XZ assets (-228 KiB APFS) (#90422)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T08:10:55Z",
+    "snapshot_id": "sh-3fb8f38158f04819acbea22c5d7cf179",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52252238911): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1c82e8bf5face9ab8a3135ae5051dc1732b55668",
+    "image": "cloud-native-auto-79b060d0-52252238911-1",
+    "revision": "ci-52252238911-1",
+    "at": "2026-12-28T08:10:55Z"
+  },
+  "rolled_back": false
+}
