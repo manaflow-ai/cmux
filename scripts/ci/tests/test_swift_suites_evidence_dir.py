@@ -493,6 +493,15 @@ class TargetedSuiteBuildTests(unittest.TestCase):
             self.assertEqual(bad.returncode, 42, bad.stdout)
             self.assertIn("web-bundles-boom", bad.stdout)
 
+    def test_targeted_discovery_overlaps_guard_and_uses_cached_bin_path(self) -> None:
+        src = RUNNER.read_text(encoding="utf-8")
+        start_discovery = src.index('python3 "$script_dir/swift_static_suites.py" targets --exact-suites')
+        guard_call = src.index('swiftpm_binary_module_guard "$package_path" || {', start_discovery)
+        wait_discovery = src.index('wait "$targeted_targets_job" || true', guard_call)
+        self.assertLess(start_discovery, guard_call)
+        self.assertLess(guard_call, wait_discovery)
+        self.assertIn('swiftpm_cached_bin_path "$package_path"', src)
+
 
 
 def _available_cpus():

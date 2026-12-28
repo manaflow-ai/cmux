@@ -104,6 +104,10 @@ GIT_HTTP_LOW_SPEED_TIME = "120"
 # the stall floor alone, so a link that is slow but working still finishes.
 DOWNLOAD_FLOOR_BYTES = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_BYTES") or str(1 << 20)
 DOWNLOAD_FLOOR_SECONDS = os.environ.get("CMUX_SWIFTPM_DOWNLOAD_FLOOR_SECONDS") or "30"
+# The optional controller release proxy is on the fleet network and GitHub is the immediate fallback.
+# Fail over quickly when the proxy cannot connect or stalls instead of burning 30-71 s retrying it.
+PROXY_CONNECT_TIMEOUT = os.environ.get("CMUX_SWIFTPM_PROXY_CONNECT_TIMEOUT") or "5"
+PROXY_SPEED_TIME = os.environ.get("CMUX_SWIFTPM_PROXY_SPEED_TIME") or "10"
 # Every try ends well inside the job that runs it, so a retry and the next route still run. The golden compile's
 # job has 1800 s (run 49372187640); the stall-bound last try and the release-proxy try each allowed 1800 s (curl
 # --max-time and the process timeout), so one crawl above the 1 KB/s stall floor used up the job and nothing else
@@ -577,11 +581,11 @@ def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dic
         root_digest = graph_digest([root_resolved], merged, base=root_resolved)
     except OSError:
         root_digest = None
-    record = (
-        store / "graphs" / f"{hashlib.sha256(f'{GRAPH_CACHE_VERSION}\0{root_digest}\0{identity}'.encode()).hexdigest()}.json"
-        if root_digest is not None
-        else None
-    )
+    if root_digest is not None:
+        graph_key = hashlib.sha256(f"{GRAPH_CACHE_VERSION}\0{root_digest}\0{identity}".encode()).hexdigest()
+        record = store / "graphs" / f"{graph_key}.json"
+    else:
+        record = None
     if record is not None:
         try:
             kept = json.loads(record.read_text())
@@ -670,6 +674,9 @@ CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retr
 FLOOR_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "2",
                    "--retry-all-errors", "--connect-timeout", "15", "--max-time", str(TRY_MAX_SECONDS),
                    "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", DOWNLOAD_FLOOR_SECONDS]
+PROXY_CURL_ARGS = ["curl", "--fail", "--location", "--silent", "--show-error", "--retry", "0",
+                   "--connect-timeout", PROXY_CONNECT_TIMEOUT, "--max-time", str(TRY_MAX_SECONDS),
+                   "--speed-limit", DOWNLOAD_FLOOR_BYTES, "--speed-time", PROXY_SPEED_TIME]
 
 
 def bounded_try(args: list[str], deadline: float) -> tuple[list[str], float]:
@@ -787,12 +794,10 @@ def curl_download(url: str, destination: Path, environ=os.environ, run=subproces
         proxied = release_proxy_url(url, environ)
         if proxied:
             try:
-                # Use the throughput floor (1 MB/s) and a single retry for the optional release proxy:
-                # GitHub is the immediate fallback, so a slow or truncated proxy transfer must not burn
-                # 60-120 s at the 4 KB/s stall floor before failing over.
-                proxy_args = ["1" if i > 0 and FLOOR_CURL_ARGS[i - 1] == "--retry" else arg
-                              for i, arg in enumerate(FLOOR_CURL_ARGS)]
-                args, timeout = bounded_try(proxy_args + ["--output", str(destination), proxied], deadline)
+                # Use a tight connect/throughput bound with no retry for the optional release proxy:
+                # GitHub is the immediate fallback, so a dead or crawling proxy must not burn 30-71 s
+                # before failing over.
+                args, timeout = bounded_try(PROXY_CURL_ARGS + ["--output", str(destination), proxied], deadline)
                 run(args, check=True, timeout=timeout)
                 return
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as error:

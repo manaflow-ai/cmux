@@ -329,9 +329,207 @@ github_git_auth_env() {
 # shellcheck source=scripts/ci/github-egress-direct.sh
 source "$(dirname "${BASH_SOURCE[0]}")/github-egress-direct.sh"
 
-swiftpm_resolve_package() {
-  local pkgdir="$1" log delays tries try=1 delay code
+swiftpm__extract_scratch_path() {
+  local pkgdir="$1" scratch=""
   shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --scratch-path) [ "$#" -lt 2 ] || { scratch="$2"; shift; } ;;
+      --scratch-path=*) scratch="${1#--scratch-path=}" ;;
+    esac
+    shift
+  done
+  [ -n "$scratch" ] || scratch="$pkgdir/.build"
+  printf '%s\n' "$scratch"
+}
+
+swiftpm__resolve_inputs_digest() {
+  local pkgdir="$1" scratch="$2"
+  shift 2
+  command -v python3 >/dev/null 2>&1 && command -v swift >/dev/null 2>&1 || return 1
+  [ -f "$scratch/workspace-state.json" ] && [ -f "$pkgdir/Package.swift" ] || return 1
+  python3 -I - "$pkgdir" "$scratch" "$@" <<'PY_RESOLVE_DIGEST'
+import glob
+import hashlib
+import json
+import os
+import subprocess
+import sys
+
+pkgdir, scratch = sys.argv[1], sys.argv[2]
+extra_args = sys.argv[3:]
+
+ws_path = os.path.join(scratch, "workspace-state.json")
+pkg_manifest = os.path.join(pkgdir, "Package.swift")
+if not os.path.isfile(ws_path) or not os.path.isfile(pkg_manifest):
+    sys.exit(1)
+
+swift_proc = subprocess.Popen(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+try:
+    with open(ws_path, "rb") as fh:
+        ws_bytes = fh.read()
+    ws = json.loads(ws_bytes.decode("utf-8"))
+except (OSError, ValueError):
+    swift_proc.communicate()
+    sys.exit(1)
+
+obj = ws.get("object")
+if not isinstance(obj, dict):
+    swift_proc.communicate()
+    sys.exit(1)
+
+pkgdir_real = os.path.realpath(pkgdir)
+scratch_real = os.path.realpath(scratch)
+checkouts_dir = os.path.join(scratch_real, "checkouts")
+
+manifest_dirs = [pkgdir_real]
+has_remote_dep = False
+for dep in obj.get("dependencies") or []:
+    if not isinstance(dep, dict):
+        swift_proc.communicate()
+        sys.exit(1)
+    ref = dep.get("packageRef") or {}
+    kind = ref.get("kind") or ""
+    state = dep.get("state") or {}
+    state_name = state.get("name") or ""
+    if kind == "fileSystem" or state_name == "local":
+        loc = ref.get("location") or ""
+        if not loc:
+            swift_proc.communicate()
+            sys.exit(1)
+        loc_abs = loc if os.path.isabs(loc) else os.path.join(pkgdir_real, loc)
+        if not os.path.isdir(loc_abs) or not os.path.isfile(os.path.join(loc_abs, "Package.swift")):
+            swift_proc.communicate()
+            sys.exit(1)
+        manifest_dirs.append(os.path.realpath(loc_abs))
+    else:
+        has_remote_dep = True
+        subpath = dep.get("subpath") or ""
+        if subpath and not os.path.isdir(os.path.join(checkouts_dir, subpath)):
+            swift_proc.communicate()
+            sys.exit(1)
+
+for art in obj.get("artifacts") or []:
+    if not isinstance(art, dict):
+        swift_proc.communicate()
+        sys.exit(1)
+    art_path = art.get("path") or ""
+    if not art_path or not os.path.exists(art_path):
+        swift_proc.communicate()
+        sys.exit(1)
+    source = art.get("source") or {}
+    if source.get("type") == "remote":
+        art_real = os.path.realpath(art_path)
+        if art_real != scratch_real and not art_real.startswith(scratch_real + os.sep):
+            swift_proc.communicate()
+            sys.exit(1)
+
+resolved_path = os.path.join(pkgdir_real, "Package.resolved")
+resolved_exists = os.path.isfile(resolved_path)
+if has_remote_dep and not resolved_exists:
+    swift_proc.communicate()
+    sys.exit(1)
+
+manifest_files = set()
+for mdir in manifest_dirs:
+    for pattern in ("Package.swift", "Package@swift-*.swift"):
+        for cand in glob.glob(os.path.join(mdir, pattern)):
+            if os.path.isfile(cand):
+                manifest_files.add(cand)
+
+def hash_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+swift_out, _ = swift_proc.communicate()
+if swift_proc.returncode != 0:
+    sys.exit(1)
+
+outer = hashlib.sha256()
+outer.update(b"v1\n")
+outer.update(swift_out)
+outer.update(b"\0")
+outer.update(pkgdir_real.encode("utf-8"))
+outer.update(b"\0")
+outer.update(scratch_real.encode("utf-8"))
+outer.update(b"\0")
+outer.update(json.dumps(extra_args, separators=(",", ":")).encode("utf-8"))
+outer.update(b"\0")
+outer.update(os.environ.get("CMUX_TERMINAL_CLIENT_MODEL_ONLY", "").encode("utf-8"))
+outer.update(b"\0")
+outer.update(hashlib.sha256(ws_bytes).hexdigest().encode("ascii"))
+outer.update(b"\0")
+if resolved_exists:
+    outer.update(hash_file(resolved_path).encode("ascii"))
+outer.update(b"\0")
+for mf in sorted(manifest_files):
+    outer.update(mf.encode("utf-8"))
+    outer.update(b"=")
+    outer.update(hash_file(mf).encode("ascii"))
+    outer.update(b"\n")
+print(outer.hexdigest())
+PY_RESOLVE_DIGEST
+}
+
+swiftpm_cached_bin_path() {
+  local pkgdir="$1" scratch stamp key_hash cached_key cached_path resolved_path=""
+  shift
+  scratch="$(swiftpm__extract_scratch_path "$pkgdir" "$@")"
+  stamp="$scratch/.cmux-ci-bin-path"
+  key_hash=""
+  if [ "${CMUX_SWIFTPM_BIN_PATH_CACHE:-1}" != 0 ] && command -v python3 >/dev/null 2>&1; then
+    key_hash="$(python3 -I - "$pkgdir" "$scratch" "$@" <<'PY_BIN_KEY' 2>/dev/null || true
+import hashlib, json, os, subprocess, sys
+pkgdir, scratch = sys.argv[1], sys.argv[2]
+args = sys.argv[3:]
+p = subprocess.run(["swift", "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+if p.returncode != 0:
+    sys.exit(1)
+h = hashlib.sha256()
+h.update(p.stdout)
+h.update(b"\0")
+h.update(os.path.realpath(pkgdir).encode("utf-8"))
+h.update(b"\0")
+h.update(os.path.realpath(scratch).encode("utf-8"))
+h.update(b"\0")
+h.update(json.dumps(args, separators=(",", ":")).encode("utf-8"))
+print(h.hexdigest())
+PY_BIN_KEY
+)"
+    if [ -n "$key_hash" ] && [ -f "$stamp" ]; then
+      cached_key="$(sed -n '1p' "$stamp" 2>/dev/null || true)"
+      cached_path="$(sed -n '2p' "$stamp" 2>/dev/null || true)"
+      if [ "$cached_key" = "$key_hash" ] && [ -n "$cached_path" ] && [ -d "$cached_path" ]; then
+        printf '%s\n' "$cached_path"
+        return 0
+      fi
+    fi
+  fi
+  resolved_path="$(swift build "$@" --package-path "$pkgdir" --show-bin-path)" || return $?
+  if [ -n "$key_hash" ] && [ -n "$resolved_path" ] && [ -d "$scratch" ]; then
+    local tmp_stamp="$stamp.$$.tmp"
+    if printf '%s\n%s\n' "$key_hash" "$resolved_path" > "$tmp_stamp" 2>/dev/null; then
+      mv -f "$tmp_stamp" "$stamp" 2>/dev/null || rm -f "$tmp_stamp"
+    fi
+  fi
+  printf '%s\n' "$resolved_path"
+}
+
+swiftpm_resolve_package() {
+  local pkgdir="$1" log delays tries try=1 delay code scratch resolve_stamp resolve_digest=""
+  shift
+  scratch="$(swiftpm__extract_scratch_path "$pkgdir" "$@")"
+  resolve_stamp="$scratch/.cmux-resolve-inputs"
+  if [ "${CMUX_SWIFTPM_RESOLVE_CACHE:-1}" != 0 ] && [ -f "$resolve_stamp" ]; then
+    resolve_digest="$(swiftpm__resolve_inputs_digest "$pkgdir" "$scratch" "$@" 2>/dev/null || true)"
+    if [ -n "$resolve_digest" ] && [ "$resolve_digest" = "$(cat "$resolve_stamp" 2>/dev/null || true)" ]; then
+      echo "ci-phase swift package resolve skipped (warm .build inputs unchanged)"
+      return 0
+    fi
+  fi
   github_git_auth_env
   github_egress_probe
   swiftpm_seed_binary_artifacts "$pkgdir" "$@"
@@ -343,6 +541,15 @@ swiftpm_resolve_package() {
     swift package resolve --package-path "$pkgdir" "$@" < /dev/null >"$log" 2>&1 || code=$?
     if [ "$code" -eq 0 ]; then
       rm -f "$log"
+      if [ "${CMUX_SWIFTPM_RESOLVE_CACHE:-1}" != 0 ] && [ -f "$scratch/workspace-state.json" ]; then
+        resolve_digest="$(swiftpm__resolve_inputs_digest "$pkgdir" "$scratch" "$@" 2>/dev/null || true)"
+        if [ -n "$resolve_digest" ]; then
+          local tmp_resolve_stamp="$resolve_stamp.$$.tmp"
+          if printf '%s\n' "$resolve_digest" > "$tmp_resolve_stamp" 2>/dev/null; then
+            mv -f "$tmp_resolve_stamp" "$resolve_stamp" 2>/dev/null || rm -f "$tmp_resolve_stamp"
+          fi
+        fi
+      fi
       return 0
     fi
     echo "ci-phase swift package resolve failed in $pkgdir (try $try of $tries, exit $code); its last lines:"

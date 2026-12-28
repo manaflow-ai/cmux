@@ -68,7 +68,7 @@ if [[ "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:-}" == "export-settings" ]]; then
     done < <(python3 "$script_dir/swift_static_suites.py" targets --exact-suites "$package_path" \
       ManagedPreferencesManifestTests SettingsSchemaExportTests 2>/dev/null || true)
     if [ "${#export_targets[@]}" -gt 0 ]; then
-      bin_path="$(swift build ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} --package-path "$package_path" --show-bin-path 2>/dev/null || true)"
+      bin_path="$(swiftpm_cached_bin_path "$package_path" ${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"} 2>/dev/null || true)"
       if [[ "$bin_path" == */out/Products/* ]]; then
         swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
         export_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
@@ -352,7 +352,24 @@ else
   echo "ci-phase .build has no earlier build of this script (cold or first use)"
 fi
 phase build-and-list
-swiftpm_binary_module_guard "$package_path" || exit $? # 75: fetch failed, no test ran
+# Overlap static target discovery (reads Package.swift + Tests/ only, never .build/)
+# with swiftpm_binary_module_guard and web-bundles.
+targeted_targets_job=""
+targeted_targets_file="$evidence_dir/targeted-targets.txt"
+if [ "${#only_suites[@]}" -gt 0 ] \
+  && [ "$(uname -s)" != Linux ] \
+  && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ] \
+  && [ -f "$package_path/Package.swift" ] \
+  && [ -f "$script_dir/swift_static_suites.py" ]; then
+  python3 "$script_dir/swift_static_suites.py" targets --exact-suites "$package_path" "${only_suites[@]}" \
+    > "$targeted_targets_file" 2>/dev/null < /dev/null &
+  targeted_targets_job=$!
+fi
+swiftpm_binary_module_guard "$package_path" || {
+  rc=$?
+  [ -z "$targeted_targets_job" ] || { kill "$targeted_targets_job" 2>/dev/null || true; wait "$targeted_targets_job" 2>/dev/null || true; }
+  exit "$rc"
+} # 75: fetch failed, no test ran
 # On Xcode 27+ SwiftBuild (*/out/Products/*), when CMUX_SWIFT_TEST_SUITES names a strict
 # subset of the package's .testTarget(s), build only those target(s) via `swift build --target`
 # instead of compiling and listing all 96 test targets in CmuxNext, then discover tests directly
@@ -366,16 +383,15 @@ targeted_testing_helper=""
 targeted_platform_path=""
 targeted_sdk_path=""
 bin_path=""
-if [ "${#only_suites[@]}" -gt 0 ] \
-  && [ "$(uname -s)" != Linux ] \
-  && [ "${CMUX_SWIFT_SUITE_TARGETED_BUILD:-1}" != 0 ] \
-  && [ -f "$package_path/Package.swift" ] \
-  && [ -f "$script_dir/swift_static_suites.py" ]; then
-  while IFS= read -r target_name; do
-    [ -n "$target_name" ] && targeted_targets+=("$target_name")
-  done < <(python3 "$script_dir/swift_static_suites.py" targets --exact-suites "$package_path" "${only_suites[@]}" 2>/dev/null || true)
+if [ -n "$targeted_targets_job" ]; then
+  wait "$targeted_targets_job" || true
+  if [ -f "$targeted_targets_file" ]; then
+    while IFS= read -r target_name; do
+      [ -n "$target_name" ] && targeted_targets+=("$target_name")
+    done < "$targeted_targets_file"
+  fi
   if [ "${#targeted_targets[@]}" -gt 0 ]; then
-    bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path 2>/dev/null || true)"
+    bin_path="$(swiftpm_cached_bin_path "$package_path" ${debug_info_args[@]+"${debug_info_args[@]}"} 2>/dev/null || true)"
     if [[ "$bin_path" == */out/Products/* ]]; then
       swift_test_bin="$(xcrun --find swift-test 2>/dev/null || true)"
       targeted_xctest_tool="$(xcrun --find xctest 2>/dev/null || true)"
@@ -549,7 +565,7 @@ else
     # The build products folder, asked once: the catalog compile below gets it
     # and asks SwiftPM nothing, so it runs beside the XCTest list.
     phase bin-path
-    bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path)"
+    bin_path="$(swiftpm_cached_bin_path "$package_path" ${debug_info_args[@]+"${debug_info_args[@]}"})"
     # Which listed tests are XCTest (the rest are Swift Testing), in the
     # background while the catalogs compile (hq11 2026-10-09: 7-17 s and 5-12 s
     # one after the other).
@@ -559,7 +575,7 @@ else
   elif [ "$(uname -s)" != Linux ]; then
     # Resolve bin_path once so compile-string-catalogs.sh and per-suite
     # `--test-product` lookup reuse it without spawning swift build per suite.
-    candidate_bin_path="$(swift build ${debug_info_args[@]+"${debug_info_args[@]}"} --package-path "$package_path" --show-bin-path 2>/dev/null || true)"
+    candidate_bin_path="$(swiftpm_cached_bin_path "$package_path" ${debug_info_args[@]+"${debug_info_args[@]}"} 2>/dev/null || true)"
     if [[ "$candidate_bin_path" == /* ]] && [ -d "$candidate_bin_path" ]; then
       bin_path="$candidate_bin_path"
     fi

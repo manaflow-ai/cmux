@@ -45,6 +45,74 @@ for _ in $(seq 50); do curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 && br
 export CMUX_ZIG_LOCK="$TMP/lock" PATH="/usr/bin:/bin:$PATH" CMUX_LAN_CACHE_SOCKET="$TMP/none.sock"
 export ZIG_PACKAGES_R2_URL="http://127.0.0.1:$port"
 
+# Replay the actual seeder with deterministic local transports. Cache hits
+# must skip even the release API lookup; partial hits fetch only leftovers.
+mkdir -p "$TMP/route" "$TMP/route-src/ghostty"
+cp "$SEED" "$TMP/route/seed.sh"; chmod +x "$TMP/route/seed.sh"
+cat > "$TMP/route/zig-packages-r2.sh" <<'SH'
+#!/bin/bash
+set -euo pipefail
+printf 'r2:%s\n' "$CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS" >> "$CASE_CALLS"
+for hash in $CASE_R2_HITS; do
+  grep -Fxq "$hash" < <(printf '%s\n' "$ZIG_PACKAGES_R2_RESTORE_HASHES") || continue
+  cp "$CASE_ARCHIVES/$hash.tar.gz" "$2/p/"
+done
+SH
+cat > "$TMP/route/github-release-download.sh" <<'SH'
+#!/bin/bash
+set -euo pipefail
+file="${1##*/}"
+printf 'mirror:%s\n' "${file%.tar.gz}" >> "$CASE_CALLS"
+cp "$CASE_ARCHIVES/$file" "$2"
+SH
+chmod +x "$TMP/route/github-release-download.sh"
+cat > "$TMP/route/github_release_asset.py" <<'PY'
+import os
+with open(os.environ["CASE_CALLS"], "a") as log:
+    log.write("api\n")
+PY
+{
+  echo 'mirror https://github.com/example/packages/releases/download/v1/'
+  grep '^pkg[AB]-1 ' "$TMP/lock"
+} > "$TMP/route-lock"
+export CASE_ARCHIVES="$TMP/copy"
+route_pids=()
+for scenario in warm full partial miss partly-warm empty-r2 empty-release; do
+  (
+    set -euo pipefail
+    cache="$TMP/route-$scenario"
+    calls="$TMP/route-calls-$scenario"
+    mkdir -p "$cache/p"
+    : > "$calls"
+    case "$scenario" in
+      warm) cp "$TMP/copy/pkgA-1.tar.gz" "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; r2_hits='' ;;
+      full) r2_hits='pkgA-1 pkgB-1' ;;
+      partial) r2_hits='pkgA-1' ;;
+      miss) r2_hits='' ;;
+      partly-warm) cp "$TMP/copy/pkgA-1.tar.gz" "$cache/p/"; r2_hits='pkgB-1' ;;
+      empty-r2) : > "$cache/p/pkgA-1.tar.gz"; cp "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; r2_hits='pkgA-1' ;;
+      empty-release) : > "$cache/p/pkgA-1.tar.gz"; cp "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; r2_hits='' ;;
+    esac
+    out="$(CASE_CALLS="$calls" CASE_R2_HITS="$r2_hits" CI=true CMUX_ZIG_LOCK="$TMP/route-lock" CMUX_ZIG_LOCK_TAG=ghostty CMUX_ZIG_SEED_TIMEOUT=30 \
+      CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=7 bash "$TMP/route/seed.sh" "$cache" "$TMP/route-src/ghostty" 2>&1)"
+    for h in pkgA-1 pkgB-1; do cmp -s "$cache/p/$h.tar.gz" "$TMP/copy/$h.tar.gz" || fail "$scenario: missing $h: $out"; done
+    if [[ "$scenario" == warm ]]; then
+      [[ ! -s "$calls" ]] || fail "warm seed contacted a transport"
+    else
+      [[ "$(head -1 "$calls")" == r2:7 ]] || fail "$scenario: cache was not first with bounded budget"
+      [[ "$(grep -c '^r2:' "$calls")" == 1 ]] || fail "$scenario: repeated cache download"
+    fi
+    case "$scenario" in
+      warm|full|partly-warm|empty-r2) ! grep -Eq '^(api|mirror:)' "$calls" || fail "$scenario: unnecessary release access" ;;
+      empty-release) [[ "$(tail -n +2 "$calls")" == $'api\nmirror:pkgA-1' ]] || fail "empty archive did not use only the missing package's release fallback" ;;
+      partial) [[ "$(tail -n +2 "$calls")" == $'api\nmirror:pkgB-1' ]] || fail "partial hit fetched more than the missing package" ;;
+      miss) [[ "$(sed -n '2p' "$calls")" == api ]] || fail "miss omitted mirror lookup"
+            [[ "$(grep '^mirror:' "$calls" | sort)" == $'mirror:pkgA-1\nmirror:pkgB-1' ]] || fail "miss did not recover both packages" ;;
+    esac
+  ) >"$TMP/route-out-$scenario" 2>&1 &
+  route_pids+=("$scenario:$!")
+done
+
 # A hit fills what the cache lacks, keeps what it has, and skips a copy the lock does not pin.
 mkdir -p "$TMP/cache/p"; echo mine > "$TMP/cache/p/pkgB-1.tar.gz"
 out="$(bash "$SCRIPT" restore "$TMP/cache" 2>&1)"
@@ -162,73 +230,6 @@ grep -q "zig-packages-r2: put" <<<"$out" || fail "the seeder did not say it used
 grep -q "::error title=Zig package not seeded::pkgC-1 (https://example.invalid/c.tar.gz)" <<<"$out" || fail "the left-out package was not named: $out"
 ! grep -q "::error title=Zig package not seeded::pkg[AB]-1" <<<"$out" || fail "a seeded package was named: $out"
 
-# Replay the actual seeder with deterministic local transports. Cache hits
-# must skip even the release API lookup; partial hits fetch only leftovers.
-mkdir -p "$TMP/route" "$TMP/route-src/ghostty"
-cp "$SEED" "$TMP/route/seed.sh"; chmod +x "$TMP/route/seed.sh"
-cat > "$TMP/route/zig-packages-r2.sh" <<'SH'
-#!/bin/bash
-set -euo pipefail
-printf 'r2:%s\n' "$CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS" >> "$CASE_CALLS"
-for hash in $CASE_R2_HITS; do
-  grep -Fxq "$hash" < <(printf '%s\n' "$ZIG_PACKAGES_R2_RESTORE_HASHES") || continue
-  cp "$CASE_ARCHIVES/$hash.tar.gz" "$2/p/"
-done
-SH
-cat > "$TMP/route/github-release-download.sh" <<'SH'
-#!/bin/bash
-set -euo pipefail
-file="${1##*/}"
-printf 'mirror:%s\n' "${file%.tar.gz}" >> "$CASE_CALLS"
-cp "$CASE_ARCHIVES/$file" "$2"
-SH
-chmod +x "$TMP/route/github-release-download.sh"
-cat > "$TMP/route/github_release_asset.py" <<'PY'
-import os
-with open(os.environ["CASE_CALLS"], "a") as log:
-    log.write("api\n")
-PY
-{
-  echo 'mirror https://github.com/example/packages/releases/download/v1/'
-  grep '^pkg[AB]-1 ' "$TMP/lock"
-} > "$TMP/route-lock"
-export CASE_ARCHIVES="$TMP/copy"
-route_pids=()
-for scenario in warm full partial miss partly-warm empty-r2 empty-release; do
-  (
-    set -euo pipefail
-    cache="$TMP/route-$scenario"
-    calls="$TMP/route-calls-$scenario"
-    mkdir -p "$cache/p"
-    : > "$calls"
-    case "$scenario" in
-      warm) cp "$TMP/copy/pkgA-1.tar.gz" "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; r2_hits='' ;;
-      full) r2_hits='pkgA-1 pkgB-1' ;;
-      partial) r2_hits='pkgA-1' ;;
-      miss) r2_hits='' ;;
-      partly-warm) cp "$TMP/copy/pkgA-1.tar.gz" "$cache/p/"; r2_hits='pkgB-1' ;;
-      empty-r2) : > "$cache/p/pkgA-1.tar.gz"; cp "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; r2_hits='pkgA-1' ;;
-      empty-release) : > "$cache/p/pkgA-1.tar.gz"; cp "$TMP/copy/pkgB-1.tar.gz" "$cache/p/"; r2_hits='' ;;
-    esac
-    out="$(CASE_CALLS="$calls" CASE_R2_HITS="$r2_hits" CI=true CMUX_ZIG_LOCK="$TMP/route-lock" CMUX_ZIG_LOCK_TAG=ghostty CMUX_ZIG_SEED_TIMEOUT=30 \
-      CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=7 bash "$TMP/route/seed.sh" "$cache" "$TMP/route-src/ghostty" 2>&1)"
-    for h in pkgA-1 pkgB-1; do cmp -s "$cache/p/$h.tar.gz" "$TMP/copy/$h.tar.gz" || fail "$scenario: missing $h: $out"; done
-    if [[ "$scenario" == warm ]]; then
-      [[ ! -s "$calls" ]] || fail "warm seed contacted a transport"
-    else
-      [[ "$(head -1 "$calls")" == r2:7 ]] || fail "$scenario: cache was not first with bounded budget"
-      [[ "$(grep -c '^r2:' "$calls")" == 1 ]] || fail "$scenario: repeated cache download"
-    fi
-    case "$scenario" in
-      warm|full|partly-warm|empty-r2) ! grep -Eq '^(api|mirror:)' "$calls" || fail "$scenario: unnecessary release access" ;;
-      empty-release) [[ "$(tail -n +2 "$calls")" == $'api\nmirror:pkgA-1' ]] || fail "empty archive did not use only the missing package's release fallback" ;;
-      partial) [[ "$(tail -n +2 "$calls")" == $'api\nmirror:pkgB-1' ]] || fail "partial hit fetched more than the missing package" ;;
-      miss) [[ "$(sed -n '2p' "$calls")" == api ]] || fail "miss omitted mirror lookup"
-            [[ "$(grep '^mirror:' "$calls" | sort)" == $'mirror:pkgA-1\nmirror:pkgB-1' ]] || fail "miss did not recover both packages" ;;
-    esac
-  ) >"$TMP/route-out-$scenario" 2>&1 &
-  route_pids+=("$scenario:$!")
-done
 route_fail=0
 for spec in "${route_pids[@]}"; do
   IFS=: read -r scenario pid <<<"$spec"

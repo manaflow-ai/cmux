@@ -57,6 +57,10 @@ echo two > "$WORK/remote/f"
 git -C "$WORK/remote" commit -qam two
 new_pin="$(git -C "$WORK/remote" rev-parse HEAD)"
 
+
+# Run independent submodule cache scenarios concurrently (Bash 3.2 compatible; no wait -n, no <<<).
+(
+  set -euo pipefail
 # 1. The exact pin: checked out with the remote unreachable.
 superproject "$WORK/exact" ghostty-next "file://$WORK/gone" "$old_pin"
 out="$(cd "$WORK/exact" && INIT_SUBMODULE_CACHE_URL="file://$bucket" bash "$SCRIPT" ghostty-next 2>&1)" \
@@ -74,6 +78,11 @@ out="$(cd "$WORK/newer" && INIT_SUBMODULE_CACHE_URL="file://$bucket" bash "$SCRI
 [[ "$(git -C "$WORK/newer/ghostty-next" rev-parse HEAD)" == "$new_pin" ]] || fail "newer pin not checked out"
 grep -q "pin present: false" <<<"$out" || fail "newer pin should restore by prefix: $out"
 
+) >"$WORK/g1.log" 2>&1 &
+pid_g1=$!
+
+(
+  set -euo pipefail
 # 3. A miss (empty bucket): fetched from the remote as before.
 superproject "$WORK/miss" ghostty-next "file://$WORK/remote" "$new_pin"
 out="$(cd "$WORK/miss" && INIT_SUBMODULE_CACHE_URL="file://$WORK/empty-bucket" bash "$SCRIPT" ghostty-next 2>&1)" \
@@ -88,6 +97,11 @@ out="$(cd "$WORK/miss" && INIT_SUBMODULE_CACHE_URL="file://$bucket" bash "$SCRIP
   || fail "existing git dir: $out"
 [[ -e "$WORK/miss/.git/modules/ghostty-next/marker" ]] || fail "an existing git directory was replaced"
 
+) >"$WORK/g2.log" 2>&1 &
+pid_g2=$!
+
+(
+  set -euo pipefail
 # 5. `ghostty` never restores `ghostty-next`'s entry (their prefixes differ).
 superproject "$WORK/other" ghostty "file://$WORK/remote" "$old_pin"
 out="$(cd "$WORK/other" && INIT_SUBMODULE_CACHE_URL="file://$bucket" bash "$SCRIPT" ghostty 2>&1)" \
@@ -113,8 +127,11 @@ fi
 grep -q "needs AWS_ACCESS_KEY_ID" <<<"$out" || fail "seed without credentials: $out"
 [[ ! -e "$WORK/unseeded/.git/modules/ghostty-next" ]] || fail "seed fetched with no way to save"
 
-echo "PASS: init-submodule cache (exact, prefix, miss, keep, name, off, seed)"
+) >"$WORK/g3.log" 2>&1 &
+pid_g3=$!
 
+(
+  set -euo pipefail
 # A second guard can see ghostty-next/.git before its first clone has a HEAD.
 # Pause a real Git transport at that point and check the initializer owns
 # the per-worktree lock until both writers can read the expected commit.
@@ -166,3 +183,26 @@ assert subprocess.check_output(
 print("PASS: concurrent init-submodule reaches the expected pin")
 PY
 fi
+) >"$WORK/g4.log" 2>&1 &
+pid_g4=$!
+
+bg_fail=0
+for spec in \
+  "exact-prefix:$pid_g1:$WORK/g1.log" \
+  "miss-keep:$pid_g2:$WORK/g2.log" \
+  "other-local-seed:$pid_g3:$WORK/g3.log" \
+  "concurrent-lock:$pid_g4:$WORK/g4.log"
+do
+  label="${spec%%:*}"
+  rest="${spec#*:}"
+  pid="${rest%%:*}"
+  log_path="${rest#*:}"
+  if ! wait "$pid"; then
+    bg_fail=1
+    echo "FAIL: init-submodule group $label failed:" >&2
+    [[ -s "$log_path" ]] && cat "$log_path" >&2
+  fi
+done
+[[ "$bg_fail" == 0 ]] || exit 1
+echo "PASS: init-submodule cache (exact, prefix, miss, keep, name, off, seed)"
+[[ -s "$WORK/g4.log" ]] && cat "$WORK/g4.log"

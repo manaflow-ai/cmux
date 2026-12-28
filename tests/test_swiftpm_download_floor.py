@@ -85,8 +85,10 @@ class ACrawlingRouteFallsBack(unittest.TestCase):
 
         def run(args, **kwargs):
             limit = args[args.index("--speed-limit") + 1] if "--speed-limit" in args else None
+            speed_time = args[args.index("--speed-time") + 1] if "--speed-time" in args else None
+            connect_timeout = args[args.index("--connect-timeout") + 1] if "--connect-timeout" in args else None
             retry = args[args.index("--retry") + 1] if "--retry" in args else None
-            seen.append((args[-1], limit, retry))
+            seen.append((args[-1], limit, retry, connect_timeout, speed_time))
             raise PREFETCH.subprocess.CalledProcessError(28, args)
 
         fetched = []
@@ -99,7 +101,9 @@ class ACrawlingRouteFallsBack(unittest.TestCase):
         )
         self.assertEqual(len(seen), 1)
         self.assertGreaterEqual(int(seen[0][1]), 1 << 20)  # 1 MB/s floor, not 4 KB/s stall
-        self.assertEqual(seen[0][2], "1")
+        self.assertEqual(seen[0][2], "0")  # no retry on optional proxy; fail over to GitHub immediately
+        self.assertLessEqual(int(seen[0][3]), 5)  # tight connect timeout on optional fleet proxy
+        self.assertLessEqual(int(seen[0][4]), 10)  # tight throughput window before falling back to GitHub
         self.assertEqual(fetched, [URL])
 
     @unittest.skipUnless((ROOT / "Packages/macOS/CmuxNext/app-ffi-pin.json").is_file(), "cmux's tree only")

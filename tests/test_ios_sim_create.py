@@ -281,6 +281,95 @@ fi
             calls_retry = (root / "retry/calls.log").read_text(encoding="utf-8").splitlines()
             self.assertEqual(calls_retry.count(f"boot:--set {root}/retry/sims SIM-1234"), 2)
 
+    def test_fleet_sim_create_overlaps_create_and_boot_with_build(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("launch_sim_create_once()", src)
+        self.assertIn('if [[ -n "${CMUX_CI_SIM_CREATE:-}" && -x "${CMUX_CI_SIM_CREATE}" && "${CMUX_IOS_SIM_PREBOOT_LAUNCH:-1}" != 0 ]]; then', src)
+        self.assertIn("printf '%s\\n' \"$udid\" >\"$work/launch-sim-udid\"", src)
+        self.assertIn('if [[ -z "$udid" && -s "$work/launch-sim-udid" ]]; then', src)
+
+        with tempfile.TemporaryDirectory(prefix="ios-sim-create-overlap-") as tmp:
+            root = Path(tmp)
+            harness = root / "harness.sh"
+            harness.write_text(
+                """#!/usr/bin/env bash
+set -euo pipefail
+work="$1"
+mode="$2"
+calls="$work/calls.log"
+udid=""
+launch_sim_create_once() {
+  echo "create" >> "$calls"
+  if [[ "$mode" == fail_create && ! -f "$work/failed-create" ]]; then
+    : > "$work/failed-create"
+    return 1
+  fi
+  sleep 0.3
+  udid="FLEET-SIM-9999"
+}
+sim_boot_and_wait() {
+  echo "boot:$*" >> "$calls"
+}
+launch_boot_pid=""
+(
+  launch_sim_create_once || exit $?
+  printf '%s\n' "$udid" >"$work/launch-sim-udid"
+  sim_boot_and_wait --set "$work/sims" "$udid"
+) >"$work/launch-sim-boot.log" 2>&1 &
+launch_boot_pid=$!
+# Simulated build overlapped with fleet CMUX_CI_SIM_CREATE slim+boot.
+sleep 0.3
+launch_boot_rc=0
+wait "$launch_boot_pid" || launch_boot_rc=$?
+launch_boot_pid=""
+if [[ -z "$udid" && -s "$work/launch-sim-udid" ]]; then
+  udid="$(cat "$work/launch-sim-udid")"
+fi
+if [[ -z "$udid" ]]; then
+  launch_sim_create_once
+  sim_boot_and_wait --set "$work/sims" "$udid"
+elif [[ $launch_boot_rc -ne 0 ]]; then
+  sim_boot_and_wait --set "$work/sims" "$udid"
+fi
+echo "UDID=$udid"
+""",
+                encoding="utf-8",
+            )
+            (root / "ok").mkdir()
+            t0 = time.monotonic()
+            r1 = subprocess.run(["bash", str(harness), str(root / "ok"), "ok"], capture_output=True, text=True)
+            elapsed = time.monotonic() - t0
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertIn("UDID=FLEET-SIM-9999", r1.stdout)
+            self.assertLess(elapsed, 0.55, f"fleet sim_create and build should overlap, took {elapsed:.2f}s")
+
+            (root / "fallback").mkdir()
+            r2 = subprocess.run(["bash", str(harness), str(root / "fallback"), "fail_create"], capture_output=True, text=True)
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            self.assertIn("UDID=FLEET-SIM-9999", r2.stdout)
+            calls = (root / "fallback/calls.log").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(calls.count("create"), 2)
+
+    def test_mode_test_captures_app_log_and_shuts_down_launch_sim_before_tests(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        early_shutdown = src.index('simctl shutdown "$udid" >/dev/null 2>&1 || true')
+        kit_tests = src.index('test_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create ')
+        ui_tests = src.index('# --- UI tests (test ui=...)')
+        self.assertLess(early_shutdown, kit_tests)
+        self.assertLess(early_shutdown, ui_tests)
+        self.assertIn('if [[ "${app_log_captured:-0}" -eq 0 ]]; then', src)
+
+    def test_app_zip_overlaps_and_cleans_up_safely(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        cleanup_start = src.index("cleanup() {")
+        cleanup_body = src[cleanup_start : src.index("sim_delete_named(", cleanup_start)]
+        self.assertIn('if [[ -n "${app_zip_pid:-}" ]]; then', cleanup_body)
+        start_zip = src.index('ditto -c -k --keepParent "$app" "$app_zip_path" &')
+        wait_zip = src.index('wait "$app_zip_pid"', start_zip)
+        self.assertLess(start_zip, src.index('simctl install "$udid" "$app"'))
+        self.assertLess(src.index('# --- UI tests (test ui=...)'), wait_zip)
+        self.assertIn('"$mode" != screen-proof', src)
+
 
 
 

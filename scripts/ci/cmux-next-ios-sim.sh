@@ -884,7 +884,10 @@ fi
 xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
-launch_boot_pid=""  # background sim_boot_and_wait for $udid overlapped with the build
+launch_boot_pid=""  # background sim_create/sim_boot_and_wait for $udid overlapped with the build
+app_zip_pid=""  # background ditto of $app overlapped with launch/kit/UI tests
+app_zip_path=""
+app_log_captured=0
 enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
 simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
@@ -895,6 +898,13 @@ cleanup() {
     kill "$launch_boot_pid" 2>/dev/null || true
     wait "$launch_boot_pid" 2>/dev/null || true
     launch_boot_pid=""
+  fi
+  if [[ -n "${app_zip_pid:-}" ]]; then
+    pkill -P "$app_zip_pid" 2>/dev/null || true
+    kill "$app_zip_pid" 2>/dev/null || true
+    wait "$app_zip_pid" 2>/dev/null || true
+    app_zip_pid=""
+    [[ -z "${app_zip_path:-}" ]] || rm -f "$app_zip_path" 2>/dev/null || true
   fi
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
   # The full-disk watch's verdict (ios_sim_enospc.py), asked before anything here frees space: the simulator set this
@@ -1252,9 +1262,6 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
     sim_name="screen-proof-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
   fi
   udid=""
-  if [[ $kit_only_run -eq 0 ]]; then
-    udid="$(sim_create "$sim_name" "$device_type" "$runtime" "$sims")"
-  fi
   # A bound on the processes the step's simulators run (CMUX_SIM_PROC_CAP, default 400; a healthy app runs under
   # 60): on 2026-12-01 one UI-test simulator held about 6,600 WebContent processes and used up its macOS user's
   # process limit, so every other job of that user on the Mac failed to fork. Past the bound the device is shut
@@ -1262,11 +1269,31 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
   python3 -I scripts/ci/sim_proc_bound.py watch --set-dir "$sims" --udids "$work/sim-proc-udids" \
     --cap "${CMUX_SIM_PROC_CAP:-400}" --report "$work/sim-proc-bound.json" >/dev/null 2>&1 &
   sim_proc_watch=$!
-  # Overlap the launch-check simulator boot (and host boot-lock wait) with FFI + xcodegen + xcodebuild:
-  # nothing in the build touches $sims/$udid, and cleanup() stops this process before tearing down $sims.
-  if [[ -n "$udid" && "${CMUX_IOS_SIM_PREBOOT_LAUNCH:-1}" != 0 ]]; then
-    sim_boot_and_wait --set "$sims" "$udid" >"$work/launch-sim-boot.log" 2>&1 &
-    launch_boot_pid=$!
+  # Overlap the launch-check simulator creation+slim+boot with FFI + xcodegen + xcodebuild:
+  # on fleet workers CMUX_CI_SIM_CREATE clones, slims 173 services, and boots the simulator
+  # synchronously (30-60 s), so running sim_create inside launch_boot_pid hides the full
+  # slim+boot behind the build. Without CMUX_CI_SIM_CREATE, sim_create is a fast xcrun create
+  # and only sim_boot_and_wait runs in the background. cleanup() stops launch_boot_pid before
+  # tearing down $sims.
+  launch_sim_create_once() {
+    udid="$(sim_create "$sim_name" "$device_type" "$runtime" "$sims")"
+  }
+  if [[ $kit_only_run -eq 0 ]]; then
+    if [[ -n "${CMUX_CI_SIM_CREATE:-}" && -x "${CMUX_CI_SIM_CREATE}" && "${CMUX_IOS_SIM_PREBOOT_LAUNCH:-1}" != 0 ]]; then
+      rm -f "$work/launch-sim-udid"
+      (
+        launch_sim_create_once || exit $?
+        printf '%s\n' "$udid" >"$work/launch-sim-udid"
+        sim_boot_and_wait --set "$sims" "$udid"
+      ) >"$work/launch-sim-boot.log" 2>&1 &
+      launch_boot_pid=$!
+    else
+      launch_sim_create_once
+      if [[ -n "$udid" && "${CMUX_IOS_SIM_PREBOOT_LAUNCH:-1}" != 0 ]]; then
+        sim_boot_and_wait --set "$sims" "$udid" >"$work/launch-sim-boot.log" 2>&1 &
+        launch_boot_pid=$!
+      fi
+    fi
   fi
 fi
 # A device type with two displays (iPhone Duo, the iOS 27.2 runtime's fallback phone) refuses
@@ -1782,6 +1809,14 @@ if [[ "$mode" == release-build ]]; then
 fi
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
 note "- build: $((SECONDS - t0)) s (FFI + xcodegen + $configuration simulator app), bundle $bundle_id"
+# Overlap archiving the read-only built .app with launch + kit + UI tests (5-12 s saved on the critical path).
+if [[ $kit_only_run -eq 0 && -z "$ui_products_job" && "$ui_slim" != 1 && -d "$app" \
+      && "$mode" != screen-proof && ! ( "$mode" == handoff && -n "$handoff_nightly" ) \
+      && -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then
+  app_zip_path="$out/CmuxMobileApp-$configuration-simulator.app.zip"
+  ditto -c -k --keepParent "$app" "$app_zip_path" &
+  app_zip_pid=$!
+fi
 
 # --- handoff: the device app ------------------------------------------------
 device_app=""
@@ -1918,7 +1953,13 @@ if [[ -n "${launch_boot_pid:-}" ]]; then
   wait "$launch_boot_pid" || launch_boot_rc=$?
   launch_boot_pid=""
   [[ ! -s "$work/launch-sim-boot.log" ]] || cat "$work/launch-sim-boot.log" >&2
-  if [[ $launch_boot_rc -ne 0 ]]; then
+  if [[ -z "$udid" && -s "$work/launch-sim-udid" ]]; then
+    udid="$(cat "$work/launch-sim-udid")"
+  fi
+  if [[ -z "$udid" ]]; then
+    launch_sim_create_once
+    sim_boot_and_wait --set "$sims" "$udid"
+  elif [[ $launch_boot_rc -ne 0 ]]; then
     sim_boot_and_wait --set "$sims" "$udid"
   fi
 else
@@ -1983,6 +2024,15 @@ if [[ -n "${CMUX_CI_SIMSLIM:-}" && -x "${CMUX_CI_SIMSLIM}" ]] &&
   note "- simulator memory at launch: $(tr -d '\n' <"$out/simulator-memory.json" | head -c 300)"
 else
   rm -f "$out/simulator-memory.json"
+fi
+# In test mode, $udid is never used again after the launch check except for app-log.txt.
+# Capture app-log.txt now (before a long UI test run ages the logs past --last 10m) and
+# shut $udid down so ~95 processes / ~800 MB RAM are freed before kit and UI tests run.
+if [[ "$mode" == test && -z "${CMUX_IOS_CLOUD_PROOF_FILE:-}" && "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" != 1 ]]; then
+  simctl spawn "$udid" log show --last 10m --style compact --predicate 'process == "CmuxMobileApp"' 2>/dev/null |
+    python3 -I scripts/ci/cmux_next_pair_e2e.py --redact > "$out/app-log.txt" || true
+  app_log_captured=1
+  simctl shutdown "$udid" >/dev/null 2>&1 || true
 fi
 fi
 
@@ -3420,11 +3470,18 @@ if [[ -n "${CMUX_IOS_CLOUD_PROOF_FILE:-}" || "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}"
 else
   # The app log goes through the pairing redactor: a pairing link or token it logged never reaches the artifact.
   if [[ $kit_only_run -eq 0 ]]; then
-    simctl spawn "$udid" log show --last 10m --style compact --predicate 'process == "CmuxMobileApp"' 2>/dev/null |
-      python3 -I scripts/ci/cmux_next_pair_e2e.py --redact > "$out/app-log.txt" || true
+    if [[ "${app_log_captured:-0}" -eq 0 ]]; then
+      simctl spawn "$udid" log show --last 10m --style compact --predicate 'process == "CmuxMobileApp"' 2>/dev/null |
+        python3 -I scripts/ci/cmux_next_pair_e2e.py --redact > "$out/app-log.txt" || true
+    fi
     cp "$work/build.log" "$out/build.log" 2>/dev/null || true
     # The app (so the same build runs on another Mac's simulator) and the recordings.
-    [[ -n "$ui_products_job" ]] || ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
+    if [[ -n "${app_zip_pid:-}" ]]; then
+      wait "$app_zip_pid"
+      app_zip_pid=""
+    elif [[ -z "$ui_products_job" ]]; then
+      ditto -c -k --keepParent "$app" "$out/CmuxMobileApp-$configuration-simulator.app.zip"
+    fi
   fi
   if [[ "$mode" == handoff ]]; then
     ditto -c -k --keepParent "$device_app" "$out/CmuxMobileApp-Demo-device-unsigned.app.zip"
