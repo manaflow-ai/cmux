@@ -757,12 +757,191 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
 
             with mock.patch.object(mod.platform, "system", return_value="Linux"), \
                  mock.patch.object(mod.platform, "machine", return_value="x86_64"):
-                k_linux = mod._prism_verify_cache_key(repo, item, before, root_commit, [])
+                k_linux = mod._prism_verify_cache_key(repo, item, before, "2" * 40, [])
             with mock.patch.object(mod.platform, "system", return_value="Darwin"), \
                  mock.patch.object(mod.platform, "machine", return_value="arm64"):
-                k_macos = mod._prism_verify_cache_key(repo, item, before, root_commit, [])
+                k_macos = mod._prism_verify_cache_key(repo, item, before, "9" * 40, [])
             self.assertIsNotNone(k_linux)
             self.assertEqual(k_linux, k_macos)
+
+    def test_verify_local_shallow_clone_matches_full_clone_and_https_l2_fallback(self) -> None:
+        secret = "tok-verify-https-l2-secret-never-leak-777"
+        store: dict[str, bytes] = {}
+        seen_ops: list[tuple[str, str, str]] = []
+
+        class _MockBlobs(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:  # noqa: ARG002
+                pass
+
+            def _auth_ok(self) -> bool:
+                if self.headers.get("Authorization") != f"Bearer {secret}":
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return False
+                return True
+
+            def do_GET(self) -> None:  # noqa: N802
+                seen_ops.append(("GET", self.path, self.headers.get("User-Agent", "")))
+                if not self._auth_ok():
+                    return
+                if self.path in store:
+                    data = store[self.path]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("X-Prism-Cache", "HIT")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_PUT(self) -> None:  # noqa: N802
+                seen_ops.append(("PUT", self.path, self.headers.get("User-Agent", "")))
+                ln = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(ln)
+                if not self._auth_ok():
+                    return
+                store[self.path] = body
+                self.send_response(201)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        srv = HTTPServer(("127.0.0.1", 0), _MockBlobs)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        host, port = srv.server_address
+        url = f"http://{host}:{port}"
+
+        try:
+            with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+                root = Path(tmp)
+                full_repo = root / "full"
+                (full_repo / "tests").mkdir(parents=True)
+                (full_repo / "cmux.xcodeproj").mkdir()
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v1\n", encoding="utf-8")
+                counter = root / "count.txt"
+                script = full_repo / "tests/test_ci_pbxproj_test_wiring.sh"
+                script.write_text(f'#!/bin/sh\necho x >> "{counter}"\necho ok\n', encoding="utf-8")
+                os.chmod(script, 0o755)
+
+                subprocess.run(["git", "init", "-q", str(full_repo)], check=True, timeout=10)
+                subprocess.run(["git", "-C", str(full_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(full_repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "c1"],
+                    check=True,
+                    timeout=10,
+                )
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v2\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(full_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(full_repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "c2"],
+                    check=True,
+                    timeout=10,
+                )
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v3\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(full_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(full_repo), "-c", "user.name=t", "-c", "user.email=t@e", "commit", "-q", "-m", "c3"],
+                    check=True,
+                    timeout=10,
+                )
+
+                # Simulate CI's `fetch-depth: 2` shallow checkout: identical HEAD^{tree} OID
+                # with a different root commit (`git rev-list --max-parents=0 HEAD`).
+                shallow_repo = root / "shallow"
+                (shallow_repo / "tests").mkdir(parents=True)
+                (shallow_repo / "cmux.xcodeproj").mkdir()
+                (shallow_repo / "cmux.xcodeproj/project.pbxproj").write_text("// v3\n", encoding="utf-8")
+                shallow_script = shallow_repo / "tests/test_ci_pbxproj_test_wiring.sh"
+                shallow_script.write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
+                os.chmod(shallow_script, 0o755)
+                subprocess.run(["git", "init", "-q", str(shallow_repo)], check=True, timeout=10)
+                subprocess.run(["git", "-C", str(shallow_repo), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(shallow_repo), "-c", "user.name=ci", "-c", "user.email=ci@e", "commit", "-q", "-m", "shallow"],
+                    check=True,
+                    timeout=10,
+                )
+                full_tree = subprocess.check_output(["git", "-C", str(full_repo), "rev-parse", "HEAD^{tree}"], text=True).strip()
+                shallow_tree = subprocess.check_output(["git", "-C", str(shallow_repo), "rev-parse", "HEAD^{tree}"], text=True).strip()
+                self.assertEqual(full_tree, shallow_tree)
+                full_root = subprocess.check_output(["git", "-C", str(full_repo), "rev-list", "--max-parents=0", "HEAD"], text=True).strip()
+                shallow_root = subprocess.check_output(["git", "-C", str(shallow_repo), "rev-list", "--max-parents=0", "HEAD"], text=True).strip()
+                self.assertNotEqual(full_root, shallow_root)
+
+                tok_file = root / "ac.token"
+                tok_file.write_text(secret + "\n", encoding="utf-8")
+                os.chmod(tok_file, 0o600)
+
+                # 1. Shallow CI runner warms HTTPS L2 Action Cache (no local prismd socket)
+                ci_env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": "",
+                    "CI_PRISM_AC_URL": url,
+                    "CI_PRISM_AC_TOKEN_FILE": str(tok_file),
+                }
+                r_ci = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(shallow_repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=ci_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(r_ci.returncode, 0, r_ci.stderr)
+                self.assertEqual(len(store), 1)
+                self.assertEqual(len(counter.read_text(encoding="utf-8").splitlines()), 1)
+                self.assertNotIn(secret, r_ci.stdout + r_ci.stderr)
+
+                # 2. Full-history local dev Mac hits the EXACT SAME key via read-only HTTPS L2!
+                mac_env = {
+                    **ci_env,
+                    "CI_PRISM_AC_READ_ONLY": "1",
+                }
+                r_mac = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(full_repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=mac_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(r_mac.returncode, 0, r_mac.stderr)
+                rec_mac = json.loads(r_mac.stdout)
+                ex_mac = [e for e in rec_mac["evidence"]["executions"] if e["id"] == "test-wiring"][0]
+                self.assertEqual(ex_mac.get("cache"), "prism-https", ex_mac)
+                self.assertEqual(ex_mac.get("cache_header"), "HIT", ex_mac)
+                # Script was NOT re-executed on full-history Mac!
+                self.assertEqual(len(counter.read_text(encoding="utf-8").splitlines()), 1)
+                # Read-only mode never sends PUT even on miss
+                (full_repo / "cmux.xcodeproj/project.pbxproj").write_text("// dirty\n", encoding="utf-8")
+                puts_before = sum(1 for op in seen_ops if op[0] == "PUT")
+                r_ro_miss = subprocess.run(
+                    [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(full_repo), "--only", "test-wiring", "--receipt", "-"],
+                    env=mac_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                self.assertEqual(r_ro_miss.returncode, 0, r_ro_miss.stderr)
+                self.assertEqual(sum(1 for op in seen_ops if op[0] == "PUT"), puts_before)
+                # Tailscale / plaintext remote URLs fail closed
+                scripts_dir = str(REPO_ROOT / "scripts")
+                if scripts_dir not in sys.path:
+                    sys.path.insert(0, scripts_dir)
+                spec = importlib.util.spec_from_file_location("verify_local_mod_https", VERIFY_LOCAL_PY)
+                assert spec and spec.loader
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                for bad_url in ("http://example.com", "https://box.tail123.ts.net", "https://100.64.1.2", "https://u:p@host"):
+                    self.assertIsNone(mod._prism_resolve_https_ac({"CI_PRISM_AC_URL": bad_url, "CI_PRISM_AC_TOKEN": secret}))
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
     def test_setup_probe_upstream_classifies_200_404_401_without_leaking_token(self) -> None:
         secret = "tok-cmux-probe-secret-never-leak-54321"

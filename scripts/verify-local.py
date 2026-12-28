@@ -5,11 +5,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import http.client
+import ipaddress
 import json
 import math
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import signal
@@ -21,6 +23,9 @@ import tempfile
 import threading
 import time
 from datetime import datetime, timezone
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 # Discovery must not create new inputs in an otherwise clean checkout.
 sys.dont_write_bytecode = True
@@ -201,11 +206,16 @@ def stop_active_processes():
 
 
 _PRISM_DISABLED_VALUES = frozenset({"0", "off", "false", "no"})
+_PRISM_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _PRISM_VERIFY_AC_SCOPE = "cmux-verify-local"
-_PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v2"
+_PRISM_VERIFY_AC_SCHEMA = "cmux-verify-local/v3"
 _PRISM_VERIFY_AC_TTL_S = 604800
 _PRISM_VERIFY_AC_CONNECT_TIMEOUT_S = 0.5
 _PRISM_VERIFY_AC_TIMEOUT_S = 2.0
+_PRISM_VERIFY_AC_UA = "cmux-verify-local/1"
+_PRISM_TENANT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_PRISM_TS_V4 = ipaddress.ip_network("100.64.0.0/10")
+_PRISM_TS_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
 
 def _prism_ac_timeout_s(env=None):
@@ -362,15 +372,193 @@ def _prism_path_matches_check(rel_path, check_id, script_rel):
     return False
 
 
-def _prism_verify_cache_key(repo, item, before, root_commit, dirty_paths):
+def _prism_validate_https_url(raw):
+    val = (raw or "").strip()
+    if not val or any(ord(c) <= 0x20 or ord(c) == 0x7F for c in val):
+        return ""
+    parsed = urlparse(val)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").lower()
+    if not host or parsed.username or parsed.password:
+        return ""
+    if scheme == "ssh" or host == "ts.net" or host.endswith(".ts.net"):
+        return ""
+    is_loopback = host == "localhost"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        if isinstance(ip_obj, ipaddress.IPv4Address):
+            if ip_obj in _PRISM_TS_V4:
+                return ""
+        else:
+            mapped = ip_obj.ipv4_mapped
+            if ip_obj in _PRISM_TS_V6 or (mapped is not None and mapped in _PRISM_TS_V4):
+                return ""
+        is_loopback = ip_obj.is_loopback
+    if scheme == "https" or (scheme == "http" and is_loopback):
+        return val.rstrip("/")
+    return ""
+
+
+def _prism_resolve_https_ac(base_env=None):
+    """Resolve optional direct plain-HTTPS prism-blobs Action Cache config (fail-open).
+
+    Returns `{url, token, tenant, read_only}` or None. Honors explicit kill switches
+    and `*_READ_ONLY=1` flags; refuses Tailscale/SSH/plaintext remote URLs.
+    """
+    env = os.environ if base_env is None else base_env
+    if env.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return None
+    if env.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_DISABLED_VALUES:
+        return None
+    raw_url = ""
+    for var in ("CI_PRISM_AC_URL", "CMUX_PRISM_AC_URL", "PRISM_AC_URL"):
+        cand = env.get(var, "").strip()
+        if cand:
+            raw_url = cand
+            break
+    url = _prism_validate_https_url(raw_url)
+    if not url:
+        return None
+
+    token = ""
+    inferred_ro = False
+    for var, ro in (
+        ("CI_PRISM_AC_TOKEN_FILE", False),
+        ("CMUX_PRISM_AC_TOKEN_FILE", False),
+        ("PRISM_AC_TOKEN_FILE", False),
+        ("PRISM_READ_TOKEN_FILE", True),
+    ):
+        tf = env.get(var, "").strip()
+        if tf:
+            try:
+                raw = Path(tf).read_text(encoding="utf-8").strip()
+            except OSError:
+                raw = ""
+            if raw:
+                token = raw
+                inferred_ro = ro
+                break
+    if not token:
+        for var, ro in (
+            ("CI_PRISM_AC_TOKEN", False),
+            ("CMUX_PRISM_AC_TOKEN", False),
+            ("PRISM_AC_TOKEN", False),
+            ("PRISM_READ_TOKEN", True),
+        ):
+            raw = env.get(var, "").strip()
+            if raw:
+                token = raw
+                inferred_ro = ro
+                break
+    if not token or any(ch in token for ch in ("\x00", "\r", "\n")):
+        return None
+
+    explicit_ro = any(
+        env.get(var, "").strip().lower() in _PRISM_TRUTHY_VALUES
+        for var in ("CI_PRISM_AC_READ_ONLY", "CMUX_PRISM_AC_READ_ONLY", "PRISM_AC_READ_ONLY")
+    )
+    tenant = ""
+    for var in ("CI_PRISM_AC_TENANT", "CMUX_PRISM_AC_TENANT", "PRISM_TENANT"):
+        cand = env.get(var, "").strip().lower()
+        if cand:
+            if not _PRISM_TENANT_RE.match(cand):
+                return None
+            tenant = cand
+            break
+    return {
+        "url": url,
+        "token": token,
+        "tenant": tenant,
+        "read_only": inferred_ro or explicit_ro,
+    }
+
+
+def _prism_https_ac_route(https_cfg, digest_hex):
+    tenant = https_cfg.get("tenant") or ""
+    if tenant:
+        return f"/x/{tenant}/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}"
+    return f"/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}"
+
+
+def _prism_https_ac_get(https_cfg, digest_hex, *, timeout_s=None):
+    if not https_cfg or not digest_hex:
+        return None
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    req = Request(
+        https_cfg["url"] + _prism_https_ac_route(https_cfg, digest_hex),
+        headers={
+            "Authorization": f"Bearer {https_cfg['token']}",
+            "User-Agent": _PRISM_VERIFY_AC_UA,
+        },
+        method="GET",
+    )
+    try:
+        with urlopen(req, timeout=eff_timeout) as resp:
+            if int(resp.status) != 200:
+                return None
+            raw = resp.read(65536)
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                return None
+            cache_hdr = resp.headers.get("X-Prism-Cache")
+            if cache_hdr:
+                data = dict(data)
+                data["_x_prism_cache"] = cache_hdr
+            return data
+    except HTTPError as exc:
+        exc.close()
+        return None
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        return None
+
+
+def _prism_https_ac_put(https_cfg, digest_hex, payload, *, timeout_s=None):
+    if not https_cfg or https_cfg.get("read_only") or not digest_hex:
+        return False
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(body) > 60000:
+        return False
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    req = Request(
+        https_cfg["url"] + _prism_https_ac_route(https_cfg, digest_hex),
+        data=body,
+        headers={
+            "Authorization": f"Bearer {https_cfg['token']}",
+            "Content-Type": "application/json",
+            "X-Prism-TTL-Seconds": str(_PRISM_VERIFY_AC_TTL_S),
+            "User-Agent": _PRISM_VERIFY_AC_UA,
+        },
+        method="PUT",
+    )
+    try:
+        with urlopen(req, timeout=eff_timeout) as resp:
+            resp.read(4096)
+            return 200 <= int(resp.status) < 300
+    except HTTPError as exc:
+        exc.close()
+        return False
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        return False
+
+
+def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=None):
     """Compute a deterministic content-addressed SHA-256 key for a static verify-local check.
 
     Returns None when the check cannot be keyed safely (e.g. non-git checkout,
     missing script, or unreadable dirty file). Never produces a false hit on
     dirty or untracked working-tree inputs.
+
+    Intentionally excludes shallow-clone-dependent `root_commit` (`git rev-list
+    --max-parents=0 HEAD` returns HEAD~1 on `fetch-depth: 2` CI checkouts) and
+    OS/arch/Python-minor metadata so shallow Linux CI runners and full-history
+    macOS arm64 dev Macs compute identical SHA-256 keys for the same Git tree.
     """
+    _ = root_commit  # optional for caller compatibility; tree OID uniquely identifies repo state
     name, _phase, _label, argv = item
-    if name == "swift-syntax" or not root_commit or not before.get("tree"):
+    if name == "swift-syntax" or not before.get("tree"):
         return None
     if dirty_paths is None:
         return None
@@ -405,13 +593,8 @@ def _prism_verify_cache_key(repo, item, before, root_commit, dirty_paths):
                 state = "dir"
             relevant_dirty.append([rel, state])
 
-    # All static CHECKS in verify-local.py (swift-syntax is excluded above) are
-    # platform-independent repository lints and pure-Python unit tests. Keep
-    # the AC key OS/arch/Python-minor agnostic so Linux CI runners and macOS
-    # arm64 developer Macs share identical keys on the same Git tree.
     key_doc = {
         "schema": _PRISM_VERIFY_AC_SCHEMA,
-        "root_commit": root_commit,
         "tree": before["tree"],
         "id": name,
         "argv": list(argv),
@@ -753,8 +936,9 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         and os.environ.get("CMUX_VERIFY_NO_PRISM_CACHE", "0").strip() != "1"
     )
     prism_sock = _prism_resolve_socket() if prism_cache_enabled else ""
-    prism_root_commit = _prism_repo_root_commit(repo) if prism_sock else None
-    prism_dirty_paths = _prism_dirty_paths(repo) if prism_root_commit else None
+    prism_https = _prism_resolve_https_ac() if prism_cache_enabled else None
+    prism_active = bool(prism_sock or prism_https)
+    prism_dirty_paths = _prism_dirty_paths(repo) if (prism_active and before.get("tree")) else None
     prism_pending_writes = []
     prism_writes_lock = threading.Lock()
 
@@ -771,13 +955,18 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
             output = "swiftc is unavailable; select an installed Swift toolchain and retry."
         else:
             cache_key = (
-                _prism_verify_cache_key(repo, item, before, prism_root_commit, prism_dirty_paths)
-                if prism_sock and prism_root_commit
+                _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
+                if prism_active
                 else None
             )
             if cache_key:
                 t_hit = time.monotonic()
-                cached = _prism_ac_get(prism_sock, cache_key)
+                cache_source = "prismd"
+                cached = _prism_ac_get(prism_sock, cache_key) if prism_sock else None
+                if cached is None and prism_https is not None:
+                    cached = _prism_https_ac_get(prism_https, cache_key)
+                    if cached is not None:
+                        cache_source = "prism-https"
                 script_p = repo / item[3][1]
                 cur_script_sha = receipt.digest(script_p.read_bytes()) if script_p.is_file() else None
                 if (
@@ -799,10 +988,12 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                         "script_sha256": cur_script_sha,
                         "tests": cached.get("tests"),
                         "cancelled": False,
-                        "cache": "prismd",
+                        "cache": cache_source,
                         "elapsed_seconds": round(time.monotonic() - t_hit, 3),
                     }
-                    return execution, "[prism-cache hit]"
+                    if cached.get("_x_prism_cache"):
+                        execution["cache_header"] = cached["_x_prism_cache"]
+                    return execution, f"[{cache_source} cache hit]"
             execution, output = execute(repo, item, timeout)
             if cache_key and execution.get("status") == "passed" and not execution.get("cancelled"):
                 with prism_writes_lock:
@@ -812,7 +1003,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     def report(item, execution, output):
         count = execution["tests"]
         details = f'; {count["executed"]} tests executed, {count["skipped"]} skipped' if count and count["executed"] is not None else ""
-        cache_tag = " [prism-cache hit]" if execution.get("cache") == "prismd" else ""
+        cache_tag = f" [{execution['cache']}-cache hit]" if execution.get("cache") else ""
         print(f'{execution["status"].upper()} {item[0]} ({execution["elapsed_seconds"]:.2f}s{details}){cache_tag}', file=stream)
         if execution["status"] != "passed":
             print(output[-8192:].rstrip(), file=stream)
@@ -954,21 +1145,21 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     if before["commit"] is None or result["source"]["after"]["commit"] is None:
         status = "unsupported"
         print("Git source observations unavailable; run from a CMUX Git checkout.", file=stream)
-    if status == "passed" and prism_sock and prism_pending_writes and "source_drift_observed" not in qualifications:
+    if status == "passed" and prism_active and prism_pending_writes and "source_drift_observed" not in qualifications:
         for cache_key, ex in prism_pending_writes:
-            _prism_ac_put(
-                prism_sock,
-                cache_key,
-                {
-                    "schema": _PRISM_VERIFY_AC_SCHEMA,
-                    "id": ex["id"],
-                    "argv": list(ex["argv"]),
-                    "status": "passed",
-                    "script_sha256": ex.get("script_sha256"),
-                    "output_sha256": ex.get("output_sha256"),
-                    "tests": ex.get("tests"),
-                },
-            )
+            verdict_payload = {
+                "schema": _PRISM_VERIFY_AC_SCHEMA,
+                "id": ex["id"],
+                "argv": list(ex["argv"]),
+                "status": "passed",
+                "script_sha256": ex.get("script_sha256"),
+                "output_sha256": ex.get("output_sha256"),
+                "tests": ex.get("tests"),
+            }
+            if prism_sock:
+                _prism_ac_put(prism_sock, cache_key, verdict_payload)
+            if prism_https is not None and not prism_https.get("read_only"):
+                _prism_https_ac_put(prism_https, cache_key, verdict_payload)
     result["outcome"] = {"status": status, "scope": "selected preflight checks"}
     if status == "skipped" and not states:
         result["outcome"]["reason"] = "no_swift_inputs"
