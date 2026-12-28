@@ -74,14 +74,14 @@ fn quiet_session_key_formats_local_remote_and_unnamed_rows() {
     assert_eq!(quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-1"})), "worker-1");
     assert_eq!(quiet_session_key(&json!({"name": "", "sessionId": "sid-2"})), "sid-2");
     assert_eq!(
-        quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-3", "peer": "cmux25"})),
-        "cmux25/worker-1"
+        quiet_session_key(&json!({"name": "worker-1", "sessionId": "sid-3", "peer": "host-a"})),
+        "host-a/worker-1"
     );
     assert_eq!(
         quiet_session_key(
-            &json!({"name": "cmux25/worker-1", "sessionId": "sid-4", "peer": "cmux25"})
+            &json!({"name": "host-a/worker-1", "sessionId": "sid-4", "peer": "host-a"})
         ),
-        "cmux25/worker-1"
+        "host-a/worker-1"
     );
     let rendered = render_quiet(&[
         json!({"name": "a", "sessionId": "1"}),
