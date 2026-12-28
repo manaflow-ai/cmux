@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::ledger::{self, Identity};
 use super::record::{self, Limits};
-use super::scan::{self, refused};
+use super::refused;
+use super::scan;
 use super::store::{Store, io_failed};
 use super::{Target, not_found, target};
 use crate::Mux;

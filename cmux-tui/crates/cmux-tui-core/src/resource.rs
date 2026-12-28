@@ -892,7 +892,6 @@ mod resource_operation_wire_name_tests;
 mod scope;
 mod selector;
 mod tab_identity;
-mod wire_decimal;
 mod wire_name;
 
 pub use envelope::{
@@ -906,7 +905,7 @@ pub use selector::{
     unmatched_id_prefix_message,
 };
 pub use tab_identity::TabResourceIdentity;
-pub use wire_decimal::WireDecimal;
+pub use cmux_tui_git::wire_decimal::WireDecimal;
 
 macro_rules! public_id {
     ($name:ident, $prefix:literal) => {

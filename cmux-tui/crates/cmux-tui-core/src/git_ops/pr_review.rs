@@ -18,7 +18,7 @@
 //! `gh` and `git fetch` run in the user's environment (`user_run`), never
 //! prompting, bounded by one deadline.
 
-mod github;
+use cmux_tui_git::git_ops::pr_review_github as github;
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};

@@ -5,13 +5,13 @@
 //! session's `resource_mutations` ledger, bound to their arguments and the
 //! repository and worktree their target resolved to. Reads take no lock.
 
-mod capture;
+pub(super) use cmux_tui_git::git_ops::checkpoint::capture;
 mod compare;
 pub(super) mod ledger;
 mod reads;
-pub(super) mod record;
-mod refs;
-mod scan;
+pub(super) use cmux_tui_git::git_ops::checkpoint::record;
+pub(super) use cmux_tui_git::git_ops::checkpoint::refs;
+pub(super) use cmux_tui_git::git_ops::checkpoint::scan;
 pub(super) mod store;
 
 use std::sync::Arc;
@@ -26,7 +26,7 @@ use crate::{Actor, Mux};
 use capture::{Include, Request, Stamp};
 use ledger::Identity;
 use record::{Checkpoint, Limits, Pin, Stored, now_ms, rfc3339};
-use scan::{Layout, refused};
+use scan::Layout;
 use store::{Pending, Store, io_failed, mint};
 
 /// Pin ids with these prefixes belong to the handoff and restore owners.
@@ -49,7 +49,7 @@ pub(super) fn dispatch(
     request: ParsedResourceRequest,
 ) -> Result<Value, ResourceError> {
     let operation = request.envelope.operation.wire_name();
-    let store = Store::open(mux, operation)?;
+    let store = store::open(mux, operation)?;
     let result = match request.envelope.operation {
         ResourceOperation::GitCheckpointCreate => create(mux, &store, &request),
         ResourceOperation::GitCheckpointDiff => compare::diff(mux, &store, &request),
@@ -383,4 +383,13 @@ fn pin(
         let value = serde_json::to_value(&stored.record).expect("records serialize");
         ledger::commit(mux, &key, operation, &fingerprint, &value, false, &request.actor)
     })
+}
+
+pub(self) fn refused(
+    operation: &'static str,
+    code: &'static str,
+    message: impl Into<String>,
+    extra: Value,
+) -> ResourceError {
+    scan::refused(operation, code, message, extra).into()
 }
