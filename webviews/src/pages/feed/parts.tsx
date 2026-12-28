@@ -144,7 +144,7 @@ export const FeedRow = memo(function FeedRow({
       onClick={() => onSelect(item.id)}
       onDoubleClick={() => onOpen(item.id)}
       onKeyDown={(event) => {
-        if (event.key !== "Enter" || !plain(event)) return;
+        if (event.key !== "Enter" || !plain(event) || event.shiftKey) return;
         event.preventDefault();
         event.stopPropagation();
         onOpen(item.id);

@@ -41,23 +41,31 @@ ARCHIVE_ENTRY = struct.Struct("<4I")
 PACKED_EXTENSIONS = (".mjs", ".js", ".css", ".json", ".wasm", ".ttf")
 ASSET_ARCHIVE_EXTENSIONS = PACKED_EXTENSIONS + (".woff2",)
 # Directories consolidated into a single indexed `chunks.pack` (CMUXPK01) during --app-resources.
-# Tuple fields: (rel_dir, include_raw_extensions, use_xz).
-# Empty include_raw_extensions keeps unpacked first-window chunks raw (pages/__shared); non-empty
-# extensions also fold remaining small raw chunks/assets into chunks.pack to eliminate 4 KiB slack.
-# `use_xz=True` stores >= 4 KiB entries as `<name>.xz` (macOS libcompression LZMA2) when XZ saves
-# >= 256 B over raw-DEFLATE. Runs only in macOS Xcode app builds; Linux continues using raw-DEFLATE
-# files produced by `pack-pages.mjs`.
-CHUNK_ARCHIVE_DIRS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
-    ("CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared", (), True),
-    ("markdown-viewer/webviews-app/chunks", PACKED_EXTENSIONS, True),
-    ("markdown-viewer/webviews-app/assets", ASSET_ARCHIVE_EXTENSIONS, True),
-    ("CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane/chunks", PACKED_EXTENSIONS, True),
+# Tuple fields: (rel_dir, include_raw_extensions, use_xz, xz_raw_entries).
+# Non-empty include_raw_extensions folds remaining raw chunks/assets into chunks.pack to eliminate
+# per-file 4 KiB APFS block slack and CodeResources entries. `use_xz=True` stores >= 4 KiB entries
+# as `<name>.xz` (macOS libcompression LZMA2) when XZ saves >= 256 B over raw-DEFLATE; setting
+# `xz_raw_entries=False` keeps raw first-window files (pages/__shared) raw-DEFLATE inside
+# chunks.pack for fast first-window inflate while cold `.deflate` chunks still upgrade to `.xz`.
+# Runs only in macOS Xcode app builds; Linux continues using raw-DEFLATE files from `pack-pages.mjs`.
+CHUNK_ARCHIVE_DIRS: tuple[tuple[str, tuple[str, ...], bool, bool], ...] = (
+    ("CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared", (".js", ".css"), True, False),
+    ("markdown-viewer/webviews-app/chunks", PACKED_EXTENSIONS, True, True),
+    ("markdown-viewer/webviews-app/assets", ASSET_ARCHIVE_EXTENSIONS, True, True),
+    ("CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane/chunks", PACKED_EXTENSIONS, True, True),
+    ("CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources/Fixtures", (".json",), False, False),
 )
 # Mac-only root assets packed as `<name>.xz` when XZ saves at least one 4 KiB APFS block over deflate.
 # `pane.js` stays raw-DEFLATE to preserve first-open JS inflate latency.
 XZ_ROOT_FILES: dict[str, tuple[str, ...]] = {
-    "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane": ("pane.css",),
+    "CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane": (
+        "pane.css",
+        "highlight-worker.js",
+        "pane-copy.css",
+    ),
 }
+# First-window pages whose `index.html` stays raw (uncompressed) for zero-inflate initial paint.
+HOT_PAGE_DIRS = frozenset({"__shared", "sidebar-chats", "home-channels"})
 ROOT_ASSETS = ("pane.js", "pane.css", "pane-copy.css", "highlight-worker.js", "main.mjs", "agent-session.html")
 PACKED_DIRS = ("chunks", "assets", "locales", "pane-locales")
 NESTED_LOCALE_DIRS = ("locales", "pane-locales")
@@ -71,10 +79,6 @@ APP_RESOURCE_FOLDERS = (
 # (NSData.decompressed(using: .zlib)) while falling back to the raw file in `swift test` and dev trees.
 SWIFT_BUNDLE_ASSETS = (
     ("CmuxMessagesLab_MessagesLabHome.bundle/Contents/Resources", ("springs.json",)),
-    (
-        "CmuxAgentQuestion_CmuxAgentQuestion.bundle/Contents/Resources",
-        ("Fixtures/pending-with-html-preview.request.json",),
-    ),
     ("CmuxNext_CmuxNextIcons.bundle/Contents/Resources", ("cmux-icons.json", "icon-catalog.json", "cmux-icons-custom.json")),
     ("CmuxNext_CmuxNextAgentActivity.bundle/Contents/Resources", ("agent-activity/index.html",)),
     (
@@ -239,6 +243,7 @@ def pack_folder(
     cache: Path | None = None,
     *,
     xz_root_assets: tuple[str, ...] = (),
+    pack_cold_subpage_html: bool = False,
 ) -> list[tuple[str, int, int]]:
     """Packs eligible root assets, chunks/assets/locales dirs, and page locale dirs that pack into fewer blocks.
 
@@ -250,10 +255,14 @@ def pack_folder(
             candidates.append(p)
     for subdir in PACKED_DIRS:
         _collect_dir(app / subdir, candidates)
-    # Pages bundle layout: pages/<page>/{locales,pane-locales}/*.js.
+    # Pages bundle layout: pages/<page>/{locales,pane-locales}/*.js and (in app builds) cold index.html.
     for child in sorted(app.iterdir()):
         if child.is_symlink() or not child.is_dir() or child.name in PACKED_DIRS:
             continue
+        if pack_cold_subpage_html and child.name not in HOT_PAGE_DIRS:
+            idx = child / "index.html"
+            if not idx.is_symlink() and idx.is_file():
+                candidates.append(idx)
         for locale_dir in NESTED_LOCALE_DIRS:
             _collect_dir(child / locale_dir, candidates)
     xz_set = {app / name for name in xz_root_assets}
@@ -309,7 +318,10 @@ def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[t
         if folder.is_symlink() or not folder.is_dir():
             continue
         xz_roots = XZ_ROOT_FILES.get(rel_folder, ())
-        for rel, raw, packed in pack_folder(folder, cache=cache, xz_root_assets=xz_roots):
+        cold_html = rel_folder.endswith("/pages")
+        for rel, raw, packed in pack_folder(
+            folder, cache=cache, xz_root_assets=xz_roots, pack_cold_subpage_html=cold_html
+        ):
             done.append((f"{rel_folder}/{rel}", raw, packed))
     resolved_root = resources_dir.resolve()
     swift_candidates: list[Path] = []
@@ -330,13 +342,14 @@ def pack_app_resources(resources_dir: Path, cache: Path | None = None) -> list[t
                 continue
             swift_candidates.append(path)
     done.extend(_pack_candidates(swift_candidates, resources_dir, cache=cache))
-    for rel_dir, raw_exts, use_xz in CHUNK_ARCHIVE_DIRS:
+    for rel_dir, raw_exts, use_xz, xz_raw_entries in CHUNK_ARCHIVE_DIRS:
         archive_dir = resources_dir / rel_dir
         archived = pack_deflate_archive(
             archive_dir,
             include_raw_extensions=raw_exts,
             cache=cache,
             use_xz=use_xz,
+            xz_raw_entries=xz_raw_entries,
         )
         if archived is not None:
             _, before_bytes, after_bytes = archived
@@ -431,6 +444,7 @@ def pack_deflate_archive(
     include_raw_extensions: tuple[str, ...] = (),
     cache: Path | None = None,
     use_xz: bool = False,
+    xz_raw_entries: bool = True,
 ) -> tuple[int, int, int] | None:
     """Consolidate sibling packed chunks (and optional raw extensions) into one `chunks.pack`.
 
@@ -582,7 +596,9 @@ def pack_deflate_archive(
         def _compress_raw(p: Path) -> tuple[Path, int, bytes, bytes]:
             raw = p.read_bytes()
             deflated = _deflate_cached(raw, cache=cache)
-            key, payload = _choose_archive_encoding(p.name, raw, deflated, use_xz=use_xz, cache=cache)
+            key, payload = _choose_archive_encoding(
+                p.name, raw, deflated, use_xz=(use_xz and xz_raw_entries), cache=cache
+            )
             return (p, len(raw), key, payload)
 
         if len(raw_files) <= 1:
