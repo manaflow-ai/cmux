@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "build": "5221757653801",
+  "notes": "notes/5221757653801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90352,
+      "title": "fix(webviews): guard spend-limit save lifecycle and keyboard shortcuts across cloud, task-manager, home-channels, and tasks (wave 26)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90352/hv-efb268aef46d-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90353,
+      "title": "fix(webviews): guard plain() IME checks across cloud, feed, bookmarks, debug-settings and preserve GitHub comment draft on failure (wave 27)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90353/hv-eba6f1780866-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90359,
+      "title": "perf(macos): off-main pageBusy/cookie/prompt/hosted-copy JSON & direct UTF-8 builders (wave 27)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90331,
+      "title": "perf[webviews]: fix 3 React Compiler regressions & 3 baseline bailouts [338 memo slots]",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90331/hv-fe015d61a1cc-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90318,
+      "title": "perf(cmux-focus-core): zero-alloc browser chord & decided-key lookups, single-alloc held-key formatting, and fast-path given-back delivery (Wave 41)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90349,
+      "title": "perf(webviews): wave 57 — memoize inspectorModel rows, share toolInputFields LRU, single-pass foldWorkflows, and zero-URLSearchParams sessionRefs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
