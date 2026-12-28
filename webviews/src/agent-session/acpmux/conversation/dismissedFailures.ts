@@ -7,16 +7,36 @@ import { useSyncExternalStore } from "react";
 const KEY = "cmux.agent.dismissedFailures";
 export const DISMISSED_LIMIT = 500;
 
-function load(): string[] {
+let cachedRaw: string | null | undefined;
+
+function readRaw(): string | null {
   try {
-    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
+    return globalThis.localStorage?.getItem(KEY) ?? null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-let ids = new Set(load());
+function parseIds(raw: string | null): Set<string> {
+  const out = new Set<string>();
+  if (!raw) return out;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const start = Math.max(0, parsed.length - DISMISSED_LIMIT);
+      for (let i = start; i < parsed.length; i += 1) {
+        const id = parsed[i];
+        if (typeof id === "string") out.add(id);
+      }
+    }
+  } catch {
+    // Corrupt storage falls back to empty.
+  }
+  return out;
+}
+
+cachedRaw = readRaw();
+let ids = parseIds(cachedRaw);
 const listeners = new Set<() => void>();
 
 const keyOf = (chat: string, rowId: string) => `${chat}:${rowId}`;
@@ -28,12 +48,19 @@ export function isFailureDismissed(chat: string, rowId: string): boolean {
 export function dismissFailure(chat: string, rowId: string): void {
   const key = keyOf(chat, rowId);
   if (ids.has(key)) return;
-  const next = [...ids, key].slice(-DISMISSED_LIMIT);
-  ids = new Set(next);
+  ids.add(key);
+  while (ids.size > DISMISSED_LIMIT) {
+    const oldest = ids.values().next().value;
+    if (oldest === undefined) break;
+    ids.delete(oldest);
+  }
   try {
     const store = globalThis.localStorage;
-    const raw = JSON.stringify(next);
-    if (store && store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+    if (store) {
+      const raw = JSON.stringify(Array.from(ids));
+      if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
+      cachedRaw = raw;
+    }
   } catch {
     // A blocked store keeps the card closed for this page only.
   }
@@ -44,7 +71,10 @@ export function dismissFailure(chat: string, rowId: string): void {
 // the key once and tells every footer.
 const changed = (event: StorageEvent) => {
   if (event.key !== KEY && event.key !== null) return;
-  ids = new Set(load());
+  const raw = readRaw();
+  if (raw === cachedRaw) return;
+  cachedRaw = raw;
+  ids = parseIds(raw);
   for (const listener of listeners) listener();
 };
 
