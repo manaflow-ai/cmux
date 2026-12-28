@@ -341,6 +341,42 @@ import Testing
         #expect(harnesses.usageReading.isEmpty)
     }
 
+    /// An explicit `recheck: true` on an unopened account hydrates saved meters immediately via
+    /// `keptOnly` while the live read is in flight, and still runs the live read even if kept is fresh.
+    @Test func recheckHydratesUnshownAccountBeforeLiveRead() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-recheck-kept-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let liveGate = UsageGate()
+        let keptFresh = Data(#"{"id":"codex-login","kept":true,"fresh":true,"usageLimits":{"windows":[{"id":"session","usedPercent":14,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let liveReply = Data(#"{"id":"codex-login","usageLimits":{"windows":[{"id":"session","usedPercent":44,"windowMins":300}],"plan":"pro"}}"#.utf8)
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "codex", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"codex"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                switch method {
+                case .accounts: return Self.accountsReply
+                case .accountUsage:
+                    if (params["keptOnly"] as? Bool) == true { return keptFresh }
+                    await liveGate.pass()
+                    return liveReply
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+
+        let task = Task { await harnesses.refresh(recheck: true) }
+        await liveGate.untilStarted()
+        // Saved meters are already visible before the live read finishes.
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(14))
+        #expect(!harnesses.usagePending.contains("codex-login"))
+        await liveGate.release()
+        await task.value
+        // Live read still ran despite kept reporting fresh: true.
+        #expect(harnesses.accountUsage["codex-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(44))
+    }
+
     /// A `stale: true` fallback displays its limits without blocking future revalidation when the
     /// daemon reports `fresh: false` on the next visit.
     @Test func staleLiveFallbackRevalidatesOnNextVisit() async throws {

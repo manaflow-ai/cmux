@@ -53,14 +53,15 @@ enum SettingsAccountUsage {
         usageReply(data).limits
     }
 
-    /// Publishes an account's kept snapshot immediately; returns true when the daemon reports it is
-    /// still within its fresh window so this refresh skips the Keychain and live read.
+    /// Publishes an account's kept snapshot immediately; returns true when `!recheck` and the
+    /// daemon reports it is still within its fresh window so this refresh skips Keychain + live read.
     @MainActor
     private static func applyKept(
         for harnesses: SettingsHarnesses,
         id: String,
         limits: JSONValue,
         isFresh: Bool,
+        recheck: Bool,
         listed: Set<String>
     ) -> Bool {
         guard listed.contains(id) else { return false }
@@ -70,7 +71,7 @@ enum SettingsAccountUsage {
             }
             if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
         }
-        if isFresh {
+        if !recheck && isFresh {
             if limits == .null { harnesses.accountUsage.removeValue(forKey: id) }
             if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
             harnesses.usageReading.remove(id)
@@ -119,12 +120,12 @@ enum SettingsAccountUsage {
         await withTaskGroup(of: Void.self) { group in
             for id in start {
                 let service = services[id]
-                let needsKept = !recheck
+                let needsKept = !recheck || harnesses.accountUsage[id] == nil
                 group.addTask {
                     if needsKept,
                        let data = try? await harnesses.callAccounts(environment, .accountUsage, ["id": id, "keptOnly": true]) {
                         let parsed = usageReply(data)
-                        if await applyKept(for: harnesses, id: id, limits: parsed.limits, isFresh: parsed.fresh, listed: listed) {
+                        if await applyKept(for: harnesses, id: id, limits: parsed.limits, isFresh: parsed.fresh, recheck: recheck, listed: listed) {
                             return
                         }
                     }
