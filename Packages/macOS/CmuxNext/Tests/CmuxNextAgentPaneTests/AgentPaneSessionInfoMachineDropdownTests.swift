@@ -53,15 +53,18 @@ struct AgentPaneSessionInfoMachineDropdownTests {
         model.header = header
 
         model.transport.gestures.record()
+        var reply: [String: Any]?
         let inFlight = Task { @MainActor in
-            await model.respond(to: .moveToMachine("peer:cloud-box", session: "chat-1"))
+            reply = await model.respond(to: .moveToMachine("peer:cloud-box", session: "chat-1"))
         }
         await Task.yield()
         #expect(finish != nil)
+        #expect(reply == nil)
         finish?.resume(returning: .completed)
-        let reply = await inFlight.value
-        #expect(reply["ok"] as? Bool == true)
-        let value = try #require(reply["value"] as? [String: Any])
+        await inFlight.value
+        let resolved = try #require(reply)
+        #expect(resolved["ok"] as? Bool == true)
+        let value = try #require(resolved["value"] as? [String: Any])
         #expect(value["ran"] as? Bool == true)
         #expect(value["completed"] as? Bool == true)
 
