@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "build": "5240142535801",
+  "notes": "notes/5240142535801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90679,
+      "title": "perf(cmux-agent-customize): fast flat YAML frontmatter, streaming JSON/hooks/switches, single-read settings layers, and zero-alloc secret/URL masking (Wave 70)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90563,
+      "title": "fix(webviews): guard SetupModal, Cloud rename/create, editor chord dispose & Files drag Escape (Wave 47)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90676,
+      "title": "perf(webviews): wave 70 — O(1) rings/queues & zero-alloc hot paths across diff-stream, BridgePageClient, anchors, focusRoute, motionAudit & CloudHome",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90661,
+      "title": "perf(webviews): wave 69 — O(1) rings/queues & zero-stringify hot paths across tailCache, perfReporter, chatPerfCapture, ByteStream, IntentStore & ChiefWire",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90689,
+      "title": "perf(webviews): wave 71 — O(1) circular rings & zero-shift queues across icon-picker/search, sidebarSearch, AppearanceHistory, perfBudgets, fullFiles & useDiffComments",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90689/hv-a7f5b17f7ea2-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90251,
+      "title": "fix(transcript): prevent offscreen tool-call estimate poisoning and double-shift scroll skipping",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90251/hv-de5ae47b1083-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90665,
+      "title": "fix(webviews): prevent doubled-up overlapping transcript text on load/return/unpark",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90665/hv-d13805077b8f-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
