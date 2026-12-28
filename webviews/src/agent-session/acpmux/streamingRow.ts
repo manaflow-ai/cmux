@@ -13,6 +13,7 @@ import { startTransition, useLayoutEffect, useRef, useState } from "react";
 import type { AcpmuxRow } from "./model";
 import { keptPrefix } from "./conversation/prefixFlatMap";
 import { whenSettled } from "./paneSettle";
+import { isPureTextAppend } from "./rowChanges";
 
 /// The reply's raw row (the client's), how many chunks it is ahead of the row the pane drew, and
 /// that drawn row's text.
@@ -152,9 +153,18 @@ export function streamingRowBlocked(): boolean {
 function sameButText(previous: AcpmuxRow, next: AcpmuxRow): boolean {
   const before = previous as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  if (keys.length !== Object.keys(before).length) return false;
-  return keys.every((key) => key === "text" || key === "version" || Object.is(before[key], after[key]));
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.prototype.hasOwnProperty.call(after, key)) continue;
+    afterCount += 1;
+    if (key === "text" || key === "version") continue;
+    if (!Object.prototype.hasOwnProperty.call(before, key) || !Object.is(before[key], after[key])) return false;
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.prototype.hasOwnProperty.call(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 /// The index of the one row `next` changes from `previous` when the change is only a streaming
@@ -176,7 +186,8 @@ export function textOnlyRow(previous: readonly AcpmuxRow[], next: readonly Acpmu
       before.id !== after.id ||
       typeof before.text !== "string" ||
       typeof after.text !== "string" ||
-      !after.text.startsWith(before.text) ||
+      after.text.length < before.text.length ||
+      (!isPureTextAppend(after, before) && !after.text.startsWith(before.text)) ||
       !sameButText(before, after)
     )
       return -1;

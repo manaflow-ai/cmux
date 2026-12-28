@@ -103,13 +103,41 @@ export function stripLeakedSystemMessage(text: string): string {
 /// role header, direct preamble prefix (`The following is a ...`), or bare `<SYSTEM_MESSAGE>` /
 /// `[Message]` header prefix so it does not flash for a frame before the next chunk confirms the
 /// leaked turn. Once streaming ends, callers pass the full text without holding back.
+/// Extracts the trimmed-CR text of the last non-empty line and the line immediately preceding it
+/// in O(tail length) without scanning the entire reply.
+function tailCandidateLines(text: string): { last: string; prev: string } | undefined {
+  let end = text.length;
+  while (end > 0) {
+    const nl = text.lastIndexOf("\n", end - 1);
+    const start = nl + 1;
+    const contentEnd = end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    if (contentEnd > start) {
+      const last = text.slice(start, contentEnd);
+      if (nl < 0) return { last, prev: "" };
+      const prevNl = text.lastIndexOf("\n", nl - 1);
+      const prevStart = prevNl + 1;
+      const prevContentEnd = nl > prevStart && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl;
+      return { last, prev: text.slice(prevStart, prevContentEnd) };
+    }
+    if (nl < 0) return undefined;
+    end = nl;
+  }
+  return undefined;
+}
+
 export function holdLeakedSystemMessageTail(text: string): string {
   if (!text) return text;
-  const tailWindowStart = Math.max(0, text.length - (PREAMBLE.length + 64));
-  const tail = text.slice(tailWindowStart);
-  if (!tail.includes("user") && !tail.includes(HOLD_PREAMBLE_MIN_PREFIX) && !tail.includes("<SYSTEM_MESSAGE")) {
-    return text;
-  }
+  const candidate = tailCandidateLines(text);
+  if (!candidate) return text;
+  const { last: lastLine, prev: prevLine } = candidate;
+  const matchesTail =
+    lastLine === "user" ||
+    lastLine === OPEN_TAG ||
+    (lastLine.startsWith(HOLD_PREAMBLE_MIN_PREFIX) && PREAMBLE.startsWith(lastLine)) ||
+    (prevLine === "user" && (PREAMBLE.startsWith(lastLine) || OPEN_TAG.startsWith(lastLine))) ||
+    (prevLine === OPEN_TAG &&
+      (MESSAGE_HEADER_PREFIX.startsWith(lastLine) || lastLine.startsWith(MESSAGE_HEADER_PREFIX)));
+  if (!matchesTail) return text;
   const lines = scanLines(text);
   let lastNonEmpty = lines.length - 1;
   while (lastNonEmpty >= 0 && lines[lastNonEmpty]!.text === "") lastNonEmpty -= 1;
