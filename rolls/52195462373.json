@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52195462373",
+  "recorded_at": "2026-12-28T00:50:41Z",
+  "reason": "cmux-tui b1d848d594a9 changes the image's cmux-tui (pinned 3786f25f074a)",
+  "dry_run": false,
+  "cmux_tui": "b1d848d594a953817a796e8e9f43954544dd45fb",
+  "fixes": [
+    {
+      "sha": "b1d848d594a953817a796e8e9f43954544dd45fb",
+      "mergedAt": "2026-12-27T16:12:33-08:00",
+      "subject": "build(rust): extract cmux-tui-apps (47k LOC) from cmux-tui-core to parallelize Rust builds (Wave 29C) (#90214)"
+    },
+    {
+      "sha": "833e35433a6460dec39ef768f8d890b948f5cd1c",
+      "mergedAt": "2026-12-28T00:00:37Z",
+      "subject": "perf(acpmux): eliminate _acpmux/events wasted parses, permission_auto cache misses, and Value clone/reserialize overhead (#90262)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T00:50:41Z",
+    "snapshot_id": "sh-1b96ca53d93049a6bbc44072b8e3c726",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52195462373): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "50c475aaece8e7bed4ad11d48f1bafa6c1933c08",
+    "image": "cloud-native-auto-b1d848d5-52195462373-1",
+    "revision": "ci-52195462373-1",
+    "at": "2026-12-28T00:50:41Z"
+  },
+  "rolled_back": false
+}
