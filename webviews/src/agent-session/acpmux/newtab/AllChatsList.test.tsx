@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { resetSettledChatsForTests } from "./settledCache";
+import { rememberChats, resetSettledChatsForTests, settledChats } from "./settledCache";
 import { resetDeviceChatsForTests, setDeviceChats } from "./deviceChats";
 import { useChatPages, type AllChatsPage, type LoadChatsPage } from "./allChatsListModel";
 import { settleReact } from "../../../../test/support/domTeardown";
@@ -63,8 +63,8 @@ afterEach(async () => {
   dom = undefined;
 });
 
-function Probe({ load }: { load: LoadChatsPage }) {
-  const { state, fetchPage } = useChatPages(load);
+function Probe({ load, shareSettled = true }: { load: LoadChatsPage; shareSettled?: boolean }) {
+  const { state, fetchPage } = useChatPages(load, shareSettled);
   return (
     <div>
       <output
@@ -88,13 +88,57 @@ function queuedLoad(requests: Request[]): LoadChatsPage {
     });
 }
 
-async function render(load: LoadChatsPage) {
-  await act(async () => root!.render(<Probe load={load} />));
+async function render(load: LoadChatsPage, shareSettled = true) {
+  await act(async () => root!.render(<Probe key={String(shareSettled)} load={load} shareSettled={shareSettled} />));
 }
 
 const page = (nextCursor?: string): AllChatsPage => ({
   chats: [{ key: "claude:one", harness: "claude", title: "One", updatedAt: 1 }],
   ...(nextCursor ? { nextCursor } : {}),
+});
+
+test("a private chat list never reads or overwrites the shared local first page", async () => {
+  const local = { rows: page().chats, nextCursor: "local-next", ready: true };
+  rememberChats(local, 0);
+  const requests: Request[] = [];
+  await render(queuedLoad(requests), false);
+  expect(container.querySelector("output")?.dataset.keys).toBe("");
+  expect(container.querySelector("output")?.dataset.cursor).toBe("");
+  expect(requests).toHaveLength(1);
+
+  await act(async () => requests[0]!.resolve({
+    chats: [{ key: "codex:remote", harness: "codex", updatedAt: 2 }],
+    ready: true,
+  }));
+  expect(container.querySelector("output")?.dataset.keys).toBe("codex:remote");
+  expect(settledChats()).toEqual(local);
+
+  // A push can trigger a private first-page refresh, but its result stays private.
+  await act(async () => setDeviceChats([]));
+  expect(requests).toHaveLength(2);
+  await act(async () => requests[1]!.resolve({ chats: [], ready: true }));
+  expect(settledChats()).toEqual(local);
+
+  await render(queuedLoad(requests));
+  expect(container.querySelector("output")?.dataset.keys).toBe("claude:one");
+  expect(container.querySelector("output")?.dataset.cursor).toBe("local-next");
+});
+
+test("a late local refresh cannot replace the shared cache after its list unmounts", async () => {
+  const requests: Request[] = [];
+  await render(queuedLoad(requests));
+  await act(async () => requests[0]!.resolve(page("local-next")));
+  const local = settledChats();
+  await act(async () => setDeviceChats([]));
+  expect(requests).toHaveLength(2);
+
+  await render(queuedLoad(requests), false);
+  expect(container.querySelector("output")?.dataset.keys).toBe("");
+  expect(requests).toHaveLength(3);
+  await act(async () => requests[1]!.resolve({ chats: [], ready: true }));
+  expect(settledChats()).toEqual(local);
+  await act(async () => requests[2]!.resolve({ chats: [], ready: true }));
+  expect(settledChats()).toEqual(local);
 });
 
 test("a failed later page keeps its cursor and can be retried while its loader stays visible", async () => {
