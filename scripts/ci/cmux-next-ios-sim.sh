@@ -1003,7 +1003,7 @@ cleanup() {
     fi
     if [[ "$mode" == release-build || "$result" -ne 0 || ! -f "$out/evidence.zip" ]]; then
       note "- exit status: $result" || true
-      (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip) || result=1
+      (cd "$out" && rm -f evidence.zip && zip -qr -1 -n .png:.mp4:.jpg:.jpeg:.zip:.gz evidence.zip . -x evidence.zip) || result=1
     fi
   fi
   # A full disk is the host's, never the change's verdict (2026-12-04: on a fleet mini a UI test's app install found
@@ -1150,8 +1150,32 @@ sim_boot_and_wait() {
   local slots="${CMUX_IOS_SIM_BOOT_SLOTS:-1}"
   [[ "$slots" =~ ^[1-9][0-9]?$ ]] || slots=1
   python3 -I - "${CMUX_IOS_SIM_BOOT_LOCK_DIR:-/tmp/cmux-ios-sim-boot.d}" "$slots" "${CMUX_IOS_SIM_BOOT_WAIT_S:-300}" "$set_dir" "$udid" <<'PYBOOT'
-import fcntl, os, subprocess, sys, time
+import fcntl, json, os, subprocess, sys, time
 lock_dir, slots, wait_s, set_dir, udid = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4], sys.argv[5]
+base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])
+# Fast-path: if the simulator is already Booted (warm-pool lease or CMUX_CI_SIM_CREATE), confirm
+# readiness without contending on the host-wide 1-slot cold-boot flock.
+try:
+    listed = subprocess.run(
+        base + ["list", "devices", "booted", "-j"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10,
+    )
+    if listed.returncode == 0 and listed.stdout.strip():
+        data = json.loads(listed.stdout)
+        already_booted = any(
+            d.get("udid") == udid and d.get("state") == "Booted"
+            for devs in data.get("devices", {}).values()
+            for d in devs
+        )
+        if already_booted:
+            ready = subprocess.run(
+                base + ["bootstatus", udid],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+            )
+            if ready.returncode == 0:
+                sys.exit(0)
+except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+    pass
 old_umask = os.umask(0)
 try:
     os.makedirs(lock_dir, mode=0o1777, exist_ok=True)
@@ -1189,7 +1213,6 @@ while held is None:
         sys.stderr.flush()
         warned = True
     time.sleep(1.0)
-base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])
 try:
     subprocess.run(base + ["boot", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rc = subprocess.run(base + ["bootstatus", udid, "-b"], stdout=subprocess.DEVNULL).returncode
@@ -1384,7 +1407,11 @@ PY
 )" || exit 3
   unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz -d "$work/ui-products" ||
     { echo "error: the ui-products input has no ui-products.tar.gz" >&2; exit 3; }
-  tar -xzf "$work/ui-products/ui-products.tar.gz" -C "$work/ui-products"
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$work/ui-products/ui-products.tar.gz" | tar -xf - -C "$work/ui-products"
+  else
+    tar -xzf "$work/ui-products/ui-products.tar.gz" -C "$work/ui-products"
+  fi
   rm -f "$work/ui-products/ui-products.tar.gz"
   ui_xctestrun="$work/ui-products/Products/$descriptor"
   [[ -f "$ui_xctestrun" ]] || { echo "error: products $ui_products_job hold no declared .xctestrun" >&2; exit 3; }
@@ -1606,7 +1633,11 @@ if [[ "$mode" == ui-build ]]; then
   [[ -d "$products/$ui_config-iphonesimulator/CmuxMobileApp.app" ]] ||
     { echo "error: build-for-testing left no $ui_config simulator app" >&2; exit 1; }
   pack_t0=$SECONDS
-  tar -czf "$out/ui-products.tar.gz" -C "$dd_root/dd-ui/Build" Products
+  if command -v pigz >/dev/null 2>&1; then
+    tar -cf - -C "$dd_root/dd-ui/Build" Products | pigz -1 >"$out/ui-products.tar.gz"
+  else
+    GZIP=-1 tar -czf "$out/ui-products.tar.gz" -C "$dd_root/dd-ui/Build" Products
+  fi
   pack_s=$((SECONDS - pack_t0))
   build_s=$((SECONDS - t0))
   python3 -I - "$(git rev-parse HEAD)" "$ui_config" "$(hostname -s)" "$xcode_identity" "$descriptor" \
@@ -1619,7 +1650,7 @@ print(json.dumps(dict(schema="cmux.ios-ui-build.v2", sha=sha, config=config, hos
                                   "pack_seconds", "bytes"), map(int, numbers))))))
 PY
   note "- ui-build ($ui_config): $build_s s (FFI + xcodegen $ffi_s s, build-for-testing $xcodebuild_s s, pack $pack_s s), ui-products.tar.gz $(du -h "$out/ui-products.tar.gz" | cut -f1)"
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
+  (cd "$out" && rm -f evidence.zip && zip -qr -1 -n .png:.mp4:.jpg:.jpeg:.zip:.gz evidence.zip . -x evidence.zip)
   cat "$summary"
   exit 0
 fi
@@ -2076,7 +2107,7 @@ if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
   set -e
   grep '^NIA ' "$work/nightly-attach.log" | sed 's/^NIA /- nightly attach: /' >>"$summary" || true
   note "- nightly attach: exit $status in $((SECONDS - t0)) s (nightly-attach.mp4, nightly-attach/, nightly-attach.json)"
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
+  (cd "$out" && rm -f evidence.zip && zip -qr -1 -n .png:.mp4:.jpg:.jpeg:.zip:.gz evidence.zip . -x evidence.zip)
   cat "$summary"
   exit "$status"
 fi
@@ -3166,7 +3197,7 @@ if [[ "$mode" == clips ]]; then
     fi
   done
   if [[ -d "$out/whats-new-clips" ]]; then
-    (cd "$out" && rm -f whats-new-clips.zip && zip -qr whats-new-clips.zip whats-new-clips)
+    (cd "$out" && rm -f whats-new-clips.zip && zip -qr -1 -n .png:.mp4:.jpg:.jpeg:.zip:.gz whats-new-clips.zip whats-new-clips)
   fi
   note "- clips: $((SECONDS - t0)) s"
 fi

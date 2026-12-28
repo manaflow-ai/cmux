@@ -64,7 +64,7 @@ elif name == "unzip":''',
         # Stop at the install gate: the restored app must have reached it.
         print("fixture install failure", file=sys.stderr)
         sys.exit(67)
-    elif command not in ("boot", "bootstatus", "ui", "shutdown", "delete"):
+    elif command not in ("list", "boot", "bootstatus", "ui", "shutdown", "delete"):
         raise SystemExit("unexpected simulator operation: " + repr(args))
 elif name == "xcrun":''',
 )

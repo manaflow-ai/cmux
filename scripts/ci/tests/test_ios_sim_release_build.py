@@ -84,7 +84,7 @@ elif name == "ditto":
             if path.is_file():
                 z.write(path, path.relative_to(app.parent))
 elif name == "zip":
-    assert args == ["-qr", "evidence.zip", ".", "-x", "evidence.zip"], args
+    assert args == ["-qr", "-1", "-n", ".png:.mp4:.jpg:.jpeg:.zip:.gz", "evidence.zip", ".", "-x", "evidence.zip"], args
     with zipfile.ZipFile("evidence.zip", "w") as z:
         for path in pathlib.Path(".").rglob("*"):
             if path.is_file() and path.name != "evidence.zip":
