@@ -93,6 +93,7 @@ import Testing
             return CGPoint(x: x, y: y)
         }
 
+        @MainActor
         static func machineInputStep(_ input: HomeChiefComputerInput) -> String? {
             func json(_ value: [String: Any]) -> String {
                 (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -132,7 +133,7 @@ import Testing
             }
         }
 
-        static func parseBackends(_ answer: JSONValue, particleOpen: Bool) -> [HomeChiefBackendList.Backend] {
+        static func parseBackends(_ answer: CmuxNextSettings.JSONValue, particleOpen: Bool) -> [HomeChiefBackendList.Backend] {
             let map = answer["harnesses"]?.objectValue ?? [:]
             let first = answer["defaultHarness"]?.stringValue
             let ids = map.keys.sorted { lhs, rhs in
@@ -294,7 +295,7 @@ import Testing
         }
     }
 
-    @Test func computerRouteFramePointerAndInputParity() {
+    @MainActor @Test func computerRouteFramePointerAndInputParity() {
         let bigBase64 = String(repeating: "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkw", count: 4000)
         let outputs = [
             "frame:\(bigBase64)\n{\n  \"x\": 640,\n  \"y\": 480\n}\n",
@@ -342,23 +343,27 @@ import Testing
         }
     }
 
+    private static func makeHarnessesJSON(entries: [String: CmuxNextSettings.JSONValue]) -> CmuxNextSettings.JSONValue {
+        .object([
+            "defaultHarness": .string("claude"),
+            "harnesses": .object(entries),
+        ])
+    }
+
     @Test func backendListParity() {
-        let harnesses: JSONValue = [
-            "defaultHarness": "claude",
-            "harnesses": [
-                "claude": ["family": "claude"],
-                "codex": ["family": "codex", "displayName": "Codex"],
-                "chief": ["family": "chief"],
-                "codex-acp": ["family": "codex"],
-                "particle": ["family": "particle", "displayName": "Particle-1"],
-                "custom-a": ["family": "custom", "displayName": "  Custom A  ", "unavailable": "missing"],
-                "terminal-x": ["family": "shell", "kind": "terminal"],
-                "router-x": ["family": "router", "kind": "cmux-router"],
-                "gemini": ["family": "gemini"],
-                "opencode": ["family": "opencode"],
-                "antigravity": ["family": "antigravity"],
-            ],
-        ]
+        let harnesses = Self.makeHarnessesJSON(entries: [
+            "claude": .object(["family": .string("claude")]),
+            "codex": .object(["family": .string("codex"), "displayName": .string("Codex")]),
+            "chief": .object(["family": .string("chief")]),
+            "codex-acp": .object(["family": .string("codex")]),
+            "particle": .object(["family": .string("particle"), "displayName": .string("Particle-1")]),
+            "custom-a": .object(["family": .string("custom"), "displayName": .string("  Custom A  "), "unavailable": .string("missing")]),
+            "terminal-x": .object(["family": .string("shell"), "kind": .string("terminal")]),
+            "router-x": .object(["family": .string("router"), "kind": .string("cmux-router")]),
+            "gemini": .object(["family": .string("gemini")]),
+            "opencode": .object(["family": .string("opencode")]),
+            "antigravity": .object(["family": .string("antigravity")]),
+        ])
         for open in [false, true] {
             #expect(HomeChiefBackendList.parse(harnesses, particleOpen: open) == Baseline.parseBackends(harnesses, particleOpen: open))
         }
@@ -415,11 +420,21 @@ import Testing
             ]
             return try JSONDecoder().decode(HomeInboxRequest.Row.self, from: JSONSerialization.data(withJSONObject: dict))
         }
-        let ownerA = try (0..<150).map { i in
-            try makeRow(id: "a_\(i)", activityAt: String(format: "2026-10-%02dT%02d:%02d:%02d.%03dZ", 1 + (i % 28), i % 24, i % 60, (i * 7) % 60, (i * 13) % 1000), pinned: i < 5)
-        }
-        let ownerB = try (0..<150).map { i in
-            try makeRow(id: "b_\(i)", activityAt: String(format: "2026-10-%02dT%02d:%02d:%02dZ", 1 + (i % 28), (i + 3) % 24, i % 60, (i * 11) % 60), pinned: i < 3)
+        var ownerA: [HomeInboxRequest.Row] = []
+        var ownerB: [HomeInboxRequest.Row] = []
+        for i in 0..<150 {
+            let dayA = 1 + (i % 28)
+            let hourA = i % 24
+            let minA = i % 60
+            let secA = (i * 7) % 60
+            let msA = (i * 13) % 1000
+            let tsA = String(format: "2026-10-%02dT%02d:%02d:%02d.%03dZ", dayA, hourA, minA, secA, msA)
+            ownerA.append(try makeRow(id: "a_\(i)", activityAt: tsA, pinned: i < 5))
+
+            let hourB = (i + 3) % 24
+            let secB = (i * 11) % 60
+            let tsB = String(format: "2026-10-%02dT%02d:%02d:%02dZ", dayA, hourB, minA, secB)
+            ownerB.append(try makeRow(id: "b_\(i)", activityAt: tsB, pinned: i < 3))
         }
         let b3 = Self.measureMs(150) { sink &+= Baseline.ordered([ownerA, ownerB]).count }
         let a3 = Self.measureMs(150) { sink &+= HomeInboxMapping.ordered([ownerA, ownerB]).count }
@@ -461,21 +476,24 @@ import Testing
         }
 
         // 7. HomeChiefBackendList.parse
-        let harnesses: JSONValue = [
-            "defaultHarness": "claude",
-            "harnesses": [
-                "claude": ["family": "claude"], "codex": ["family": "codex", "displayName": "Codex"],
-                "chief": ["family": "chief"], "codex-acp": ["family": "codex"],
-                "codex-app-server": ["family": "codex"], "opencode-v2": ["family": "opencode-v2"],
-                "particle": ["family": "particle", "displayName": "Particle-1"],
-                "custom-a": ["family": "custom", "displayName": "  Custom A  ", "unavailable": "missing"],
-                "terminal-x": ["family": "shell", "kind": "terminal"],
-                "router-x": ["family": "router", "kind": "cmux-router"],
-                "gemini": ["family": "gemini"], "opencode": ["family": "opencode"],
-                "antigravity": ["family": "antigravity"], "openrouter": ["family": "openrouter"],
-                "github-copilot": ["family": "github-copilot"], "ollama": ["family": "ollama"],
-            ],
-        ]
+        let harnesses = Self.makeHarnessesJSON(entries: [
+            "claude": .object(["family": .string("claude")]),
+            "codex": .object(["family": .string("codex"), "displayName": .string("Codex")]),
+            "chief": .object(["family": .string("chief")]),
+            "codex-acp": .object(["family": .string("codex")]),
+            "codex-app-server": .object(["family": .string("codex")]),
+            "opencode-v2": .object(["family": .string("opencode-v2")]),
+            "particle": .object(["family": .string("particle"), "displayName": .string("Particle-1")]),
+            "custom-a": .object(["family": .string("custom"), "displayName": .string("  Custom A  "), "unavailable": .string("missing")]),
+            "terminal-x": .object(["family": .string("shell"), "kind": .string("terminal")]),
+            "router-x": .object(["family": .string("router"), "kind": .string("cmux-router")]),
+            "gemini": .object(["family": .string("gemini")]),
+            "opencode": .object(["family": .string("opencode")]),
+            "antigravity": .object(["family": .string("antigravity")]),
+            "openrouter": .object(["family": .string("openrouter")]),
+            "github-copilot": .object(["family": .string("github-copilot")]),
+            "ollama": .object(["family": .string("ollama")]),
+        ])
         let b7 = Self.measureMs(1500) { sink &+= Baseline.parseBackends(harnesses, particleOpen: false).count }
         let a7 = Self.measureMs(1500) { sink &+= HomeChiefBackendList.parse(harnesses, particleOpen: false).count }
 
