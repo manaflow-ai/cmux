@@ -3,6 +3,7 @@
 import CmuxNextPages
 import CmuxNextPageContract
 import Foundation
+import Observation
 import os
 import Testing
 
@@ -288,5 +289,81 @@ import Testing
         // Explicit recheck forces fresh live reads.
         await h.harnesses.refresh(recheck: true)
         #expect(Self.usageAsks(h.calls).count > countAfterFirst)
+    }
+
+    /// A fast account publishes both its kept snapshot and live refresh immediately without waiting
+    /// for a slow sibling account in the same refresh.
+    @Test func fastAccountPublishesImmediatelyWithoutWaitingForSlowAccount() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cn-settings-stream-\(UUID().uuidString)")
+        let environment = AcpmuxEnvironment(executable: directory.appending(path: "acpmux"), home: directory,
+            socketPath: directory.appending(path: "a.sock").path, daemonArguments: [], childEnvironment: [:])
+        let slowKeptGate = UsageGate()
+        let slowLiveGate = UsageGate()
+        let twoAccounts = try JSONSerialization.data(withJSONObject: ["accounts": [
+            ["id": "antigravity-login", "family": "antigravity", "name": "Antigravity", "signedIn": true, "enabled": true, "builtin": true],
+            ["id": "antigravity-3", "family": "antigravity", "name": "Antigravity 3", "signedIn": true, "enabled": true],
+        ]])
+        let fastKept = Data(#"{"id":"antigravity-login","kept":true,"fresh":false,"usageLimits":{"windows":[{"id":"session","usedPercent":10,"windowMins":300}]}}"#.utf8)
+        let fastLive = Data(#"{"id":"antigravity-login","usageLimits":{"windows":[{"id":"session","usedPercent":55,"windowMins":300}]}}"#.utf8)
+        let slowLive = Data(#"{"id":"antigravity-3","usageLimits":{"windows":[{"id":"session","usedPercent":80,"windowMins":300}]}}"#.utf8)
+
+        let harnesses = SettingsHarnesses(environment: { environment },
+            fetch: { _ in [.init(id: "antigravity", kind: "acp", source: "path")] },
+            fetchHealth: { _, _ in Data(#"{"harnesses":[{"id":"antigravity"}]}"#.utf8) },
+            openTerminal: { _ in true },
+            accountsCall: { _, method, params in
+                switch method {
+                case .accounts: return twoAccounts
+                case .accountUsage:
+                    let id = params["id"] as? String ?? ""
+                    let keptOnly = (params["keptOnly"] as? Bool) == true
+                    if id == "antigravity-login" {
+                        return keptOnly ? fastKept : fastLive
+                    }
+                    if keptOnly {
+                        await slowKeptGate.pass()
+                        return Data(#"{"id":"antigravity-3","kept":true,"fresh":false,"usageLimits":null}"#.utf8)
+                    }
+                    await slowLiveGate.pass()
+                    return slowLive
+                default: return Data("{}".utf8)
+                }
+            },
+            userHome: URL(fileURLWithPath: "/Users/alex", isDirectory: true))
+
+        let task = Task { await harnesses.refresh() }
+        // While slow account's keptOnly read is still blocked, fast account's kept snapshot is already shown.
+        await slowKeptGate.untilStarted()
+        while harnesses.accountUsage["antigravity-login"] == nil {
+            await withCheckedContinuation { cont in
+                withObservationTracking {
+                    _ = harnesses.accountUsage["antigravity-login"]
+                } onChange: {
+                    cont.resume()
+                }
+            }
+        }
+        #expect(harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(10))
+        #expect(!harnesses.usagePending.contains("antigravity-login"))
+        #expect(harnesses.usagePending.contains("antigravity-3"))
+
+        await slowKeptGate.release()
+        // While slow account's live read is still blocked, fast account's updated live usage is already shown.
+        await slowLiveGate.untilStarted()
+        while harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] != .number(55) {
+            await withCheckedContinuation { cont in
+                withObservationTracking {
+                    _ = harnesses.accountUsage["antigravity-login"]
+                } onChange: {
+                    cont.resume()
+                }
+            }
+        }
+        #expect(harnesses.accountUsage["antigravity-login"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(55))
+
+        await slowLiveGate.release()
+        await task.value
+        #expect(harnesses.accountUsage["antigravity-3"]?["windows"]?.arrayValue?.first?["usedPercent"] == .number(80))
+        #expect(harnesses.usagePending.isEmpty)
     }
 }

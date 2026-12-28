@@ -6,9 +6,10 @@ import Foundation
 
 /// Settings > Models / Harnesses: each account's 5-hour and weekly usage at rest (Leo, 2026-11-05:
 /// "i meant can you do all of htem", the accounts list's "show 5-hour and weekly usage per account
-/// at rest"). Reads every signed-in Codex, Claude, and Antigravity account via `_acpmux/account/usage`
-/// with batched kept-snapshot hydration, 60s freshness reuse (skipping redundant live/Keychain reads),
-/// `usagePending` tracking for unshown accounts, and batched stale-while-revalidate background updates.
+/// at rest"). Reads every signed-in Codex, Claude, and Antigravity account via `_acpmux/account/usage`,
+/// streaming each account's kept snapshot and live refresh immediately as it lands (never waiting for
+/// the slowest account), skipping redundant live/Keychain reads within the 60s fresh window, and
+/// tracking `usagePending` for unshown accounts so rows paint at final geometry.
 enum SettingsAccountUsage {
     /// How long a usage reading stays fresh before a non-recheck refresh asks the daemon again.
     nonisolated static let freshWindow: Duration = .seconds(60)
@@ -80,7 +81,6 @@ enum SettingsAccountUsage {
         }
         var freshFromKept: Set<String> = []
         if !unshown.isEmpty {
-            var keptUpdates: [String: JSONValue] = [:]
             await withTaskGroup(of: (String, JSONValue?, Bool).self) { group in
                 for id in unshown {
                     group.addTask {
@@ -92,27 +92,21 @@ enum SettingsAccountUsage {
                 }
                 for await (id, limits, isFresh) in group {
                     if let limits, limits != .null, listed.contains(id) {
-                        if harnesses.accountUsage[id] == nil { keptUpdates[id] = limits }
-                        if isFresh && !recheck { freshFromKept.insert(id) }
+                        if harnesses.accountUsage[id] != limits, harnesses.accountUsage[id] == nil {
+                            harnesses.accountUsage[id] = limits
+                        }
+                        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
+                        if isFresh && !recheck {
+                            freshFromKept.insert(id)
+                            harnesses.usageReading.remove(id)
+                            harnesses.usageReadAt[id] = .now
+                        }
                     }
                 }
-            }
-            if !keptUpdates.isEmpty {
-                var merged = harnesses.accountUsage
-                for (id, limits) in keptUpdates where merged[id] == nil { merged[id] = limits }
-                if merged != harnesses.accountUsage { harnesses.accountUsage = merged }
-                let remainingPending = harnesses.usagePending.subtracting(keptUpdates.keys)
-                if remainingPending != harnesses.usagePending { harnesses.usagePending = remainingPending }
-            }
-            for id in freshFromKept {
-                harnesses.usageReading.remove(id)
-                harnesses.usageReadAt[id] = .now
             }
         }
         let liveIds = start.filter { !freshFromKept.contains($0) }
         if !liveIds.isEmpty {
-            let hadShown = Set(liveIds.filter { harnesses.accountUsage[$0] != nil })
-            var backgroundUpdates: [String: JSONValue] = [:]
             await withTaskGroup(of: (String, JSONValue?).self) { group in
                 for id in liveIds {
                     let service = services[id]
@@ -125,25 +119,16 @@ enum SettingsAccountUsage {
                         return (id, data.map(usageLimits))
                     }
                 }
-                // One read per account at a time, so a read that outlived its refresh is still the newest.
+                // One read per account at a time, streaming each answer as soon as it lands.
                 for await (id, limits) in group {
                     harnesses.usageReading.remove(id)
+                    if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
                     if let limits, limits != .null { harnesses.usageReadAt[id] = .now }
-                    if !hadShown.contains(id) {
-                        if harnesses.usagePending.contains(id) { harnesses.usagePending.remove(id) }
-                        // A read with no numbers keeps the ones shown (the kept read above, or the last refresh).
-                        if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
-                            harnesses.accountUsage[id] = limits
-                        }
-                    } else if let limits, limits != .null, listed.contains(id) {
-                        backgroundUpdates[id] = limits
+                    // A read with no numbers keeps the ones shown; skip no-op writes when unchanged.
+                    if let limits, limits != .null, listed.contains(id), harnesses.accountUsage[id] != limits {
+                        harnesses.accountUsage[id] = limits
                     }
                 }
-            }
-            if !backgroundUpdates.isEmpty {
-                var merged = harnesses.accountUsage
-                for (id, limits) in backgroundUpdates { merged[id] = limits }
-                if merged != harnesses.accountUsage { harnesses.accountUsage = merged }
             }
         }
         let cleanedPending = harnesses.usagePending.subtracting(start)
