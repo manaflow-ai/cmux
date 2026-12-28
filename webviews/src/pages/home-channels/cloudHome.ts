@@ -41,9 +41,10 @@ export class CloudHome {
   /** Every cloud id this connection saw: routing survives a relist (`owns`). */
   private readonly known = new Set<string>();
   private readonly hydrating = new Set<string>();
-  private readonly hydrationQueue: string[] = [];
+  private readonly hydrationQueue: (string | undefined)[] = [];
+  private hydrationHead = 0;
   private hydrationWorkers = 0;
-  private readonly subscribed: string[] = [];
+  private readonly subscribed = new Set<string>();
   /** Each subscribed conversation's `cloud-conversation-subscribe`: whether it took. */
   private readonly subscriptions = new Map<string, Promise<boolean>>();
   /** The last presence send of each conversation (the next one waits for it). */
@@ -70,12 +71,16 @@ export class CloudHome {
     this.heads.set(id, head);
     const people = Array.isArray(head.participants) ? (head.participants as Json[]) : [];
     // A member who left is not marked: a later head where they are present re-asks them.
-    const fresh = people
-      .filter((person) => (person as Json | null)?.left_at === undefined)
-      .map((person) => (person as Json | null)?.id)
-      .filter((pid): pid is string => typeof pid === "string" && pid !== LOCAL_USER && !this.seen.has(pid));
-    for (const pid of fresh) this.seen.add(pid);
-    if (fresh.length) this.peopleSeen(fresh);
+    let fresh: string[] | undefined;
+    for (let i = 0; i < people.length; i += 1) {
+      const person = people[i] as Json | null | undefined;
+      if (!person || person.left_at !== undefined) continue;
+      const pid = person.id;
+      if (typeof pid !== "string" || pid === LOCAL_USER || this.seen.has(pid)) continue;
+      this.seen.add(pid);
+      (fresh ??= []).push(pid);
+    }
+    if (fresh) this.peopleSeen(fresh);
   }
 
   /** Whether `id` is a cloud conversation this page knows. */
@@ -148,7 +153,12 @@ export class CloudHome {
 
   /** The rows the page shows now: the last good list as the events keep it. */
   rows(): HomeConversation[] {
-    return [...this.entries.keys()].map((id) => this.summary(id)).filter((c): c is HomeConversation => !!c);
+    const out: HomeConversation[] = [];
+    for (const id of this.entries.keys()) {
+      const summary = this.summary(id);
+      if (summary) out.push(summary);
+    }
+    return out;
   }
 
   /** Why the last Cloud inbox read failed, or null when it answered. A failed read keeps the last
@@ -197,11 +207,22 @@ export class CloudHome {
       return;
     }
     this.failed = null;
-    const entries = (list.entries ?? []).map((entry) => this.localize(entry)).filter(listed);
-    this.entries = new Map(entries.map((entry) => [String(entry.conversation), entry]));
-    for (const id of this.entries.keys()) this.known.add(id);
+    const rawEntries = list.entries ?? [];
+    const nextEntries = new Map<string, Json>();
+    const toHydrate: string[] = [];
+    for (let i = 0; i < rawEntries.length; i += 1) {
+      const entry = this.localize(rawEntries[i]!);
+      if (!listed(entry)) continue;
+      const id = String(entry.conversation);
+      nextEntries.set(id, entry);
+      this.known.add(id);
+    }
+    this.entries = nextEntries;
     this.listed = epoch === this.epoch;
-    this.hydrate([...this.entries.keys()].filter((id) => !this.heads.has(id)));
+    for (const id of nextEntries.keys()) {
+      if (!this.heads.has(id)) toHydrate.push(id);
+    }
+    this.hydrate(toHydrate);
   }
 
   /** The summary the page shows: the owner's head, with the inbox's unread, pin and mute. */
@@ -398,9 +419,9 @@ export class CloudHome {
   }
 
   private subscribe(id: string): void {
-    const at = this.subscribed.indexOf(id);
-    if (at >= 0) this.subscribed.splice(at, 1);
-    else {
+    if (this.subscribed.has(id)) {
+      this.subscribed.delete(id);
+    } else {
       const subscribed = this.daemon.request("cloud-conversation-subscribe", { conversation: id }).then(
         () => true,
         () => {
@@ -411,12 +432,18 @@ export class CloudHome {
       );
       this.subscriptions.set(id, subscribed);
     }
-    this.subscribed.push(id);
-    while (this.subscribed.length > MAX_SUBSCRIPTIONS) {
+    this.subscribed.add(id);
+    while (this.subscribed.size > MAX_SUBSCRIPTIONS) {
       // The least recent one the person does not view: an unsubscribe would end the viewing.
-      const at = this.subscribed.findIndex((other) => !this.viewing.has(other));
-      if (at < 0) break;
-      const oldest = this.subscribed.splice(at, 1)[0]!;
+      let oldest: string | undefined;
+      for (const other of this.subscribed) {
+        if (!this.viewing.has(other)) {
+          oldest = other;
+          break;
+        }
+      }
+      if (oldest === undefined) break;
+      this.subscribed.delete(oldest);
       this.subscriptions.delete(oldest);
       void this.daemon.request("cloud-conversation-unsubscribe", { conversation: oldest }).catch(() => undefined);
     }
@@ -424,9 +451,24 @@ export class CloudHome {
 
   /** Forgets `id`'s subscription (refused, or closed by the daemon): the next open subscribes. */
   private unsubscribed(id: string): void {
-    const at = this.subscribed.indexOf(id);
-    if (at >= 0) this.subscribed.splice(at, 1);
+    this.subscribed.delete(id);
     this.subscriptions.delete(id);
+  }
+
+  private dequeueHydration(): string | undefined {
+    if (this.hydrationHead >= this.hydrationQueue.length) return undefined;
+    const id = this.hydrationQueue[this.hydrationHead];
+    this.hydrationQueue[this.hydrationHead] = undefined;
+    this.hydrationHead += 1;
+    if (this.hydrationHead === this.hydrationQueue.length) {
+      this.hydrationQueue.length = 0;
+      this.hydrationHead = 0;
+    } else if (this.hydrationHead >= 64 && this.hydrationHead * 2 >= this.hydrationQueue.length) {
+      this.hydrationQueue.copyWithin(0, this.hydrationHead);
+      this.hydrationQueue.length -= this.hydrationHead;
+      this.hydrationHead = 0;
+    }
+    return id;
   }
 
   /** Reads a one-message snapshot of each entry without a head: the inbox names no people. */
@@ -436,7 +478,7 @@ export class CloudHome {
         this.hydrating.add(id);
         this.hydrationQueue.push(id);
       }
-    while (this.hydrationWorkers < HYDRATION_WIDTH && this.hydrationQueue.length) {
+    while (this.hydrationWorkers < HYDRATION_WIDTH && this.hydrationHead < this.hydrationQueue.length) {
       this.hydrationWorkers++;
       void this.hydrationWorker();
     }
@@ -444,7 +486,7 @@ export class CloudHome {
 
   private async hydrationWorker(): Promise<void> {
     try {
-      for (let id = this.hydrationQueue.shift(); id; id = this.hydrationQueue.shift()) {
+      for (let id = this.dequeueHydration(); id; id = this.dequeueHydration()) {
         const page = await this.daemon
           .request<Json>("cloud-conversation-snapshot", { conversation: id, tail: 1 })
           .catch(() => null);

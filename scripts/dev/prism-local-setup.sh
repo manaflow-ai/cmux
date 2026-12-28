@@ -600,14 +600,14 @@ elif cmd == "status":
 elif cmd == "gc":
     print(json.dumps(unix_json(sys.argv[2], "POST", "/v1/gc"), indent=2, sort_keys=True))
 elif cmd == "doctor":
-    bin_dir, store, sock, dropin, plist, probe_up = (
+    bin_dir, store, sock, dropin, plist = (
         Path(sys.argv[2]),
         Path(sys.argv[3]),
         sys.argv[4],
         Path(sys.argv[5]),
         Path(sys.argv[6]),
-        sys.argv[7] == "1",
     )
+    probe_up = (sys.argv[7] == "1") if len(sys.argv) > 7 else True
     bins = {t: {"path": str(bin_dir / t), "version": bin_ver(bin_dir / t)} for t in ("prism-bench", "prism-attach", "prismd", "prism-artifact")}
     live = probe(sock)
     health = stats = err = None
@@ -768,4 +768,6 @@ done
 echo "Installed $LABEL (socket: $SOCKET_PATH)"
 echo "Add to ~/.zshrc (Rule #0 Yield-If-Set):"
 echo "  [ -f \"$ENV_DROPIN\" ] && source \"$ENV_DROPIN\""
-run_py_helper doctor "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH" "$ENV_DROPIN" "$PLIST_PATH" || true
+PROBE_FLAG="1"
+[[ "$NO_PROBE_UPSTREAM" == "1" ]] && PROBE_FLAG="0"
+run_py_helper doctor "$BIN_DIR" "$STORE_PATH" "$SOCKET_PATH" "$ENV_DROPIN" "$PLIST_PATH" "$PROBE_FLAG" || true

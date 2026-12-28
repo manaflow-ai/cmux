@@ -12,6 +12,7 @@ import { useNt } from "./strings";
 import { useSizeName } from "./useSizeName";
 import { droppedCell, movedCell } from "./widgetEditingModel";
 import { cssEscape } from "../../../cssEscape";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// How edit mode offers a resize: Apple's size menu (badge), a corner that steps to the next size
 /// (corner), or the sizes as chips under the tile (chips).
@@ -53,17 +54,27 @@ export function GridWidgetFrame({
   const [drop, setDrop] = useState<"before" | "after">();
   const [dragging, setDragging] = useState(false);
   const focusFrameRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (focusFrameRef.current !== null) {
-        cancelAnimationFrame(focusFrameRef.current);
-        focusFrameRef.current = null;
-      }
-    },
-    [],
-  );
+  const stopFocusVisibilityRef = useRef<(() => void) | null>(null);
+  const cancelFocusFrame = () => {
+    if (focusFrameRef.current !== null) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = null;
+    }
+    stopFocusVisibilityRef.current?.();
+    stopFocusVisibilityRef.current = null;
+  };
+  useEffect(() => cancelFocusFrame, []);
   const move = (instance: string, next: string[]) => {
-    if (next.join("\n") === order.join("\n")) return false;
+    if (next.length === order.length) {
+      let same = true;
+      for (let i = 0; i < next.length; i++) {
+        if (next[i] !== order[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return false;
+    }
     onMove(instance, next);
     return true;
   };
@@ -85,15 +96,34 @@ export function GridWidgetFrame({
       if (!move(id, movedCell(order, id, event.key === "ArrowLeft" ? -1 : 1))) return;
       // The move draws the tile in a new place: keep the keyboard on it.
       const page = event.currentTarget.ownerDocument;
-      if (focusFrameRef.current !== null) cancelAnimationFrame(focusFrameRef.current);
-      focusFrameRef.current = requestAnimationFrame(() => {
-        focusFrameRef.current = null;
-        focusRoute(
-          page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${cssEscape(id)}"]`),
-          "person",
-          "the widget the person moved with Option-arrow keeps the keyboard",
-        );
-      });
+      cancelFocusFrame();
+      const arm = () => {
+        if (isPageHidden(page) || focusFrameRef.current !== null) return;
+        focusFrameRef.current = requestAnimationFrame(() => {
+          focusFrameRef.current = null;
+          if (isPageHidden(page)) return;
+          stopFocusVisibilityRef.current?.();
+          stopFocusVisibilityRef.current = null;
+          focusRoute(
+            page.querySelector<HTMLElement>(`.nt-widget-frame[data-cell="${cssEscape(id)}"]`),
+            "person",
+            "the widget the person moved with Option-arrow keeps the keyboard",
+          );
+        });
+      };
+      if (typeof page.addEventListener === "function") {
+        stopFocusVisibilityRef.current = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (focusFrameRef.current !== null) {
+              cancelAnimationFrame(focusFrameRef.current);
+              focusFrameRef.current = null;
+            }
+          } else {
+            arm();
+          }
+        }, page);
+      }
+      arm();
     }
   };
   const next = sizes[(sizes.indexOf(size) + 1) % sizes.length] ?? size;

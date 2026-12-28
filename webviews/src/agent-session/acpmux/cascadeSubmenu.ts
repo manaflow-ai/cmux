@@ -5,6 +5,7 @@
 // row order an open list keeps while machine statuses land ("there's a few weird layout shifts taht jitter it").
 import { useCallback, type RefObject, useEffect, useRef, useState } from "react";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long the pointer may rest on another row of the list a side list opened from before it closes.
 export const SUBMENU_LEAVE_MS = 250;
@@ -27,14 +28,22 @@ export function aimsAt(from: Point, to: Point, box: Box): boolean {
   // Already over the side list's column: any move counts as on the way in.
   if (edge === undefined) return to.y >= box.top && to.y <= box.bottom;
   if (Math.abs(edge - to.x) >= Math.abs(edge - from.x)) return false;
-  return inTriangle(to, from, { x: edge, y: box.top }, { x: edge, y: box.bottom });
+  return inTriangle(to.x, to.y, from.x, from.y, edge, box.top, edge, box.bottom);
 }
 
-function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
-  const side = (u: Point, v: Point, w: Point) => (u.x - w.x) * (v.y - w.y) - (v.x - w.x) * (u.y - w.y);
-  const d1 = side(p, a, b);
-  const d2 = side(p, b, c);
-  const d3 = side(p, c, a);
+function inTriangle(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+): boolean {
+  const d1 = (px - bx) * (ay - by) - (ax - bx) * (py - by);
+  const d2 = (px - cx) * (by - cy) - (bx - cx) * (py - cy);
+  const d3 = (px - ax) * (cy - ay) - (cx - ax) * (py - ay);
   const negative = d1 < 0 || d2 < 0 || d3 < 0;
   const positive = d1 > 0 || d2 > 0 || d3 > 0;
   return !(negative && positive);
@@ -44,23 +53,96 @@ function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
 /// status changed (ready first, readyFirst) never jumps; a new row goes after the row it follows in `next`
 /// (first when none does); a row `next` dropped goes. Returns `previous` itself when nothing changed.
 export function keepOrder(previous: readonly string[], next: readonly string[]): readonly string[] {
-  const present = new Set(next);
-  const out = previous.filter((value) => present.has(value));
-  const placed = new Set(out);
-  next.forEach((value, index) => {
-    if (placed.has(value)) return;
-    let at = 0;
-    for (let before = index - 1; before >= 0; before--) {
-      const found = out.indexOf(next[before]!);
-      if (found >= 0) {
-        at = found + 1;
+  if (previous.length === next.length) {
+    let same = true;
+    for (let i = 0; i < previous.length; i++) {
+      if (previous[i] !== next[i]) {
+        same = false;
         break;
       }
     }
-    out.splice(at, 0, value);
-    placed.add(value);
-  });
-  return out.length === previous.length && out.every((value, index) => value === previous[index]) ? previous : out;
+    if (same) return previous;
+  }
+  const present = new Set(next);
+  const kept: string[] = [];
+  const placed = new Set<string>();
+  for (const value of previous) {
+    if (present.has(value)) {
+      kept.push(value);
+      placed.add(value);
+    }
+  }
+  if (placed.size === present.size) {
+    if (kept.length === previous.length) {
+      let unchanged = true;
+      for (let i = 0; i < kept.length; i++) {
+        if (kept[i] !== previous[i]) {
+          unchanged = false;
+          break;
+        }
+      }
+      if (unchanged) return previous;
+    }
+    return kept;
+  }
+  let out: string[];
+  if (present.size === next.length && kept.length === placed.size) {
+    // Distinct inputs (the normal row-id case): group new items behind their preceding kept anchor in O(N).
+    const leading: string[] = [];
+    const after = new Map<string, string[]>();
+    let anchor: string | undefined;
+    for (const value of next) {
+      if (placed.has(value)) {
+        anchor = value;
+        continue;
+      }
+      if (anchor === undefined) {
+        leading.push(value);
+      } else {
+        let bucket = after.get(anchor);
+        if (!bucket) {
+          bucket = [];
+          after.set(anchor, bucket);
+        }
+        bucket.push(value);
+      }
+    }
+    out = leading;
+    for (const value of kept) {
+      out.push(value);
+      const bucket = after.get(value);
+      if (bucket) {
+        for (const added of bucket) out.push(added);
+      }
+    }
+  } else {
+    out = kept;
+    for (let index = 0; index < next.length; index++) {
+      const value = next[index]!;
+      if (placed.has(value)) continue;
+      let at = 0;
+      for (let before = index - 1; before >= 0; before--) {
+        const found = out.indexOf(next[before]!);
+        if (found >= 0) {
+          at = found + 1;
+          break;
+        }
+      }
+      out.splice(at, 0, value);
+      placed.add(value);
+    }
+  }
+  if (out.length === previous.length) {
+    let unchanged = true;
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] !== previous[i]) {
+        unchanged = false;
+        break;
+      }
+    }
+    if (unchanged) return previous;
+  }
+  return out;
 }
 
 /// `rows` in the order this list first showed them while `active` and `key` (its search) hold (keepOrder);
@@ -123,6 +205,48 @@ export function useSubmenu(reason: string) {
   const input = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusFrame = useRef<number | undefined>(undefined);
+  const stopFocusVisibility = useRef<(() => void) | undefined>(undefined);
+  const cancelFocus = () => {
+    if (focusFrame.current !== undefined) {
+      cancelAnimationFrame(focusFrame.current);
+      focusFrame.current = undefined;
+    }
+    stopFocusVisibility.current?.();
+    stopFocusVisibility.current = undefined;
+  };
+  const scheduleFocus = () => {
+    cancelFocus();
+    const doc =
+      input.current?.ownerDocument ??
+      body.current?.ownerDocument ??
+      (typeof document === "undefined" ? undefined : document);
+    const arm = () => {
+      if (!live.current?.focus) return;
+      if (isPageHidden(doc)) return;
+      if (focusFrame.current !== undefined) return;
+      focusFrame.current = requestAnimationFrame(() => {
+        focusFrame.current = undefined;
+        if (!live.current?.focus || isPageHidden(doc)) return;
+        stopFocusVisibility.current?.();
+        stopFocusVisibility.current = undefined;
+        focusRoute(input.current, "person", reason);
+      });
+    };
+    if (doc && typeof doc.addEventListener === "function") {
+      stopFocusVisibility.current = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (focusFrame.current !== undefined) {
+            cancelAnimationFrame(focusFrame.current);
+            focusFrame.current = undefined;
+          }
+        } else {
+          arm();
+        }
+      }, doc);
+    }
+    arm();
+  };
   const set = (next: { focus: boolean } | undefined) => {
     live.current = next;
     setState(next);
@@ -135,10 +259,11 @@ export function useSubmenu(reason: string) {
     keep();
     if (!live.current) setQuery("");
     set({ focus: focus || live.current?.focus === true });
-    if (focus) requestAnimationFrame(() => focusRoute(input.current, "person", reason));
+    if (focus) scheduleFocus();
   };
   const close = () => {
     keep();
+    cancelFocus();
     if (!live.current) return;
     set(undefined);
     setQuery("");
@@ -158,6 +283,12 @@ export function useSubmenu(reason: string) {
     };
     leave.current = setTimeout(check, SUBMENU_LEAVE_MS);
   };
-  useEffect(() => keep, []);
+  useEffect(
+    () => () => {
+      keep();
+      cancelFocus();
+    },
+    [],
+  );
   return { state, live, query, setQuery, rowEl, setRow, input, body, open, close, keep, leaveSoon };
 }

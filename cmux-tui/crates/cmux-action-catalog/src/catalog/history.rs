@@ -243,7 +243,7 @@ pub static ACTIONS: &[Action] = &[
         // taken and changes nothing.
         arguments: &[args::SITE_HOST, args::CONFIRM.optional()],
         cli_name: "history remove-site",
-        request: Some(Request {
+        request: Some(&Request {
             lane: RequestLane::Session,
             operation: "history.site.remove",
             params: &[RequestParam { name: "host", source: ParamSource::Argument("host") }],
@@ -261,7 +261,7 @@ pub static ACTIONS: &[Action] = &[
         arguments: &[args::CONFIRM.optional()],
         cli_name: "closed clear",
         is_destructive: true,
-        request: Some(Request {
+        request: Some(&Request {
             lane: RequestLane::Session,
             operation: "closed.delete",
             params: &[RequestParam { name: "all", source: ParamSource::Constant(BindingValue::Bool(true)) }],
@@ -279,7 +279,7 @@ pub static ACTIONS: &[Action] = &[
         // Not destructive: one picked item, as Remove Site from History.
         arguments: &[args::CLOSED_ITEM, args::CONFIRM.optional()],
         cli_name: "closed delete",
-        request: Some(Request {
+        request: Some(&Request {
             lane: RequestLane::Session,
             operation: "closed.delete",
             params: &[RequestParam { name: "closed", source: ParamSource::Argument("closed") }],

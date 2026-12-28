@@ -28,17 +28,17 @@ type Post = (method: string, params: Record<string, unknown>) => Promise<unknown
 export async function readFolderEnv(post: Post, cwd: string): Promise<FolderEnvAnswer> {
   const answer = (await post(FOLDER_ENV_METHOD, { cwd })) as Partial<FolderEnvAnswer> | null | undefined;
   const files = Array.isArray(answer?.files) ? answer.files.filter((f): f is string => typeof f === "string") : [];
-  const variables = Array.isArray(answer?.variables)
-    ? answer.variables
-        .filter(
-          (v): v is FolderEnvVariable =>
-            !!v && typeof v.name === "string" && typeof v.file === "string" && typeof v.secret === "boolean",
-        )
-        .map((v) => ({
-          ...v,
-          hosts: Array.isArray(v.hosts) ? v.hosts.filter((h): h is string => typeof h === "string") : [],
-        }))
-    : [];
+  const variables: FolderEnvVariable[] = [];
+  if (Array.isArray(answer?.variables)) {
+    for (let i = 0; i < answer.variables.length; i += 1) {
+      const v = answer.variables[i] as FolderEnvVariable | null | undefined;
+      if (!v || typeof v.name !== "string" || typeof v.file !== "string" || typeof v.secret !== "boolean") continue;
+      variables.push({
+        ...v,
+        hosts: Array.isArray(v.hosts) ? v.hosts.filter((h): h is string => typeof h === "string") : [],
+      });
+    }
+  }
   return { files, variables };
 }
 
@@ -94,7 +94,36 @@ export function withAllFolder(
   variables: readonly FolderEnvVariable[],
   on: boolean,
 ): CloudEnvVar[] {
-  return variables.reduce<CloudEnvVar[]>((acc, variable) => withFolder(acc, variable, on), [...(vars ?? [])]);
+  if (variables.length === 0) return vars ? [...vars] : [];
+  const seen = new Set<string>();
+  const latestByName = on ? new Map<string, FolderEnvVariable>() : undefined;
+  for (let i = 0; i < variables.length; i += 1) {
+    const variable = variables[i]!;
+    seen.add(variable.name);
+    if (latestByName) {
+      latestByName.delete(variable.name);
+      latestByName.set(variable.name, variable);
+    }
+  }
+  const out: CloudEnvVar[] = [];
+  if (vars) {
+    for (let i = 0; i < vars.length; i += 1) {
+      const entry = vars[i]!;
+      if (!(entry.scope === "folder" && seen.has(entry.name))) out.push(entry);
+    }
+  }
+  if (latestByName) {
+    for (const variable of latestByName.values()) {
+      if (!folderSendable(variable)) continue;
+      out.push({
+        name: variable.name,
+        scope: "folder",
+        secretRef: folderRef(variable.file, variable.name),
+        ...(isFolderSecret(variable) ? { secret: true as const } : {}),
+      });
+    }
+  }
+  return out;
 }
 
 /// The environments that can be a dependency: any but the one the chat itself starts from, with at least
@@ -120,18 +149,32 @@ export function withDependency(
   on: boolean,
 ): CloudEnvVar[] {
   const ref = dependencyRef(environment.id);
-  const rest = (vars ?? []).filter((v) => !(v.scope === "dependency" && v.secretRef === ref));
-  if (!on) return rest;
-  const names = new Set(environment.env_vars.map((v) => v.name));
-  return [
-    ...rest.filter((v) => !(v.scope === "dependency" && names.has(v.name))),
-    ...environment.env_vars.map((v): CloudEnvVar => ({
+  let names: Set<string> | undefined;
+  if (on && environment.env_vars.length > 0) {
+    names = new Set<string>();
+    for (let i = 0; i < environment.env_vars.length; i += 1) names.add(environment.env_vars[i]!.name);
+  }
+  const out: CloudEnvVar[] = [];
+  if (vars) {
+    for (let i = 0; i < vars.length; i += 1) {
+      const entry = vars[i]!;
+      if (entry.scope === "dependency" && (entry.secretRef === ref || (names !== undefined && names.has(entry.name)))) {
+        continue;
+      }
+      out.push(entry);
+    }
+  }
+  if (!on) return out;
+  for (let i = 0; i < environment.env_vars.length; i += 1) {
+    const v = environment.env_vars[i]!;
+    out.push({
       name: v.name,
       value: v.value,
       scope: "dependency",
       secretRef: ref,
-    })),
-  ];
+    });
+  }
+  return out;
 }
 
 /// What `cloud.startChat` sends as `envVars` (cloudOptionsModel.ts `sendableEnvVars`, the one sanitizer):

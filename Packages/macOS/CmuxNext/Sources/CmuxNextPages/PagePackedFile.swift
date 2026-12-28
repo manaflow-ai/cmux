@@ -25,8 +25,14 @@ nonisolated public struct PagePackedFile {
     public static let archiveName = "chunks.pack"
 
     private static let archiveMagic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x31] // "CMUXPK01"
+    private static let archiveV2Magic: [UInt8] = [0x43, 0x4D, 0x55, 0x58, 0x50, 0x4B, 0x30, 0x32] // "CMUXPK02"
     private static let archiveHeaderSize = 12
     private static let archiveEntrySize = 16
+    private static let archiveV2HeaderSize = 16
+    private static let archiveV2EntrySize = 20
+    private static let archiveV2BlockSize = 8
+    private static let archiveV2StandaloneDeflate: UInt32 = 0xFFFF_FFFF
+    private static let archiveV2StandaloneXZ: UInt32 = 0xFFFF_FFFE
 
     /// `file`'s bytes from its packed copy (`file` + ``suffix`` or ``xzSuffix``) or sibling
     /// ``archiveName``, nil when there is none or it does not decompress. It reads the disk:
@@ -55,11 +61,68 @@ nonisolated public struct PagePackedFile {
         let archive = resolvedParent.appendingPathComponent(archiveName).standardizedFileURL.resolvingSymlinksInPath()
         guard archive.deletingLastPathComponent().path == resolvedParent.path,
               let mapped = try? Data(blockingContentsOf: archive, options: .mappedIfSafe) else { return nil }
+        if mapped.starts(with: archiveV2Magic) {
+            return readArchiveV2(mapped, name: name)
+        }
         if let xzCompressed = lookupArchive(mapped, name: name + xzSuffix) {
             return decompressXZ(xzCompressed)
         }
         guard let compressed = lookupArchive(mapped, name: name) else { return nil }
         return inflate(compressed)
+    }
+
+    /// Stateless O(log N) binary search over a CMUXPK02 solid-block/standalone archive.
+    static func readArchiveV2(_ data: Data, name: String) -> Data? {
+        let target = Array(name.utf8)
+        return data.withUnsafeBytes { raw -> Data? in
+            let total = raw.count
+            guard total >= archiveV2HeaderSize, let base = raw.baseAddress else { return nil }
+            for i in 0..<archiveV2Magic.count where raw[i] != archiveV2Magic[i] { return nil }
+            let count = UInt64(readLE32(raw, at: 8))
+            let blockCount = UInt64(readLE32(raw, at: 12))
+            let entriesEnd = UInt64(archiveV2HeaderSize) + count * UInt64(archiveV2EntrySize)
+            let tablesEnd = entriesEnd + blockCount * UInt64(archiveV2BlockSize)
+            guard count > 0, tablesEnd <= UInt64(total) else { return nil }
+
+            var lo = 0
+            var hi = Int(count)
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                let rec = archiveV2HeaderSize + mid * archiveV2EntrySize
+                let nameOff = UInt64(readLE32(raw, at: rec))
+                let nameLen = UInt64(readLE32(raw, at: rec + 4))
+                guard nameOff >= tablesEnd, nameOff + nameLen <= UInt64(total) else { return nil }
+
+                let cmp = compareBytes(raw, offset: Int(nameOff), length: Int(nameLen), against: target)
+                if cmp == 0 {
+                    let blockIdx = readLE32(raw, at: rec + 8)
+                    let dataOff = UInt64(readLE32(raw, at: rec + 12))
+                    let dataLen = UInt64(readLE32(raw, at: rec + 16))
+                    if blockIdx == archiveV2StandaloneDeflate || blockIdx == archiveV2StandaloneXZ {
+                        guard dataOff >= tablesEnd, dataOff + dataLen <= UInt64(total) else { return nil }
+                        let stored = dataLen == 0
+                            ? Data()
+                            : Data(bytes: base.advanced(by: Int(dataOff)), count: Int(dataLen))
+                        return blockIdx == archiveV2StandaloneXZ ? decompressXZ(stored) : inflate(stored)
+                    }
+                    let bidx = UInt64(blockIdx)
+                    guard bidx < blockCount else { return nil }
+                    let brec = Int(entriesEnd + bidx * UInt64(archiveV2BlockSize))
+                    let blockOff = UInt64(readLE32(raw, at: brec))
+                    let blockLen = UInt64(readLE32(raw, at: brec + 4))
+                    guard blockOff >= tablesEnd, blockLen > 0, blockOff + blockLen <= UInt64(total) else { return nil }
+                    let stored = Data(bytes: base.advanced(by: Int(blockOff)), count: Int(blockLen))
+                    guard let blockRaw = decompressXZ(stored) else { return nil }
+                    guard dataOff + dataLen <= UInt64(blockRaw.count) else { return nil }
+                    return blockRaw.subdata(in: Int(dataOff)..<Int(dataOff + dataLen))
+                } else if cmp < 0 {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            return nil
+        }
     }
 
     /// Stateless O(log N) binary search over a CMUXPK01 archive returning the raw-DEFLATE slice.

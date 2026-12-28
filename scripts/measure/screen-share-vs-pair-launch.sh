@@ -146,14 +146,45 @@ fi
 cmux-ci run "${common[@]}" ${host_labels[@]+"${host_labels[@]}"} --pair "$key" --target-worker "$host_mac" --pin-strict --timeout 7200 \
   --arg=mode=run "--arg=partner=$viewer_mac" "--arg=partner-ip=$viewer_ip" "--arg=peer-token=$token" \
   ${run_args[@]+"${run_args[@]}"} --artifact artifacts/screen-share-vs-pair/report.tgz >"$out/host.log" 2>&1 &
-wait $!; host_rc=$?
-if ! grep -q '^cmux-ci: step ' "$out/host.log" 2>/dev/null; then
-  # The host half was refused at submit: the EXIT trap cancels the queued viewer instead of letting it sit 30 min.
+host_pid=$!
+viewer_done_flag=0 viewer_rc=0 host_rc=0
+# Watch both halves together: if the viewer exits non-zero (e.g. 600 s first-contact timeout or setup failure)
+# while the host is still queued or dialing, cancel the host immediately instead of letting it claim or hold
+# an exclusive Mac dialing a dead viewer.
+while kill -0 "$host_pid" 2>/dev/null; do
+  if [[ "$viewer_done_flag" == 0 ]] && ! kill -0 "$viewer_pid" 2>/dev/null; then
+    wait "$viewer_pid"; viewer_rc=$?
+    viewer_done_flag=1
+    if [[ "$viewer_rc" != 0 ]]; then
+      echo "launch: $key viewer half exited $viewer_rc while host still running; cancelling host half" >&2
+      cancel_live_steps
+      kill "$host_pid" 2>/dev/null || true
+      break
+    fi
+  fi
+  sleep 1
+done
+wait "$host_pid"; host_rc=$?
+if [[ "$viewer_done_flag" == 0 ]]; then
+  # Give the viewer a short grace period to observe /done and pack its artifact, then cancel if still alive.
+  for _ in $(seq 1 15); do
+    kill -0 "$viewer_pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$viewer_pid" 2>/dev/null; then
+    cancel_live_steps
+    kill "$viewer_pid" 2>/dev/null || true
+  fi
+  wait "$viewer_pid"; viewer_rc=$?
+fi
+if [[ "$viewer_done_flag" == 1 && "$viewer_rc" != 0 && "$host_rc" != 0 ]]; then
+  host_rc="$viewer_rc"
+elif ! grep -q '^cmux-ci: step ' "$out/host.log" 2>/dev/null; then
+  # The host half was refused at submit: the EXIT trap cancels the queued viewer instead of letting it sit.
   echo "launch: $key host half on $host_mac was not accepted (exit $host_rc); viewer half cancelled:" >&2
   tail -5 "$out/host.log" >&2
   exit 5
 fi
-wait "$viewer_pid"; viewer_rc=$?
 grep -E '^SSVP |step|cmux-ci run:' "$out/host.log" | tail -30
 echo "launch: $key host exit $host_rc, viewer exit $viewer_rc; logs in $out" >&2
 exit "$host_rc"

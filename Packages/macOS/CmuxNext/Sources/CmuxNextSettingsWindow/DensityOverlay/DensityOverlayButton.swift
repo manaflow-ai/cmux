@@ -28,10 +28,24 @@ final class DensityOverlayButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private static let centeredStyle: NSParagraphStyle = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        return paragraph
+    }()
+    private var cachedLabelSize: (font: NSFont, size: NSSize)?
+
     override var isHighlighted: Bool { didSet { applyFill() } }
 
     override var intrinsicContentSize: NSSize {
-        let size = (label as NSString).size(withAttributes: [.font: Typography.body])
+        let font = Typography.body
+        let size: NSSize
+        if let cached = cachedLabelSize, cached.font == font {
+            size = cached.size
+        } else {
+            size = (label as NSString).size(withAttributes: [.font: font])
+            cachedLabelSize = (font, size)
+        }
         return NSSize(width: ceil(size.width) + 2 * Metrics.space4, height: ceil(size.height) + 2 * Metrics.space2)
     }
 
@@ -39,10 +53,8 @@ final class DensityOverlayButton: ClickableButton {
     func refresh() {
         layer?.cornerRadius = Metrics.buttonCornerRadius
         applyFill()
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
         attributedTitle = NSAttributedString(string: label, attributes: [
-            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor, .paragraphStyle: paragraph,
+            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor, .paragraphStyle: Self.centeredStyle,
         ])
         invalidateIntrinsicContentSize()
     }

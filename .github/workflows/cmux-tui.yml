@@ -1363,7 +1363,7 @@ jobs:
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked --test home_view_daemon -- --ignored
+          cargo test --locked --test it home_view_daemon:: -- --ignored
 
       # The DM link of a non-default Chief (person-only selection, conflict
       # replay; worker 5 f218b8add8b0). tests/shared_acpmux.rs needs no daemon:
@@ -1373,7 +1373,7 @@ jobs:
         run: |
           export CMUX_TUI_BIN="$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui"
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked --test dm_daemon -- --ignored
+          cargo test --locked --test it dm_daemon:: -- --ignored
 
       # Fail fast (both modes): a job that failed cancels the rest of the run, so
       # the other jobs stop instead of running on to a result that is already

@@ -15,8 +15,32 @@ final class HomeFilterChip: ClickableButton {
         }
     }
 
+    private struct TitleCacheKey: Equatable {
+        let font: NSFont
+        let glyphSize: CGFloat
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(font: NSFont, glyphSize: CGFloat, color: NSColor) {
+            self.font = font
+            self.glyphSize = glyphSize
+            red = color.redComponent
+            green = color.greenComponent
+            blue = color.blueComponent
+            alpha = color.alphaComponent
+        }
+    }
+
     /// The chip's words ("Unread"): the drawn title is them and the xmark.
     let label: String
+    private var cachedTitleKey: TitleCacheKey?
+    var resolveXmarkSymbol: @MainActor (CGFloat, NSColor) -> NSImage? = { pointSize, accent in
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: TypeScale.emphasis)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [accent]))
+        return NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?.withSymbolConfiguration(config)
+    }
 
     init(title: String, metrics: HomeSidebarHeaderMetrics) {
         self.metrics = metrics
@@ -46,11 +70,9 @@ final class HomeFilterChip: ClickableButton {
     /// The xmark after the text, in the text: centred on the capitals' height (the user,
     /// 2026-11-23: "align this x"; as AppKit's trailing image it sat 1.25 pt low, on no line of
     /// the text). Tinted in the accent, as the text.
-    private func xmark(_ accent: NSColor, font: NSFont) -> NSAttributedString {
-        let config = NSImage.SymbolConfiguration(pointSize: metrics.chipGlyphSize, weight: TypeScale.emphasis)
-            .applying(NSImage.SymbolConfiguration(paletteColors: [accent]))
-        guard let image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
-            return NSAttributedString()
+    private func xmark(_ accent: NSColor, font: NSFont) -> (string: NSAttributedString, resolved: Bool) {
+        guard let image = resolveXmarkSymbol(metrics.chipGlyphSize, accent) else {
+            return (NSAttributedString(), false)
         }
         let attachment = NSTextAttachment()
         attachment.image = image
@@ -60,7 +82,7 @@ final class HomeFilterChip: ClickableButton {
         let ink = image.alignmentRect
         let y = font.capHeight / 2 - ink.midY
         attachment.bounds = CGRect(x: 0, y: (y * 2).rounded() / 2, width: size.width, height: size.height)
-        return NSAttributedString(attachment: attachment)
+        return (NSAttributedString(attachment: attachment), true)
     }
 
     @available(*, unavailable)
@@ -82,12 +104,18 @@ final class HomeFilterChip: ClickableButton {
     func applyTint() {
         let accent = performWithTheme { Palette.litGlyph }
         contentTintColor = accent
+        layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
         let font = font ?? Typography.system(size: metrics.chipFontSize, weight: TypeScale.emphasis)
+        var resolvedColor: NSColor?
+        effectiveAppearance.performAsCurrentDrawingAppearance { resolvedColor = accent.usingColorSpace(.extendedSRGB) }
+        let key = resolvedColor.map { TitleCacheKey(font: font, glyphSize: metrics.chipGlyphSize, color: $0) }
+        if let key, cachedTitleKey == key { return }
         let text = NSMutableAttributedString(string: label, attributes: [.foregroundColor: accent, .font: font])
         if text.length > 0 { text.addAttribute(.kern, value: Self.xmarkKern, range: NSRange(location: text.length - 1, length: 1)) }
-        text.append(xmark(accent, font: font))
+        let mark = xmark(resolvedColor ?? accent, font: font)
+        text.append(mark.string)
         attributedTitle = text
-        layer?.backgroundColor = accent.withAlphaComponent(0.16).cgColor
+        cachedTitleKey = mark.resolved ? key : nil
     }
 
     override func viewDidChangeEffectiveAppearance() {
