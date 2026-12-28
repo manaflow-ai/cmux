@@ -9,15 +9,23 @@
 //! ```text
 //! ACPMUX_SUBSESSIONS_LIVE_CLAUDE=/abs/claude ANTHROPIC_BASE_URL=http://127.0.0.1:31415 \
 //! ACPMUX_SUBSESSIONS_LIVE_CODEX=/abs/codex CODEX_HOME=/path/to/home \
-//!   cargo nextest run -p acpmux --test stand_in_keep_tests subsessions_live::
+//!   cargo nextest run -p acpmux --test subsessions_live
 //! ```
 //!
 //! Without the variable for an agent its test says so and passes (CI has no model).
 #![cfg(unix)]
 
-use crate::daemon_env;
+#[path = "support/daemon_env.rs"]
+mod daemon_env;
 // Live by design (only with the variables above): the real agent CLIs and
 // their model route are kept; nothing else of the host.
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
+    "ACPMUX_SUBSESSIONS_LIVE_CLAUDE",
+    "ACPMUX_SUBSESSIONS_LIVE_CODEX",
+    "ANTHROPIC_BASE_URL",
+    "CODEX_HOME",
+]);
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};

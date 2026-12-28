@@ -33,19 +33,13 @@ const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
     "ACPMUX_SUBSESSIONS_LIVE_CLAUDE",
     "ACPMUX_SUBSESSIONS_LIVE_CODEX",
     "ACPMUX_TEST_BINARY",
-    "ANTHROPIC_BASE_URL",
     "CMUX_FAULT_PARALLEL",
     "CMUX_FAULT_RUNS",
     "CMUX_FAULT_SEED",
     "CMUX_FAULT_SEED_BASE",
-    "CODEX_HOME",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "XDG_RUNTIME_DIR",
 ]);
 
-mod codex_app_server_live;
 mod delta_cost;
-mod host_scope;
 mod hub_rejoin_duress;
 mod permission_matrix;
 mod person_allow;
@@ -53,4 +47,3 @@ mod rc_faults;
 mod remote_sandbox_linux;
 mod sessions_scale;
 mod startup_accept_bench;
-mod subsessions_live;
