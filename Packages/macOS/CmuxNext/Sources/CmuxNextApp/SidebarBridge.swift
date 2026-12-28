@@ -87,7 +87,7 @@ final class SidebarBridge {
         container.sidebarView.onDragOutRemove = { [weak services] id in
             _ = services?.registry.perform("sidebar.item.removeEverywhere", invocation: ActionInvocation(target: ActionTargetRef(kind: .sidebarItem, id: id), origin: .user))
         }
-        container.sidebarView.onHoverTab = { [weak self] in self?.noteHoverTab($0) }; container.sidebarView.onHoverWorkspace = { [weak self] in self?.noteHoverWorkspace($0) }
+        container.sidebarView.onHoverTab = { [weak self] in self?.noteHoverTab($0?.rawValue) }; container.sidebarView.onHoverWorkspace = { [weak self] in self?.noteHoverWorkspace($0) }
         container.sidebarView.resourceSource = services.resources
         container.sidebarView.hoverCards = services.hoverCards
         container.sidebarView.customization = services.sidebarCustomization
@@ -464,11 +464,11 @@ final class SidebarBridge {
         container.restore(width: width.map { CGFloat($0) }, presentation: hidden ? .hidden : .shown)
     }
 
-    func noteHoverTab(_ tab: TabID?) { // the row likely opened next: agent chat prefetch (HQ#5914) + terminal attach + browser wake
-        guard let window = state.flatMap({ services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab?.rawValue); services.cache.hibernation?.noteHover(tab?.rawValue)
+    func noteHoverTab(_ tab: String?) { // the row likely opened next: agent chat prefetch (HQ#5914) + terminal attach + browser wake
+        guard let window = state.flatMap({ services.windows.controller(for: $0.id) }) else { return }; window.prewarm.noteSidebarTab(tab); services.cache.hibernation?.noteHover(tab)
         let tabs = services.agentTabs, active = window.workspaceContent?.focusedPane?.stripModel.selectedID.flatMap { tabs.existingView($0.rawValue) }, onPage = state?.page != nil
-        hoverDispatcher.forward(tab.flatMap { tabs.existingView($0.rawValue) == nil && tabs.daemonForTab($0.rawValue)?.isLocal == true ? tabs.session(of: $0.rawValue) : nil }, shown: onPage ? nil : active, spares: services.newTabSpares.spares, idle: { tabs.idlePage(where: $0) }, fallback: onPage ? active : nil)
+        hoverDispatcher.forward(tab.flatMap { tabs.existingView($0) == nil && tabs.daemonForTab($0)?.isLocal == true ? tabs.session(of: $0) : nil }, shown: onPage ? nil : active, spares: services.newTabSpares.spares, idle: { tabs.idlePage(where: $0) }, fallback: onPage ? active : nil)
     }
     func noteHoverWorkspace(_ id: WorkspaceID?) { guard let window = state?.id else { return }; services.cache.hibernation?.noteWorkspaceHover(id?.rawValue, window: window); services.windows.controller(for: window)?.prewarm.noteRow(id?.rawValue) }
-    func noteHoverTarget(_ target: ActionTargetRef?) { let ws = target.flatMap { $0.kind == .workspace ? WorkspaceID($0.id) : nil }; noteHoverWorkspace(ws); noteHoverTab(target.flatMap { $0.kind == .tab ? TabID($0.id) : nil } ?? ws.flatMap { model.workspace($0)?.focusedTab }) }
+    func noteHoverTarget(_ target: ActionTargetRef?) { let ws = target.flatMap { $0.kind == .workspace ? WorkspaceID($0.id) : nil }; noteHoverWorkspace(ws); noteHoverTab(target.flatMap { $0.kind == .tab ? $0.id : nil } ?? ws.flatMap { model.workspace($0)?.focusedTab?.rawValue }) }
 }
