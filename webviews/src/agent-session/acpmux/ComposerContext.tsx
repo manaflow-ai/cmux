@@ -8,6 +8,7 @@ import { BrowseFailure } from "./BrowseFailure";
 import { browseFailureMessage } from "./browseFailureModel";
 import type { AcpmuxSnapshot } from "./model";
 import { ChevronIcon } from "./ComposerPickers";
+import { useSessionScopedState } from "./useSessionScopedState";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import {
   DevicesIcon,
@@ -490,7 +491,7 @@ export function ComposerContext({
   // alone: another chat, or this one once started, has none.
   const v2Pick = useSyncExternalStore(subscribeCloudV2MachinePick, cloudV2MachinePick, cloudV2MachinePick);
   useEffect(() => () => setCloudV2MachinePick(undefined), [pickKey]);
-  const [picked, setPicked] = useState<{ key: string; computer?: string }>({ key: pickKey });
+  const [pickedComputer, setPickedComputer] = useSessionScopedState<string | undefined>(pickKey, undefined);
   // The failed browse and its retry action. retry-prompt-ok: Retry reopens the folder chooser.
   const [browseError, setBrowseError] = useState<{ message: string; retry: () => void }>();
   // Counts folder picks: a late folder-panel answer or failure after one is dropped.
@@ -506,7 +507,6 @@ export function ComposerContext({
     },
     [],
   );
-  if (picked.key !== pickKey) setPicked({ key: pickKey });
   // Saved environments that are only a folder on this computer: folders, not machines.
   const savedFolders = useMemo(
     () => (newChat ? (saved?.environments ?? []).filter(savedEnvironmentIsFolder) : []),
@@ -514,12 +514,8 @@ export function ComposerContext({
   );
   const savedFolderPick = savedFolders.find((environment) => environment.id === saved?.current);
   // One picked starts the chat on this Mac (NewTabScreen askInEnvironment), so this Mac is the machine shown.
-  const selectedComputer = savedFolderPick
-    ? "local"
-    : picked.key === pickKey && picked.computer
-      ? picked.computer
-      : initialComputer;
-  const setSelectedComputer = (computer: string) => setPicked({ key: pickKey, computer });
+  const selectedComputer = savedFolderPick ? "local" : (pickedComputer ?? initialComputer);
+  const setSelectedComputer = (computer: string) => setPickedComputer(computer);
   // The chat's own machine is picked and its folders were listed for it.
   const ownMachine = selectedComputer !== "local" && selectedComputer === initialComputer && Boolean(machineFolders);
   // A Cloud machine picked while paused or not yet linked (pickCloudMachine), until acpmux lists it ready,
@@ -540,10 +536,14 @@ export function ComposerContext({
     if (waitingPick?.folder) onCloudFolderWaiting?.(false);
   };
   const waitMachine = waitingPick?.key === pickKey ? shownMachines.find((m) => m.id === waitingPick.id) : undefined;
-  if (waitingPick && !waitMachine) setWaiting(undefined);
   // A kept-row pick that found cmux Cloud unreachable ends once a fresh list lands: its machine reads as listed again.
-  else if (waitingPick?.phase === "unreachable" && cloudLastSeenAt === undefined) setWaiting(undefined);
-  const waiting = waitMachine ? waitingPick : undefined;
+  const waitingStale =
+    waitingPick !== undefined &&
+    (!waitMachine || (waitingPick.phase === "unreachable" && cloudLastSeenAt === undefined));
+  useLayoutEffect(() => {
+    if (waitingStale) setWaiting(undefined);
+  }, [waitingStale]);
+  const waiting = waitingStale ? undefined : waitingPick;
   const waitFailed = waitMachine?.stage === "failed";
   const pendingFolder = Boolean(waiting?.folder);
   useEffect(() => {

@@ -23,6 +23,7 @@ import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
+
 import { modelChipFallback } from "./agents";
 import { chipFace as faceFor } from "./chipFace";
 import {
@@ -507,18 +508,23 @@ export function ComposerPickers({
   const currentId = summary?.modes?.currentModeId;
   const planning = plan !== undefined && currentId === plan.id;
   // Leaving Plan returns to this session's previous permission mode, never another session's.
-  const [lastMode, setLastMode] = useState<{ sessionId?: string; mode?: string }>(() => ({
-    sessionId: summary?.sessionId,
-    ...(currentId && !planning ? { mode: currentId } : {}),
-  }));
-  const nextLastMode =
-    lastMode.sessionId !== summary?.sessionId
-      ? { sessionId: summary?.sessionId, ...(currentId && !planning ? { mode: currentId } : {}) }
-      : currentId && !planning && lastMode.mode !== currentId
-        ? { sessionId: summary?.sessionId, mode: currentId }
-        : lastMode;
-  if (nextLastMode !== lastMode) setLastMode(nextLastMode);
-  const mode = modes.find((choice) => choice.id === (planning ? nextLastMode.mode : currentId));
+  // Committed after render so chat switches and mode updates stay on Pass 1 with zero retries.
+  const [lastModeHolder] = useState(
+    () => new LastModeHolder(summary?.sessionId, currentId && !planning ? currentId : undefined),
+  );
+  const nextLastModeSessionId = summary?.sessionId;
+  const nextLastModeValue =
+    lastModeHolder.sessionId !== nextLastModeSessionId
+      ? currentId && !planning
+        ? currentId
+        : undefined
+      : currentId && !planning
+        ? currentId
+        : lastModeHolder.mode;
+  useLayoutEffect(() => {
+    lastModeHolder.commit(nextLastModeSessionId, nextLastModeValue);
+  }, [lastModeHolder, nextLastModeSessionId, nextLastModeValue]);
+  const mode = modes.find((choice) => choice.id === (planning ? nextLastModeValue : currentId));
   // With no Plan toggle drawn (the app's composer: + menu's Plan row, /plan, Toggle Plan Mode), the Mode chip is the only place saying the chat runs Plan, so it names Plan.
   const planFace = planning && !showPlan ? plan : undefined;
   const effort = summary?.configOptions?.find(isEffortOption);
@@ -2133,14 +2139,14 @@ export function ComposerPickers({
               id: "build",
               label: t(PICKER_LABELS.build),
               disabled: !planning,
-              onSelect: () => void settle(() => onMode(nextLastMode.mode ?? modes[0]?.id ?? plan.id)),
+              onSelect: () => void settle(() => onMode(nextLastModeValue ?? modes[0]?.id ?? plan.id)),
             },
           ]}
         >
           <PlanToggle
             planning={planning}
             label={planning ? t(PICKER_LABELS.plan) : t(PICKER_LABELS.build)}
-            onToggle={() => onMode(planning ? (nextLastMode.mode ?? modes[0]?.id ?? plan.id) : plan.id)}
+            onToggle={() => onMode(planning ? (nextLastModeValue ?? modes[0]?.id ?? plan.id) : plan.id)}
           />
         </ContextMenu>
       )}
@@ -3460,5 +3466,20 @@ function setupView(setup: HarnessSetup, t: ReturnType<typeof useT>): { strip: Qu
         chip: text,
       };
     }
+  }
+}
+
+class LastModeHolder {
+  sessionId: string | undefined;
+  mode: string | undefined;
+
+  constructor(sessionId: string | undefined, mode: string | undefined) {
+    this.sessionId = sessionId;
+    this.mode = mode;
+  }
+
+  commit(sessionId: string | undefined, mode: string | undefined): void {
+    this.sessionId = sessionId;
+    this.mode = mode;
   }
 }

@@ -23,6 +23,7 @@ import { installWave } from "../../ui/wave";
 import { installPageLoops } from "../../ui/pageLoops";
 import { installAdaptiveSelection } from "../../ui/adaptiveSelection";
 import { installFocusModality } from "../../ui/focusModality";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { installImeKeyLayer } from "./imeKeys";
 import { installWebSwap } from "./webSwap";
 
@@ -89,15 +90,77 @@ export function installDesktopLayer(doc: Document = document): void {
   installWebSwap(doc);
   // HAIRLINE: rims and rings in whole device pixels at every scale and zoom (desktop.css).
   updateHairline(doc);
+  let hairlinePending = false;
+  let seeThroughPending = false;
+  let seeThroughFrame = 0;
+  const scheduleSeeThrough = () => {
+    if (isPageHidden(doc)) {
+      seeThroughPending = true;
+      return;
+    }
+    seeThroughPending = false;
+    if (typeof view.requestAnimationFrame === "function") {
+      if (!seeThroughFrame) {
+        seeThroughFrame = view.requestAnimationFrame(() => {
+          seeThroughFrame = 0;
+          if (isPageHidden(doc)) {
+            seeThroughPending = true;
+            return;
+          }
+          updateSeeThrough(doc);
+        });
+      }
+    } else {
+      updateSeeThrough(doc);
+    }
+  };
   // A page-zoom or uiScale change resizes the CSS viewport; it may not fire the resolution query.
-  view.addEventListener("resize", () => updateHairline(doc), { passive: true });
+  view.addEventListener(
+    "resize",
+    () => {
+      if (isPageHidden(doc)) {
+        hairlinePending = true;
+        return;
+      }
+      hairlinePending = false;
+      updateHairline(doc);
+    },
+    { passive: true },
+  );
   // SEE-THROUGH: follows the host's theme payload (window.cmuxTheme.apply fires `cmux-theme`). Read at
   // the next frame, before it paints: its probe's computed style resolves the document's style, which
   // here, as the page's code first runs, is a style pass of its own (10 ms over a restored chat's copy);
   // in the frame it shares the style pass the frame makes anyway.
-  if (typeof view.requestAnimationFrame === "function") view.requestAnimationFrame(() => updateSeeThrough(doc));
-  else updateSeeThrough(doc);
-  view.addEventListener("cmux-theme", () => updateSeeThrough(doc));
+  const cancelSeeThroughFrame = () => {
+    if (seeThroughFrame && typeof view.cancelAnimationFrame === "function") {
+      view.cancelAnimationFrame(seeThroughFrame);
+      seeThroughFrame = 0;
+    }
+  };
+  scheduleSeeThrough();
+  view.addEventListener("cmux-theme", () => {
+    cancelSeeThroughFrame();
+    if (isPageHidden(doc)) {
+      seeThroughPending = true;
+      return;
+    }
+    seeThroughPending = false;
+    updateSeeThrough(doc);
+  });
+  onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (seeThroughFrame) {
+        cancelSeeThroughFrame();
+        seeThroughPending = true;
+      }
+      return;
+    }
+    if (hairlinePending) {
+      hairlinePending = false;
+      updateHairline(doc);
+    }
+    if (seeThroughPending) scheduleSeeThrough();
+  }, doc);
   // LIQUID GLASS: the wallpaper lens behind every `.ui-glass` (inert under plain glass, Reduce
   // Transparency, with no host still or with no glass on the page). The fallback keeps a still the
   // host sends before the lens chunk arrives; the WebGL engine stays out of each page's eager budget.

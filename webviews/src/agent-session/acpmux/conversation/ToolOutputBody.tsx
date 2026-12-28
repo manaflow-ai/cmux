@@ -14,7 +14,7 @@ import { Markdown } from "./Markdown";
 import { menuPartRef } from "./menuParts";
 import { watchOutputViewport } from "./outputViewport";
 import { OutputMore } from "./toolOutput";
-import { useOutput } from "./toolOutputModel";
+import { useOutput, useRevealFlag } from "./toolOutputModel";
 import type { ToolResult } from "./toolResult";
 import { wholeBlocksAfter } from "./markdownCut";
 
@@ -90,12 +90,7 @@ export const ToolOutput = memo(function ToolOutput({
   const bodyId = `${id ?? generated}:body`;
   const raw = useOutput(result.text, reveal);
   const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
-  const [rawShown, setRawShown] = useState(false);
-  const [revealed, setRevealed] = useState(reveal);
-  if (revealed !== reveal) {
-    setRevealed(reveal);
-    if (reveal > 0) setRawShown(false);
-  }
+  const [rawShown, setRawShown] = useRevealFlag(reveal, false, false);
   const [overflows, setOverflows] = useState(false);
   const preview = usePreview(lineCount(raw.text), reveal, overflows);
   const markdown = result.lang === "markdown";
