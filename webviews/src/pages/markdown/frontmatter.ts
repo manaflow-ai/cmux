@@ -10,6 +10,12 @@ export interface FrontmatterRow {
 }
 
 const KEY_LINE = /^([^\s#:][^:]*?)\s*:(?:\s+(.*))?$/;
+const LINE_SPLIT_RE = /\r?\n/;
+const COMMENT_LINE_RE = /^\s*#/;
+const NON_WS_START_RE = /^\S/;
+const BLOCK_SCALAR_RE = /^[|>][+-]?\d*$/;
+const LIST_ITEM_RE = /^\s*-(\s|$)/;
+const INLINE_COMMENT_RE = /\s+#.*$/;
 
 /** The rows of front matter `text` (without its fences); null when it holds no `key: value` line. */
 export function frontmatterRows(text: string): FrontmatterRow[] | null {
@@ -19,9 +25,9 @@ export function frontmatterRows(text: string): FrontmatterRow[] | null {
     if (current) rows.push({ key: current.key, value: rowValue(current.inline, current.nested) });
     current = null;
   };
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim() || /^\s*#/.test(line)) continue;
-    const top = /^\S/.test(line) ? KEY_LINE.exec(line) : null;
+  for (const line of text.split(LINE_SPLIT_RE)) {
+    if (!line.trim() || COMMENT_LINE_RE.test(line)) continue;
+    const top = NON_WS_START_RE.test(line) ? KEY_LINE.exec(line) : null;
     if (top) {
       finish();
       current = { key: unquote(top[1]!), inline: (top[2] ?? "").trim(), nested: [] };
@@ -34,25 +40,36 @@ export function frontmatterRows(text: string): FrontmatterRow[] | null {
 function rowValue(inline: string, nested: string[]): string | string[] {
   const value = stripComment(inline);
   // A block scalar (`|`, `>`): its lines, folded to one.
-  if (/^[|>][+-]?\d*$/.test(value)) return nested.map((line) => line.trim()).join(" ");
+  if (BLOCK_SCALAR_RE.test(value)) {
+    const folded: string[] = [];
+    for (const line of nested) folded.push(line.trim());
+    return folded.join(" ");
+  }
   if (value.startsWith("[") && value.endsWith("]")) return splitFlow(value.slice(1, -1)).map(unquote);
   if (value.startsWith("{") && value.endsWith("}")) return splitFlow(value.slice(1, -1)).join(", ");
   if (value) return unquote(value);
   if (!nested.length) return "";
-  const lines = nested.map((line) => line.trim());
+  const firstTrimmed = nested[0]!.trim();
   // A block list: one item per `- ` line at the list's indent (deeper lines join their item).
-  if (lines[0]!.startsWith("- ") || lines[0] === "-") {
+  if (firstTrimmed.startsWith("- ") || firstTrimmed === "-") {
     const indent = indentOf(nested[0]!);
     const items: string[] = [];
-    for (const [index, line] of nested.entries()) {
-      if (indentOf(line) === indent && /^\s*-(\s|$)/.test(line))
-        items.push(unquote(stripComment(lines[index]!.slice(1).trim())));
-      else if (items.length) items[items.length - 1] = `${items[items.length - 1]} ${lines[index]}`.trim();
+    for (let index = 0; index < nested.length; index++) {
+      const line = nested[index]!;
+      const trimmed = line.trim();
+      if (indentOf(line) === indent && LIST_ITEM_RE.test(line))
+        items.push(unquote(stripComment(trimmed.slice(1).trim())));
+      else if (items.length) items[items.length - 1] = `${items[items.length - 1]} ${trimmed}`.trim();
     }
     return items;
   }
   // A nested map: `key: value` pairs on one row.
-  return lines.map(stripComment).filter(Boolean).join("; ");
+  const pairs: string[] = [];
+  for (const line of nested) {
+    const pair = stripComment(line.trim());
+    if (pair) pairs.push(pair);
+  }
+  return pairs.join("; ");
 }
 
 /** The items of a flow collection's inside, split at top-level commas. */
@@ -79,7 +96,7 @@ function splitFlow(inside: string): string[] {
 
 function stripComment(value: string): string {
   if (value.startsWith('"') || value.startsWith("'")) return value;
-  return value.replace(/\s+#.*$/, "").trim();
+  return value.replace(INLINE_COMMENT_RE, "").trim();
 }
 
 function unquote(value: string): string {
