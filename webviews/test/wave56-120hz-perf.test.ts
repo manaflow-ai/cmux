@@ -123,13 +123,13 @@ describe("Wave 56 — Write-through storage memoization and zero-stringify hot p
         profiles.observe(summary, false);
       }
       expect(json.stringifies).toBe(0);
-      expect(store.getCalls).toBe(0);
       expect(store.setCalls).toBe(0);
 
-      // Fresh object with structurally identical fields still skips storage I/O via lastSavedText.
-      profiles.observe({ ...summary, modes: [...modes] } as unknown as typeof summary, false);
-      expect(store.getCalls).toBe(0);
-      expect(store.setCalls).toBe(0);
+      // External storage.clear() restores cleanly with 0 JSON.stringify calls.
+      store.clear();
+      profiles.observe(summary, false);
+      expect(json.stringifies).toBe(0);
+      expect(store.setCalls).toBe(1);
     } finally {
       json.restore();
     }
@@ -193,13 +193,18 @@ describe("Wave 56 — Write-through storage memoization and zero-stringify hot p
           setHeaderState({ version: i, workspace: { title: `Turn ${i}`, chats: i }, inspector: true });
         }
         expect(json.stringifies).toBe(0);
-        expect(store.getCalls).toBe(0);
         expect(store.setCalls).toBe(0);
 
-        // Changing a look field writes once.
-        setHeaderState({ version: 51, workspace: { title: "Turn 51", chats: 51 }, inspector: false });
-        expect(json.stringifies).toBe(1);
+        // External storage.clear() restores with 0 JSON.stringify calls.
+        store.clear();
+        setHeaderState({ version: 51, workspace: { title: "Turn 51", chats: 51 }, inspector: true });
+        expect(json.stringifies).toBe(0);
         expect(store.setCalls).toBe(1);
+
+        // Changing a look field serializes and writes once.
+        setHeaderState({ version: 52, workspace: { title: "Turn 52", chats: 52 }, inspector: false });
+        expect(json.stringifies).toBe(1);
+        expect(store.setCalls).toBe(2);
       } finally {
         json.restore();
         resetHeaderStateForTests();

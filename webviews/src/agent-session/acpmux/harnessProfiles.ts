@@ -28,8 +28,7 @@ const PROFILES_KEY = "cmux.acpmux.harnessProfiles.v1";
 
 export class HarnessProfiles {
   private profiles: Map<string, HarnessProfile> | undefined;
-  private lastSavedStore: Storage | undefined;
-  private lastSavedText: string | undefined;
+  private lastSerialized: string | undefined;
   constructor(private readonly storage: () => Storage | undefined = defaultStorage) {}
 
   get(harness: string | undefined): HarnessProfile | undefined {
@@ -60,6 +59,7 @@ export class HarnessProfiles {
       before.configOptions === configOptions &&
       before.promptCapabilities === promptCapabilities
     ) {
+      this.save();
       return;
     }
     const next: HarnessProfile = {
@@ -72,6 +72,7 @@ export class HarnessProfiles {
       promptCapabilities,
     };
     profiles.set(summary.harness, next);
+    this.lastSerialized = undefined;
     this.save();
   }
 
@@ -79,16 +80,10 @@ export class HarnessProfiles {
     if (this.profiles) return this.profiles;
     this.profiles = new Map();
     try {
-      const store = this.storage();
-      const raw = store?.getItem(PROFILES_KEY) ?? null;
-      const value: unknown = JSON.parse(raw ?? "[]");
+      const value: unknown = JSON.parse(this.storage()?.getItem(PROFILES_KEY) ?? "[]");
       if (Array.isArray(value))
         for (const entry of value as HarnessProfile[])
           if (typeof entry?.harness === "string") this.profiles.set(entry.harness, entry);
-      if (store && raw !== null) {
-        this.lastSavedStore = store;
-        this.lastSavedText = raw;
-      }
     } catch {
       // A broken entry is dropped; the next observation writes a good one.
     }
@@ -96,14 +91,10 @@ export class HarnessProfiles {
   }
 
   private save(): void {
-    const text = JSON.stringify([...this.load().values()]);
+    const text = (this.lastSerialized ??= JSON.stringify([...this.load().values()]));
     try {
       const store = this.storage();
-      if (!store) return;
-      if (this.lastSavedStore === store && this.lastSavedText === text) return;
-      if (store.getItem(PROFILES_KEY) !== text) store.setItem(PROFILES_KEY, text);
-      this.lastSavedStore = store;
-      this.lastSavedText = text;
+      if (store && store.getItem(PROFILES_KEY) !== text) store.setItem(PROFILES_KEY, text);
     } catch {
       // Private windows and blocked storage keep the profiles for this page only.
     }

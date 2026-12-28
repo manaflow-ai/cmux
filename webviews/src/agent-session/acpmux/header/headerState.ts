@@ -198,8 +198,8 @@ function savedLook(): Partial<HeaderLook> {
     return {};
   }
 }
-let lastSavedLook: HeaderLook | undefined;
-let lastSavedStore: Storage | undefined;
+let lastLook: HeaderLook | undefined;
+let lastLookText: string | undefined;
 
 function sameLook(a: HeaderLook, b: HeaderState): boolean {
   return (
@@ -212,15 +212,13 @@ function sameLook(a: HeaderLook, b: HeaderState): boolean {
 }
 
 function saveLook(state: HeaderState): void {
-  const store = storage();
-  if (!store) return;
-  if (lastSavedStore === store && lastSavedLook && sameLook(lastSavedLook, state)) return;
-  const currentLook = lookOf(state);
-  const look = JSON.stringify(currentLook);
+  if (!lastLook || !sameLook(lastLook, state) || lastLookText === undefined) {
+    lastLook = lookOf(state);
+    lastLookText = JSON.stringify(lastLook);
+  }
   try {
-    if (store.getItem(LOOK_KEY) !== look) store.setItem(LOOK_KEY, look);
-    lastSavedStore = store;
-    lastSavedLook = currentLook;
+    const store = storage();
+    if (store && store.getItem(LOOK_KEY) !== lastLookText) store.setItem(LOOK_KEY, lastLookText);
   } catch {}
 }
 // One header a pane view (paneViewStore.ts); the page itself is the null view.
@@ -233,8 +231,8 @@ export function resetHeaderStateForTests(): void {
   stateSince.clear();
   pagePlaced.clear();
   appPlaces.clear();
-  lastSavedLook = undefined;
-  lastSavedStore = undefined;
+  lastLook = undefined;
+  lastLookText = undefined;
 }
 
 /// The `moveReasons` object: each non-empty string reason by action id.
