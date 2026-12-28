@@ -403,7 +403,7 @@ mod sessions {
             .enable_all()
             .build()
             .map_err(|error| error.to_string())?;
-        let answer = runtime.block_on(async {
+        let answer = crate::block_on::run(&runtime, async {
             let client = acpmux::deliver::connect()
                 .await
                 .map_err(|error| format!("no agent engine running: {error:#}"))?;

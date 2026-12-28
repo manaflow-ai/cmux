@@ -3,24 +3,15 @@ package import CmuxNextCompat
 /// What the pointer rests on: a tab in a strip, or a workspace row in a window's sidebar
 /// (plans/cmux-next/hover-preload-DESIGN.md).
 package nonisolated enum HoverWakeTarget: Hashable, Sendable {
-    case tab(String)
-    case workspace(String, window: String)
+    case tab(String), workspace(String, window: String), screen(String, window: String)
 
-    /// The tabs the click would show: the tab, or what `workspaceTabs` resolves for the row's window.
-    package func pages(_ workspaceTabs: (_ workspace: String, _ window: String) -> [String]) -> [String] {
-        switch self {
-        case let .tab(key): [key]
-        case let .workspace(id, window): workspaceTabs(id, window)
-        }
+    /// The tabs the click would show: the tab, or what `workspaceTabs`/`screenTabs` resolves for the window.
+    package func pages(_ workspaceTabs: (_ workspace: String, _ window: String) -> [String], screenTabs: (_ screen: String, _ window: String) -> [String] = { _, _ in [] }) -> [String] {
+        switch self { case let .tab(key): [key]; case let .workspace(id, w): workspaceTabs(id, w); case let .screen(id, w): screenTabs(id, w) }
     }
 
-    /// The cause a restore logs (`prewarm hover`, `prewarm workspace-hover`).
-    package var cause: String {
-        switch self {
-        case .tab: "hover"
-        case .workspace: "workspace-hover"
-        }
-    }
+    /// The cause a restore logs (`prewarm hover`, `prewarm workspace-hover`, `prewarm screen-hover`).
+    package var cause: String { switch self { case .tab: "hover"; case .workspace: "workspace-hover"; case .screen: "screen-hover" } }
 }
 
 /// The dwell that turns a hover into an intent (plans/cmux-next/hover-preload-DESIGN.md). Pure: the
@@ -139,8 +130,9 @@ package nonisolated struct HoverWakePanes: Sendable {
     package func shownTabs(limit: Int = 8) -> [String] {
         let shown = zoomed.flatMap { id in panes.first { $0.id == id }.map { [$0] } } ?? panes
         var keys: [String] = []
+        var seen: Set<String> = []
         for pane in shown {
-            guard let key = pane.selected, !keys.contains(key) else { continue }
+            guard let key = pane.selected, seen.insert(key).inserted else { continue }
             keys.append(key)
             if keys.count == limit { break }
         }

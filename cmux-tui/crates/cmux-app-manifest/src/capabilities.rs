@@ -232,7 +232,12 @@ impl OpCapability {
     /// The class of the scope an app holds for this op (the first example of
     /// a template); `None` for an ungated op.
     pub fn risk(&self) -> Option<ScopeInfo> {
-        self.scope.examples().first().and_then(|scope| scope_info(scope))
+        match &self.scope {
+            OpScope::Ungated => None,
+            OpScope::Named(scope) => scope_info(scope),
+            OpScope::NetHost => scope_info("net:example.com"),
+            OpScope::IntegrationProvider => scope_info("integration:github"),
+        }
     }
 }
 

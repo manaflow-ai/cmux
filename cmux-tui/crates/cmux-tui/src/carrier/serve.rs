@@ -80,6 +80,7 @@
 //!   session's over the hub's. So the app runs one cmux process for every
 //!   Cloud machine it links, not one per machine.
 
+use crate::block_on::BlockOnErased as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -190,7 +191,7 @@ pub(super) fn run(args: &[String]) -> i32 {
             }
         }),
     });
-    let code = runtime.block_on(async move {
+    let code = runtime.block_on_erased(async move {
         // The handlers are in place before the bind, so a SIGTERM or SIGINT
         // that comes once the socket exists always takes the path that
         // removes it.

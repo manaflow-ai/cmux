@@ -62,6 +62,7 @@
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { flushSync } from "react-dom";
 import { HatChevron } from "./HatChevron";
 import {
   type CSSProperties,
@@ -201,6 +202,35 @@ const stopKey = (item: TrayItem): string | undefined =>
 
 /// A line's menu with nothing to stop.
 const NO_STOP: readonly ContextMenuItem[] = [];
+
+type TrayListTrack = {
+  readonly items: readonly TrayItem[];
+  readonly finished: readonly TrayItem[];
+  readonly seen: ReadonlySet<string>;
+  readonly baseCards: readonly TrayCard[];
+  readonly leaving: ReadonlyMap<string, Leaving>;
+  readonly drawn: readonly DrawnCard[];
+};
+
+class RunStartHolder {
+  value: number | undefined = undefined;
+
+  commit(next: number | undefined): void {
+    this.value = next;
+  }
+}
+
+class TrayListTrackHolder {
+  value: TrayListTrack;
+
+  constructor(initial: TrayListTrack) {
+    this.value = initial;
+  }
+
+  commit(next: TrayListTrack): void {
+    this.value = next;
+  }
+}
 
 export const SubagentTray = memo(function SubagentTray({
   items,
@@ -354,20 +384,26 @@ export const SubagentTray = memo(function SubagentTray({
   useLayoutEffect(() => {
     const node = trayNode.current;
     if (!node) return;
-    const update = (width: number) => {
-      setNarrow((current) => {
-        const next = width <= 400;
-        return current === next ? current : next;
-      });
-      setOneName((current) => {
-        const next = width > 0 && width <= 400;
-        return current === next ? current : next;
-      });
+    const applyWidth = (nextNarrow: boolean, nextOneName: boolean) => {
+      setNarrow((current) => (current === nextNarrow ? current : nextNarrow));
+      setOneName((current) => (current === nextOneName ? current : nextOneName));
     };
-    update(node.getBoundingClientRect().width);
-    return observeElementResize(node, (entry) =>
-      update(entry?.contentRect.width ?? node.getBoundingClientRect().width),
-    );
+    const initialWidth = node.getBoundingClientRect().width;
+    let lastNarrow = initialWidth <= 400;
+    let lastOneName = initialWidth > 0 && initialWidth <= 400;
+    applyWidth(lastNarrow, lastOneName);
+    return observeElementResize(node, (entry) => {
+      const width = entry?.contentRect.width ?? node.getBoundingClientRect().width;
+      if (width <= 0) return;
+      const nextNarrow = width <= 400;
+      const nextOneName = width <= 400;
+      if (nextNarrow === lastNarrow && nextOneName === lastOneName) return;
+      lastNarrow = nextNarrow;
+      lastOneName = nextOneName;
+      return () => {
+        flushSync(() => applyWidth(nextNarrow, nextOneName));
+      };
+    });
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -485,12 +521,22 @@ export const SubagentTray = memo(function SubagentTray({
   const [gutter, setGutter] = useState(0);
   const listRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return undefined;
-    const update = () => {
+    let lastGutter: number | undefined;
+    const initialWidth = node.offsetWidth;
+    if (initialWidth > 0) {
+      const initialGutter = Math.max(0, initialWidth - node.clientWidth);
+      lastGutter = initialGutter;
+      setGutter((current) => (current === initialGutter ? current : initialGutter));
+    }
+    const stopResize = observeElementResize(node, () => {
+      if (node.offsetWidth <= 0) return;
       const next = Math.max(0, node.offsetWidth - node.clientWidth);
-      setGutter((current) => (current === next ? current : next));
-    };
-    update();
-    const stopResize = observeElementResize(node, update);
+      if (next === lastGutter) return;
+      lastGutter = next;
+      return () => {
+        flushSync(() => setGutter((current) => (current === next ? current : next)));
+      };
+    });
     return () => {
       stopResize();
       setGutter(0);
@@ -501,11 +547,13 @@ export const SubagentTray = memo(function SubagentTray({
   // unintegrated").
   const leading = useMemo(() => longestRunningFirst(items), [items]);
   const newest = useMemo(() => leadNames(t, leading), [t, leading]);
-  // State, moved on during render when the list changes (React's "adjust state while rendering"),
-  // so a render reads the clock the last one drew.
-  const [runStart, setRunStart] = useState<number | undefined>(undefined);
-  const since = runSince(runStart, items);
-  if (since !== runStart) setRunStart(since);
+  // Commit-only holder for the run clock so a render reads the last committed clock without
+  // forcing a render-phase setState retry when a run starts or clears.
+  const [runStartHolder] = useState(() => new RunStartHolder());
+  const since = runSince(runStartHolder.value, items);
+  useLayoutEffect(() => {
+    runStartHolder.commit(since);
+  }, [runStartHolder, since]);
   // A header over several items: no time (`none`, each line has its own), the longest still-running
   // item's (`running`), or the run's (`run`, before). Leo, 2026-11-22, on "… 5 stopped 1h 23m 25s":
   // "what are you timing man" (trayHeadClock.experiment.ts).
@@ -551,27 +599,25 @@ export const SubagentTray = memo(function SubagentTray({
   const crown = useMemo(() => (crownHead ? crownGroups(ordered) : undefined), [crownHead, ordered]);
   const crownSingle = crownHead && Boolean(crown?.isSingle);
   const baseCards = foldPresent ? (crownHead && crown ? crown.flatList : ordered) : NO_CARDS;
-  const [listTrack, setListTrack] = useState<{
-    items: readonly TrayItem[];
-    finished: readonly TrayItem[];
-    seen: ReadonlySet<string>;
-    baseCards: readonly TrayCard[];
-    leaving: ReadonlyMap<string, Leaving>;
-    drawn: readonly DrawnCard[];
-  }>(() => ({
-    items,
-    finished,
-    seen: new Set([...items.map(itemKey), ...finished.map(itemKey)]),
-    baseCards,
-    leaving: NO_LEAVING,
-    drawn: foldPresent ? withLeaving(baseCards, NO_LEAVING) : NO_DRAWN,
-  }));
+  const [listTrackHolder] = useState(
+    () =>
+      new TrayListTrackHolder({
+        items,
+        finished,
+        seen: new Set([...items.map(itemKey), ...finished.map(itemKey)]),
+        baseCards,
+        leaving: NO_LEAVING,
+        drawn: foldPresent ? withLeaving(baseCards, NO_LEAVING) : NO_DRAWN,
+      }),
+  );
+  const prevTrack = listTrackHolder.value;
   let activeLeaving = leaving;
   if (!foldPresent && activeLeaving.size > 0) {
     activeLeaving = NO_LEAVING;
     setLeaving(NO_LEAVING);
   }
-  if (listTrack.items !== items || listTrack.finished !== finished) {
+  let nextTrack = prevTrack;
+  if (prevTrack.items !== items || prevTrack.finished !== finished) {
     // A Stop's state lasts one run: a line that ends or leaves drops it, so a run resuming under the
     // same id can be stopped again (#28533's review).
     if (stops.size > 0) {
@@ -580,18 +626,20 @@ export const SubagentTray = memo(function SubagentTray({
         setStops((current) => new Map([...current].filter(([key]) => stoppable.has(key))));
     }
     const keys = new Set([...items.map(itemKey), ...finished.map(itemKey)]);
-    const known = listTrack.seen;
+    const known = prevTrack.seen;
     const fresh = [...keys].filter((key) => !known.has(key) && !activeLeaving.has(key));
     const moves = open && foldPresent && !foldMotion.reducedMotion() && entranceMayRun();
-    if (fresh.length > 0 && fresh.length <= ARRIVALS_PER_UPDATE && moves)
+    if (fresh.length > 0 && fresh.length <= ARRIVALS_PER_UPDATE && moves && fresh.some((key) => !arrived.has(key)))
       setArrived((current) => new Set([...current, ...fresh]));
     // A line returning while it leaves turns back in place; one that leaves keeps its node.
     const back = [...activeLeaving.keys()].filter((key) => keys.has(key));
     const left = [...known].filter((key) => !keys.has(key));
     const going =
       left.length > 0 && left.length <= ARRIVALS_PER_UPDATE && moves
-        ? listTrack.drawn.flatMap((drawn, index) =>
-            !drawn.leaving && left.includes(drawn.key) ? [[drawn.key, { card: drawn.card, index }] as const] : [],
+        ? prevTrack.drawn.flatMap((drawn, index) =>
+            !drawn.leaving && !activeLeaving.has(drawn.key) && left.includes(drawn.key)
+              ? [[drawn.key, { card: drawn.card, index }] as const]
+              : [],
           )
         : [];
     if (back.length > 0 || going.length > 0) {
@@ -602,11 +650,14 @@ export const SubagentTray = memo(function SubagentTray({
       setLeaving(next);
     }
     const nextDrawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
-    setListTrack({ items, finished, seen: keys, baseCards, leaving: activeLeaving, drawn: nextDrawn });
-  } else if (listTrack.baseCards !== baseCards || listTrack.leaving !== activeLeaving) {
+    nextTrack = { items, finished, seen: keys, baseCards, leaving: activeLeaving, drawn: nextDrawn };
+  } else if (prevTrack.baseCards !== baseCards || prevTrack.leaving !== activeLeaving) {
     const nextDrawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
-    setListTrack({ ...listTrack, baseCards, leaving: activeLeaving, drawn: nextDrawn });
+    nextTrack = { ...prevTrack, baseCards, leaving: activeLeaving, drawn: nextDrawn };
   }
+  useLayoutEffect(() => {
+    listTrackHolder.commit(nextTrack);
+  }, [listTrackHolder, nextTrack]);
   // The crown's bar gives things up in one order as it narrows, never drawing one over another (crownFit.ts).
   const [crownBar, setCrownBar] = useState<HTMLDivElement | null>(null);
   useCrownFit(crownBar);
@@ -703,7 +754,7 @@ export const SubagentTray = memo(function SubagentTray({
   // don't build hundreds of hidden rows per clock tick, but keep them while a close animation plays.
   // What waits on the person or failed leads (trayAttention.ts), so the cap never hides it. Leaving
   // lines stay where drawn until their fold ends.
-  const drawn = foldPresent ? withLeaving(baseCards, activeLeaving) : NO_DRAWN;
+  const drawn = nextTrack.drawn;
   const firstFinishedIndex = drawn.findIndex(({ card: { finished: ended }, leaving: going }) => ended && !going);
   const cards = drawn.map(({ key, card: { item, finished: ended }, leaving: going }, index) => {
     const first = index === firstFinishedIndex;
@@ -866,7 +917,20 @@ export const SubagentTray = memo(function SubagentTray({
   const carded = crownHead || items.length > 0 || surface !== "none";
   // `line` and `crown` arms: Esc tucks the open list to its header, focus on the header.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if ((!lineHead && !crownHead) || !open || !headed || event.key !== "Escape" || event.defaultPrevented) return;
+    if (
+      (!lineHead && !crownHead) ||
+      !open ||
+      !headed ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     toggle();

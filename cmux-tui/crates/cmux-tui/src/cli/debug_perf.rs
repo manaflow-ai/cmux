@@ -11,6 +11,7 @@
 //! `frames` is apart from the commentator and always on: the visible chat's frame times over the
 //! last 5 minutes (acpmux `frame_tally.rs`), read without changing anything.
 
+use crate::block_on::BlockOnErased as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,7 +102,7 @@ async fn client(socket: Option<&Path>) -> anyhow::Result<Arc<acpmux::client::Cli
 
 fn call(socket: Option<&Path>, params: Value) -> Result<Value, String> {
     runtime()?
-        .block_on(async {
+        .block_on_erased(async {
             client(socket).await?.request(acpmux::rpc::method::MUX_PERF, params).await
         })
         .map_err(|error| format!("{error:#}"))
@@ -161,7 +162,7 @@ fn budgets_text(value: &Value) -> String {
 
 /// Reads the stream until interrupted or the daemon goes away.
 fn follow(socket: Option<&Path>, json_out: bool) -> Result<(), String> {
-    runtime()?.block_on(async {
+    runtime()?.block_on_erased(async {
         let client = client(socket).await.map_err(|e| format!("{e:#}"))?;
         let request = |params: Value| {
             let client = client.clone();

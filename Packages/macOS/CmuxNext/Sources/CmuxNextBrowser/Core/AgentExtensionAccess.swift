@@ -33,7 +33,7 @@ public nonisolated struct AgentExtensionAccess {
     /// The enabled extensions that can reach `url`. A page that is not a web
     /// or file page (about:blank, none yet) has nothing to read.
     public func blockers(_ extensions: [BrowserExtensionInfo], url: URL?) -> [BrowserExtensionInfo] {
-        guard let url, let scheme = url.scheme?.lowercased(), Self.pageSchemes.contains(scheme) else { return [] }
+        guard let url, let scheme = url.scheme, Self.isPageScheme(scheme) else { return [] }
         return extensions.filter { info in
             // The cmux-shipped, pinned uBlock Origin is part of cmux, not a
             // third-party extension (CEFBuiltInExtensions.isTrustedBuiltIn).
@@ -44,6 +44,16 @@ public nonisolated struct AgentExtensionAccess {
     }
 
     static let pageSchemes: Set<String> = ["http", "https", "file", "ws", "wss", "ftp"]
+
+    @inline(__always)
+    private static func isPageScheme(_ scheme: String) -> Bool {
+        BrowserUTF8FastPaths.equalsLowerASCII(scheme, "http")
+            || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "https")
+            || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "file")
+            || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "ws")
+            || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "wss")
+            || BrowserUTF8FastPaths.equalsLowerASCII(scheme, "ftp")
+    }
 
     static func patterns(_ manifest: [String: Any]) -> [String] {
         var out: [String] = []
@@ -57,8 +67,11 @@ public nonisolated struct AgentExtensionAccess {
 
     /// Chrome match pattern against a page URL (scheme and host; any path).
     public func matches(_ pattern: String, _ url: URL) -> Bool {
-        let scheme = url.scheme?.lowercased() ?? ""
-        if pattern == "<all_urls>" { return Self.pageSchemes.contains(scheme) }
+        let rawScheme = url.scheme ?? ""
+        if pattern == "<all_urls>" { return Self.isPageScheme(rawScheme) }
+        if let fast = Self.fastASCIIMatches(pattern, rawScheme: rawScheme, url: url) { return fast }
+
+        let scheme = rawScheme.lowercased()
         guard let separator = pattern.range(of: "://") else { return true }
         let patternScheme = pattern[..<separator.lowerBound].lowercased()
         let rest = pattern[separator.upperBound...]
@@ -83,6 +96,90 @@ public nonisolated struct AgentExtensionAccess {
         }
         if host.contains("*") { return true }
         return pageHost == host
+    }
+
+    private static func fastASCIIMatches(_ pattern: String, rawScheme: String, url: URL) -> Bool? {
+        pattern.utf8.withContiguousStorageIfAvailable { pBuf -> Bool? in
+            guard BrowserUTF8FastPaths.isPureASCII(pBuf) else { return nil }
+            return rawScheme.utf8.withContiguousStorageIfAvailable { sBuf -> Bool? in
+                guard BrowserUTF8FastPaths.isPureASCII(sBuf) else { return nil }
+                let pLen = pBuf.count
+                let sep = BrowserUTF8FastPaths.indexOfSchemeSeparator(pBuf)
+                guard sep >= 0 else { return true }
+                let hostStart = sep + 3
+                var slash = -1
+                for i in hostStart..<pLen where pBuf[i] == 0x2F { slash = i; break }
+                guard slash >= 0 else { return true }
+
+                let sLen = sBuf.count
+                if sep == 1 && pBuf[0] == 0x2A {
+                    guard BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: sLen, "http")
+                        || BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: sLen, "https")
+                        || BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: sLen, "ws")
+                        || BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: sLen, "wss") else { return false }
+                } else if BrowserUTF8FastPaths.equalsLowerASCII(pBuf, start: 0, end: sep, "http")
+                    || BrowserUTF8FastPaths.equalsLowerASCII(pBuf, start: 0, end: sep, "https")
+                    || BrowserUTF8FastPaths.equalsLowerASCII(pBuf, start: 0, end: sep, "ws")
+                    || BrowserUTF8FastPaths.equalsLowerASCII(pBuf, start: 0, end: sep, "wss")
+                    || BrowserUTF8FastPaths.equalsLowerASCII(pBuf, start: 0, end: sep, "ftp")
+                    || BrowserUTF8FastPaths.equalsLowerASCII(pBuf, start: 0, end: sep, "file") {
+                    guard BrowserUTF8FastPaths.equalsCI(pBuf, 0, sep, sBuf, 0, sLen) else { return false }
+                } else {
+                    return false
+                }
+                if BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: sLen, "file") { return true }
+
+                var hostEnd = slash
+                if hostEnd > hostStart && pBuf[hostEnd - 1] != 0x5D {
+                    var lastColon = -1
+                    for i in stride(from: hostEnd - 1, through: hostStart, by: -1) where pBuf[i] == 0x3A {
+                        lastColon = i; break
+                    }
+                    if lastColon >= 0 {
+                        let portStart = lastColon + 1
+                        let portEnd = hostEnd
+                        hostEnd = lastColon
+                        if !(portEnd - portStart == 1 && pBuf[portStart] == 0x2A),
+                           let wanted = BrowserUTF8FastPaths.parseSignedASCIIDecimalInt(pBuf, start: portStart, end: portEnd) {
+                            let actualPort = url.port ?? defaultPortUTF8(sBuf)
+                            if wanted != actualPort { return false }
+                        }
+                    }
+                }
+
+                let hostLen = hostEnd - hostStart
+                if hostLen == 1 && pBuf[hostStart] == 0x2A { return true }
+                let rawPageHost = url.host() ?? ""
+                return rawPageHost.utf8.withContiguousStorageIfAvailable { hBuf -> Bool? in
+                    guard BrowserUTF8FastPaths.isPureASCII(hBuf) else { return nil }
+                    let hLen = hBuf.count
+                    if hostLen >= 2 && pBuf[hostStart] == 0x2A && pBuf[hostStart + 1] == 0x2E {
+                        let baseStart = hostStart + 2
+                        let baseLen = hostEnd - baseStart
+                        if hLen == baseLen {
+                            return BrowserUTF8FastPaths.equalsCI(hBuf, 0, hLen, pBuf, baseStart, hostEnd)
+                        }
+                        if hLen > baseLen && hBuf[hLen - baseLen - 1] == 0x2E {
+                            return BrowserUTF8FastPaths.equalsCI(hBuf, hLen - baseLen, hLen, pBuf, baseStart, hostEnd)
+                        }
+                        return false
+                    }
+                    for i in hostStart..<hostEnd where pBuf[i] == 0x2A { return true }
+                    return BrowserUTF8FastPaths.equalsCI(hBuf, 0, hLen, pBuf, hostStart, hostEnd)
+                } ?? nil
+            } ?? nil
+        } ?? nil
+    }
+
+    @inline(__always)
+    private static func defaultPortUTF8(_ sBuf: UnsafeBufferPointer<UInt8>) -> Int {
+        let n = sBuf.count
+        if BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: n, "http")
+            || BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: n, "ws") { return 80 }
+        if BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: n, "https")
+            || BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: n, "wss") { return 443 }
+        if BrowserUTF8FastPaths.equalsLowerASCII(sBuf, start: 0, end: n, "ftp") { return 21 }
+        return -1
     }
 
     static func defaultPort(_ scheme: String) -> Int {

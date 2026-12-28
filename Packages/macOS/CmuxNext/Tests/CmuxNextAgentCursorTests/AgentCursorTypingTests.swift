@@ -100,5 +100,14 @@ struct AgentCursorTypingTests {
         let escaped = Data(#"{"session_id":"s","target_id":"T","seq":2,"kind":"type","\u0074yping":{"text":"ok"}}"#.utf8)
         let parsed = try AgentCursorInputBridge.splitTyping(escaped)
         #expect(parsed.typing == AgentTyping(text: "ok"))
+
+        let full = Data(#"{"v":1,"session_id":"s","target_id":"T","seq":3,"kind":"key","typing":{"key":"Enter","modifiers":["Shift","Meta"],"masked":false,"replace":true},"t_ms":42}"#.utf8)
+        let splitFull = try AgentCursorInputBridge.splitTyping(full)
+        #expect(splitFull.typing == AgentTyping(key: "Enter", modifiers: ["Shift", "Meta"], masked: false, replace: true))
+        let stripped = try #require(try JSONSerialization.jsonObject(with: splitFull.data) as? [String: Any])
+        #expect(stripped["typing"] == nil && stripped["kind"] as? String == "key" && (stripped["seq"] as? Int) == 3)
+
+        let badBool = Data(#"{"kind":"type","typing":{"masked":1}}"#.utf8)
+        #expect(throws: AutomationInputEventError.self) { _ = try AgentCursorInputBridge.splitTyping(badBool) }
     }
 }

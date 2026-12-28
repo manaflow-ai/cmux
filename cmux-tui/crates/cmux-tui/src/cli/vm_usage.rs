@@ -14,6 +14,7 @@
 //! Leo, 2026-11-29: "and users should be able to see their usage as well. and have ergonomic cli
 //! commands."
 
+use crate::block_on::BlockOnErased as _;
 use std::marker::PhantomData;
 use std::time::Duration;
 
@@ -346,7 +347,7 @@ fn direct<O: Op>(
     let params: O::Params = serde_json::from_value(args)
         .map_err(|error| ("usage.invalid".to_owned(), error.to_string()))?;
     runtime
-        .block_on(cmux_cloud_client::ops::call::<Raw<O>>(http, base, params, None, None))
+        .block_on_erased(cmux_cloud_client::ops::call::<Raw<O>>(http, base, params, None, None))
         .and_then(cmux_cloud_client::ops::Answer::into_result)
         .map_err(|error| {
             (error.code.unwrap_or_else(|| "cloud.unreachable".to_owned()), error.message)

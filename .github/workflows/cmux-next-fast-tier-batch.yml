@@ -250,6 +250,11 @@ jobs:
             done < "$RUNNER_TEMP/fast-tier-batch-$index.log"
             echo "::endgroup::"
             read -r status < "$RUNNER_TEMP/fast-tier-batch-$index.exit" || status=""
+            if [[ "$status" == 75 && -n "$id" ]]; then
+              # Nobody consumes this suite's verdict after this job ends with no verdict; cancel the queued step
+              # so unconsumed probes do not pile up behind saturated Mac suites.
+              "$client" cancel "$id" --reason "fast tier batch (Swift): queued past 1200s; verdict unconsumed" || true
+            fi
             if [[ -n "$id" ]] && json="$("$client" status "$id" 2>&1)"; then
               if [[ "$json" =~ $state_re ]]; then state="${BASH_REMATCH[1]}"; fi
               if [[ "$json" =~ $code_re ]]; then code="${BASH_REMATCH[1]}"; fi

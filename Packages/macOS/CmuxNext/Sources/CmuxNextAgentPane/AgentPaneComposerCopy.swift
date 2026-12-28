@@ -42,14 +42,19 @@ public nonisolated struct AgentPaneComposerCopyItem: Equatable, Sendable {
     /// The item one JSON object names, nil when it breaks the contract: an unknown key, a missing
     /// name or type, not exactly one of `data`, `text` and `path`, or a value over its cap.
     init?(json: Any) {
-        guard let object = json as? [String: Any], Set(object.keys).isSubset(of: Self.keys),
+        guard let object = json as? [String: Any], object.keys.allSatisfy(Self.keys.contains),
               let name = object["name"] as? String, name.utf8.count <= Self.maximumName, !name.utf8.contains(0),
               let mimeType = object["mimeType"] as? String, mimeType.utf8.count <= Self.maximumName,
               !mimeType.utf8.contains(0) else { return nil }
-        let present = ["data", "text", "path", "reference"].filter { object[$0] != nil }
-        guard present.count == 1 else { return nil }
+        var presentKey: String?
+        var presentCount = 0
+        if object["data"] != nil { presentKey = "data"; presentCount += 1 }
+        if object["text"] != nil { presentKey = "text"; presentCount += 1 }
+        if object["path"] != nil { presentKey = "path"; presentCount += 1 }
+        if object["reference"] != nil { presentKey = "reference"; presentCount += 1 }
+        guard presentCount == 1, let key = presentKey else { return nil }
         let payload: Payload
-        switch present[0] {
+        switch key {
         case "data":
             guard let base64 = object["data"] as? String, !base64.isEmpty, base64.utf8.count <= Self.maximumBase64 else { return nil }
             payload = .data(base64)
@@ -147,16 +152,72 @@ extension AgentPaneImageCopies {
     /// WebKit keeps HTML beside file URLs even when it withholds their plain text. A new screenshot
     /// has no copy marker, so a matching file name cannot bring back an older prompt.
     @concurrent static func composerHTML(_ text: String, copyID: String, order: String? = nil, files: [String?] = []) async -> String {
-        let escaped = text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+        let escaped = escapeHTML(text, escapeQuotes: false)
         let html = "<span data-cmux-composer-copy=\"\(copyID)\" style=\"white-space: pre-wrap\">\(escaped)</span>"
         guard let order, let encoded = try? JSONCoders.encode(files), let names = String(data: encoded, encoding: .utf8) else { return html }
-        let metadata = [order, names].map {
-            $0.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
-                .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        let orderEscaped = escapeHTML(order, escapeQuotes: true)
+        let namesEscaped = escapeHTML(names, escapeQuotes: true)
+        return html + "<span hidden data-cmux-composer-order=\"\(orderEscaped)\" data-cmux-composer-files=\"\(namesEscaped)\"></span>"
+    }
+
+    private nonisolated static let ampUTF8: [UInt8] = [0x26, 0x61, 0x6D, 0x70, 0x3B]
+    private nonisolated static let ltUTF8: [UInt8] = [0x26, 0x6C, 0x74, 0x3B]
+    private nonisolated static let gtUTF8: [UInt8] = [0x26, 0x67, 0x74, 0x3B]
+    private nonisolated static let quotUTF8: [UInt8] = [0x26, 0x71, 0x75, 0x6F, 0x74, 0x3B]
+
+    nonisolated static func escapeHTML(_ text: String, escapeQuotes: Bool) -> String {
+        var copy = text
+        return copy.withUTF8 { bytes in
+            guard let base = bytes.baseAddress else { return "" }
+            let n = bytes.count
+            var first = -1
+            var i = 0
+            #if _endian(little)
+            let raw = UnsafeRawPointer(base)
+            while i + 8 <= n {
+                let w = raw.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+                let a = w ^ 0x2626_2626_2626_2626
+                let l = w ^ 0x3C3C_3C3C_3C3C_3C3C
+                let g = w ^ 0x3E3E_3E3E_3E3E_3E3E
+                var hits = (((a &- 0x0101_0101_0101_0101) & ~a)
+                    | ((l &- 0x0101_0101_0101_0101) & ~l)
+                    | ((g &- 0x0101_0101_0101_0101) & ~g))
+                if escapeQuotes {
+                    let q = w ^ 0x2222_2222_2222_2222
+                    hits |= ((q &- 0x0101_0101_0101_0101) & ~q)
+                }
+                hits &= 0x8080_8080_8080_8080
+                if hits != 0 { first = i + (hits.trailingZeroBitCount >> 3); break }
+                i += 8
+            }
+            #endif
+            if first < 0 {
+                while i < n {
+                    let b = base[i]
+                    if b == 0x26 || b == 0x3C || b == 0x3E || (escapeQuotes && b == 0x22) { first = i; break }
+                    i += 1
+                }
+            }
+            if first < 0 { return text }
+            var out: [UInt8] = []
+            out.reserveCapacity(n + 32)
+            var chunkStart = 0
+            for i in first..<n {
+                let b = base[i]
+                let isSpecial = b == 0x26 || b == 0x3C || b == 0x3E || (escapeQuotes && b == 0x22)
+                if !isSpecial { continue }
+                if i > chunkStart { out.append(contentsOf: UnsafeBufferPointer(start: base + chunkStart, count: i - chunkStart)) }
+                switch b {
+                case 0x26: out.append(contentsOf: ampUTF8)
+                case 0x3C: out.append(contentsOf: ltUTF8)
+                case 0x3E: out.append(contentsOf: gtUTF8)
+                default: out.append(contentsOf: quotUTF8)
+                }
+                chunkStart = i + 1
+            }
+            if chunkStart < n { out.append(contentsOf: UnsafeBufferPointer(start: base + chunkStart, count: n - chunkStart)) }
+            return String(decoding: out, as: UTF8.self)
         }
-        return html + "<span hidden data-cmux-composer-order=\"\(metadata[0])\" data-cmux-composer-files=\"\(metadata[1])\"></span>"
     }
 
     /// The copy as one rich text document: each image, in order, then the text. None without an

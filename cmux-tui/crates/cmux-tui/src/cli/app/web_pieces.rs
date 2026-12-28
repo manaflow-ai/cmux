@@ -16,6 +16,7 @@
 //! A read that fails, a file that is not published (404) and a refused file all plan from the
 //! switches last taken, so a blocked network or a forged file never switches a piece back in.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -475,7 +476,7 @@ pub(super) fn fetch(url: &str, etag: Option<&str>) -> Fetched {
         Ok(client) => client,
         Err(error) => return Fetched::Failed(format!("could not start an HTTP client: {error}")),
     };
-    let answer = runtime.block_on(async {
+    let answer = runtime.block_on_erased(async {
         let mut request = client.get(url).header(reqwest::header::ACCEPT, "application/json");
         if let Some(etag) = etag.filter(|etag| keeps_etag(etag)) {
             request = request.header(reqwest::header::IF_NONE_MATCH, etag);

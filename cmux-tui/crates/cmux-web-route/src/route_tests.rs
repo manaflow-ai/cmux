@@ -85,3 +85,18 @@ fn an_address_too_long_or_with_spaces_is_no_route() {
     assert_eq!(parse(""), Err(RouteError::NotARoute));
     assert_eq!(RouteError::Link("x".into()).to_string(), "x");
 }
+
+#[test]
+fn native_and_deeplink_edge_cases_match_link_grammar() -> Result<(), RouteError> {
+    assert_eq!(parse("cmux://agent?harness=claude&session=s1"), Err(RouteError::NotARoute));
+    assert!(matches!(parse("cmux://agent"), Err(RouteError::Link(_))));
+    let native = parse("cmux-nightly://agent/claude/s1?host=box&message=m1")?;
+    assert_eq!(native.path().as_deref(), Some("/m/box/agent/claude/s1?message=m1"));
+    // Duplicate message query drops message rather than picking either.
+    let dup = parse("/m/box/agent/claude/s1?message=m1&amp;message=m2")?;
+    assert_eq!(dup.path().as_deref(), Some("/m/box/agent/claude/s1"));
+    // Trailing URL terminator in query falls back to regex grammar cleanly.
+    let wrapped = parse("/deeplink/agent?harness=claude&session=s1)")?;
+    assert_eq!(wrapped.path().as_deref(), Some("/deeplink/agent?harness=claude&session=s1"));
+    Ok(())
+}

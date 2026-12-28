@@ -100,3 +100,37 @@ fn text_without_a_link_is_not_one() {
         assert_eq!(find(text).unwrap().unwrap().session, "s1", "{text}");
     }
 }
+
+#[test]
+fn single_pass_query_handles_duplicates_hints_and_all_web_url_fields() -> Result<(), String> {
+    let dup_harness = "https://cmux.com/deeplink/agent?harness=claude&harness=codex&session=s1";
+    assert_eq!(find(dup_harness), Some(Err("the link names harness more than once".into())));
+
+    let dup_session = "https://cmux.com/deeplink/agent?harness=claude&session=s1&session=s2";
+    assert_eq!(find(dup_session), Some(Err("the link names session more than once".into())));
+
+    let dup_hint =
+        "https://cmux.com/deeplink/agent?harness=claude&session=s1&host=a&host=b&message=m1";
+    let parsed = find(dup_hint).ok_or("expected link")??;
+    assert_eq!(parsed.host, None);
+    assert_eq!(parsed.message.as_deref(), Some("m1"));
+
+    let machine = format!("machine_{}", "a".repeat(32));
+    let full = AgentLink {
+        harness: "claude".into(),
+        session: "s:42".into(),
+        host: Some("dev-1".into()),
+        name: Some("lane-1".into()),
+        message: Some("m9".into()),
+        machine: Some(machine.clone()),
+    };
+    let url = full.web_url().ok_or("expected url")?;
+    assert_eq!(
+        url,
+        format!(
+            "https://cmux.com/deeplink/agent?harness=claude&session=s:42&host=dev-1&name=lane-1&message=m9&machine={machine}"
+        )
+    );
+    assert_eq!(find(&url), Some(Ok(full)));
+    Ok(())
+}

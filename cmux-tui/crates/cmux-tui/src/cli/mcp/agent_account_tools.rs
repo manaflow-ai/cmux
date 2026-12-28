@@ -339,7 +339,7 @@ fn call_accounts(arguments: &Map<String, Value>) -> Value {
             session: parsed.session,
             peer: parsed.peer,
         };
-        let result = runtime.block_on(async {
+        let result = crate::block_on::run(&runtime, async {
             let client = acpmux::daemon::connect(true).await?;
             tokio::time::timeout(ACCOUNTS_TIMEOUT, acpmux::cli::accounts::execute(&client, &args))
                 .await
@@ -443,7 +443,7 @@ fn call_switch_account(backend: &dyn Backend, arguments: &Map<String, Value>) ->
             peer: parsed.peer,
         };
         let tab_ops = BackendTabOps { backend };
-        let result = runtime.block_on(async {
+        let result = crate::block_on::run(&runtime, async {
             let client = acpmux::daemon::connect(true).await?;
             let transport = acpmux::cli::switch_account::DaemonSwitchTransport { client };
             tokio::time::timeout(
@@ -521,7 +521,10 @@ pub(super) fn call_accounts_with_transport(
         session: parsed.session,
         peer: parsed.peer,
     };
-    let result = runtime.block_on(acpmux::cli::accounts::execute_with_transport(transport, &args));
+    let result = crate::block_on::run(
+        &runtime,
+        acpmux::cli::accounts::execute_with_transport(transport, &args),
+    );
     accounts_response(result)
 }
 

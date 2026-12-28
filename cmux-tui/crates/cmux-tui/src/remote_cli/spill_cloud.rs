@@ -7,6 +7,7 @@
 //! ([`crate::carrier::workspace`]) and runs `remote exec`'s protocol on it.
 //! When there is none, the miss names the one step that would make one.
 
+use crate::block_on::BlockOnErased as _;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -118,7 +119,13 @@ pub(super) fn open(
         crate::cli::app_token_in(machine.team.as_deref()).map_err(|code| token_miss(&code))?;
     let team = machine.team.clone().or(Some(token.team.clone()));
     let session = runtime
-        .block_on(dial_workspace(&machine.id, &token.api_origin, token.token, team, DIAL_DEADLINE))
+        .block_on_erased(dial_workspace(
+            &machine.id,
+            &token.api_origin,
+            token.token,
+            team,
+            DIAL_DEADLINE,
+        ))
         .map_err(Miss::Failed)?;
     Ok((format!("Cloud machine {}", machine.title), session))
 }

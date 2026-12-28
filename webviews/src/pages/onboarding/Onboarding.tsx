@@ -30,7 +30,7 @@ import {
   restoreWrites,
   type WalkHistory,
 } from "./walk";
-import { keyIntent, primaryLabel, primaryLabels, skipLabel, skipLabels, windowTitle } from "./text";
+import { isTextInput, keyIntent, primaryLabel, primaryLabels, skipLabel, skipLabels, windowTitle } from "./text";
 
 /** The Make cmux Yours walk's own screens: Back and the primary move between them before the host's. */
 interface WalkNav {
@@ -329,9 +329,17 @@ export function OnboardingPage({
   }, [strings, state]);
   useEffect(() => {
     const press = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       // A held Return repeats: only a fresh press acts. Its repeats would also activate the focused
       // button natively, and that button may turn into the next step's (Import, then Begin Importing).
-      if (event.key === "Enter" && event.repeat) {
+      if (
+        event.key === "Enter" &&
+        event.repeat &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
         event.preventDefault();
         return;
       }
@@ -345,7 +353,7 @@ export function OnboardingPage({
         event.key.toLowerCase() === "z" &&
         current.step === "makeItYours" &&
         current.makeItYours?.introWalk === true &&
-        !(event.target instanceof HTMLElement && event.target.closest("input[type=text], textarea, [contenteditable]"))
+        !isTextInput(event.target)
       ) {
         event.preventDefault();
         stepHistoryRef.current(event.shiftKey ? "redo" : "undo");

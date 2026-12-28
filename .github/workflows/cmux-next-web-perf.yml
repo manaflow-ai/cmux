@@ -357,13 +357,20 @@ jobs:
             if [ "$side" = head ] && [ -n "${base_worker:-}" ]; then
               target=(--target-worker "$base_worker" --pin-strict)
             fi
+            step_status=0
             "$client" run --class exclusive --measurement --label bench --display \
-              --script scripts/measure/split-spring.sh --ref "$sha" --timeout 7200 \
+              --script scripts/measure/split-spring.sh --ref "$sha" --timeout 7200 --queue-timeout 1800 \
               --key "stress-$side-$sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
               --artifact artifacts/split-spring/report.json ${target[@]+"${target[@]}"} \
               --arg=--suite=stress --arg="--angles=$ANGLES" --arg="--window=$WINDOW" --arg=--vdisplay=120 \
-              2>&1 | tee "$log" || status=1
+              2>&1 | tee "$log" || step_status=${PIPESTATUS[0]}
             step="$(grep -o -E '\b[0-9a-f]{24}\b' "$log" | head -1 || true)"
+            if [[ "$step_status" == 75 && -n "$step" ]]; then
+              "$client" cancel "$step" --reason "stress bench ($side): not started within 1800s" || true
+            fi
+            if [[ "$step_status" != 0 ]]; then
+              status=1
+            fi
             if [[ -n "$step" ]]; then
               "$client" artifact "$step" "$out/$side.json" || "$client" artifact --failed "$step" "$out/$side.json" || true
             fi

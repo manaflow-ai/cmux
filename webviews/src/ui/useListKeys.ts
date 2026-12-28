@@ -62,7 +62,8 @@ export function useListKeys({
       const native: KeyboardEvent = "nativeEvent" in event ? event.nativeEvent : event;
       // A key a control already took, an input method's, or a modifier pressed on its own
       // (the Shift of G) leaves a pending g as it is.
-      if (native.defaultPrevented || native.isComposing || MODIFIER_KEYS.has(native.key)) return;
+      if (native.defaultPrevented || native.isComposing || native.keyCode === 229 || MODIFIER_KEYS.has(native.key))
+        return;
       const outcome = keys.feed(keyEventFromDom(native), isEditableTarget(native.target));
       clearTimeout(timer.current);
       timer.current = undefined;

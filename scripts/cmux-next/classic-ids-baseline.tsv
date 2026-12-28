@@ -95,9 +95,9 @@ cmux-tui/crates/cmux-rd-host/src/portal.rs	join("cmux")	1	move	lane A: Classic-n
 cmux-tui/crates/cmux-remote/src/identity.rs	.local/state/cmux/	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-server-core/src/layout.rs	join("cmux")	3	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-tasks/src/owner.rs	.local/state/cmux/	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
-cmux-tui/crates/cmux-tui-core/src/computer_use_host/config.rs	join("cmux")	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
+cmux-tui/crates/cmux-tui-hosts/src/computer_use_host/config.rs	join("cmux")	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-tui-core/src/mux/unowned_hosts.rs	join("cmux")	2	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
-cmux-tui/crates/cmux-tui-core/src/remote_host/linux_screen.rs	join("cmux")	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
+cmux-tui/crates/cmux-tui-hosts/src/remote_host/linux_screen.rs	join("cmux")	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-tui-core/src/state/classic_import_router.rs	join("cmux")	2	keep	the Classic import's source, read only after the import's consent
 cmux-tui/crates/cmux-tui-core/src/workspace_registry/synth.rs	/tmp/cmux-synth-{session}.sock	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-tui-platform/src/platform.rs	join("cmux")	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
@@ -440,7 +440,7 @@ scripts/cmux-next/prepush-gate.py	com.cmuxterm.app	2	keep	gate code: names the C
 cmux-tui/crates/acpmux/src/login_env.rs	.config/cmux"	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-cloud-environment/src/lib.rs	com.cmuxterm.app"	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-computer-use/src/policy.rs	com.cmuxterm.app"	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
-cmux-tui/crates/cmux-tui-core/src/computer_use_host/macos.rs	com.cmuxterm.app"	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
+cmux-tui/crates/cmux-tui-hosts/src/computer_use_host/macos.rs	com.cmuxterm.app"	1	move	lane A: Classic-named root, socket or id in a resolver or writer (lane/next-own-state-roots)
 cmux-tui/crates/cmux-computer-use/src/platform/macos/roles.rs	com.cmuxterm.app"	1	keep	bundle-id matcher, no read or write: the com.cmuxterm.app family prefix covers NEXT's own ids (com.cmuxterm.app.nightly.cmux-next, .debug.<tag>), asserted in platform/macos/tests.rs
 scripts/cmux-next/terminal-scroll-integrity-live.py	/tmp/cmux-debug-{args.tag}.sock	1	keep	dev harness: a DEV-tagged build's control socket, or Classic by design (scripts ship in no build)
 Packages/macOS/CmuxUpdater/Sources/CmuxUpdaterCore/ChannelSwitch/AppChannelSwitchTarget.swift	com.cmuxterm.app"	1	keep	the channel switcher names the stable Classic bundle id as a switch target; no read or write under it
