@@ -10,6 +10,7 @@
 // Cost: two listeners on the visual viewport, nothing while it is still; a pinch sends at most one
 // report a frame, and none when the numbers did not change.
 import { useEffect } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../../ui/visibleInterval";
 import { visualViewportScale } from "../../../../ui/visualViewportBox";
 import { postNative } from "../../native";
 
@@ -36,8 +37,10 @@ export function readPinch(view: Window): Pinch {
  * Returns the stop, which sends no pinch if the last report was one.
  */
 export function reportPinch(view: Window, post: (pinch: Pinch) => void): () => void {
+  const doc = view.document;
   let sent: Pinch = NO_PINCH;
   let frame = 0;
+  let pending = false;
   const send = (pinch: Pinch) => {
     if (pinch.scale === sent.scale && pinch.left === sent.left && pinch.top === sent.top) return;
     sent = pinch;
@@ -45,17 +48,39 @@ export function reportPinch(view: Window, post: (pinch: Pinch) => void): () => v
   };
   const measure = () => {
     frame = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    pending = false;
     send(readPinch(view));
   };
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = view.requestAnimationFrame(measure);
   };
   view.visualViewport?.addEventListener("resize", schedule, { passive: true });
   view.visualViewport?.addEventListener("scroll", schedule, { passive: true });
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
   measure();
   return () => {
     view.visualViewport?.removeEventListener("resize", schedule);
     view.visualViewport?.removeEventListener("scroll", schedule);
+    stopVisibility();
     if (frame) view.cancelAnimationFrame(frame);
     frame = 0;
     send(NO_PINCH);

@@ -2,6 +2,7 @@
 // headings (`MarkdownEditorOptions.onOutline`) and the one the reader is in, which follows the
 // scroll once a frame. A click goes through the link router's `#heading` path, so it scrolls the
 // way an anchor link does and Back returns.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { HeadingTarget } from "./links";
 
 export interface OutlineState {
@@ -69,6 +70,7 @@ export class Outline {
   private positions: readonly HeadingTarget[] = [];
   private readonly listeners = new Set<() => void>();
   private frame = 0;
+  private pending = false;
 
   constructor(private readonly deps: OutlineDeps) {}
 
@@ -100,22 +102,47 @@ export class Outline {
   attach(): () => void {
     const scroller = this.deps.scroller();
     if (!scroller) return () => {};
+    const doc = scroller.ownerDocument;
     const onScroll = () => this.track();
     scroller.addEventListener("scroll", onScroll, { passive: true });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (this.frame) {
+          cancelAnimationFrame(this.frame);
+          this.frame = 0;
+          this.pending = true;
+        }
+      } else if (this.pending) {
+        this.pending = false;
+        this.track();
+      }
+    }, doc);
     this.track();
     return () => {
       scroller.removeEventListener("scroll", onScroll);
+      stopVisibility();
       if (this.frame) cancelAnimationFrame(this.frame);
       this.frame = 0;
+      this.pending = false;
     };
   }
 
   /** The current heading again, on the next frame (a binary search: a few layout reads). */
   private track(): void {
+    const doc = this.deps.scroller()?.ownerDocument;
+    if (isPageHidden(doc)) {
+      this.pending = true;
+      return;
+    }
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       const scroller = this.deps.scroller();
+      if (isPageHidden(scroller?.ownerDocument)) {
+        this.pending = true;
+        return;
+      }
+      this.pending = false;
       const { headings } = this.state;
       if (!scroller || headings.length < 2) return;
       const line = scroller.getBoundingClientRect().top + ACTIVE_LINE;

@@ -9,6 +9,8 @@ export const RetryAffordanceContext = createContext<RetryAffordance>("button");
 /// The report's look a gallery variant pins (SubagentDoneLine.gallery.tsx); the pane leaves it
 /// unset and reads the experiment's arm.
 export const DoneReportLookContext = createContext<DoneReportLook | undefined>(undefined);
+const FIRST_SENTENCE_RE = /^(.+?[.!?])(?:\s|$)/u;
+const TRAILING_PERIOD_RE = /[.]$/u;
 
 /// What a finished subagent reported, for its line: its final reply, else its last message. Only
 /// a completed line has one to show; a failed, stopped or retrying line says why on the line.
@@ -20,9 +22,11 @@ export function doneReport(agent: { state: string; result?: string; lastMessage?
 /// A failure's reason as a failed line shows it: its first sentence, the rest in the tooltip and the
 /// button's name ("Agent terminated early due to an API error. Retry with …" reads its first part).
 export function shortReason(error: string): string {
-  const line = error.trim().split("\n")[0]!.trim();
-  const sentence = /^(.+?[.!?])(?:\s|$)/u.exec(line);
-  return (sentence ? sentence[1]! : line).replace(/[.]$/u, "");
+  const trimmed = error.trim();
+  const nl = trimmed.indexOf("\n");
+  const line = (nl < 0 ? trimmed : trimmed.slice(0, nl)).trim();
+  const sentence = FIRST_SENTENCE_RE.exec(line);
+  return (sentence ? sentence[1]! : line).replace(TRAILING_PERIOD_RE, "");
 }
 
 /// How soon after its start a failed subagent that did no work counts as refused, not run.

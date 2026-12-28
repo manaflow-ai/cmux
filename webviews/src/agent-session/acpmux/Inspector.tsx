@@ -19,6 +19,7 @@ import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
 import "./Inspector.css";
 import { exportFileName, clockTime, wireRow, sessionRow, visibleRows } from "./inspectorModel";
 import { Button } from "../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 export type InspectorView = "wire" | "session" | "timing" | "perf";
 
 /** What the host did with an export: saved it, the user cancelled its save panel, or it cannot save (the log is copied instead). */
@@ -29,16 +30,37 @@ function useWireEntries(wire: AcpWireLog): WireEntry[] {
   const [entries, setEntries] = useState(() => wire.entries());
   useEffect(() => {
     let frame: number | undefined;
-    const unsubscribe = wire.subscribe(() => {
+    let pending = false;
+    const schedule = () => {
+      if (isPageHidden(document)) {
+        pending = true;
+        return;
+      }
       if (frame !== undefined) return;
       frame = requestAnimationFrame(() => {
         frame = undefined;
         setEntries(wire.entries());
       });
-    });
+    };
+    const unsubscribe = wire.subscribe(schedule);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          frame = undefined;
+          pending = true;
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        schedule();
+      }
+    }, document);
     setEntries(wire.entries());
     return () => {
       unsubscribe();
+      stopVisibility();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [wire]);

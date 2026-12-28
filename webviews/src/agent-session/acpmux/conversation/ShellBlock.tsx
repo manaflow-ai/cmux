@@ -9,6 +9,7 @@
 // table keeps each printed row on its own line, columns aligned, its right edge fading while more
 // lies past (blockWrap.ts `outputWraps`); Wrap lines flips every output block the other way.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { cornerAction } from "./cornerActions";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useT } from "../i18n";
@@ -261,9 +262,28 @@ function useWrappedRows(
     measure(true);
     if (!view?.ResizeObserver) return;
     // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
+    const doc = box.ownerDocument;
+    let pending = false;
+    let pendingRefreshLineHeight = false;
+    const measureOrDefer = (refreshLineHeight: boolean) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        if (refreshLineHeight) pendingRefreshLineHeight = true;
+        return;
+      }
+      measure(refreshLineHeight);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        const refresh = pendingRefreshLineHeight;
+        pending = false;
+        pendingRefreshLineHeight = false;
+        measure(refresh);
+      }
+    }, doc);
     const stops = new Map<Element, () => void>();
-    const onBoxResize = () => measure(true);
-    const onOutputResize = () => measure(false);
+    const onBoxResize = () => measureOrDefer(true);
+    const onOutputResize = () => measureOrDefer(false);
     const watchNode = (node: Element | null, onResize: () => void) => {
       if (!node || stops.has(node)) return;
       stops.set(node, observeElementResize(node, onResize));
@@ -280,11 +300,12 @@ function useWrappedRows(
         }
       }
       watchNode(output, onOutputResize);
-      measure(true);
+      measureOrDefer(true);
     });
     changed.observe(box, { childList: true });
     view.addEventListener?.("cmux-ui-scale-change", onBoxResize);
     return () => {
+      stopVisibility();
       view.removeEventListener?.("cmux-ui-scale-change", onBoxResize);
       for (const stop of stops.values()) stop();
       stops.clear();

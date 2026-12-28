@@ -19,6 +19,7 @@ import { onVisualViewport } from "../../ui/visualViewportBox";
 import { hostGlassPageZoom } from "../../ui/glass/hostGlass";
 import { INTERFACE_SCALE_EVENT } from "../../ui/interfaceScale";
 import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { postNative } from "./native";
 
 /// The bottom stack's box in the page's viewport, CSS pixels, with the page zoom it was measured at
@@ -88,17 +89,39 @@ export function watchToastAvoidance(
     return () => {};
   let sent: StackBox | undefined;
   let frame = 0;
+  let pending = false;
+  const doc = view.document;
   const measure = () => {
     frame = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     const measured = box(dock);
-    const next = measured && { ...measured, zoom: hostGlassPageZoom(view.document) };
+    const next = measured && { ...measured, zoom: hostGlassPageZoom(doc) };
     if (same(next, sent)) return;
     sent = next;
     send(next);
   };
   const schedule = () => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
     if (!frame) frame = view.requestAnimationFrame(measure);
   };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      schedule();
+    }
+  }, doc);
   const sizes = createSharedResizeObserver(schedule);
   const watched = new Set<Element>();
   const observeParts = () => {
@@ -131,6 +154,7 @@ export function watchToastAvoidance(
   view.addEventListener(INTERFACE_SCALE_EVENT, schedule);
   schedule();
   return () => {
+    stopVisibility();
     parts.disconnect();
     watched.clear();
     sizes.disconnect();

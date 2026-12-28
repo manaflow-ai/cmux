@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 public import Foundation
 
 /// Refusal error carrying an acpmux reason code so `CmuxNextDiff` does not depend on `CmuxNextAgentPane`.
