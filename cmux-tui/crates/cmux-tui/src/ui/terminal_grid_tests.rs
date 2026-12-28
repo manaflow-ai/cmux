@@ -586,3 +586,44 @@ fn matching_viewport_draws_no_dead_space_boundary_or_hint() {
         crate::localization::catalog_for_locale("en_US.UTF-8").foreign_viewport.terminal_grid
     ));
 }
+
+#[test]
+fn optional_none_selection_matches_false_closure_grid() {
+    let mut terminal = Terminal::new(20, 3, 0, Callbacks::default()).unwrap();
+    terminal.vt_write(
+        b"\x1b[1;32mhello\x1b[0m world \xe6\x97\xa5\xe6\x9c\xac\r\n\x1b[38;2;10;20;30mrgb\x1b[0m",
+    );
+    let mut state = RenderState::new().unwrap();
+    state.update(&mut terminal).unwrap();
+    let mut render = render_frame(20, 3);
+    render.frame = state.build_frame().unwrap();
+    render.history_epoch = terminal.history_epoch();
+    render.pointer_semantics = terminal.pointer_semantic_snapshot();
+    render.palette_colors = std::array::from_fn(|idx| state.palette_color(idx as u8));
+    render.palette_overridden = std::array::from_fn(|idx| state.palette_overridden(idx as u8));
+    let rect = Rect { x: 0, y: 0, width: 20, height: 3 }; // struct-literal-ok: 4-field geometry rect
+    let theme = Theme::default();
+    let chrome = ChromeTheme::dark();
+    let mut t1 = RatatuiTerminal::new(TestBackend::new(20, 3)).unwrap();
+    let mut t2 = RatatuiTerminal::new(TestBackend::new(20, 3)).unwrap();
+    let mut c1 = None;
+    let mut c2 = None;
+    t1.draw(|f| {
+        c1 = draw_render_frame_cropped(f, rect, 0, &render, &theme, &chrome, |_, _| false);
+    })
+    .unwrap();
+    t2.draw(|f| {
+        c2 = draw_render_frame_cropped_optional_selection(
+            f,
+            rect,
+            0,
+            &render,
+            &theme,
+            &chrome,
+            None::<&fn(u16, u16) -> bool>,
+        );
+    })
+    .unwrap();
+    assert_eq!(c1, c2);
+    assert_eq!(t1.backend().buffer(), t2.backend().buffer());
+}
