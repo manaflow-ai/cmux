@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "build": "5221017049701",
+  "notes": "notes/5221017049701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90338,
+      "title": "perf(webviews): wave 56 — write-through storage memoization and zero-stringify hot paths in acpmux",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90338/hv-5361cdc1e4b4-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90336,
+      "title": "fix(webviews): guard dialog button, activity viewer, tab reach, popover trigger, and menu window shortcuts (wave 25)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90336/hv-36a57b04a737-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90335,
+      "title": "fix(webviews): guard annotation overlay, ui pointer, widget edit, all-chats, and deferred escape cleanup (wave 24)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90183,
+      "title": "perf(tabs): eliminate pane tab-switch flicker, double-text overlap, diff-slot shift, and redundant layout (Wave 29E)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90322,
+      "title": "perf(webviews): enforce two-phase pre-paint ResizeObserver and 0-size hidden-tab guards across 7 surfaces",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90322/hv-5728c4c54e43-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90276,
+      "title": "feat(acpmux): add batch names support to last and info MCP tools",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90340,
+      "title": "perf(bundle): drop unused Chrome-only cr_components & Lens shared assets from CEF resources.pak (-445 KiB)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90332,
+      "title": "perf(bundle): drop 9 more unused Chrome-only WebUI maps from CEF resources.pak (-1,021 KiB / -1.00 MiB)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90316,
+      "title": "perf[webviews]: eliminate 12 React Compiler bailouts across 11 acpmux hooks [240 memo slots]",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90316/hv-45a225b7aed4-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90303,
+      "title": "perf(macos): offload socket/phone/debug JSON work & direct UTF-8 frame builders (wave 25)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90305,
+      "title": "perf(webviews): optimize WebKit scroll compositor, mask layers, and backdrop-filter work",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90305/hv-62fc28ba5f5c-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90319,
+      "title": "perf(bundle): compact uBlock Origin _locales catalogs and strip PSL prose comments (-703 KiB log / -724 KiB APFS)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90323,
+      "title": "perf(bundle): tune CMXSYM3 LZMA2 filter & parallelize slice compression (-354 KiB/arch, -709 KiB universal)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90308,
+      "title": "perf(cmux-cloud-wire): zero-Content OwnerFrame decode, zero-alloc mirror hot paths, single-pass HandFrame decode, and bounded Tracker ended cache (Wave 40)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90314,
+      "title": "perf(webviews): wave 55 — memoize acpmux storage stores and add O(1) indexes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90314/hv-63a8e2cc9d65-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    }
+  ]
+}
