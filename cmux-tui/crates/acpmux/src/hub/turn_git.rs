@@ -36,7 +36,7 @@ pub(super) async fn turn_git(session: &Session) -> Map<String, Value> {
         };
         (git, worktree, pushed)
     });
-    let (git, worktree, pushed) = match tokio::time::timeout(GIT_READ_LIMIT, read).await {
+    let (git, worktree, pushed) = match crate::timeout(GIT_READ_LIMIT, read).await {
         Ok(Ok(read)) => read,
         _ => (GitState::default(), None, None),
     };

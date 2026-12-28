@@ -43,14 +43,20 @@ impl Mux {
         effects: StateEffects,
         apply: impl FnOnce(&Transaction<'_>, &State) -> anyhow::Result<StateChanges>,
     ) -> anyhow::Result<StateCommit> {
-        self.commit_state_refreshing(
+        let mut apply = Some(apply);
+        self.commit_state_refreshing_dyn(
             mutation,
             operation,
             fingerprint,
             expected_revision,
             effects.tree,
-            apply,
-            |registry| {
+            &mut |transaction, state| {
+                let Some(apply) = apply.take() else {
+                    anyhow::bail!("commit_state apply ran twice");
+                };
+                apply(transaction, state)
+            },
+            &mut |registry| {
                 if effects.presentation {
                     self.reload_presentation(registry)?;
                 }
@@ -77,7 +83,46 @@ impl Mux {
         apply: impl FnOnce(&Transaction<'_>, &State) -> anyhow::Result<StateChanges>,
         refresh: impl FnOnce(&crate::workspace_registry::WorkspaceRegistry) -> anyhow::Result<()>,
     ) -> anyhow::Result<StateCommit> {
-        let mut registry = self.workspace_registry.lock().unwrap();
+        let mut apply = Some(apply);
+        let mut refresh = Some(refresh);
+        self.commit_state_refreshing_dyn(
+            mutation,
+            operation,
+            fingerprint,
+            expected_revision,
+            tree,
+            &mut |transaction, state| {
+                let Some(apply) = apply.take() else {
+                    anyhow::bail!("commit_state_refreshing apply ran twice");
+                };
+                apply(transaction, state)
+            },
+            &mut |registry| {
+                let Some(refresh) = refresh.take() else {
+                    anyhow::bail!("commit_state_refreshing refresh ran twice");
+                };
+                refresh(registry)
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
+    #[track_caller]
+    fn commit_state_refreshing_dyn(
+        &self,
+        mutation: &WorkspaceMutation,
+        operation: &str,
+        fingerprint: &Value,
+        expected_revision: Option<u64>,
+        tree: bool,
+        apply: &mut dyn FnMut(&Transaction<'_>, &State) -> anyhow::Result<StateChanges>,
+        refresh: &mut dyn FnMut(
+            &crate::workspace_registry::WorkspaceRegistry,
+        ) -> anyhow::Result<()>,
+    ) -> anyhow::Result<StateCommit> {
+        let mut registry =
+            self.workspace_registry.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let unchanged = std::cell::Cell::new(false);
         let commit = {
             // The session lock covers only `apply`, which reads the session
@@ -87,14 +132,20 @@ impl Mux {
             // a person's key lookup waited for it). A state mutation changes
             // no session state but the revision below, and the registry lock
             // keeps every other registry -> state writer out meanwhile.
-            let state = self.lock_state_pinned(&registry).unwrap();
+            let mut state = Some(
+                self.lock_state_pinned(&registry)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
             let unchanged = &unchanged;
-            let commit = registry.commit_state_mutation(
+            let commit = registry.commit_state_mutation_dyn(
                 mutation,
                 operation,
                 fingerprint,
                 expected_revision,
-                move |transaction| {
+                &mut |transaction| {
+                    let Some(state) = state.take() else {
+                        anyhow::bail!("commit_state_refreshing state lock consumed twice");
+                    };
                     let changes = apply(transaction, &state);
                     drop(state);
                     unchanged.set(changes.as_ref().is_ok_and(|changes| changes.unchanged));
@@ -102,6 +153,7 @@ impl Mux {
                     changes
                 },
             )?;
+            drop(state);
             if unchanged.get() {
                 // Nothing was committed (`StateChanges::unchanged`): no
                 // revision moved, so there is no event and no reload.

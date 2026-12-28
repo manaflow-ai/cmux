@@ -440,7 +440,7 @@ impl StderrTail {
     /// passed: `None` when ssh said nothing.
     async fn settled(&self) -> Option<String> {
         let mut done = self.done.subscribe();
-        let _ = tokio::time::timeout(STDERR_SETTLE, done.wait_for(|done| *done)).await;
+        let _ = crate::timeout(STDERR_SETTLE, done.wait_for(|done| *done)).await;
         let bytes: Vec<u8> =
             self.bytes.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().collect();
         let line = one_line(&String::from_utf8_lossy(&bytes));
@@ -528,7 +528,7 @@ impl SshProcessLink {
         let child = child.as_mut()?;
         let status = match child.try_wait() {
             Ok(Some(status)) => status,
-            Ok(None) => tokio::time::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
+            Ok(None) => crate::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
             Err(_) => return None,
         };
         exit_words(status)
@@ -602,10 +602,8 @@ impl FrameLink for SshProcessLink {
     async fn close(&self) -> Result<(), LinkError> {
         let _ = self.inner.close().await;
         if let Some(mut child) = self.child.lock().await.take() {
-            let exited = matches!(
-                tokio::time::timeout(SSH_GRACEFUL_CLOSE_TIMEOUT, child.wait()).await,
-                Ok(Ok(_))
-            );
+            let exited =
+                matches!(crate::timeout(SSH_GRACEFUL_CLOSE_TIMEOUT, child.wait()).await, Ok(Ok(_)));
             if !exited {
                 let _ = child.kill().await;
                 let _ = child.wait().await;

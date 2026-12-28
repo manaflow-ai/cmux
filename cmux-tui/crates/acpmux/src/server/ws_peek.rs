@@ -46,7 +46,7 @@ pub(super) async fn request(stream: &mut TcpStream, peer: SocketAddr) -> Request
             }
         }
     };
-    match tokio::time::timeout(super::WS_HANDSHAKE_TIMEOUT, read).await {
+    match crate::timeout(super::WS_HANDSHAKE_TIMEOUT, read).await {
         Ok(request) => request,
         Err(_) => {
             tracing::warn!(peer = %peer, error = "request_timeout", "closing a connection that sent no request");

@@ -637,7 +637,7 @@ fn place_request(global: &GlobalArgs, params: Value) -> Option<Value> {
         None
     };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
-    runtime.block_on(async {
+    crate::block_on::run(&runtime, async {
         let client = if let Some(path) = socket {
             acpmux::client::Client::connect(&path).await.ok()?
         } else {

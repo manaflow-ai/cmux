@@ -89,6 +89,7 @@ describe("MenuWindow spaceKey keyboard guards", () => {
       keyEvent(" ", { metaKey: true }),
       keyEvent(" ", { ctrlKey: true }),
       keyEvent(" ", { altKey: true }),
+      keyEvent(" ", { shiftKey: true }),
       keyEvent(" ", { isComposing: true }),
       keyEvent(" ", { keyCode: 229 }),
     ]) {
@@ -101,6 +102,56 @@ describe("MenuWindow spaceKey keyboard guards", () => {
     Object.defineProperty(plain, "target", { value: row });
     menu.spaceKey(plain);
     expect(plain.defaultPrevented).toBe(true);
+    menu.reset();
+  });
+
+  test("ignores Shift-modified navigation keys in keyDown while preserving Shift+letter typeahead", () => {
+    const popup = document.createElement("div");
+    popup.className = "ui-popup";
+    const row0 = document.createElement("div");
+    row0.setAttribute(ROW_ATTRIBUTE, "0");
+    row0.scrollIntoView = () => {};
+    const row1 = document.createElement("div");
+    row1.setAttribute(ROW_ATTRIBUTE, "1");
+    row1.scrollIntoView = () => {};
+    popup.append(row0, row1);
+    document.body.append(popup);
+
+    const menu = new MenuWindow();
+    const labels = ["Alpha", "Beta"];
+    menu.update([2], (i) => labels[i] ?? "", undefined);
+
+    for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
+      const shifted = {
+        key,
+        shiftKey: true,
+        defaultPrevented: false,
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        keyCode: 0,
+        nativeEvent: { isComposing: false },
+        currentTarget: popup,
+        target: row0,
+        preventDefault: () => {},
+      } as unknown as ReactKeyboardEvent<HTMLElement>;
+      expect(menu.keyDown(shifted)).toBe(false);
+    }
+
+    const upperTypeahead = {
+      key: "B",
+      shiftKey: true,
+      defaultPrevented: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      keyCode: 66,
+      nativeEvent: { isComposing: false },
+      currentTarget: popup,
+      target: row0,
+      preventDefault: () => {},
+    } as unknown as ReactKeyboardEvent<HTMLElement>;
+    expect(menu.keyDown(upperTypeahead)).toBe(true);
     menu.reset();
   });
 });

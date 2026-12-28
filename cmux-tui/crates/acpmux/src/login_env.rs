@@ -453,7 +453,7 @@ pub(crate) fn build_ready_blocking<T: Send, E: Send>(
                         .enable_time()
                         .build()
                         .map_err(|e| refuse(format!("cannot wait for the login shell: {e}")))?;
-                runtime.block_on(build_ready(plan, build, explicit, refuse))
+                crate::block_on::run(&runtime, build_ready(plan, build, explicit, refuse))
             })
             .join()
             .unwrap_or_else(|_| Err(refuse("the login shell wait stopped".to_owned())))

@@ -2,6 +2,7 @@
 // components (Fast Refresh).
 import { prefersReducedMotion } from "../../ui/mediaQuery";
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   useCallback,
@@ -90,10 +91,29 @@ export function useDayWindow(
   useLayoutEffect(() => {
     const element = list.current;
     if (!windowed || !element) return undefined;
-    const place = () =>
-      setTop(Math.round(element.getBoundingClientRect().top + (element.ownerDocument.defaultView?.scrollY ?? 0)));
-    place();
-    return observeElementResize(element.closest("main") ?? element, place);
+    let lastTop = -1;
+    const read = (): number | undefined => {
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 && rect.height <= 0) return undefined;
+      return Math.round(rect.top + (element.ownerDocument.defaultView?.scrollY ?? 0));
+    };
+    const initial = read();
+    if (initial !== undefined) {
+      lastTop = initial;
+      setTop((was) => (was === initial ? was : initial));
+    }
+    let observing = false;
+    const stop = observeElementResize(element.closest("main") ?? element, () => {
+      const next = read();
+      if (next === undefined || next === lastTop) return;
+      const commit = () => {
+        lastTop = next;
+        setTop((was) => (was === next ? was : next));
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
+    return stop;
   }, [list, windowed]);
   const [focused, setFocused] = useState<number>();
   const onFocus = (event: FocusEvent<HTMLElement>) => {

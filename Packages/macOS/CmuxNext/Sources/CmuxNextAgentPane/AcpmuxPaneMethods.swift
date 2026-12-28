@@ -228,10 +228,60 @@ nonisolated enum AcpmuxPaneMethods {
     /// A JSON-RPC id (number or string) as raw JSON.
     static func rawID(_ value: Any) -> String? {
         if let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() { return number.stringValue }
-        if let string = value as? String,
-           let data = try? JSONSerialization.data(withJSONObject: [string]) {
-            return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
-        }
+        if let string = value as? String { return encodeJSONString(string) }
         return nil
+    }
+
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+
+    private static func encodeJSONString(_ string: String) -> String {
+        var string = string
+        return string.withUTF8 { bytes in
+            let n = bytes.count
+            guard let base = bytes.baseAddress else { return "\"\"" }
+            var firstEscape = -1
+            for i in 0..<n {
+                let b = base[i]
+                if b < 0x20 || b == 0x22 || b == 0x2F || b == 0x5C {
+                    firstEscape = i
+                    break
+                }
+            }
+            if firstEscape < 0 {
+                return String(unsafeUninitializedCapacity: n + 2) { dst in
+                    guard let out = dst.baseAddress else { return 0 }
+                    out[0] = 0x22
+                    if n > 0 { (out + 1).initialize(from: base, count: n) }
+                    out[n + 1] = 0x22
+                    return n + 2
+                }
+            }
+            var out: [UInt8] = []
+            out.reserveCapacity(n + 8)
+            out.append(0x22)
+            var chunkStart = 0
+            for i in firstEscape..<n {
+                let b = base[i]
+                if b >= 0x20 && b != 0x22 && b != 0x2F && b != 0x5C { continue }
+                if i > chunkStart { out.append(contentsOf: UnsafeBufferPointer(start: base + chunkStart, count: i - chunkStart)) }
+                out.append(0x5C)
+                switch b {
+                case 0x22, 0x2F, 0x5C: out.append(b)
+                case 0x08: out.append(0x62)
+                case 0x09: out.append(0x74)
+                case 0x0A: out.append(0x6E)
+                case 0x0C: out.append(0x66)
+                case 0x0D: out.append(0x72)
+                default:
+                    out.append(0x75); out.append(0x30); out.append(0x30)
+                    out.append(hexDigits[Int(b >> 4)])
+                    out.append(hexDigits[Int(b & 0x0F)])
+                }
+                chunkStart = i + 1
+            }
+            if chunkStart < n { out.append(contentsOf: UnsafeBufferPointer(start: base + chunkStart, count: n - chunkStart)) }
+            out.append(0x22)
+            return String(decoding: out, as: UTF8.self)
+        }
     }
 }

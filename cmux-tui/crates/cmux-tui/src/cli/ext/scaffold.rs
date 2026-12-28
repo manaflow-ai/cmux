@@ -44,155 +44,85 @@ pub(super) fn pending(kind: &str) -> Option<String> {
     })
 }
 
-/// A view kind's design defaults: how the scene should look, so what a model builds from the
-/// template keeps the app's look (templates/common/DESIGN.md).
-static DESIGN_BODY: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("templates/common/DESIGN.md"));
-const DESIGN: (&str, &cmux_embed::PackedStr) = ("DESIGN.md", &DESIGN_BODY);
+/// All scaffold templates and vendored SDK sources solid-packed into a single zstd-19 bundle.
+static ASSETS: cmux_embed::PackedFiles = cmux_embed::packed_files!([
+    ("common/DESIGN.md", include_str!("templates/common/DESIGN.md")),
+    ("common/README.md", include_str!("templates/common/README.md")),
+    ("common/.gitignore", include_str!("templates/common/gitignore")),
+    ("common/package.json", include_str!("templates/common/package.json")),
+    ("common/tsconfig.json", include_str!("templates/common/tsconfig.json")),
+    ("section/cmux-app.json", include_str!("templates/section/cmux-app.json")),
+    ("section/src/main.ts", include_str!("templates/section/src/main.ts")),
+    ("section/dist/main.js", include_str!("templates/section/dist/main.js")),
+    ("pane/cmux-app.json", include_str!("templates/pane/cmux-app.json")),
+    ("pane/src/main.ts", include_str!("templates/pane/src/main.ts")),
+    ("pane/dist/main.js", include_str!("templates/pane/dist/main.js")),
+    ("session-info/cmux-app.json", include_str!("templates/session-info/cmux-app.json")),
+    ("session-info/src/main.ts", include_str!("templates/session-info/src/main.ts")),
+    ("session-info/dist/main.js", include_str!("templates/session-info/dist/main.js")),
+    ("newtab/cmux-app.json", include_str!("templates/newtab/cmux-app.json")),
+    ("newtab/src/main.ts", include_str!("templates/newtab/src/main.ts")),
+    ("newtab/dist/main.js", include_str!("templates/newtab/dist/main.js")),
+    ("widget/cmux-app.json", include_str!("templates/widget/cmux-app.json")),
+    ("widget/src/main.ts", include_str!("templates/widget/src/main.ts")),
+    ("widget/dist/main.js", include_str!("templates/widget/dist/main.js")),
+    ("command/cmux-app.json", include_str!("templates/command/cmux-app.json")),
+    ("command/catalog.json", include_str!("templates/command/catalog.json")),
+    ("command/src/main.ts", include_str!("templates/command/src/main.ts")),
+    ("command/dist/main.js", include_str!("templates/command/dist/main.js")),
+    ("sdk/src/widget.ts", include_str!("../../../../cmux-extension-sdk/typescript/src/widget.ts")),
+    ("sdk/src/design.ts", include_str!("../../../../cmux-extension-sdk/typescript/src/design.ts")),
+    ("sdk/src/index.ts", include_str!("../../../../cmux-extension-sdk/typescript/src/index.ts")),
+    ("sdk/src/tokens.ts", include_str!("../../../../cmux-extension-sdk/typescript/src/tokens.ts")),
+    ("sdk/package.json", include_str!("../../../../cmux-extension-sdk/typescript/package.json")),
+    ("sdk/README.md", include_str!("../../../../cmux-extension-sdk/README.md")),
+    ("sdk/tables/events.json", include_str!("../../../../cmux-app-host/schema/v2/events.json")),
+]);
 
-/// What the README says of DESIGN.md, in a view kind's file list.
+const DESIGN: (&str, &str) = ("DESIGN.md", "common/DESIGN.md");
+/// The extra README bullet naming DESIGN.md, in a view kind's file list.
 const DESIGN_LINE: &str = "\n- `DESIGN.md`: how the view should look (the shape of a view, tones, fonts, symbols). Read it\n  before you change `src/main.ts`; the template already follows it.";
 
-static SECTION: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-app.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/section/cmux-app.json"));
-        &PACKED
-    }),
-    ("src/main.ts", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/section/src/main.ts"));
-        &PACKED
-    }),
-    ("dist/main.js", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/section/dist/main.js"));
-        &PACKED
-    }),
+const SECTION: &[(&str, &str)] = &[
+    ("cmux-app.json", "section/cmux-app.json"),
+    ("src/main.ts", "section/src/main.ts"),
+    ("dist/main.js", "section/dist/main.js"),
     DESIGN,
 ];
-
-static PANE: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-app.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/pane/cmux-app.json"));
-        &PACKED
-    }),
-    ("src/main.ts", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/pane/src/main.ts"));
-        &PACKED
-    }),
-    ("dist/main.js", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/pane/dist/main.js"));
-        &PACKED
-    }),
+const PANE: &[(&str, &str)] = &[
+    ("cmux-app.json", "pane/cmux-app.json"),
+    ("src/main.ts", "pane/src/main.ts"),
+    ("dist/main.js", "pane/dist/main.js"),
     DESIGN,
 ];
-
-static SESSION_INFO: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-app.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/session-info/cmux-app.json"));
-        &PACKED
-    }),
-    ("src/main.ts", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/session-info/src/main.ts"));
-        &PACKED
-    }),
-    ("dist/main.js", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/session-info/dist/main.js"));
-        &PACKED
-    }),
+const SESSION_INFO: &[(&str, &str)] = &[
+    ("cmux-app.json", "session-info/cmux-app.json"),
+    ("src/main.ts", "session-info/src/main.ts"),
+    ("dist/main.js", "session-info/dist/main.js"),
     DESIGN,
 ];
-
-static NEWTAB: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-app.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/newtab/cmux-app.json"));
-        &PACKED
-    }),
-    ("src/main.ts", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/newtab/src/main.ts"));
-        &PACKED
-    }),
-    ("dist/main.js", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/newtab/dist/main.js"));
-        &PACKED
-    }),
+const NEWTAB: &[(&str, &str)] = &[
+    ("cmux-app.json", "newtab/cmux-app.json"),
+    ("src/main.ts", "newtab/src/main.ts"),
+    ("dist/main.js", "newtab/dist/main.js"),
     DESIGN,
 ];
-
-static WIDGET: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-app.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/widget/cmux-app.json"));
-        &PACKED
-    }),
-    ("src/main.ts", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/widget/src/main.ts"));
-        &PACKED
-    }),
-    ("dist/main.js", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/widget/dist/main.js"));
-        &PACKED
-    }),
+const WIDGET: &[(&str, &str)] = &[
+    ("cmux-app.json", "widget/cmux-app.json"),
+    ("src/main.ts", "widget/src/main.ts"),
+    ("dist/main.js", "widget/dist/main.js"),
 ];
-
-static COMMAND: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("cmux-app.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/command/cmux-app.json"));
-        &PACKED
-    }),
-    ("catalog.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/command/catalog.json"));
-        &PACKED
-    }),
-    ("src/main.ts", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/command/src/main.ts"));
-        &PACKED
-    }),
-    ("dist/main.js", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/command/dist/main.js"));
-        &PACKED
-    }),
+const COMMAND: &[(&str, &str)] = &[
+    ("cmux-app.json", "command/cmux-app.json"),
+    ("catalog.json", "command/catalog.json"),
+    ("src/main.ts", "command/src/main.ts"),
+    ("dist/main.js", "command/dist/main.js"),
 ];
-
-/// Every kind's project files around the code.
-static COMMON: &[(&str, &cmux_embed::PackedStr)] = &[
-    ("README.md", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/common/README.md"));
-        &PACKED
-    }),
-    // Stored without its dot, so it does not apply to the templates folder.
-    (".gitignore", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/common/gitignore"));
-        &PACKED
-    }),
-    ("package.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/common/package.json"));
-        &PACKED
-    }),
-    ("tsconfig.json", {
-        static PACKED: cmux_embed::PackedStr =
-            cmux_embed::packed_str!(include_str!("templates/common/tsconfig.json"));
-        &PACKED
-    }),
+const COMMON: &[(&str, &str)] = &[
+    ("README.md", "common/README.md"),
+    (".gitignore", "common/.gitignore"),
+    ("package.json", "common/package.json"),
+    ("tsconfig.json", "common/tsconfig.json"),
 ];
 
 /// The types `src/main.ts` and the SDK reference: the generated app global
@@ -202,23 +132,6 @@ fn types() -> &'static str {
     cmux_app_manifest::capabilities::APP_TYPES.get()
 }
 
-/// The public SDK as this binary was built with it.
-/// The widget place and its layout helpers (`index.ts` re-exports them).
-static SDK_WIDGET: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
-    "../../../../cmux-extension-sdk/typescript/src/widget.ts"
-));
-/// Design systems: cmux's as data, `defineDesign` and the viewer (`index.ts` re-exports them).
-static SDK_DESIGN: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
-    "../../../../cmux-extension-sdk/typescript/src/design.ts"
-));
-static SDK_INDEX: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../cmux-extension-sdk/typescript/src/index.ts"));
-static SDK_PACKAGE: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../cmux-extension-sdk/typescript/package.json"));
-static SDK_README: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../cmux-extension-sdk/README.md"));
-static SDK_EVENTS: cmux_embed::PackedStr =
-    cmux_embed::packed_str!(include_str!("../../../../cmux-app-host/schema/v2/events.json"));
 /// The scope table, whose `apiVersion` is the SDK's `API_VERSION`.
 static SDK_SCOPES: &cmux_embed::PackedStr = &cmux_app_manifest::capabilities::SCOPES_JSON;
 
@@ -233,17 +146,16 @@ const SDK_PATHS: &[(&str, &str)] = &[
 
 /// `sdk/`: the SDK's files with its imports pointed at the copied tables.
 pub(super) fn runtime_sdk_files() -> Vec<(&'static str, String)> {
+    let blob = ASSETS.inflate_blob();
+    let get = |key: &str| ASSETS.slice(&blob, key).unwrap_or_default().to_owned();
     let index =
-        SDK_PATHS.iter().fold(SDK_INDEX.inflate(), |text, (from, to)| text.replace(from, to));
-    static SDK_TOKENS: cmux_embed::PackedStr = cmux_embed::packed_str!(include_str!(
-        "../../../../cmux-extension-sdk/typescript/src/tokens.ts"
-    ));
+        SDK_PATHS.iter().fold(get("sdk/src/index.ts"), |text, (from, to)| text.replace(from, to));
     vec![
         ("sdk/src/index.ts", index),
-        ("sdk/src/widget.ts", SDK_WIDGET.inflate()),
-        ("sdk/src/design.ts", SDK_DESIGN.inflate()),
-        ("sdk/src/tokens.ts", SDK_TOKENS.inflate()),
-        ("sdk/tables/events.json", SDK_EVENTS.inflate()),
+        ("sdk/src/widget.ts", get("sdk/src/widget.ts")),
+        ("sdk/src/design.ts", get("sdk/src/design.ts")),
+        ("sdk/src/tokens.ts", get("sdk/src/tokens.ts")),
+        ("sdk/tables/events.json", get("sdk/tables/events.json")),
         ("sdk/tables/scopes.json", SDK_SCOPES.inflate()),
     ]
 }
@@ -379,11 +291,21 @@ pub(super) fn files_for(
             .replace("{{NS}}", &namespace)
             .replace(&local_id_line, &id_line)
     };
-    let mut out: Vec<(&'static str, String)> =
-        templates.iter().chain(COMMON).map(|(path, text)| (*path, fill(&text.inflate()))).collect();
+    let blob = ASSETS.inflate_blob();
+    let mut out: Vec<(&'static str, String)> = templates
+        .iter()
+        .chain(COMMON)
+        .map(|(path, key)| (*path, fill(ASSETS.slice(&blob, key).unwrap_or_default())))
+        .collect();
     out.push(("cmux-app.d.ts", types().to_owned()));
-    out.push(("sdk/package.json", SDK_PACKAGE.inflate()));
-    out.push(("sdk/README.md", SDK_README.inflate()));
+    out.push((
+        "sdk/package.json",
+        ASSETS.slice(&blob, "sdk/package.json").unwrap_or_default().to_owned(),
+    ));
+    out.push((
+        "sdk/README.md",
+        ASSETS.slice(&blob, "sdk/README.md").unwrap_or_default().to_owned(),
+    ));
     out.extend(runtime_sdk_files());
     Some(out)
 }

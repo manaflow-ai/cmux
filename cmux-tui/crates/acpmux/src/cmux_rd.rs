@@ -14,6 +14,7 @@
 //!   ([`spawn_at_daemon_start`]), waits for a join that completes while the daemon runs, logs
 //!   an error and tries again at the next start.
 
+use crate::block_on::BlockOnErased as _;
 use std::future::Future;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -326,7 +327,7 @@ pub fn spawn_at_daemon_start(home: PathBuf) {
         };
         loop {
             let place = here(&home);
-            match runtime.block_on(ensure(&place, &PIN, &Live)) {
+            match runtime.block_on_erased(ensure(&place, &PIN, &Live)) {
                 Ok(Outcome::NotJoined) => std::thread::sleep(JOIN_RECHECK),
                 Ok(outcome) => {
                     tracing::info!(?outcome, version = PIN.version, "cmux-rd linux host");

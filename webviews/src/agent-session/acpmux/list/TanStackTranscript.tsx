@@ -1408,7 +1408,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         if (stackTracker.setToggled(on)) setRoomTick((n) => n + 1);
       },
     }),
-    [stackTracker],
+    [stackTracker, setRoomTick],
   );
   useTrayToggle(dock, trayView);
   const rawPlannedTail =
@@ -1750,7 +1750,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
             : captureReadingAnchor(el);
       }
     },
-    [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor, captureReadingAnchorFromLayout],
+    [
+      stopListGlide,
+      clearClampRetry,
+      virtualApi,
+      updateFollowing,
+      captureReadingAnchor,
+      captureReadingAnchorFromLayout,
+      setSendTopState,
+    ],
   );
 
   const declareMove = useListLayoutWatch(scroller, { rows, working });
@@ -1789,7 +1797,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       const sid = lastSessionRef.current;
       setFootHoldState((prev) => (prev && prev.session === sid ? prev : { session: sid, room }));
     }
-  }, []);
+  }, [setFootHoldState]);
 
   const clearLiveTailSettle = useCallback(() => {
     if (liveTailSettleTimerRef.current !== undefined) {
@@ -1813,7 +1821,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       },
       Math.max(MOTION_MS.large, FOLD_HOLD_MIN_MS),
     );
-  }, [clearLiveTailSettle]);
+  }, [clearLiveTailSettle, setLiveTailState]);
 
   const holdLiveTailForDisclosure = useCallback(() => {
     if (liveTailFloorRef.current <= 0) return;
@@ -1822,7 +1830,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     setLiveTailState((prev) =>
       prev.session === sid && prev.floor > 0 && !prev.settling ? { ...prev, settling: true } : prev,
     );
-  }, [armLiveTailSettle]);
+  }, [armLiveTailSettle, setLiveTailState]);
 
   const prepareDisclosureClose = useCallback(
     (el: HTMLElement, header: HTMLElement | null) => {
@@ -1855,7 +1863,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       captureDisclosureAnchor(header);
     },
-    [freezeFootRoomForDisclosure, virtualApi, armLiveTailSettle, captureDisclosureAnchor],
+    [freezeFootRoomForDisclosure, virtualApi, armLiveTailSettle, captureDisclosureAnchor, setLiveTailState],
   );
 
   // Unified `ANCHORED_COLLAPSE_EVENT` handler (installed in `useLayoutEffect` so it is active from
@@ -3075,6 +3083,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       updateFollowing,
       clearLiveTailSettle,
       captureReadingAnchor,
+      setSendTopState,
+      setLiveTailState,
+      setTailRoomState,
+      setRoomTick,
+      setFootHoldState,
     ],
   );
 
@@ -3421,6 +3434,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       adapter,
       applySubpixelLift,
       clearLiveTailSettle,
+      setLiveTailState,
+      setSendTopState,
     ],
   );
 
@@ -3517,7 +3532,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       setRoomTick((n) => n + 1);
     });
     return true;
-  }, [stackTracker, stopFollowing]);
+  }, [stackTracker, stopFollowing, setRoomTick]);
   const inputHandlersRef = useRef({
     stopFollowing,
     stopListGlide,

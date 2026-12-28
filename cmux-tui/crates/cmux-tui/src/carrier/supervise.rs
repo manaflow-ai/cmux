@@ -61,6 +61,7 @@
 //!   are read as a child's, SIGTERM is its stop signal and SIGKILL aborts the
 //!   task (code 137). Every line above is the same either way.
 
+use crate::block_on::BlockOnErased as _;
 use std::collections::{HashMap, VecDeque};
 use std::fs::OpenOptions;
 use std::os::fd::OwnedFd;
@@ -215,7 +216,7 @@ pub(super) fn run(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     let config = Config::serve(exe, &machine, &socket);
-    let code = runtime.block_on(async move {
+    let code = runtime.block_on_erased(async move {
         let (lines, app) = mpsc::unbounded_channel();
         let stdin = Scope::new("carrier supervise stdin");
         stdin.spawn_until_cancelled("app lines", async move {

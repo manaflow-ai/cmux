@@ -52,7 +52,7 @@ impl Flush {
         });
         let mut served = self.served.clone();
         // An ended fan-out drops its end: the wait returns at once.
-        let _ = tokio::time::timeout(FLUSH_BOUND, served.wait_for(|n| *n >= ask)).await;
+        let _ = crate::timeout(FLUSH_BOUND, served.wait_for(|n| *n >= ask)).await;
     }
 }
 

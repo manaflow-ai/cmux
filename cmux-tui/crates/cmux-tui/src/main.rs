@@ -33,6 +33,7 @@ mod app;
 #[cfg(unix)]
 mod app_identity;
 mod attention;
+mod block_on;
 mod browser_input;
 #[cfg(unix)]
 mod build_adopt;
@@ -49,7 +50,6 @@ mod client_log;
 mod cloud_conversations_backend;
 #[cfg(unix)]
 mod cloud_environment;
-#[cfg(unix)]
 #[cfg(unix)]
 mod codex_wrapper;
 #[cfg(not(target_os = "macos"))]
