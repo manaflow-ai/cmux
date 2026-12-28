@@ -330,7 +330,7 @@ export function TimelineRunBoard({
   }, [state]);
 
   useEffect(() => {
-    if (!client || activeClient.current === client) return;
+    if (!client || (activeClient.current === client && session.current?.runId === snapshot.id)) return;
     activeClient.current = client;
     session.current = new RunBoardApiSession(snapshot.id, client);
   }, [client, snapshot.id]);
@@ -340,20 +340,36 @@ export function TimelineRunBoard({
   // decisions like that should be just done"). Only a failure that lasts the deadline shows one
   // quiet line. With no client and no `recovered` fixture there is nothing to replay.
   const [replaying, setReplaying] = useState(false);
+  const mountedRef = useRef(true);
+  const replayingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const replay = useCallback(async () => {
     if (!client) {
       if (recovered) dispatch({ type: "receive", snapshot: recovered });
       return;
     }
+    const activeSession = session.current;
+    if (!activeSession || replayingRef.current) return;
+    replayingRef.current = true;
     setReplaying(true);
-    await Promise.resolve(session.current?.snapshotAndReplay())
+    await Promise.resolve(activeSession.snapshotAndReplay())
       .then((next) => {
-        if (next) dispatch({ type: "receive", snapshot: next });
+        if (next && mountedRef.current && session.current === activeSession) {
+          dispatch({ type: "receive", snapshot: next });
+        }
       })
       .catch(() => {
         // Asked again on its own while the board stays disconnected.
       })
-      .finally(() => setReplaying(false));
+      .finally(() => {
+        replayingRef.current = false;
+        if (mountedRef.current) setReplaying(false);
+      });
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void replay(), {
     busy: replaying,
@@ -361,13 +377,26 @@ export function TimelineRunBoard({
 
   useEffect(() => {
     if (!client || disconnected || !session.current || pollMs <= 0) return;
-    return startVisibleInterval(() => {
-      void session.current
-        ?.replay(stateRef.current.snapshot)
-        .then((next) => dispatch({ type: "receive", snapshot: next }))
-        .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+    let active = true;
+    const stop = startVisibleInterval(() => {
+      const currentSession = session.current;
+      if (!currentSession) return;
+      void currentSession
+        .replay(stateRef.current.snapshot)
+        .then((next) => {
+          if (active && session.current === currentSession) dispatch({ type: "receive", snapshot: next });
+        })
+        .catch((cause) => {
+          if (active && session.current === currentSession) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+          }
+        });
     }, pollMs);
-  }, [client, disconnected, pollMs]);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [client, disconnected, pollMs, snapshot.id]);
 
   const attempt = selectedAttempt(state);
   const events = useMemo(() => (attempt ? eventsFor(attempt) : []), [attempt]);

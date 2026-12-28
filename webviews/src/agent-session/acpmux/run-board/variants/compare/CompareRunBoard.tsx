@@ -280,6 +280,14 @@ export function CompareRunBoard({
   // and replay" button: a replay is a read with no cost (Leo, 2026-11-22: "vacuous decisions like
   // that should be just done"). Only a failure that lasts the deadline shows one quiet line.
   const [replaying, setReplaying] = useState(false);
+  const mountedRef = useRef(true);
+  const replayingRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const reconnect = useCallback(async () => {
     if (!client) {
       if (!recovered) return;
@@ -289,11 +297,13 @@ export function CompareRunBoard({
       return;
     }
     const session = apiSession.current;
-    if (!session) return;
+    if (!session || replayingRef.current) return;
+    replayingRef.current = true;
     setReplaying(true);
     await session
       .snapshotAndReplay()
       .then((next) => {
+        if (!mountedRef.current || apiSession.current !== session) return;
         dispatch({ type: "receive", snapshot: next });
         setReplayComplete(true);
         setActionReceipt(`Replayed through event ${next.cursor}.`);
@@ -301,14 +311,17 @@ export function CompareRunBoard({
       .catch(() => {
         // Asked again on its own while the board stays offline.
       })
-      .finally(() => setReplaying(false));
+      .finally(() => {
+        replayingRef.current = false;
+        if (mountedRef.current) setReplaying(false);
+      });
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void reconnect(), {
     busy: replaying,
   });
 
   useEffect(() => {
-    if (!client || apiClient.current === client) return;
+    if (!client || (apiClient.current === client && apiSession.current?.runId === snapshot.id)) return;
     apiClient.current = client;
     apiSession.current = new RunBoardApiSession(snapshot.id, client);
   }, [client, snapshot.id]);
