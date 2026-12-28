@@ -40,5 +40,12 @@
     "superseded": false,
     "unjudged": false
   },
-  "rollback": null
+  "rollback": null,
+  "rollback_boots": {
+    "52298091764": {
+      "image": "cloud-native-auto-03b684e7-52288778418-1",
+      "ok": true,
+      "at": "2026-12-28T12:59:52Z"
+    }
+  }
 }
