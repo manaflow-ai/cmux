@@ -11,6 +11,11 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 from runs_on_labels import disallowed_labels, linux_runner_values
+import multiprocessing
+import os
+import threading
+import time
+import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -714,7 +719,92 @@ def load_tests(loader, tests, pattern):
     return tests
 
 
-if __name__ == "__main__":
-    import unittest
+def _available_cpus():
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        raw = Path("/sys/fs/cgroup/cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(raw) == 2 and raw[0] != "max":
+            quota, period = int(raw[0]), int(raw[1])
+            if quota > 0 and period > 0:
+                cpus = min(cpus, max(1, (quota + period - 1) // period))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
 
+
+def _run_one_parallel_fn(fn_name):
+    fn = globals()[fn_name]
+    suite = unittest.TestSuite([unittest.FunctionTestCase(fn)])
+    result = unittest.TestResult()
+    suite.run(result)
+    return (
+        result.testsRun,
+        [(str(t), err) for t, err in result.failures],
+        [(str(t), err) for t, err in result.errors],
+        len(result.skipped),
+        len(result.expectedFailures),
+        len(result.unexpectedSuccesses),
+    )
+
+
+def _run_parallel_main():
+    t0 = time.monotonic()
+    work = sorted(
+        n for n, f in globals().items()
+        if n.startswith("test_") and callable(f) and not isinstance(f, type)
+    )
+    workers = min(len(work), min(_available_cpus(), 8))
+    if workers < 2:
+        unittest.main()
+        return 0
+    total_run = 0
+    all_failures = []
+    all_errors = []
+    total_skipped = 0
+    total_xfail = 0
+    total_xpass = 0
+    ctx = multiprocessing.get_context("fork")
+    pool = ctx.Pool(processes=workers)
+    try:
+        for ran, fails, errs, sk, xf, xp in pool.imap_unordered(_run_one_parallel_fn, work, chunksize=1):
+            total_run += ran
+            all_failures.extend(fails)
+            all_errors.extend(errs)
+            total_skipped += sk
+            total_xfail += xf
+            total_xpass += xp
+    except BaseException:
+        pool.terminate()
+        pool.join()  # bounded: fork workers run finite test functions
+        raise
+    else:
+        pool.close()
+        pool.join()  # bounded: fork workers run finite test functions
+    elapsed = time.monotonic() - t0
+    out = sys.stderr
+    for desc, err in sorted(all_errors, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nERROR: " + desc + "\n" + "-" * 70 + "\n" + err + ("" if err.endswith("\n") else "\n"))
+    for desc, err in sorted(all_failures, key=lambda kv: kv[0]):
+        out.write("=" * 70 + "\nFAIL: " + desc + "\n" + "-" * 70 + "\n" + err + ("" if err.endswith("\n") else "\n"))
+    out.write("-" * 70 + f"\nRan {total_run} test{'' if total_run == 1 else 's'} in {elapsed:.3f}s\n\n")
+    ok = not all_failures and not all_errors and not total_xpass
+    out.write("OK\n" if ok else f"FAILED (failures={len(all_failures)}, errors={len(all_errors)})\n")
+    out.flush()
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    if (
+        unittest.main is unittest.TestProgram
+        and set(sys.argv[1:]).issubset({"-v", "--verbose"})
+        and os.environ.get("TEST_TUI_FOCUSED_FILTER_GUARD_SERIAL") != "1"
+        and _available_cpus() > 1
+        and threading.active_count() == 1
+        and not multiprocessing.current_process().daemon
+        and "fork" in multiprocessing.get_all_start_methods()
+    ):
+        sys.exit(_run_parallel_main())
     unittest.main()
