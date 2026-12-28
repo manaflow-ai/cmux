@@ -6,15 +6,141 @@
 //! where a reader says so (AutoCloud, the resume offer).
 
 use std::cell::Cell;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use serde::de::{
+    self, Deserialize, DeserializeOwned, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde_json::Value;
 
 /// Environment variable that names another settings file, as in the app
 /// (`CmuxConfigFile.overrideKey`), so test launches never read the user's.
 pub const CONFIG_OVERRIDE: &str = "CMUX_NEXT_CONFIG_FILE";
+
+/// Parses JSON directly first (zero extra copy when the file has no comments
+/// or trailing commas), falling back to `strip_jsonc` only on JSONC syntax.
+fn parse_jsonc<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+    serde_json::from_str(text).or_else(|_| serde_json::from_str(&strip_jsonc(text)))
+}
+
+/// Zero-copy JSON object key: borrows directly from the input `&str` when
+/// unescaped, allocating only if the key contains JSON escape sequences.
+struct BorrowedKey<'de>(std::borrow::Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for BorrowedKey<'de> {
+    #[inline]
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = BorrowedKey<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object key")
+            }
+            #[inline]
+            fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(BorrowedKey(std::borrow::Cow::Borrowed(v)))
+            }
+            #[inline]
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(BorrowedKey(std::borrow::Cow::Owned(v.to_owned())))
+            }
+            #[inline]
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(BorrowedKey(std::borrow::Cow::Owned(v)))
+            }
+        }
+        deserializer.deserialize_str(V)
+    }
+}
+
+/// Macro generating the non-map `Visitor` methods so a valid non-object JSON
+/// value (array, scalar, null) drains cleanly and returns `Default::default()`,
+/// matching `serde_json::from_str::<Value>(text).ok()` followed by `.get(...)`.
+macro_rules! ignore_non_map {
+    () => {
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(Self::Value::default())
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(Self::Value::default())
+        }
+    };
+}
+
+/// A tri/quad-state JSON boolean field that distinguishes missing, null, bool,
+/// and other valid JSON types without building a `Value` DOM.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OptBool {
+    #[default]
+    Missing,
+    Null,
+    Bool(bool),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for OptBool {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptBool;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<OptBool, E> {
+                Ok(OptBool::Bool(v))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<OptBool, E> {
+                Ok(OptBool::Null)
+            }
+            fn visit_none<E: de::Error>(self) -> Result<OptBool, E> {
+                Ok(OptBool::Null)
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<OptBool, E> {
+                Ok(OptBool::Other)
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<OptBool, E> {
+                Ok(OptBool::Other)
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<OptBool, E> {
+                Ok(OptBool::Other)
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<OptBool, E> {
+                Ok(OptBool::Other)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<OptBool, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptBool::Other)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<OptBool, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptBool::Other)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
 
 /// The app's settings file (`CmuxConfigFile.defaultURL`), under the home:
 /// `.config/cmux/cmux-next.json`, in `.config/cmux-next/` on macOS
@@ -87,21 +213,126 @@ struct CachedPlacement {
 /// So a creation only stats the file while it does not change.
 static CACHE: Mutex<Option<CachedPlacement>> = Mutex::new(None);
 
+#[derive(Default)]
+struct PlacementField(NewWorkspacePlacement);
+
+impl<'de> Deserialize<'de> for PlacementField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = PlacementField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<PlacementField, E> {
+                Ok(PlacementField(match s {
+                    "top" => NewWorkspacePlacement::Top,
+                    "afterCurrent" => NewWorkspacePlacement::AfterCurrent,
+                    "bottom" => NewWorkspacePlacement::Bottom,
+                    _ => NewWorkspacePlacement::default(),
+                }))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<PlacementField, E> {
+                Ok(PlacementField::default())
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<PlacementField, E> {
+                Ok(PlacementField::default())
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<PlacementField, E> {
+                Ok(PlacementField::default())
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<PlacementField, E> {
+                Ok(PlacementField::default())
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<PlacementField, E> {
+                Ok(PlacementField::default())
+            }
+            fn visit_none<E: de::Error>(self) -> Result<PlacementField, E> {
+                Ok(PlacementField::default())
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<PlacementField, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(PlacementField::default())
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PlacementField, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(PlacementField::default())
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct WorkspacesSection {
+    new_placement: NewWorkspacePlacement,
+}
+
+impl<'de> Deserialize<'de> for WorkspacesSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = WorkspacesSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("workspaces object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<WorkspacesSection, A::Error> {
+                let mut out = WorkspacesSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "newPlacement" {
+                        out.new_placement = map.next_value::<PlacementField>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct PlacementDoc {
+    placement: NewWorkspacePlacement,
+}
+
+impl<'de> Deserialize<'de> for PlacementDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = PlacementDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<PlacementDoc, A::Error> {
+                let mut out = PlacementDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "workspaces" {
+                        out.placement = map.next_value::<WorkspacesSection>()?.new_placement;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 impl NewWorkspacePlacement {
     /// The value in settings text `text`. A missing key, a value the app does
     /// not know and a file that does not parse give the default, as in the
     /// app (which reports the bad value as a diagnostic).
     pub fn from_config_text(text: &str) -> Self {
         let text = text.trim_start_matches('\u{feff}');
-        let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
-            return Self::default();
-        };
-        match document.pointer("/workspaces/newPlacement").and_then(Value::as_str) {
-            Some("top") => Self::Top,
-            Some("afterCurrent") => Self::AfterCurrent,
-            Some("bottom") => Self::Bottom,
-            _ => Self::default(),
-        }
+        parse_jsonc::<PlacementDoc>(text).map_or_else(|_| Self::default(), |doc| doc.placement)
     }
 
     /// The value a `workspace.create {placement}` names (`top`,
@@ -171,6 +402,69 @@ impl Drop for ScopedPlacement {
     }
 }
 
+#[derive(Default)]
+struct ResumeAgentsSection {
+    resume_agents: OptBool,
+}
+
+impl<'de> Deserialize<'de> for ResumeAgentsSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ResumeAgentsSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("sessions object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<ResumeAgentsSection, A::Error> {
+                let mut out = ResumeAgentsSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "resumeAgents" {
+                        out.resume_agents = map.next_value()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct ResumeAgentsDoc {
+    resume_agents: OptBool,
+}
+
+impl<'de> Deserialize<'de> for ResumeAgentsDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ResumeAgentsDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ResumeAgentsDoc, A::Error> {
+                let mut out = ResumeAgentsDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "sessions" {
+                        out.resume_agents = map.next_value::<ResumeAgentsSection>()?.resume_agents;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 /// Settings-file `sessions.resumeAgents` ("Resume Agents After Restart"):
 /// whether a terminal respawned after its host died (a crash or reboot)
 /// runs its agent's resume (`claude --resume <id>`, `codex resume <id>`),
@@ -180,13 +474,100 @@ impl Drop for ScopedPlacement {
 /// boolean, gives `false`: the person's choice is unknown, so the resume is
 /// only shown, never run.
 pub fn resume_agents_from_config_text(text: &str) -> bool {
-    session_flag_from_config_text(text, "/sessions/resumeAgents")
+    if text.trim().is_empty() {
+        return true;
+    }
+    let Ok(doc) = parse_jsonc::<ResumeAgentsDoc>(text) else { return false };
+    match doc.resume_agents {
+        OptBool::Missing | OptBool::Null => true,
+        OptBool::Bool(on) => on,
+        OptBool::Other => false,
+    }
 }
 
 /// [`resume_agents_from_config_text`] of the settings file, read at each
 /// respawn (a change applies with no reload); on without a file.
 pub fn resume_agents() -> bool {
     session_flag(resume_agents_from_config_text)
+}
+
+#[derive(Default)]
+struct SessionsAskSection {
+    ask: OptBool,
+    never: Option<Value>,
+}
+
+impl<'de> Deserialize<'de> for SessionsAskSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = SessionsAskSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("sessions object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<SessionsAskSection, A::Error> {
+                let mut out = SessionsAskSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "askAgentResume" => out.ask = map.next_value()?,
+                        "agentResumeNeverAsk" => out.never = Some(map.next_value()?),
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct AgentResumeAskDoc {
+    flat_ask: OptBool,
+    nested_ask: OptBool,
+    flat_never: Option<Value>,
+    nested_never: Option<Value>,
+}
+
+impl<'de> Deserialize<'de> for AgentResumeAskDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = AgentResumeAskDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<AgentResumeAskDoc, A::Error> {
+                let mut out = AgentResumeAskDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        AGENT_RESUME_ASK_KEY => out.flat_ask = map.next_value()?,
+                        AGENT_RESUME_NEVER_KEY => out.flat_never = Some(map.next_value()?),
+                        "sessions" => {
+                            let sec = map.next_value::<SessionsAskSection>()?;
+                            out.nested_ask = sec.ask;
+                            out.nested_never = sec.never;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
 }
 
 /// Settings-file `sessions.askAgentResume` ("Offer Resume for Other Agents",
@@ -202,32 +583,26 @@ pub fn agent_resume_ask_from_config_text(text: &str, agent: &str) -> bool {
     if text.trim().is_empty() {
         return agent_resume_ask_applied(None, None, agent);
     }
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    let forms = |key: &str| {
-        [document.get(key), document.pointer(&format!("/{}", key.replace('.', "/")))]
-            .into_iter()
-            .flatten()
-            .filter(|value| !value.is_null())
-            .collect::<Vec<_>>()
-    };
+    let Ok(doc) = parse_jsonc::<AgentResumeAskDoc>(text) else { return false };
     // A `false` in either form wins, as the Settings switch and a hand edit can
     // each write one form.
-    let asks = forms(AGENT_RESUME_ASK_KEY);
-    let ask = match asks.iter().map(|value| value.as_bool()).collect::<Option<Vec<_>>>() {
-        None => Some(Value::Bool(false)),
-        Some(flags) if flags.is_empty() => None,
-        Some(flags) => Some(Value::Bool(flags.iter().all(|on| *on))),
+    let ask = match (doc.flat_ask, doc.nested_ask) {
+        (OptBool::Other, _) | (_, OptBool::Other) => Some(Value::Bool(false)),
+        (OptBool::Bool(false), _) | (_, OptBool::Bool(false)) => Some(Value::Bool(false)),
+        (OptBool::Bool(true), _) | (_, OptBool::Bool(true)) => Some(Value::Bool(true)),
+        _ => None,
     };
     // The never list is every agent either form names.
-    let nevers = forms(AGENT_RESUME_NEVER_KEY);
-    let never = if nevers.is_empty() {
-        None
-    } else if nevers.iter().all(|value| value.is_array()) {
-        Some(Value::Array(
-            nevers.iter().filter_map(|value| value.as_array()).flatten().cloned().collect(),
-        ))
-    } else {
-        Some(Value::String(String::new()))
+    let flat_never = doc.flat_never.filter(|v| !v.is_null());
+    let nested_never = doc.nested_never.filter(|v| !v.is_null());
+    let never = match (flat_never, nested_never) {
+        (None, None) => None,
+        (Some(Value::Array(mut a)), Some(Value::Array(b))) => {
+            a.extend(b);
+            Some(Value::Array(a))
+        }
+        (Some(Value::Array(a)), None) | (None, Some(Value::Array(a))) => Some(Value::Array(a)),
+        _ => Some(Value::String(String::new())),
     };
     agent_resume_ask_applied(ask, never, agent)
 }
@@ -266,18 +641,6 @@ pub fn agent_resume_ask(agent: &str) -> bool {
             agent_resume_ask_applied(None, None, agent)
         }
         Err(_) => false,
-    }
-}
-
-fn session_flag_from_config_text(text: &str, pointer: &str) -> bool {
-    if text.trim().is_empty() {
-        return true;
-    }
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else { return false };
-    match document.pointer(pointer) {
-        None | Some(Value::Null) => true,
-        Some(Value::Bool(on)) => *on,
-        Some(_) => false,
     }
 }
 
@@ -323,22 +686,144 @@ pub enum TailnetCarrier {
     On,
 }
 
+#[derive(Clone, Copy, Default)]
+enum CarrierValue {
+    #[default]
+    Missing,
+    Null,
+    DirectOnly,
+    On,
+    Other,
+}
+
+impl<'de> Deserialize<'de> for CarrierValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CarrierValue;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<CarrierValue, E> {
+                Ok(match s {
+                    "direct-only" | "direct_only" => CarrierValue::DirectOnly,
+                    "on" => CarrierValue::On,
+                    _ => CarrierValue::Other,
+                })
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<CarrierValue, E> {
+                Ok(CarrierValue::Null)
+            }
+            fn visit_none<E: de::Error>(self) -> Result<CarrierValue, E> {
+                Ok(CarrierValue::Null)
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<CarrierValue, E> {
+                Ok(CarrierValue::Other)
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<CarrierValue, E> {
+                Ok(CarrierValue::Other)
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<CarrierValue, E> {
+                Ok(CarrierValue::Other)
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<CarrierValue, E> {
+                Ok(CarrierValue::Other)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<CarrierValue, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(CarrierValue::Other)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<CarrierValue, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(CarrierValue::Other)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct TransportSection {
+    carrier: CarrierValue,
+}
+
+impl<'de> Deserialize<'de> for TransportSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = TransportSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("transport object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<TransportSection, A::Error> {
+                let mut out = TransportSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "tailnetCarrier" {
+                        out.carrier = map.next_value()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct TailnetCarrierDoc {
+    nested: CarrierValue,
+    flat: CarrierValue,
+}
+
+impl<'de> Deserialize<'de> for TailnetCarrierDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = TailnetCarrierDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<TailnetCarrierDoc, A::Error> {
+                let mut out = TailnetCarrierDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "transport" => out.nested = map.next_value::<TransportSection>()?.carrier,
+                        "transport.tailnetCarrier" => out.flat = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 /// Parse `transport.tailnetCarrier`, with an environment override for tests.
 pub fn tailnet_carrier_from_config_text(text: &str) -> TailnetCarrier {
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
+    let Ok(doc) = parse_jsonc::<TailnetCarrierDoc>(text) else {
         return TailnetCarrier::default();
     };
-    let value = document
-        .pointer("/transport/tailnetCarrier")
-        .or_else(|| document.get("transport.tailnetCarrier"));
-    match value {
-        None | Some(Value::Null) => TailnetCarrier::default(),
-        Some(Value::String(text)) if text == "direct-only" || text == "direct_only" => {
-            TailnetCarrier::DirectOnly
-        }
-        Some(Value::String(text)) if text == "on" => TailnetCarrier::On,
-        // "off", and anything not understood.
-        Some(_) => TailnetCarrier::Off,
+    let chosen = match doc.nested {
+        CarrierValue::Missing => doc.flat,
+        other => other,
+    };
+    match chosen {
+        CarrierValue::Missing | CarrierValue::Null | CarrierValue::Other => TailnetCarrier::Off,
+        CarrierValue::DirectOnly => TailnetCarrier::DirectOnly,
+        CarrierValue::On => TailnetCarrier::On,
     }
 }
 
@@ -364,22 +849,144 @@ pub fn tailnet_carrier() -> TailnetCarrier {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+enum UltraField {
+    #[default]
+    Other,
+    Off,
+    Auto,
+    Always,
+}
+
+impl<'de> Deserialize<'de> for UltraField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = UltraField;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<UltraField, E> {
+                Ok(match s {
+                    "off" => UltraField::Off,
+                    "always" => UltraField::Always,
+                    "auto" => UltraField::Auto,
+                    _ => UltraField::Other,
+                })
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<UltraField, E> {
+                Ok(UltraField::Other)
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<UltraField, E> {
+                Ok(UltraField::Other)
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<UltraField, E> {
+                Ok(UltraField::Other)
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<UltraField, E> {
+                Ok(UltraField::Other)
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<UltraField, E> {
+                Ok(UltraField::Other)
+            }
+            fn visit_none<E: de::Error>(self) -> Result<UltraField, E> {
+                Ok(UltraField::Other)
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<UltraField, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(UltraField::Other)
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<UltraField, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(UltraField::Other)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct RemoteUltraSection {
+    ultra: UltraField,
+    ultra_mode: OptBool,
+}
+
+impl<'de> Deserialize<'de> for RemoteUltraSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = RemoteUltraSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("remote object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<RemoteUltraSection, A::Error> {
+                let mut out = RemoteUltraSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "ultra" => out.ultra = map.next_value()?,
+                        "ultraMode" => out.ultra_mode = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct UltraDoc {
+    remote: RemoteUltraSection,
+}
+
+impl<'de> Deserialize<'de> for UltraDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = UltraDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<UltraDoc, A::Error> {
+                let mut out = UltraDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "remote" {
+                        out.remote = map.next_value()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 /// [`UltraConnection`] of a settings file: `remote.ultra` (`"off"`,
 /// `"auto"`, `"always"`); without it, the retired toggle `remote.ultraMode`
 /// set to `true` is Always. Anything else, and a file that does not parse,
 /// is the default, Auto.
 pub fn ultra_from_config_text(text: &str) -> UltraConnection {
-    let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
+    let Ok(doc) = parse_jsonc::<UltraDoc>(text) else {
         return UltraConnection::default();
     };
-    match document.pointer("/remote/ultra").and_then(Value::as_str) {
-        Some("off") => UltraConnection::Off,
-        Some("always") => UltraConnection::Always,
-        Some("auto") => UltraConnection::Auto,
-        _ if document.pointer("/remote/ultraMode").and_then(Value::as_bool) == Some(true) => {
+    match doc.remote.ultra {
+        UltraField::Off => UltraConnection::Off,
+        UltraField::Always => UltraConnection::Always,
+        UltraField::Auto => UltraConnection::Auto,
+        UltraField::Other if doc.remote.ultra_mode == OptBool::Bool(true) => {
             UltraConnection::Always
         }
-        _ => UltraConnection::default(),
+        UltraField::Other => UltraConnection::default(),
     }
 }
 
@@ -405,14 +1012,120 @@ pub const AGENT_SHARE_IDLE_MINUTES_DEFAULT: u64 = 15;
 /// The schema's range of `remote.agentShareIdleMinutes` (schemas/settings/source/machines.json).
 pub const AGENT_SHARE_IDLE_MINUTES_RANGE: std::ops::RangeInclusive<u64> = 1..=240;
 
+#[derive(Default)]
+struct OptU64(Option<u64>);
+
+impl<'de> Deserialize<'de> for OptU64 {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OptU64;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<OptU64, E> {
+                Ok(OptU64(Some(v)))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<OptU64, E> {
+                Ok(OptU64(u64::try_from(v).ok()))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<OptU64, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<OptU64, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<OptU64, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<OptU64, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_none<E: de::Error>(self) -> Result<OptU64, E> {
+                Ok(OptU64(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<OptU64, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptU64(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<OptU64, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptU64(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct RemoteShareIdleSection {
+    minutes: Option<u64>,
+}
+
+impl<'de> Deserialize<'de> for RemoteShareIdleSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = RemoteShareIdleSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("remote object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<RemoteShareIdleSection, A::Error> {
+                let mut out = RemoteShareIdleSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "agentShareIdleMinutes" {
+                        out.minutes = map.next_value::<OptU64>()?.0;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct ShareIdleDoc {
+    minutes: Option<u64>,
+}
+
+impl<'de> Deserialize<'de> for ShareIdleDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = ShareIdleDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ShareIdleDoc, A::Error> {
+                let mut out = ShareIdleDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "remote" {
+                        out.minutes = map.next_value::<RemoteShareIdleSection>()?.minutes;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
 /// `remote.agentShareIdleMinutes` of a settings file: a whole number in the schema's range;
 /// anything else, and a file that does not parse, is the default (15).
 pub fn agent_share_idle_minutes_from_config_text(text: &str) -> u64 {
-    serde_json::from_str::<Value>(&strip_jsonc(text))
+    parse_jsonc::<ShareIdleDoc>(text)
         .ok()
-        .and_then(|document| {
-            document.pointer("/remote/agentShareIdleMinutes").and_then(Value::as_u64)
-        })
+        .and_then(|doc| doc.minutes)
         .filter(|minutes| AGENT_SHARE_IDLE_MINUTES_RANGE.contains(minutes))
         .unwrap_or(AGENT_SHARE_IDLE_MINUTES_DEFAULT)
 }
@@ -447,9 +1160,33 @@ pub const LABS_AUTO_CLOUD_ENV: &str = "CMUX_LABS_AUTOCLOUD";
 
 /// [`LABS_AUTO_CLOUD_ENV`] of `value`: `Some` when it says on or off.
 pub fn labs_auto_cloud_env_value(value: Option<&str>) -> Option<bool> {
-    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("1" | "true" | "on" | "yes") => Some(true),
-        Some("0" | "false" | "off" | "no") => Some(false),
+    let v = value?.trim();
+    match v.len() {
+        1 => match v.as_bytes().first().copied() {
+            Some(b'1') => Some(true),
+            Some(b'0') => Some(false),
+            _ => None,
+        },
+        2 => {
+            if v.eq_ignore_ascii_case("on") {
+                Some(true)
+            } else if v.eq_ignore_ascii_case("no") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        3 => {
+            if v.eq_ignore_ascii_case("yes") {
+                Some(true)
+            } else if v.eq_ignore_ascii_case("off") {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        4 if v.eq_ignore_ascii_case("true") => Some(true),
+        5 if v.eq_ignore_ascii_case("false") => Some(false),
         _ => None,
     }
 }
@@ -468,8 +1205,77 @@ pub fn labs_auto_cloud_in(document: &Value) -> bool {
 fn labs_auto_cloud_value(document: &Value) -> Option<bool> {
     document
         .get(LABS_AUTO_CLOUD_KEY)
-        .or_else(|| document.pointer("/labs/autoCloud"))
+        .or_else(|| document.get("labs").and_then(|labs| labs.get("autoCloud")))
         .and_then(Value::as_bool)
+}
+
+#[derive(Default)]
+struct AutoCloudSection {
+    auto_cloud: OptBool,
+}
+
+impl<'de> Deserialize<'de> for AutoCloudSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = AutoCloudSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("section object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<AutoCloudSection, A::Error> {
+                let mut out = AutoCloudSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    if key.0.as_ref() == "autoCloud" {
+                        out.auto_cloud = map.next_value()?;
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct LabsAutoCloudDoc {
+    flat: OptBool,
+    nested: OptBool,
+}
+
+impl<'de> Deserialize<'de> for LabsAutoCloudDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LabsAutoCloudDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<LabsAutoCloudDoc, A::Error> {
+                let mut out = LabsAutoCloudDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        LABS_AUTO_CLOUD_KEY => out.flat = map.next_value()?,
+                        "labs" => out.nested = map.next_value::<AutoCloudSection>()?.auto_cloud,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
 }
 
 /// [`labs_auto_cloud_in`] of a settings file's text, under what an administrator set; a file that
@@ -479,12 +1285,54 @@ pub fn labs_auto_cloud_from_config_text(text: &str) -> bool {
         return on;
     }
     let text = text.trim_start_matches('\u{feff}');
-    let file = serde_json::from_str::<Value>(&strip_jsonc(text))
-        .ok()
-        .and_then(|document| labs_auto_cloud_value(&document))
-        .map(Value::Bool);
+    let file = parse_jsonc::<LabsAutoCloudDoc>(text).ok().and_then(|doc| {
+        let chosen = match doc.flat {
+            OptBool::Missing => doc.nested,
+            other => other,
+        };
+        match chosen {
+            OptBool::Bool(on) => Some(Value::Bool(on)),
+            _ => None,
+        }
+    });
     cmux_config::managed::applied_to(LABS_AUTO_CLOUD_KEY, file).as_ref().and_then(Value::as_bool)
         == Some(true)
+}
+
+#[derive(Default)]
+struct CloudAutoCloudDoc {
+    flat: OptBool,
+    nested: OptBool,
+}
+
+impl<'de> Deserialize<'de> for CloudAutoCloudDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CloudAutoCloudDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<CloudAutoCloudDoc, A::Error> {
+                let mut out = CloudAutoCloudDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        AUTO_CLOUD_KEY => out.flat = map.next_value()?,
+                        "cloud" => out.nested = map.next_value::<AutoCloudSection>()?.auto_cloud,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
 }
 
 /// `cloud.autoCloud` of a settings file, flat (`"cloud.autoCloud"`) or nested
@@ -497,9 +1345,15 @@ pub fn auto_cloud_from_config_text(text: &str) -> Option<bool> {
 
 fn auto_cloud_file_value(text: &str) -> Option<Value> {
     let text = text.trim_start_matches('\u{feff}');
-    let document = serde_json::from_str::<Value>(&strip_jsonc(text)).ok()?;
-    let flat = document.get(AUTO_CLOUD_KEY).and_then(Value::as_bool);
-    let nested = document.pointer("/cloud/autoCloud").and_then(Value::as_bool);
+    let doc = parse_jsonc::<CloudAutoCloudDoc>(text).ok()?;
+    let flat = match doc.flat {
+        OptBool::Bool(b) => Some(b),
+        _ => None,
+    };
+    let nested = match doc.nested {
+        OptBool::Bool(b) => Some(b),
+        _ => None,
+    };
     match (flat, nested) {
         (Some(false), _) | (_, Some(false)) => Some(Value::Bool(false)),
         (flat, nested) => flat.or(nested).map(Value::Bool),
@@ -546,6 +1400,100 @@ pub enum AgentsCmuxMcp {
     Off,
 }
 
+#[derive(Default)]
+struct AgentsMcpSection {
+    cmux_mcp: Option<Value>,
+    claude: OptBool,
+    codex: OptBool,
+}
+
+impl<'de> Deserialize<'de> for AgentsMcpSection {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = AgentsMcpSection;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("agents object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<AgentsMcpSection, A::Error> {
+                let mut out = AgentsMcpSection::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        "cmuxMcp" => out.cmux_mcp = Some(map.next_value()?),
+                        "cmuxMcpClaude" => out.claude = map.next_value()?,
+                        "cmuxMcpCodex" => out.codex = map.next_value()?,
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Default)]
+struct AgentsMcpDoc {
+    flat_mcp: Option<Value>,
+    nested_mcp: Option<Value>,
+    flat_claude: OptBool,
+    nested_claude: OptBool,
+    flat_codex: OptBool,
+    nested_codex: OptBool,
+}
+
+impl<'de> Deserialize<'de> for AgentsMcpDoc {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = AgentsMcpDoc;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("settings object")
+            }
+            ignore_non_map!();
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<AgentsMcpDoc, A::Error> {
+                let mut out = AgentsMcpDoc::default();
+                while let Some(key) = map.next_key::<BorrowedKey<'de>>()? {
+                    match key.0.as_ref() {
+                        AgentsCmuxMcp::KEY => out.flat_mcp = Some(map.next_value()?),
+                        "agents.cmuxMcpClaude" => out.flat_claude = map.next_value()?,
+                        "agents.cmuxMcpCodex" => out.flat_codex = map.next_value()?,
+                        "agents" => {
+                            let sec = map.next_value::<AgentsMcpSection>()?;
+                            out.nested_mcp = sec.cmux_mcp;
+                            out.nested_claude = sec.claude;
+                            out.nested_codex = sec.codex;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+impl AgentsMcpDoc {
+    fn mcp_file_value(self) -> Option<Value> {
+        if self.flat_mcp.as_ref().and_then(Value::as_str) == Some("off") {
+            return self.flat_mcp;
+        }
+        if self.nested_mcp.as_ref().and_then(Value::as_str) == Some("off") {
+            return self.nested_mcp;
+        }
+        self.flat_mcp.or(self.nested_mcp)
+    }
+}
+
 impl AgentsCmuxMcp {
     /// The dotted settings key.
     pub const KEY: &'static str = "agents.cmuxMcp";
@@ -556,19 +1504,9 @@ impl AgentsCmuxMcp {
     /// Only `"off"` is `Off`, and an `"off"` in either form wins over the
     /// other; a file that does not parse is `On`.
     pub fn from_config_text(text: &str) -> Self {
-        Self::applied(Self::file_value(text))
-    }
-
-    fn file_value(text: &str) -> Option<Value> {
         let text = text.trim_start_matches('\u{feff}');
-        let document = serde_json::from_str::<Value>(&strip_jsonc(text)).ok()?;
-        let flat = document.get(Self::KEY).cloned();
-        let nested = document.pointer("/agents/cmuxMcp").cloned();
-        let off = Value::String("off".into());
-        if flat.as_ref() == Some(&off) || nested.as_ref() == Some(&off) {
-            return Some(off);
-        }
-        flat.or(nested)
+        let file = parse_jsonc::<AgentsMcpDoc>(text).ok().and_then(AgentsMcpDoc::mcp_file_value);
+        Self::applied(file)
     }
 
     fn applied(file: Option<Value>) -> Self {
@@ -608,18 +1546,24 @@ impl AgentsCmuxMcp {
     /// switched that agent off (`false` at [`Self::agent_key`]); no value,
     /// `true` or anything else keeps the answer.
     pub fn from_config_text_for(text: &str, agent: &str) -> Self {
-        let choice = Self::from_config_text(text);
+        let text = text.trim_start_matches('\u{feff}');
+        let Ok(doc) = parse_jsonc::<AgentsMcpDoc>(text) else {
+            return Self::applied(None);
+        };
+        let (flat_agent, nested_agent) = match agent {
+            "claude" => (doc.flat_claude, doc.nested_claude),
+            "codex" => (doc.flat_codex, doc.nested_codex),
+            _ => (OptBool::Missing, OptBool::Missing),
+        };
+        let choice = Self::applied(doc.mcp_file_value());
         if choice != Self::On {
             return choice;
         }
-        let Some(key) = Self::agent_key(agent) else { return choice };
-        let text = text.trim_start_matches('\u{feff}');
-        let Ok(document) = serde_json::from_str::<Value>(&strip_jsonc(text)) else {
-            return choice;
+        let chosen = match flat_agent {
+            OptBool::Missing => nested_agent,
+            other => other,
         };
-        let pointer = format!("/{}", key.replace('.', "/"));
-        let value = document.get(key).or_else(|| document.pointer(&pointer));
-        if value.and_then(Value::as_bool) == Some(false) { Self::Off } else { choice }
+        if chosen == OptBool::Bool(false) { Self::Off } else { choice }
     }
 
     /// [`Self::from_config_text_for`] over the settings file at `path`.
