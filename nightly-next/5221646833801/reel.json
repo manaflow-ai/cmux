@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "build": "5221646833801",
+  "notes": "notes/5221646833801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90359,
+      "title": "perf(macos): off-main pageBusy/cookie/prompt/hosted-copy JSON & direct UTF-8 builders (wave 27)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90331,
+      "title": "perf[webviews]: fix 3 React Compiler regressions & 3 baseline bailouts [338 memo slots]",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90331/hv-fe015d61a1cc-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90318,
+      "title": "perf(cmux-focus-core): zero-alloc browser chord & decided-key lookups, single-alloc held-key formatting, and fast-path given-back delivery (Wave 41)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90349,
+      "title": "perf(webviews): wave 57 — memoize inspectorModel rows, share toolInputFields LRU, single-pass foldWorkflows, and zero-URLSearchParams sessionRefs",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
