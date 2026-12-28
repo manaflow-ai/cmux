@@ -113,6 +113,7 @@ export function useBesideStack(
     };
     const doc = dock.ownerDocument;
     let lastSeeThrough: boolean | undefined;
+    let lastMaskRequired: boolean | undefined;
     let dirtyWhileHidden = false;
     let frame = 0;
     const writtenVars: (string | undefined)[] = [undefined, undefined, undefined];
@@ -239,6 +240,12 @@ export function useBesideStack(
       if (seeThrough !== lastSeeThrough) {
         lastSeeThrough = seeThrough;
         dock.toggleAttribute("data-see-through", seeThrough);
+      }
+      const maskRequired = seeThrough || frosts;
+      if (maskRequired !== lastMaskRequired) {
+        lastMaskRequired = maskRequired;
+        view.toggleAttribute("data-mask-required", maskRequired);
+        dock.toggleAttribute("data-mask-required", maskRequired);
       }
       const values = [mask?.images, mask?.sizes, mask?.positions];
       for (let at = 0; at < VARIABLES.length; at += 1) {
@@ -371,6 +378,8 @@ export function useBesideStack(
       dock.removeEventListener("scroll", onDockScroll, true);
       unsubscribeSwitches();
       dock.removeAttribute("data-see-through");
+      dock.removeAttribute("data-mask-required");
+      view.removeAttribute("data-mask-required");
       doc.removeEventListener("visibilitychange", onVisibilityChange);
       document.removeEventListener("animationend", ancestorSettled);
       document.removeEventListener("transitionend", ancestorSettled);

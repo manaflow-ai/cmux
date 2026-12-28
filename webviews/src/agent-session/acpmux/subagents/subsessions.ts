@@ -1002,20 +1002,25 @@ export function useSubsessionInfo(sessionId: string | undefined): SubsessionInfo
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
+function createSubsessionInfosReader(
+  store: SubsessionStore,
+  sessionIds: readonly (string | undefined)[],
+): () => readonly (SubsessionInfo | undefined)[] {
+  let previous: readonly (SubsessionInfo | undefined)[] = [];
+  return () => {
+    const next = sessionIds.map((id) => (id ? store.get(id) : undefined));
+    if (next.length !== previous.length || next.some((info, index) => info !== previous[index])) previous = next;
+    return previous;
+  };
+}
+
 /// A group's children from the same store as useSubsessionInfo. Keep the snapshot stable when
 /// unrelated sessions change; subscribe once even when a group gains another start call.
 export function useSubsessionInfos(
   sessionIds: readonly (string | undefined)[],
 ): readonly (SubsessionInfo | undefined)[] {
   const store = useContext(SubsessionContext)?.store ?? EMPTY;
-  const read = useMemo(() => {
-    let previous: readonly (SubsessionInfo | undefined)[] = [];
-    return () => {
-      const next = sessionIds.map((id) => (id ? store.get(id) : undefined));
-      if (next.length !== previous.length || next.some((info, index) => info !== previous[index])) previous = next;
-      return previous;
-    };
-  }, [store, sessionIds]);
+  const read = useMemo(() => createSubsessionInfosReader(store, sessionIds), [store, sessionIds]);
   return useSyncExternalStore(store.subscribe, read, read);
 }
 
