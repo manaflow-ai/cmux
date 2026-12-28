@@ -246,10 +246,16 @@ where
     // after it read the descriptor (`carry_dial`). This daemon keeps its copy until then: on
     // macOS a socket that is only in flight is flushed as garbage (`unp_gc`) when any other unix
     // socket closes, and the client's bytes are lost (cmux-tui-core `takeover/in_flight.rs`).
-    // Then the copy closes, never shut down.
-    let _ = wait;
+    // Then the copy closes, never shut down. The circuit's end does not end the wait: the host
+    // may still take the client then, whole, and redial.
     let mut hello = [0u8; resume_hold::HANDSHAKE_LEN];
-    let taken = host.read_exact(&mut hello).await;
+    let Ok(taken) = tokio::time::timeout(wait, host.read_exact(&mut hello)).await else {
+        tracing::warn!("pipe host: it did not take a dialed pipe within {wait:?}; closing it");
+        // A copy still waits in the hung host's socket, so a close alone would not reach the
+        // client.
+        let _ = cli.shutdown(std::net::Shutdown::Both);
+        return Ok(());
+    };
     drop(cli);
     let mut first = first;
     let carried = async {
