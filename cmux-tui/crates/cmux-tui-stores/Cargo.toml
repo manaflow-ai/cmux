@@ -1,0 +1,55 @@
+[package]
+name = "cmux-tui-stores"
+autotests = false
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Conversations SQLite store, WAL durability, store schemas, session guard/reset, live-auto save router, and leaf daemon primitives extracted from cmux-tui-core"
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Test seams for cmux-tui-core's integration/unit tests, never enabled in shipped builds.
+test-support = []
+
+[dependencies]
+anyhow.workspace = true
+cmux-conversation.workspace = true
+cmux-file-lock.workspace = true
+cmux-json.workspace = true
+cmux-local-auth.workspace = true
+cmux-process.workspace = true
+cmux-tui-cloud-conversations.workspace = true
+cmux-tui-platform.workspace = true
+cmux-tui-remote-access.workspace = true
+cmux-tui-util.workspace = true
+fancy-regex.workspace = true
+flate2.workspace = true
+getrandom.workspace = true
+libc.workspace = true
+notify.workspace = true
+quick-xml.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "unbounded_depth"] }
+sha2.workspace = true
+time.workspace = true
+toml.workspace = true
+zeroize.workspace = true
+zstd.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }
+
+[dev-dependencies]
+cmux-tui-platform = { workspace = true, features = ["test-support"] }
+cmux-tui-util = { workspace = true, features = ["test-support"] }
+parking_lot = { workspace = true, features = ["arc_lock"] }

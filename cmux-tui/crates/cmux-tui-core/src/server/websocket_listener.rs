@@ -11,10 +11,10 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::{Message, WebSocket, accept_hdr_with_config};
 
 use super::attachment_http;
-use super::page_files;
 use super::*;
 use crate::net_keepalive::{WebSocketKeepalive, enable_tcp_keepalive};
 use crate::pairing::CredentialMatch;
+use cmux_tui_stores::page_files;
 
 /// A running opt-in WebSocket listener. Dropping it stops accepts and closes clients.
 pub struct WebSocketServer {

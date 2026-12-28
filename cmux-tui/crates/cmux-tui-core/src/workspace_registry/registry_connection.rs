@@ -108,16 +108,7 @@ thread_local! {
 /// every flush of the registry WAL to disk takes N ms longer, as on a busy
 /// disk, so a test can see that no reply and no first output waits for one
 /// (new-terminal-100x, PL-daemon).
-pub(crate) fn slow_durable_commit_delay() -> Option<std::time::Duration> {
-    static DELAY: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
-    *DELAY.get_or_init(|| {
-        std::env::var("CMUX_TUI_DEBUG_SLOW_DURABLE_COMMIT_MS")
-            .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .filter(|ms| *ms > 0)
-            .map(std::time::Duration::from_millis)
-    })
-}
+pub(crate) use cmux_tui_stores::wal_durability::slow_durable_commit_delay;
 
 /// Debug seam (`CMUX_TUI_TEST_REGISTRY_COMMIT_DELAY_MS=N`, debug builds
 /// only): every registry commit takes N ms longer inside `COMMIT`, holding

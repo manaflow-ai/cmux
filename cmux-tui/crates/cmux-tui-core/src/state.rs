@@ -195,7 +195,7 @@ pub(crate) mod window_record_store;
 pub(crate) mod window_records;
 pub(crate) mod workspace;
 pub(crate) mod workspace_checklist;
-pub(crate) mod workspace_checklist_store;
+pub(crate) use cmux_tui_stores::workspace_checklist_store;
 #[cfg(test)]
 mod workspace_checklist_tests;
 #[cfg(test)]
