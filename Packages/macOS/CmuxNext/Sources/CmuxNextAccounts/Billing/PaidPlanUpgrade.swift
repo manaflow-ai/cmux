@@ -88,9 +88,14 @@ package struct PaidPlanUpgrade {
         { plan, scheme in
             let body = try BillingCheckoutRequest(plan: plan, team: nil, scheme: scheme).body
             let data = try await client.request("POST", "/api/billing/checkout", body: body)
-            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let raw = object["url"] as? String, let url = URL(string: raw) else { throw URLError(.badServerResponse) }
-            return url
+            return try await decodeCheckoutURL(data)
         }
+    }
+
+    @concurrent
+    nonisolated package static func decodeCheckoutURL(_ data: Data) async throws -> URL {
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let raw = object["url"] as? String, let url = URL(string: raw) else { throw URLError(.badServerResponse) }
+        return url
     }
 }

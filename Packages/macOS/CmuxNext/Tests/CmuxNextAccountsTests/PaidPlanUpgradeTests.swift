@@ -147,4 +147,15 @@ import Testing
         #expect(PaidPlanUpgrade.plan("pro") == "pro")
         #expect(PaidPlanUpgrade.plan(nil) == "pro" && PaidPlanUpgrade.plan("team") == "pro")
     }
+
+    @Test func decodeCheckoutURLParsesValidPayloadAndRejectsMalformedResponses() async throws {
+        let valid = Data(#"{"url":"https://checkout.stripe.com/c/pay/cs_live_ok"}"#.utf8)
+        #expect(try await PaidPlanUpgrade.decodeCheckoutURL(valid).absoluteString == "https://checkout.stripe.com/c/pay/cs_live_ok")
+        await #expect(throws: URLError.self) {
+            _ = try await PaidPlanUpgrade.decodeCheckoutURL(Data(#"{"ok":true}"#.utf8))
+        }
+        await #expect(throws: (any Error).self) {
+            _ = try await PaidPlanUpgrade.decodeCheckoutURL(Data("not json".utf8))
+        }
+    }
 }

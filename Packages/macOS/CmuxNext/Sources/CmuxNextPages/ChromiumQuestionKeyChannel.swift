@@ -4,14 +4,22 @@ import Foundation; public import CmuxNextSettings
 /// issue it. The native agent owner parses and validates `replyJSON`, then redeems this same
 /// snapshot before spending its person-key witness; a later page payload cannot replace it.
 public nonisolated struct PageQuestionKeySnapshot: Sendable {
+    public nonisolated struct ParsedReply: Sendable, Equatable {
+        public let optionID: String
+        public let answers: [String: JSONValue]
+        public let annotations: [String: JSONValue]?
+    }
+
     public let target: PageQuestionKeyTarget
     public let replyJSON: String
+    public let parsedReply: ParsedReply
     fileprivate let issuer: UUID
     fileprivate let ticket: UUID
 
-    fileprivate init(target: PageQuestionKeyTarget, replyJSON: String, issuer: UUID, ticket: UUID) {
+    fileprivate init(target: PageQuestionKeyTarget, replyJSON: String, parsedReply: ParsedReply, issuer: UUID, ticket: UUID) {
         self.target = target
         self.replyJSON = replyJSON
+        self.parsedReply = parsedReply
         self.issuer = issuer
         self.ticket = ticket
     }
@@ -169,8 +177,9 @@ final class ChromiumQuestionKeyChannel {
         sequence = serial
         issued = nil
         let target = PageQuestionKeyTarget(sessionID: sessionID, permissionID: permissionID)
-        guard targets.contains(target), let replyJSON = report["replyJSON"] as? String, Self.isReply(replyJSON) else { return true }
-        let snapshot = PageQuestionKeySnapshot(target: target, replyJSON: replyJSON, issuer: issuer, ticket: UUID())
+        guard targets.contains(target), let replyJSON = report["replyJSON"] as? String,
+              let parsedReply = Self.parseReply(replyJSON) else { return true }
+        let snapshot = PageQuestionKeySnapshot(target: target, replyJSON: replyJSON, parsedReply: parsedReply, issuer: issuer, ticket: UUID())
         issued = Issued(snapshot: snapshot, generation: generation, context: context, nonce: nonce, sequence: serial)
         received(snapshot)
         return true
@@ -198,11 +207,21 @@ final class ChromiumQuestionKeyChannel {
 
     /// The transport checks the envelope only. Harness-specific answers and annotations remain
     /// the native question owner's policy, and the original string preserves absent vs `{}`.
-    private static func isReply(_ json: String) -> Bool {
+    private static func parseReply(_ json: String) -> PageQuestionKeySnapshot.ParsedReply? {
         guard json.utf8.count <= PageQuestionKeyScript.maximumReplyBytes, let reply = ChromiumPageHostWire.object(json),
               Set(reply.keys).isSubset(of: ["optionId", "answers", "annotations"]),
-              let option = reply["optionId"] as? String, !option.isEmpty, reply["answers"] is [String: Any] else { return false }
-        return reply["annotations"].map { $0 is [String: Any] } ?? true
+              let option = reply["optionId"] as? String, !option.isEmpty,
+              let rawAnswers = reply["answers"] as? [String: Any],
+              case .object(let answers) = JSONValue(foundation: rawAnswers) else { return nil }
+        let annotations: [String: JSONValue]?
+        if let rawAnnotations = reply["annotations"] {
+            guard let dict = rawAnnotations as? [String: Any],
+                  case .object(let parsed) = JSONValue(foundation: dict) else { return nil }
+            annotations = parsed
+        } else {
+            annotations = nil
+        }
+        return PageQuestionKeySnapshot.ParsedReply(optionID: option, answers: answers, annotations: annotations)
     }
 
     /// The main frame committed a new document: its isolated world went with the old one. As for
