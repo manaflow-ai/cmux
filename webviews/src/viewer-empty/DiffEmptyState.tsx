@@ -1,7 +1,7 @@
 // The diff page's empty state: no repository yet. The user picks a recent repository, chooses a
 // folder (the host's picker) or drops one; then picks what to compare (the source menu's sources)
 // and opens it. `cmux.diff.open` answers the page config, which the boot path renders.
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChoiceGroup } from "../ui/ChoiceGroup";
 import type { DiffSource } from "../diff/generated/protocol";
 import type { DiffViewerLabelResolver } from "../labels";
@@ -82,15 +82,26 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const loaded = useRef(false);
+  const mountedRef = useRef(true);
+  const choosingRef = useRef(false);
+  const openingRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = async () => {
     try {
       const value = await client.call<unknown>(DIFF_RECENTS_OP, {});
+      if (!mountedRef.current) return;
       setRecents(parseRecents(value));
       const reported = (value as { home?: unknown } | null)?.home;
       setHome(typeof reported === "string" ? reported : null);
     } catch {
-      setRecents([]);
+      if (mountedRef.current) setRecents([]);
     }
   };
   const mountRef = (element: HTMLDivElement | null) => {
@@ -105,6 +116,8 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
     setStep({ kind: "source", path, source });
   };
   const chooseFolder = async () => {
+    if (choosingRef.current) return;
+    choosingRef.current = true;
     setError(null);
     const start = recents?.[0] ? parentPath(recents[0].path) : undefined;
     let value: unknown;
@@ -113,23 +126,31 @@ export function DiffEmptyState({ client, strings, label, onOpened, lost, now }: 
     } catch (failure) {
       console.warn("cmux diff chooseFolder failed", failure);
       return;
+    } finally {
+      choosingRef.current = false;
     }
+    if (!mountedRef.current) return;
     const path = parseChosenPath(value);
     if (path) pick(path);
   };
   const open = async (path: string, source: DiffSource) => {
+    if (openingRef.current) return;
+    openingRef.current = true;
     setBusy(true);
     setError(null);
     try {
       const config = await client.call<unknown>(DIFF_OPEN_OP, { path, source });
-      onOpened(config);
+      if (mountedRef.current) onOpened(config);
     } catch (failure) {
-      setBusy(false);
+      if (!mountedRef.current) return;
       setError(
         isPageError(failure) && failure.code === DIFF_NOT_A_REPO
           ? strings.format(E.errorNotRepo, baseName(path))
           : strings.format(E.errorOpen, baseName(path)),
       );
+    } finally {
+      openingRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
   const onDrop = (item: DroppedItem) => {
