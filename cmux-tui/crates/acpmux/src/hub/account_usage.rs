@@ -11,6 +11,7 @@
 //! (and its likely cause) of those chats, for the account row's hover line ("the last cache-miss
 //! cause"). Reads only the metas in memory; starts nothing.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -75,7 +76,7 @@ pub(crate) fn freshest_windows<'a>(
         _ => 2,
     };
     let mut windows: Vec<(String, Value)> = best.into_iter().collect();
-    windows.sort_by(|(a, _), (b, _)| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
+    windows.sort_by_erased(|(a, _), (b, _)| rank(a).cmp(&rank(b)).then_with(|| a.cmp(b)));
     let mut out = json!({"windows": windows.into_iter().map(|(_, w)| w).collect::<Vec<_>>()});
     if let Some(plan) = plan {
         out["plan"] = plan;

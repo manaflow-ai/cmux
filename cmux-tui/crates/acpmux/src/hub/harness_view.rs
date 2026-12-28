@@ -1,6 +1,7 @@
 //! Part of `Hub`; see `hub/mod.rs`. The `_acpmux/harnesses` reply.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 use crate::config::folder_profiles::{self, FolderProfile};
 use cmux_json::JsonSet as _;
@@ -239,7 +240,7 @@ pub(super) fn top_harnesses(
         }
     }
     let mut ranked: Vec<Family> = families.into_values().collect();
-    ranked.sort_by(|a, b| {
+    ranked.sort_by_erased(|a, b| {
         b.chats.cmp(&a.chats).then(b.last.cmp(&a.last)).then_with(|| a.best.2.cmp(&b.best.2))
     });
     ranked

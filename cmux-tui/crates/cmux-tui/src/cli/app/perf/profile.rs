@@ -20,6 +20,7 @@
 //! `--seconds`, the profile runs on until they are done and says so. Each action reports p50
 //! and p95; a p95 from fewer than 20 samples is marked low-n and judged by no budget.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -307,7 +308,7 @@ pub(super) fn stall_attributions(hangs: &Value) -> Value {
         entry.1 += record["duration_ms"].as_f64().unwrap_or(0.0);
     }
     let mut longest = records.clone();
-    longest.sort_by(|a, b| {
+    longest.sort_by_erased(|a, b| {
         b["duration_ms"]
             .as_f64()
             .unwrap_or(0.0)

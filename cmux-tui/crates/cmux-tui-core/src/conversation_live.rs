@@ -6,6 +6,7 @@
 //! (`run.live`); the run's end frees it. Never stored: not a message, not a
 //! run step, not in a snapshot of the log.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
@@ -223,7 +224,7 @@ impl LiveBuffers {
             let mut held: Vec<_> =
                 self.runs.iter().filter(|((of, _), _)| of == conversation).collect();
             if held.len() >= MAX_CONVERSATION_RUNS {
-                held.sort_by_key(|(_, run)| run.touched);
+                held.sort_by_key_erased(|(_, run)| run.touched);
                 let oldest = held[0].0.clone();
                 self.runs.remove(&oldest);
             }

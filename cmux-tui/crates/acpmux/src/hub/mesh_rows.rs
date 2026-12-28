@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::mesh::{MAX_HEARTBEAT_SESSIONS, SessionRow, Target, heartbeat_meta};
+use cmux_tui_util::sort::SliceSortErased as _;
 
 impl Hub {
     /// The daemon is stopping (`_acpmux/shutdown`, a signal): the relay ends with it.
@@ -105,7 +106,7 @@ impl Hub {
                 })
             })
             .collect();
-        rows.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        rows.sort_by_erased(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
         // The hub refuses a heartbeat that lists one name twice. Names are unique here
         // (`admission.rs`), so this is a guard: a shared name is listed once, for the session that
         // works most.

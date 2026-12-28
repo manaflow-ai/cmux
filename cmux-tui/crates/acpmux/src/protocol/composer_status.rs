@@ -11,6 +11,7 @@
 //! kinds (`agentService`, `restoringSessions`, `sendsHeld`) are facts only the pane has; they
 //! are named here so one table names every kind and its words.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 #[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -502,7 +503,8 @@ pub fn composer_status(facts: &SessionFacts<'_>) -> ComposerStatus {
         items.push(item);
     }
     // Stable: equal items keep the order above.
-    items.sort_by_key(|item| (std::cmp::Reverse(item.level), item.since.unwrap_or(u64::MAX)));
+    items
+        .sort_by_key_erased(|item| (std::cmp::Reverse(item.level), item.since.unwrap_or(u64::MAX)));
 
     let mut out = Vec::with_capacity(FactKind::ALL.len());
     // A peer's machine is the one fact that earns its name at rest.

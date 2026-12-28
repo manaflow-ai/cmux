@@ -7,6 +7,7 @@
 //! only the answer, so the picker had no Kiro model at all. An option the update names and the
 //! answer lacks joins the answer; one the answer names keeps the answer's own definition.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
 
@@ -172,7 +173,7 @@ pub(super) fn active_antigravity_account_home(
                 .then(|| (order(&route.id), route.id, home))
         })
         .collect();
-    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    candidates.sort_by_erased(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     candidates.into_iter().next().map(|(_, _, home)| home)
 }
 

@@ -37,6 +37,7 @@
 //! from it; after an undo, the next undo goes one further back. The machine
 //! is not touched: the next push sends what the restore put back.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
@@ -321,7 +322,7 @@ fn read_dir_snapshots(dir: &Path) -> anyhow::Result<Vec<Snapshot>> {
             snapshots.push(snapshot);
         }
     }
-    snapshots.sort_by_key(|snapshot| snapshot.seq);
+    snapshots.sort_by_key_erased(|snapshot| snapshot.seq);
     Ok(snapshots)
 }
 
