@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52387100234",
+  "recorded_at": "2026-12-28T21:34:32Z",
+  "reason": "cmux-tui 207dca6b67de changes the image's cmux-tui (pinned 8022ee333ebf)",
+  "dry_run": false,
+  "cmux_tui": "207dca6b67def6c89a2dd7cb33ab5da2aa7adfac",
+  "fixes": [
+    {
+      "sha": "207dca6b67def6c89a2dd7cb33ab5da2aa7adfac",
+      "mergedAt": "2026-12-28T20:54:47Z",
+      "subject": "perf(cmux-tui): 4.35x Kitty 1080p encode, 4.66x input filter, 4.20x SWAR APC scan, 1.88x 120Hz grid, -95.2% write syscalls (Wave 85) (#90686)"
+    },
+    {
+      "sha": "73a2dc0936450d3e9172938e01fe0afbe9432c9a",
+      "mergedAt": "2026-12-28T12:51:50-08:00",
+      "subject": "build(rust): extract cmux-tui-stores (20.6k LOC) from cmux-tui-core to parallelize Rust builds (Wave 33E) (#90581)"
+    },
+    {
+      "sha": "656a32931c67d5c7e5634ad720ba0a99eca4b909",
+      "mergedAt": "2026-12-28T20:47:33Z",
+      "subject": "perf(cmux-tui-util): zero-DOM user settings visitors, fast short_ids, single-pass respawn text, and lock/DOM-free debug spans (Wave 69) (#90674)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T21:34:32Z",
+    "snapshot_id": "sh-fbed5fcae1e2474ca15dfcf28b72465e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52387100234): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9777f3b7f8416c60ce430e160eb5aedbe70c139f",
+    "image": "cloud-native-auto-207dca6b-52387100234-1",
+    "revision": "ci-52387100234-1",
+    "at": "2026-12-28T21:34:32Z"
+  },
+  "rolled_back": false
+}
