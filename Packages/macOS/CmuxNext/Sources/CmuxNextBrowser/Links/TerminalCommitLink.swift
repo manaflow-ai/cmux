@@ -176,7 +176,8 @@ public nonisolated struct TerminalCommitLink: Sendable {
             return BrowserUTF8FastPaths.trimHorizontalWhitespace(value)
         }
 
-        /// The unique full hash starting with `prefix` in the repository's object store, or nil.
+        /// The one full object name starting with `prefix`, from the loose objects and the pack
+        /// indexes (and their alternates); nil for none or more than one.
         func object(_ prefix: String, fileManager: FileManager) -> String? {
             var stores = [common.appendingPathComponent("objects")]
             if let alternates = try? String(contentsOf: stores[0].appendingPathComponent("info/alternates"), encoding: .utf8) {

@@ -270,6 +270,7 @@ nonisolated enum BrowserJSONFastScan {
         c.pos += 1; c.skipWS()
         if c.peek() == 0x7D { c.pos += 1; return .some(nil) }
         var found: T?
+        var seenMatch = false
         while c.pos < c.buf.count {
             c.skipWS()
             let k = c.matchKey(key)
@@ -278,8 +279,10 @@ nonisolated enum BrowserJSONFastScan {
             guard c.peek() == 0x3A else { return nil }
             c.pos += 1; c.skipWS()
             if k.matched {
+                if seenMatch { return nil }
                 guard let parsed = onMatch(&c) else { return nil }
                 found = parsed
+                seenMatch = true
             } else {
                 guard c.skipValue() else { return nil }
             }
