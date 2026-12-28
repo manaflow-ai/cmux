@@ -404,12 +404,12 @@ public final class SidebarDocStore {
     /// `group.update` with the value, not a toggle, so fast clicks each send what they show, and it
     /// rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it, never for silence.
     public func setGroupCollapsed(_ group: String, _ collapsed: Bool, refused: @escaping @MainActor () -> Void) {
-        let data = sidebarGroupCollapsedOpData(itemID: Self.item(group: GroupID(group), in: records), collapsed: collapsed)
-        let intent = SidebarMirrorIntent.apply(data, key: Self.newKey())
+        let intent = SidebarMirrorIntent.groupCollapsed(itemID: Self.item(group: GroupID(group), in: records),
+                                                        collapsed: collapsed, key: Self.newKey())
         folds.sent(intent.idempotencyKey, group: group, collapsed: collapsed, refused: refused)
         do {
             try submit(intent, title: Self.moveTitle, undoable: false, redraws: false) { remote, key, stamped in
-                try await remote.apply(ops: stamped ?? data, key: key)
+                try await remote.apply(ops: stamped ?? intent.ops, key: key)
             }
         } catch {
             // Refused at once (the document is not active, or the mirror refuses it): say why, as a later refusal does (#26382).

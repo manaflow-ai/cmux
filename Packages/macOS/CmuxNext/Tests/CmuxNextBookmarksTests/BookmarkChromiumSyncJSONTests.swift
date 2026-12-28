@@ -12,7 +12,7 @@ nonisolated struct BookmarkChromiumSyncJSONTests {
 
     @Test func chromiumSyncJSONMatchesExpectedStructureAndEscaping() throws {
         var tree = BookmarkTree()
-        let folder = BookmarkNode.folder("Work \"Docs\" \\ Notes", in: BookmarkRoot.bar,
+        let folder = BookmarkNode.folder("Work \"Docs\" \\ Notes", in: BookmarkRoot.bar.rawValue,
                                          id: "bm_0123456789abcdef0123456789abcdef",
                                          created: Date(timeIntervalSince1970: 1_700_000_000))
         let item = BookmarkNode.bookmark("Example", url: try #require(URL(string: "https://example.com/a?b=1&c=2")),
