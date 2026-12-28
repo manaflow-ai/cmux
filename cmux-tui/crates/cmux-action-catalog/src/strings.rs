@@ -127,8 +127,9 @@ pub fn entries() -> impl Iterator<Item = (&'static str, &'static str, &'static [
         keys.iter()
             .enumerate()
             .map(|(row_idx, &(table, key))| {
-                let values =
-                    std::array::from_fn(|loc| cols[loc].get(row_idx).copied().unwrap_or(""));
+                let values = std::array::from_fn(|loc| {
+                    cols.get(loc).and_then(|col| col.get(row_idx)).copied().unwrap_or("")
+                });
                 (table, key, values)
             })
             .collect::<Vec<_>>()
