@@ -32,6 +32,34 @@ fn trim_checks_each_output_before_deleting_it() {
     assert_eq!(std::fs::read_to_string(root.join("protected/keep.txt")).unwrap(), "local data");
 }
 
+#[test]
+fn trim_leaves_agent_transcripts_outside_the_worktree() {
+    let home = scratch("trim-transcripts");
+    let transcript = home.join(".claude/projects/-p/session.jsonl");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "{\"message\":\"keep\"}\n").unwrap();
+    let path = home.join("worktrees/app");
+    std::fs::create_dir_all(path.join("node_modules/pkg")).unwrap();
+    std::fs::write(path.join("node_modules/pkg/index.js"), "build").unwrap();
+    let facts =
+        Facts { build_output: vec!["node_modules/".into()], ..Facts::default() };
+    let worktree = Worktree {
+        path: path.clone(),
+        branch: None,
+        head: None,
+        locked: false,
+        prunable: false,
+        facts: Ok(facts.clone()),
+    };
+    trim_guarded(&worktree, &facts, &|| Ok(Vec::new()), &|_| Ok(())).unwrap();
+    assert!(!path.join("node_modules").exists());
+    assert!(path.exists());
+    assert_eq!(
+        std::fs::read_to_string(&transcript).unwrap(),
+        "{\"message\":\"keep\"}\n"
+    );
+}
+
 fn git(root: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
         .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
