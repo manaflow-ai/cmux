@@ -72,18 +72,23 @@ impl PublicSuffixRules {
             return None;
         }
         for (start, &offset) in label_starts.iter().enumerate() {
-            if self.exception.contains(&host[offset..]) {
-                return (count - start).checked_sub(1).filter(|&len| len > 0);
+            if let Some(suffix) = host.get(offset..)
+                && self.exception.contains(suffix)
+            {
+                return count.checked_sub(start)?.checked_sub(1).filter(|&len| len > 0);
             }
         }
         for (start, &offset) in label_starts.iter().enumerate() {
-            if self.exact.contains(&host[offset..]) {
-                return Some(count - start);
-            }
-            if let Some(&next_offset) = label_starts.get(start + 1)
-                && self.wildcard.contains(&host[next_offset..])
+            if let Some(suffix) = host.get(offset..)
+                && self.exact.contains(suffix)
             {
-                return Some(count - start);
+                return count.checked_sub(start);
+            }
+            if let Some(&next_offset) = start.checked_add(1).and_then(|idx| label_starts.get(idx))
+                && let Some(parent_suffix) = host.get(next_offset..)
+                && self.wildcard.contains(parent_suffix)
+            {
+                return count.checked_sub(start);
             }
         }
         None
@@ -95,13 +100,13 @@ fn label_starts(host: &str) -> Option<Vec<usize>> {
         return None;
     }
     let mut starts = Vec::with_capacity(8);
-    let mut cursor = 0;
+    let mut cursor: usize = 0;
     for label in host.split('.') {
         if label.is_empty() {
             return None;
         }
         starts.push(cursor);
-        cursor += label.len() + 1;
+        cursor = cursor.saturating_add(label.len()).saturating_add(1);
     }
     Some(starts)
 }
@@ -159,10 +164,13 @@ pub fn site_of(host: &str) -> String {
     let Some(suffix_labels) = PublicSuffixRules::shared().known_suffix_labels(&h, &starts) else {
         return h;
     };
-    if starts.len() <= suffix_labels {
+    let Some(domain_idx) = starts.len().checked_sub(suffix_labels).and_then(|n| n.checked_sub(1))
+    else {
         // The host is a public suffix itself.
         return h;
-    }
-    let domain_start = starts[starts.len() - suffix_labels - 1];
-    h[domain_start..].to_owned()
+    };
+    let Some(&domain_start) = starts.get(domain_idx) else {
+        return h;
+    };
+    h.get(domain_start..).map_or(h.clone(), str::to_owned)
 }
