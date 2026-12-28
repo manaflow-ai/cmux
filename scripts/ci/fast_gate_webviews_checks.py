@@ -255,11 +255,11 @@ SUMMARY = re.compile(r"^Found \d+ (?:errors? and \d+ warnings?|warnings? and \d+
 # base's 9 hand-set-role roles and was charged `scanned 74`, `hand-set-role: 44` and `6 failing finding(s)`). Each of
 # its findings is a `::error file=...` line of its own, so the counts are the run's. A `  rule: N` line is a count only
 # right under the scanned line or another count.
-UI_REVIEW_COUNT = re.compile(r"^ui-review: (?:scanned \d+ finding\(s\); \d+ new; \d+ stale baseline"
+UI_REVIEW_COUNT = re.compile(r"^ui-review: (?:scanned \d+ finding\(s\)(?: \(scoped: \d+ file\(s\)\))?; \d+ new; \d+ stale baseline"
                              r"|\d+ failing finding\(s\) in [a-z, -]+\. Use the src/ui/ component, or drop fixed"
                              r" entries with --shrink-allowlist\.)$")
 UI_REVIEW_RULE_COUNT = re.compile(r"^  [a-z][a-z-]*: \d+$")
-UI_REVIEW_SCANNED = re.compile(r"^ui-review: scanned \d+ finding\(s\);")
+UI_REVIEW_SCANNED = re.compile(r"^ui-review: scanned \d+ finding\(s\)(?: \(scoped: \d+ file\(s\)\))?;")
 
 
 def ui_review_count(lines: list[str], i: int) -> bool:

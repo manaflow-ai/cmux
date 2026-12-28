@@ -2880,6 +2880,15 @@ class WebviewsChecksGate(unittest.TestCase):
         self.assertEqual(self.module.added(review(74, 44), review(77, 47)), [])
         new = "::error file=webviews/src/a.tsx,line=3,title=UI review hand-set-role::hand-set role=\"option\"\n"
         self.assertEqual(len(self.module.added(review(75, 48, new), review(77, 47))), 1)
+        # Scoped PR runs include `(scoped: N file(s))` in the scanned line (cmux#90480): both the scanned line and
+        # the rule-count lines right under it are counts, not findings, while real `::error` lines still surface.
+        def scoped_review(total: int, files: int, role: int, extra: str = "") -> str:
+            return (extra + f"ui-review: scanned {total} finding(s) (scoped: {files} file(s)); 4 new; 0 stale baseline\n"
+                    f"  hand-set-role: {role}\n  hard-coded-copy: 15\n"
+                    f"ui-review: {role} failing finding(s) in hand-set-role. Use the src/ui/ component, or drop "
+                    "fixed entries with --shrink-allowlist.\n")
+        self.assertEqual(self.module.added(scoped_review(19, 5, 4), scoped_review(20, 6, 4)), [])
+        self.assertEqual(len(self.module.added(scoped_review(20, 5, 5, new), scoped_review(19, 5, 4))), 1)
         # A `rule: N` line anywhere else is still a line of output, so a finding.
         self.assertEqual(self.module.added("  hand-set-role: 44\n", "  hand-set-role: 47\n"), ["  hand-set-role: 44"])
 
