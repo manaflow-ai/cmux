@@ -1568,17 +1568,26 @@ run_compile_tests() {
   sed 's/^/  /' "$plan"
   select_xcode
   echo "Xcode: $DEVELOPER_DIR"
-  local words target log status started failed=0 rows=() builds submodules submodule refused
-  local debug_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+  local words target status started failed=0 rows=() builds submodules submodule refused
   local testability_args=(-Xswiftc -enable-testing)
-  log="$(mktemp -t swift-compile-tests.XXXXXX)"
-  # The plan on fd 9: nothing a build step reads from stdin can eat its lines.
-  while read -r -a words <&9; do
-    [ "${#words[@]}" -gt 0 ] || continue
-    compile_pkgdir="${words[0]}"
-    compile_scratch="$compile_pkgdir/.build"
-    if grep -q 'GhosttyKit\.xcframework' "$compile_pkgdir/Package.swift"; then
-      ensure_ghosttykit
+  local ct_dir
+  ct_dir="$(mktemp -d "${TMPDIR:-/tmp}/swift-compile-tests.XXXXXX")"
+
+  # Compile one planned package, writing its summary rows to $1 and its failure count to $2.
+  # Returns non-zero only on setup/infrastructure failure (e.g. exit 75 from swiftpm_binary_module_guard).
+  compile_tests_one_package() {
+    local row_file="$1" fail_file="$2" skip_shared_prereqs="$3"
+    shift 3
+    local pkg_words=("$@")
+    local compile_pkgdir="${pkg_words[0]}"
+    local compile_scratch="$compile_pkgdir/.build"
+    local debug_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
+    local log pkg_failed=0 pkg_rows=() target status started refused builds
+    log="$(mktemp -t swift-compile-tests.XXXXXX)"
+    if [ "$skip_shared_prereqs" != 1 ]; then
+      if grep -q 'GhosttyKit\.xcframework' "$compile_pkgdir/Package.swift"; then
+        ensure_ghosttykit || { rm -f "$log"; return $?; }
+      fi
     fi
     local compile_web_pid="" compile_web_log=""
     if [ "$compile_pkgdir" = Packages/macOS/CmuxNext ]; then
@@ -1587,34 +1596,42 @@ run_compile_tests() {
         ( ensure_web_bundles ) >"$compile_web_log" 2>&1 &
         compile_web_pid=$!
       else
-        ensure_web_bundles
+        ensure_web_bundles || { rm -f "$log"; return $?; }
       fi
     fi
-    # A fleet step checks the commit out with every submodule deinitialized:
-    # populate the ones this package reaches (run-swift-testing-suites.sh does too).
-    submodules=()
-    while IFS= read -r submodule; do
-      [ -n "$(ls -A "$submodule" 2>/dev/null)" ] || submodules+=("$submodule")
-    done < <(python3 scripts/ci/swift_package_submodules.py "$PWD" "$compile_pkgdir")
-    if [ "${#submodules[@]}" -gt 0 ]; then
-      git submodule update --init --depth 1 -- "${submodules[@]}"
+    if [ "$skip_shared_prereqs" != 1 ]; then
+      # A fleet step checks the commit out with every submodule deinitialized:
+      # populate the ones this package reaches (run-swift-testing-suites.sh does too).
+      local submodules=() submodule
+      while IFS= read -r submodule; do
+        [ -n "$(ls -A "$submodule" 2>/dev/null)" ] || submodules+=("$submodule")
+      done < <(python3 scripts/ci/swift_package_submodules.py "$PWD" "$compile_pkgdir")
+      if [ "${#submodules[@]}" -gt 0 ]; then
+        git submodule update --init --depth 1 -- "${submodules[@]}" || {
+          local sm_rc=$?
+          if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
+          rm -f "$log"
+          return "$sm_rc"
+        }
+      fi
     fi
     swiftpm_binary_module_guard "$compile_pkgdir" "$compile_scratch" || {
-      rc=$?
+      local rc=$?
       if [ -n "$compile_web_pid" ]; then kill "$compile_web_pid" 2>/dev/null || true; wait "$compile_web_pid" 2>/dev/null || true; rm -f "$compile_web_log"; fi
-      exit "$rc"
+      rm -f "$log"
+      return "$rc"
     } # 75: fetch failed, nothing compiled
     if [ -n "$compile_web_pid" ]; then
-      web_rc=0
+      local web_rc=0
       wait "$compile_web_pid" || web_rc=$?
       [ ! -s "$compile_web_log" ] || cat "$compile_web_log"
       rm -f "$compile_web_log"
-      [ "$web_rc" -eq 0 ] || exit "$web_rc"
+      if [ "$web_rc" -ne 0 ]; then rm -f "$log"; return "$web_rc"; fi
     fi
     local collapse_threshold="${CMUX_COMPILE_TESTS_ALL_THRESHOLD:-8}"
     local collapsed_targets=()
-    if [ "${#words[@]}" -gt 1 ]; then
-      builds=("${words[@]:1}")
+    if [ "${#pkg_words[@]}" -gt 1 ]; then
+      builds=("${pkg_words[@]:1}")
       if [[ "$collapse_threshold" =~ ^[1-9][0-9]*$ ]] && [ "${#builds[@]}" -ge "$collapse_threshold" ]; then
         collapsed_targets=("${builds[@]}")
         echo "compile-tests: $compile_pkgdir has ${#collapsed_targets[@]} planned test targets (>= $collapse_threshold); compiling via single swift build --build-tests pass"
@@ -1624,7 +1641,7 @@ run_compile_tests() {
         compile_one "$log" --build-tests ${debug_args[@]+"${debug_args[@]}"} "${testability_args[@]}" --package-path "$compile_pkgdir" || status=$?
         echo "::endgroup::"
         if [ "$status" -eq 0 ]; then
-          rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests (${#collapsed_targets[@]} targets)" compiled "$((SECONDS - started))")")
+          pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "build-tests (${#collapsed_targets[@]} targets)" compiled "$((SECONDS - started))")")
           builds=()
         else
           echo "::warning title=compile-tests::swift build --build-tests failed for $compile_pkgdir (exit $status); verifying the ${#collapsed_targets[@]} planned targets individually to isolate planned-target errors"
@@ -1656,19 +1673,170 @@ run_compile_tests() {
       fi
       echo "::endgroup::"
       if [ "$status" -eq 0 ]; then
-        rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" compiled "$((SECONDS - started))")")
+        pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" compiled "$((SECONDS - started))")")
       else
-        failed=$((failed + 1))
-        rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" FAILED "$((SECONDS - started))")")
+        pkg_failed=$((pkg_failed + 1))
+        pkg_rows+=("$(printf '%-34s %-30s %-10s %6ss' "${compile_pkgdir##*/}" "${target#--}" FAILED "$((SECONDS - started))")")
         echo "::error title=Test target did not compile::$compile_pkgdir: ${target#--} (exit $status)"
         # The verdict now, before any later setup can end the run.
         echo "compile-tests: a test target did not compile: ${compile_pkgdir##*/} ${target#--}"
       fi
       [ "$refused" -eq 0 ] || break
     done
-    [ "$failed" -ne 0 ] || record_built_ref "$compile_pkgdir"
-  done 9< "$plan"
-  rm -f "$log"
+    # Record built-ref per package so a failure in another package never leaves this clean .build unverified.
+    [ "$pkg_failed" -ne 0 ] || record_built_ref "$compile_pkgdir"
+    rm -f "$log"
+    if [ "${#pkg_rows[@]}" -gt 0 ]; then
+      printf '%s\n' "${pkg_rows[@]}" > "$row_file"
+    else
+      : > "$row_file"
+    fi
+    printf '%s\n' "$pkg_failed" > "$fail_file"
+    return 0
+  }
+
+  # Read the whole plan into memory so CmuxNext runs solo (full cores + web bundles) while independent
+  # packages can compile in parallel without competing over stdin or repo-level git/GhosttyKit setup.
+  local plan_lines=() line
+  while IFS= read -r line; do
+    [[ -n "${line// /}" ]] || continue
+    plan_lines+=("$line")
+  done < "$plan"
+
+  local solo_indices=() par_indices=() idx=0
+  for line in "${plan_lines[@]}"; do
+    read -r -a words < <(printf '%s\n' "$line")
+    if [ "${words[0]}" = Packages/macOS/CmuxNext ]; then
+      solo_indices+=("$idx")
+    else
+      par_indices+=("$idx")
+    fi
+    idx=$((idx + 1))
+  done
+
+  local ct_jobs="${CMUX_COMPILE_TESTS_JOBS:-4}"
+  if ! [[ "$ct_jobs" =~ ^[1-9][0-9]*$ ]]; then ct_jobs=1; fi
+  local ct_per_job_budget=""
+  if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]]; then
+    local by_grant=$((CMUX_CI_CPU_BUDGET / 2))
+    [ "$by_grant" -ge 1 ] || by_grant=1
+    [ "$by_grant" -ge "$ct_jobs" ] || ct_jobs="$by_grant"
+    ct_per_job_budget=$((CMUX_CI_CPU_BUDGET / ct_jobs))
+    [ "$ct_per_job_budget" -ge 1 ] || ct_per_job_budget=1
+  fi
+  if [ "${#par_indices[@]}" -le 1 ]; then
+    ct_jobs=1
+  elif [ "$ct_jobs" -gt "${#par_indices[@]}" ]; then
+    ct_jobs="${#par_indices[@]}"
+  fi
+
+  # Run solo packages (e.g. Packages/macOS/CmuxNext) first with the full CPU grant.
+  local setup_rc=0
+  for idx in ${solo_indices[@]+"${solo_indices[@]}"}; do
+    read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+    compile_tests_one_package "$ct_dir/$idx.rows" "$ct_dir/$idx.fail" 0 "${words[@]}" || {
+      setup_rc=$?
+      rm -rf "$ct_dir"
+      exit "$setup_rc"
+    }
+  done
+
+  if [ "${#par_indices[@]}" -gt 0 ]; then
+    if [ "$ct_jobs" -le 1 ]; then
+      for idx in "${par_indices[@]}"; do
+        read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+        compile_tests_one_package "$ct_dir/$idx.rows" "$ct_dir/$idx.fail" 0 "${words[@]}" || {
+          setup_rc=$?
+          rm -rf "$ct_dir"
+          exit "$setup_rc"
+        }
+      done
+    else
+      # Initialize shared repo-level prerequisites (GhosttyKit, git submodules) once before fan-out
+      # so parallel package compiles never race on git submodule update or GhosttyKit extraction.
+      local need_ghostty=0 all_submodules=() sub_seen=" "
+      for idx in "${par_indices[@]}"; do
+        read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+        if grep -q 'GhosttyKit\.xcframework' "${words[0]}/Package.swift"; then need_ghostty=1; fi
+        while IFS= read -r submodule; do
+          [ -n "$submodule" ] || continue
+          if [ -z "$(ls -A "$submodule" 2>/dev/null)" ] && [[ "$sub_seen" != *" $submodule "* ]]; then
+            sub_seen+="$submodule "
+            all_submodules+=("$submodule")
+          fi
+        done < <(python3 scripts/ci/swift_package_submodules.py "$PWD" "${words[0]}")
+      done
+      if [ "$need_ghostty" -eq 1 ]; then
+        ensure_ghosttykit || { setup_rc=$?; rm -rf "$ct_dir"; exit "$setup_rc"; }
+      fi
+      if [ "${#all_submodules[@]}" -gt 0 ]; then
+        git submodule update --init --depth 1 -- "${all_submodules[@]}" || { setup_rc=$?; rm -rf "$ct_dir"; exit "$setup_rc"; }
+      fi
+
+      echo "compile-tests: building ${#par_indices[@]} independent Swift packages, $ct_jobs at a time${ct_per_job_budget:+ (CMUX_CI_CPU_BUDGET=$ct_per_job_budget each)}"
+      local active_pids=() active_idxs=() next_pids=() next_idxs=() p_i pid done_idx rc
+      for idx in "${par_indices[@]}"; do
+        while [ "${#active_pids[@]}" -ge "$ct_jobs" ]; do
+          next_pids=()
+          next_idxs=()
+          for ((p_i = 0; p_i < ${#active_pids[@]}; p_i++)); do
+            pid="${active_pids[$p_i]}"
+            done_idx="${active_idxs[$p_i]}"
+            if kill -0 "$pid" 2>/dev/null; then
+              next_pids+=("$pid")
+              next_idxs+=("$done_idx")
+            else
+              rc=0
+              wait "$pid" || rc=$?
+              printf '%s\n' "$rc" > "$ct_dir/$done_idx.rc"
+            fi
+          done
+          active_pids=(${next_pids[@]+"${next_pids[@]}"})
+          active_idxs=(${next_idxs[@]+"${next_idxs[@]}"})
+          [ "${#active_pids[@]}" -lt "$ct_jobs" ] || sleep 0.1
+        done
+        read -r -a words < <(printf '%s\n' "${plan_lines[$idx]}")
+        (
+          if [ -n "$ct_per_job_budget" ]; then
+            export CMUX_CI_CPU_BUDGET="$ct_per_job_budget"
+            source "$(dirname "$lane_script")/swift-test-debug-info.sh" || exit 2
+          fi
+          compile_tests_one_package "$ct_dir/$idx.rows" "$ct_dir/$idx.fail" 1 "${words[@]}"
+        ) >"$ct_dir/$idx.out" 2>&1 &
+        active_pids+=("$!")
+        active_idxs+=("$idx")
+      done
+      for ((p_i = 0; p_i < ${#active_pids[@]}; p_i++)); do
+        rc=0
+        wait "${active_pids[$p_i]}" || rc=$?
+        printf '%s\n' "$rc" > "$ct_dir/${active_idxs[$p_i]}.rc"
+      done
+      for idx in "${par_indices[@]}"; do
+        [ ! -s "$ct_dir/$idx.out" ] || cat "$ct_dir/$idx.out"
+        rc="$(cat "$ct_dir/$idx.rc" 2>/dev/null || echo 1)"
+        if [ "$rc" -ne 0 ] && [ "$setup_rc" -eq 0 ]; then
+          setup_rc="$rc"
+        fi
+      done
+      if [ "$setup_rc" -ne 0 ]; then
+        rm -rf "$ct_dir"
+        exit "$setup_rc"
+      fi
+    fi
+  fi
+
+  # Assemble rows and failure counts in exact original plan order.
+  local row_line pkg_f
+  for ((idx = 0; idx < ${#plan_lines[@]}; idx++)); do
+    if [ -f "$ct_dir/$idx.rows" ]; then
+      while IFS= read -r row_line; do
+        [ -n "$row_line" ] && rows+=("$row_line")
+      done < "$ct_dir/$idx.rows"
+    fi
+    pkg_f="$(cat "$ct_dir/$idx.fail" 2>/dev/null || echo 0)"
+    failed=$((failed + pkg_f))
+  done
+  rm -rf "$ct_dir"
   local table
   table="$(printf '%-34s %-30s %-10s %7s\n' package target result time; printf '%s\n' "${rows[@]}")"
   printf 'compile-tests results:\n%s\n' "$table"

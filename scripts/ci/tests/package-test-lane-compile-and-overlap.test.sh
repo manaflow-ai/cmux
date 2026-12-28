@@ -253,4 +253,57 @@ check_calls="$(grep -c '^sss:check ' "$CALLS" || true)"
 list_calls="$(grep -c '^req-list-filters$' "$CALLS" || true)"
 [ "$list_calls" -eq 1 ] || fail "expected 1 require_swift_test_execution --list-filters call for non-each filter, got $list_calls"
 
+
+# 5. compile-tests builds independent non-CmuxNext packages in parallel, splits CMUX_CI_CPU_BUDGET,
+#    and records per-package built-ref even when an earlier package (CmuxNext) failed to compile.
+r5="$TMP/r5"
+setup_repo "$r5"
+mkdir -p "$r5/Packages/Shared/PkgA" "$r5/Packages/Shared/PkgB" "$r5/Packages/Shared/PkgC"
+printf '// swift-tools-version: 6.0\n' > "$r5/Packages/Shared/PkgA/Package.swift"
+printf '// swift-tools-version: 6.0\n' > "$r5/Packages/Shared/PkgB/Package.swift"
+printf '// swift-tools-version: 6.0\n' > "$r5/Packages/Shared/PkgC/Package.swift"
+cat > "$r5/bin/swift" <<'SW5'
+#!/usr/bin/env bash
+echo "swift:$*" >> "$CALLS"
+pkg=""
+for ((i = 1; i <= $#; i++)); do
+  if [ "${!i}" = --package-path ]; then
+    j=$((i + 1))
+    pkg="${!j}"
+  fi
+done
+mkdir -p "$pkg/.build"
+if [ "$pkg" = Packages/macOS/CmuxNext ]; then
+  echo "error: CmuxNext intentional failure"
+  exit 1
+fi
+sleep 0.5
+echo "Build complete!"
+SW5
+chmod +x "$r5/bin/swift"
+t0=$(python3 -c 'import time; print(int(time.monotonic()*1000))')
+out5=""
+if out5="$(cd "$r5" && env -i PATH="$r5/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" \
+  DEVELOPER_DIR="$r5/xcode/Contents/Developer" CMUX_PACKAGE_LANE_TEST_OS=Darwin \
+  CALLS="$r5/calls.log" CMUX_COMPILE_TESTS_JOBS=3 CMUX_CI_CPU_BUDGET=6 \
+  FAKE_PLAN=$'Packages/macOS/CmuxNext\nPackages/Shared/PkgA\nPackages/Shared/PkgB\nPackages/Shared/PkgC' \
+  bash scripts/ci/package-test-lane.sh compile-tests --all 2>&1)"; then
+  fail "expected compile-tests to fail because CmuxNext failed"
+fi
+t1=$(python3 -c 'import time; print(int(time.monotonic()*1000))')
+elapsed_ms=$((t1 - t0))
+# 3 packages sleeping 0.5s each in parallel should take <1.3s (serial would be >=1.5s).
+[ "$elapsed_ms" -lt 1300 ] || fail "expected parallel compile-tests (<1300ms), got ${elapsed_ms}ms"
+# Per-worker CPU budget split: 6 cores / 3 jobs = --jobs 2 for PkgA/PkgB/PkgC; CmuxNext kept --jobs 6.
+grep -q -- "--jobs 6 .*--package-path Packages/macOS/CmuxNext" "$r5/calls.log" || fail "CmuxNext did not keep full --jobs 6"
+grep -q -- "--jobs 2 .*--package-path Packages/Shared/PkgA" "$r5/calls.log" || fail "PkgA did not split to --jobs 2"
+# Clean packages must still record built-ref even though CmuxNext failed; CmuxNext must not.
+[ ! -f "$r5/Packages/macOS/CmuxNext/.build/.cmux-ci-built-ref" ] || fail "failed CmuxNext must not record built-ref"
+[ -f "$r5/Packages/Shared/PkgA/.build/.cmux-ci-built-ref" ] || fail "clean PkgA missed built-ref after CmuxNext failure"
+[ -f "$r5/Packages/Shared/PkgB/.build/.cmux-ci-built-ref" ] || fail "clean PkgB missed built-ref after CmuxNext failure"
+[ -f "$r5/Packages/Shared/PkgC/.build/.cmux-ci-built-ref" ] || fail "clean PkgC missed built-ref after CmuxNext failure"
+# Deterministic summary table preserves plan order (CmuxNext before PkgA before PkgB before PkgC).
+printf '%s\n' "$out5" | awk '/^compile-tests results:/{s=1} s{print}' | grep -q "CmuxNext" || fail "missing CmuxNext in summary"
+printf '%s\n' "$out5" | grep -q "compile-tests: a test target did not compile (1 of 4)" || fail "wrong failure count in summary: $out5"
+
 echo "package-test-lane compile-tests and setup overlap: ok"
