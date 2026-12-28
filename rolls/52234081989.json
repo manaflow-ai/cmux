@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52234081989",
+  "recorded_at": "2026-12-28T05:58:17Z",
+  "reason": "cmux-tui 8bc932005961 changes the image's cmux-tui (pinned dd3a60bfad2d)",
+  "dry_run": false,
+  "cmux_tui": "8bc932005961f7d122c39456381c66d5c3add011",
+  "fixes": [
+    {
+      "sha": "1392df5c9a968bb6a700b3dd97bea4e44efb0590",
+      "mergedAt": "2026-12-27T21:19:08-08:00",
+      "subject": "perf(cmux-projection): shared LUT hex/unhex & stack hash paths, zero-alloc SigV4 authorization, O(N) branch_segment, const FastCDC gear table, and direct share Ask serialization (Wave 44) (#90377)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-28T05:58:17Z",
+    "snapshot_id": "sh-dbb648457cbe47d488b059a8db2a3db7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52234081989): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3972dbf4f110a960dd6a9751847ce00debb0f083",
+    "image": "cloud-native-auto-8bc93200-52234081989-1",
+    "revision": "ci-52234081989-1",
+    "at": "2026-12-28T05:58:17Z"
+  },
+  "rolled_back": false
+}
