@@ -242,7 +242,9 @@ export function useTabRowTools(
   // One ref callback for the hook's life: a new one per row had React detach the old with null first, and that
   // reported 0 before the new one reported the width again.
   const latest = useRef(follow);
-  latest.current = follow;
+  useLayoutEffect(() => {
+    latest.current = follow;
+  }, [follow]);
   return useCallback((element: HTMLElement | null) => {
     if (tools.current === element) return;
     tools.current = element;
