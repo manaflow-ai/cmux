@@ -10,6 +10,7 @@
 
 /// What the opened call draws.
 import { createTwoGenCache } from "./hiddenStringCache";
+import { createStringLru } from "./jsonParseCache";
 
 export type ToolResult = {
   /// The text to show: the result's text, or JSON.
@@ -984,7 +985,7 @@ function hasAltLineBreak(text: string): boolean {
 }
 
 // Cached value: 0 = not markdown even with web=true; 1 = markdown only when web=true; 2 = markdown always.
-const mdCache = createTwoGenCache<number>(256);
+const mdCache = createTwoGenCache<number>(256, MAX_MARKDOWN_CHARS, 512_000);
 
 function classifyMarkdown(text: string): number {
   if (isBlankRange(text, 0, text.length)) return 0;
@@ -1168,7 +1169,11 @@ function fromJSON(
   };
 }
 
-const imagesCache = createTwoGenCache<string[]>(256);
+/// Byte-bounded LRU for parsed MCP image envelopes: keeps active viewport screenshots warm
+/// without pinning hundreds of megabytes across long sessions; auto-clears when hidden.
+export const ENVELOPE_IMAGES_MAX_ENTRIES = 16;
+export const ENVELOPE_IMAGES_MAX_CHARS = 4_000_000;
+const imagesCache = createStringLru<string[]>(ENVELOPE_IMAGES_MAX_ENTRIES, MAX_PARSE_CHARS, ENVELOPE_IMAGES_MAX_CHARS);
 
 /// The images the call's strip shows from its output's envelope, the ones `toolResult(output, …,
 /// true)` leaves out of its text (which `clean` never changes). Kept for the last few outputs, so a
@@ -1185,16 +1190,10 @@ export function envelopeImages(output: string | undefined): string[] {
   ) {
     return [];
   }
-  const known = imagesCache.get(output);
-  if (known !== undefined) return known;
-  const parsed = parseJSONValue(output);
-  let images: string[];
-  if (parsed === undefined || losesNumbers(output)) {
-    images = [];
-  } else {
+  return imagesCache.getOrCompute(output, (raw) => {
+    const parsed = parseJSONValue(raw);
+    if (parsed === undefined || losesNumbers(raw)) return [];
     const allowed = imageStrip(parsed);
-    images = allowed.size === 0 ? [] : fromJSON(parsed, output, 0, identity, allowed).images;
-  }
-  imagesCache.set(output, images);
-  return images;
+    return allowed.size === 0 ? [] : fromJSON(parsed, raw, 0, identity, allowed).images;
+  });
 }
