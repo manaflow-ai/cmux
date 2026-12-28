@@ -16,6 +16,7 @@ export function fill(text: string, ...args: Array<string | number>): string {
 }
 
 function plain(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return false;
   return !event.metaKey && !event.ctrlKey && !event.altKey;
 }
 
@@ -158,7 +159,7 @@ export function DebugSettingsPage({ store, strings }: { store: DebugSettingsStor
   const searching = query.trim() !== "";
   const section = state.sections.find((entry) => entry.id === state.selection);
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (plain(event) && event.key === "Escape" && query) {
+    if (plain(event) && !event.shiftKey && event.key === "Escape" && query) {
       void store.setQuery("");
       event.preventDefault();
       event.stopPropagation();

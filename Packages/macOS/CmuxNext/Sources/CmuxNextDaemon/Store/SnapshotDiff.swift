@@ -27,8 +27,9 @@ nonisolated struct SnapshotDiff: Sendable {
     static func compute(_ tree: DaemonTree, against applied: [String: WorkspaceSnapshot], order memoOrder: [String],
                         revision: UInt64) -> SnapshotDiff {
         var changed: [String: WorkspaceSnapshot] = [:]
+        let trackPresent = !applied.isEmpty
         var present = Set<String>()
-        present.reserveCapacity(tree.workspaces.count)
+        if trackPresent { present.reserveCapacity(tree.workspaces.count) }
         // The snapshot's order is built only from its first identity off the memo's order: while it lists the memo's
         // order, `matched` counts that prefix. An unmoved snapshot hands back the memo's own array, so the apply makes
         // and frees no N-long order on main (Leo 2026-11-04: "never ... acceptable ... linear time growth degradation").
@@ -37,7 +38,7 @@ nonisolated struct SnapshotDiff: Sendable {
         var memoIDs = memoOrder.makeIterator()
         for workspace in tree.workspaces {
             let id = WorkspaceModel.identity(workspace)
-            present.insert(id)
+            if trackPresent { present.insert(id) }
             if built == nil, memoIDs.next() == id {
                 matched += 1
             } else {
@@ -53,7 +54,10 @@ nonisolated struct SnapshotDiff: Sendable {
         }
         let unmoved = built == nil && matched == memoOrder.count
         let order = built ?? (unmoved ? memoOrder : Array(memoOrder.prefix(matched)))
-        let removed = Set(applied.keys.filter { !present.contains($0) })
+        var removed = Set<String>()
+        if trackPresent {
+            for key in applied.keys where !present.contains(key) { removed.insert(key) }
+        }
         return SnapshotDiff(revision: revision, changed: changed, removed: removed, order: order,
                             sameOrder: removed.isEmpty && unmoved)
     }
