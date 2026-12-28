@@ -12,7 +12,17 @@ export function useEscapeCloses(open: boolean, close: () => void, ignore?: strin
   useEffect(() => {
     if (!open) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (
+        event.key !== "Escape" ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       if (ignore && event.target instanceof Element && event.target.closest(ignore)) return;
       event.preventDefault();
       latest.current();

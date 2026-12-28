@@ -5,7 +5,7 @@
 // the first output (`firstModelMs`). Turns sit on one session axis, so idle time between them stays
 // visible. Only recorded values show: a missing stamp says unknown, a measured zero stays zero, and
 // no client clock runs for an open turn. It reads once when the tab opens (Refresh reads again).
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, useLayoutEffect } from "react";
 import { useT } from "./i18n";
 import { clockTime } from "./inspectorModel";
 import { spanTime } from "./conversation/turnWaterfallModel";
@@ -58,7 +58,9 @@ export function InspectorTiming({ sessionId, read }: { sessionId: string; read: 
   const [reads, setReads] = useState(0);
   // The reader may be a new function each render; the read follows the session and Refresh only.
   const readRef = useRef(read);
-  readRef.current = read;
+  useLayoutEffect(() => {
+    readRef.current = read;
+  }, [read]);
   useEffect(() => {
     let active = true;
     setError(undefined);

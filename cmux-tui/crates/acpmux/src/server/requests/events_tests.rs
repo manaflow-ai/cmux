@@ -889,3 +889,29 @@ fn historical_pages_stay_cached_while_tail_grows_and_refresh_last_seq() {
 
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn full_access_non_spoken_permission_auto_page_is_cached_with_zero_reparse() {
+    let (root, hub) = chat_of(8);
+    let session = hub.resolve("c").unwrap();
+    hub.append(
+        &session,
+        "mux",
+        "permission_auto",
+        json!({
+            "fullAccess": "full-access",
+            "optionId": "allow",
+            "permissionId": "p1",
+            "request": {"sessionId": "c", "toolCall": {"title": "run_command", "rawInput": {"cmd": "ls"}}}
+        }),
+    );
+    let ask = newest_transcript_page();
+    let first = handle_serialized(&hub, &ask, None, None).unwrap();
+    assert!(first.starts_with("{\"lastSeq\":"), "serialized reply must lead with lastSeq");
+    let parsed_before = crate::store::PARSED_LINES.with(|n| n.get());
+    let second = handle_serialized(&hub, &ask, None, None).unwrap();
+    let parsed_after = crate::store::PARSED_LINES.with(|n| n.get());
+    assert_eq!(parsed_after, parsed_before, "repeat read must hit PageReplies with 0 parsed lines");
+    assert!(Arc::ptr_eq(&first, &second), "exact cache hit must share Arc<String>");
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -15,170 +15,28 @@
 
 // The app host is a Unix process with an OS sandbox; other platforms
 // advertise no `apps-v1` and answer `apps-*` with `apps.unavailable`.
+// Core supervisor and supporting modules live in the `cmux-tui-apps` crate;
+// `cmux-tui-core::apps` re-exports them and holds only the daemon `Mux`
+// adapters (`AppsSlot`, `routing`, `sidebar` Mux wrappers, `synced::MuxCloud`).
+pub(crate) use cmux_tui_apps::apps::envelope;
 #[cfg(unix)]
-mod actions;
-#[cfg(unix)]
-mod activation;
-#[cfg(unix)]
-mod app_settings;
-#[cfg(unix)]
-mod budget;
-#[cfg(unix)]
-mod calls;
-#[cfg(unix)]
-mod cancel;
-#[cfg(unix)]
-mod catalog;
-#[cfg(unix)]
-mod chat_actions;
-#[cfg(unix)]
-mod chat_widgets;
-#[cfg(unix)]
-mod cli_commands;
-#[cfg(unix)]
-mod community;
-#[cfg(unix)]
-mod composer;
-#[cfg(unix)]
-mod deploy;
-#[cfg(unix)]
-mod egress;
-pub(crate) mod envelope;
-#[cfg(unix)]
-mod git_install;
-#[cfg(unix)]
-mod git_source;
-#[cfg(unix)]
-mod git_updates;
-#[cfg(unix)]
-mod github_gateway;
-#[cfg(unix)]
-mod grants;
-#[cfg(unix)]
-mod update_offers;
-#[cfg(unix)]
-pub(crate) use update_offers::{CHECK_EVERY, FIRST_CHECK_AFTER};
-#[cfg(unix)]
-mod host;
-#[cfg(unix)]
-mod host_ops;
-#[cfg(unix)]
-mod hosts;
-#[cfg(unix)]
-mod http_cache;
-#[cfg(unix)]
-mod load_trial;
-#[cfg(unix)]
-mod local_reload;
-#[cfg(unix)]
-mod locale;
-#[cfg(unix)]
-mod signals_cache;
-
-/// The person's locale as a BCP-47 tag (`ja-JP`), read once (`locale::current`): the language of Home's
-/// preview words (`server::conversations`).
-#[cfg(unix)]
-pub(crate) fn person_locale() -> &'static str {
-    locale::current()
-}
-
-#[cfg(unix)]
-mod mcp_tools;
-#[cfg(unix)]
-mod meters;
-#[cfg(unix)]
-mod mirror;
-#[cfg(unix)]
-mod open_tokens;
-#[cfg(unix)]
-mod openers;
-#[cfg(unix)]
-mod overlay;
-#[cfg(unix)]
-// The `render: web` page bridge: `page_calls` runs each page's calls through it
-// (`allowed_ops` and the rate-limited count are read only by tests).
-#[cfg_attr(not(test), allow(dead_code))]
-mod page_bridge;
-#[cfg(unix)]
-mod page_calls;
-#[cfg(unix)]
-mod page_keys;
-#[cfg(unix)]
-mod pane_flow;
-#[cfg(unix)]
-mod provider;
-#[cfg(unix)]
-mod relay;
-#[cfg(unix)]
-mod rollback;
+pub(crate) use cmux_tui_apps::apps::{
+    AppStreamSink, CHECK_EVERY, FIRST_CHECK_AFTER, catalog, chat_actions, egress, git_install,
+    github_gateway, host, mirror, person_locale, provider, runs, safe_mode_bisect, store, streams,
+    subscriptions, supervisor, timer,
+};
+#[cfg(all(test, unix))]
+pub(crate) use cmux_tui_apps::apps::{grants, storage};
 #[cfg(unix)]
 pub(crate) mod routing;
-#[cfg(unix)]
-mod runs;
-#[cfg(unix)]
-mod safe_mode;
-#[cfg(unix)]
-mod safe_mode_bisect;
-#[cfg(unix)]
-mod scene_nodes;
-#[cfg(unix)]
-mod server_external;
-#[cfg(unix)]
-mod server_tmp;
-#[cfg(unix)]
-mod servers;
-#[cfg(unix)]
-mod serves;
 #[cfg(unix)]
 mod sidebar;
 #[cfg(all(test, unix))]
 mod sidebar_integration_tests;
 #[cfg(unix)]
-mod signal_sources;
-#[cfg(unix)]
-mod status_items;
-#[cfg(unix)]
-pub(crate) mod storage;
-#[cfg(unix)]
-mod store;
-#[cfg(unix)]
-mod store_panels;
-#[cfg(unix)]
-mod store_sections;
-#[cfg(unix)]
-mod store_trust;
-#[cfg(unix)]
-mod streams;
-#[cfg(unix)]
-pub(crate) use streams::AppStreamSink;
-#[cfg(unix)]
-mod subscriptions;
-#[cfg(unix)]
-mod supervisor;
-#[cfg(unix)]
-mod supervisor_signals;
-#[cfg(all(test, unix))]
-mod supervisor_tests;
-#[cfg(unix)]
 mod synced;
-#[cfg(unix)]
-mod system_calendar;
-#[cfg(unix)]
-mod terminal_backends;
-#[cfg(unix)]
-mod terminal_links;
-#[cfg(unix)]
-mod terminal_ops;
-#[cfg(unix)]
-pub(crate) mod timer;
-#[cfg(unix)]
-mod toolbar;
-#[cfg(unix)]
-mod view_state;
-#[cfg(unix)]
-mod widgets;
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 use crate::panic_free::RecoverPoison;
 
@@ -218,7 +76,7 @@ const MUX_EVENTS_SINK: u64 = u64::MAX;
 
 /// Called after an app server starts or stops (the owner's keepers watch,
 /// server/owner_keepers.rs).
-type ServerObservers = Arc<Mutex<Vec<Box<dyn Fn() + Send + Sync>>>>;
+use cmux_tui_apps::apps::ServerObservers;
 
 /// The supervisor of one daemon, created on the first `apps-*` command.
 #[derive(Default)]

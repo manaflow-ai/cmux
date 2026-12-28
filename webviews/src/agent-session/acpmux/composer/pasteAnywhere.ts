@@ -7,7 +7,7 @@
 // before the focus moves) is put into the prompt the same way. A text field or an editor elsewhere in
 // the pane (a prompt being edited, a search, a question's answer) keeps its own paste, and so does
 // a modal dialog.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useLayoutEffect } from "react";
 import { carryPlainPaste } from "./plainPaste";
 
 /// Elements that take a paste themselves.
@@ -112,6 +112,8 @@ export function installPasteAnywhere(take: () => TakePaste | undefined, doc: Doc
 /// `installPasteAnywhere` for a component's lifetime, with the newest `take`.
 export function usePasteAnywhere(take: TakePaste | undefined) {
   const latest = useRef(take);
-  latest.current = take;
+  useLayoutEffect(() => {
+    latest.current = take;
+  }, [take]);
   useEffect(() => installPasteAnywhere(() => latest.current), []);
 }
