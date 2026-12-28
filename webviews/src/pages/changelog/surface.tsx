@@ -249,8 +249,8 @@ export function mountUpdateSurface(root: HTMLElement, kind: SurfaceKind, client:
     const cap = style ? Number.parseFloat(style.getPropertyValue("--wn-pop-max")) : Number.NaN;
     const height = Math.ceil(Number.isFinite(cap) ? Math.min(whole, cap) : whole);
     const width = pop?.classList.contains("wn-pop-brief") ? Math.ceil(pop.getBoundingClientRect().width) : 0;
-    // Ignore hidden 0-height collapse once a positive height has been reported.
-    if (height <= 0 && reported !== "" && !reported.startsWith("0x")) return;
+    // Ignore hidden 0-height collapse while content is still rendered; allow height 0 when latest === null.
+    if (height <= 0 && latest !== null && reported !== "" && !reported.startsWith("0x")) return;
     const key = `${height}x${width}`;
     if (key === reported) return;
     return () => {
