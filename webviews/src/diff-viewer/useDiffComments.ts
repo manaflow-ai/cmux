@@ -50,12 +50,30 @@ function nextBatch<Batch extends { ids: string[]; versions: Record<string, strin
   comments: readonly DiffCommentRecord[],
   fresh: (ids: string[], versions: Record<string, string>) => Batch,
 ): Batch {
-  const listed = new Map(comments.map((comment) => [comment.id, comment.updatedAt]));
-  if (pending != null && pending.ids.every((id) => listed.get(id) === pending.versions[id])) return pending;
-  return fresh(
-    comments.map((comment) => comment.id),
-    Object.fromEntries(comments.map((comment) => [comment.id, comment.updatedAt])),
-  );
+  if (pending != null) {
+    const listed = new Map<string, string>();
+    for (let i = 0; i < comments.length; i += 1) {
+      const comment = comments[i]!;
+      listed.set(comment.id, comment.updatedAt);
+    }
+    let allMatch = true;
+    for (let i = 0; i < pending.ids.length; i += 1) {
+      const id = pending.ids[i]!;
+      if (listed.get(id) !== pending.versions[id]) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) return pending;
+  }
+  const ids: string[] = [];
+  const versions: Record<string, string> = {};
+  for (let i = 0; i < comments.length; i += 1) {
+    const comment = comments[i]!;
+    ids.push(comment.id);
+    versions[comment.id] = comment.updatedAt;
+  }
+  return fresh(ids, versions);
 }
 
 export function useDiffComments({
@@ -88,7 +106,7 @@ export function useDiffComments({
   // listed unchanged; one added or edited since waits for the press after. The original request
   // payload is retained because the daemon binds the full request fingerprint to the idempotency
   // key; its versioned clear still leaves edits and deletions in the store.
-  const pendingSends = useRef(new Map<string, SendBatch[]>());
+  const pendingSends = useRef(new Map<string, { items: (SendBatch | undefined)[]; head: number }>());
   // The same for Post: a post GitHub took whose reply was lost is posted again under its opid, which
   // the host answers with the first post's review instead of a second review on the pull request.
   // A reopened page has no batch, but makes the same opid from the same drafts (`postOpid`).
@@ -286,30 +304,49 @@ export function useDiffComments({
       return;
     }
     const targetRepoRoot = repoRoot;
-    const listed = new Map(comments.map((comment) => [comment.id, comment.updatedAt]));
-    const pending = pendingSends.current.get(targetRepoRoot) ?? [];
+    const pending = pendingSends.current.get(targetRepoRoot) ?? { items: [], head: 0 };
     let batch: SendBatch | undefined;
-    while (pending.length > 0 && batch == null) {
-      const original = pending[0]!;
-      const unchanged = comments.some(
-        (comment) => original.ids.includes(comment.id) && listed.get(comment.id) === original.versions[comment.id],
-      );
+    while (pending.head < pending.items.length && batch == null) {
+      const original = pending.items[pending.head]!;
+      let unchanged = false;
+      for (let i = 0; i < comments.length; i += 1) {
+        const comment = comments[i]!;
+        if (
+          Object.prototype.hasOwnProperty.call(original.versions, comment.id) &&
+          original.versions[comment.id] === comment.updatedAt
+        ) {
+          unchanged = true;
+          break;
+        }
+      }
       if (!unchanged) {
-        pending.shift();
+        pending.items[pending.head] = undefined;
+        pending.head += 1;
+        if (pending.head === pending.items.length) {
+          pending.items.length = 0;
+          pending.head = 0;
+        }
         continue;
       }
       batch = original;
     }
     if (batch == null) {
+      const ids: string[] = [];
+      const versions: Record<string, string> = {};
+      for (let i = 0; i < comments.length; i += 1) {
+        const comment = comments[i]!;
+        ids.push(comment.id);
+        versions[comment.id] = comment.updatedAt;
+      }
       batch = {
-        ids: comments.map((comment) => comment.id),
-        versions: Object.fromEntries(comments.map((comment) => [comment.id, comment.updatedAt])),
+        ids,
+        versions,
         text: commentsPromptText(comments),
         opid: `diff-comments-${crypto.randomUUID()}`,
       };
-      pending.push(batch);
+      pending.items.push(batch);
     }
-    if (pending.length > 0) pendingSends.current.set(targetRepoRoot, pending);
+    if (pending.head < pending.items.length) pendingSends.current.set(targetRepoRoot, pending);
     else pendingSends.current.delete(targetRepoRoot);
     loadGeneration.current += 1;
     setSendState("sending");
@@ -319,9 +356,21 @@ export function useDiffComments({
     sendRequest
       .then((cleared) => {
         const outstanding = pendingSends.current.get(targetRepoRoot);
-        if (outstanding?.[0]?.opid === batch.opid) outstanding.shift();
-        if (outstanding?.length) pendingSends.current.set(targetRepoRoot, outstanding);
-        else pendingSends.current.delete(targetRepoRoot);
+        if (outstanding && outstanding.head < outstanding.items.length) {
+          if (outstanding.items[outstanding.head]?.opid === batch.opid) {
+            outstanding.items[outstanding.head] = undefined;
+            outstanding.head += 1;
+            if (outstanding.head === outstanding.items.length) {
+              outstanding.items.length = 0;
+              outstanding.head = 0;
+            }
+          }
+        }
+        if (outstanding && outstanding.head < outstanding.items.length) {
+          pendingSends.current.set(targetRepoRoot, outstanding);
+        } else {
+          pendingSends.current.delete(targetRepoRoot);
+        }
         // Another repository is shown now: its button is idle; the sent one lists what the host kept
         // when it is shown again.
         if (activeRepoRoot.current !== targetRepoRoot) return setSendState("idle");
