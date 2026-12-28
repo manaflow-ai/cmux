@@ -206,9 +206,9 @@ async fn a_peer_link_reads_its_own_rows_in_bounded_pages_body() {
     let (ids, sizes) = link.whole_watch().await;
     assert!(sizes.len() > 1, "{sizes:?}");
     assert!(sizes.iter().all(|s| *s <= MOST_LIST_REPLY_BYTES + FRAME), "{sizes:?}");
-    // Every row once, the mirrored one too: each page has the same rows as the first
-    // (the link drops the mirrored ones on each page itself, `watch_sessions`).
-    assert_eq!(sorted(ids), every_id());
+    // Every own row once, with zero mirrored peer rows: own-only byte cursors (`ho<32 hex>`)
+    // keep follow-up `_acpmux/sessions` pages on this daemon's own rows.
+    assert_eq!(sorted(ids), own_ids());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -275,7 +275,12 @@ async fn no_list_reply_passes_a_few_megabytes_on_any_connection_body() {
             assert!(sizes.len() > 1, "{origin:?} {m} {params}: a list past one page goes in pages");
             let most = sizes.iter().max().copied().unwrap_or_default();
             assert!(most <= MOST_LIST_REPLY_BYTES + FRAME, "{origin:?} {m} {params}: {most} bytes");
-            assert_eq!(sorted(ids), every_id(), "{origin:?} {m} {params}");
+            let expected = if origin == Origin::Peer && m == method::MUX_WATCH {
+                own_ids()
+            } else {
+                every_id()
+            };
+            assert_eq!(sorted(ids), expected, "{origin:?} {m} {params}");
         }
         // ACP's `session/list`, its cursor followed by `session/list` itself.
         let (built, began) = (rows_built(&hub), Instant::now());

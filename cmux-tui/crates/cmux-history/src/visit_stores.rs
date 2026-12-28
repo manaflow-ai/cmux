@@ -269,6 +269,26 @@ fn removal(removed: usize, backup: String) -> Removal {
     Removal { removed, restore_id: (removed > 0).then_some(backup) }
 }
 
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+#[inline]
+fn push_hex_byte(out: &mut String, byte: u8) {
+    let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+    let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+    out.push(char::from(hi));
+    out.push(char::from(lo));
+}
+
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// A fresh restore id, `history:<32 hex>`: 128 bits from the OS random
 /// source. An id is a capability to bring data back, so it is never
 /// derived from another one.
@@ -276,7 +296,12 @@ fn new_restore_id() -> Result<String, HistoryError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)
         .map_err(|error| HistoryError::Io(std::io::Error::other(error.to_string())))?;
-    Ok(format!("history:{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>()))
+    let mut out = String::with_capacity(8 + 32);
+    out.push_str("history:");
+    for &b in &bytes {
+        push_hex_byte(&mut out, b);
+    }
+    Ok(out)
 }
 
 /// `page:<profile>:<visit id>`; the profile may contain colons.
@@ -296,7 +321,8 @@ pub fn profile_file_name(profile: &str) -> String {
         if keep {
             name.push(char::from(byte));
         } else {
-            name.push_str(&format!("_{byte:02x}"));
+            name.push('_');
+            push_hex_byte(&mut name, byte);
         }
     }
     name.push_str(EXTENSION);
@@ -311,9 +337,9 @@ pub fn profile_from_file_name(name: &str) -> Option<String> {
     let mut rest = stem.as_bytes();
     while let Some((&byte, tail)) = rest.split_first() {
         if byte == b'_' {
-            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
-            bytes.push(u8::from_str_radix(hex, 16).ok()?);
-            rest = tail.get(2..)?;
+            let [hi, lo, after @ ..] = tail else { return None };
+            bytes.push((hex_nibble(*hi)? << 4) | hex_nibble(*lo)?);
+            rest = after;
         } else {
             bytes.push(byte);
             rest = tail;

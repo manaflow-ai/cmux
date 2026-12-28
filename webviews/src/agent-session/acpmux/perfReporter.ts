@@ -475,6 +475,43 @@ function browserEnv(): PerfReporterEnv {
 type Switch = { visible: number; firstFrame?: number; quiet: number; frames: number; handle?: unknown };
 
 /** The page's reporter; one per page (`perfReporter`). */
+/// Fixed-capacity FIFO circular ring buffer (O(1) push with overwrite, oldest-first drain, 0 Array.shift()).
+class BoundedRing<T> {
+  private items: (T | undefined)[] = [];
+  private head = 0;
+  private count = 0;
+
+  constructor(private readonly cap: number) {}
+
+  push(item: T): void {
+    if (this.cap <= 0) return;
+    this.items[this.head] = item;
+    this.head = (this.head + 1) % this.cap;
+    if (this.count < this.cap) this.count += 1;
+  }
+
+  drain(): T[] {
+    if (this.count === 0) return [];
+    const out = new Array<T>(this.count);
+    const start = (this.head - this.count + this.cap) % this.cap;
+    for (let i = 0; i < this.count; i += 1) {
+      const idx = (start + i) % this.cap;
+      out[i] = this.items[idx] as T;
+      this.items[idx] = undefined;
+    }
+    this.head = 0;
+    this.count = 0;
+    return out;
+  }
+
+  clear(): void {
+    if (this.count === 0 && this.items.length === 0) return;
+    this.items.length = 0;
+    this.head = 0;
+    this.count = 0;
+  }
+}
+
 export class PerfReporter {
   /** Whether the daemon said the watch is on. */
   on = false;
@@ -493,9 +530,9 @@ export class PerfReporter {
   private lastWireSeq = 0;
   private lastTyping = 0;
   private lastReportAt = 0;
-  private frames: number[] = [];
-  private shifts: LayoutShiftReport[] = [];
-  private spans: PerfSpan[] = [];
+  private readonly frames = new BoundedRing<number>(HELD_CAP);
+  private readonly shifts = new BoundedRing<LayoutShiftReport>(HELD_CAP);
+  private readonly spans = new BoundedRing<PerfSpan>(HELD_CAP);
   private ownFrames = false;
   private sending = false;
   private failures = 0;
@@ -573,15 +610,12 @@ export class PerfReporter {
       op: "report",
       page: this.page,
       windowMs,
-      spans: this.spans,
+      spans: this.spans.drain(),
       renders,
-      frames: this.frames,
-      layoutShifts: this.shifts,
+      frames: this.frames.drain(),
+      layoutShifts: this.shifts.drain(),
       bytes,
     };
-    this.spans = [];
-    this.frames = [];
-    this.shifts = [];
     const empty =
       !report.spans.length &&
       !report.frames.length &&
@@ -672,15 +706,14 @@ export class PerfReporter {
     perf.tokenListener = undefined;
     perf.switchListener = undefined;
     if (!this.wasEnabled) perf.disable();
-    this.frames = [];
-    this.shifts = [];
-    this.spans = [];
+    this.frames.clear();
+    this.shifts.clear();
+    this.spans.clear();
     this.disturbed = false;
   }
 
-  private hold<T>(list: T[], item: T): void {
-    list.push(item);
-    if (list.length > HELD_CAP) list.shift();
+  private hold<T>(ring: BoundedRing<T>, item: T): void {
+    ring.push(item);
   }
 
   private agentMarked(stage: AgentMark): void {
@@ -806,14 +839,21 @@ export class PerfReporter {
 
   /// Agent text came (perf.ts `markToken`): each send awaiting a first token gets it, as painted.
   tokenCame(at: number): void {
-    const waiting = this.sends.filter((send) => !send.tokenSeen && send.start <= at);
-    if (!waiting.length) return;
-    for (const send of waiting) send.tokenSeen = true;
+    let waiting: SendTiming[] | undefined;
+    for (let i = 0; i < this.sends.length; i += 1) {
+      const send = this.sends[i]!;
+      if (!send.tokenSeen && send.start <= at) {
+        send.tokenSeen = true;
+        (waiting ??= []).push(send);
+      }
+    }
+    if (!waiting) return;
+    const pending = waiting;
     const afterPaint = this.env.afterPaint ?? ((run: () => void) => run());
     this.env.frame(() =>
       afterPaint(() => {
         const painted = this.env.now();
-        for (const send of waiting) send.tokenAt ??= painted;
+        for (const send of pending) send.tokenAt ??= painted;
       }),
     );
   }

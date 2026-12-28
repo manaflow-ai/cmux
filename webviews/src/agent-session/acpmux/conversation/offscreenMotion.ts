@@ -1097,6 +1097,13 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       outsideCache.set(element, result);
       return result;
     };
+    // Layout is clean post-paint: filter to offscreen targets first so visible streaming frames
+    // skip `document.getAnimations()` completely instead of scanning every active animation.
+    const offscreenTargets = new Map<Element, Element>();
+    for (const [target, row] of targets) {
+      if (outside(row) || outside(target)) offscreenTargets.set(target, row);
+    }
+    if (offscreenTargets.size === 0) return;
     const toFinish: Animation[] = [];
     if (typeof doc.getAnimations === "function") {
       // Single flat document animation scan on clean post-paint style (zero forced UpdateLayoutTree).
@@ -1105,16 +1112,12 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
         if (!isCssMotion(animation) || !finishable(animation)) continue;
         const target = (animation.effect as KeyframeEffect | null)?.target;
         if (!(target instanceof Element)) continue;
-        const row = targets.get(target);
-        if (!row) continue;
-        if (outside(row) || outside(target)) toFinish.push(animation);
+        if (offscreenTargets.has(target)) toFinish.push(animation);
       }
     } else {
-      for (const [target, row] of targets) {
+      for (const target of offscreenTargets.keys()) {
         const motions = cssOfSelf(target).filter(finishable);
-        if (motions.length > 0 && (outside(row) || outside(target))) {
-          toFinish.push(...motions);
-        }
+        if (motions.length > 0) toFinish.push(...motions);
       }
     }
     if (toFinish.length > 0) finishChecked(toFinish);
@@ -1192,7 +1195,34 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       return result;
     };
     const toFinish: Animation[] = [];
-    if (typeof doc.getAnimations === "function") {
+    // When stylesheet indexing is trusted (real browser CSS), `rows` / `changed` only hold elements
+    // that matched a finite-animation rule or class toggle. Check whether any touched row or leaf
+    // element is actually offscreen before invoking `doc.getAnimations()`: during live streaming of a
+    // reply taller than the viewport (`!whole.has(row)`), every newly added `.cv-fresh` leaf span is
+    // in view, so skipping the full-document animation scan saves forced style recalcs every frame.
+    let skipDocScan = false;
+    if (sheetIndexes.get(doc)?.trusted) {
+      let anyOffscreen = false;
+      for (const row of rows) {
+        if (row.isConnected && !whole.has(row) && outside(row)) {
+          anyOffscreen = true;
+          break;
+        }
+      }
+      if (!anyOffscreen) {
+        for (const el of changed) {
+          if (!el.isConnected) continue;
+          if (el.firstElementChild !== null || outside(el)) {
+            anyOffscreen = true;
+            break;
+          }
+        }
+      }
+      if (!anyOffscreen) skipDocScan = true;
+    }
+    if (skipDocScan) {
+      // Every touched row and leaf element is inside the viewport; no offscreen motion to end.
+    } else if (typeof doc.getAnimations === "function") {
       // Single flat document animation scan instead of walking every touched row's DOM subtree.
       const all = doc.getAnimations();
       for (const animation of all) {
@@ -1277,15 +1307,20 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
   const started = (event: Event) => {
     const target = event.target;
     if (!(target instanceof Element) || typeof target.getAnimations !== "function") return;
+    let knownFinitePaintEvent = false;
     if (event.type === "transitionrun") {
       const prop = (event as TransitionEvent).propertyName;
-      if (typeof prop === "string" && prop.length > 0 && !PAINT.has(prop)) return;
+      if (typeof prop === "string" && prop.length > 0) {
+        if (!PAINT.has(prop)) return;
+        knownFinitePaintEvent = true;
+      }
     } else if (event.type === "animationstart") {
       const animName = (event as AnimationEvent).animationName;
       if (typeof animName === "string" && animName.length > 0) {
         if (paintsByName.get(animName) === false) return;
         const idx = sheetIndexes.get(doc);
         if (idx?.trusted && idx.infiniteOnlyNames.has(animName)) return;
+        if (idx?.trusted) knownFinitePaintEvent = true;
       }
     }
     const row = closestRow(target, scroller);
@@ -1297,8 +1332,17 @@ export function endOffscreenMotion(scroller: HTMLElement | null | undefined): ()
       schedulePostPaintStarted();
       return;
     }
-    // Check for finishable CSS motions before forcing layout via getBoundingClientRect (ambient loops
-    // like spinners/shimmers and sizing transitions need no box read).
+    // When the event names a paint transition or non-infinite CSS animation under a trusted sheet
+    // index and style is clean, check boxes first to skip `target.getAnimations()` on visible
+    // streaming elements. Otherwise check for finishable CSS motions before forcing layout via
+    // getBoundingClientRect (ambient loops like spinners/shimmers and sizing transitions need no box read).
+    if (!styleDirty && knownFinitePaintEvent) {
+      const view = scroller.getBoundingClientRect();
+      if (!misses(row.getBoundingClientRect(), view) && !misses(target.getBoundingClientRect(), view)) return;
+      const motions = cssOfSelf(target);
+      if (motions.some(finishable)) finishAll(motions);
+      return;
+    }
     const motions = cssOfSelf(target);
     if (!motions.some(finishable)) return;
     const view = scroller.getBoundingClientRect();

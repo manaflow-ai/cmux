@@ -64,18 +64,61 @@ struct WordHighlightsRequest {
     words: Vec<String>,
 }
 
-/// Scalar offsets of every case-insensitive occurrence of `words` in `title`, ascending. A match
-/// steps past itself (no overlapping occurrence of one word). Empty when lowercasing changes the
-/// title's scalar count (the offsets would point past it).
-pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
-    if words.is_empty() {
+fn word_highlights_ascii(title: &[u8], words: &[&[u8]]) -> Vec<usize> {
+    let len = title.len();
+    let mut stack_buf = [false; 256];
+    let mut heap_buf = Vec::new();
+    let marked: &mut [bool] = if let Some(slot) = stack_buf.get_mut(..len) {
+        slot
+    } else {
+        heap_buf.resize(len, false);
+        heap_buf.as_mut_slice()
+    };
+    let mut any = false;
+    for &needle in words {
+        let nlen = needle.len();
+        if nlen == 0 || nlen > len {
+            continue;
+        }
+        let first = needle.first().copied().unwrap_or(0).to_ascii_lowercase();
+        let mut start = 0usize;
+        while start + nlen <= len {
+            if title.get(start).is_some_and(|b| b.to_ascii_lowercase() == first)
+                && title
+                    .get(start..start + nlen)
+                    .is_some_and(|win| win.eq_ignore_ascii_case(needle))
+            {
+                if let Some(span) = marked.get_mut(start..start + nlen) {
+                    span.fill(true);
+                }
+                any = true;
+                start += nlen;
+            } else {
+                start += 1;
+            }
+        }
+    }
+    if !any {
         return Vec::new();
+    }
+    marked.iter().enumerate().filter_map(|(index, &mark)| mark.then_some(index)).collect()
+}
+
+fn word_highlights_slices(title: &str, words: &[&str]) -> Vec<usize> {
+    if words.is_empty() || title.is_empty() {
+        return Vec::new();
+    }
+    if title.is_ascii() && words.iter().all(|w| w.is_ascii()) {
+        let word_slices: smallvec::SmallVec<[&[u8]; 8]> =
+            words.iter().map(|w| w.as_bytes()).collect();
+        return word_highlights_ascii(title.as_bytes(), &word_slices);
     }
     let scalars: Vec<char> = title.to_lowercase().chars().collect();
     if scalars.len() != title.chars().count() {
         return Vec::new();
     }
     let mut marked = vec![false; scalars.len()];
+    let mut any = false;
     for word in words {
         let needle: Vec<char> = word.to_lowercase().chars().collect();
         if needle.is_empty() || needle.len() > scalars.len() {
@@ -84,15 +127,32 @@ pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
         let mut start = 0;
         while start + needle.len() <= scalars.len() {
             let end = start + needle.len();
-            if scalars.get(start..end) == Some(&needle[..]) {
-                marked.iter_mut().take(end).skip(start).for_each(|mark| *mark = true);
+            if scalars.get(start..end) == Some(needle.as_slice()) {
+                if let Some(span) = marked.get_mut(start..end) {
+                    span.fill(true);
+                }
+                any = true;
                 start = end;
             } else {
                 start += 1;
             }
         }
     }
-    marked.iter().enumerate().filter_map(|(index, mark)| mark.then_some(index)).collect()
+    if !any {
+        return Vec::new();
+    }
+    marked.iter().enumerate().filter_map(|(index, &mark)| mark.then_some(index)).collect()
+}
+
+/// Scalar offsets of every case-insensitive occurrence of `words` in `title`, ascending. A match
+/// steps past itself (no overlapping occurrence of one word). Empty when lowercasing changes the
+/// title's scalar count (the offsets would point past it).
+pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
+    if words.is_empty() || title.is_empty() {
+        return Vec::new();
+    }
+    let slices: smallvec::SmallVec<[&str; 8]> = words.iter().map(String::as_str).collect();
+    word_highlights_slices(title, &slices)
 }
 
 // MARK: A page's own query results
@@ -126,12 +186,12 @@ pub struct QueryRow {
 /// One block per section, in the order the sections first appear, each item with the query's
 /// whitespace-separated words highlighted in its title. Linear in the items.
 fn query_sections(request: &QuerySectionsRequest) -> Vec<QuerySection> {
-    let words: Vec<String> = request.query.split_whitespace().map(str::to_owned).collect();
+    let words: smallvec::SmallVec<[&str; 8]> = request.query.split_whitespace().collect();
     let mut order: Vec<QuerySection> = Vec::new();
     let mut slot: HashMap<&str, usize> = HashMap::new();
     for (index, section) in request.sections.iter().enumerate() {
         let title = request.titles.get(index).map(String::as_str).unwrap_or_default();
-        let row = QueryRow { index, highlights: word_highlights(title, &words) };
+        let row = QueryRow { index, highlights: word_highlights_slices(title, &words) };
         let at = *slot.entry(section.as_str()).or_insert_with(|| {
             order.push(QuerySection { section: section.clone(), rows: Vec::new() });
             order.len() - 1
@@ -179,25 +239,25 @@ pub struct UnrankedSection {
 /// (then index): the first open's rows until its first rank lands. Hidden entries, entries past
 /// the items and entries of an unknown section are dropped.
 fn unranked(request: &UnrankedRequest) -> Vec<UnrankedSection> {
-    let mut rows: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); request.section_orders.len()];
     for (position, entry) in request.entries.iter().enumerate() {
         let Ok(section) = usize::try_from(entry.section_index) else { continue };
         if entry.visible_when_query_empty
             && position < request.item_count
-            && section < request.section_orders.len()
+            && let Some(bucket) = buckets.get_mut(section)
         {
-            rows.entry(section).or_default().push(position);
+            bucket.push(position);
         }
     }
-    let mut sections: Vec<usize> = rows.keys().copied().collect();
-    sections.sort_by_key(|&index| (request.section_orders.get(index).copied(), index));
-    sections
+    let mut sections: Vec<UnrankedSection> = buckets
         .into_iter()
-        .map(|section_index| UnrankedSection {
-            section_index,
-            positions: rows.remove(&section_index).unwrap_or_default(),
-        })
-        .collect()
+        .enumerate()
+        .filter(|(_, positions)| !positions.is_empty())
+        .map(|(section_index, positions)| UnrankedSection { section_index, positions })
+        .collect();
+    sections
+        .sort_by_key(|s| (request.section_orders.get(s.section_index).copied(), s.section_index));
+    sections
 }
 
 #[derive(Debug, Deserialize)]
@@ -493,20 +553,22 @@ fn scopes_id() -> String {
 /// "@ Tabs   # Workspaces   > Commands   ? All Scopes": each root child with a prefix, three
 /// spaces apart. None when no child has one.
 fn prefix_hints(request: &PrefixHintsRequest) -> Option<String> {
-    let hints: Vec<String> = request
-        .scopes
-        .iter()
-        .filter_map(|scope| {
-            let prefix = scope.prefix.as_deref()?;
-            let title = if scope.id == request.all_scopes_id {
-                &request.all_scopes_title
-            } else {
-                &scope.title
-            };
-            Some(format!("{prefix} {title}"))
-        })
-        .collect();
-    (!hints.is_empty()).then(|| hints.join("   "))
+    let mut out = String::new();
+    for scope in &request.scopes {
+        let Some(prefix) = scope.prefix.as_deref() else { continue };
+        let title = if scope.id == request.all_scopes_id {
+            request.all_scopes_title.as_str()
+        } else {
+            scope.title.as_str()
+        };
+        if !out.is_empty() {
+            out.push_str("   ");
+        }
+        out.push_str(prefix);
+        out.push(' ');
+        out.push_str(title);
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 #[derive(Debug, Deserialize)]
