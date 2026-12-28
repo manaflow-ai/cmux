@@ -191,6 +191,50 @@ extension GhosttyRuntime {
     /// binding parser finds it (flags, then the first `=` that is not
     /// followed by `+` or `=`).
     nonisolated static func unsupportedKeybindActions(in text: String) -> [(Int, (name: String, support: GhosttyUnsupported))] {
+        var copy = text
+        let fast: [(Int, (name: String, support: GhosttyUnsupported))]? = copy.withUTF8 { buf in
+            let count = buf.count
+            var found: [(Int, (name: String, support: GhosttyUnsupported))] = []
+            var lineNumber = 1
+            var lineStart = 0
+            var i = 0
+            var prevCR = false
+            while i <= count {
+                let atEnd = (i == count)
+                if atEnd || (buf[i] == 0x0A && !prevCR) {
+                    let (lo, hi) = GhosttyConfigLineScanner.trimLineSet(buf, lo: lineStart, hi: i)
+                    if hi - lo >= 9, buf[lo] == 0x6B, // 'k'
+                       let eq = GhosttyConfigLineScanner.findByte(buf, lo: lo, hi: hi, byte: 0x3D) {
+                        guard let (kLo, kHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: lo, hi: eq) else { return nil }
+                        if GhosttyConfigLineScanner.equals(buf, lo: kLo, hi: kHi, "keybind") {
+                            guard let (rawVLo, rawVHi) = GhosttyConfigLineScanner.trimASCIIWhitespaces(buf, lo: eq + 1, hi: hi) else { return nil }
+                            var vLo = rawVLo, vHi = rawVHi
+                            if vHi - vLo >= 2, buf[vLo] == 0x22, buf[vHi - 1] == 0x22 { vLo += 1; vHi -= 1 }
+                            if let action = keybindAction(GhosttyConfigLineScanner.decode(buf, lo: vLo, hi: vHi)) {
+                                let name: String
+                                if let colon = action.firstIndex(of: ":") {
+                                    let head = action[..<colon]
+                                    name = head.isEmpty ? action : String(head)
+                                } else {
+                                    name = action
+                                }
+                                if let support = GhosttyActionSupport.unsupported[name] {
+                                    found.append((lineNumber, (name, support)))
+                                }
+                            }
+                        }
+                    }
+                    lineNumber += 1
+                    lineStart = i + 1
+                    prevCR = false
+                } else {
+                    prevCR = (buf[i] == 0x0D)
+                }
+                i += 1
+            }
+            return found
+        }
+        if let fast { return fast }
         var found: [(Int, (name: String, support: GhosttyUnsupported))] = []
         for (index, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
             let line = raw.trimmingCharacters(in: GhosttyColorOverride.lineTrimSet)
@@ -208,9 +252,13 @@ extension GhosttyRuntime {
     /// The action of one `keybind` value, or nil (`clear`, no action).
     private nonisolated static func keybindAction(_ value: String) -> String? {
         var input = Substring(value)
-        while let colon = input.firstIndex(of: ":"),
-              ["global", "all", "unconsumed", "performable"].contains(String(input[..<colon])) {
-            input = input[input.index(after: colon)...]
+        while let colon = input.firstIndex(of: ":") {
+            let flag = input[..<colon]
+            if flag == "global" || flag == "all" || flag == "unconsumed" || flag == "performable" {
+                input = input[input.index(after: colon)...]
+            } else {
+                break
+            }
         }
         var search = input.startIndex
         while let equals = input[search...].firstIndex(of: "=") {
@@ -219,7 +267,21 @@ extension GhosttyRuntime {
                 search = next
                 continue
             }
-            let action = input[next...].trimmingCharacters(in: .whitespaces)
+            let tail = input[next...]
+            let utf8 = tail.utf8
+            var start = utf8.startIndex
+            var end = utf8.endIndex
+            while start < end, utf8[start] == 0x20 || utf8[start] == 0x09 { start = utf8.index(after: start) }
+            if start < end, utf8[start] < 0x80 {
+                while end > start {
+                    let prev = utf8.index(before: end)
+                    let b = utf8[prev]
+                    if b == 0x20 || b == 0x09 { end = prev } else if b >= 0x80 { start = end; break } else { break }
+                }
+                if start < end { return String(tail[start..<end]) }
+                if start == utf8.endIndex { return nil }
+            }
+            let action = tail.trimmingCharacters(in: .whitespaces)
             return action.isEmpty ? nil : action
         }
         return nil
