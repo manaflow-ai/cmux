@@ -20,6 +20,22 @@ import { Button } from "../../../ui/Button";
 import { inlineText } from "../question/inlineText";
 import { CardDismiss } from "../question/CardDismiss";
 import { copyTextResult } from "./clipboard";
+
+function runShareTarget(target: string): Promise<{ line?: string; note?: string } | null> {
+  try {
+    return Promise.resolve(shareTarget(target)).catch(() => null);
+  } catch {
+    return Promise.resolve(null);
+  }
+}
+
+function runCopyShareLine(line: string): Promise<boolean> {
+  try {
+    return Promise.resolve(copyTextResult(line)).catch(() => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
 import {
   customizeRunState,
   dispatchCustomizeRun,
@@ -164,6 +180,17 @@ export const NextStepCard = memo(function NextStepCard({
     line?: string;
     note?: string;
   }>();
+  const mounted = useRef(true);
+  const sharingRef = useRef(false);
+  const shareGen = useRef(0);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      sharingRef.current = false;
+      shareGen.current += 1;
+    };
+  }, []);
   const shown = answer ?? givenAnswer(state);
   const settled = shown !== undefined || superseded;
   const pending = !settled && onAnswer !== undefined && ask.options.length > 0;
@@ -197,7 +224,16 @@ export const NextStepCard = memo(function NextStepCard({
     const element = card.current;
     if (!element || !pending) return;
     const press = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      )
+        return;
       if (!/^[1-9]$/.test(event.key) || (event.target as HTMLElement).closest("input")) return;
       // A held digit answers once; its repeats stay claimed so none falls through as typed text.
       event.preventDefault();
@@ -284,13 +320,32 @@ export const NextStepCard = memo(function NextStepCard({
       ? [...share, ...ask.options.filter((option) => !option.run)]
       : ask.options;
   const copy = (target: string) => {
-    if (shared?.state === "sharing") return;
+    if (sharingRef.current || shared?.state === "sharing") return;
+    sharingRef.current = true;
+    const gen = ++shareGen.current;
     setShared({ state: "sharing" });
-    void shareTarget(target).then(({ line, note }) =>
-      line
-        ? copyTextResult(line).then((ok) => setShared({ state: ok ? "copied" : "failed", line, note }))
-        : setShared({ state: "none", note }),
-    );
+    void runShareTarget(target).then((result) => {
+      if (!mounted.current || shareGen.current !== gen) {
+        if (shareGen.current === gen) sharingRef.current = false;
+        return;
+      }
+      if (!result) {
+        sharingRef.current = false;
+        setShared({ state: "failed" });
+        return;
+      }
+      const { line, note } = result;
+      if (!line) {
+        sharingRef.current = false;
+        setShared({ state: "none", note });
+        return;
+      }
+      void runCopyShareLine(line).then((ok) => {
+        if (shareGen.current === gen) sharingRef.current = false;
+        if (!mounted.current || shareGen.current !== gen) return;
+        setShared({ state: ok ? "copied" : "failed", line, note });
+      });
+    });
   };
   const click = (option: NextStepOption) =>
     option.share !== undefined

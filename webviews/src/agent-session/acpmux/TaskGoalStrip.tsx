@@ -1,5 +1,6 @@
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { experimentArm } from "../../experiments/experiment";
 import { Tooltip } from "../../ui/Tooltip";
 import { Clock as ClockText } from "../../ui/Typography";
@@ -222,10 +223,19 @@ function GoalStrip({
   useLayoutEffect(() => {
     const node = text.current;
     if (!node) return;
-    const measure = () => setCut(clamped && !shown && node.scrollWidth > node.clientWidth + 0.5);
-    measure();
+    const readCut = () => clamped && !shown && node.scrollWidth > node.clientWidth + 0.5;
+    let lastCut = readCut();
+    setCut(lastCut);
     if (!clamped || shown) return;
-    return observeElementResize(node, measure);
+    return observeElementResize(node, () => {
+      if (node.clientWidth <= 0) return;
+      const next = readCut();
+      if (next === lastCut) return;
+      lastCut = next;
+      return () => {
+        flushSync(() => setCut(next));
+      };
+    });
   }, [goal.objective, clamped, shown]);
   const toggle = () => {
     if (editing) return;

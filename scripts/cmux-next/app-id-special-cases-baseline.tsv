@@ -13,6 +13,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageDevServer.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SidebarLayoutDocument+RailMigration.swift	5
 Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Sections/SidebarLayoutDocument.swift	2
 cmux-tui/crates/cmux-layout-reducer/src/sidebar_layout.rs	2
-cmux-tui/crates/cmux-tui-core/src/apps/store.rs	1
+cmux-tui/crates/cmux-tui-apps/src/apps/store.rs	1
 cmux-tui/crates/cmux-tui/src/config/machines.rs	1
 cmux-tui/crates/cmux-tui/src/machine_agent/mod.rs	1

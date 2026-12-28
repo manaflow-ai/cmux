@@ -83,13 +83,45 @@ export function firstLoadFields(frames: FrameRecord[], painted?: number): FirstL
   };
 }
 
+function isJsWhitespace(code: number): boolean {
+  if (code <= 32) return code === 32 || (code >= 9 && code <= 13);
+  if (code < 160) return false;
+  return (
+    code === 0x00a0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
 /// A digest of what a row shows, its words folded: the row's identity across an id renamed in place
 /// (firstLoadFrames.ts `sameRowIn`). Its length and an FNV-1a hash, never the words themselves.
 export function contentKey(row: Element): string {
-  const text = (row.textContent ?? "").replace(/\s+/g, " ").trim();
+  const raw = row.textContent ?? "";
+  const n = raw.length;
   let hash = 0x811c9dc5;
-  for (let at = 0; at < text.length; at += 1) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
-  return `${text.length}:${(hash >>> 0).toString(36)}`;
+  let len = 0;
+  let pendingSpace = false;
+  for (let at = 0; at < n; at += 1) {
+    const code = raw.charCodeAt(at);
+    if (isJsWhitespace(code)) {
+      if (len > 0) pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace) {
+      hash = Math.imul(hash ^ 32, 0x01000193);
+      len += 1;
+      pendingSpace = false;
+    }
+    hash = Math.imul(hash ^ code, 0x01000193);
+    len += 1;
+  }
+  return `${len}:${(hash >>> 0).toString(36)}`;
 }
 
 /// One frame of `doc` as firstLoadFrames.ts reads it.
@@ -101,18 +133,35 @@ export function readFrame(doc: Document, now: number): FrameRecord {
   const scroller = scope.querySelector<HTMLElement>(".acpmux-scroll");
   const view = rootHidden ? undefined : scroller?.getBoundingClientRect();
   const rows: FrameRow[] = [];
-  if (view)
-    for (const row of Array.from(scope.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]"))) {
+  if (view && scroller) {
+    const rowNodes =
+      typeof scroller.getElementsByClassName === "function"
+        ? scroller.getElementsByClassName("acpmux-row")
+        : scope.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]");
+    for (let i = 0; i < rowNodes.length; i += 1) {
+      const row = rowNodes[i] as HTMLElement;
+      const rowId = row.dataset?.rowId;
+      if (rowId === undefined) continue;
       const box = row.getBoundingClientRect();
       if (box.height <= 0 || box.bottom <= view.top || box.top >= view.bottom) continue;
-      rows.push({ id: row.dataset.rowId ?? "", top: box.top, key: contentKey(row) });
+      rows.push({ id: rowId, top: box.top, key: contentKey(row) });
     }
+  }
   rows.sort((a, b) => a.top - b.top);
-  const composer = rootHidden
-    ? undefined
-    : Array.from(scope.querySelectorAll(".acpmux-composer-box"))
-        .map((element) => element.getBoundingClientRect())
-        .find((box) => box.height > 0);
+  let composer: DOMRect | undefined;
+  if (!rootHidden) {
+    const composerNodes =
+      typeof (scope as Document).getElementsByClassName === "function"
+        ? (scope as Document).getElementsByClassName("acpmux-composer-box")
+        : scope.querySelectorAll(".acpmux-composer-box");
+    for (let i = 0; i < composerNodes.length; i += 1) {
+      const box = composerNodes[i]!.getBoundingClientRect();
+      if (box.height > 0) {
+        composer = box;
+        break;
+      }
+    }
+  }
   return {
     t: now,
     copyShown: !!host,
@@ -151,12 +200,22 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   let copyShown = false;
   let done = false;
   let pending: number | undefined;
+  let postQueued = false;
+  const ChannelCtor = (win as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+  let channel: MessageChannel | undefined;
   const stops: (() => void)[] = [];
   const finish = () => {
     if (done) return;
     done = true;
     if (pending !== undefined) win.cancelAnimationFrame(pending);
     pending = undefined;
+    postQueued = false;
+    if (channel) {
+      channel.port1.onmessage = null;
+      channel.port1.close();
+      channel.port2.close();
+      channel = undefined;
+    }
     for (const stop of stops) stop();
     const painted = win.performance.getEntriesByName?.(PANE_PAINTED_MARK, "mark")[0]?.startTime;
     const fields = firstLoadFields(frames, painted);
@@ -164,7 +223,8 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   };
   const over = (now: number) => now >= WATCH_MS || (content && !copyShown && now - changedAt >= QUIET_MS);
   const read = () => {
-    pending = undefined;
+    postQueued = false;
+    if (done) return;
     const now = win.performance.now();
     if (isPageHidden(doc)) return finish();
     const frame = readFrame(doc, now);
@@ -179,12 +239,35 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
     if (frame.rows.length > 0) content = true;
     copyShown = frame.copyShown;
     if (now >= WATCH_MS) return finish();
-    if (changed || blank) pending = win.requestAnimationFrame(read);
+    if (changed || blank) scheduleRead();
+  };
+  const onFrame = () => {
+    pending = undefined;
+    if (done) return;
+    if (isPageHidden(doc)) return finish();
+    // Run `readFrame` in a post-paint task when MessageChannel is available so `getBoundingClientRect()`
+    // reads clean layout instead of forcing a synchronous layout pass inside rAF during live bursts.
+    if (ChannelCtor) {
+      if (!channel) {
+        channel = new ChannelCtor();
+        channel.port1.onmessage = read;
+      }
+      if (!postQueued) {
+        postQueued = true;
+        channel.port2.postMessage(null);
+      }
+      return;
+    }
+    read();
+  };
+  const scheduleRead = () => {
+    if (pending !== undefined || postQueued || done) return;
+    pending = win.requestAnimationFrame(onFrame);
   };
   const wake = () => {
     if (done) return;
     if (isPageHidden(doc) || over(win.performance.now())) return finish();
-    pending ??= win.requestAnimationFrame(read);
+    scheduleRead();
   };
   const listen = (
     target: Pick<EventTarget, "addEventListener" | "removeEventListener">,
@@ -219,5 +302,5 @@ export function watchFirstLoad(win: Window, record: (fields: FirstLoadFields) =>
   // The reader's own wheel, key or touch ends the load: what moves after is theirs, and each watched
   // frame reads every row's box (a fast scroll of a long chat spent 240 ms of long tasks here).
   for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) listen(win, type, finish);
-  pending = win.requestAnimationFrame(read);
+  scheduleRead();
 }

@@ -74,6 +74,33 @@ static void Allowed(bool main_frame, const std::string& frame_url, const std::st
          "request from '" + frame_url + "' parent '" + parent_url + "' for " + domain);
 }
 
+#ifdef __APPLE__
+// XZ/LZMA2 of `text` via macOS libcompression (compatible with Python lzma.FORMAT_XZ).
+static std::string CompressXZ(const std::string& text) {
+  const auto& lib = cmux_shim::packed_detail::LoadLibCompression();
+  if (!lib.ready()) return "";
+  cmux_shim::packed_detail::CompressionStream stream{};
+  if (lib.init(&stream, 0 /* ENCODE */, 0x306 /* LZMA */) != 0) return "";
+  stream.src_ptr = reinterpret_cast<const uint8_t*>(text.data());
+  stream.src_size = text.size();
+  std::string out;
+  uint8_t chunk[64 * 1024];
+  while (true) {
+    stream.dst_ptr = chunk;
+    stream.dst_size = sizeof(chunk);
+    const int status = lib.process(&stream, 1 /* FINALIZE */);
+    out.append(reinterpret_cast<const char*>(chunk), sizeof(chunk) - stream.dst_size);
+    if (status == 1 /* END */) break;
+    if (status != 0 /* OK */) {
+      out.clear();
+      break;
+    }
+  }
+  lib.destroy(&stream);
+  return out;
+}
+#endif
+
 // Raw DEFLATE of `text` at level 9 (what pack-webviews-chunks.py writes).
 static std::string DeflateRaw(const std::string& text) {
   z_stream stream{};
@@ -441,6 +468,140 @@ int main() {
     Expect(cmux_shim::InflateRawPage(DeflateRaw(big), &inflated, big.size()) && inflated == big,
            "inflating up to the limit works");
     Expect(cmux_shim::InflateRawPage(DeflateRaw(""), &inflated) && inflated.empty(), "an empty file inflates");
+
+    // XZ/LZMA2 packed sibling copies (`.xz`): path resolution & symlink/direct-request guards hold
+    // on every platform; libcompression decompression runs on macOS.
+    WriteBytes(root + "/chunks/xz-bad.mjs.xz", "\xfd\x37\x7a\x58\x5a\x00\xff\xff");
+    WriteBytes(base + "/outside/secret.css.xz", "\xfd\x37\x7a\x58\x5a\x00");
+    symlink("../../outside/secret.css.xz", (root + "/chunks/xz-escape.css.xz").c_str());
+    Refused(root, "/chunks/xz-bad.mjs.xz");
+    RefusedPacked(root, "/chunks/xz-bad.mjs.xz");
+    RefusedPacked(root, "/chunks/xz-escape.css");
+    Expect(!cmux_shim::DecompressXZPage("", &inflated) && inflated.empty(), "empty xz stream fails");
+    {
+      std::string body = "x";
+      Expect(cmux_shim::ResolvePackedPagePath(root, "/chunks/xz-bad.mjs", &file, &mime) &&
+                 file == real_root + "/chunks/xz-bad.mjs.xz" && mime == "text/javascript" &&
+                 !cmux_shim::ReadPackedPage(file, &body) && body.empty(),
+             "a broken xz packed copy is a 404");
+    }
+#ifdef __APPLE__
+    const std::string xz_css = ".pane{display:grid;gap:8px}\n";
+    WriteBytes(root + "/xz-style.css.xz", CompressXZ(xz_css));
+    WriteBytes(root + "/chunks/xz-view.mjs.xz", CompressXZ(chunk));
+    WriteBytes(root + "/chunks/xz-tail.mjs.xz", CompressXZ("ok") + "extra");
+    ServedPacked(root, real_root, "/xz-style.css", "xz-style.css.xz", "text/css", xz_css);
+    ServedPacked(root, real_root, "/chunks/xz-view.mjs", "chunks/xz-view.mjs.xz", "text/javascript", chunk);
+    Refused(root, "/xz-style.css.xz");
+    RefusedPacked(root, "/xz-style.css.xz");
+    {
+      std::string body = "x";
+      Expect(cmux_shim::ResolvePackedPagePath(root, "/chunks/xz-tail.mjs", &file, &mime) &&
+                 !cmux_shim::ReadPackedPage(file, &body) && body.empty(),
+             "an xz packed copy with trailing bytes is a 404");
+    }
+    std::string xz_big = CompressXZ(big);
+    Expect(!cmux_shim::DecompressXZPage(xz_big, &inflated, big.size() - 1) && inflated.empty(),
+           "xz decompressing past the limit fails");
+    Expect(cmux_shim::DecompressXZPage(xz_big, &inflated, big.size()) && inflated == big,
+           "xz decompressing up to the limit works");
+#endif
+  }
+
+  // Consolidated chunks.pack (CMUXPK01) archive lookup: serves .mjs/.css/.woff2, respects raw &
+  // .deflate precedence, refuses direct chunks.pack requests, symlink escapes, and corrupt payloads.
+  {
+    auto make_archive = [](std::vector<std::pair<std::string, std::string>> entries) {
+      std::sort(entries.begin(), entries.end(),
+                [](const auto& a, const auto& b) { return a.first < b.first; });
+      const uint32_t count = static_cast<uint32_t>(entries.size());
+      const uint32_t table_end = 12u + count * 16u;
+      uint32_t names_total = 0;
+      for (const auto& [k, _] : entries) names_total += static_cast<uint32_t>(k.size());
+      std::string out("CMUXPK01", 8);
+      auto push_le32 = [&](uint32_t v) {
+        out.push_back(static_cast<char>(v & 0xff));
+        out.push_back(static_cast<char>((v >> 8) & 0xff));
+        out.push_back(static_cast<char>((v >> 16) & 0xff));
+        out.push_back(static_cast<char>((v >> 24) & 0xff));
+      };
+      push_le32(count);
+      uint32_t name_cur = table_end;
+      uint32_t data_cur = table_end + names_total;
+      for (const auto& [k, v] : entries) {
+        push_le32(name_cur);
+        push_le32(static_cast<uint32_t>(k.size()));
+        push_le32(data_cur);
+        push_le32(static_cast<uint32_t>(v.size()));
+        name_cur += static_cast<uint32_t>(k.size());
+        data_cur += static_cast<uint32_t>(v.size());
+      }
+      for (const auto& [k, _] : entries) out.append(k);
+      for (const auto& [_, v] : entries) out.append(v);
+      return out;
+    };
+
+    const std::string adir = base + "/archive-root";
+    mkdir((adir).c_str(), 0700);
+    mkdir((adir + "/chunks").c_str(), 0700);
+    mkdir((adir + "/assets").c_str(), 0700);
+    mkdir((adir + "/other").c_str(), 0700);
+    const std::string chunk_body = "export const archived = 'hello';\n";
+    const std::string font_body("wOF2\x00\x01\x00\x00", 8);
+#ifdef __APPLE__
+    const std::string xz_chunk_body = "export const archivedXz = 'hello-xz';\n";
+    const std::string xz_chunk_payload = CompressXZ(xz_chunk_body);
+#else
+    const std::string xz_chunk_payload = "\xfd\x37\x7a\x58\x5a\x00";
+#endif
+    WriteBytes(adir + "/chunks/chunks.pack", make_archive({
+        {"view.mjs", DeflateRaw(chunk_body)},
+        {"view-xz.mjs.xz", xz_chunk_payload},
+        {"corrupt-xz.mjs.xz", "\xfd\x37\x7a\x58\x5a\x00\xff\xff"},
+        {"raw.mjs", DeflateRaw("stale-raw")},
+        {"override.mjs", DeflateRaw("stale-deflate")},
+        {"corrupt.mjs", "\xff\xff\xff\xff"},
+    }));
+    WriteBytes(adir + "/chunks/raw.mjs", "fresh-raw");
+    WriteBytes(adir + "/chunks/override.mjs.deflate", DeflateRaw("fresh-deflate"));
+    WriteBytes(adir + "/assets/chunks.pack", make_archive({{"font.woff2", DeflateRaw(font_body)}}));
+    // Symlinked chunks.pack pointing to another dir inside root must be refused.
+    WriteBytes(adir + "/other/secret.pack", make_archive({{"secret.mjs", DeflateRaw("nope")}}));
+    mkdir((adir + "/escape").c_str(), 0700);
+    symlink("../other/secret.pack", (adir + "/escape/chunks.pack").c_str());
+
+    std::string arch, entry, mime, body;
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/view.mjs", &arch, &entry, &mime) &&
+               entry == "view.mjs" && mime == "text/javascript" &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == chunk_body,
+           "serves .mjs from chunks.pack");
+#ifdef __APPLE__
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/view-xz.mjs", &arch, &entry, &mime) &&
+               entry == "view-xz.mjs" && mime == "text/javascript" &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == xz_chunk_body,
+           "serves .mjs.xz entry from chunks.pack");
+#endif
+    Expect(!cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/view-xz.mjs.xz", &arch, &entry, &mime),
+           "direct .xz archive request is refused");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/corrupt-xz.mjs", &arch, &entry, &mime) &&
+               !cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body.empty(),
+           "corrupt .xz chunks.pack entry returns false");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/assets/font.woff2", &arch, &entry, &mime) &&
+               entry == "font.woff2" && mime == "font/woff2" &&
+               cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body == font_body,
+           "serves .woff2 from assets/chunks.pack");
+    // Direct requests for chunks.pack, missing entries, symlinked archives, and corrupt payloads fail.
+    Refused(adir, "/chunks/chunks.pack");
+    Expect(!cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/chunks.pack", &arch, &entry, &mime),
+           "chunks.pack itself is refused");
+    Expect(!cmux_shim::ResolvePackedArchivePagePath(adir, "/escape/secret.mjs", &arch, &entry, &mime),
+           "symlinked chunks.pack is refused");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/corrupt.mjs", &arch, &entry, &mime) &&
+               !cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body.empty(),
+           "corrupt chunks.pack entry returns false");
+    Expect(cmux_shim::ResolvePackedArchivePagePath(adir, "/chunks/missing.mjs", &arch, &entry, &mime) &&
+               !cmux_shim::ReadPackedArchivePage(arch, entry, &body) && body.empty(),
+           "missing chunks.pack entry returns false");
   }
 
   Mime("/a.html", "text/html");

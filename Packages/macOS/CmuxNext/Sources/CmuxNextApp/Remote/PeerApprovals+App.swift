@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
 import Foundation
@@ -22,24 +23,27 @@ enum PeerApprovalsApp {
         }
     }
 
+    private nonisolated struct EnrollStep: Decodable, Sendable { let state, detail, fix: String? }
+
     /// nil once `peer` enrolled this Mac; else the command's own words for what failed.
-    static func enrolled(_ peer: String, cli: HostCLI) async -> String? {
-        var last: [String: Any]?
+    @concurrent
+    nonisolated static func enrolled(_ peer: String, cli: HostCLI) async -> String? {
+        var last: EnrollStep?
         do {
             for try await line in cli.lines(["acp", "host", "approvals", "enroll", peer, "--json"]) {
-                if let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] { last = object }
+                if let step = try? JSONCoders.decode(EnrollStep.self, from: Data(line.utf8)) { last = step }
             }
         } catch {
             return failure(last) ?? error.localizedDescription
         }
-        guard let state = last?["state"] as? String, state == "ok" || state == "fixed" else { return failure(last) ?? "" }
+        guard let state = last?.state, state == "ok" || state == "fixed" else { return failure(last) ?? "" }
         return nil
     }
 
     /// A step line's detail, then its fix (`acpmux host update NAME`, open cmux, ...).
-    private static func failure(_ step: [String: Any]?) -> String? {
-        guard let detail = step?["detail"] as? String, !detail.isEmpty else { return nil }
-        guard let fix = step?["fix"] as? String, !fix.isEmpty else { return detail }
+    private nonisolated static func failure(_ step: EnrollStep?) -> String? {
+        guard let detail = step?.detail, !detail.isEmpty else { return nil }
+        guard let fix = step?.fix, !fix.isEmpty else { return detail }
         return detail + " (" + fix + ")"
     }
 }

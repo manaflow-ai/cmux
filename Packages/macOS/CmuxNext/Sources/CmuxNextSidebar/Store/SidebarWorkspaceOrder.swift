@@ -22,11 +22,40 @@ public nonisolated struct SidebarWorkspaceOrder: Sendable, Equatable {
     ///
     /// - Parameter sections: A window's sidebar sections.
     public init(_ sections: [SidebarSection]) {
+        var estimated = 0
+        for s in sections.indices {
+            for n in sections[s].nodes.indices {
+                switch sections[s].nodes[n] {
+                case .workspace: estimated += 1
+                case let .group(group): estimated += group.workspaces.count
+                case .item: break
+                }
+            }
+        }
         var ids: [WorkspaceID] = []
+        ids.reserveCapacity(estimated)
         var positions: [WorkspaceID: Int] = [:]
-        for workspace in sections.lazy.flatMap(\.workspaces) where positions[workspace.id] == nil {
-            positions[workspace.id] = ids.count
-            ids.append(workspace.id)
+        positions.reserveCapacity(estimated)
+        for s in sections.indices {
+            for n in sections[s].nodes.indices {
+                switch sections[s].nodes[n] {
+                case let .workspace(ws):
+                    if positions[ws.id] == nil {
+                        positions[ws.id] = ids.count
+                        ids.append(ws.id)
+                    }
+                case let .group(group):
+                    for w in group.workspaces.indices {
+                        let id = group.workspaces[w].id
+                        if positions[id] == nil {
+                            positions[id] = ids.count
+                            ids.append(id)
+                        }
+                    }
+                case .item:
+                    break
+                }
+            }
         }
         self.ids = ids
         self.positions = positions

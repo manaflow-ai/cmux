@@ -327,6 +327,22 @@ export function percent(used: number | null | undefined, total: number | null | 
 }
 
 /** A plain key: no Cmd, Ctrl or Option. Chords belong to the app's key dispatcher, never the page. */
-export function plain(event: { metaKey: boolean; ctrlKey: boolean; altKey: boolean }): boolean {
+export function plain(event: {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  defaultPrevented?: boolean;
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean; keyCode?: number };
+}): boolean {
+  if (
+    event.defaultPrevented ||
+    event.isComposing ||
+    event.keyCode === 229 ||
+    event.nativeEvent?.isComposing ||
+    event.nativeEvent?.keyCode === 229
+  )
+    return false;
   return !event.metaKey && !event.ctrlKey && !event.altKey;
 }

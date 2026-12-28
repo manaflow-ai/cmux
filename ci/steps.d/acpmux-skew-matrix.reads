@@ -471,6 +471,10 @@ cmux-tui/crates/cmux-transport/proptest-regressions/**
 cmux-tui/crates/cmux-transport/src/**
 cmux-tui/crates/cmux-tui-cdp/Cargo.toml
 cmux-tui/crates/cmux-tui-cdp/src/**
+cmux-tui/crates/cmux-tui-apps/Cargo.toml
+cmux-tui/crates/cmux-tui-apps/src/**
+cmux-tui/crates/cmux-tui-git/Cargo.toml
+cmux-tui/crates/cmux-tui-git/src/**
 cmux-tui/crates/cmux-tui-cloud-conversations/Cargo.toml
 cmux-tui/crates/cmux-tui-cloud-conversations/src/**
 cmux-tui/crates/cmux-tui-core/Cargo.toml

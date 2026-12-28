@@ -341,3 +341,11 @@ name = "cmux-tui/provider_notice_identity#STATE_VERSION"
 policy = "unreviewed"
 downgrade = "refuses"
 downgrade_note = "the provider notice consumer id: another version is an error and the file is kept"
+
+[[format]]
+file = "crates/acpmux/src/cli/run/ls_follow_cache.rs"
+const = "CACHE_VERSION"
+name = "acpmux/ls_follow_cache#CACHE_VERSION"
+about = "per-socket incremental session-list cache under $XDG_CACHE_HOME/acpmux/ls-follow/ used by acpmux ls on daemons without v2 list surface"
+policy = "rebuild"
+why = "derived from the daemon's live session list; load treats another version or stale daemon/listEpoch as a miss and refreshes from _acpmux/sessions"

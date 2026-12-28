@@ -1,6 +1,6 @@
 // l10n-allow-file: DEV gallery Run board timeline prototype, not shipped UI.
 import { startVisibleInterval } from "../../../../../ui/visibleInterval";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useLayoutEffect } from "react";
 import { useAutoRetry } from "../../../autoRetry";
 import { KeyHint } from "../../../../../ui/KeyHint";
 import { sessionSummary } from "../../../summary/sessionSummary";
@@ -325,12 +325,30 @@ export function TimelineRunBoard({
   const session = useRef<RunBoardApiSession | undefined>(undefined);
   const activeClient = useRef<RunApiClient | undefined>(undefined);
   const stateRef = useRef(state);
-  stateRef.current = state;
+  useLayoutEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  const lastRunId = useRef(snapshot.id);
+  useEffect(() => {
+    if (lastRunId.current === snapshot.id) return;
+    lastRunId.current = snapshot.id;
+    dispatch({ type: "reset", snapshot, disconnected });
+    setAttachState("idle");
+    setPending(undefined);
+    setError(undefined);
+    actionSeqRef.current += 1;
+    actionPendingRef.current = false;
+    replayingRef.current = false;
+    setReplaying(false);
+  }, [snapshot, disconnected]);
 
   useEffect(() => {
-    if (!client || activeClient.current === client) return;
+    if (!client || (activeClient.current === client && session.current?.runId === snapshot.id)) return;
     activeClient.current = client;
     session.current = new RunBoardApiSession(snapshot.id, client);
+    replayingRef.current = false;
+    setReplaying(false);
   }, [client, snapshot.id]);
 
   // A disconnected board reconnects and replays on its own (autoRetry.ts), never behind a
@@ -338,20 +356,42 @@ export function TimelineRunBoard({
   // decisions like that should be just done"). Only a failure that lasts the deadline shows one
   // quiet line. With no client and no `recovered` fixture there is nothing to replay.
   const [replaying, setReplaying] = useState(false);
+  const mountedRef = useRef(true);
+  const replayingRef = useRef(false);
+  const actionPendingRef = useRef(false);
+  const actionSeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionSeqRef.current += 1;
+      actionPendingRef.current = false;
+    };
+  }, []);
   const replay = useCallback(async () => {
     if (!client) {
       if (recovered) dispatch({ type: "receive", snapshot: recovered });
       return;
     }
+    const activeSession = session.current;
+    if (!activeSession || replayingRef.current) return;
+    replayingRef.current = true;
     setReplaying(true);
-    try {
-      const next = await session.current?.snapshotAndReplay();
-      if (next) dispatch({ type: "receive", snapshot: next });
-    } catch {
-      // Asked again on its own while the board stays disconnected.
-    } finally {
-      setReplaying(false);
-    }
+    await Promise.resolve(activeSession.snapshotAndReplay())
+      .then((next) => {
+        if (next && mountedRef.current && session.current === activeSession) {
+          dispatch({ type: "receive", snapshot: next });
+        }
+      })
+      .catch(() => {
+        // Asked again on its own while the board stays disconnected.
+      })
+      .finally(() => {
+        if (session.current === activeSession) {
+          replayingRef.current = false;
+          if (mountedRef.current) setReplaying(false);
+        }
+      });
   }, [client, recovered]);
   const { stillTrying } = useAutoRetry(state.connection === "disconnected", () => void replay(), {
     busy: replaying,
@@ -359,13 +399,26 @@ export function TimelineRunBoard({
 
   useEffect(() => {
     if (!client || disconnected || !session.current || pollMs <= 0) return;
-    return startVisibleInterval(() => {
-      void session.current
-        ?.replay(stateRef.current.snapshot)
-        .then((next) => dispatch({ type: "receive", snapshot: next }))
-        .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+    let active = true;
+    const stop = startVisibleInterval(() => {
+      const currentSession = session.current;
+      if (!currentSession) return;
+      void currentSession
+        .replay(stateRef.current.snapshot)
+        .then((next) => {
+          if (active && session.current === currentSession) dispatch({ type: "receive", snapshot: next });
+        })
+        .catch((cause) => {
+          if (active && session.current === currentSession) {
+            setError(cause instanceof Error ? cause.message : String(cause));
+          }
+        });
     }, pollMs);
-  }, [client, disconnected, pollMs]);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [client, disconnected, pollMs, snapshot.id]);
 
   const attempt = selectedAttempt(state);
   const events = useMemo(() => (attempt ? eventsFor(attempt) : []), [attempt]);
@@ -374,59 +427,79 @@ export function TimelineRunBoard({
   const readyCount = state.snapshot.attempts.filter((item) => evidenceReady(item)).length;
 
   const attach = async () => {
-    if (!attempt || state.connection !== "live" || pending) return;
+    if (!attempt || state.connection !== "live" || pending || actionPendingRef.current) return;
+    actionPendingRef.current = true;
+    const seq = ++actionSeqRef.current;
     const intent: AttachTicketIntent = {
       runId: state.snapshot.id,
       attemptId: attempt.id,
       sessionId: attempt.sessionId,
       cursor: state.snapshot.cursor,
     };
-    try {
-      setPending("attach");
-      setAttachState("idle");
-      setError(undefined);
-      // An expired or used ticket is replaced once on this click (runBoardModel.ts `attachWithFreshTicket`).
-      const ticket = await attachWithFreshTicket(
-        async () =>
-          onAttach
-            ? await onAttach(intent)
-            : client?.requestAttachTicket
-              ? await client.requestAttachTicket(intent)
-              : undefined,
-        onAttachTicket ?? attachRunTerminal,
-      );
-      dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
-      setAttachState(ticket ? "attached" : "idle");
-    } catch (cause) {
-      const status = cause instanceof RunApiHttpError ? cause.status : 0;
-      const code = cause instanceof RunApiHttpError ? (cause.code ?? "") : "";
-      setAttachState(
-        status === 410 || code.includes("expire")
-          ? "expired"
-          : status === 409 && (code.includes("replay") || code.includes("consum"))
-            ? "replayed"
-            : "error",
-      );
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setPending(undefined);
-    }
+    await runSettled(
+      async () => {
+        setPending("attach");
+        setAttachState("idle");
+        setError(undefined);
+        // An expired or used ticket is replaced once on this click (runBoardModel.ts `attachWithFreshTicket`).
+        const ticket = await attachWithFreshTicket(
+          async () =>
+            onAttach
+              ? await onAttach(intent)
+              : client?.requestAttachTicket
+                ? await client.requestAttachTicket(intent)
+                : undefined,
+          onAttachTicket ?? attachRunTerminal,
+        );
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
+        dispatch({ type: "attach", ...(ticket ? { ticket } : {}) });
+        setAttachState(ticket ? "attached" : "idle");
+      },
+      (cause) => {
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
+        const status = cause instanceof RunApiHttpError ? cause.status : 0;
+        const code = cause instanceof RunApiHttpError ? (cause.code ?? "") : "";
+        setAttachState(
+          status === 410 || code.includes("expire")
+            ? "expired"
+            : status === 409 && (code.includes("replay") || code.includes("consum"))
+              ? "replayed"
+              : "error",
+        );
+        setError(cause instanceof Error ? cause.message : String(cause));
+      },
+      () => {
+        if (actionSeqRef.current !== seq) return;
+        actionPendingRef.current = false;
+        if (mountedRef.current) setPending(undefined);
+      },
+    );
   };
 
   const approve = async () => {
-    if (!canApprove(state) || pending) return;
+    if (!canApprove(state) || pending || actionPendingRef.current) return;
     const candidate = reduceBoard(state, { type: "approve" }).approval;
     if (!candidate) return;
-    try {
-      setPending("approve");
-      setError(undefined);
-      await onApprove?.(candidate);
-      dispatch({ type: "approve" });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setPending(undefined);
-    }
+    actionPendingRef.current = true;
+    const seq = ++actionSeqRef.current;
+    await runSettled(
+      async () => {
+        setPending("approve");
+        setError(undefined);
+        await onApprove?.(candidate);
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
+        dispatch({ type: "approve" });
+      },
+      (cause) => {
+        if (!mountedRef.current || actionSeqRef.current !== seq) return;
+        setError(cause instanceof Error ? cause.message : String(cause));
+      },
+      () => {
+        if (actionSeqRef.current !== seq) return;
+        actionPendingRef.current = false;
+        if (mountedRef.current) setPending(undefined);
+      },
+    );
   };
 
   return (
@@ -569,4 +642,18 @@ export function TimelineRunBoard({
       </footer>
     </main>
   );
+}
+
+async function runSettled(
+  work: () => Promise<void>,
+  onError: (error: unknown) => void,
+  onFinally: () => void,
+): Promise<void> {
+  try {
+    await work();
+  } catch (error) {
+    onError(error);
+  } finally {
+    onFinally();
+  }
 }

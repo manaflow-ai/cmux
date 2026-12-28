@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// One agent's dot signature (`appearance.agentSignature`): the glyph acpmux makes from a session id
@@ -41,8 +42,7 @@ public nonisolated struct SidebarAgentSignature: Hashable, Sendable {
 
     /// The accent's channels, 0...1; nil when it is not `#RRGGBB`.
     public var accentRGB: (red: Double, green: Double, blue: Double)? {
-        let hex = accent.hasPrefix("#") ? accent.dropFirst() : Substring(accent)
-        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        guard let value = SidebarUTF8Helpers.parseHex6(accent, allowLeadingHash: true) else { return nil }
         return (Double((value >> 16) & 0xFF) / 255, Double((value >> 8) & 0xFF) / 255, Double(value & 0xFF) / 255)
     }
 
@@ -65,11 +65,18 @@ public nonisolated struct SidebarAgentSignature: Hashable, Sendable {
 
     /// The `session/signature` request line for `ids` (at most ``batchLimit``), newline-ended.
     public static func request(_ ids: [String], id: Int = 1) -> Data {
-        let message: [String: Any] = ["jsonrpc": "2.0", "id": id, "method": "session/signature",
-                                      "params": ["sessionIds": Array(ids.prefix(batchLimit))]]
-        var line = (try? JSONSerialization.data(withJSONObject: message, options: [.sortedKeys])) ?? Data()
-        line.append(0x0A)
-        return line
+        let count = min(ids.count, batchLimit)
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(96 + count * 28)
+        bytes.append(contentsOf: "{\"id\":".utf8)
+        bytes.append(contentsOf: String(id).utf8)
+        bytes.append(contentsOf: ",\"jsonrpc\":\"2.0\",\"method\":\"session/signature\",\"params\":{\"sessionIds\":[".utf8)
+        for i in 0..<count {
+            if i > 0 { bytes.append(0x2C) }
+            JSONCoders.appendJSONString(ids[i], to: &bytes)
+        }
+        bytes.append(contentsOf: "]}}\n".utf8)
+        return Data(bytes)
     }
 
     /// The glyphs of a `session/signature` reply line, by session id; nil for an error, or a reply

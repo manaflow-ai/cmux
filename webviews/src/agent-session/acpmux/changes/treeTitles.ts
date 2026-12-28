@@ -79,10 +79,8 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
   let hovered: HTMLElement | null = null;
   let focused: HTMLElement | null = null;
 
-  const measure = () => {
-    frame = 0;
+  const readRows = () => {
     const reduce = reducedMotion();
-    // Reads.
     const rowNodes = shadow.querySelectorAll<HTMLElement>(ROWS);
     const rows: { row: HTMLElement; content: HTMLElement; fade: ReturnType<typeof titleFade> }[] = [];
     for (let i = 0; i < rowNodes.length; i += 1) {
@@ -103,6 +101,15 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
       });
       rows.push({ row, content, fade });
     }
+    return { reduce, rows };
+  };
+  const writeRows = ({
+    reduce,
+    rows,
+  }: {
+    reduce: boolean;
+    rows: { row: HTMLElement; content: HTMLElement; fade: ReturnType<typeof titleFade> }[];
+  }) => {
     // Writes (guarded so unchanged rows do not dirty DOM attributes or trigger style recalcs).
     for (let i = 0; i < rows.length; i += 1) {
       const { row, content, fade } = rows[i]!;
@@ -123,6 +130,10 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
         if (row.title === label) row.removeAttribute("title");
       }
     }
+  };
+  const measure = () => {
+    frame = 0;
+    writeRows(readRows());
   };
   const doc = host.ownerDocument;
   let pending = false;
@@ -218,7 +229,28 @@ export function attachTreeTitles(container: HTMLElement, options: { fadeWidth: n
     attributes: true,
     attributeFilter: ["data-item-path"],
   });
-  const stopResize = observeElementResize(host, schedule);
+  let lastHostWidth = host.clientWidth;
+  const onResize = (): (() => void) | undefined => {
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    const width = host.clientWidth;
+    if (width === lastHostWidth) {
+      schedule();
+      return;
+    }
+    lastHostWidth = width;
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    const measured = readRows();
+    return () => {
+      writeRows(measured);
+    };
+  };
+  const stopResize = observeElementResize(host, onResize);
   shadow.addEventListener("pointerover", onOver);
   host.addEventListener("pointerleave", onLeave);
   shadow.addEventListener("focusin", onFocusIn);

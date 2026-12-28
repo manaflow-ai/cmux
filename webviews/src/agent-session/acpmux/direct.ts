@@ -5368,9 +5368,13 @@ export class AcpmuxDirectClient {
       this.warmedRows.clear();
       this.warmedTails.clear();
       this.leftRows.clear();
+      this.promptImageUrls.clear();
+      this.promptImageUrlChars = 0;
       this.turnPreviewCache = undefined;
       this.olderAhead = undefined;
+      this.chatRows.trimHidden(this.selectedSessionId);
       this.sealedPages.trimTo(HIDDEN_SEALED_PAGES_MAX_BYTES, this.selectedSessionId);
+      this.wire.trimForHidden();
       trimTailCacheForHidden(this.selectedSessionId);
       trimTurnRenderCacheForHidden();
       trimWholeParsesForHidden();
@@ -14772,13 +14776,38 @@ export class AcpmuxDirectClient {
   /// throw so the bubble retries (imageEntries.ts loadSentImage).
   async promptImage(id: string): Promise<string | undefined> {
     const shown = this.promptImageUrls.get(id);
-    if (shown) return shown;
+    if (shown) {
+      this.promptImageUrls.delete(id);
+      this.promptImageUrls.set(id, shown);
+      return shown;
+    }
     const data = await this.readPromptImage(id);
     const url = data && `data:${data.mimeType};base64,${data.data}`;
-    if (url) this.promptImageUrls.set(id, url);
+    if (url) {
+      const prev = this.promptImageUrls.get(id);
+      if (prev !== undefined) {
+        this.promptImageUrls.delete(id);
+        this.promptImageUrlChars = Math.max(0, this.promptImageUrlChars - prev.length);
+      }
+      this.promptImageUrls.set(id, url);
+      this.promptImageUrlChars += url.length;
+      while (
+        this.promptImageUrls.size > 1 &&
+        (this.promptImageUrls.size > AcpmuxDirectClient.PROMPT_IMAGE_URLS_MAX_ENTRIES ||
+          this.promptImageUrlChars > AcpmuxDirectClient.PROMPT_IMAGE_URLS_MAX_CHARS)
+      ) {
+        const oldest = this.promptImageUrls.entries().next().value;
+        if (oldest === undefined) break;
+        this.promptImageUrls.delete(oldest[0]);
+        this.promptImageUrlChars = Math.max(0, this.promptImageUrlChars - oldest[1].length);
+      }
+    }
     return url;
   }
+  private static readonly PROMPT_IMAGE_URLS_MAX_ENTRIES = 32;
+  private static readonly PROMPT_IMAGE_URLS_MAX_CHARS = 8_000_000;
   private readonly promptImageUrls = new Map<string, string>();
+  private promptImageUrlChars = 0;
   /// Resend bytes, retried once; else undefined.
   private async promptImageData(id: string): Promise<{ mimeType: string; data: string } | undefined> {
     try {
@@ -20392,6 +20421,10 @@ export class AcpmuxDirectClient {
     this.warmIdle = undefined;
     this.warmedRows.clear();
     this.warmedTails.clear();
+    this.leftRows.clear();
+    this.promptImageUrls.clear();
+    this.promptImageUrlChars = 0;
+    this.sealedPages.trimTo(0);
     this.hoverReads.stop();
     this.shareOnRead.clear();
     clearTimeout(this.sessionReread);

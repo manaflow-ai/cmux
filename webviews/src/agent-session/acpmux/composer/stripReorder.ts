@@ -159,6 +159,15 @@ export function reordered<T extends { id: string }>(list: readonly T[], id: stri
 
 /// Wires the strip's drag to reorder. `onReorder(id, index)` moves a chip (unset: chips stay put).
 /// Returns the ref for the strip and the id of the chip being dragged.
+function trySetPointerCapture(element: HTMLElement, pointerId: number) {
+  try {
+    // Held past the strip's edges, so its moves still come here for a drag out.
+    element.setPointerCapture?.(pointerId);
+  } catch {
+    // No active pointer to capture (a synthetic one): the drag goes on without capture.
+  }
+}
+
 export function useStripReorder(
   ids: readonly string[],
   onReorder?: (id: string, index: number) => void,
@@ -169,7 +178,6 @@ export function useStripReorder(
   const [strip, setStrip] = useState<HTMLElement | null>(null);
   const [dragging, setDragging] = useState<string>();
   const live = useRef({ ids, onReorder, onDragOut });
-  live.current = { ids, onReorder, onDragOut };
   /// The drag on screen: the chip that rides the pointer, where the pointer is, and where it was
   /// grabbed (from the chip's left edge).
   const ride = useRef<{ id: string; pointerX: number; grab: number }>(undefined);
@@ -177,23 +185,26 @@ export function useStripReorder(
   const before = useRef<Map<string, number>>(undefined);
   /// Puts the dragged chip under the pointer from wherever its slot is now.
   const follow = useRef<() => void>(() => {});
-  follow.current = () => {
-    const drag = ride.current;
-    if (!strip || !drag) return;
-    const chip = chipAt(strip, live.current.ids, drag.id);
-    if (!chip) return;
-    const box = chip.getBoundingClientRect();
-    const bounds = strip.getBoundingClientRect();
-    const offset = followOffset(
-      drag.pointerX,
-      drag.grab,
-      box.left - translateOf(chip),
-      box.width,
-      bounds.left,
-      bounds.right,
-    );
-    setChipTranslate(chip, `${offset}px 0`);
-  };
+  useLayoutEffect(() => {
+    live.current = { ids, onReorder, onDragOut };
+    follow.current = () => {
+      const drag = ride.current;
+      if (!strip || !drag) return;
+      const chip = chipAt(strip, live.current.ids, drag.id);
+      if (!chip) return;
+      const box = chip.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      const offset = followOffset(
+        drag.pointerX,
+        drag.grab,
+        box.left - translateOf(chip),
+        box.width,
+        bounds.left,
+        bounds.right,
+      );
+      setChipTranslate(chip, `${offset}px 0`);
+    };
+  });
   // A move re-lays the strip: the chips the dragged one passed slide from their old slots to their
   // new ones, and the dragged one stays under the pointer.
   const order = ids.join("\u0000");
@@ -340,12 +351,7 @@ export function useStripReorder(
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_SLOP_PX) return;
         press.moved = true;
         press.bounds = strip.getBoundingClientRect();
-        try {
-          // Held past the strip's edges, so its moves still come here for a drag out.
-          strip.setPointerCapture?.(event.pointerId);
-        } catch {
-          // No active pointer to capture (a synthetic one): the drag goes on without capture.
-        }
+        trySetPointerCapture(strip, event.pointerId);
       }
       event.preventDefault();
       // One chip, or a strip that does not reorder: the press only waits to leave the strip.
@@ -399,7 +405,17 @@ export function useStripReorder(
       press = undefined;
     };
     const key = (event: KeyboardEvent) => {
-      if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (
+        !event.altKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+      )
+        return;
       const id = idOf(slotOf(event.target));
       const { ids: order, onReorder: reorder } = live.current;
       if (!id || !reorder) return;

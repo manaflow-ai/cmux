@@ -75,7 +75,9 @@ type SendTrace = TraceAction & { promptId: string; firstToken: boolean };
 export class ActionTrace {
   private status: Status = "unknown";
   private request: TraceRequest | undefined;
-  private held: TraceSpan[] = [];
+  private held: (TraceSpan | undefined)[] = [];
+  private heldHead = 0;
+  private heldCount = 0;
   private flushing = false;
   private lastEnterMs: number | undefined;
   private sends = new Map<string, SendTrace>();
@@ -106,7 +108,7 @@ export class ActionTrace {
   /** The client's request: the status question and the spans go on its socket. */
   connect(request: TraceRequest): void {
     this.request = request;
-    if (this.status === "off" && this.held.length === 0) return;
+    if (this.status === "off" && this.heldCount === 0) return;
     if (this.status === "unknown") this.ask();
     else if (this.status === "on") this.flush();
   }
@@ -259,8 +261,9 @@ export class ActionTrace {
 
   private record(span: TraceSpan): void {
     if (this.status === "off") return;
-    this.held.push(span);
-    if (this.held.length > HELD_SPANS) this.held.shift();
+    this.held[this.heldHead] = span;
+    this.heldHead = (this.heldHead + 1) % HELD_SPANS;
+    if (this.heldCount < HELD_SPANS) this.heldCount += 1;
     if (this.status === "on") this.flush();
     else if (this.status === "unknown") this.ask();
   }
@@ -281,8 +284,24 @@ export class ActionTrace {
     );
   }
 
+  private drainHeld(): TraceSpan[] {
+    if (this.heldCount === 0) return [];
+    const out = new Array<TraceSpan>(this.heldCount);
+    const start = (this.heldHead - this.heldCount + HELD_SPANS) % HELD_SPANS;
+    for (let i = 0; i < this.heldCount; i += 1) {
+      const idx = (start + i) % HELD_SPANS;
+      out[i] = this.held[idx]!;
+      this.held[idx] = undefined;
+    }
+    this.heldHead = 0;
+    this.heldCount = 0;
+    return out;
+  }
+
   private dropAll(): void {
-    this.held = [];
+    this.held.length = 0;
+    this.heldHead = 0;
+    this.heldCount = 0;
     this.sends.clear();
     this.latestSend = undefined;
     this.switching = undefined;
@@ -290,12 +309,11 @@ export class ActionTrace {
 
   // One request per task's worth of spans: a burst of steps goes together.
   private flush(): void {
-    if (this.flushing || !this.request || this.held.length === 0) return;
+    if (this.flushing || !this.request || this.heldCount === 0) return;
     this.flushing = true;
     queueMicrotask(() => {
       this.flushing = false;
-      const spans = this.held;
-      this.held = [];
+      const spans = this.drainHeld();
       if (!spans.length || !this.request) return;
       void this.request("_acpmux/trace/spans", { process: "webview", pid: this.pid, spans }).catch(() => {});
     });

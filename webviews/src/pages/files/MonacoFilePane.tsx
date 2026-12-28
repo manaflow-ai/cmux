@@ -2,6 +2,8 @@
 // the Files main stage with transparent cmux themes, indent guides, and Cmd+S save.
 import { getMediaQuery } from "../../ui/mediaQuery";
 import { observeRootAttributes } from "../../ui/rootAttributeObserver";
+import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEffect, useRef } from "react";
 import type * as Monaco from "monaco-editor/editor/editor.api.js";
 import { installStickyScrollClip } from "../editor/stickyScrollClip";
@@ -196,7 +198,7 @@ export function MonacoFilePane({
           model,
           theme: currentTheme(),
           readOnly: snapshot.file.readOnly,
-          automaticLayout: true,
+          automaticLayout: false,
           fontSize: 13,
           lineHeight: 21,
           fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, "SF Mono", monospace',
@@ -216,7 +218,43 @@ export function MonacoFilePane({
         editorRef.current = editor;
         loadedKeyRef.current = `${snapshot.file.path}::${snapshot.file.loadSeq}`;
 
+        // Drive Monaco layout synchronously pre-paint via the shared ResizeObserver hub instead of
+        // Monaco's automaticLayout (which defers subsequent resizes to the next animation frame).
+        const host = hostRef.current;
+        const doc = host.ownerDocument;
+        let lastWidth = -1;
+        let lastHeight = -1;
+        let pendingLayout = false;
+        // Phase 1 reads dimensions cleanly; Phase 2 applies `editor.layout` before paint.
+        const syncLayout = (entry?: ResizeObserverEntry): (() => void) | undefined => {
+          if (isPageHidden(doc)) {
+            pendingLayout = true;
+            return;
+          }
+          const rawW = entry?.contentRect?.width;
+          const rawH = entry?.contentRect?.height;
+          const width = Math.round(rawW && rawW > 0 ? rawW : host.clientWidth);
+          const height = Math.round(rawH && rawH > 0 ? rawH : host.clientHeight);
+          if (width <= 0 || height <= 0) return;
+          if (width === lastWidth && height === lastHeight) return;
+          lastWidth = width;
+          lastHeight = height;
+          return () => {
+            if (!cancelled) editor.layout({ width, height });
+          };
+        };
+        const stopResize = observeElementResize(host, syncLayout);
+        const stopVisibility = onPageVisibilityChange((hidden) => {
+          if (!hidden && pendingLayout) {
+            pendingLayout = false;
+            syncLayout()?.();
+          }
+        }, doc);
+        syncLayout()?.();
+
         disposables.push(
+          { dispose: stopResize },
+          { dispose: stopVisibility },
           { dispose: installStickyScrollClip(editor.getContainerDomNode()) },
           editor.onDidChangeModelContent(() => {
             if (applyingRef.current) return;

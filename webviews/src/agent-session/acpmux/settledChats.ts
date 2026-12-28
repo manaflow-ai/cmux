@@ -91,6 +91,7 @@ export function settledToastText(entry: AcpmuxSessionEntry, now = Date.now(), t:
 /// field. In one it stays the field's own undo, even when the field is empty: deleting all its text
 /// leaves that text to undo.
 export function isSettleUndoKey(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
   if (event.key.toLowerCase() !== "z" || event.shiftKey || event.altKey || event.repeat) return false;
   if (event.metaKey === event.ctrlKey) return false;
   const target = event.target as HTMLElement | null;

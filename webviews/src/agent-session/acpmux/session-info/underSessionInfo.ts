@@ -65,9 +65,14 @@ export function useUnderSessionInfo(
     let lastTop = "";
     let lastRight = "";
     const doc = shell.ownerDocument;
-    let raf = 0;
     let pending = false;
-    const publish = () => {
+    // Phase 1 reads layout cleanly; Phase 2 writes shell CSS vars before paint so sibling
+    // ResizeObserver listeners (e.g. useUnderSessionInfoRoom) never hit forced style recalcs.
+    const prepareWrite = (): (() => void) | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (!stage || !stage.isConnected) stage = shell.querySelector<HTMLElement>(STAGE);
       const place = underSessionInfo(
         { top: panel.offsetTop, height: panel.offsetHeight, width: panel.offsetWidth },
@@ -78,47 +83,29 @@ export function useUnderSessionInfo(
       );
       const nextTop = `${place.top}px`;
       const nextRight = `${place.right}px`;
-      if (nextTop !== lastTop) {
-        lastTop = nextTop;
-        shell.style.setProperty(TOP, nextTop);
-      }
-      if (nextRight !== lastRight) {
-        lastRight = nextRight;
-        shell.style.setProperty(RIGHT, nextRight);
-      }
-    };
-    const schedule = () => {
-      if (isPageHidden(doc)) {
-        pending = true;
-        return;
-      }
-      if (raf) return;
-      if (typeof requestAnimationFrame !== "function") {
-        publish();
-        return;
-      }
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        publish();
-      });
+      if (nextTop === lastTop && nextRight === lastRight) return;
+      return () => {
+        if (nextTop !== lastTop) {
+          lastTop = nextTop;
+          shell.style.setProperty(TOP, nextTop);
+        }
+        if (nextRight !== lastRight) {
+          lastRight = nextRight;
+          shell.style.setProperty(RIGHT, nextRight);
+        }
+      };
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        if (raf && typeof cancelAnimationFrame === "function") {
-          cancelAnimationFrame(raf);
-          raf = 0;
-          pending = true;
-        }
-      } else if (pending) {
+      if (!hidden && pending) {
         pending = false;
-        schedule();
+        prepareWrite()?.();
       }
     }, doc);
-    publish();
-    const stopResize = observeElementResize(panel, schedule);
+    prepareWrite()?.();
+    const sync = prepareWrite;
+    const stopResize = observeElementResize(panel, sync);
     return () => {
       stopVisibility();
-      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       stopResize();
       shell.style.removeProperty(TOP);
       shell.style.removeProperty(RIGHT);
@@ -134,47 +121,32 @@ export function useUnderSessionInfoRoom(card: HTMLElement | null): void {
     if (!card || !shell) return;
     const doc = shell.ownerDocument;
     let lastRoom = "";
-    let raf = 0;
     let pending = false;
-    const publish = () => {
-      const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
-      if (nextRoom !== lastRoom) {
-        lastRoom = nextRoom;
-        shell.style.setProperty(ROOM, nextRoom);
-      }
-    };
-    const schedule = () => {
+    const prepareWrite = (): (() => void) | undefined => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
-      if (raf) return;
-      if (typeof requestAnimationFrame !== "function") {
-        publish();
-        return;
-      }
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        publish();
-      });
+      const nextRoom = `${underSessionInfoRoom(card.offsetHeight)}px`;
+      if (nextRoom === lastRoom) return;
+      return () => {
+        if (nextRoom !== lastRoom) {
+          lastRoom = nextRoom;
+          shell.style.setProperty(ROOM, nextRoom);
+        }
+      };
     };
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (hidden) {
-        if (raf && typeof cancelAnimationFrame === "function") {
-          cancelAnimationFrame(raf);
-          raf = 0;
-          pending = true;
-        }
-      } else if (pending) {
+      if (!hidden && pending) {
         pending = false;
-        schedule();
+        prepareWrite()?.();
       }
     }, doc);
-    publish();
-    const stopResize = observeElementResize(card, schedule);
+    prepareWrite()?.();
+    const sync = prepareWrite;
+    const stopResize = observeElementResize(card, sync);
     return () => {
       stopVisibility();
-      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
       stopResize();
       shell.style.removeProperty(ROOM);
     };

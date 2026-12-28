@@ -8,6 +8,7 @@
 //   Gemini       write_file/replace: no input, the file in locations or the title (toolNames.ts)
 // Then the call's locations, a path field in a cut-off input, and a path in the title. A row never
 // shows the raw input: no path found is an empty list (the card says "Unknown file").
+import { parseToolInputObject } from "./toolInputCache";
 import { cmuxTitle } from "./conversation/cmuxExec";
 import { computerUseTitle } from "./conversation/computerUseCalls";
 import { mcpCall, mcpDescription, mcpPlainLine, mcpUsing } from "./conversation/mcpCalls";
@@ -279,22 +280,4 @@ function looksLikePath(text: string): string | undefined {
   return text.indexOf("/") >= 0 || FILE_EXT_RE.test(text) ? text : undefined;
 }
 
-function parseInput(summary: string | undefined): Record<string, unknown> | undefined {
-  if (!summary) return undefined;
-  let i = 0;
-  while (i < summary.length) {
-    const c = summary.charCodeAt(i);
-    if (c !== 32 && c !== 9 && c !== 10 && c !== 13) {
-      if (c !== 123) return undefined;
-      break;
-    }
-    i += 1;
-  }
-  if (i >= summary.length) return undefined;
-  try {
-    const value: unknown = JSON.parse(summary);
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+const parseInput = parseToolInputObject;

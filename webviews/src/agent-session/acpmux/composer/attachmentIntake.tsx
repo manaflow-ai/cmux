@@ -2,7 +2,7 @@
 // pictures in the new tab area but it works in the existing chats"): a chat's composer (Composer.tsx)
 // and the New Tab page's field (newtab/NewTabScreen.tsx) take a pasted or dropped image or file the
 // same way, show it as the same chip, and send it with the prompt.
-import React, { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
+import React, { useLayoutEffect, useCallback, useContext, useEffect, useId, useRef, useState } from "react";
 
 import { ContextMenu } from "../../../ui/ContextMenu";
 import { Dialog } from "../../../ui/Dialog";
@@ -103,8 +103,12 @@ export function AttachmentStrip({
   const [announced, setAnnounced] = useState("");
   // The chips and the pane's language as they are now: the move below is made once.
   const live = useRef({ attachments, t });
-  live.current = { attachments, t };
-  const [move] = useState(() => (id: string, index: number) => {
+  const reorderTo = useRef(onReorder);
+  useLayoutEffect(() => {
+    live.current = { attachments, t };
+    reorderTo.current = onReorder;
+  });
+  const move = useCallback((id: string, index: number) => {
     const { attachments: chips, t: translate } = live.current;
     const chip = chips.find((attachment) => attachment.id === id);
     reorderTo.current?.(id, index);
@@ -116,18 +120,16 @@ export function AttachmentStrip({
           count: chips.length,
         }),
       );
-  });
-  const reorderTo = useRef(onReorder);
-  reorderTo.current = onReorder;
+  }, []);
   // A picture dragged out of the strip goes to the host, which drags its file to another app
   // (attachmentImageCopy.ts); any other chip stays the strip's to reorder.
-  const [dragOut] = useState(() => (id: string) => {
+  const dragOut = useCallback((id: string) => {
     const { attachments: chips, t: translate } = live.current;
     const chip = chips.find((attachment) => attachment.id === id);
     if (!chip || !copiesAsImage(chip)) return false;
     void dragAttachmentImage(chip, imageLabel(translate, { name: chip.name })).catch(() => {});
     return true;
-  });
+  }, []);
   const reorder = useStripReorder(
     attachments.map((attachment) => attachment.id),
     onReorder ? move : undefined,

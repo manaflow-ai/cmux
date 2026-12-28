@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useLayoutEffect } from "react";
 import { CheckpointClient, type CheckpointClientOptions, type CheckpointClientState, type Request } from "./client";
 import type { CheckpointTarget } from "./protocol";
 import { CheckpointReview } from "./Review";
@@ -48,12 +48,22 @@ export function useCheckpoints({
   const state = useSyncExternalStore(subscribe, read);
   const [open, setOpen] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const mountedRef = useRef(true);
+  const copySeqRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      copySeqRef.current += 1;
+    };
+  }, []);
   const cwd = target?.cwd;
   const sessionId = target?.sessionId;
   const hostKind = target?.hostKind;
   const currentTarget = useMemo(() => (cwd ? { cwd, sessionId, hostKind } : undefined), [cwd, sessionId, hostKind]);
   useEffect(() => {
     client.select(currentTarget);
+    copySeqRef.current += 1;
     setOpen(false);
     setCopyError(false);
   }, [client, currentTarget]);
@@ -64,10 +74,13 @@ export function useCheckpoints({
   }, [client, online]);
   const supported = state.supported && online && !!currentTarget?.cwd && currentTarget.hostKind !== "cloud";
   const valid = useRef(supported);
-  valid.current = supported;
+  useLayoutEffect(() => {
+    valid.current = supported;
+  }, [supported]);
   const ignore = (promise: Promise<unknown>) => void promise.catch(() => undefined);
   const show = useCallback(() => {
     if (!valid.current || !client.beginReview()) return;
+    copySeqRef.current += 1;
     setOpen(true);
     setCopyError(false);
     ignore(
@@ -103,7 +116,11 @@ export function useCheckpoints({
         error={message}
         strings={strings}
         variant={variant}
-        onCancel={() => setOpen(false)}
+        onCancel={() => {
+          copySeqRef.current += 1;
+          setOpen(false);
+          setCopyError(false);
+        }}
         onRefresh={() => ignore(client.list({ include_candidates: true }))}
         onRetry={() => ignore(client.retry())}
         onCreate={(paths) => {
@@ -127,14 +144,18 @@ export function useCheckpoints({
           )
         }
         onRelease={(record, pinId) => ignore(client.unpin({ checkpoint_id: record.checkpoint_id, pin_id: pinId }))}
-        onCopy={async (record) => {
+        onCopy={(record) => {
+          const seq = ++copySeqRef.current;
           setCopyError(false);
-          try {
-            await navigator.clipboard.writeText(record.ref);
-          } catch (error) {
-            setCopyError(true);
-            throw error;
+          const clipboard = navigator.clipboard;
+          if (!clipboard?.writeText) {
+            if (mountedRef.current && copySeqRef.current === seq) setCopyError(true);
+            return Promise.reject(new Error("Clipboard unavailable"));
           }
+          return clipboard.writeText(record.ref).catch((error) => {
+            if (mountedRef.current && copySeqRef.current === seq) setCopyError(true);
+            throw error;
+          });
         }}
       />
     ) : null;

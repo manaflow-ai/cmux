@@ -8512,6 +8512,16 @@ a.cv-sha:focus-visible {
 :root:not([data-glass="lens"], [data-glass="spectrum"]) .acpmux-jump-latest {
   --glass-tint: color-mix(in srgb, var(--agent-page-bg) var(--ds-glass-popover-tint), transparent);
 }
+/* WebKit scroll compositor: a 32px Gaussian blur on a 32px disc samples a ~192px footprint of the
+   actively scrolling transcript on every wheel frame. Using the design scale's 6px lens blur
+   cuts the kernel area by 28x while keeping frosted glass over scrolling text and wallpaper. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-reduce-transparency], [data-glass="off"], [data-glass="lens"], [data-glass="spectrum"])
+    .acpmux-stage
+    > .ui-glass.acpmux-jump-latest:is(.acpmux-jump-latest, [data-look]) {
+    --glass-backdrop: var(--ds-glass-lens-blur);
+  }
+}
 /* Hover and press lay a wash of the text over the glass, in every mode, on the composer controls'
    ink ladder (hq docs/design/design-system-decisions A1: hover 8, pressed 16, pressed is fill only;
    Leo, 2026-11-23: "nor style properly"). */
@@ -8786,6 +8796,93 @@ a.cv-sha:focus-visible {
 :root[data-reduce-transparency] .acpmux-scroll[data-fade-bottom] {
   --acpmux-fade-top: 0px;
   --acpmux-fade-bottom: 0px;
+}
+/* WebKit scroll compositor fast path: any mask-image on an overflow scroll container forces WebKit
+   to allocate and alpha-composite a full-viewport offscreen surface on every scroll frame.
+   - On opaque windows (no see-through wallpaper, no Find hole, no experimental dock-band/see-through
+     dock mask), clear .acpmux-scroll's mask and render the exact 9-stop smoothstep 24px top fade as
+     a sticky pointer-transparent strip while bottomStack.css covers the floating dock's footprint,
+     leaving both the scrollbar track and minimap rail uncovered to the pane's bottom corner.
+   - On see-through/wallpaper windows, keep the alpha mask so rows dissolve into the wallpaper, but
+     drop the empty 0x0 Find layer when Find is closed and drop the radial-gradient corner layers
+     during active scrolling ([data-cmux-scrolling]) to avoid software raster spikes. */
+@supports (-webkit-backdrop-filter: none) {
+  :root:not([data-cmux-see-through])
+    .acpmux-scroll:not([data-has-find], [data-dock-holes], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  :root:not([data-cmux-see-through], [data-reduce-transparency])
+    .acpmux-scroll[data-fade-top]:not([data-has-find], [data-dock-holes], [data-mask-required])::before {
+    content: "";
+    position: sticky;
+    top: 0;
+    z-index: var(--layer-sticky);
+    display: block;
+    height: var(--acpmux-fade-top, 24px);
+    margin-bottom: calc(-1 * var(--acpmux-fade-top, 24px));
+    margin-left: var(--cv-inset);
+    margin-right: var(--cv-inset-end, var(--cv-inset));
+    pointer-events: none;
+    --acpmux-top-veil: var(--cmux-surface-solid, var(--ds-color-surface));
+    background: linear-gradient(
+      to bottom,
+      var(--acpmux-top-veil) 0px,
+      color-mix(in srgb, var(--acpmux-top-veil) 95.7%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.125),
+      color-mix(in srgb, var(--acpmux-top-veil) 84.4%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.25),
+      color-mix(in srgb, var(--acpmux-top-veil) 68.4%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.375),
+      color-mix(in srgb, var(--acpmux-top-veil) 50%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.5),
+      color-mix(in srgb, var(--acpmux-top-veil) 31.6%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.625),
+      color-mix(in srgb, var(--acpmux-top-veil) 15.6%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.75),
+      color-mix(in srgb, var(--acpmux-top-veil) 4.3%, transparent) calc(var(--acpmux-fade-top, 24px) * 0.875),
+      transparent var(--acpmux-fade-top, 24px)
+    );
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :root:not([data-cmux-see-through])
+      .acpmux-scroll[data-fade-top]:not([data-has-find], [data-dock-holes], [data-mask-required])::before {
+      display: none;
+    }
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000);
+    mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000);
+    -webkit-mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%;
+    mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%;
+    -webkit-mask-position: 0 0, 100% 0;
+    mask-position: 0 0, 100% 0;
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-minimap-side][data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000), linear-gradient(#000, #000);
+    mask-image: var(--acpmux-view-mask), linear-gradient(#000, #000), linear-gradient(#000, #000);
+    -webkit-mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%, var(--cv-inset) 100%;
+    mask-size: 100% 100%, var(--acpmux-scrollbar-lane, 16px) 100%, var(--cv-inset) 100%;
+    -webkit-mask-position: 0 0, 100% 0, 0 0;
+    mask-position: 0 0, 100% 0, 0 0;
+  }
+  :root[data-cmux-see-through]
+    .acpmux-scroll[data-minimap-side="right"][data-cmux-scrolling]:not([data-has-find], [data-mask-required]):is(
+      [data-fade-top],
+      [data-fade-bottom],
+      [data-docked]
+    ) {
+    -webkit-mask-position: 0 0, 100% 0, 100% 0;
+    mask-position: 0 0, 100% 0, 100% 0;
+  }
 }
 
 /* ---------- A background shell's end (BackgroundTaskNote.tsx, cx-ncc.84) ---------- */

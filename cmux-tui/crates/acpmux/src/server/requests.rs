@@ -3045,7 +3045,7 @@ async fn dispatch_method(
             heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await
         }
         method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
-            let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;
+            let reply = heap(|| super::accounts::handle(hub, conn, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);
             }
@@ -3558,7 +3558,7 @@ async fn dispatch_method(
             {
                 conn.chunk_deltas.forget(&s.id);
             }
-            events::dispatch(hub, m, &params, conn.caller()).await
+            events::dispatch_conn(hub, conn, m, &params).await
         }
         // A read, for whoever may read the log, as `_acpmux/attachment`.
         method::MUX_TURN_SHOTS => {

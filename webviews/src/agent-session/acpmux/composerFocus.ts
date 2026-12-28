@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useLayoutEffect } from "react";
 import type { PageClient } from "../../pages/shared/pageClient";
 import { FOCUS_CONTENT_COMMAND, nothingFocused } from "../../pages/shared/pageFocus";
 import { subscribePageStreams } from "../../pages/shared/pageStreams";
@@ -117,7 +117,9 @@ export function idleForComposer(doc: Document): boolean {
 /// responder, claims an idle keyboard too (pane-focus-DESIGN.md P18).
 export function useComposerKeyboard(focusComposer: () => boolean, page: PageClient | null = null) {
   const latest = useRef(focusComposer);
-  latest.current = focusComposer;
+  useLayoutEffect(() => {
+    latest.current = focusComposer;
+  }, [focusComposer]);
   useEffect(() => {
     const claimIfIdle = () => {
       if (idleForComposer(document)) latest.current();

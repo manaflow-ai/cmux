@@ -55,6 +55,8 @@ const KEY_ALIASES: &[(&str, &str)] = &[
     ("closebracket", "rightbracket"),
 ];
 
+use std::borrow::Cow;
+
 /// `text` in normal form, or `None` when it is not one stroke.
 pub fn normalize(text: &str) -> Option<String> {
     let text = text.trim();
@@ -68,46 +70,100 @@ pub fn normalize(text: &str) -> Option<String> {
     };
     let (mut cmd, mut shift, mut opt, mut ctrl) = (false, false, false, false);
     for token in modifiers_text.split('+').filter(|token| !token.is_empty()) {
-        match token.to_ascii_lowercase().as_str() {
-            "cmd" | "command" | "meta" | "⌘" => cmd = true,
-            "shift" | "⇧" => shift = true,
-            "opt" | "option" | "alt" | "⌥" => opt = true,
-            "ctrl" | "control" | "ctl" | "⌃" => ctrl = true,
-            _ => return None,
+        if token.eq_ignore_ascii_case("cmd")
+            || token.eq_ignore_ascii_case("command")
+            || token.eq_ignore_ascii_case("meta")
+            || token == "⌘"
+        {
+            cmd = true;
+        } else if token.eq_ignore_ascii_case("shift") || token == "⇧" {
+            shift = true;
+        } else if token.eq_ignore_ascii_case("opt")
+            || token.eq_ignore_ascii_case("option")
+            || token.eq_ignore_ascii_case("alt")
+            || token == "⌥"
+        {
+            opt = true;
+        } else if token.eq_ignore_ascii_case("ctrl")
+            || token.eq_ignore_ascii_case("control")
+            || token.eq_ignore_ascii_case("ctl")
+            || token == "⌃"
+        {
+            ctrl = true;
+        } else {
+            return None;
         }
     }
     let key = key_name(key)?;
-    let mut parts: Vec<&str> = Vec::new();
+    let mut cap = key.len();
+    if cmd {
+        cap += 4;
+    }
+    if shift {
+        cap += 6;
+    }
+    if opt {
+        cap += 4;
+    }
+    if ctrl {
+        cap += 5;
+    }
+    let mut out = String::with_capacity(cap);
     for (on, name) in [(cmd, "cmd"), (shift, "shift"), (opt, "opt"), (ctrl, "ctrl")] {
         if on {
-            parts.push(name);
+            out.push_str(name);
+            out.push('+');
         }
-    }
-    let mut out = parts.join("+");
-    if !out.is_empty() {
-        out.push('+');
     }
     out.push_str(&key);
     Some(out)
 }
 
-fn key_name(token: &str) -> Option<String> {
+fn key_name(token: &str) -> Option<Cow<'_, str>> {
     if token == "+" {
-        return Some("plus".into());
+        return Some(Cow::Borrowed("plus"));
+    }
+    if token.is_ascii() {
+        if let Some(&named) = NAMED_KEYS.iter().find(|&&k| k.eq_ignore_ascii_case(token)) {
+            return Some(Cow::Borrowed(named));
+        }
+        if let Some(&(_, name)) =
+            KEY_ALIASES.iter().find(|&&(alias, _)| alias.eq_ignore_ascii_case(token))
+        {
+            return Some(Cow::Borrowed(name));
+        }
+        if let Some(digits) = token.strip_prefix(['f', 'F'])
+            && let Ok(number) = digits.parse::<u8>()
+            && (1..=20).contains(&number)
+        {
+            return if token.starts_with('f') {
+                Some(Cow::Borrowed(token))
+            } else {
+                Some(Cow::Owned(token.to_ascii_lowercase()))
+            };
+        }
+        if token.len() == 1 {
+            return if token.bytes().all(|b| !b.is_ascii_uppercase()) {
+                Some(Cow::Borrowed(token))
+            } else {
+                Some(Cow::Owned(token.to_ascii_lowercase()))
+            };
+        }
+        return None;
     }
     let lower = token.to_lowercase();
     if NAMED_KEYS.contains(&lower.as_str()) {
-        return Some(lower);
+        return Some(Cow::Owned(lower));
     }
     if let Some((_, name)) = KEY_ALIASES.iter().find(|(alias, _)| *alias == lower) {
-        return Some((*name).into());
+        return Some(Cow::Borrowed(name));
     }
     if let Some(number) = lower.strip_prefix('f').and_then(|digits| digits.parse::<u8>().ok())
         && (1..=20).contains(&number)
     {
-        return Some(lower);
+        return Some(Cow::Owned(lower));
     }
-    (lower.chars().count() == 1).then_some(lower)
+    (lower.chars().count() == 1).then_some(Cow::Owned(lower))
 }
 
 /// Whether the stroke has Command or Control (only those start a binding).

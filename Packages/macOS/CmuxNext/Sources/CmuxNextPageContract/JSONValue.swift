@@ -121,7 +121,9 @@ public enum JSONValue: Sendable, Hashable, Codable {
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 self = .bool(number.boolValue)
             } else {
-                self = .number(number.doubleValue)
+                let value = number.doubleValue
+                guard value.isFinite else { return nil }
+                self = .number(value)
             }
         case let string as String:
             self = .string(string)
@@ -322,5 +324,19 @@ extension JSONValue {
         var members = objectValue ?? [:]
         members[head] = (members[head] ?? .object([:])).setting(value, at: Array(path.dropFirst()))
         return .object(members)
+    }
+}
+
+public extension JSONValue {
+    /// Parses a UTF-8 JSON value (including top-level fragments) off the caller's actor.
+    @concurrent
+    nonisolated static func parseOffMain(_ text: String) async -> JSONValue? {
+        try? parse(Data(text.utf8))
+    }
+
+    /// Encodes a `Sendable` `Encodable` value into a `JSONValue` off the caller's actor (or `.null` on error).
+    @concurrent
+    nonisolated static func encodeOffMain<T: Encodable & Sendable>(_ value: T) async -> JSONValue {
+        (try? parse(JSONEncoder().encode(value))) ?? .null
     }
 }

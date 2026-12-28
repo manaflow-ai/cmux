@@ -26,10 +26,23 @@ function safeLocalStorage(): Storage | undefined {
   }
 }
 
+const steerLogCache = new WeakMap<object, { raw: string | null; list: readonly SteerAct[] }>();
+
+function cloneSteerLog(list: readonly SteerAct[]): SteerAct[] {
+  return list.map((entry) => ({ ...entry }));
+}
+
 export function readSteerLog(storage?: Pick<Storage, "getItem">): SteerAct[] {
   try {
-    const parsed: unknown = JSON.parse((storage ?? safeLocalStorage())?.getItem(STEER_LOG_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter(isAct) : [];
+    const store = storage ?? safeLocalStorage();
+    if (!store) return [];
+    const raw = store.getItem(STEER_LOG_KEY);
+    const cached = steerLogCache.get(store);
+    if (cached && cached.raw === raw) return cloneSteerLog(cached.list);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed.filter(isAct) : [];
+    steerLogCache.set(store, { raw, list });
+    return cloneSteerLog(list);
   } catch {
     return [];
   }
@@ -45,8 +58,11 @@ export function recordSteer(
   const next = [...log, kept].slice(-STEER_LOG_LIMIT);
   try {
     const store = storage ?? safeLocalStorage();
-    const raw = JSON.stringify(next);
-    if (store && store.getItem?.(STEER_LOG_KEY) !== raw) store.setItem(STEER_LOG_KEY, raw);
+    if (store) {
+      const raw = JSON.stringify(next);
+      if (store.getItem?.(STEER_LOG_KEY) !== raw) store.setItem(STEER_LOG_KEY, raw);
+      steerLogCache.set(store, { raw, list: cloneSteerLog(next) });
+    }
   } catch {
     // A full or private storage keeps the record for this page only.
   }

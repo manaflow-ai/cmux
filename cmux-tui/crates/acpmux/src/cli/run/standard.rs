@@ -17,7 +17,7 @@ pub(super) fn handles(cmd: &Command) -> bool {
             | Command::Wait { .. }
             | Command::Ensure { .. }
             | Command::Continue(..)
-            | Command::History { .. }
+            | Command::History(..)
             | Command::Search { .. }
             | Command::SessionSearch(..)
             | Command::TagCmd { .. }
@@ -169,8 +169,8 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
         Command::Continue(args) => {
             crate::cli::handoff::run(connect(true).await?, args, json_out).await
         }
-        Command::History { session, limit } => {
-            orchestrate::history(connect(true).await?, &session, limit, json_out).await
+        Command::History(args) => {
+            crate::cli::history_read::run(connect(true).await?, args, json_out).await
         }
         Command::Search { query, limit } => {
             crate::cli::session_search::all(connect(true).await?, query.join(" "), limit, json_out)

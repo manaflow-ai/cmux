@@ -47,7 +47,7 @@ fn keep_answer_fence(fence: crate::agent::Fence) {
 pub(super) mod settled;
 
 /// The person-readable line on a request (`toolCall._meta.acpmux.display`).
-mod display;
+pub(super) mod display;
 pub(crate) use display::{ChildTags, display_may_change, drop_display_lines};
 
 pub(super) mod external;

@@ -34,6 +34,17 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
   const toggle = (id: string) => onPicked(picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id]);
   // Up and Down walk the field and the rows (each row is a checkbox the browser focuses).
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey
+    ) {
+      return;
+    }
     // Return on a row submits the sheet (a checkbox has no implicit submission).
     const target = event.target as HTMLInputElement;
     if (event.key === "Enter" && target.type === "checkbox") {

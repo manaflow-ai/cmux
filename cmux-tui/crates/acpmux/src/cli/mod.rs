@@ -45,6 +45,7 @@ pub mod group;
 pub mod handoff;
 pub mod harness;
 pub mod harness_folder;
+pub mod history_read;
 pub mod switch_account;
 pub use crate::harness_login;
 pub use crate::harness_registry;

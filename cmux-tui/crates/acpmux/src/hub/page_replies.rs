@@ -41,6 +41,14 @@ pub(crate) const MAX_TOTAL_BYTES: usize = 16 << 20;
 /// in the same slot and can use the first read's reply while the log is still unchanged.
 const READ_SLOTS: usize = 8;
 
+/// Pre-serialized `_acpmux/events` reply held in [`PageReplies`], paired with compact
+/// `(turn_id, max_agent_message_chunk_seq)` spans for lane-report read tracking.
+#[derive(Clone)]
+pub(crate) struct CachedPage {
+    pub(crate) json: Arc<String>,
+    pub(crate) lane_turns: Arc<[(String, u64)]>,
+}
+
 struct Entry {
     session: String,
     key: String,
@@ -51,19 +59,42 @@ struct Entry {
     /// `stamp` is unchanged.
     sealed: bool,
     bytes: usize,
-    reply: Arc<Value>,
+    page: CachedPage,
 }
 
-fn value_approx_bytes(v: &Value) -> usize {
-    match v {
-        Value::Null | Value::Bool(_) => 8,
-        Value::Number(_) => 16,
-        Value::String(s) => s.len() + 24,
-        Value::Array(items) => 24 + items.iter().map(value_approx_bytes).sum::<usize>(),
-        Value::Object(map) => {
-            24 + map.iter().map(|(k, v)| k.len() + 24 + value_approx_bytes(v)).sum::<usize>()
-        }
+/// Replaces a leading `{"lastSeq":<digits>` prefix in O(1) without parsing or re-serializing JSON.
+fn replace_leading_last_seq(json: &str, last_seq: u64) -> Option<String> {
+    let rest = json.strip_prefix("{\"lastSeq\":")?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
     }
+    let tail = rest.get(digits..)?;
+    if !tail.starts_with(',') && !tail.starts_with('}') {
+        return None;
+    }
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(11 + 20 + tail.len());
+    let _ = write!(out, "{{\"lastSeq\":{last_seq}");
+    out.push_str(tail);
+    Some(out)
+}
+
+/// Refreshes `"lastSeq"` in a cached JSON string, using O(1) prefix splicing when serialized with
+/// `"lastSeq"` first and falling back to `serde_json::Value` only for arbitrary test values.
+fn refresh_json_last_seq(json: &str, last_seq: u64) -> Arc<String> {
+    if let Some(spliced) = replace_leading_last_seq(json, last_seq) {
+        return Arc::new(spliced);
+    }
+    if let Ok(mut value) = serde_json::from_str::<Value>(json) {
+        if let Some(obj) = value.as_object_mut()
+            && obj.contains_key("lastSeq")
+        {
+            obj.insert("lastSeq".into(), Value::from(last_seq));
+        }
+        return Arc::new(value.to_string());
+    }
+    Arc::new(json.to_owned())
 }
 
 /// The kept replies, newest asked first.
@@ -79,7 +110,7 @@ pub(crate) struct PageReplies {
 /// The ask's key: its params as sent, less `_meta` (who sent it, not what it asks).
 pub(crate) fn key(params: &Value) -> String {
     match params {
-        Value::Object(fields) => {
+        Value::Object(fields) if fields.contains_key("_meta") => {
             let mut fields = fields.clone();
             fields.remove("_meta");
             Value::Object(fields).to_string()
@@ -89,9 +120,18 @@ pub(crate) fn key(params: &Value) -> String {
 }
 
 /// Whether a page may be kept: none of its records reads as live state (module docs).
+/// `permission_decision`, `permission_chat_allowance`, and non-spoken `permission_auto` records
+/// do not depend on live orchestrator tags, so full-access chats stay cacheable.
 pub(crate) fn keepable(records: &[EventRecord]) -> bool {
     !records.iter().any(|rec| {
-        rec.kind.starts_with("permission")
+        matches!(
+            rec.kind.as_str(),
+            "permission_request" | "permission_reissued" | "permission_group"
+        ) || (rec.kind == "permission_auto"
+            && rec
+                .msg
+                .get("request")
+                .is_some_and(super::permissions::display::request_has_spoken_display))
             || rec.msg.get("method").and_then(Value::as_str)
                 == Some(crate::rpc::method::SESSION_REQUEST_PERMISSION)
     })
@@ -105,10 +145,16 @@ impl PageReplies {
         Some(self.reads.get(slot)?.lock().await)
     }
 
-    /// The reply kept for this ask of chat `session`, when its log is still at `stamp` and either
-    /// at the same `last_seq` or (for sealed historical pages) at any newer `last_seq >= entry.last_seq`.
-    pub(crate) fn get(&self, session: &str, key: &str, last_seq: u64, stamp: u64) -> Option<Value> {
-        let (reply, refresh_last) = {
+    /// The pre-serialized reply kept for this ask of chat `session`, with zero `Value` cloning or
+    /// re-serialization on hit (and O(1) `lastSeq` prefix splice for sealed historical pages).
+    pub(crate) fn get_serialized(
+        &self,
+        session: &str,
+        key: &str,
+        last_seq: u64,
+        stamp: u64,
+    ) -> Option<CachedPage> {
+        let (page, refresh_last) = {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             let at = entries.iter().position(|e| e.session == session && e.key == key)?;
             let entry = entries.remove(at)?;
@@ -118,48 +164,31 @@ impl PageReplies {
                 return None;
             }
             let refresh_last = entry.last_seq != last_seq;
-            let reply = Arc::clone(&entry.reply);
+            let page = entry.page.clone();
             entries.push_front(entry);
-            (reply, refresh_last)
+            (page, refresh_last)
         };
-        let mut reply = (*reply).clone();
-        if refresh_last
-            && let Some(obj) = reply.as_object_mut()
-            && obj.contains_key("lastSeq")
-        {
-            obj.insert("lastSeq".into(), Value::from(last_seq));
+        if refresh_last {
+            Some(CachedPage {
+                json: refresh_json_last_seq(&page.json, last_seq),
+                lane_turns: page.lane_turns,
+            })
+        } else {
+            Some(page)
         }
-        Some(reply)
     }
 
-    /// Keeps `reply` for this ask, read under `last_seq` and `stamp` (invalidates on any tail growth).
-    pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
-        self.put_with_sealed(session, key, last_seq, stamp, false, reply);
-    }
-
-    /// Keeps `reply` for a sealed historical page whose exclusive seq bound was `<= last_seq`
-    /// when read: tail appends do not invalidate it while `stamp` stays unchanged.
-    pub(crate) fn put_sealed(
-        &self,
-        session: &str,
-        key: String,
-        last_seq: u64,
-        stamp: u64,
-        reply: Value,
-    ) {
-        self.put_with_sealed(session, key, last_seq, stamp, true, reply);
-    }
-
-    fn put_with_sealed(
+    /// Keeps a pre-serialized reply for this ask, with O(1) exact serialized-byte accounting.
+    pub(crate) fn put_serialized(
         &self,
         session: &str,
         key: String,
         last_seq: u64,
         stamp: u64,
         sealed: bool,
-        reply: Value,
+        page: CachedPage,
     ) {
-        let bytes = value_approx_bytes(&reply).saturating_add(key.len());
+        let bytes = page.json.len().saturating_add(key.len());
         if bytes > MAX_TOTAL_BYTES / 2 {
             return;
         }
@@ -172,7 +201,7 @@ impl PageReplies {
             stamp,
             sealed,
             bytes,
-            reply: Arc::new(reply),
+            page,
         });
         entries.truncate(ENTRIES);
         let mut total: usize = entries.iter().map(|e| e.bytes).sum();
@@ -183,6 +212,46 @@ impl PageReplies {
                 break;
             }
         }
+    }
+
+    /// Value-level helper used by unit tests.
+    #[cfg(test)]
+    pub(crate) fn get(&self, session: &str, key: &str, last_seq: u64, stamp: u64) -> Option<Value> {
+        let cached = self.get_serialized(session, key, last_seq, stamp)?;
+        serde_json::from_str(&cached.json).ok()
+    }
+
+    /// Value-level helper used by unit tests.
+    #[cfg(test)]
+    pub(crate) fn put(&self, session: &str, key: String, last_seq: u64, stamp: u64, reply: Value) {
+        self.put_serialized(
+            session,
+            key,
+            last_seq,
+            stamp,
+            false,
+            CachedPage { json: Arc::new(reply.to_string()), lane_turns: Arc::from([]) },
+        );
+    }
+
+    /// Value-level helper used by unit tests.
+    #[cfg(test)]
+    pub(crate) fn put_sealed(
+        &self,
+        session: &str,
+        key: String,
+        last_seq: u64,
+        stamp: u64,
+        reply: Value,
+    ) {
+        self.put_serialized(
+            session,
+            key,
+            last_seq,
+            stamp,
+            true,
+            CachedPage { json: Arc::new(reply.to_string()), lane_turns: Arc::from([]) },
+        );
     }
 
     #[cfg(test)]

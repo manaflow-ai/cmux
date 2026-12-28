@@ -9,7 +9,8 @@
 //! is served: path segments are plain names (no `..`, no dot files, no
 //! percent escapes), and the resolved file must stay under the bundle root.
 
-use std::io::{Read, Write};
+use std::cmp::Ordering;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 
@@ -150,13 +151,26 @@ fn page_policy(host: Option<&str>) -> String {
 /// app size): webviews/scripts/pages/pack-pages.mjs replaces a `__shared`
 /// script no first-window page imports statically by `<name>.js.deflate`.
 const PACKED_SUFFIX: &str = ".deflate";
+/// Suffix of a page file compressed with XZ/LZMA2 in macOS app builds
+/// (`scripts/cmux-next/pack-webviews-chunks.py`).
+const PACKED_XZ_SUFFIX: &str = ".xz";
+/// Consolidated raw-DEFLATE/XZ archive storing sibling packed chunks in app builds
+/// (`scripts/cmux-next/pack-webviews-chunks.py`).
+const PACKED_ARCHIVE: &str = "chunks.pack";
+const PACKED_ARCHIVE_MAGIC: &[u8; 8] = b"CMUXPK01";
+const PACKED_ARCHIVE_HEADER_BYTES: u64 = 12;
+const PACKED_ARCHIVE_ENTRY_BYTES: u64 = 16;
+const PACKED_ARCHIVE_MAX_NAME_BYTES: u64 = 1024;
 
 /// The file `target` names and its bytes: the file itself, else its packed
-/// copy (`<file>.deflate`) inflated, under the path of the file it stands for
-/// (so its content type is the script's).
+/// copy (`<file>.deflate`) or sibling `chunks.pack` entry inflated, under the
+/// path of the file it stands for (so its content type is the script's).
 fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     let path = target.split(['?', '#']).next()?;
-    if path.ends_with(PACKED_SUFFIX) {
+    if path.ends_with(PACKED_SUFFIX)
+        || path.ends_with(PACKED_XZ_SUFFIX)
+        || path.rsplit('/').next().is_some_and(|name| name == PACKED_ARCHIVE)
+    {
         return None;
     }
     if let Some(file) = resolve(root, target) {
@@ -165,10 +179,114 @@ fn page_file(root: &Path, target: &str) -> Option<(PathBuf, Vec<u8>)> {
     if path.ends_with('/') {
         return None;
     }
-    let packed = resolve(root, &format!("{path}{PACKED_SUFFIX}"))?;
-    let body = inflate(&read_file(&packed).ok()?)?;
-    let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
-    Some((packed.with_file_name(name), body))
+    if let Some(packed) = resolve(root, &format!("{path}{PACKED_SUFFIX}")) {
+        let body = inflate(&read_file(&packed).ok()?)?;
+        let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_SUFFIX)?.to_owned();
+        return Some((packed.with_file_name(name), body));
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(packed) = resolve(root, &format!("{path}{PACKED_XZ_SUFFIX}")) {
+        let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+        let body = decompress_xz(&read_file(&packed).ok()?, max_bytes)?;
+        let name = packed.file_name()?.to_str()?.strip_suffix(PACKED_XZ_SUFFIX)?.to_owned();
+        return Some((packed.with_file_name(name), body));
+    }
+    read_packed_archive_entry(root, path)
+}
+
+/// Looks up `path`'s final segment in a sibling `chunks.pack` archive via
+/// O(log N) binary search without reading the full archive into memory.
+fn read_packed_archive_entry(root: &Path, path: &str) -> Option<(PathBuf, Vec<u8>)> {
+    let rest = path.strip_prefix("/pages/")?;
+    let segments: Vec<&str> = rest.split('/').collect();
+    if segments.len() < 2 || segments.len() > 4 || !segments.iter().all(|s| is_plain_segment(s)) {
+        return None;
+    }
+    let (&entry_name, parent_segments) = segments.split_last()?;
+    let archive_target = format!("/pages/{}/{PACKED_ARCHIVE}", parent_segments.join("/"));
+    let archive_path = resolve(root, &archive_target)?;
+    if let Some(compressed) = lookup_archive_file(&archive_path, entry_name.as_bytes()) {
+        let body = inflate(&compressed)?;
+        return Some((archive_path.with_file_name(entry_name), body));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let xz_name = format!("{entry_name}{PACKED_XZ_SUFFIX}");
+        if let Some(compressed) = lookup_archive_file(&archive_path, xz_name.as_bytes()) {
+            let max_bytes = usize::try_from(PAGE_FILE_MAX_BYTES).ok()?;
+            let body = decompress_xz(&compressed, max_bytes)?;
+            return Some((archive_path.with_file_name(entry_name), body));
+        }
+    }
+    None
+}
+
+fn lookup_archive_file(archive_path: &Path, target_name: &[u8]) -> Option<Vec<u8>> {
+    let mut file = std::fs::File::open(archive_path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    if file_len < PACKED_ARCHIVE_HEADER_BYTES {
+        return None;
+    }
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+    let [m0, m1, m2, m3, m4, m5, m6, m7, c0, c1, c2, c3] = header;
+    if &[m0, m1, m2, m3, m4, m5, m6, m7] != PACKED_ARCHIVE_MAGIC {
+        return None;
+    }
+    let count = u64::from(u32::from_le_bytes([c0, c1, c2, c3]));
+    let table_end =
+        PACKED_ARCHIVE_HEADER_BYTES.checked_add(count.checked_mul(PACKED_ARCHIVE_ENTRY_BYTES)?)?;
+    if count == 0 || table_end > file_len {
+        return None;
+    }
+
+    let mut lo = 0u64;
+    let mut hi = count;
+    let mut rec = [0u8; 16];
+    let mut name_buf = Vec::new();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let rec_off = PACKED_ARCHIVE_HEADER_BYTES + mid * PACKED_ARCHIVE_ENTRY_BYTES;
+        file.seek(SeekFrom::Start(rec_off)).ok()?;
+        file.read_exact(&mut rec).ok()?;
+        let [n0, n1, n2, n3, nl0, nl1, nl2, nl3, d0, d1, d2, d3, dl0, dl1, dl2, dl3] = rec;
+        let name_off = u64::from(u32::from_le_bytes([n0, n1, n2, n3]));
+        let name_len = u64::from(u32::from_le_bytes([nl0, nl1, nl2, nl3]));
+        if name_off < table_end
+            || name_len > PACKED_ARCHIVE_MAX_NAME_BYTES
+            || name_off.checked_add(name_len)? > file_len
+        {
+            return None;
+        }
+        name_buf.resize(usize::try_from(name_len).ok()?, 0);
+        file.seek(SeekFrom::Start(name_off)).ok()?;
+        file.read_exact(&mut name_buf).ok()?;
+        match name_buf.as_slice().cmp(target_name) {
+            Ordering::Equal => {
+                let data_off = u64::from(u32::from_le_bytes([d0, d1, d2, d3]));
+                let data_len = u64::from(u32::from_le_bytes([dl0, dl1, dl2, dl3]));
+                if data_off < table_end
+                    || data_len > PAGE_FILE_MAX_BYTES
+                    || data_off.checked_add(data_len)? > file_len
+                {
+                    return None;
+                }
+                let mut compressed = vec![0u8; usize::try_from(data_len).ok()?];
+                file.seek(SeekFrom::Start(data_off)).ok()?;
+                file.read_exact(&mut compressed).ok()?;
+                return Some(compressed);
+            }
+            Ordering::Less => lo = mid + 1,
+            Ordering::Greater => hi = mid,
+        }
+    }
+    None
+}
+
+fn is_plain_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && !segment.starts_with('.')
+        && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
 /// Raw DEFLATE (RFC 1951), at most [`PAGE_FILE_MAX_BYTES`] inflated.
@@ -179,6 +297,120 @@ fn inflate(stored: &[u8]) -> Option<Vec<u8>> {
         .read_to_end(&mut body)
         .ok()?;
     (body.len() as u64 <= PAGE_FILE_MAX_BYTES).then_some(body)
+}
+
+#[cfg(target_os = "macos")]
+fn decompress_xz(payload: &[u8], max_bytes: usize) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    const COMPRESSION_STREAM_DECODE: i32 = 1;
+    const COMPRESSION_LZMA: i32 = 0x306;
+    const COMPRESSION_STREAM_FINALIZE: i32 = 1;
+    const COMPRESSION_STATUS_OK: i32 = 0;
+    const COMPRESSION_STATUS_END: i32 = 1;
+
+    #[repr(C)]
+    struct CompressionStream {
+        dst_ptr: *mut u8,
+        dst_size: usize,
+        src_ptr: *const u8,
+        src_size: usize,
+        state: *mut c_void,
+    }
+
+    type InitFn = unsafe extern "C" fn(*mut CompressionStream, i32, i32) -> i32;
+    type ProcessFn = unsafe extern "C" fn(*mut CompressionStream, i32) -> i32;
+    type DestroyFn = unsafe extern "C" fn(*mut CompressionStream) -> i32;
+
+    #[derive(Clone, Copy)]
+    struct LibCompression {
+        init: InitFn,
+        process: ProcessFn,
+        destroy: DestroyFn,
+    }
+
+    struct StreamGuard {
+        stream: CompressionStream,
+        destroy: DestroyFn,
+    }
+
+    impl Drop for StreamGuard {
+        fn drop(&mut self) {
+            // SAFETY: `self.stream` was initialized by `compression_stream_init` and is destroyed once here.
+            unsafe {
+                (self.destroy)(&mut self.stream);
+            }
+        }
+    }
+
+    static LIB: OnceLock<Option<LibCompression>> = OnceLock::new();
+    let lib = (*LIB.get_or_init(|| {
+        // Loaded dynamically via dlopen so macOS cross-builds need no extra link stub;
+        // /usr/lib/libcompression.dylib has shipped in macOS since OS X 10.11.
+        // SAFETY: passing a NUL-terminated static path to dlopen.
+        let handle =
+            unsafe { libc::dlopen(c"/usr/lib/libcompression.dylib".as_ptr(), libc::RTLD_LAZY) };
+        if handle.is_null() {
+            return None;
+        }
+        // SAFETY: `handle` is valid; symbols are NUL-terminated static names matching compression.h.
+        let init = unsafe { libc::dlsym(handle, c"compression_stream_init".as_ptr()) };
+        let process = unsafe { libc::dlsym(handle, c"compression_stream_process".as_ptr()) };
+        let destroy = unsafe { libc::dlsym(handle, c"compression_stream_destroy".as_ptr()) };
+        if init.is_null() || process.is_null() || destroy.is_null() {
+            // SAFETY: `handle` was returned by dlopen above and is not retained on error.
+            unsafe { libc::dlclose(handle) };
+            return None;
+        }
+        // SAFETY: symbols match Apple's <compression.h> C ABI signatures.
+        Some(LibCompression {
+            init: unsafe { std::mem::transmute::<*mut c_void, InitFn>(init) },
+            process: unsafe { std::mem::transmute::<*mut c_void, ProcessFn>(process) },
+            destroy: unsafe { std::mem::transmute::<*mut c_void, DestroyFn>(destroy) },
+        })
+    }))?;
+
+    let mut stream = CompressionStream {
+        dst_ptr: std::ptr::null_mut(),
+        dst_size: 0,
+        src_ptr: std::ptr::null(),
+        src_size: 0,
+        state: std::ptr::null_mut(),
+    };
+    // SAFETY: `stream` is valid for initialization; `lib.destroy` outlives `StreamGuard`.
+    let rc = unsafe { (lib.init)(&mut stream, COMPRESSION_STREAM_DECODE, COMPRESSION_LZMA) };
+    if rc != COMPRESSION_STATUS_OK {
+        return None;
+    }
+    let mut guard = StreamGuard { stream, destroy: lib.destroy };
+    guard.stream.src_ptr = payload.as_ptr();
+    guard.stream.src_size = payload.len();
+
+    let mut out = Vec::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        guard.stream.dst_ptr = chunk.as_mut_ptr();
+        guard.stream.dst_size = chunk.len();
+        let src_before = guard.stream.src_size;
+        // SAFETY: `guard.stream` is initialized, `src_ptr`/`src_size` stay within `payload`,
+        // and `dst_ptr`/`dst_size` point to `chunk`.
+        let status = unsafe { (lib.process)(&mut guard.stream, COMPRESSION_STREAM_FINALIZE) };
+        let written = chunk.len().checked_sub(guard.stream.dst_size)?;
+        if out.len().checked_add(written)? > max_bytes {
+            return None;
+        }
+        out.extend_from_slice(&chunk[..written]);
+        match status {
+            COMPRESSION_STATUS_END => return (guard.stream.src_size == 0).then_some(out),
+            COMPRESSION_STATUS_OK => {
+                if written == 0 && guard.stream.src_size == src_before {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// The bundle file for `target` (`/pages/<page>/[<file>...]`), or None.
@@ -193,12 +425,7 @@ fn resolve(root: &Path, target: &str) -> Option<PathBuf> {
     if segments.len() < 2 || segments.len() > 4 {
         return None;
     }
-    let plain = |segment: &str| {
-        !segment.is_empty()
-            && !segment.starts_with('.')
-            && segment.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-    };
-    if !segments.iter().all(|segment| plain(segment)) {
+    if !segments.iter().all(|segment| is_plain_segment(segment)) {
         return None;
     }
     let root = root.canonicalize().ok()?;
