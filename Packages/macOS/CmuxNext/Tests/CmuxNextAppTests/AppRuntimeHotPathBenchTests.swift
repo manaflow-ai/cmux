@@ -72,25 +72,43 @@ struct AppRuntimeHotPathBenchTests {
         }
 
         // 1. IconPickerPrefsStore.wire / page / merge
+        let prefsRecents: [CmuxNextSettings.JSONValue] = (0..<36).map { i in
+            let entry: [String: CmuxNextSettings.JSONValue] = [
+                "key": .string("sf:icon.\(i)"),
+                "count": .number(Double(i + 1)),
+                "last": .number(Double(1_700_000_000 + i)),
+            ]
+            return .object(entry)
+        }
         let prefsPage: CmuxNextSettings.JSONValue = .object([
             "tone": .number(2),
             "symbolMode": .string("monochrome"),
-            "recents": .array((0..<36).map { i in
-                .object(["key": .string("sf:icon.\(i)"), "count": .number(Double(i + 1)), "last": .number(Double(1_700_000_000 + i))])
-            }),
+            "recents": .array(prefsRecents),
         ])
         let prefsWire = try #require(IconPickerPrefsStore.wire(prefsPage))
+        let largeTheirsRecents: [CmuxNextSettings.JSONValue] = (0..<120).map { i in
+            let entry: [String: CmuxNextSettings.JSONValue] = [
+                "key": .string("k\(i)"),
+                "count": .number(Double(i)),
+                "last": .number(Double(1_700_000_000 + i * 7)),
+            ]
+            return .object(entry)
+        }
         let largeTheirs: CmuxNextSettings.JSONValue = .object([
             "tone": .number(1),
-            "recents": .array((0..<120).map { i in
-                .object(["key": .string("k\(i)"), "count": .number(Double(i)), "last": .number(Double(1_700_000_000 + i * 7))])
-            }),
+            "recents": .array(largeTheirsRecents),
         ])
+        let largeOursRecents: [CmuxNextSettings.JSONValue] = (60..<180).map { i in
+            let entry: [String: CmuxNextSettings.JSONValue] = [
+                "key": .string("k\(i)"),
+                "count": .number(Double(i + 2)),
+                "last": .number(Double(1_700_000_000 + i * 5)),
+            ]
+            return .object(entry)
+        }
         let largeOurs: CmuxNextSettings.JSONValue = .object([
             "tone": .number(3),
-            "recents": .array((60..<180).map { i in
-                .object(["key": .string("k\(i)"), "count": .number(Double(i + 2)), "last": .number(Double(1_700_000_000 + i * 5))])
-            }),
+            "recents": .array(largeOursRecents),
         ])
         measure("IconPickerPrefsStore.wire (36 recents)", iterations: 40 * scale,
                 before: { AppRuntimeHotPathParityTests.refIconPickerWire(prefsPage) != nil ? 1 : 0 },
