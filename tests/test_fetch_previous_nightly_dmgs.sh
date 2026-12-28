@@ -70,6 +70,11 @@ export NIGHTLY_DELTA_FETCH_RETRY_DELAY_S="${NIGHTLY_DELTA_FETCH_RETRY_DELAY_S:-0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 run_tool() { PATH="$TMP_DIR/bin:$PATH" python3 "$TOOL" --repo o/r "$@"; }
 
+good="$(digest 4)"
+bad="$(digest 2)"
+
+run_group_basic() {
+  export CMUX_TEST_CALL_LOG="$TMP_DIR/calls-basic.log"
 : > "$CMUX_TEST_CALL_LOG"
 run_tool --release-tag nightly --variant arm64 --exclude-build 300 --count 2 --out "$TMP_DIR/prev" >/dev/null
 [ -f "$TMP_DIR/prev/cmux-nightly-macos-arm64-200.dmg" ] || fail "newest previous arm64 build was not downloaded"
@@ -151,6 +156,10 @@ CMUX_TEST_RELEASE_JSON="$TMP_DIR/duplicate.json" run_tool --release-tag nightly 
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "expected exactly two distinct valid assets"
 grep -q 'conflicting release asset identities' "$TMP_DIR/duplicate.err" || fail "ambiguous listing was not reported"
 
+}
+
+run_group_owned() {
+  export CMUX_TEST_CALL_LOG="$TMP_DIR/calls-owned.log"
 # A normal trusted self-hosted release job retains verified assets by default,
 # even when the next invocation's output directory has no previous files.
 mkdir -p "$TMP_DIR/home"
@@ -200,6 +209,10 @@ HOME="$TMP_DIR/home" GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted \
     --release-tag nightly --variant arm64 --exclude-build 300 --count 2 --out "$TMP_DIR/pr-owned" >/dev/null
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "PR job used trusted release cache"
 
+}
+
+run_group_cap_sized() {
+  export CMUX_TEST_CALL_LOG="$TMP_DIR/calls-cap-sized.log"
 # A reduced byte cap exercises eviction without allocating real DMGs; a
 # denied insertion must leave the last useful cached object in place.
 python3 - "$TOOL" <<'PY'
@@ -309,7 +322,10 @@ grep -q "skipping previous universal build 490:" "$TMP_DIR/sized.out" || fail "s
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "expected 2 downloads after skipping small base"
 echo "PASS: previous nightly builds are fetched per track by asset id, verified, newest first, size-checked, and optional"
 
+}
 
+run_group_retry() {
+  export CMUX_TEST_CALL_LOG="$TMP_DIR/calls-retry.log"
 # Transient GitHub API failures on both `gh release view` and `gh api` asset
 # downloads retry with bounded backoff and recover without losing Sparkle deltas.
 python3 - "$TOOL" "$TMP_DIR" <<'RETRY_PY'
@@ -388,3 +404,27 @@ assert bad_calls == 1, bad_calls
 assert not bad_dest.exists()
 print("PASS: bounded retry recovers transient release-list and asset-download blips while failing closed on bad digests")
 RETRY_PY
+}
+
+specs=""
+for grp in run_group_basic run_group_owned run_group_cap_sized run_group_retry; do
+  log_path="$TMP_DIR/${grp}.log"
+  ("$grp") >"$log_path" 2>&1 &
+  specs="${specs}${grp}:$!:${log_path} "
+done
+
+failed=0
+for spec in $specs; do
+  grp="${spec%%:*}"
+  rest="${spec#*:}"
+  pid="${rest%%:*}"
+  log_path="${rest#*:}"
+  rc=0
+  wait "$pid" || rc=$?
+  cat "$log_path"
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: parallel group $grp exited $rc" >&2
+    failed=1
+  fi
+done
+[ "$failed" -eq 0 ]

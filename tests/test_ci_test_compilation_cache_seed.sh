@@ -7,15 +7,75 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CI_FILE="$ROOT_DIR/.github/workflows/ci-macos.yml"
 # nightly.yml with its scripts/ci/nightly-steps/ step scripts inline (tests/nightly_workflow_text.py).
-NIGHTLY_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-expanded.XXXXXX")"
-trap 'rm -f "$NIGHTLY_FILE"' EXIT  # the TMP_DIR trap below removes it too
-python3 "$ROOT_DIR/tests/nightly_workflow_text.py" > "$NIGHTLY_FILE"
-# The seeder runs in nightly-compilation-cache.yml, which nightly.yml's refresh-compilation-caches job calls.
-CACHE_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-cache-expanded.XXXXXX")"
-trap 'rm -f "$NIGHTLY_FILE" "$CACHE_FILE"' EXIT
-python3 "$ROOT_DIR/tests/nightly_workflow_text.py" nightly-compilation-cache.yml > "$CACHE_FILE"
 SCRIPT="$ROOT_DIR/scripts/ci/compile-app-host-test-product.sh"
+BASE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/cmux-compile-cache-seed.XXXXXX")"
+trap 'rm -rf "$BASE_TMP"' EXIT
 
+setup_stub_dir() {
+  TMP_DIR="$BASE_TMP/$1"
+mkdir -p "$TMP_DIR/bin" "$TMP_DIR/work"
+cat > "$TMP_DIR/bin/xcodebuild" <<'STUB'
+#!/usr/bin/env bash
+if [ "${1:-}" = "-version" ]; then
+  echo "Xcode ${STUB_XCODE_VERSION:-26.3}"
+  exit 0
+fi
+printf '%s\n' "$@" >> "$STUB_XCODEBUILD_ARGS"
+echo "---" >> "$STUB_XCODEBUILD_ARGS"
+# Resolution fails for the first STUB_RESOLVE_FAILS_UNTIL attempts, then reports
+# success, and writes the binary artifacts only from the attempt named by
+# STUB_RESOLVE_ARTIFACTS_FROM.
+packages=""
+scheme=""
+resolving=0
+skip_updates=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -scheme) scheme="$2"; shift ;;
+    -clonedSourcePackagesDirPath) packages="$2"; shift ;;
+    -resolvePackageDependencies) resolving=1 ;;
+    -skipPackageUpdates) skip_updates=1 ;;
+  esac
+  shift
+done
+if [ -n "$scheme" ]; then echo "build output for $scheme"; fi
+if [ "$resolving" -eq 1 ]; then
+  echo x >> "$STUB_RESOLVE_ATTEMPTS"
+  # A package cache missing a pinned revision fails an offline resolve.
+  if [ "$skip_updates" -eq 1 ] && [ -n "${STUB_SKIP_UPDATES_FAILS:-}" ]; then
+    exit 74
+  fi
+  if [ "$(wc -l < "$STUB_RESOLVE_ATTEMPTS")" -le "${STUB_RESOLVE_FAILS_UNTIL:-0}" ]; then
+    # A failed resolve that leaves a partial clone behind.
+    mkdir -p "$packages/checkouts/partial-clone"
+    exit 74
+  fi
+  if [ "$(wc -l < "$STUB_RESOLVE_ATTEMPTS")" -ge "${STUB_RESOLVE_ARTIFACTS_FROM:-1}" ]; then
+    mkdir -p "$packages/artifacts/sparkle/Sparkle/Sparkle.xcframework" \
+      "$packages/artifacts/sentry-cocoa/Sentry/Sentry.xcframework"
+  fi
+fi
+STUB
+chmod +x "$TMP_DIR/bin/xcodebuild"
+export STUB_RESOLVE_ATTEMPTS="$TMP_DIR/resolve-attempts.txt"
+export STUB_XCODEBUILD_ARGS="$TMP_DIR/args.txt"
+# swiftpm-manifest-cache.sh runs resolves under a fixed environment.
+export CMUX_CI_SWIFTPM_KEEP_ENV="STUB_RESOLVE_ATTEMPTS STUB_XCODEBUILD_ARGS STUB_SKIP_UPDATES_FAILS STUB_RESOLVE_FAILS_UNTIL STUB_RESOLVE_ARTIFACTS_FROM STUB_XCODE_VERSION"
+
+run_script() {
+  (cd "$TMP_DIR/work" && PATH="$TMP_DIR/bin:$PATH" "$SCRIPT" "$@")
+}
+}
+
+run_group_yaml() {
+  NIGHTLY_FILE="$BASE_TMP/nightly-expanded.yml"
+  CACHE_FILE="$BASE_TMP/nightly-cache-expanded.yml"
+  python3 "$ROOT_DIR/tests/nightly_workflow_text.py" > "$NIGHTLY_FILE" &
+  _p1=$!
+  python3 "$ROOT_DIR/tests/nightly_workflow_text.py" nightly-compilation-cache.yml > "$CACHE_FILE" &
+  _p2=$!
+  wait "$_p1"
+  wait "$_p2"
 # Prints one job's body.
 job_body() {
   awk -v job="$2" '
@@ -104,63 +164,27 @@ if ! grep -Eq "if: github\.event_name == 'schedule'" <<<"$SEED_CALLER" || ! grep
   exit 1
 fi
 echo "PASS: the seeder runs on the cache-warming schedule"
-
-# Exercise the script against a stub xcodebuild.
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR" "$NIGHTLY_FILE" "$CACHE_FILE"' EXIT
-mkdir -p "$TMP_DIR/bin" "$TMP_DIR/work"
-cat > "$TMP_DIR/bin/xcodebuild" <<'STUB'
-#!/usr/bin/env bash
-if [ "${1:-}" = "-version" ]; then
-  echo "Xcode ${STUB_XCODE_VERSION:-26.3}"
-  exit 0
+if ! awk '
+  /^      - name: / { step = $0 }
+  step ~ /name: Cache Swift packages$/ && /^        id: swift-package-cache$/ { id = 1 }
+  step ~ /name: Resolve Swift packages$/ && /CMUX_CI_SWIFTPM_CACHE_EXACT_HIT: \$\{\{ steps\.swift-package-cache\.outputs\.cache-hit \}\}/ { wired = 1 }
+  step ~ /name: Resolve Swift packages$/ && /CMUX_CI_MOVE_SOURCE_PACKAGES: "1"/ { moved = 1 }
+  END { exit !(id && wired && moved) }
+' <<<"$ADMISSION"; then
+  echo "FAIL: macos-compile-admission must pass the package cache's exact-hit output to resolve and move, not copy, the cache"
+  exit 1
 fi
-printf '%s\n' "$@" >> "$STUB_XCODEBUILD_ARGS"
-echo "---" >> "$STUB_XCODEBUILD_ARGS"
-# Resolution fails for the first STUB_RESOLVE_FAILS_UNTIL attempts, then reports
-# success, and writes the binary artifacts only from the attempt named by
-# STUB_RESOLVE_ARTIFACTS_FROM.
-packages=""
-scheme=""
-resolving=0
-skip_updates=0
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -scheme) scheme="$2"; shift ;;
-    -clonedSourcePackagesDirPath) packages="$2"; shift ;;
-    -resolvePackageDependencies) resolving=1 ;;
-    -skipPackageUpdates) skip_updates=1 ;;
-  esac
-  shift
+echo "PASS: an exact package-cache hit resolves without remote fetches, with a normal-resolve fallback"
+for name_and_body in "macos-compile-admission:$ADMISSION" "refresh-test-compilation-cache:$SEEDER"; do
+  if ! grep -Fq 'scripts/ci/compile-app-host-test-product.sh canonical-resolve' <<<"${name_and_body#*:}"; then
+    echo "FAIL: the ${name_and_body%%:*} job must resolve packages through scripts/ci/compile-app-host-test-product.sh"
+    exit 1
+  fi
 done
-if [ -n "$scheme" ]; then echo "build output for $scheme"; fi
-if [ "$resolving" -eq 1 ]; then
-  echo x >> "$STUB_RESOLVE_ATTEMPTS"
-  # A package cache missing a pinned revision fails an offline resolve.
-  if [ "$skip_updates" -eq 1 ] && [ -n "${STUB_SKIP_UPDATES_FAILS:-}" ]; then
-    exit 74
-  fi
-  if [ "$(wc -l < "$STUB_RESOLVE_ATTEMPTS")" -le "${STUB_RESOLVE_FAILS_UNTIL:-0}" ]; then
-    # A failed resolve that leaves a partial clone behind.
-    mkdir -p "$packages/checkouts/partial-clone"
-    exit 74
-  fi
-  if [ "$(wc -l < "$STUB_RESOLVE_ATTEMPTS")" -ge "${STUB_RESOLVE_ARTIFACTS_FROM:-1}" ]; then
-    mkdir -p "$packages/artifacts/sparkle/Sparkle/Sparkle.xcframework" \
-      "$packages/artifacts/sentry-cocoa/Sentry/Sentry.xcframework"
-  fi
-fi
-STUB
-chmod +x "$TMP_DIR/bin/xcodebuild"
-export STUB_RESOLVE_ATTEMPTS="$TMP_DIR/resolve-attempts.txt"
-export STUB_XCODEBUILD_ARGS="$TMP_DIR/args.txt"
-# swiftpm-manifest-cache.sh runs resolves under a fixed environment.
-export CMUX_CI_SWIFTPM_KEEP_ENV="STUB_RESOLVE_ATTEMPTS STUB_XCODEBUILD_ARGS STUB_SKIP_UPDATES_FAILS STUB_RESOLVE_FAILS_UNTIL STUB_RESOLVE_ARTIFACTS_FROM STUB_XCODE_VERSION"
-
-run_script() {
-  (cd "$TMP_DIR/work" && PATH="$TMP_DIR/bin:$PATH" "$SCRIPT" "$@")
 }
 
+run_group_build() {
+  setup_stub_dir g_build
 first="$(run_script fingerprint /tmp/derived-a)"
 again="$(run_script fingerprint /tmp/derived-a)"
 other_path="$(run_script fingerprint /tmp/derived-b)"
@@ -220,8 +244,10 @@ if ! grep -Fxq 'build output for cmux' "$TMP_DIR/derived/cmux-build.log"; then
   exit 1
 fi
 echo "PASS: app warnings are captured in the warning-budget log"
+}
 
-
+run_group_retries() {
+  setup_stub_dir g_retries
 # A restored package cache can make resolution succeed without the binary
 # artifacts, and the build cannot resolve again.
 : > "$STUB_RESOLVE_ATTEMPTS"
@@ -245,14 +271,17 @@ if STUB_RESOLVE_ARTIFACTS_FROM=9 run_script resolve "$TMP_DIR/derived" "$TMP_DIR
   echo "FAIL: resolve must fail after three attempts without the binary artifacts"
   exit 1
 fi
-for name_and_body in "macos-compile-admission:$ADMISSION" "refresh-test-compilation-cache:$SEEDER"; do
-  if ! grep -Fq 'scripts/ci/compile-app-host-test-product.sh canonical-resolve' <<<"${name_and_body#*:}"; then
-    echo "FAIL: the ${name_and_body%%:*} job must resolve packages through scripts/ci/compile-app-host-test-product.sh"
-    exit 1
-  fi
-done
 echo "PASS: resolve retries until the binary artifacts exist, in both jobs"
 
+if run_script bogus >/dev/null 2>&1 || run_script build only-one-arg >/dev/null 2>&1; then
+  echo "FAIL: the script must reject unknown commands and short argument lists"
+  exit 1
+fi
+echo "PASS: the script rejects bad usage"
+}
+
+run_group_exact_kept() {
+  setup_stub_dir g_exact_kept
 # An exact `spm-` hit was saved after a successful resolve of this same
 # Package.resolved, so its repositories already hold every pinned revision.
 # Resolving it must not fetch every package remote again. Anything short of an
@@ -334,21 +363,27 @@ if STUB_RESOLVE_FAILS_UNTIL=9 run_script resolve "$TMP_DIR/derived" "$TMP_DIR/ke
 fi
 rm -rf "$TMP_DIR/work/cmux.xcodeproj"
 echo "PASS: kept packages stamped for this Package.resolved resolve offline, with a normal-resolve fallback"
+}
 
-if ! awk '
-  /^      - name: / { step = $0 }
-  step ~ /name: Cache Swift packages$/ && /^        id: swift-package-cache$/ { id = 1 }
-  step ~ /name: Resolve Swift packages$/ && /CMUX_CI_SWIFTPM_CACHE_EXACT_HIT: \$\{\{ steps\.swift-package-cache\.outputs\.cache-hit \}\}/ { wired = 1 }
-  step ~ /name: Resolve Swift packages$/ && /CMUX_CI_MOVE_SOURCE_PACKAGES: "1"/ { moved = 1 }
-  END { exit !(id && wired && moved) }
-' <<<"$ADMISSION"; then
-  echo "FAIL: macos-compile-admission must pass the package cache's exact-hit output to resolve and move, not copy, the cache"
-  exit 1
-fi
-echo "PASS: an exact package-cache hit resolves without remote fetches, with a normal-resolve fallback"
+specs=""
+for grp in run_group_yaml run_group_build run_group_retries run_group_exact_kept; do
+  log_path="$BASE_TMP/${grp}.log"
+  ("$grp") >"$log_path" 2>&1 &
+  specs="${specs}${grp}:$!:${log_path} "
+done
 
-if run_script bogus >/dev/null 2>&1 || run_script build only-one-arg >/dev/null 2>&1; then
-  echo "FAIL: the script must reject unknown commands and short argument lists"
-  exit 1
-fi
-echo "PASS: the script rejects bad usage"
+failed=0
+for spec in $specs; do
+  grp="${spec%%:*}"
+  rest="${spec#*:}"
+  pid="${rest%%:*}"
+  log_path="${rest#*:}"
+  rc=0
+  wait "$pid" || rc=$?
+  cat "$log_path"
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: parallel group $grp exited $rc" >&2
+    failed=1
+  fi
+done
+[ "$failed" -eq 0 ]
