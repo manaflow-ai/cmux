@@ -30,6 +30,7 @@ public struct TabUserIcon {
 /// every model change, so neither is recomputed per snapshot).
 final class TabUserIconImages {
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+    private nonisolated static let defaultEmojiFont = CTFontCreateWithName("AppleColorEmoji" as CFString, CGFloat(TabUserIcon.emojiPixels) * 0.8, nil)
     static let shared = TabUserIconImages()
     private var emoji: [String: TabImage] = [:]
     private var symbols: [String: Bool] = [:]
@@ -59,7 +60,7 @@ final class TabUserIconImages {
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let side = CGFloat(pixels)
         // Apple Color Emoji's glyph box is about 1.2 em tall; 0.8 em fills the square.
-        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, side * 0.8, nil)
+        let font = pixels == TabUserIcon.emojiPixels ? defaultEmojiFont : CTFontCreateWithName("AppleColorEmoji" as CFString, side * 0.8, nil)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         guard bounds.width > 0, bounds.height > 0 else { return nil }

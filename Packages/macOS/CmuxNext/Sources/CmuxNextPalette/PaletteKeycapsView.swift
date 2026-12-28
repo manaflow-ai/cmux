@@ -30,6 +30,21 @@ final class PaletteKeycapsView: NSView {
         let intrinsicSize: NSSize
     }
 
+    struct GlyphMetricsKey: Hashable {
+        let text: String
+        let font: NSFont
+    }
+
+    struct GlyphMetrics: Equatable {
+        let ink: CGRect
+        let centersOwnInk: Bool
+        let fallbackWidth: CGFloat
+    }
+
+    private static let glyphMetricsCacheLimit = 64
+    private var glyphMetricsCache: [GlyphMetricsKey: GlyphMetrics] = [:]
+    var measureGlyphMetrics: @MainActor (String, NSFont) -> GlyphMetrics = PaletteKeycapsView.defaultGlyphMetrics
+
     private var layoutCache: LayoutCache?
 
     private func invalidateLayoutCache() {
@@ -155,8 +170,8 @@ final class PaletteKeycapsView: NSView {
     /// symbol key (⌘ ⌥ ⇧ ↩, arrows) or a word ("esc") centers its own ink; single letters, digits and punctuation
     /// center the font's capitals instead, so "," "'" "." and "_" keep their height on the line. The ink is the
     /// glyphs' outlines, unrounded (#48512).
-    private func baseline(of text: String, in rect: NSRect, attributes: [NSAttributedString.Key: Any]) -> NSPoint {
-        let font = (attributes[.font] as? NSFont) ?? Self.font
+    static func defaultGlyphMetrics(_ text: String, font: NSFont) -> GlyphMetrics {
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
         // Measured from the baseline, y up.
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
         let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
@@ -164,8 +179,23 @@ final class PaletteKeycapsView: NSView {
             $0.properties.generalCategory == .otherSymbol || $0.properties.generalCategory == .mathSymbol
         }
         let isWord = text.count > 1 && text.allSatisfy(\.isLetter)
-        let y = (isSymbol || isWord) && !ink.isEmpty ? rect.midY + ink.midY : rect.midY + font.capHeight / 2
-        let x = ink.isEmpty ? rect.midX - (text as NSString).size(withAttributes: attributes).width / 2 : rect.midX - ink.midX
+        let fallbackWidth = ink.isEmpty ? (text as NSString).size(withAttributes: attributes).width : 0
+        return GlyphMetrics(ink: ink, centersOwnInk: isSymbol || isWord, fallbackWidth: fallbackWidth)
+    }
+
+    func cachedGlyphMetrics(for text: String, font: NSFont) -> GlyphMetrics {
+        let key = GlyphMetricsKey(text: text, font: font)
+        if let cached = glyphMetricsCache[key] { return cached }
+        let measured = measureGlyphMetrics(text, font)
+        if glyphMetricsCache.count >= Self.glyphMetricsCacheLimit { glyphMetricsCache.removeAll(keepingCapacity: true) }
+        glyphMetricsCache[key] = measured
+        return measured
+    }
+
+    private func baseline(of text: String, in rect: NSRect, font: NSFont) -> NSPoint {
+        let metrics = cachedGlyphMetrics(for: text, font: font)
+        let y = metrics.centersOwnInk && !metrics.ink.isEmpty ? rect.midY + metrics.ink.midY : rect.midY + font.capHeight / 2
+        let x = metrics.ink.isEmpty ? rect.midX - metrics.fallbackWidth / 2 : rect.midX - metrics.ink.midX
         return onDevicePixels(NSPoint(x: x, y: y))
     }
 
@@ -182,37 +212,44 @@ final class PaletteKeycapsView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        var x: CGFloat = 0
-        let size = PaletteLayout.keycapSize
-        let y = (bounds.height - size) / 2
-        let radius = PaletteLayout.keycapCornerRadius
         let layout = resolvedLayout()
+        guard !layout.pieces.isEmpty else { return }
+        var x: CGFloat = 0
+        let size = layout.keycapSize
+        let gap = layout.keycapGap
+        let y = (bounds.height - size) / 2
+        let legendY = (legendMidY ?? bounds.midY) - size / 2
+        let radius = PaletteLayout.keycapCornerRadius
         performWithTheme {
+            let capFont = Self.font
+            let capAttributes = attributes
+            let thenFont = PaletteLayout.rowFont
+            let thenAttrs = layout.keycapThen == nil ? nil : thenAttributes
+            let outlineColor = outlined ? Palette.textPrimary.withAlphaComponent(Self.outlineAlpha) : nil
+            let fillColor = outlined ? nil : Palette.badgeFill
             for (piece, width) in zip(layout.pieces, layout.widths) {
                 let rect = NSRect(x: x, y: y, width: width, height: size)
-                let legendRect = NSRect(x: x, y: (legendMidY ?? bounds.midY) - size / 2, width: width, height: size)
+                let legendRect = NSRect(x: x, y: legendY, width: width, height: size)
                 switch piece {
                 case .cap(let legend):
-                    if outlined {
-                        Palette.textPrimary.withAlphaComponent(Self.outlineAlpha).setStroke()
+                    if let outlineColor {
+                        outlineColor.setStroke()
                         let plate = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
                         plate.lineWidth = 1
                         plate.stroke()
-                    } else {
+                    } else if let fillColor {
                         // The quaternary fill of the muted ink (KeyGlyphs' `.quaternary`): the count badge's fill.
-                        Palette.badgeFill.setFill()
+                        fillColor.setFill()
                         NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
                     }
-                    let attributes = attributes
-                    (legend as NSString).draw(with: NSRect(origin: baseline(of: legend, in: legendRect, attributes: attributes), size: .zero),
-                                              options: [], attributes: attributes)
+                    (legend as NSString).draw(with: NSRect(origin: baseline(of: legend, in: legendRect, font: capFont), size: .zero),
+                                              options: [], attributes: capAttributes)
                 case .then:
-                    let attributes = thenAttributes
-                    let text = PaletteStrings.keycapThen
-                    (text as NSString).draw(with: NSRect(origin: baseline(of: text, in: legendRect, attributes: attributes), size: .zero),
-                                            options: [], attributes: attributes)
+                    let text = layout.keycapThen ?? PaletteStrings.keycapThen
+                    (text as NSString).draw(with: NSRect(origin: baseline(of: text, in: legendRect, font: thenFont), size: .zero),
+                                            options: [], attributes: thenAttrs ?? thenAttributes)
                 }
-                x += width + PaletteLayout.keycapGap
+                x += width + gap
             }
         }
     }
