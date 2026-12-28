@@ -2,15 +2,17 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::mailbox::{DeliveryReceipt, MailMessage};
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct MailSendParams {
     pub id: String,
     pub sender: String,
@@ -20,11 +22,15 @@ pub struct MailSendParams {
     /// Quiet reports alias (`reports:<person>`). Omit for session mail.
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<BTreeMap<String, Value>>")]
+    #[cfg_attr(
+        any(test, feature = "protocol-ir"),
+        schemars(with = "Option<BTreeMap<String, Value>>")
+    )]
     pub metadata: Option<BTreeMap<String, Value>>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MailSendResult {
     pub message: MailMessage,
@@ -33,9 +39,10 @@ pub struct MailSendResult {
     pub duplicate: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct MailReadParams {
     pub recipient: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,9 +51,10 @@ pub struct MailReadParams {
     pub limit: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct MailWaitParams {
     pub recipient: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,7 +65,8 @@ pub struct MailWaitParams {
     pub timeout_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MailPageResult {
     pub cursor: u64,
@@ -65,22 +74,25 @@ pub struct MailPageResult {
     pub next_cursor: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MailRow {
     pub message: MailMessage,
     pub delivery: DeliveryReceipt,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct MailAckParams {
     pub recipient: String,
     pub message_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct MailAckResult {
     pub delivery: DeliveryReceipt,

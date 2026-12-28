@@ -1,18 +1,21 @@
 //! Retry, sessions list, usage, and session-change wire shapes (re-exported from `protocol::session`).
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(any(test, feature = "protocol-ir"))]
 use super::require_all;
 use super::session::{SessionSummary, UsageStats};
 
 /// An automatic retry of a failed turn that waits (`hub/auto_resume.rs`): attempt `attempt`
 /// of `of`, at `nextAt` (epoch ms). It sends the prompt `promptId~resume-<attempt>` in the same
 /// session, for the cut turn `turnId`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[schemars(transform = require_all)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(transform = require_all))]
 pub struct RetrySummary {
     pub attempt: u64,
     pub of: u64,
@@ -28,7 +31,8 @@ pub struct RetrySummary {
 /// the connection dropped, the agent process died mid-turn, the chat outgrew its model's
 /// context window (`context`: it is compacted, then continued at once), or the machine's disk
 /// was full (`disk`: it goes on once space is free again).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RetryReason {
     Capacity,
@@ -67,10 +71,11 @@ impl RetryReason {
 
 /// `_acpmux/retry` (the Retry button, `acpmux retry`): retry the chat's failed last turn now,
 /// in the same session (`hub/auto_resume/retry_turn.rs`).
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 // skew: strict schema only: keeps the web param type closed; serde ignores new fields
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct RetryParams {
     /// The chat's id, name or unique prefix.
     pub session_id: String,
@@ -83,7 +88,8 @@ pub struct RetryParams {
 /// What `_acpmux/retry` sent: the prompt `promptId` (for the chat's turn `P~resume-n`, the next
 /// attempt of the failed prompt; for a subagent `subagent-retry-<tool>-<attempt>-<ms>`) and the turn
 /// it started.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RetryResult {
     pub prompt_id: String,
@@ -93,7 +99,8 @@ pub struct RetryResult {
 }
 
 /// What `_acpmux/retry` retried: the chat's own turn, or one of its subagents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RetryKind {
     Turn,
@@ -101,10 +108,11 @@ pub enum RetryKind {
 }
 
 /// Also the page fields of `_acpmux/watch` (`hub::session_pages`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 // skew: strict schema only: keeps the web param type closed; serde ignores new fields
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct SessionsParams {
     /// Include tool inventories explicitly; default census rows omit them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,7 +124,7 @@ pub struct SessionsParams {
     pub usage: Option<bool>,
     /// Page size, at least 1. Without it the reply is the whole list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1))]
+    #[cfg_attr(any(test, feature = "protocol-ir"), schemars(range(min = 1)))]
     pub limit: Option<u64>,
     /// A previous reply's `nextCursor`: the page starts after that session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -151,10 +159,11 @@ pub struct SessionsParams {
 }
 
 /// `_acpmux/usage` (capability `session-usage-v1`): what Session Info's Usage reads.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 // skew: strict schema only: keeps the web param type closed; serde ignores new fields
-#[schemars(deny_unknown_fields)]
+#[cfg_attr(any(test, feature = "protocol-ir"), schemars(deny_unknown_fields))]
 pub struct UsageParams {
     /// The `digest` of the last reply the client holds: while the stats read the same, the reply
     /// is `{digest, unchanged: true}` and carries none.
@@ -162,7 +171,8 @@ pub struct UsageParams {
     pub known: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageResult {
     /// Names what `usage` holds: equal digests, equal stats (within one daemon run).
@@ -176,7 +186,8 @@ pub struct UsageResult {
     pub unchanged: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionsResult {
     /// Local and peer sessions, newest first, then by `sessionId`.
@@ -211,7 +222,8 @@ pub struct SessionsResult {
 }
 
 /// A row that left the list since a follow's cursor.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GoneRow {
     pub session_id: String,
@@ -221,13 +233,15 @@ pub struct GoneRow {
 }
 
 /// A purged session: only its id is left.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PurgedSession {
     pub session_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(untagged)]
 pub enum ChangedSession {
     Summary(Box<SessionSummary>),
@@ -236,7 +250,8 @@ pub enum ChangedSession {
 
 /// To watchers when a session changed: its new summary (only its id when
 /// purged), the coarse `kind` and the log record behind it.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionChanged {
     pub session_id: String,
@@ -263,7 +278,8 @@ pub struct SessionChanged {
 /// (`server/session_patch.rs`). `patch` is a JSON merge patch (RFC 7386; `null` removes a key)
 /// of the row it holds at `baseRowSeq`, in which `{"$splice": [from, keep, items]}` stands for
 /// an array that is `held[from..from + keep]` then `items`; the result is the row at `rowSeq`.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionPatch {
     pub session_id: String,
@@ -288,7 +304,8 @@ pub struct SessionPatch {
 /// list). Their list positions are consecutive, after `afterSeq` and up to `listSeq`; a client
 /// reads them with `_acpmux/watch {afterSeq, listEpoch}` from a cursor no higher than `afterSeq`,
 /// and keeps its cursor at most `afterSeq` until a list or follow current to `listSeq` is in.
-#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PeerRowsChanged {
     pub peer: String,
@@ -298,7 +315,8 @@ pub struct PeerRowsChanged {
 }
 
 /// Who put a queued prompt in the queue ([`of`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(any(test, feature = "protocol-ir"), derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum QueueOrigin {
     /// The person typed it: the composer's steer rows.

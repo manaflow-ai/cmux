@@ -245,8 +245,17 @@ type BuiltStepWindow = {
 class StepWindowCache {
   readonly measured = new Map<string, number>();
   usual: number | undefined = undefined;
+  private latestQuiet: ((at: number) => boolean) | undefined = undefined;
 
-  build(keys: readonly string[], usual: number | undefined, quiet?: (at: number) => boolean): BuiltStepWindow {
+  noteQuiet(quiet: ((at: number) => boolean) | undefined): void {
+    this.latestQuiet = quiet;
+  }
+
+  build(
+    keys: readonly string[],
+    usual: number | undefined,
+    quiet: ((at: number) => boolean) | undefined = this.latestQuiet,
+  ): BuiltStepWindow {
     const pitch = usual ?? STEP_PX;
     const values = new Float64Array(keys.length);
     const index = new Map<string, number>();
@@ -272,7 +281,9 @@ export function useStepWindow({
 }): StepPiece[] {
   const [cache] = useState(() => new StepWindowCache());
   const [usualState, setUsualState] = useState<number | undefined>(undefined);
-  const activeBuilt = useMemo(() => cache.build(keys, usualState, quiet), [cache, keys, usualState, quiet]);
+  // Keep the build keyed only by keys and usual height so fresh quiet callbacks during streaming do not rebuild O(N) trees.
+  cache.noteQuiet(quiet);
+  const activeBuilt = useMemo(() => cache.build(keys, usualState), [cache, keys, usualState]);
   const { heights, index } = activeBuilt;
   // Last committed build: DOM callbacks (measure, ResizeObserver, scroll, selection) read only this
   // ref, never an uncommitted concurrent render.

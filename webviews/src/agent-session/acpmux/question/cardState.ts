@@ -80,12 +80,39 @@ export function highlightedRow(state: CardState, item: Item | undefined = active
 export const isChosen = (state: CardState, option: Option, item: Item): boolean =>
   state.chosen[item.id]?.includes(option.id) === true;
 
+function isItemAnswered(state: CardState, item: Item): boolean {
+  const other = state.otherDrafts[item.id];
+  if (other && other.trim().length > 0) return true;
+  const chosen = state.chosen[item.id];
+  if (!chosen || chosen.length === 0) return false;
+  if (chosen.length > 4) {
+    const chosenSet = new Set(chosen);
+    for (let i = 0; i < item.options.length; i += 1) {
+      if (chosenSet.has(item.options[i]!.id)) return true;
+    }
+    return false;
+  }
+  for (let i = 0; i < item.options.length; i += 1) {
+    if (chosen.includes(item.options[i]!.id)) return true;
+  }
+  return false;
+}
+
 /// The selection of every item so far.
 export function cardAnswer(state: CardState): Answer {
   const selections: Answer["selections"] = {};
-  for (const item of state.question.items) {
-    const chosen = state.chosen[item.id] ?? [];
-    const ids = item.options.map((option) => option.id).filter((id) => chosen.includes(id));
+  const items = state.question.items;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const chosen = state.chosen[item.id];
+    const ids: string[] = [];
+    if (chosen && chosen.length > 0) {
+      const chosenSet = chosen.length > 4 ? new Set(chosen) : undefined;
+      for (let j = 0; j < item.options.length; j += 1) {
+        const id = item.options[j]!.id;
+        if (chosenSet ? chosenSet.has(id) : chosen.includes(id)) ids.push(id);
+      }
+    }
     selections[item.id] = selection(ids, state.otherDrafts[item.id]);
   }
   return { selections };
@@ -96,17 +123,24 @@ export const canSubmit = (state: CardState): boolean =>
 
 /// The indices of the items with no answer yet. Other with typed text answers its item.
 export function unansweredItems(state: CardState): number[] {
-  const answer = cardAnswer(state);
-  return state.question.items.flatMap((item, index) => {
-    const chosen = answer.selections[item.id];
-    return !chosen || (chosen.optionIDs.length === 0 && !chosen.other) ? [index] : [];
-  });
+  const items = state.question.items;
+  const out: number[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    if (!isItemAnswered(state, items[i]!)) out.push(i);
+  }
+  return out;
 }
 
 /// The unanswered item after the active one (wrapping to the first), never the active one itself.
 export function nextUnanswered(state: CardState): number | undefined {
-  const open = unansweredItems(state).filter((index) => index !== state.activeItem);
-  return open.find((index) => index > state.activeItem) ?? open[0];
+  const items = state.question.items;
+  let wrapped: number | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    if (i === state.activeItem || isItemAnswered(state, items[i]!)) continue;
+    if (i > state.activeItem) return i;
+    if (wrapped === undefined) wrapped = i;
+  }
+  return wrapped;
 }
 
 /// What the card's primary button does: "next" while another question still needs an answer and

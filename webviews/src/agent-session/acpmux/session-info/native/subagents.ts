@@ -160,28 +160,51 @@ export function subagentsSection(
       resumeRow: subsessionResumeRow(child),
     };
   };
-  const runningAgents = nestAgents(
-    agents.filter((agent) => live(subagentStatus(agent, waiting, now))).sort(waitsFirst),
-  ).map(({ agent, depth }) => agentLine(agent, depth));
+  const liveAgents: (typeof agents)[number][] = [];
+  const ended: SubagentLine[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    const agent = agents[i]!;
+    if (live(subagentStatus(agent, waiting, now))) liveAgents.push(agent);
+    else ended.push(agentLine(agent, 0));
+  }
+  liveAgents.sort(waitsFirst);
+  const nestedAgents = nestAgents(liveAgents);
   const children = orderedSessions(sessions);
-  const running: SubagentLine[] = [
-    ...children.filter((child) => sessionStatus(child) === "waiting").map(sessionLine),
-    ...runningAgents,
-    ...children.filter((child) => sessionStatus(child) === "running").map(sessionLine),
-  ];
-  const ended: SubagentLine[] = [
-    ...agents.filter((agent) => !live(subagentStatus(agent, waiting, now))).map((agent) => agentLine(agent, 0)),
-    ...children.filter((child) => !live(sessionStatus(child))).map(sessionLine),
-  ].sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
+  const waitingChildren: SubagentLine[] = [];
+  const runningChildren: SubagentLine[] = [];
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i]!;
+    const status = sessionStatus(child);
+    if (status === "waiting") waitingChildren.push(sessionLine(child));
+    else if (status === "running") runningChildren.push(sessionLine(child));
+    else ended.push(sessionLine(child));
+  }
+  const running: SubagentLine[] = new Array<SubagentLine>(
+    waitingChildren.length + nestedAgents.length + runningChildren.length,
+  );
+  let cursor = 0;
+  for (let i = 0; i < waitingChildren.length; i += 1) running[cursor++] = waitingChildren[i]!;
+  for (let i = 0; i < nestedAgents.length; i += 1) {
+    const entry = nestedAgents[i]!;
+    running[cursor++] = agentLine(entry.agent, entry.depth);
+  }
+  for (let i = 0; i < runningChildren.length; i += 1) running[cursor++] = runningChildren[i]!;
+  ended.sort((a, b) => ENDED_RANK[a.status] - ENDED_RANK[b.status] || b.at - a.at);
   const endedCounts = (lines: readonly SubagentLine[]): string => {
-    const count = (status: SubagentStatus) => lines.filter((line) => line.status === status).length;
-    return [
-      count("done") > 0 && t("summary.subagents.done", { n: count("done") }),
-      count("failed") > 0 && t("summary.subagents.failed", { n: count("failed") }),
-      count("stopped") > 0 && t("summary.subagents.stopped", { n: count("stopped") }),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    let done = 0;
+    let failed = 0;
+    let stopped = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const status = lines[i]!.status;
+      if (status === "done") done += 1;
+      else if (status === "failed") failed += 1;
+      else if (status === "stopped") stopped += 1;
+    }
+    const parts: string[] = [];
+    if (done > 0) parts.push(t("summary.subagents.done", { n: done }));
+    if (failed > 0) parts.push(t("summary.subagents.failed", { n: failed }));
+    if (stopped > 0) parts.push(t("summary.subagents.stopped", { n: stopped }));
+    return parts.join(" · ");
   };
   const resume = input.resume;
   const line = (item: SubagentLine, waveIndex?: number): NativeInfoRow => {
