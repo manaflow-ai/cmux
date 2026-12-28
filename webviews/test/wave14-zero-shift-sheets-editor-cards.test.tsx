@@ -395,7 +395,9 @@ describe("Wave 14 zero-shift sheets, Monaco sticky clip, server cards, and updat
     await Promise.resolve();
     await Promise.resolve();
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
+      for (let i = 0; i < 10 && sizes.length === 0; i += 1) {
+        await new Promise<void>((r) => queueMicrotask(r));
+      }
     });
 
     const initialCount = sizes.length;
