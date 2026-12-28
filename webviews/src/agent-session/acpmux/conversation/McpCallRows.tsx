@@ -172,19 +172,48 @@ const McpGroupCall = memo(function McpGroupCall({ item, stepKey }: { item: Acpmu
 
 /// The group's call keys (a call's id, else its place), a new array only when a call joins or one
 /// takes another's place, never when a listed call streams its response.
-function computeMcpKeys(ids: readonly string[]): string[] {
+const EMPTY_MCP_KEYS: readonly string[] = Object.freeze([]);
+
+function encodeMcpIdSignature(items: readonly AcpmuxActivity[]): string {
+  const len = items.length;
+  if (len === 0) return "";
+  let sig = "";
+  for (let i = 0; i < len; i += 1) {
+    const id = items[i]!.tool!.id ?? "";
+    sig += `${id.length}:${id}`;
+  }
+  return sig;
+}
+
+function computeMcpKeysFromSignature(sig: string): readonly string[] {
+  if (sig.length === 0) return EMPTY_MCP_KEYS;
+  const firstColon = sig.indexOf(":");
+  const firstLen = Number(sig.slice(0, firstColon));
+  const firstEnd = firstColon + 1 + firstLen;
+  const firstId = sig.slice(firstColon + 1, firstEnd);
+  if (firstEnd >= sig.length) return [firstId || ":0"];
   // A call id seen twice keeps two steps apart by place.
   const seen = new Set<string>();
-  return ids.map((id, at) => {
-    const key = id && !seen.has(id) ? id : `${id}:${at}`;
+  const keys: string[] = [firstId || ":0"];
+  seen.add(firstId);
+  let pos = firstEnd;
+  let at = 1;
+  while (pos < sig.length) {
+    const colon = sig.indexOf(":", pos);
+    const len = Number(sig.slice(pos, colon));
+    const end = colon + 1 + len;
+    const id = sig.slice(colon + 1, end);
+    keys.push(id && !seen.has(id) ? id : `${id}:${at}`);
     seen.add(id);
-    return key;
-  });
+    pos = end;
+    at += 1;
+  }
+  return keys;
 }
 
 function useMcpKeys(items: readonly AcpmuxActivity[]): readonly string[] {
-  const idSignature = JSON.stringify(items.map((item) => item.tool!.id));
-  return useMemo(() => computeMcpKeys(JSON.parse(idSignature) as string[]), [idSignature]);
+  const idSignature = encodeMcpIdSignature(items);
+  return useMemo(() => computeMcpKeysFromSignature(idSignature), [idSignature]);
 }
 
 export const McpCallRow = memo(function McpCallRow({ item }: { item: AcpmuxActivity; grouped?: boolean }) {

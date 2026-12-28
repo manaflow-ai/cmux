@@ -49,34 +49,82 @@ export type IncludedOffer = {
   defaultEffort?: string;
 };
 /// Every included model the backend offers, in its order (the lowest rank leads): each names its agent and model.
+type RawOffer = NonNullable<InferenceTiers["offer"]>[number];
+
+function buildIncludedOffer(entry: RawOffer, isShared: boolean, times: number | null): IncludedOffer {
+  const offer: IncludedOffer = {
+    id: entry.id,
+    agent: entry.agent!,
+    model: entry.model!,
+    name: entry.name,
+    provider: entry.provider,
+    tier: isShared ? "retained" : entry.tier,
+    // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
+    preselect: typeof entry.preselect === "string" && entry.preselect !== "" && entry.preselect !== "never",
+  };
+  if (isShared && times !== null) offer.more = times;
+  if (entry.efforts && entry.efforts.length > 0) {
+    offer.efforts = entry.efforts.slice();
+    offer.defaultEffort = entry.default_effort ?? entry.efforts[0]!;
+  }
+  return offer;
+}
+
+function sharedModelSet(tiers: InferenceTiers): Set<string> | undefined {
+  const r = tiers.retention;
+  if (!r?.available || !r.active || r.models.length === 0) return undefined;
+  const set = new Set<string>();
+  for (let i = 0; i < r.models.length; i += 1) set.add(r.models[i]!.id);
+  return set;
+}
+
 export function includedOffers(tiers: InferenceTiers | undefined): IncludedOffer[] {
   if (!tiers || tiers.state === "unavailable") return [];
+  const rawOffers = tiers.offer;
+  if (!rawOffers || rawOffers.length === 0) return [];
+  const valid: RawOffer[] = [];
+  for (let i = 0; i < rawOffers.length; i += 1) {
+    const entry = rawOffers[i]!;
+    if (entry.agent && entry.model && entry.name) valid.push(entry);
+  }
+  if (valid.length === 0) return [];
+  if (valid.length > 1) valid.sort((left, right) => left.rank - right.rank);
   // The backend's offer says which route can serve each model. A person in shared-data mode runs every model that
   // mode serves in it, so those rows say shared-data, never zero data retention, and how much more usage it gives.
   const r = tiers.retention;
-  const sharedOn = new Set(r?.available && r.active ? r.models.map((model) => model.id) : []);
+  const sharedOn = sharedModelSet(tiers);
   const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
-  return [...(tiers.offer ?? [])]
-    .filter((entry) => entry.agent && entry.model && entry.name)
-    .sort((left, right) => left.rank - right.rank)
-    .map((entry) => ({
-      id: entry.id,
-      agent: entry.agent!,
-      model: entry.model!,
-      name: entry.name,
-      provider: entry.provider,
-      tier: sharedOn.has(entry.model!) ? ("retained" as const) : entry.tier,
-      ...(sharedOn.has(entry.model!) && times !== null ? { more: times } : {}),
-      // Any value names it the default: the page no longer narrows it to people with no login ("no_login").
-      preselect: typeof entry.preselect === "string" && entry.preselect !== "" && entry.preselect !== "never",
-      ...(entry.efforts?.length
-        ? { efforts: [...entry.efforts], defaultEffort: entry.default_effort ?? entry.efforts[0]! }
-        : {}),
-    }));
+  const out: IncludedOffer[] = [];
+  for (let i = 0; i < valid.length; i += 1) {
+    const entry = valid[i]!;
+    out.push(buildIncludedOffer(entry, sharedOn !== undefined && sharedOn.has(entry.model!), times));
+  }
+  return out;
 }
 /// The included model a new Cloud chat starts on: the offer's first.
 export function includedOffer(tiers: InferenceTiers | undefined): IncludedOffer | undefined {
-  return includedOffers(tiers)[0];
+  if (!tiers || tiers.state === "unavailable") return undefined;
+  const rawOffers = tiers.offer;
+  if (!rawOffers || rawOffers.length === 0) return undefined;
+  let best: RawOffer | undefined;
+  for (let i = 0; i < rawOffers.length; i += 1) {
+    const entry = rawOffers[i]!;
+    if (!entry.agent || !entry.model || !entry.name) continue;
+    if (best === undefined || entry.rank < best.rank) best = entry;
+  }
+  if (!best) return undefined;
+  const r = tiers.retention;
+  let isShared = false;
+  if (r?.available && r.active) {
+    for (let i = 0; i < r.models.length; i += 1) {
+      if (r.models[i]!.id === best.model) {
+        isShared = true;
+        break;
+      }
+    }
+  }
+  const times = typeof r?.retained_multiplier === "number" && r.retained_multiplier > 1 ? r.retained_multiplier : null;
+  return buildIncludedOffer(best, isShared, times);
 }
 
 /// The picker entry an offer lists under: its provider's ("Particle" is `particle`), an entry of its own in the
@@ -90,11 +138,11 @@ export const INCLUDED_MARK = providerMarkId("cmux");
 /// (Austin 2026-12-06: "it should say cmux when i hover the model picker list"). A product name, never translated.
 export const INCLUDED_NAME = "cmux";
 
+const NON_ALNUM_RUN_RE = /[^a-z0-9]+/g;
+const EDGE_DASH_RE = /^-|-$/g;
+
 export const includedEntryId = (provider: string): string =>
-  provider
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+  provider.toLowerCase().replace(NON_ALNUM_RUN_RE, "-").replace(EDGE_DASH_RE, "");
 
 /// An offer's name inside its provider's entry: "GLM 5.3 Flash (Particle)" is "GLM 5.3 Flash" there.
 export function includedRowName(offer: Pick<IncludedOffer, "name" | "provider">): string {
@@ -490,6 +538,12 @@ export class CloudInferenceStore {
   readonly consent = () => (releaseFlagOn("particleInferenceRelease") ? this.asked : undefined);
 
   private changed() {
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
     for (const listener of Array.from(this.listeners)) listener();
   }
   connect(bridge: InferenceBridge | undefined) {

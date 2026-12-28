@@ -138,18 +138,26 @@ export function observePlanEdit(sessionId: string, paths: readonly string[]): Pl
   const state = states.get(sessionId);
   if (!state) return undefined;
   syncStateRetention(sessionId, state);
-  const named = paths.map(pathOf).filter((path): path is string => !!path && !isPlanFile(path));
   // One edit names one file, often twice (relative and absolute): any spelling in scope covers it.
-  for (const path of named) {
+  let firstUnreportedPath: string | undefined;
+  let firstUnreportedArea: string | undefined;
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = pathOf(paths[i]);
+    if (!path || isPlanFile(path)) continue;
     for (const scope of state.scope) {
       if (inScope(path, scope)) return undefined;
     }
+    if (firstUnreportedPath === undefined) {
+      const area = areaOf(path);
+      if (!state.reported.has(area)) {
+        firstUnreportedPath = path;
+        firstUnreportedArea = area;
+      }
+    }
   }
-  for (const path of named) {
-    const area = areaOf(path);
-    if (state.reported.has(area)) continue;
-    state.reported.add(area);
-    state.drift = { sessionId, path, area };
+  if (firstUnreportedPath !== undefined && firstUnreportedArea !== undefined) {
+    state.reported.add(firstUnreportedArea);
+    state.drift = { sessionId, path: firstUnreportedPath, area: firstUnreportedArea };
     settledStates.delete(sessionId);
     notify();
     return state.drift;
