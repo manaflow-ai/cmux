@@ -145,7 +145,19 @@ export function Tooltip({
   // A card taller than the window scrolls (desktop.css .ui-tooltip.ui-card); from the keyboard, its
   // trigger focused, Page Down and Page Up scroll it, and the transcript under it stays.
   const scrollCard = (event: KeyboardEvent<HTMLElement>) => {
-    if (!wraps || !popup || (event.key !== "PageDown" && event.key !== "PageUp")) return;
+    if (
+      !wraps ||
+      !popup ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      (event.key !== "PageDown" && event.key !== "PageUp")
+    )
+      return;
     if (popup.scrollHeight <= popup.clientHeight) return;
     event.preventDefault();
     const page = Math.max(1, popup.clientHeight - UI_TOOLTIP_EDGE * 2 * tooltipScale(popup.ownerDocument));

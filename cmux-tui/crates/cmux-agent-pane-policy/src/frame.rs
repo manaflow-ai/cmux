@@ -62,10 +62,14 @@ pub const FRAME_KEYS: [&str; 4] = ["jsonrpc", "id", "method", "params"];
 /// Whether `set` holds `value` as Swift's `Set<String>` would (canonical
 /// equivalence).
 pub(crate) fn contains(set: &BTreeSet<String>, value: &str) -> bool {
-    set.contains(value) || {
-        let nfc: String = value.nfc().collect();
-        set.iter().any(|s| s.nfc().eq(nfc.chars()))
+    if set.contains(value) {
+        return true;
     }
+    if value.is_ascii() {
+        return set.iter().any(|s| !s.is_ascii() && s.nfc().eq(value.chars()));
+    }
+    let nfc: String = value.nfc().collect();
+    set.iter().any(|s| s.nfc().eq(nfc.chars()))
 }
 
 /// The allowlist step for `text`, the connection's first frame or a later one,
@@ -122,24 +126,24 @@ pub fn allowlist_check(text: &str, is_first: bool) -> Result<Map<String, Value>,
         let method = object.get("method").and_then(Value::as_str).map(str::to_owned);
         return refuse(Refusal::InvalidFrame, method, id);
     }
-    let Some(method) = object.get("method").and_then(Value::as_str).map(str::to_owned) else {
+    let Some(method) = object.get("method").and_then(Value::as_str) else {
         return refuse(Refusal::MethodRefused, None, None);
     };
     if object.get("params").is_some_and(carries_servers) {
-        return refuse(Refusal::McpServersRefused, Some(method), id);
+        return refuse(Refusal::McpServersRefused, Some(method.to_owned()), id);
     }
     if is_first {
         if method != p.initialize || id.is_none() {
-            return refuse(Refusal::FirstFrameNotInitialize, Some(method), id);
+            return refuse(Refusal::FirstFrameNotInitialize, Some(method.to_owned()), id);
         }
         return Ok(object);
     }
     let allowed = if id.is_none() {
-        contains(&p.notifications, &method)
+        contains(&p.notifications, method)
     } else {
-        contains(&p.requests, &method)
+        contains(&p.requests, method)
     };
-    if allowed { Ok(object) } else { refuse(Refusal::MethodRefused, Some(method), id) }
+    if allowed { Ok(object) } else { refuse(Refusal::MethodRefused, Some(method.to_owned()), id) }
 }
 
 /// The first frame with the LocalApp token in `params._meta.acpmux` (the
@@ -226,6 +230,30 @@ pub fn refusal_frame_noted(
 /// the first counts, as Foundation's `JSONSerialization` keeps it
 /// (AcpmuxPaneMethods.swift `identity`); serde_json's map would keep the last.
 pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
+    enum Field {
+        Method,
+        Id,
+        Other,
+    }
+    impl<'de> serde::Deserialize<'de> for Field {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct FieldVisit;
+            impl serde::de::Visitor<'_> for FieldVisit {
+                type Value = Field;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a JSON object key")
+                }
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Field, E> {
+                    Ok(match v {
+                        "method" => Field::Method,
+                        "id" => Field::Id,
+                        _ => Field::Other,
+                    })
+                }
+            }
+            d.deserialize_identifier(FieldVisit)
+        }
+    }
     struct First(Option<Value>, Option<Value>);
     impl<'de> serde::Deserialize<'de> for First {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -240,18 +268,19 @@ pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
                     mut map: A,
                 ) -> Result<First, A::Error> {
                     let mut first = First(None, None);
-                    while let Some(key) = map.next_key::<String>()? {
-                        let slot = match key.as_str() {
-                            "method" => &mut first.0,
-                            "id" => &mut first.1,
-                            _ => {
+                    while let Some(key) = map.next_key::<Field>()? {
+                        let slot = match key {
+                            Field::Method => &mut first.0,
+                            Field::Id => &mut first.1,
+                            Field::Other => {
                                 map.next_value::<serde::de::IgnoredAny>()?;
                                 continue;
                             }
                         };
-                        let value = map.next_value::<Value>()?;
-                        if slot.is_none() {
-                            *slot = Some(value);
+                        if slot.is_some() {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        } else {
+                            *slot = Some(map.next_value::<Value>()?);
                         }
                     }
                     Ok(first)
@@ -297,7 +326,20 @@ pub fn raw_id(value: &Value) -> Option<String> {
             (_, _, Some(f)) => f.to_string(),
             _ => n.to_string(),
         }),
-        Value::String(s) => serde_json::to_string(s).ok().map(|s| s.replace('/', "\\/")),
+        Value::String(s) => serde_json::to_string(s).ok().map(|encoded| {
+            if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
+        }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::identity;
+
+    #[test]
+    fn identity_keeps_first_key_and_handles_escaped_and_unknown_keys() {
+        let frame = r#"{"jsonrpc":"2.0","extra":{"a":1},"\u006dethod":"first","method":"second","id":7,"id":9}"#;
+        assert_eq!(identity(frame), (Some("first".into()), Some("7".into())));
     }
 }

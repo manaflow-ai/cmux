@@ -1,7 +1,7 @@
 //! Canonical cmux MCP instruction bytes and compact launch-source inventory.
 //! Full tool schemas and skill bodies stay out of persisted session metadata.
 
-use super::{AgentTools, MCP_TOOLS_ENV, PLUGIN_NAME, SKILL_FILES};
+use super::{AgentTools, MCP_TOOLS_ENV, PLUGIN_NAME, skill_files};
 use crate::context_inventory::{ContextPart, estimated_tokens};
 
 pub const BASE_INSTRUCTIONS: &str = "These tools control the cmux app and its session daemon (workspaces, screens, panes, tabs, terminals, browsers). \
@@ -126,14 +126,12 @@ impl AgentTools {
             }
         }
         if claude && self.plugin_dir.is_some() {
-            for (path, body) in SKILL_FILES {
+            for (path, text) in skill_files::inflate_kept(|p| {
+                p.strip_suffix("/SKILL.md").is_some_and(|n| self.lists_skill(n))
+            }) {
                 let Some(name) = path.strip_suffix("/SKILL.md") else { continue };
-                if !self.lists_skill(name) {
-                    continue;
-                }
                 // Store only the exact name/description frontmatter. The harness
                 // supplies its own catalog wrapper, hence this is an estimate.
-                let text = body.inflate();
                 let Some(frontmatter) =
                     text.strip_prefix("---\n").and_then(|s| s.split_once("\n---").map(|p| p.0))
                 else {
