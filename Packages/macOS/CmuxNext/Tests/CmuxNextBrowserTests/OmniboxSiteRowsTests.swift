@@ -1,0 +1,95 @@
+@testable import CmuxNextBrowser
+import Foundation
+import Testing
+
+/// A site completes from its first letters by the visits of all its pages (`OmniboxSiteRows`).
+struct OmniboxSiteRowsTests {
+    private static let now = OmniboxFixtures.now
+
+    private static func index(_ rows: [OmniboxHistoryRow]) async -> OmniboxLocalIndex {
+        let index = OmniboxLocalIndex()
+        await index.apply([.reset(rows)], now: now)
+        return index
+    }
+
+    private static func rows(_ index: OmniboxLocalIndex, _ text: String) async -> [BrowserSuggestion] {
+        let gate = OmniboxGenerationGate()
+        gate.begin(1)
+        let query = OmniboxLocalQuery(generation: 1, gate: gate, text: text, resolver: OmniboxResolver(), now: now)
+        return await index.run(query) ?? []
+    }
+
+    /// The address `text` completes to inline, or nil.
+    private static func completion(_ index: OmniboxLocalIndex, _ text: String) async -> String? {
+        await rows(index, text).first(where: \.inlineCompletable)?.url.absoluteString
+    }
+
+    private static let pages = [
+        OmniboxFixtures.row("https://x.com/home", visits: 2),
+        OmniboxFixtures.row("https://x.com/swift/status/1", visits: 1),
+        OmniboxFixtures.row("https://x.com/explore", visits: 1),
+    ]
+
+    @Test func aSiteCompletesByTheVisitsOfAllItsPages() async {
+        let index = await Self.index(Self.pages)
+        #expect(await Self.completion(index, "x") == "https://x.com/")
+        #expect(await Self.completion(index, "x.c") == "https://x.com/")
+        #expect(await Self.completion(index, "x.com/h") == nil)
+    }
+
+    @Test func fewerThanFourVisitsDoNotCompleteNorAddARow() async {
+        let index = await Self.index(Array(Self.pages.dropLast()))
+        #expect(await Self.completion(index, "x") == nil)
+        #expect(await !Self.rows(index, "x").contains { $0.url.absoluteString == "https://x.com/" })
+    }
+
+    @Test func aTypedPageOfTheSiteStillWins() async {
+        let index = await Self.index(Self.pages + [OmniboxFixtures.row("https://x.com/messages", visits: 1, typed: 1)])
+        #expect(await Self.completion(index, "x") == "https://x.com/messages")
+    }
+
+    /// The rows of an empty omnibar are pages that were visited.
+    @Test func recentRowsHoldOnlyVisitedPages() async {
+        let index = await Self.index(Self.pages)
+        #expect(await Set(Self.rows(index, "").map(\.url)) == Set(Self.pages.map(\.url)))
+    }
+
+    @Test func aVisitedFrontPageIsOneRowWithItsTitle() async {
+        let index = await Self.index(Self.pages + [OmniboxFixtures.row("https://x.com/", "X", visits: 1)])
+        let front = await Self.rows(index, "x").filter { $0.url.absoluteString == "https://x.com/" }
+        #expect(front.map(\.title) == ["X"])
+        #expect(front.first?.inlineCompletable == true)
+    }
+
+    @Test func searchesDoNotCountAsVisitsToTheSearchSite() async {
+        let searches = (1...9).map { OmniboxFixtures.row("https://www.google.com/search?q=\($0)", visits: 1) }
+        let index = await Self.index(searches)
+        #expect(await Self.completion(index, "g") == nil)
+        await index.apply([.upsert([OmniboxFixtures.row("https://www.google.com/maps", visits: 4)])], now: Self.now)
+        #expect(await Self.completion(index, "g") == "https://www.google.com/")
+    }
+
+    @Test func httpPagesGiveNoFrontPage() async {
+        let index = await Self.index([OmniboxFixtures.row("http://nas.example/a", visits: 5), OmniboxFixtures.row("http://nas.example/b", visits: 5)])
+        #expect(await !Self.rows(index, "nas").contains { $0.url.path() == "/" && $0.kind == .history })
+    }
+
+    @Test func theCountFollowsVisitsAndRemovals() async {
+        let index = await Self.index(Array(Self.pages.dropLast()))
+        await index.apply([.upsert([OmniboxFixtures.row("https://x.com/home", visits: 3)])], now: Self.now)
+        #expect(await Self.completion(index, "x") == "https://x.com/")
+        await index.apply([.remove([Self.pages[1].url])], now: Self.now)
+        #expect(await Self.completion(index, "x") == nil)
+        await index.apply([.remove([Self.pages[0].url])], now: Self.now)
+        #expect(await !Self.rows(index, "x").contains { $0.kind == .history })
+    }
+
+    /// Shift-Delete on the offered front page: the history has no such page, and its echo takes the row out.
+    @Test func deletingTheOfferedRowTakesItOutUntilTheNextVisit() async throws {
+        let index = await Self.index(Self.pages)
+        await index.apply([.remove([try #require(URL(string: "https://x.com/"))])], now: Self.now)
+        #expect(await !Self.rows(index, "x").contains { $0.url.absoluteString == "https://x.com/" })
+        await index.apply([.upsert([OmniboxFixtures.row("https://x.com/home", visits: 4)])], now: Self.now)
+        #expect(await Self.completion(index, "x") == "https://x.com/")
+    }
+}
