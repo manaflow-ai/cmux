@@ -49,7 +49,7 @@ fn required(args: &Args, name: &str, missing: Said) -> Checked<String> {
 pub fn expanding_home(path: &str, home: &str) -> String {
     match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            let mut out = String::with_capacity(home.len() + rest.len());
+            let mut out = String::with_capacity(home.len().saturating_add(rest.len()));
             out.push_str(home);
             out.push_str(rest);
             out
@@ -100,7 +100,7 @@ impl PortNames {
 
     /// `key` with name, id, port and then `more`.
     pub fn said(&self, key: &'static str, more: &[&str]) -> Said {
-        let mut args = Vec::with_capacity(3 + more.len());
+        let mut args = Vec::with_capacity(3usize.saturating_add(more.len()));
         args.push(self.name.clone());
         args.push(self.id.clone());
         args.push(self.port.map_or_else(|| "<port>".to_owned(), |port| port.to_string()));
@@ -130,7 +130,8 @@ pub fn idle_pause_minutes(args: &Args, choices: &[i64]) -> Checked<i64> {
     match minutes {
         Some(minutes) if choices.contains(&minutes) => Ok(minutes),
         _ => {
-            let mut listed = String::with_capacity(4 + choices.len() * 5);
+            let mut listed =
+                String::with_capacity(4usize.saturating_add(choices.len().saturating_mul(5)));
             listed.push_str("off");
             for &m in choices {
                 if m > 0 {
@@ -254,7 +255,7 @@ fn format_size_note(asked_cpu: i64, asked_gib: i64, cpu: i64, gib: i64) -> Optio
 /// floor is raised to it ([`size_note`] says so), never refused.
 pub fn create_shape(size: &str) -> Option<(i64, i64)> {
     let (_, _, cpu, gib) = parse_shape_parts(size)?;
-    Some((cpu, gib * 1024))
+    Some((cpu, gib.saturating_mul(1024)))
 }
 
 /// The create size named `size`: (vCPUs, MiB). A ladder name, or any shape ([`create_shape`]).
@@ -412,7 +413,7 @@ pub fn new_machine(args: &Args, home: &str) -> Checked<NewMachine> {
             if let Some(&(_, cpu, memory)) = CREATE_SIZES.iter().find(|(name, ..)| *name == size) {
                 (cpu, memory, None)
             } else if let Some((asked_cpu, asked_gib, cpu, gib)) = parse_shape_parts(size) {
-                (cpu, gib * 1024, format_size_note(asked_cpu, asked_gib, cpu, gib))
+                (cpu, gib.saturating_mul(1024), format_size_note(asked_cpu, asked_gib, cpu, gib))
             } else {
                 return Err(size_choices());
             };

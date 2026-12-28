@@ -24,7 +24,7 @@ use crate::time;
 
 #[inline]
 fn target_string(machine_id: &str) -> String {
-    let mut out = String::with_capacity("machine:".len() + machine_id.len());
+    let mut out = String::with_capacity("machine:".len().saturating_add(machine_id.len()));
     out.push_str("machine:");
     out.push_str(machine_id);
     out
@@ -252,7 +252,9 @@ pub fn enrollment(request: &NewMachine, machine: &Machine) -> Fields {
     if let (BootstrapKind::Lane, Some(_), Some(name)) =
         (request.bootstrap_kind, &request.bootstrap_path, &request.name)
     {
-        let mut cmd = String::with_capacity(64 + name.len() + machine.id.len());
+        let mut cmd = String::with_capacity(
+            64usize.saturating_add(name.len()).saturating_add(machine.id.len()),
+        );
         let _ = write!(cmd, "tools/lane-vm-enroll {name} {}", machine.id);
         if let Some(ip) = &machine.ipv4 {
             let _ = write!(cmd, " --address {ip}");
@@ -274,7 +276,9 @@ pub struct Outcome {
 }
 
 fn check_command(machine_id: &str, status_file: &str) -> String {
-    let mut out = String::with_capacity(42 + machine_id.len() + status_file.len());
+    let mut out = String::with_capacity(
+        42usize.saturating_add(machine_id.len()).saturating_add(status_file.len()),
+    );
     out.push_str("cmux cloud file-read --target machine:");
     out.push_str(machine_id);
     out.push_str(" --path ");
@@ -339,7 +343,7 @@ pub fn created(request: &NewMachine, made: &Created) -> Fields {
         // which `check` reads.
         let check =
             bootstrap.get("check").cloned().unwrap_or_else(|| Value::String("none".to_owned()));
-        let mut dir = String::with_capacity(2 + repo.directory.len());
+        let mut dir = String::with_capacity(2usize.saturating_add(repo.directory.len()));
         dir.push_str("~/");
         dir.push_str(&repo.directory);
         let mut repo_map = Fields::new();
@@ -361,7 +365,8 @@ pub fn created(request: &NewMachine, made: &Created) -> Fields {
 pub fn template_name(machine_id: &str, unix: i64) -> String {
     let end = machine_id.char_indices().nth(12).map_or(machine_id.len(), |(i, _)| i);
     let prefix = machine_id.get(..end).unwrap_or(machine_id);
-    let mut out = String::with_capacity("template-".len() + prefix.len() + 21);
+    let mut out =
+        String::with_capacity("template-".len().saturating_add(prefix.len()).saturating_add(21));
     let _ = write!(out, "template-{prefix}-{unix}");
     out
 }
@@ -369,8 +374,13 @@ pub fn template_name(machine_id: &str, unix: i64) -> String {
 /// The handoff text, with the CLI verbs that open a terminal on the machine and report on it.
 pub fn handoff(title: &str, id: &str, provider: &str, status: &str) -> String {
     let provider = if provider.is_empty() { "?" } else { provider };
-    let mut out =
-        String::with_capacity(112 + title.len() + id.len() * 3 + provider.len() + status.len());
+    let mut out = String::with_capacity(
+        112usize
+            .saturating_add(title.len())
+            .saturating_add(id.len().saturating_mul(3))
+            .saturating_add(provider.len())
+            .saturating_add(status.len()),
+    );
     let _ = write!(
         out,
         "{title} ({id})\nprovider: {provider}\nstatus: {status}\nattach: cmux cloud new-terminal-on-machine --target machine:{id}\ninspect: cmux cloud machine-status --target machine:{id}"
@@ -570,33 +580,67 @@ fn write_opt_i64(out: &mut String, value: Option<i64>) {
     }
 }
 
-fn write_disk_lines_into(out: &mut String, disk: &DiskView) {
-    let _ = write!(out, "\ndisk: {}", disk.label);
+fn write_disk_summary_into(out: &mut String, disk: &DiskView) {
+    out.push_str("disk: ");
+    out.push_str(&disk.label);
     if disk.state == DiskState::AlmostFull {
         out.push_str(", almost full");
     }
-    let split_count = disk.segments.iter().filter(|s| s.kind != SegmentKind::Used).count();
-    if split_count > 1 {
-        out.push_str("\ndisk split: ");
-        let mut first = true;
-        for s in &disk.segments {
-            if s.kind == SegmentKind::Used {
-                continue;
-            }
-            if !first {
-                out.push_str(", ");
-            }
-            first = false;
-            let name = match s.kind {
-                SegmentKind::System => "system",
-                SegmentKind::Project => "project",
-                SegmentKind::Caches => "caches",
-                SegmentKind::Used => "used",
-                SegmentKind::Free => "free",
-            };
-            let _ = write!(out, "{name} {}", disk::number(s.gb));
+}
+
+fn write_disk_split_into(out: &mut String, disk: &DiskView) {
+    out.push_str("disk split: ");
+    let mut first = true;
+    for s in &disk.segments {
+        if s.kind == SegmentKind::Used {
+            continue;
         }
-        out.push_str(" GB");
+        if !first {
+            out.push_str(", ");
+        }
+        first = false;
+        let name = match s.kind {
+            SegmentKind::System => "system",
+            SegmentKind::Project => "project",
+            SegmentKind::Caches => "caches",
+            SegmentKind::Used => "used",
+            SegmentKind::Free => "free",
+        };
+        let _ = write!(out, "{name} {}", disk::number(s.gb));
+    }
+    out.push_str(" GB");
+}
+
+fn write_disk_chats_into(out: &mut String, chats: &[disk::ChatDisk]) {
+    out.push_str("disk chats: ");
+    for (i, c) in chats.iter().take(DISK_CHATS_SHOWN).enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let _ = write!(out, "{} {}", c.id, disk::number(disk::gb(c.bytes)));
+    }
+    out.push_str(" GB");
+    let more = chats.len().saturating_sub(DISK_CHATS_SHOWN);
+    if more > 0 {
+        let _ = write!(out, ", {more} more");
+    }
+}
+
+fn write_disk_eviction_into(out: &mut String, evicted: &disk::DiskEviction) {
+    let _ = write!(
+        out,
+        "disk cleared: {} GB of caches and idle build output at {}",
+        disk::number(disk::gb(evicted.freed_bytes)),
+        evicted.at
+    );
+}
+
+fn write_disk_lines_into(out: &mut String, disk: &DiskView) {
+    out.push('\n');
+    write_disk_summary_into(out, disk);
+    if disk.segments.iter().filter(|s| s.kind != SegmentKind::Used).count() > 1 {
+        out.push('\n');
+        write_disk_split_into(out, disk);
     }
 }
 
@@ -606,26 +650,12 @@ fn write_disk_chat_lines_into(
     evicted: Option<&disk::DiskEviction>,
 ) {
     if !chats.is_empty() {
-        out.push_str("\ndisk chats: ");
-        for (i, c) in chats.iter().take(DISK_CHATS_SHOWN).enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            let _ = write!(out, "{} {}", c.id, disk::number(disk::gb(c.bytes)));
-        }
-        out.push_str(" GB");
-        let more = chats.len().saturating_sub(DISK_CHATS_SHOWN);
-        if more > 0 {
-            let _ = write!(out, ", {more} more");
-        }
+        out.push('\n');
+        write_disk_chats_into(out, chats);
     }
     if let Some(e) = evicted {
-        let _ = write!(
-            out,
-            "\ndisk cleared: {} GB of caches and idle build output at {}",
-            disk::number(disk::gb(e.freed_bytes)),
-            e.at
-        );
+        out.push('\n');
+        write_disk_eviction_into(out, e);
     }
 }
 
@@ -704,37 +734,15 @@ fn record_or_stats(record: Option<DiskReport>, stats: impl FnOnce() -> DiskRepor
 /// The disk bar as `machine-status` prints it: "disk: 13.2 / 20 GB", then the
 /// split when the guest reports one, and "almost full" under 4 GiB or 15% free.
 pub fn disk_lines(disk: &DiskView) -> Vec<String> {
-    let mut first = String::with_capacity(20 + disk.label.len());
-    first.push_str("disk: ");
-    first.push_str(&disk.label);
-    if disk.state == DiskState::AlmostFull {
-        first.push_str(", almost full");
-    }
+    let mut first = String::with_capacity(20usize.saturating_add(disk.label.len()));
+    write_disk_summary_into(&mut first, disk);
     let split_count = disk.segments.iter().filter(|s| s.kind != SegmentKind::Used).count();
     let mut lines = Vec::with_capacity(if split_count > 1 { 2 } else { 1 });
     lines.push(first);
     if split_count > 1 {
-        let mut line = String::with_capacity(24 + split_count * 14);
-        line.push_str("disk split: ");
-        let mut first_seg = true;
-        for s in &disk.segments {
-            if s.kind == SegmentKind::Used {
-                continue;
-            }
-            if !first_seg {
-                line.push_str(", ");
-            }
-            first_seg = false;
-            let name = match s.kind {
-                SegmentKind::System => "system",
-                SegmentKind::Project => "project",
-                SegmentKind::Caches => "caches",
-                SegmentKind::Used => "used",
-                SegmentKind::Free => "free",
-            };
-            let _ = write!(line, "{name} {}", disk::number(s.gb));
-        }
-        line.push_str(" GB");
+        let mut line =
+            String::with_capacity(24usize.saturating_add(split_count.saturating_mul(14)));
+        write_disk_split_into(&mut line, disk);
         lines.push(line);
     }
     lines
@@ -749,30 +757,17 @@ pub fn disk_chat_lines(
     chats: &[disk::ChatDisk],
     evicted: Option<&disk::DiskEviction>,
 ) -> Vec<String> {
-    let cap = usize::from(!chats.is_empty()) + usize::from(evicted.is_some());
+    let cap = usize::from(!chats.is_empty()).saturating_add(usize::from(evicted.is_some()));
     let mut lines = Vec::with_capacity(cap);
     if !chats.is_empty() {
         let mut line = String::with_capacity(64);
-        line.push_str("disk chats: ");
-        for (i, c) in chats.iter().take(DISK_CHATS_SHOWN).enumerate() {
-            if i > 0 {
-                line.push_str(", ");
-            }
-            let _ = write!(line, "{} {}", c.id, disk::number(disk::gb(c.bytes)));
-        }
-        line.push_str(" GB");
-        let more = chats.len().saturating_sub(DISK_CHATS_SHOWN);
-        if more > 0 {
-            let _ = write!(line, ", {more} more");
-        }
+        write_disk_chats_into(&mut line, chats);
         lines.push(line);
     }
     if let Some(e) = evicted {
-        lines.push(format!(
-            "disk cleared: {} GB of caches and idle build output at {}",
-            disk::number(disk::gb(e.freed_bytes)),
-            e.at
-        ));
+        let mut line = String::with_capacity(64);
+        write_disk_eviction_into(&mut line, e);
+        lines.push(line);
     }
     lines
 }

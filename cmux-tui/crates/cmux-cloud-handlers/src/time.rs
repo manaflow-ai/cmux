@@ -27,7 +27,11 @@ fn civil(unix: i64) -> (i64, u32, u32, u32, u32, u32) {
 }
 
 #[inline]
-#[allow(clippy::cast_possible_truncation, reason = "each digit is 0..=9")]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    reason = "value is 0..=99, each digit is 0..=9"
+)]
 fn write_2(slot: &mut [u8], value: u32) {
     if let [hi, lo] = slot {
         *hi = b'0' + (value / 10) as u8;
@@ -36,7 +40,11 @@ fn write_2(slot: &mut [u8], value: u32) {
 }
 
 #[inline]
-#[allow(clippy::cast_possible_truncation, reason = "y is checked to be in 0..=9999")]
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    reason = "y is checked to be in 0..=9999"
+)]
 fn write_date_time(buf: &mut [u8], (y, mo, d, h, mi, s): (u32, u32, u32, u32, u32, u32), sep: u8) {
     if let Some(year) = buf.get_mut(0..4)
         && let [y0, y1, y2, y3] = year

@@ -115,7 +115,7 @@ pub fn of(found: &Found) -> Answer {
             let text = if entries.is_empty() {
                 "(empty)".to_owned()
             } else {
-                let mut out = String::with_capacity(entries.len() * 32);
+                let mut out = String::with_capacity(entries.len().saturating_mul(32));
                 for (i, entry) in entries.iter().enumerate() {
                     if i > 0 {
                         out.push('\n');
@@ -154,7 +154,7 @@ pub fn of(found: &Found) -> Answer {
             }
         }
         Found::FileStat { path, file_kind, size, mode } => {
-            let mut body = String::with_capacity(64 + file_kind.len());
+            let mut body = String::with_capacity(64usize.saturating_add(file_kind.len()));
             let _ = write!(body, "kind: {file_kind}");
             let mut fields = Fields::new();
             fields.insert("path".to_owned(), Value::String(path.clone()));
@@ -171,8 +171,12 @@ pub fn of(found: &Found) -> Answer {
             Answer { text: Some(body), copyable: true, fields }
         }
         Found::Scp { host, port, username, host_public_key, expires_at_unix } => {
-            let mut body =
-                String::with_capacity(96 + host.len() + username.len() + host_public_key.len());
+            let mut body = String::with_capacity(
+                96usize
+                    .saturating_add(host.len())
+                    .saturating_add(username.len())
+                    .saturating_add(host_public_key.len()),
+            );
             let _ = write!(
                 body,
                 "host: {host}\nport: {port}\nuser: {username}\nhost key: {host_public_key}\nexpires: {}",
@@ -190,7 +194,7 @@ pub fn of(found: &Found) -> Answer {
             let text = if items.is_empty() {
                 "(none)".to_owned()
             } else {
-                let mut out = String::with_capacity(items.len() * 64);
+                let mut out = String::with_capacity(items.len().saturating_mul(64));
                 for (i, d) in items.iter().enumerate() {
                     if i > 0 {
                         out.push('\n');
@@ -211,7 +215,7 @@ pub fn of(found: &Found) -> Answer {
             let text = if items.is_empty() {
                 "(none)".to_owned()
             } else {
-                let mut out = String::with_capacity(items.len() * 48);
+                let mut out = String::with_capacity(items.len().saturating_mul(48));
                 for (i, p) in items.iter().enumerate() {
                     if i > 0 {
                         out.push('\n');
@@ -232,7 +236,7 @@ pub fn of(found: &Found) -> Answer {
             let text = if items.is_empty() {
                 "(none)".to_owned()
             } else {
-                let mut out = String::with_capacity(items.len() * 40);
+                let mut out = String::with_capacity(items.len().saturating_mul(40));
                 for (i, k) in items.iter().enumerate() {
                     if i > 0 {
                         out.push('\n');
@@ -250,7 +254,7 @@ pub fn of(found: &Found) -> Answer {
             answer(text, count_fields(items.len()))
         }
         Found::Networks { items } => {
-            let mut out = String::with_capacity(items.len() * 40);
+            let mut out = String::with_capacity(items.len().saturating_mul(40));
             for (i, n) in items.iter().enumerate() {
                 if i > 0 {
                     out.push('\n');
@@ -266,8 +270,8 @@ pub fn of(found: &Found) -> Answer {
             answer(out, count_fields(items.len()))
         }
         Found::Ports { machine_id, ports } => {
-            let mut text_buf = String::with_capacity(ports.len() * 6);
-            let mut csv_buf = String::with_capacity(ports.len() * 6);
+            let mut text_buf = String::with_capacity(ports.len().saturating_mul(6));
+            let mut csv_buf = String::with_capacity(ports.len().saturating_mul(6));
             for (i, &p) in ports.iter().enumerate() {
                 if i > 0 {
                     text_buf.push('\n');
@@ -290,7 +294,7 @@ pub fn of(found: &Found) -> Answer {
         }
         Found::PortList { machine_id, forwards } => {
             let mut forward_values = Vec::with_capacity(forwards.len());
-            let mut lines = String::with_capacity(forwards.len() * 32);
+            let mut lines = String::with_capacity(forwards.len().saturating_mul(32));
             for record in forwards {
                 let f = forward_fields(record);
                 if let (Some(port), Some(url)) =
@@ -374,7 +378,7 @@ pub fn machine_link(
     link: Option<&ShareLink>,
 ) -> Result<Answer, Said> {
     let machine_id = names.id.as_str();
-    let mut target = String::with_capacity("machine:".len() + machine_id.len());
+    let mut target = String::with_capacity("machine:".len().saturating_add(machine_id.len()));
     target.push_str("machine:");
     target.push_str(machine_id);
     let mut fields = object(json!({"machine_id": machine_id, "target": target}));
@@ -409,6 +413,7 @@ const FLAG_IPV6: u8 = 1 << 2;
 
 #[allow(
     clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
     reason = "compile-time const table construction over 0..128 ASCII range"
 )]
 const fn build_url_char_table() -> [u8; 128] {
@@ -503,7 +508,7 @@ pub fn share_link_ok(url: &str) -> bool {
         }
         if b == b'%' {
             let valid_escape = rest_bytes
-                .get(i + 1..i + 3)
+                .get(i.saturating_add(1)..i.saturating_add(3))
                 .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit));
             if !valid_escape {
                 return false;
@@ -512,7 +517,7 @@ pub fn share_link_ok(url: &str) -> bool {
         if authority_end == rest_bytes.len() && matches!(b, b'/' | b'?' | b'#') {
             authority_end = i;
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
 
     let Some(authority) = rest.get(..authority_end) else {
