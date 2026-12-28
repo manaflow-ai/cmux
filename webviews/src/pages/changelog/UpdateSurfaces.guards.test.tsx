@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -60,6 +60,7 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  jest.useRealTimers();
   if (root) {
     await act(async () => {
       root?.unmount();
@@ -123,5 +124,94 @@ describe("UpdateReadyHighlights scroll key guards", () => {
     });
     expect(plainDown.defaultPrevented).toBe(true);
     expect(list.scrollTop).toBeGreaterThan(0);
+  });
+});
+
+describe("CopyVersion lifecycle and version-switch guards", () => {
+  test("ignores pending copy resolution after unmount and clears copied state on version switch", async () => {
+    jest.useFakeTimers();
+    const { CopyVersion } = await import("./UpdateSurfaces");
+    let resolveCopy!: () => void;
+    Object.defineProperty(window.navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () =>
+          new Promise<void>((resolve) => {
+            resolveCopy = resolve;
+          }),
+      },
+    });
+
+    const copiedEvents: boolean[] = [];
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    // 1. Unmount while copyVersion is still pending: late resolve must not call onCopied(true) or leak timers.
+    await act(async () => {
+      root?.render(
+        <CopyVersion version="1.0.0-nightly.1111111" strings={STRINGS} onCopied={(v) => copiedEvents.push(v)}>
+          nightly 1111111
+        </CopyVersion>,
+      );
+    });
+    const btn1 = container.querySelector<HTMLButtonElement>("button.wn-copy-version")!;
+    await act(async () => {
+      btn1.click();
+    });
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+      jest.advanceTimersByTime(2000);
+    });
+    expect(copiedEvents).toEqual([]);
+
+    // 2. Switch version while copy is pending: resets copied=false and ignores stale resolution.
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <CopyVersion version="1.0.0-nightly.1111111" strings={STRINGS} onCopied={(v) => copiedEvents.push(v)}>
+          nightly 1111111
+        </CopyVersion>,
+      );
+    });
+    const btn2 = container.querySelector<HTMLButtonElement>("button.wn-copy-version")!;
+    await act(async () => {
+      btn2.click();
+    });
+    const staleResolve = resolveCopy;
+    await act(async () => {
+      root?.render(
+        <CopyVersion version="1.0.0-nightly.2222222" strings={STRINGS} onCopied={(v) => copiedEvents.push(v)}>
+          nightly 2222222
+        </CopyVersion>,
+      );
+    });
+    expect(copiedEvents).toEqual([false]);
+
+    await act(async () => {
+      staleResolve();
+      await Promise.resolve();
+    });
+    expect(copiedEvents).toEqual([false]);
+
+    // 3. Active version copy sets true and resets to false after 1500ms.
+    await act(async () => {
+      btn2.click();
+    });
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+    expect(copiedEvents).toEqual([false, true]);
+
+    await act(async () => {
+      jest.advanceTimersByTime(1500);
+    });
+    expect(copiedEvents).toEqual([false, true, false]);
   });
 });
