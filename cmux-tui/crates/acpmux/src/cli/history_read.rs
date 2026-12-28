@@ -242,19 +242,23 @@ fn shell_quote(s: &str) -> String {
 
 /// Extract the next `before` outline line number when an outline response has older turns.
 fn outline_next_before(answer: &Value, text: &str) -> Option<u64> {
-    let older = answer.get("olderTurns").and_then(Value::as_u64).unwrap_or(0);
-    if older > 0
-        && let Some(first_range) = answer
+    if let Some(older) = answer.get("olderTurns").and_then(Value::as_u64) {
+        if older == 0 {
+            return None;
+        }
+        if let Some(first_range) = answer
             .get("turns")
             .and_then(Value::as_array)
             .and_then(|turns| turns.first())
             .and_then(|t| t.get("range"))
             .and_then(Value::as_str)
-        && let Some((_, span)) = first_range.rsplit_once('@')
-        && let Some((first, _)) = span.split_once('-')
-        && let Ok(n) = first.parse::<u64>()
-    {
-        return Some(n);
+            && let Some((_, span)) = first_range.rsplit_once('@')
+            && let Some((first, _)) = span.split_once('-')
+            && let Ok(n) = first.parse::<u64>()
+        {
+            return Some(n);
+        }
+        return None;
     }
     for line in text.lines().rev() {
         if let Some((_, rest)) = line.rsplit_once("before=") {

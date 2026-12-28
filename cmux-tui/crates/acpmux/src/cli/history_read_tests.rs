@@ -182,3 +182,18 @@ fn formats_outline_continuation_preserving_compacted_and_limit() {
         "{rendered}"
     );
 }
+
+#[test]
+fn outline_last_page_does_not_suggest_continuation_when_prompt_mentions_before() {
+    let args = HistoryArgs { session: "chat-1".into(), outline: true, ..Default::default() };
+    let answer = json!({
+        "mode": "outline",
+        "turns": [{"range": "s@1-20", "at": 1, "records": 3, "ask": "check before=120"}],
+        "totalTurns": 1,
+        "olderTurns": 0,
+        "text": "# 1 of 1 turns\ns@1-20\t1\t3\tcheck before=120\n"
+    });
+    let rendered = format_text(&args, &answer);
+    assert!(!rendered.contains("older turns remain"), "{rendered}");
+    assert!(!rendered.contains("--before 120"), "{rendered}");
+}
