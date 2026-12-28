@@ -216,19 +216,32 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       return sizes.current.get(kind) ?? estimateForKind(kind);
     },
     // Avoid forced synchronous offsetHeight layouts during search keystrokes: use ResizeObserver's
-    // borderBoxSize once the browser finishes its own layout pass, and reuse cached/estimated slot
-    // heights during synchronous mount/mode-switch commits.
+    // borderBoxSize once the browser finishes its own layout pass, and reuse cached per-kind heights
+    // during synchronous commits (measuring each SizeKind once on first encounter so environments
+    // without ResizeObserver borderBoxSize still learn real slot heights).
     measureElement: (element, entry, instance) => {
+      const el = element as HTMLElement;
+      const kind = el.dataset.size as SizeKind | undefined;
       const box = entry?.borderBoxSize?.[0];
       if (box) {
         const size = Math.round(box.blockSize);
-        const kind = (element as HTMLElement).dataset.size as SizeKind | undefined;
         if (kind && size > 0) sizes.current.set(kind, size);
         return size;
       }
       const index = instance.indexFromElement(element);
       const key = instance.options.getItemKey(index);
-      return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(index);
+      const cached = instance.itemSizeCache.get(key);
+      if (cached !== undefined) return cached;
+      if (kind) {
+        const known = sizes.current.get(kind);
+        if (known !== undefined) return known;
+        const measured = el.offsetHeight;
+        if (measured > 0) {
+          sizes.current.set(kind, measured);
+          return measured;
+        }
+      }
+      return instance.options.estimateSize(index);
     },
     getItemKey: rowKey,
     indexAttribute: "data-vindex",
@@ -287,8 +300,11 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       prevFlat.current = isFlat;
       virtualizer.measure();
     }
-    // Phase 3 (register with ResizeObserver; zero forced synchronous layout): custom measureElement
-    // uses ResizeObserver borderBoxSize after the browser's own layout pass instead of offsetHeight.
+    // Phase 3 (register with ResizeObserver; zero forced synchronous layout once each SizeKind is
+    // seeded): custom measureElement uses ResizeObserver borderBoxSize after layout and reuses
+    // cached per-kind heights synchronously. If a new SizeKind was just learned, refresh unmounted
+    // estimates once so virtual offsets stay exact for offscreen rows.
+    const knownKindsBefore = sizes.current.size;
     if (flatChanged && bodyEl) {
       const children = bodyEl.children;
       for (let i = 0; i < children.length; i += 1) {
@@ -302,6 +318,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       }
       pendingMeasure.current.clear();
     }
+    if (sizes.current.size > knownKindsBefore) virtualizer.measure();
     // Phase 4 (selection reveal): skip scrollIntoView when row 0 is already at the top.
     if (snap.selection !== revealed.current) {
       revealed.current = snap.selection;
