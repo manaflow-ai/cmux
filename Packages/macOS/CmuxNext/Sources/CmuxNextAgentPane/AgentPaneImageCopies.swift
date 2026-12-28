@@ -101,8 +101,9 @@ nonisolated enum AgentPaneImageCopies {
             }
             guard hasAlnum else { return nil }
             let trimmedLen = min(e - s, maximumNameBytes)
-            return out.withUnsafeBufferPointer { buf in
-                String(decoding: UnsafeBufferPointer(start: buf.baseAddress! + s, count: trimmedLen), as: UTF8.self)
+            return out.withUnsafeBufferPointer { buf -> String? in
+                guard let outBase = buf.baseAddress else { return nil }
+                return String(decoding: UnsafeBufferPointer(start: outBase + s, count: trimmedLen), as: UTF8.self)
             }
         }
         if let asciiFast { return asciiFast }
