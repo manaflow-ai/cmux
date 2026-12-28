@@ -10,6 +10,9 @@
 #ifndef CMUX_SHIM_CMUX_PAGE_PACKED_H_
 #define CMUX_SHIM_CMUX_PAGE_PACKED_H_
 
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,10 +25,12 @@
 
 namespace cmux_shim {
 
-// The suffix of a packed file (pack-webviews-chunks.py SUFFIX, pack-pages.mjs PACKED_SUFFIX,
-// PagePackedFile.suffix).
+// The suffix of a raw-DEFLATE packed file (pack-webviews-chunks.py SUFFIX, pack-pages.mjs
+// PACKED_SUFFIX, PagePackedFile.suffix).
 inline constexpr char kPackedPageSuffix[] = ".deflate";
-// Consolidated indexed raw-DEFLATE archive (pack-webviews-chunks.py ARCHIVE_NAME, PagePackedFile.archiveName).
+// The suffix of an XZ/LZMA2 packed file (pack-webviews-chunks.py XZ_SUFFIX, PagePackedFile.xzSuffix).
+inline constexpr char kPackedPageXzSuffix[] = ".xz";
+// Consolidated indexed raw-DEFLATE/XZ archive (pack-webviews-chunks.py ARCHIVE_NAME, PagePackedFile.archiveName).
 inline constexpr char kPackedArchiveName[] = "chunks.pack";
 inline constexpr char kPackedArchiveMagic[8] = {'C', 'M', 'U', 'X', 'P', 'K', '0', '1'};
 inline constexpr size_t kPackedArchiveHeaderBytes = 12;
@@ -51,30 +56,137 @@ struct FileCloser {
   }
 };
 
+inline bool EndsWith(const std::string& text, const char* suffix, size_t suffix_len) {
+  return text.size() >= suffix_len && text.compare(text.size() - suffix_len, suffix_len, suffix) == 0;
+}
+
+struct CompressionStream {
+  uint8_t* dst_ptr = nullptr;
+  size_t dst_size = 0;
+  const uint8_t* src_ptr = nullptr;
+  size_t src_size = 0;
+  void* state = nullptr;
+};
+
+struct LibCompression {
+  using InitFn = int (*)(CompressionStream*, int, int);
+  using ProcessFn = int (*)(CompressionStream*, int);
+  using DestroyFn = int (*)(CompressionStream*);
+
+  InitFn init = nullptr;
+  ProcessFn process = nullptr;
+  DestroyFn destroy = nullptr;
+
+  bool ready() const { return init && process && destroy; }
+};
+
+inline const LibCompression& LoadLibCompression() {
+  // Loaded dynamically via dlopen so standalone test harnesses (test-cmux-page-path-cpp.sh) need no
+  // extra linker flags; /usr/lib/libcompression.dylib ships in macOS since OS X 10.11.
+  static const LibCompression kLib = []() {
+    LibCompression lib;
+#ifdef __APPLE__
+    void* handle = dlopen("/usr/lib/libcompression.dylib", RTLD_LAZY);
+    if (!handle) return lib;
+    auto init = reinterpret_cast<LibCompression::InitFn>(dlsym(handle, "compression_stream_init"));
+    auto process = reinterpret_cast<LibCompression::ProcessFn>(dlsym(handle, "compression_stream_process"));
+    auto destroy = reinterpret_cast<LibCompression::DestroyFn>(dlsym(handle, "compression_stream_destroy"));
+    if (!init || !process || !destroy) {
+      dlclose(handle);
+      return lib;
+    }
+    lib.init = init;
+    lib.process = process;
+    lib.destroy = destroy;
+#endif
+    return lib;
+  }();
+  return kLib;
+}
+
+inline bool LookupArchiveEntry(FILE* file, uint64_t file_len, uint64_t count, uint64_t table_end,
+                               const std::string& entry_name, std::string* stored) {
+  if (entry_name.empty() || entry_name.size() > kPackedArchiveMaxNameBytes) return false;
+  uint64_t lo = 0;
+  uint64_t hi = count;
+  uint8_t rec[kPackedArchiveEntryBytes];
+  std::string name_buf;
+  while (lo < hi) {
+    const uint64_t mid = lo + (hi - lo) / 2;
+    const uint64_t rec_off = kPackedArchiveHeaderBytes + mid * kPackedArchiveEntryBytes;
+    if (fseeko(file, static_cast<off_t>(rec_off), SEEK_SET) != 0) return false;
+    if (fread(rec, 1, sizeof(rec), file) != sizeof(rec)) return false;
+    const uint64_t name_off = ReadLE32(rec);
+    const uint64_t name_len = ReadLE32(rec + 4);
+    if (name_off < table_end || name_len > kPackedArchiveMaxNameBytes || name_off > file_len ||
+        name_len > file_len - name_off) {
+      return false;
+    }
+    name_buf.resize(static_cast<size_t>(name_len));
+    if (name_len > 0) {
+      if (fseeko(file, static_cast<off_t>(name_off), SEEK_SET) != 0) return false;
+      if (fread(&name_buf[0], 1, static_cast<size_t>(name_len), file) != static_cast<size_t>(name_len)) {
+        return false;
+      }
+    }
+    const size_t shared = std::min(name_buf.size(), entry_name.size());
+    int cmp = shared > 0 ? memcmp(name_buf.data(), entry_name.data(), shared) : 0;
+    if (cmp == 0 && name_buf.size() != entry_name.size()) {
+      cmp = name_buf.size() < entry_name.size() ? -1 : 1;
+    }
+    if (cmp == 0) {
+      const uint64_t data_off = ReadLE32(rec + 8);
+      const uint64_t data_len = ReadLE32(rec + 12);
+      if (data_off < table_end || data_len > kPackedPageMaxStoredBytes || data_off > file_len ||
+          data_len > file_len - data_off) {
+        return false;
+      }
+      stored->assign(static_cast<size_t>(data_len), '\0');
+      if (data_len > 0) {
+        if (fseeko(file, static_cast<off_t>(data_off), SEEK_SET) != 0) return false;
+        if (fread(&(*stored)[0], 1, static_cast<size_t>(data_len), file) != static_cast<size_t>(data_len)) {
+          return false;
+        }
+      }
+      return true;
+    } else if (cmp < 0) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return false;
+}
+
 }  // namespace packed_detail
 
 // For a request ResolvePagePath answers 404: the packed copy of the file `url_path` names, by the same
-// rules (below the real root, no escape, a regular file). Its real name must be the file's name plus
-// the suffix (a link may not make it stand for a file of another name), and that name must have a
-// type in the MIME table: writes the packed copy's real path and the file's MIME type and returns
-// true. False otherwise, with both outputs empty.
+// rules (below the real root, no escape, a regular file). Checks `<name>.deflate` then `<name>.xz`.
+// Its real name must be the file's name plus the suffix (a link may not make it stand for a file of
+// another name), and that name must have a type in the MIME table: writes the packed copy's real path
+// and the file's MIME type and returns true. False otherwise, with both outputs empty.
 inline bool ResolvePackedPagePath(const std::string& root, const std::string& url_path, std::string* packed,
                                   std::string* mime) {
   packed->clear();
   mime->clear();
-  std::string real;
-  if (!page_detail::ResolvePageFile(root, url_path, kPackedPageSuffix, &real)) return false;
   std::string decoded;
   if (!page_detail::PercentDecode(url_path, &decoded)) return false;
-  std::string name = decoded.substr(decoded.rfind('/') + 1);
+  const size_t slash = decoded.rfind('/');
+  if (slash == std::string::npos) return false;
+  std::string name = decoded.substr(slash + 1);
   if (name.empty()) name = "index.html";
-  const std::string want = "/" + name + kPackedPageSuffix;
-  if (real.size() <= want.size() || real.compare(real.size() - want.size(), want.size(), want) != 0) return false;
   const char* type = PageMimeType(name);
   if (!type) return false;
-  *packed = real;
-  *mime = type;
-  return true;
+  for (const char* suffix : {kPackedPageSuffix, kPackedPageXzSuffix}) {
+    std::string real;
+    if (!page_detail::ResolvePageFile(root, url_path, suffix, &real)) continue;
+    const std::string want = "/" + name + suffix;
+    if (real.size() <= want.size() || real.compare(real.size() - want.size(), want.size(), want) != 0) continue;
+    *packed = real;
+    *mime = type;
+    return true;
+  }
+  return false;
 }
 
 // For a request neither ResolvePagePath nor ResolvePackedPagePath found: a sibling `chunks.pack`
@@ -104,9 +216,9 @@ inline bool ResolvePackedArchivePagePath(const std::string& root, const std::str
   if (parts.empty()) return false;
 
   const std::string name = parts.back();
-  const size_t suffix_len = sizeof(kPackedPageSuffix) - 1;
   if (name.empty() || name == kPackedArchiveName ||
-      (name.size() >= suffix_len && name.compare(name.size() - suffix_len, suffix_len, kPackedPageSuffix) == 0)) {
+      packed_detail::EndsWith(name, kPackedPageSuffix, sizeof(kPackedPageSuffix) - 1) ||
+      packed_detail::EndsWith(name, kPackedPageXzSuffix, sizeof(kPackedPageXzSuffix) - 1)) {
     return false;
   }
   const char* type = PageMimeType(name);
@@ -172,7 +284,54 @@ inline bool InflateRawPage(const std::string& stored, std::string* out, size_t m
   return true;
 }
 
-// Reads the packed copy `path` (ResolvePackedPagePath) and inflates it into *out.
+// Decompresses an XZ/LZMA2 stream (Python `lzma.FORMAT_XZ`, Apple Compression's COMPRESSION_LZMA)
+// into *out. False for a stream that is empty, broken, truncated, has trailing bytes, or expands
+// past `max` bytes (*out is then empty).
+inline bool DecompressXZPage(const std::string& stored, std::string* out, size_t max = kPackedPageMaxBytes) {
+  out->clear();
+  if (stored.empty()) return false;
+  const packed_detail::LibCompression& lib = packed_detail::LoadLibCompression();
+  if (!lib.ready()) return false;
+
+  constexpr int kCompressionStreamDecode = 1;
+  constexpr int kCompressionLzma = 0x306;
+  constexpr int kCompressionStreamFinalize = 1;
+  constexpr int kCompressionStatusOk = 0;
+  constexpr int kCompressionStatusEnd = 1;
+
+  packed_detail::CompressionStream stream{};
+  if (lib.init(&stream, kCompressionStreamDecode, kCompressionLzma) != kCompressionStatusOk) return false;
+  struct StreamGuard {
+    packed_detail::CompressionStream* s;
+    packed_detail::LibCompression::DestroyFn destroy;
+    ~StreamGuard() { destroy(s); }
+  } guard{&stream, lib.destroy};
+
+  stream.src_ptr = reinterpret_cast<const uint8_t*>(stored.data());
+  stream.src_size = stored.size();
+
+  std::string buffer;
+  buffer.reserve(std::min(max, std::max<size_t>(stored.size() * 4, 4096)));
+  uint8_t chunk[64 * 1024];
+  while (true) {
+    stream.dst_ptr = chunk;
+    stream.dst_size = sizeof(chunk);
+    const size_t src_before = stream.src_size;
+    const int status = lib.process(&stream, kCompressionStreamFinalize);
+    const size_t written = sizeof(chunk) - stream.dst_size;
+    if (written > max || buffer.size() > max - written) return false;
+    buffer.append(reinterpret_cast<const char*>(chunk), written);
+    if (status == kCompressionStatusEnd) {
+      if (stream.src_size != 0) return false;
+      *out = std::move(buffer);
+      return true;
+    }
+    if (status != kCompressionStatusOk) return false;
+    if (written == 0 && stream.src_size == src_before) return false;
+  }
+}
+
+// Reads the packed copy `path` (ResolvePackedPagePath) and decompresses it into *out.
 inline bool ReadPackedPage(const std::string& path, std::string* out) {
   out->clear();
   packed_detail::FileCloser closer{fopen(path.c_str(), "rb")};
@@ -189,10 +348,14 @@ inline bool ReadPackedPage(const std::string& path, std::string* out) {
     stored.append(chunk, read);
   }
   if (ferror(closer.file)) ok = false;
-  return ok && InflateRawPage(stored, out);
+  if (!ok) return false;
+  if (packed_detail::EndsWith(path, kPackedPageXzSuffix, sizeof(kPackedPageXzSuffix) - 1)) {
+    return DecompressXZPage(stored, out);
+  }
+  return InflateRawPage(stored, out);
 }
 
-// Stateless O(log N) binary search over a CMUXPK01 `chunks.pack` archive and raw-DEFLATE inflate.
+// Stateless O(log N) binary search over a CMUXPK01 `chunks.pack` archive and XZ/raw-DEFLATE decode.
 inline bool ReadPackedArchivePage(const std::string& archive_path, const std::string& entry_name, std::string* out) {
   out->clear();
   if (entry_name.empty() || entry_name.size() > kPackedArchiveMaxNameBytes) return false;
@@ -211,53 +374,13 @@ inline bool ReadPackedArchivePage(const std::string& archive_path, const std::st
   if (count == 0 || count > (file_len - kPackedArchiveHeaderBytes) / kPackedArchiveEntryBytes) return false;
   const uint64_t table_end = kPackedArchiveHeaderBytes + count * kPackedArchiveEntryBytes;
 
-  uint64_t lo = 0;
-  uint64_t hi = count;
-  uint8_t rec[kPackedArchiveEntryBytes];
-  std::string name_buf;
-  while (lo < hi) {
-    const uint64_t mid = lo + (hi - lo) / 2;
-    const uint64_t rec_off = kPackedArchiveHeaderBytes + mid * kPackedArchiveEntryBytes;
-    if (fseeko(closer.file, static_cast<off_t>(rec_off), SEEK_SET) != 0) return false;
-    if (fread(rec, 1, sizeof(rec), closer.file) != sizeof(rec)) return false;
-    const uint64_t name_off = packed_detail::ReadLE32(rec);
-    const uint64_t name_len = packed_detail::ReadLE32(rec + 4);
-    if (name_off < table_end || name_len > kPackedArchiveMaxNameBytes || name_off > file_len ||
-        name_len > file_len - name_off) {
-      return false;
-    }
-    name_buf.resize(static_cast<size_t>(name_len));
-    if (name_len > 0) {
-      if (fseeko(closer.file, static_cast<off_t>(name_off), SEEK_SET) != 0) return false;
-      if (fread(&name_buf[0], 1, static_cast<size_t>(name_len), closer.file) != static_cast<size_t>(name_len)) {
-        return false;
-      }
-    }
-    const size_t shared = std::min(name_buf.size(), entry_name.size());
-    int cmp = shared > 0 ? memcmp(name_buf.data(), entry_name.data(), shared) : 0;
-    if (cmp == 0 && name_buf.size() != entry_name.size()) {
-      cmp = name_buf.size() < entry_name.size() ? -1 : 1;
-    }
-    if (cmp == 0) {
-      const uint64_t data_off = packed_detail::ReadLE32(rec + 8);
-      const uint64_t data_len = packed_detail::ReadLE32(rec + 12);
-      if (data_off < table_end || data_len > kPackedPageMaxStoredBytes || data_off > file_len ||
-          data_len > file_len - data_off) {
-        return false;
-      }
-      std::string stored(static_cast<size_t>(data_len), '\0');
-      if (data_len > 0) {
-        if (fseeko(closer.file, static_cast<off_t>(data_off), SEEK_SET) != 0) return false;
-        if (fread(&stored[0], 1, static_cast<size_t>(data_len), closer.file) != static_cast<size_t>(data_len)) {
-          return false;
-        }
-      }
-      return InflateRawPage(stored, out);
-    } else if (cmp < 0) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
+  std::string stored;
+  if (packed_detail::LookupArchiveEntry(closer.file, file_len, count, table_end,
+                                        entry_name + kPackedPageXzSuffix, &stored)) {
+    return DecompressXZPage(stored, out);
+  }
+  if (packed_detail::LookupArchiveEntry(closer.file, file_len, count, table_end, entry_name, &stored)) {
+    return InflateRawPage(stored, out);
   }
   return false;
 }
