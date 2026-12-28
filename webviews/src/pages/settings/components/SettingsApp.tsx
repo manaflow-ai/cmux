@@ -253,8 +253,8 @@ export function SettingsApp() {
   const handleStep = useStableCallback((delta: -1 | 1): boolean => {
     if (!searching || sidebarModel.items.length === 0) return false;
     setActiveOverride((prev) => {
-      const current = prev?.query === shownQuery ? prev.index : sidebarModel.defaultActiveIndex;
-      const next = Math.max(0, Math.min(sidebarModel.items.length - 1, current + delta));
+      const base = prev?.query === shownQuery ? prev.index : sidebarModel.defaultActiveIndex;
+      const next = Math.max(0, Math.min(sidebarModel.items.length - 1, base + delta));
       return { query: shownQuery, index: next };
     });
     setScrollStep((step) => step + 1);
