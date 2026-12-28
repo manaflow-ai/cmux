@@ -17588,6 +17588,9 @@
     "request:ping": {},
     "request:process-census": {},
     "request:process-info": {
+      "/start": {
+        "ty": "boolean"
+      },
       "/surface": {
         "ty": "uint64",
         "required": true
@@ -27738,6 +27741,9 @@
       "/data/foreground_executable": {
         "ty": "string",
         "nullable": true
+      },
+      "/data/parked": {
+        "ty": "boolean"
       },
       "/data/pid": {
         "ty": "uint32",

@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8";
+pub const ir_sha256 = "7d4b0c5dd3a2344145003c8af77d5e6ea87cddf3e77c10f1cf88074c4a41b69b";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1881,7 +1881,13 @@ pub const ProcessInfoResult = struct {
     foreground_cwd: wire.Field([]const u8) = .absent,
     /// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
     foreground_executable: wire.Field([]const u8) = .absent,
+    /// The tab's shell waits to start and nothing runs in it. Only in an answer to start false; absent for a tab with a process.
+    parked: ?bool = null,
     pid: wire.Nullable(u32),
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "parked",
+    };
 };
 
 pub const ProgramResumeRecord = struct {
@@ -9174,7 +9180,12 @@ pub fn processCensus(client: anytype, request: ProcessCensusRequest) !wire.Decod
 }
 
 pub const ProcessInfoRequest = struct {
+    start: ?bool = null,
     surface: Id,
+
+    pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
+        "start",
+    };
 };
 
 pub fn processInfo(client: anytype, request: ProcessInfoRequest) !wire.Decoded(ProcessInfoResult) {
@@ -9185,6 +9196,9 @@ pub fn processInfo(client: anytype, request: ProcessInfoRequest) !wire.Decoded(P
             .authority = "control",
             .since = 6,
             .capability = null,
+            .fields = &.{
+                .{ .name = "start", .since = null, .capability = "process-info-parked-v1" },
+            },
         },
         request,
     );

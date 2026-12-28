@@ -418,6 +418,7 @@ pub(super) fn advertised_capabilities(
         MACHINE_USAGE_CAPABILITY,
         MACHINE_LISTENING_TCP_CAPABILITY,
         TERMINAL_PORTS_CAPABILITY,
+        cmd_terminals::PROCESS_INFO_PARKED_CAPABILITY,
         SERVER_STATS_CAPABILITY,
         PROCESS_CENSUS_CAPABILITY,
         crate::live_auto::LIVE_AUTO_CAPABILITY,

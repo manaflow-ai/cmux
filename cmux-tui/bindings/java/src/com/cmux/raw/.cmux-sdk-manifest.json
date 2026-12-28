@@ -842,8 +842,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "be738a5ce15ee0e285dbdff4969647b3b23d5599b99b3e155344ad310b6cec82",
-      "size": 91117
+      "sha256": "649b36552f8562ec5f19f6697f7dc6cf8c763730c4828000fa7f9949bb465a45",
+      "size": 91168
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -2387,13 +2387,13 @@
     },
     {
       "path": "ProcessInfoRequest.java",
-      "sha256": "d16de4af06635fb24ddfcddd1248fa0ef1e30b2592cac5a4177835f92abbc659",
-      "size": 2036
+      "sha256": "bbc152aeeef952f985846103ba7c6147f4ff99a2a76052262dce793dc25bbebe",
+      "size": 2614
     },
     {
       "path": "ProcessInfoResult.java",
-      "sha256": "fd81701ff61b93580df865739f5642228b8653d7fdda34af2d1bd8ff2f102439",
-      "size": 5246
+      "sha256": "dfe9a5a9acf34522adf942195f43f56b1a013d98cc78c9d81921ffc3bf16ec92",
+      "size": 5975
     },
     {
       "path": "ProgramResumeRecord.java",
@@ -2422,7 +2422,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "6df6e83db08d798302722a65b4b2d144849cea36e87057c271cec0f90abe4394",
+      "sha256": "ec68b95385f6d1b3807eac00e878117ecff39c52e888d9f5f922b06a7ea10ca0",
       "size": 8835
     },
     {
@@ -4042,7 +4042,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8",
+  "ir_sha256": "7d4b0c5dd3a2344145003c8af77d5e6ea87cddf3e77c10f1cf88074c4a41b69b",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

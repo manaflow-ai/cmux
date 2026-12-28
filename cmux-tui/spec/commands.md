@@ -4501,12 +4501,18 @@ detached from the terminal, the platform denied the read, or an unsupported
 platform. The field is additive within protocol 12; current daemons always
 emit it, and clients treat a missing field from an older daemon as null.
 
-Params: `object{surface:Id}`.
+A tab whose shell waits to start (`relaunch.on_show`) starts it for this request, as for any other
+need. With `process-info-parked-v1`, `start:false` starts nothing: such a tab answers `parked:true`
+and null for every other field, and a tab whose shell is starting right now fails with `unknown
+surface <id>`. `parked` is absent for a tab that has a process. A server without the capability
+ignores `start` and starts the shell, so a client that must not start it does not ask such a server.
+
+Params: `object{surface:Id,start?:bool}`.
 
 Result:
 
 ```text
-object{pid:uint32|null,command:string|null,cwd:string|null,foreground_cwd?:string|null}
+object{pid:uint32|null,command:string|null,cwd:string|null,foreground_cwd?:string|null,parked?:bool}
 ```
 
 Errors: `unknown surface <id>`, `browser surface does not support PTY/VT socket commands`, `bad request: ...`.

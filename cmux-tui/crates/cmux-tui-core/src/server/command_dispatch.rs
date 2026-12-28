@@ -611,7 +611,7 @@ fn dispatch_command(
             cmd_panes::swap_pane(mux, actor, pane, dir, target)
         }
         Command::ZoomPane { pane, mode } => cmd_panes::zoom_pane(mux, actor, pane, mode),
-        Command::ProcessInfo { surface } => cmd_terminals::process_info(mux, surface),
+        Command::ProcessInfo(read) => cmd_terminals::process_info(mux, &read),
         Command::TerminalPorts { surface } => terminal_ports::terminal_ports(mux, surface),
         Command::TerminalResources { surfaces } => cmd_terminals::terminal_resources(mux, surfaces),
         Command::MoveTerminal { terminal_id, workspace_key, terminal_incarnation, mutation } => {

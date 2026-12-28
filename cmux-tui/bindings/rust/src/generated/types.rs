@@ -1655,6 +1655,9 @@ pub struct ProcessInfoResult {
     /// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub foreground_executable: Optional<String>,
+    /// The tab's shell waits to start and nothing runs in it. Only in an answer to start false; absent for a tab with a process.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub parked: Option<bool>,
     pub pid: Nullable<u32>,
 }
 

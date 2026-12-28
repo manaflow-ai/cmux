@@ -8,6 +8,7 @@ use super::Command;
 use super::MutationRequest;
 use super::frontend_shell;
 use super::get_surface;
+use super::get_surface_without_start;
 use super::paired_surface_size;
 use super::renderer_grant;
 use super::require_pty;
@@ -506,8 +507,32 @@ pub(super) fn create_terminal(
     }
 }
 
-pub(super) fn process_info(mux: &Arc<Mux>, surface: SurfaceId) -> anyhow::Result<Value> {
-    let surface = get_surface(mux, surface)?;
+/// `process-info-parked-v1`: `process-info` takes `start`.
+pub(super) const PROCESS_INFO_PARKED_CAPABILITY: &str = "process-info-parked-v1";
+
+#[derive(serde::Deserialize)]
+pub(super) struct ProcessInfoParams {
+    pub(super) surface: SurfaceId,
+    /// False starts no parked tab: it answers `parked` and no process.
+    #[serde(default)]
+    start: Option<bool>,
+}
+
+pub(super) fn process_info(mux: &Arc<Mux>, read: &ProcessInfoParams) -> anyhow::Result<Value> {
+    let (surface, start) = (read.surface, read.start.unwrap_or(true));
+    if !start && mux.tab_is_parked(surface) {
+        return Ok(json!({
+            "pid": null,
+            "command": null,
+            "cwd": null,
+            "foreground_cwd": null,
+            "foreground_pid": null,
+            "foreground_executable": null,
+            "parked": true,
+        }));
+    }
+    let surface =
+        if start { get_surface(mux, surface)? } else { get_surface_without_start(mux, surface)? };
     require_pty(&surface)?;
     Ok(json!({
         "pid": surface.process_id(),

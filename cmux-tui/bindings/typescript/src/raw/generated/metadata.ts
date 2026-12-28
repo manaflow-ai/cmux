@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "075588b7b320e7803c1a67dc7e8b8f1759dd222094ceb0a32d6ea0b2ea59fbb8" as const;
+export const SDK_IR_SHA256 = "7d4b0c5dd3a2344145003c8af77d5e6ea87cddf3e77c10f1cf88074c4a41b69b" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -2628,10 +2628,16 @@ export const COMMAND_METADATA = {
     "authority": "control",
     "since": 6,
     "capability": null,
-    "fields": {},
+    "fields": {
+      "start": {
+        "since": null,
+        "capability": "process-info-parked-v1"
+      }
+    },
     "stream": null,
     "constraints": [
-      "PTY surfaces only."
+      "PTY surfaces only.",
+      "start false starts no shell: a tab whose shell waits to start answers parked:true and null for every other field."
     ]
   },
   "program-resume-records": {
@@ -10537,6 +10543,16 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
         "type": {
           "kind": "scalar",
           "name": "string"
+        }
+      },
+      "parked": {
+        "description": "The tab's shell waits to start and nothing runs in it. Only in an answer to start false; absent for a tab with a process.",
+        "nullable": false,
+        "presence": "optional",
+        "since": 12,
+        "type": {
+          "kind": "scalar",
+          "name": "boolean"
         }
       },
       "pid": {
@@ -28880,6 +28896,16 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "request": {
       "additional_properties": false,
       "fields": {
+        "start": {
+          "capability": "process-info-parked-v1",
+          "default": true,
+          "nullable": false,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "boolean"
+          }
+        },
         "surface": {
           "nullable": false,
           "presence": "required",

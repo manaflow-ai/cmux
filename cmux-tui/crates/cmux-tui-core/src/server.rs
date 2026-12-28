@@ -1905,9 +1905,7 @@ enum Command {
         #[serde(default)]
         mode: Option<String>,
     },
-    ProcessInfo {
-        surface: SurfaceId,
-    },
+    ProcessInfo(cmd_terminals::ProcessInfoParams),
     /// Dev-server ports the terminal shows that accept a loopback connect
     /// (`terminal-ports-v1`), read when the request arrives.
     TerminalPorts {
@@ -2739,7 +2737,6 @@ impl Command {
             | Self::BrowserForward { surface }
             | Self::BrowserReload { surface }
             | Self::BrowserActivate { surface }
-            | Self::ProcessInfo { surface }
             | Self::TerminalPorts { surface }
             | Self::MoveTab { surface, .. }
             | Self::MoveTabToWorkspace { surface, .. }
@@ -2756,6 +2753,7 @@ impl Command {
             | Self::NoteSizeActivity { surface, .. }
             | Self::ScrollSurface { surface, .. } => Some(*surface),
             Self::Send(send) => send.surface,
+            Self::ProcessInfo(read) => Some(read.surface),
             Self::AttachSurface { surface, .. }
             | Self::Notify { surface, .. }
             | Self::ListAgents { surface, .. }

@@ -1413,6 +1413,7 @@ class ProcessInfoResult:
     pid: Union[int, None]
     foreground_cwd: Union[str, None, MissingType] = field(default=MISSING)
     foreground_executable: Union[str, None, MissingType] = field(default=MISSING)
+    parked: Union[bool, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)
@@ -4961,6 +4962,7 @@ class ProcessCensusRequest:
 class ProcessInfoRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/process-info/request'
     surface: Id
+    start: Union[bool, MissingType] = field(default=MISSING)
 
 
 @dataclass(frozen=True)

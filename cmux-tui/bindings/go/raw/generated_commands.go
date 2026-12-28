@@ -25319,7 +25319,8 @@ type ProcessCensusResult = JSONValue
 
 // ProcessInfoRequest is the exact process-info wire payload.
 type ProcessInfoRequest struct {
-	Surface ID `json:"surface"`
+	Start   *bool `json:"start,omitempty"`
+	Surface ID    `json:"surface"`
 }
 
 func (value *ProcessInfoRequest) UnmarshalJSON(data []byte) error {
@@ -25327,18 +25328,51 @@ func (value *ProcessInfoRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ProcessInfoRequest: expected object")
 	}
 	var fields struct {
-		Surface *ID `json:"surface"`
+		Start   optionalNonNullJSON[bool] `json:"start"`
+		Surface *ID                       `json:"surface"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ProcessInfoRequest: %w", err)
 	}
 	type wire ProcessInfoRequest
 	var decoded wire
+	if fields.Start.null {
+		return fmt.Errorf("decode ProcessInfoRequest: non-nullable field start is null")
+	}
+	if fields.Start.set {
+		decoded.Start = &fields.Start.value
+	}
 	if fields.Surface == nil {
 		return fmt.Errorf("decode ProcessInfoRequest: required field surface is missing or null")
 	}
 	decoded.Surface = *fields.Surface
 	*value = ProcessInfoRequest(decoded)
+	return nil
+}
+
+type ProcessInfoOptions struct {
+	Start *bool `json:"start,omitempty"`
+}
+
+func (value *ProcessInfoOptions) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProcessInfoOptions: expected object")
+	}
+	var fields struct {
+		Start optionalNonNullJSON[bool] `json:"start"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProcessInfoOptions: %w", err)
+	}
+	type wire ProcessInfoOptions
+	var decoded wire
+	if fields.Start.null {
+		return fmt.Errorf("decode ProcessInfoOptions: non-nullable field start is null")
+	}
+	if fields.Start.set {
+		decoded.Start = &fields.Start.value
+	}
+	*value = ProcessInfoOptions(decoded)
 	return nil
 }
 
@@ -41530,9 +41564,14 @@ func (c *Client) ProcessCensus(ctx context.Context) (ProcessCensusResult, error)
 }
 
 // ProcessInfo sends process-info. Protocol v6; authority control.
-func (c *Client) ProcessInfo(ctx context.Context, surface ID) (ProcessInfoResult, error) {
+func (c *Client) ProcessInfo(ctx context.Context, surface ID, options ProcessInfoOptions) (ProcessInfoResult, error) {
 	var result ProcessInfoResult
-	err := c.requestGenerated(ctx, commandMetadata["process-info"], "process-info", map[string]any{"surface": surface}, &result)
+	params, err := mergeCommandParams(map[string]any{"surface": surface}, options)
+	if err != nil {
+		err = fmt.Errorf("%w: encode process-info parameters: %v", ErrInvalidArgument, err)
+		return result, err
+	}
+	err = c.requestGenerated(ctx, commandMetadata["process-info"], "process-info", params, &result)
 	return result, err
 }
 

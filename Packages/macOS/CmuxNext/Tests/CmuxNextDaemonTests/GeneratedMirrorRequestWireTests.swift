@@ -17,6 +17,8 @@ struct GeneratedMirrorRequestWireTests {
     @Test func processInfoSendsTheSurfaceAndNeedsNoCapability() throws {
         #expect(try line(TerminalProcessInfoRequest(surface: SurfaceID(rawValue: 7))) ==
             envelope("process-info", ["surface": .number(7)]))
+        #expect(try line(TerminalProcessInfoRequest(surface: SurfaceID(rawValue: 7), start: false)) ==
+            envelope("process-info", ["surface": .number(7), "start": .bool(false)]))
         #expect(TerminalProcessInfoRequest.requiredCapability == nil)
     }
 

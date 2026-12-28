@@ -178,6 +178,45 @@ impl Mux {
         self.with_state(|state| state.surfaces.get(&surface).is_some_and(|s| !s.is_dead()))
     }
 
+    /// The terminal of the tab at `surface`, by its public and host id, when the tab has no live
+    /// runtime and its kept row says it starts on show.
+    #[cfg(unix)]
+    fn parked_row_at(&self, surface: SurfaceId) -> Option<(TerminalPublicId, String)> {
+        if self.live_runtime_at(surface) {
+            return None;
+        }
+        let (public_id, tab_id) = self.with_state(|state| {
+            let ContentPublicId::Terminal(id) = state.resource_indexes.content_ids.get(&surface)?
+            else {
+                return None;
+            };
+            Some((id.clone(), state.resource_indexes.tab_ids.get(&surface)?.to_string()))
+        })?;
+        // A never-started tab whose creation has not parked it yet.
+        self.finish_lazy_created_at(surface);
+        let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
+        let parked =
+            registry.kept_tabs_of(&[tab_id]).is_ok_and(|rows| rows.iter().any(|row| row.on_show));
+        let terminal_id = registry.live_terminal_host_id(&public_id).ok().flatten()?;
+        parked.then_some((public_id, terminal_id))
+    }
+
+    /// Whether the tab at `surface` is parked and has no shell now, so nothing runs in it. Starts
+    /// nothing. A tab whose start goes on is not parked: its row stays until the shell is in.
+    #[cfg(unix)]
+    pub(crate) fn tab_is_parked(&self, surface: SurfaceId) -> bool {
+        // In this order: a start marks the terminal before it begins and unmarks it after its
+        // runtime is in the tabs, so one that ran between the reads shows in the last one.
+        self.parked_row_at(surface)
+            .is_some_and(|(_, terminal_id)| !self.terminal_is_respawning(&terminal_id))
+            && !self.live_runtime_at(surface)
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) fn tab_is_parked(&self, _surface: SurfaceId) -> bool {
+        false
+    }
+
     /// First need of the tab at `surface`: when it is a parked terminal tab
     /// (`relaunch.on_show`), start its shell and wait until the new runtime
     /// is in the tabs. True when the tab runs now because of this call or a
@@ -186,28 +225,7 @@ impl Mux {
     /// than [`WAKE_WAIT`].
     #[cfg(unix)]
     pub(crate) fn wake_lazy_tab(&self, surface: SurfaceId) -> bool {
-        if self.live_runtime_at(surface) {
-            return false;
-        }
-        let Some((public_id, tab_id)) = self.with_state(|state| {
-            let ContentPublicId::Terminal(id) = state.resource_indexes.content_ids.get(&surface)?
-            else {
-                return None;
-            };
-            Some((id.clone(), state.resource_indexes.tab_ids.get(&surface)?.to_string()))
-        }) else {
-            return false;
-        };
-        // A never-started tab whose creation has not parked it yet.
-        self.finish_lazy_created_at(surface);
-        let (parked, terminal_id) = {
-            let registry = self.workspace_registry.lock().unwrap_or_else(PoisonError::into_inner);
-            let parked = registry
-                .kept_tabs_of(&[tab_id])
-                .is_ok_and(|rows| rows.iter().any(|row| row.on_show));
-            (parked, registry.live_terminal_host_id(&public_id).ok().flatten())
-        };
-        let (true, Some(terminal_id)) = (parked, terminal_id) else { return false };
+        let Some((public_id, terminal_id)) = self.parked_row_at(surface) else { return false };
         let Some(mux) = self.exit_settles.owner() else { return false };
         // Subscribed before the start, so its install is never missed.
         let events = self.subscribe_terminal_lifecycle();
