@@ -90,6 +90,7 @@ async function runHarnessInstall(
     alive: () => boolean;
     t: ReturnType<typeof useT>;
     mark: (harness: string, next: Progress | undefined) => void;
+    onLine: (line: string) => void;
     rescan: (row: HarnessRow, installedNow?: boolean) => Promise<void>;
   },
 ): Promise<void> {
@@ -99,10 +100,7 @@ async function runHarnessInstall(
     const ended = await runHostCommand(ctx.callNative, command, {
       ...ctx.inFolder,
       alive: ctx.alive,
-      onLine: (line) => {
-        const shown = installProgress(line, ctx.t);
-        ctx.mark(row.harness, { kind: "installing", line: shown, plain: shown !== line });
-      },
+      onLine: ctx.onLine,
     });
     if (ended === "stopped" || !ctx.alive()) return;
     await ctx.rescan(row, row.status === "notInstalled");
@@ -302,6 +300,10 @@ export function HarnessesScreen({
       alive: () => live.current,
       t,
       mark,
+      onLine: (line) => {
+        const shown = installProgress(line, t);
+        mark(row.harness, { kind: "installing", line: shown, plain: shown !== line });
+      },
       rescan,
     });
   };
