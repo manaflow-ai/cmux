@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "build": "5236781607901",
+  "notes": "notes/5236781607901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90657,
+      "title": "perf(webviews): defer parked-tab outline/grid/pricing/card-window work and trim hot-path regex/split allocations (PR #2as)",
+      "author": "quota-goblin-9027[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90657/hv-c82b9b4bfb19-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 90656,
+      "title": "perf(ci): accelerate flicker-check.py up to 13x on UI test recordings",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90229,
+      "title": "perf(swift): sever 8 module edges (-650k transitive Swift LOC, layer_soft -2) (wave 25)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90650,
+      "title": "perf(webviews): defer parked-tab rAF/resize work and eliminate hot-path regex/split allocations (PR #2ar)",
+      "author": "quota-goblin-9005[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90648,
+      "title": "perf(webviews): defer parked resize/mutation observers, hoist hot regexes, and add WHATWG-safe PR/external URL fast paths",
+      "author": "cmux-app[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90648/hv-950da7536e25-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90647,
+      "title": "perf(webviews): defer parked observers, fast-skip shell ANSI/CR scans, and add WHATWG-safe URL fast paths",
+      "author": "cmux-agents-ci-watch-5[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90647/hv-4d2ead6f4a9c-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90235,
+      "title": "perf(webviews): suppress parked Inspector/onboarding rAF & observer work, add Punycode-safe URL fast paths, and hoist hot regexes",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90235/hv-60381aa076b3-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90652,
+      "title": "ci(ios): move ios-verify back to mac-gateway and filter nightly-next gestures",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90585,
+      "title": "perf(cmux-stack-auth): zero-alloc JWT claims, stack header lookups, and single-pass redaction/errors",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90653,
+      "title": "fix(cef): stop dropping IDR_WEB_DISTILLER_* and shopping JS from resources.pak (fixes SIGTRAP)",
+      "author": "quota-goblin-9014[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90643,
+      "title": "fix(cmux-tui-spec): scan extracted cmux-tui-hosts/machine_state_push in spec inventory",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90651,
+      "title": "feat(worktree): wire Rule #0 prismd socket and bounded background Prism CAS warm-up into cmux_worktree",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90543,
+      "title": "perf(agent-pane): reuse socket and coalesce _acpmux/harnesses fetches",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90543/hv-a9ad5279cb22-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90644,
+      "title": "fix(measure): detect relayed OSError(65) EHOSTUNREACH in screen-share-vs-pair.sh",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90593,
+      "title": "fix(webviews): eliminate Frame-1 stale-state flashes across 7 reused acpmux cards & account menu",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90593/hv-b59e830f88a8-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90596,
+      "title": "perf(webviews): eliminate render-phase retries across ComposerPickers, ComposerContext, RowFrame, InlineChip & tool output cards",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90596/hv-facc4a50916e-flow-after.mp4",
+      "source": "manual",
+      "note": "9 hand-posted clips; picked by name"
+    }
+  ]
+}
