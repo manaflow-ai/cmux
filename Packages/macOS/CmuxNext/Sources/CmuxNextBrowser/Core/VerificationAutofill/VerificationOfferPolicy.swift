@@ -50,8 +50,10 @@ public nonisolated struct VerificationOfferPolicy: Sendable {
     {
         guard enabled else { return .failure(.featureOff) }
         guard !signal.agentDriven else { return .failure(.agentDrivenTab) }
-        guard signal.pageURL.scheme?.lowercased() == "https", let pageHost = signal.pageURL.host?.lowercased(), !pageHost.isEmpty
+        guard let pageScheme = signal.pageURL.scheme, BrowserUTF8FastPaths.equalsLowerASCII(pageScheme, "https"),
+              let rawPageHost = signal.pageURL.host, !rawPageHost.isEmpty
         else { return .failure(.insecurePage) }
+        let pageHost = OmniboxText.fastLowercased(rawPageHost)
         guard let pageSite = publicSuffixes.registrableDomain(of: pageHost) else { return .failure(.pageHasNoSite) }
         guard let senderSite = Self.domain(ofAddress: email.senderAddress).flatMap(publicSuffixes.registrableDomain(of:))
         else { return .failure(.senderHasNoSite) }
@@ -91,23 +93,86 @@ public nonisolated struct VerificationOfferPolicy: Sendable {
     /// - Parameter url: A page URL.
     /// - Returns: Its site, or nil.
     public func site(of url: URL) -> String? {
-        guard url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty else { return nil }
+        guard let scheme = url.scheme, BrowserUTF8FastPaths.equalsLowerASCII(scheme, "https"),
+              let host = url.host, !host.isEmpty else { return nil }
         return publicSuffixes.registrableDomain(of: host)
     }
+
+    private static let excludedLinkKeywords: [StaticString] = [
+        "unsubscribe", "optout", "opt-out", "preferences", "privacy", "terms", "/help", "support", "notifications",
+    ]
+    private static let stepLinkKeywords: [StaticString] = [
+        "verif", "confirm", "magic", "login", "signin", "sign-in", "sign_in", "auth", "token", "activate", "validat", "otp", "passwordless", "reset",
+    ]
 
     /// A same-site https link whose path or query names a verification step,
     /// and not an unsubscribe, settings or legal link.
     private func isVerificationLink(_ url: URL, site: String) -> Bool {
         guard self.site(of: url) == site else { return false }
-        let target = (url.path + "?" + (url.query ?? "")).lowercased()
+        let path = url.path
+        let query = url.query ?? ""
+        if let fast = Self.fastASCIIVerificationTarget(path: path, query: query) { return fast }
+        let target = (path + "?" + query).lowercased()
         let excluded = ["unsubscribe", "optout", "opt-out", "preferences", "privacy", "terms", "/help", "support", "notifications"]
         guard !excluded.contains(where: target.contains) else { return false }
         let steps = ["verif", "confirm", "magic", "login", "signin", "sign-in", "sign_in", "auth", "token", "activate", "validat", "otp", "passwordless", "reset"]
         return steps.contains(where: target.contains)
     }
 
+    private static func fastASCIIVerificationTarget(path: String, query: String) -> Bool? {
+        path.utf8.withContiguousStorageIfAvailable { pBuf -> Bool? in
+            guard BrowserUTF8FastPaths.isPureASCII(pBuf) else { return nil }
+            return query.utf8.withContiguousStorageIfAvailable { qBuf -> Bool? in
+                guard BrowserUTF8FastPaths.isPureASCII(qBuf) else { return nil }
+                for kw in excludedLinkKeywords {
+                    if BrowserUTF8FastPaths.containsLowerASCII(pBuf, start: 0, end: pBuf.count, kw)
+                        || BrowserUTF8FastPaths.containsLowerASCII(qBuf, start: 0, end: qBuf.count, kw) {
+                        return false
+                    }
+                }
+                for kw in stepLinkKeywords {
+                    if BrowserUTF8FastPaths.containsLowerASCII(pBuf, start: 0, end: pBuf.count, kw)
+                        || BrowserUTF8FastPaths.containsLowerASCII(qBuf, start: 0, end: qBuf.count, kw) {
+                        return true
+                    }
+                }
+                return false
+            } ?? nil
+        } ?? nil
+    }
+
     /// The domain of `user@domain` (a bare address, not a display name), lowercased.
     private static func domain(ofAddress address: String) -> String? {
+        let fast: String?? = address.utf8.withContiguousStorageIfAvailable { buf -> String?? in
+            let n = buf.count
+            var lo = 0
+            while lo < n {
+                let b = buf[lo]
+                if b >= 0x80 { return nil }
+                if !BrowserUTF8FastPaths.isHorizontalWS(b) { break }
+                lo += 1
+            }
+            var hi = n
+            while hi > lo {
+                let b = buf[hi - 1]
+                if b >= 0x80 { return nil }
+                if !BrowserUTF8FastPaths.isHorizontalWS(b) { break }
+                hi -= 1
+            }
+            var at = -1
+            for i in lo..<hi {
+                let b = buf[i]
+                if b >= 0x80 { return nil }
+                if BrowserUTF8FastPaths.isWS(b) { return .some(nil) }
+                if b == 0x40 {
+                    if at >= 0 { return .some(nil) }
+                    at = i
+                }
+            }
+            guard at > lo && at + 1 < hi else { return .some(nil) }
+            return .some(BrowserUTF8FastPaths.lowercasedASCII(buf, start: at + 1, end: hi))
+        } ?? nil
+        if let fast { return fast }
         let trimmed = address.trimmingCharacters(in: .whitespaces)
         let parts = trimmed.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }

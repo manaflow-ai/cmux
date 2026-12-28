@@ -1,4 +1,4 @@
-import CryptoKit
+import CmuxNextCompat; import CryptoKit
 import Foundation
 import CmuxNextFeedClient
 
@@ -82,16 +82,16 @@ enum FeedApproveProofCheck {
         return out
     }
 
+    private nonisolated struct TokenClaims: Decodable { let iss, sub, inst: String? }
+
     /// This Mac's context from its install token's claims.
     static func context(ofToken token: String) -> Context? {
         let parts = token.split(separator: ".")
         guard parts.count == 3, let data = base64URL(String(parts[1])),
-              let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let issuer = claims["iss"] as? String, issuer.hasPrefix("https://cmux-api/"),
-              let user = claims["sub"] as? String, !user.isEmpty,
-              let install = claims["inst"] as? String, !install.isEmpty else { return nil }
-        let environment = String(issuer.dropFirst("https://cmux-api/".count))
-        guard !environment.isEmpty else { return nil }
+              let claims = try? JSONCoders.decode(TokenClaims.self, from: data),
+              let issuer = claims.iss, issuer.hasPrefix("https://cmux-api/"),
+              let user = claims.sub, !user.isEmpty, let install = claims.inst, !install.isEmpty else { return nil }
+        let environment = String(issuer.dropFirst("https://cmux-api/".count)); guard !environment.isEmpty else { return nil }
         return Context(environment: environment, user: user, macInstall: install)
     }
 

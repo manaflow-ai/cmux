@@ -32,15 +32,20 @@ final class CEFDesignModeBridge {
 
     /// A `Runtime.bindingCalled` of the design mode binding: emits its JSON payload. False for
     /// every other message.
+    private nonisolated struct BindingCall: Decodable {
+        struct Params: Decodable { let name: String?; let payload: String? }
+        let method: String?
+        let params: Params?
+    }
+
     func handle(_ head: DevToolsMessageHead) -> Bool {
         let binding = BrowserDesignModeScript.chromiumBinding
         guard head.method == "Runtime.bindingCalled", head.contains("\"\(binding)\""),
-              let data = head.json.data(using: .utf8),
-              let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              message["method"] as? String == "Runtime.bindingCalled",
-              let params = message["params"] as? [String: Any], params["name"] as? String == binding
+              let message = try? JSONCoders.decode(BindingCall.self, from: Data(head.json.utf8)),
+              message.method == "Runtime.bindingCalled",
+              let params = message.params, params.name == binding
         else { return false }
-        if let payload = params["payload"] as? String { tab?.emit(.designMode(Data(payload.utf8))) }
+        if let payload = params.payload { tab?.emit(.designMode(Data(payload.utf8))) }
         return true
     }
 }
