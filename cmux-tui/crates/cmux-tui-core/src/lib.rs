@@ -12,7 +12,7 @@
 // file written for the cmux-tui binary crate into this one.
 extern crate self as cmux_tui_core;
 
-mod access_request_store;
+pub(crate) use cmux_tui_stores::access_request_store;
 mod agent_hook_question;
 mod agent_hooks;
 pub use cmux_tui_hosts::agent_launch;
@@ -62,11 +62,11 @@ mod clients_port;
 #[cfg(any(unix, windows))]
 mod clipboard_read_signal;
 mod command_context;
-mod conversation_drafts;
-mod conversation_inbox_once;
-mod conversation_live;
-mod conversation_search;
-mod conversation_store;
+pub(crate) use cmux_tui_stores::conversation_drafts;
+pub(crate) use cmux_tui_stores::conversation_inbox_once;
+pub(crate) use cmux_tui_stores::conversation_live;
+pub(crate) use cmux_tui_stores::conversation_search;
+pub(crate) use cmux_tui_stores::conversation_store;
 pub mod daemon_env;
 mod server_hooks;
 #[cfg(unix)]
@@ -105,7 +105,7 @@ mod journal_checkpoint;
 mod journal_hooks;
 mod journal_ingress;
 mod journal_kernel;
-mod journal_plugin;
+pub(crate) use cmux_tui_stores::journal_plugin;
 mod journal_reducers;
 pub use cmux_tui_apps::json_bytes;
 pub use cmux_tui_hosts::launch_credential;
@@ -124,9 +124,9 @@ mod program_status;
 mod prompt_mode_reset;
 pub mod provider_management;
 pub(crate) use cmux_tui_hosts::pty_input_room;
-#[cfg(unix)]
-mod pty_write;
 pub(crate) use cmux_tui_hosts::pty_write_marks;
+#[cfg(unix)]
+pub(crate) use cmux_tui_stores::pty_write;
 pub mod session_ledger;
 /// A mutex-guarded value whose readers load a published projection without the lock (R-DAEMON-STATE).
 use cmux_tui_util::published;
@@ -161,8 +161,8 @@ use cmux_tui_util::short_id;
 mod sidebar_resource;
 pub mod sizing_policy;
 mod state;
-pub mod store_schemas;
 pub use cmux_terminal_find::wait_pattern;
+pub use cmux_tui_stores::store_schemas;
 use cmux_tui_util::stream_interrupt;
 #[cfg(unix)]
 mod holder_runtime;
@@ -183,10 +183,10 @@ mod terminal_metadata;
 mod terminal_tail;
 mod tree_reply_flight;
 pub(crate) use cmux_tui_hosts::tree_reply_text;
-pub use cmux_tui_util::terminal_respawn_text;
 #[cfg(test)]
-mod walk_counters;
-mod worker_admission;
+pub(crate) use cmux_tui_stores::walk_counters;
+pub(crate) use cmux_tui_stores::worker_admission;
+pub use cmux_tui_util::terminal_respawn_text;
 mod workspace_registry;
 /// A synthetic registry of a long-lived owner's shape (startup measurements).
 pub use workspace_registry::synth as synth_registry;
@@ -203,8 +203,8 @@ pub use cmux_tui_platform::process_resources;
 mod protocol_key;
 pub mod server;
 pub(crate) use cmux_tui_hosts::server_protocol;
-pub mod session_state_import;
 pub(crate) use cmux_tui_hosts::socket_path;
+pub use cmux_tui_stores::session_state_import;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 mod starter;
 mod tree_wire;

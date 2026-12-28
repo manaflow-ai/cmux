@@ -277,7 +277,7 @@ mod column_move;
 mod command_history;
 mod floating_panes;
 mod page_credential;
-mod page_files;
+use cmux_tui_stores::page_files;
 pub mod page_listener;
 pub use page_files::page_bundle_dir;
 pub use page_listener::{PageListenerOpener, WS_LISTEN_CAPABILITY, WS_LISTEN_ORIGINS_CAPABILITY};

@@ -4101,6 +4101,7 @@ dependencies = [
  "cmux-tui-image-paste",
  "cmux-tui-platform",
  "cmux-tui-remote-access",
+ "cmux-tui-stores",
  "cmux-tui-util",
  "cmux-unix-socket",
  "cmux-url-input",
@@ -4484,6 +4485,39 @@ dependencies = [
 [[package]]
 name = "cmux-tui-source-watch"
 version = "0.0.0"
+
+[[package]]
+name = "cmux-tui-stores"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cmux-conversation",
+ "cmux-file-lock",
+ "cmux-json",
+ "cmux-local-auth",
+ "cmux-process",
+ "cmux-tui-cloud-conversations",
+ "cmux-tui-platform",
+ "cmux-tui-remote-access",
+ "cmux-tui-util",
+ "fancy-regex 0.16.2",
+ "flate2",
+ "getrandom 0.3.4",
+ "libc",
+ "notify",
+ "parking_lot",
+ "quick-xml 0.41.0",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "time",
+ "toml 0.8.23",
+ "windows-sys 0.61.2",
+ "zeroize",
+ "zstd",
+]
 
 [[package]]
 name = "cmux-tui-test-modules"
