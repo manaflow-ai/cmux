@@ -520,18 +520,33 @@ impl VisitStore {
     /// `backup`.
     pub fn remove_host(&self, host: &str, backup: &str) -> Result<usize, HistoryError> {
         let host = host.to_lowercase();
-        let suffix = format!(".{host}");
+        let host_is_ascii = host.is_ascii();
+        let suffix = if host_is_ascii { String::new() } else { format!(".{host}") };
         let mut ids = Vec::new();
         {
             let mut statement = self.connection.prepare("SELECT id, url FROM visits")?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {
                 let url: String = row.get(1)?;
-                let candidate =
-                    Url::parse(&url).ok().and_then(|url| url.host_str().map(str::to_lowercase));
-                if candidate
-                    .is_some_and(|candidate| candidate == host || candidate.ends_with(&suffix))
-                {
+                let matched = Url::parse(&url).ok().is_some_and(|parsed| {
+                    let Some(candidate) = parsed.host_str() else { return false };
+                    if host_is_ascii && candidate.is_ascii() {
+                        candidate.eq_ignore_ascii_case(&host)
+                            || candidate
+                                .len()
+                                .checked_sub(host.len().saturating_add(1))
+                                .is_some_and(|dot| {
+                                    candidate.as_bytes().get(dot) == Some(&b'.')
+                                        && candidate.as_bytes().get(dot + 1..).is_some_and(|tail| {
+                                            tail.eq_ignore_ascii_case(host.as_bytes())
+                                        })
+                                })
+                    } else {
+                        let lower = candidate.to_lowercase();
+                        lower == host || lower.ends_with(&suffix)
+                    }
+                });
+                if matched {
                     ids.push(row.get::<_, i64>(0)?);
                 }
             }
@@ -773,8 +788,15 @@ impl VisitStore {
         drop(rows);
         source_transaction.commit()?;
         let digest = imported_digest.finalize();
-        let digest = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-        let marker = format!("v4|{}|{digest}", other.display());
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut digest_hex = String::with_capacity(64);
+        for &byte in digest.as_slice() {
+            let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            let lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            digest_hex.push(char::from(hi));
+            digest_hex.push(char::from(lo));
+        }
+        let marker = format!("v4|{}|{digest_hex}", other.display());
         let seen = transaction
             .prepare("SELECT 1 FROM imported_logs WHERE source = ?1")?
             .exists(params![marker])?;
