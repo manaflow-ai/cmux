@@ -128,6 +128,8 @@ public nonisolated struct JoinConsentStrings {
     /// Whose word the asking machine's name is.
     static var askNameNote: String { s("devices.join.ask.nameNote", "This is the name the other machine gives itself.") }
     static var askNote: String { s("devices.join.ask.note", "You can change this later in Settings > Devices.") }
+    /// Allow and Deny take only a click; the switch in Settings is the way for a person who uses none.
+    static var askMouseNote: String { s("devices.join.ask.mouseNote", "Without a mouse, use Settings > Devices.") }
     static var deny: String { s("devices.join.ask.deny", "Deny") }
     /// The sheet's decline: Not now for a workspace ask (it is answered once), Deny otherwise.
     static func decline(_ surface: JoinConsentSurface) -> String {

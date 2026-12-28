@@ -5,6 +5,15 @@ import os
 import CmuxNextCompat
 
 extension JoinConsentModel {
+    /// Reads this Mac's join status now for Share This Mac's join default, with the Labs switch on or off;
+    /// what the page shows is unchanged. Nil when not joined, the read failed, or a capture fixture stands
+    /// in for the join (SECURITY: a fixture never shares a live screen).
+    public func readJoinForShare() async -> JoinStatus? {
+        let read = await services.status()
+        shareJoin = fixtureActive() ? nil : read
+        return shareJoin
+    }
+
     /// The Labs switch (`labs.machineJoin`): the screen and control consents, and Mac Screen's gate.
     public var enabled: Bool { services.enabled() }
 

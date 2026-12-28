@@ -18,7 +18,7 @@ public final class JoinConsentModel {
     public private(set) var status: JoinStatus?
     /// The join status Share This Mac's join default reads (Z4), whatever the Labs switch: the last
     /// ``readJoinForShare()`` or the page's last read. Nil under a capture fixture.
-    public private(set) var shareJoin: JoinStatus?
+    public internal(set) var shareJoin: JoinStatus?
     /// acpmux's record, as the switches show it; nil before the first read, when the read failed, or when
     /// acpmux has no record. After a write whose own read failed, the record acpmux answered the write with.
     public private(set) var consent: JoinConsentRecord?
@@ -60,7 +60,9 @@ public final class JoinConsentModel {
     @ObservationIgnored private var askedDuringWrite = false
     /// The `signedInMachines` ask (acpmux's refusal time) the sheet already showed: it shows again only for
     /// a newer ask, so a Not now whose write failed doesn't bring it back on every read.
-    @ObservationIgnored private(set) var shownSignedInAsk: Double?
+    @ObservationIgnored var shownSignedInAsk: Double?
+    /// When that sheet was put away with no answer (``putAway(at:)``).
+    @ObservationIgnored var putAwayAt: ContinuousClock.Instant?
 
     /// What the app follows for the model (the Labs switch, acpmux's folder); cancelled with the model.
     @ObservationIgnored public var following: Task<Void, Never>? {
@@ -93,15 +95,6 @@ public final class JoinConsentModel {
 
     public func refresh() async {
         _ = await read()
-    }
-
-    /// Reads this Mac's join status now for Share This Mac's join default, with the Labs switch on or off;
-    /// what the page shows is unchanged. Nil when not joined, the read failed, or a capture fixture stands
-    /// in for the join (SECURITY: a fixture never shares a live screen).
-    public func readJoinForShare() async -> JoinStatus? {
-        let read = await services.status()
-        shareJoin = fixtureActive() ? nil : read
-        return shareJoin
     }
 
     /// The Labs switch turned on or off, at once and without waiting on acpmux: what was read before no
@@ -192,7 +185,7 @@ public final class JoinConsentModel {
 
     /// Turns `surface` on or off on this Mac. Returns the error to show, nil when set.
     @discardableResult
-    public func set(_ surface: JoinConsentSurface, on: Bool) async -> String? {
+    public func set(_ surface: JoinConsentSurface, on: Bool, answering asked: JoinConsentRefusal? = nil) async -> String? {
         guard !writing else {
             Self.logger.error("join consent: \(surface.rawValue, privacy: .public) not written: another write is in flight")
             return JoinConsentStrings.busy
@@ -214,7 +207,7 @@ public final class JoinConsentModel {
             changed()
         }
         let written: JoinConsentRecord?
-        (lastError, written) = await write(surface, on: on, generation: mine, epoch: epoch, ticket: ticket)
+        (lastError, written) = await write(surface, on: on, answering: asked, generation: mine, epoch: epoch, ticket: ticket)
         // What acpmux holds now, whichever way the write went; reads made meanwhile are never applied,
         // and when one was asked for, this reads again (until none was), so its news is not lost.
         var (reading, current) = await read(.afterWrite)
@@ -235,7 +228,7 @@ public final class JoinConsentModel {
     }
 
     /// The write itself: the error to show (nil when acpmux took it) and the record acpmux answered with.
-    private func write(_ surface: JoinConsentSurface, on: Bool, generation mine: Int, epoch: Int,
+    private func write(_ surface: JoinConsentSurface, on: Bool, answering asked: JoinConsentRefusal?, generation mine: Int, epoch: Int,
                        ticket: JoinConsentGrantTicket) async -> (String?, JoinConsentRecord?) {
         let failed = on ? JoinConsentStrings.onFailed : JoinConsentStrings.offFailed
         // Every way it is not written says why on the page (or the sheet) and in the log: never a silent no.
@@ -243,8 +236,8 @@ public final class JoinConsentModel {
             Self.logger.error("join consent: \(surface.rawValue, privacy: .public) \(on ? "on" : "off", privacy: .public) not written: \(why, privacy: .public)")
             return (text, nil)
         }
-        // SECURITY: the account a `signedInMachines` grant is for: the open ask's, else the one this check reads.
-        var account = ask?.surface == .signedInMachines ? ask?.account : nil
+        // SECURITY: the account a `signedInMachines` answer is for: the ask's, else the one a grant's check reads.
+        var account = (asked ?? ask)?.account
         if on {
             // An on only for a joined, unrevoked Mac that offers the switch, as this read finds it (acpmux
             // checks the person itself; this keeps a grant off a Mac that shows no switches).
@@ -283,9 +276,11 @@ public final class JoinConsentModel {
             return refuse(why.pageText(macScreen: enabled), why.description)
         }
         guard line.supportsConsent else { return refuse(on ? JoinConsentStrings.unsupported : failed, JoinConsentUnread.unsupported.description) }
-        // Joined as another account while the person confirmed: acpmux would keep the grant for that one.
-        if on, surface == .signedInMachines, await line.read()?.account != account {
-            return refuse(JoinConsentStrings.changedMeanwhile, "this Mac was joined as another account while it was asked")
+        // Joined as another account meanwhile: acpmux would keep the answer for that one. A Not now then writes nothing
+        // and shows no error; turning the switch off (no ask) always goes through.
+        if on || asked != nil, surface == .signedInMachines, await line.read()?.account != account {
+            let refused = refuse(JoinConsentStrings.changedMeanwhile, "this Mac was joined as another account while it was asked")
+            return on ? refused : (nil, nil)
         }
         // The Labs switch may have turned off (and on again) while the line opened: a grant is sent only
         // at its own generation, with the switch on and no settings load since it started. The line checks
@@ -355,6 +350,7 @@ public final class JoinConsentModel {
         guard offers(refusal.surface), ask == nil, !once || !services.askShown() else { return false }
         if once { services.markAskShown() }
         ask = refusal
+        putAwayAt = nil
         askError = nil
         present(true)
         return true
@@ -369,7 +365,7 @@ public final class JoinConsentModel {
         guard let refusal = ask, !writing else { return nil }
         guard allow, offers(refusal.surface) else {
             dismissAsk()
-            if refusal.surface == .signedInMachines { return await set(.signedInMachines, on: false) }
+            if refusal.surface == .signedInMachines { return await set(.signedInMachines, on: false, answering: refusal) }
             return nil
         }
         if let error = await set(refusal.surface, on: true) {
