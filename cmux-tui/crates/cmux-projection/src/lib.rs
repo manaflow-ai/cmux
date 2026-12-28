@@ -194,3 +194,6 @@ mod hex_tests {
         assert_eq!(unhex_32(&format!("zz{}", lower.get(2..).unwrap_or_default())), None);
     }
 }
+
+#[cfg(test)]
+mod bench_w44;
