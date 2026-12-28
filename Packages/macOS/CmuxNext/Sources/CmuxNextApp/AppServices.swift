@@ -254,9 +254,7 @@ final class AppServices {
     private(set) lazy var palette: PaletteController = {
         let palette = PaletteController(registry: registry, sources: PaletteSourcesBridge.make(services: self),
                                         usage: paletteUsage)
-        palette.hiddenActionIDs = {
-            AgentPaneTunables.pointerInspector.value ? [] : ["agentPane.togglePointerInspector"]
-        }
+        palette.hiddenActionIDs = { AgentPaneTunables.pointerInspector.value ? [] : ["agentPane.togglePointerInspector"] }
         // Restart to Update while a downloaded update waits, in place of Check for Updates… (Lawrence 2026-11-16).
         RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }, simulateRelaunch: { [weak self] in self?.updater.simulateUpdateRelaunch() }, simulatePending: { [weak self] in if let u = self?.updater { UpdateSimulation(updater: u).simulate() } }).install(into: palette, registry: registry)
         return palette

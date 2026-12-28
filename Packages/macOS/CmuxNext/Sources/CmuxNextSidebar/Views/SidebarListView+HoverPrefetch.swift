@@ -6,6 +6,10 @@ import AppKit
 /// screen, whose page decides whether and when to read it (hoverPrefetch.ts); nothing here waits,
 /// times or counts. O(1) per hovered row: the row's workspace comes from `workspaces`.
 extension SidebarListView {
+    func clearHovered(_ view: SidebarRowView) {
+        scrollHoverGeneration &+= 1; scrollHoverForward.cancel(); hoveredKey = nil; view.clearHoverImmediately(); forwardHover(nil)
+    }
+
     func forwardHover(_ key: SidebarRowKey?) {
         var workspace: WorkspaceID?
         if case let .workspace(id)? = key { workspace = id }
