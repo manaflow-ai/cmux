@@ -343,6 +343,8 @@ class MinimapMemory {
 }
 
 /// Per-instance label and entrance cache for TickList (O(1) label reuse across hover renders).
+/// Each drawn row's spoken label, by prompt, as last built. Every row the pointer crosses renders the list, and each drawn row (~115 on a tall rail) rebuilt its label through `t` (Leo, 2026-11-04: "hovering across the session rail gets
+/// a bit laggy ... it needs to get faster"). Unchanged place, count and mark keep it; a language change starts over.
 class TickListMemory {
   private translator: unknown = undefined;
   private labels = new WeakMap<MinimapTickRow, { index: number; count: number; marked: boolean; label: string }>();
