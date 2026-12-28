@@ -118,7 +118,7 @@ fn get_bounded(
         builder = builder.redirect(reqwest::redirect::Policy::none());
     }
     let client = builder.build().map_err(|error| format!("http client: {error}"))?;
-    runtime.block_on(async {
+    crate::block_on::run(&runtime, async {
         let mut response = client.get(url).send().await.map_err(|error| error.to_string())?;
         let status = response.status();
         if status == reqwest::StatusCode::NOT_FOUND || status == reqwest::StatusCode::GONE {

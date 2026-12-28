@@ -1,6 +1,7 @@
 //! The detached warm-call transport. The resident zsh forks a subshell per
 //! call, so shell state stays isolated without execing another interpreter.
 
+use crate::block_on::BlockOnErased as _;
 use cmux_process::{Child, Command, Stdio};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -111,7 +112,7 @@ pub(crate) fn subcommand(args: &[OsString]) -> Option<anyhow::Result<()>> {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .and_then(|runtime| runtime.block_on(serve()))
+                .and_then(|runtime| runtime.block_on_erased(serve()))
                 .map_err(Into::into),
         ),
         _ => None,

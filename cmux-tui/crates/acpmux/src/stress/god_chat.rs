@@ -26,6 +26,7 @@
 //! Every line it prints starts `STRESS`.
 
 use super::*;
+use crate::block_on::BlockOnErased as _;
 use crate::config::{Config, StoreMode};
 use crate::hub::Hub;
 use crate::rpc::Message;
@@ -287,7 +288,7 @@ fn costs(bytes: u64) -> Costs {
     let log_mb = log_bytes as f64 / (1 << 20) as f64;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let mut costs = runtime.block_on(async {
+    let mut costs = runtime.block_on_erased(async {
         // Restart: the store opened again and the daemon's hub over it, its restore included.
         let (anon_before, file_before) = rss_split();
         let (read, wall) = (process_read(), Instant::now());
@@ -460,7 +461,7 @@ fn costs(bytes: u64) -> Costs {
     // hold the event journal): whether the start read repeats on every start or is paid once.
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    runtime.block_on(async {
+    runtime.block_on_erased(async {
         let read = process_read();
         let cfg = config();
         match crate::store::open(&cfg.store, home.path()) {

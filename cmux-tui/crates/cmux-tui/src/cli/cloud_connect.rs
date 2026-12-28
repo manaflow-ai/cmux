@@ -10,6 +10,7 @@
 //! signs in in the browser (`chatgpt.begin`, then `chatgpt.wait` until done, `chatgpt.cancel` on
 //! Ctrl-C or the timeout). Contract: `docs/model-connections.md`.
 
+use crate::block_on::BlockOnErased as _;
 use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -561,7 +562,7 @@ fn openrouter_login(io: &Io<'_>, notice: &mut dyn FnMut(&Value)) -> Result<Value
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
-    let key = runtime.block_on(async {
+    let key = runtime.block_on_erased(async {
         tokio::select! {
             _ = tokio::signal::ctrl_c() => Err("OpenRouter sign-in cancelled"),
             result = acpmux::openrouter_login(|url| {
@@ -731,7 +732,7 @@ impl LiveDaemon {
             .build()
             .map_err(|error| error.to_string())?;
         let client = runtime
-            .block_on(async {
+            .block_on_erased(async {
                 match socket {
                     Some(path) => acpmux::client::Client::connect(path).await,
                     None => acpmux::deliver::connect().await,
@@ -745,12 +746,12 @@ impl LiveDaemon {
 impl Daemon for LiveDaemon {
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         self.runtime
-            .block_on(self.client.request(method, params))
+            .block_on_erased(self.client.request(method, params))
             .map_err(|error| format!("{error:#}"))
     }
 
     fn call_or_interrupt(&self, method: &str, params: Value) -> Result<Option<Value>, String> {
-        self.runtime.block_on(async {
+        self.runtime.block_on_erased(async {
             tokio::select! {
                 reply = self.client.request(method, params) => reply.map(Some).map_err(|error| format!("{error:#}")),
                 _ = tokio::signal::ctrl_c() => Ok(None),
