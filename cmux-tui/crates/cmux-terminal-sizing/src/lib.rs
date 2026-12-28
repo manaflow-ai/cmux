@@ -15,7 +15,9 @@
 //! (`cmux-tui-core::sizing_policy` re-exports it) and the iOS and Android
 //! core (`cmux-mobile-core`, bound by `cmux-mobile-ffi`).
 
+use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::fmt;
 
 pub mod claim;
 
@@ -110,7 +112,21 @@ impl TerminalDeviceKind {
 
 impl<'de> Deserialize<'de> for TerminalDeviceKind {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::parse(&String::deserialize(deserializer)?))
+        struct KindVisitor;
+
+        impl Visitor<'_> for KindVisitor {
+            type Value = TerminalDeviceKind;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a terminal device kind string")
+            }
+
+            fn visit_str<E: de::Error>(self, raw: &str) -> Result<TerminalDeviceKind, E> {
+                Ok(TerminalDeviceKind::parse(raw))
+            }
+        }
+
+        deserializer.deserialize_str(KindVisitor)
     }
 }
 
@@ -152,25 +168,79 @@ impl TerminalSizingParticipant {
     /// `<user_id or anon:id>/<device_kind>/<device_id>`, or the legacy
     /// `<user_id or anon:id>/<device_kind>` when the device has no id.
     pub fn priority_key(&self) -> String {
-        match self.device_id.as_deref().filter(|id| !id.is_empty()) {
-            Some(device) => format!("{}/{device}", self.legacy_priority_key()),
-            None => self.legacy_priority_key(),
+        let kind = self.device_kind.as_str();
+        let device = self.device_id.as_deref().filter(|id| !id.is_empty());
+        let prefix_len = match &self.user_id {
+            Some(user) => user.len(),
+            None => 5 + self.id.len(),
+        };
+        let total = prefix_len + 1 + kind.len() + device.map_or(0, |d| 1 + d.len());
+        let mut out = String::with_capacity(total);
+        match &self.user_id {
+            Some(user) => out.push_str(user),
+            None => {
+                out.push_str("anon:");
+                out.push_str(&self.id);
+            }
         }
+        out.push('/');
+        out.push_str(kind);
+        if let Some(device) = device {
+            out.push('/');
+            out.push_str(device);
+        }
+        out
     }
 
     /// The two-segment key older policies stored. A policy entry in this form
     /// matches every device of that kind for that user.
     pub fn legacy_priority_key(&self) -> String {
+        let kind = self.device_kind.as_str();
+        let prefix_len = match &self.user_id {
+            Some(user) => user.len(),
+            None => 5 + self.id.len(),
+        };
+        let mut out = String::with_capacity(prefix_len + 1 + kind.len());
         match &self.user_id {
-            Some(user) => format!("{user}/{}", self.device_kind.as_str()),
-            None => format!("anon:{}/{}", self.id, self.device_kind.as_str()),
+            Some(user) => out.push_str(user),
+            None => {
+                out.push_str("anon:");
+                out.push_str(&self.id);
+            }
         }
+        out.push('/');
+        out.push_str(kind);
+        out
     }
 
     /// Whether a priority list entry names this participant: its own key, or
     /// the legacy key of its user and device kind.
     pub fn matches_priority_key(&self, key: &str) -> bool {
-        key == self.priority_key() || key == self.legacy_priority_key()
+        let rest = match &self.user_id {
+            Some(user) => match key.strip_prefix(user.as_str()) {
+                Some(rest) => rest,
+                None => return false,
+            },
+            None => {
+                match key.strip_prefix("anon:").and_then(|s| s.strip_prefix(self.id.as_str())) {
+                    Some(rest) => rest,
+                    None => return false,
+                }
+            }
+        };
+        let Some(rest) = rest.strip_prefix('/') else {
+            return false;
+        };
+        let Some(rest) = rest.strip_prefix(self.device_kind.as_str()) else {
+            return false;
+        };
+        if rest.is_empty() {
+            return true;
+        }
+        self.device_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .is_some_and(|device| rest.strip_prefix('/') == Some(device))
     }
 }
 
@@ -381,7 +451,11 @@ impl TerminalSizingEngine {
         let activity = if participant.device_kind.is_handheld() { 0 } else { self.activity_clock };
         let entry = Entry { participant, activity };
         match self.index(&entry.participant.id) {
-            Some(index) => self.entries[index] = entry,
+            Some(index) => {
+                if let Some(slot) = self.entries.get_mut(index) {
+                    *slot = entry;
+                }
+            }
             None => self.entries.push(entry),
         }
         self.publish()
@@ -395,25 +469,43 @@ impl TerminalSizingEngine {
 
     pub fn report(&mut self, id: &str, viewport: TerminalGridSize) -> bool {
         let Some(index) = self.index(id) else { return false };
-        self.entries[index].participant.viewport = Some(viewport.clamped());
+        let clamped = Some(viewport.clamped());
+        let Some(entry) = self.entries.get_mut(index) else { return false };
+        if entry.participant.viewport == clamped {
+            return false;
+        }
+        entry.participant.viewport = clamped;
         self.publish()
     }
 
     /// Explicit focus-click or keyboard, paste or mouse input. Never hover.
     pub fn note_activity(&mut self, id: &str) -> bool {
         let Some(index) = self.index(id) else { return false };
+        let already_sole_latest = self.sole_latest() == Some(id);
         self.activity_clock += 1;
-        self.entries[index].activity = self.activity_clock;
+        if let Some(entry) = self.entries.get_mut(index) {
+            entry.activity = self.activity_clock;
+        }
+        if already_sole_latest {
+            return false;
+        }
         self.publish()
     }
 
     pub fn set_counts_override(&mut self, id: &str, value: Option<bool>) -> bool {
         let Some(index) = self.index(id) else { return false };
-        self.entries[index].participant.counts_override = value;
+        let Some(entry) = self.entries.get_mut(index) else { return false };
+        if entry.participant.counts_override == value {
+            return false;
+        }
+        entry.participant.counts_override = value;
         self.publish()
     }
 
     pub fn set_policy(&mut self, policy: TerminalSizingPolicy) -> bool {
+        if self.policy == policy {
+            return false;
+        }
         self.policy = policy;
         self.publish()
     }
@@ -427,7 +519,11 @@ impl TerminalSizingEngine {
     /// its next report. Shared fixture op `clear_viewport`.
     pub fn clear_viewport(&mut self, id: &str) -> bool {
         let Some(index) = self.index(id) else { return false };
-        self.entries[index].participant.viewport = None;
+        let Some(entry) = self.entries.get_mut(index) else { return false };
+        if entry.participant.viewport.is_none() {
+            return false;
+        }
+        entry.participant.viewport = None;
         self.publish()
     }
 
@@ -435,7 +531,17 @@ impl TerminalSizingEngine {
     /// viewport and counts override.
     pub fn update_identity(&mut self, identity: &TerminalSizingParticipant) -> bool {
         let Some(index) = self.index(&identity.id) else { return false };
-        let participant = &mut self.entries[index].participant;
+        let Some(entry) = self.entries.get_mut(index) else { return false };
+        let participant = &mut entry.participant;
+        if participant.user_id == identity.user_id
+            && participant.display_name == identity.display_name
+            && participant.device_kind == identity.device_kind
+            && participant.device_name == identity.device_name
+            && participant.device_id == identity.device_id
+            && participant.via == identity.via
+        {
+            return false;
+        }
         participant.user_id = identity.user_id.clone();
         participant.display_name = identity.display_name.clone();
         participant.device_kind = identity.device_kind;
@@ -539,76 +645,68 @@ impl TerminalSizingEngine {
         // (activity 0): the later entry wins. `max_by_key` keeps the last
         // maximum; an attach again replaces its entry in place, so it keeps its
         // place. The Swift twin breaks ties the same way.
-        fn newest<'a>(list: impl Iterator<Item = &'a &'a Entry>) -> &'a Entry {
-            // crash-allow: callers pass a non-empty list
-            list.max_by_key(|entry| entry.activity).expect("non-empty")
-        }
-        let single = |owner: &Entry, reason| {
-            (
-                // crash-allow: counting entries have a viewport
-                owner.participant.viewport.expect("counting"),
-                vec![owner.participant.id.clone()],
-                reason,
-            )
+        let single = |owner: Option<&Entry>, reason| match owner.and_then(|o| {
+            o.participant.viewport.map(|vp| (vp, vec![o.participant.id.clone()], reason))
+        }) {
+            Some(result) => result,
+            None => (self.held, Vec::new(), TerminalSizingReason::Held),
         };
         match self.policy.mode {
-            TerminalSizingMode::Latest | TerminalSizingMode::Fixed => {
-                single(newest(counting.iter()), TerminalSizingReason::Latest)
-            }
+            TerminalSizingMode::Latest | TerminalSizingMode::Fixed => single(
+                counting.iter().copied().max_by_key(|entry| entry.activity),
+                TerminalSizingReason::Latest,
+            ),
             TerminalSizingMode::Priority => {
                 for key in &self.policy.priority {
-                    let mut matches = counting
+                    let best = counting
                         .iter()
+                        .copied()
                         .filter(|entry| entry.participant.matches_priority_key(key))
-                        .peekable();
-                    if matches.peek().is_some() {
-                        return single(newest(matches), TerminalSizingReason::Priority);
+                        .max_by_key(|entry| entry.activity);
+                    if best.is_some() {
+                        return single(best, TerminalSizingReason::Priority);
                     }
                 }
-                single(newest(counting.iter()), TerminalSizingReason::PriorityFallback)
+                single(
+                    counting.iter().copied().max_by_key(|entry| entry.activity),
+                    TerminalSizingReason::PriorityFallback,
+                )
             }
             TerminalSizingMode::Smallest | TerminalSizingMode::Largest => {
                 let smallest = self.policy.mode == TerminalSizingMode::Smallest;
-                let viewports = counting
-                    .iter()
-                    // crash-allow: counting entries have a viewport
-                    .map(|entry| entry.participant.viewport.expect("counting"))
-                    .collect::<Vec<_>>();
-                let pick = |values: Vec<u16>| {
-                    if smallest {
-                        // crash-allow: counting is non-empty here
-                        values.into_iter().min().expect("non-empty")
-                    } else {
-                        // crash-allow: counting is non-empty here
-                        values.into_iter().max().expect("non-empty")
+                let mut cols: Option<u16> = None;
+                let mut rows: Option<u16> = None;
+                let mut handheld_floor: Option<u16> = None;
+                for &entry in counting {
+                    let Some(vp) = entry.participant.viewport else { continue };
+                    cols = Some(match cols {
+                        None => vp.cols,
+                        Some(cur) if smallest => cur.min(vp.cols),
+                        Some(cur) => cur.max(vp.cols),
+                    });
+                    rows = Some(match rows {
+                        None => vp.rows,
+                        Some(cur) if smallest => cur.min(vp.rows),
+                        Some(cur) => cur.max(vp.rows),
+                    });
+                    if smallest && entry.participant.device_kind.is_handheld() {
+                        handheld_floor =
+                            Some(handheld_floor.map_or(vp.cols, |cur| cur.min(vp.cols)));
                     }
+                }
+                let (Some(mut cols), Some(rows)) = (cols, rows) else {
+                    return (self.held, Vec::new(), TerminalSizingReason::Held);
                 };
-                let mut cols = pick(viewports.iter().map(|size| size.cols).collect());
-                let rows = pick(viewports.iter().map(|size| size.rows).collect());
-                if smallest {
-                    // The phone floor: a counting phone or tablet (one that
-                    // shows the terminal now) never gets a grid narrower than
-                    // itself; a narrower desktop view clips instead. Columns
-                    // only: a shorter desktop pane cut at the bottom would
-                    // hide the prompt and cursor rows, and a phone's rows
-                    // swing with its keyboard (docs/shared-terminal-sizing.md).
-                    if let Some(floor) = counting
-                        .iter()
-                        .filter(|entry| entry.participant.device_kind.is_handheld())
-                        .filter_map(|entry| {
-                            entry.participant.viewport.map(|viewport| viewport.cols)
-                        })
-                        .min()
-                    {
-                        cols = cols.max(floor);
-                    }
+                if let Some(floor) = handheld_floor {
+                    cols = cols.max(floor);
                 }
                 let owners = counting
                     .iter()
                     .filter(|entry| {
-                        // crash-allow: counting entries have a viewport
-                        let viewport = entry.participant.viewport.expect("counting");
-                        viewport.cols == cols || viewport.rows == rows
+                        entry
+                            .participant
+                            .viewport
+                            .is_some_and(|vp| vp.cols == cols || vp.rows == rows)
                     })
                     .map(|entry| entry.participant.id.clone())
                     .collect();
@@ -623,8 +721,23 @@ impl TerminalSizingEngine {
     }
 
     fn publish(&mut self) -> bool {
-        let counting =
-            self.entries.iter().filter(|entry| self.entry_counts(entry)).collect::<Vec<_>>();
+        let mut counting: Vec<&Entry> = Vec::with_capacity(self.entries.len());
+        let mut counts_bits = 0u64;
+        let use_bits = self.entries.len() <= 64;
+        let mut counts_vec: Vec<bool> =
+            if use_bits { Vec::new() } else { Vec::with_capacity(self.entries.len()) };
+        for (i, entry) in self.entries.iter().enumerate() {
+            let counts = self.entry_counts(entry);
+            if counts {
+                counting.push(entry);
+                if use_bits {
+                    counts_bits |= 1u64 << i;
+                }
+            }
+            if !use_bits {
+                counts_vec.push(counts);
+            }
+        }
         let (mut size, owners, reason) = self.decide(&counting);
         if reason != TerminalSizingReason::Held && reason != TerminalSizingReason::Fixed {
             let phone_wide = counting.iter().any(|entry| {
@@ -638,10 +751,18 @@ impl TerminalSizingEngine {
         let participants = self
             .entries
             .iter()
-            .map(|entry| TerminalSizingParticipantState {
-                participant: entry.participant.clone(),
-                counts: self.entry_counts(entry),
-                priority_key: entry.participant.priority_key(),
+            .enumerate()
+            .map(|(i, entry)| {
+                let counts = if use_bits {
+                    (counts_bits & (1u64 << i)) != 0
+                } else {
+                    counts_vec.get(i).copied().unwrap_or(false)
+                };
+                TerminalSizingParticipantState {
+                    participant: entry.participant.clone(),
+                    counts,
+                    priority_key: entry.participant.priority_key(),
+                }
             })
             .collect();
         let next = TerminalSizingState {
