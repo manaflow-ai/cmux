@@ -1246,6 +1246,145 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
             finally:
                 srv.close()
 
+    def test_wave8_git_sync_bench_and_prism_artifact_bin_rule_zero(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            # 1. PRISM_ARTIFACT_BIN Rule #0 Yield-If-Set in render-env + bench telemetry
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for tool in ("prism-bench", "prism-attach", "prismd", "prism-artifact"):
+                p = bin_dir / tool
+                p.write_text(f"#!/bin/sh\necho '{tool} 0.1.0 test'\n", encoding="utf-8")
+                os.chmod(p, 0o755)
+            store = root / "store"
+            (store / "trees-by-commit").mkdir(parents=True)
+            (store / "trees-by-commit" / ("a" * 40)).write_text("b" * 64 + "\n", encoding="utf-8")
+            (store / "apfs-trees").mkdir(parents=True)
+            (store / "apfs-trees" / ("b" * 64 + ".complete")).write_text("b" * 64 + "\n", encoding="utf-8")
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env_sh = subprocess.check_output(
+                    ["bash", str(SETUP_SH), "env", "--socket", sock, "--bin-dir", str(bin_dir)],
+                    text=True,
+                    timeout=10,
+                )
+                self.assertIn("PRISM_ARTIFACT_BIN", env_sh)
+                # Sourcing dropin exports PRISM_ARTIFACT_BIN when unset, yields when explicit ""
+                out_set = subprocess.check_output(
+                    ["bash", "-c", f'eval "$1"; printf "%s" "${{PRISM_ARTIFACT_BIN:-}}"', "--", env_sh],
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(root)},
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(out_set, str(bin_dir / "prism-artifact"))
+                out_yield = subprocess.check_output(
+                    ["bash", "-c", f'eval "$1"; printf "%s" "${{PRISM_ARTIFACT_BIN:-}}"', "--", env_sh],
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(root), "PRISM_ARTIFACT_BIN": ""},
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(out_yield, "")
+
+                bench_proc = subprocess.run(
+                    ["bash", str(SETUP_SH), "bench", "--bin-dir", str(bin_dir), "--store", str(store), "--socket", sock],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                self.assertEqual(bench_proc.returncode, 0, bench_proc.stderr)
+                brep = json.loads(bench_proc.stdout)
+                self.assertTrue(brep["ok"], brep)
+                self.assertEqual(brep["store"]["cached_commits"], 1)
+                self.assertEqual(brep["store"]["apfs_tree_cache_entries"], 1)
+                self.assertIsNotNone(brep["daemon"]["health_ms"])
+                self.assertIsNotNone(brep["daemon"]["ac_has_1_ms"])
+                self.assertIsNotNone(brep["daemon"]["ac_has_10_ms"])
+            finally:
+                srv.close()
+
+            # 2. cmux_prism_git_sync fast path, dirty-tree guard, and git fallback
+            repo = root / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            (repo / "f.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "v1"],
+                check=True, timeout=10,
+            )
+            sha1 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            (repo / "f.txt").write_text("v2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "v2"],
+                check=True, timeout=10,
+            )
+            sha2 = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            dest = root / "wt-sync"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "--detach", str(dest), sha1], check=True, capture_output=True)
+            (dest / "target").mkdir()
+            (dest / "target" / "a.o").write_text("keep\n", encoding="utf-8")
+
+            log_file = root / "sync.log"
+            fake_bin = root / "sync-bin"
+            fake_bin.mkdir()
+            fb = fake_bin / "prism-bench"
+            fb.write_text(
+                "#!/bin/sh\n"
+                f'echo "$*" >> "{log_file}"\n'
+                'if [ "$1" = "workspace" ]; then\n'
+                '  if [ "${FAIL_SYNC:-0}" = "1" ]; then exit 2; fi\n'
+                '  git -C "$4" checkout -q --detach "$3"\n'
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            os.chmod(fb, 0o755)
+            senv = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '/usr/bin:/bin')}", "HOME": str(root)}
+
+            p1 = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_sync --repo "{repo}" --dest "{dest}" --commit "{sha2}" --preserve target --store "{store}"',
+                ],
+                env=senv, capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p1.returncode, 0, p1.stderr)
+            self.assertIn("--git --sync --preserve target", log_file.read_text(encoding="utf-8"))
+            self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v2\n")
+            self.assertEqual((dest / "target" / "a.o").read_text(encoding="utf-8"), "keep\n")
+
+            # Dirty tracked edit refused without --force
+            (dest / "f.txt").write_text("dirty\n", encoding="utf-8")
+            p_dirty = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_sync --repo "{repo}" --dest "{dest}" --commit "{sha1}" --store "{store}"',
+                ],
+                env=senv, capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertNotEqual(p_dirty.returncode, 0)
+            (dest / "f.txt").write_text("v2\n", encoding="utf-8")
+
+            # Fallback to plain git on prism-bench failure
+            p_fb = subprocess.run(
+                [
+                    "bash", "-c",
+                    f'set -euo pipefail; source "{PRISM_ENV_SH}"; '
+                    f'cmux_prism_git_sync --repo "{repo}" --dest "{dest}" --commit "{sha1}" --store "{store}"',
+                ],
+                env=dict(senv, FAIL_SYNC="1"), capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_fb.returncode, 0, p_fb.stderr)
+            self.assertEqual((dest / "f.txt").read_text(encoding="utf-8"), "v1\n")
+
 
 if __name__ == "__main__":
     unittest.main()
