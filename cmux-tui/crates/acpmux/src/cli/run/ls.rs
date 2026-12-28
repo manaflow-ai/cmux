@@ -290,18 +290,24 @@ async fn scoped_output_with_budget(
         host,
         all,
         wide,
+        quiet,
         leads,
         archived,
         closed,
         refresh_relay_cache: _,
     } = args;
+    if quiet && json_out {
+        return Err(errors::AppError::usage("--quiet cannot be combined with --json").into());
+    }
     let tag = tag.or_else(|| settled.then(|| crate::hub::auto_settle::SETTLED_TAG.to_owned()));
     // `--closed` is `--status closed` (clap refuses the two together).
     let status = if closed { Some("closed".to_owned()) } else { status };
     let statuses = super::ls_filter::parse_status_filters(status.as_deref());
     let cwd = cwd.filter(|s| !s.trim().is_empty());
     // The leaders need every live row: the sessions that report are read with them.
-    let live = live || leads;
+    // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
+    // `--all`, `--closed`, `--archived`, or an explicit `--status` is requested.
+    let live = live || leads || (quiet && !all && status.is_none() && !closed && !archived);
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
     let machines = named_machines(&patterns, host.as_deref());
@@ -321,23 +327,24 @@ async fn scoped_output_with_budget(
         || archived;
     // The compact view: closed rows are hidden and counted, so only the live view is read and
     // the count comes from `_acpmux/status`.
-    let compact = !json_out && fields.is_none() && !filtered && !all;
+    let compact = !json_out && !quiet && fields.is_none() && !filtered && !all;
     // The text view says which peers are down; read alongside the list. A bounded compact listing
     // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
-    let mut peers = (!json_out && fields.is_none() && (budget.is_none() || compact)).then(|| {
-        let client = client.clone();
-        let budget = budget.cloned();
-        tokio::spawn(async move {
-            match budget {
-                Some(budget) => {
-                    let mut counts = json!({});
-                    counts.set(crate::rpc::LIST_COUNTS, json!(true));
-                    request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+    let mut peers = (!json_out && !quiet && fields.is_none() && (budget.is_none() || compact))
+        .then(|| {
+            let client = client.clone();
+            let budget = budget.cloned();
+            tokio::spawn(async move {
+                match budget {
+                    Some(budget) => {
+                        let mut counts = json!({});
+                        counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                        request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+                    }
+                    None => client.request(method::MUX_STATUS, json!({})).await,
                 }
-                None => client.request(method::MUX_STATUS, json!({})).await,
-            }
-        })
-    });
+            })
+        });
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
     // old for a filter sends the rows anyway, and `keeps` drops them below. A peer's name is
@@ -669,6 +676,10 @@ async fn scoped_output_with_budget(
             out.push('\n');
         }
         return Ok((out, scope));
+    }
+    if quiet {
+        out.push_str(&super::ls_filter::render_quiet(&sessions));
+        return Ok((out, None));
     }
     if leads {
         out.push_str(&super::ls_leads::render(&sessions));

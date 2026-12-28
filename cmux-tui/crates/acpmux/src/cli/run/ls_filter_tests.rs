@@ -68,3 +68,24 @@ fn closed_and_waiting_summary_predicates_handle_multi_status() {
     assert!(!only_closed_statuses(&wait_only));
     assert!(only_waiting_statuses(&wait_only));
 }
+
+#[test]
+fn quiet_session_key_emits_unambiguous_session_ids() {
+    assert_eq!(quiet_session_key(&json!({"name": "review", "sessionId": "sid-1"})), "sid-1");
+    assert_eq!(quiet_session_key(&json!({"name": "", "sessionId": "sid-2"})), "sid-2");
+    assert_eq!(
+        quiet_session_key(&json!({"name": "review", "sessionId": "sid-3", "peer": "host-a"})),
+        "host-a/sid-3"
+    );
+    assert_eq!(
+        quiet_session_key(
+            &json!({"name": "review", "sessionId": "host-a/sid-4", "peer": "host-a"})
+        ),
+        "host-a/sid-4"
+    );
+    let rendered = render_quiet(&[
+        json!({"name": "review", "sessionId": "sid-1"}),
+        json!({"name": "review", "sessionId": "sid-2", "peer": "host-a"}),
+    ]);
+    assert_eq!(rendered, "sid-1\nhost-a/sid-2\n");
+}

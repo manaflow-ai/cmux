@@ -109,44 +109,42 @@ public nonisolated struct JSONCoders {
     /// to embed inside an evaluated JavaScript string literal.
     public static func appendJSONString(_ string: String, to bytes: inout [UInt8], escapeLineSeparators: Bool = false) {
         bytes.append(0x22)
-        let utf8 = string.utf8
-        var needsEscape = false
-        for b in utf8 where b < 0x20 || b == 0x22 || b == 0x5C || (escapeLineSeparators && b == 0xE2) {
-            needsEscape = true
-            break
-        }
-        if !needsEscape {
-            bytes.append(contentsOf: utf8)
-            bytes.append(0x22)
-            return
-        }
         let hex: StaticString = "0123456789abcdef"
-        let source = Array(utf8)
-        var index = 0
-        while index < source.count {
-            let b = source[index]
-            switch b {
-            case 0x22: bytes.append(0x5C); bytes.append(0x22)
-            case 0x5C: bytes.append(0x5C); bytes.append(0x5C)
-            case 0x08: bytes.append(0x5C); bytes.append(0x62)
-            case 0x09: bytes.append(0x5C); bytes.append(0x74)
-            case 0x0A: bytes.append(0x5C); bytes.append(0x6E)
-            case 0x0C: bytes.append(0x5C); bytes.append(0x66)
-            case 0x0D: bytes.append(0x5C); bytes.append(0x72)
-            case 0x00..<0x20:
-                bytes.append(contentsOf: [0x5C, 0x75, 0x30, 0x30])
-                hex.withUTF8Buffer { h in
-                    bytes.append(h[Int(b >> 4)])
-                    bytes.append(h[Int(b & 0x0F)])
+        var copy = string
+        copy.withUTF8 { utf8 in
+            for b in utf8 {
+                if b < 0x20 || b == 0x22 || b == 0x5C || (escapeLineSeparators && b == 0xE2) {
+                    var index = 0
+                    let count = utf8.count
+                    while index < count {
+                        let c = utf8[index]
+                        switch c {
+                        case 0x22: bytes.append(0x5C); bytes.append(0x22)
+                        case 0x5C: bytes.append(0x5C); bytes.append(0x5C)
+                        case 0x08: bytes.append(0x5C); bytes.append(0x62)
+                        case 0x09: bytes.append(0x5C); bytes.append(0x74)
+                        case 0x0A: bytes.append(0x5C); bytes.append(0x6E)
+                        case 0x0C: bytes.append(0x5C); bytes.append(0x66)
+                        case 0x0D: bytes.append(0x5C); bytes.append(0x72)
+                        case 0x00..<0x20:
+                            bytes.append(contentsOf: [0x5C, 0x75, 0x30, 0x30])
+                            hex.withUTF8Buffer { h in
+                                bytes.append(h[Int(c >> 4)])
+                                bytes.append(h[Int(c & 0x0F)])
+                            }
+                        case 0xE2 where escapeLineSeparators && index + 2 < count
+                            && utf8[index + 1] == 0x80 && (utf8[index + 2] == 0xA8 || utf8[index + 2] == 0xA9):
+                            bytes.append(contentsOf: [0x5C, 0x75, 0x32, 0x30, 0x32, utf8[index + 2] == 0xA8 ? 0x38 : 0x39])
+                            index += 2
+                        default:
+                            bytes.append(c)
+                        }
+                        index += 1
+                    }
+                    return
                 }
-            case 0xE2 where escapeLineSeparators && index + 2 < source.count
-                && source[index + 1] == 0x80 && (source[index + 2] == 0xA8 || source[index + 2] == 0xA9):
-                bytes.append(contentsOf: [0x5C, 0x75, 0x32, 0x30, 0x32, source[index + 2] == 0xA8 ? 0x38 : 0x39])
-                index += 2
-            default:
-                bytes.append(b)
             }
-            index += 1
+            bytes.append(contentsOf: utf8)
         }
         bytes.append(0x22)
     }
@@ -160,16 +158,30 @@ public nonisolated struct JSONCoders {
     }
 
     /// Encodes a `[String: String]` dictionary directly into a JSON object string (UTF-8).
-    public static func jsonObjectString(_ entries: [String: String], escapeLineSeparators: Bool = false) -> String {
+    public static func jsonObjectString(
+        _ entries: [String: String],
+        sortedKeys: Bool = false,
+        escapeLineSeparators: Bool = false
+    ) -> String {
         var bytes: [UInt8] = [0x7B]
         bytes.reserveCapacity(entries.count * 32 + 2)
         var first = true
-        for (key, value) in entries {
-            if !first { bytes.append(0x2C) }
-            first = false
-            appendJSONString(key, to: &bytes, escapeLineSeparators: escapeLineSeparators)
-            bytes.append(0x3A)
-            appendJSONString(value, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+        if sortedKeys {
+            for (key, value) in entries.sorted(by: { $0.key < $1.key }) {
+                if !first { bytes.append(0x2C) }
+                first = false
+                appendJSONString(key, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+                bytes.append(0x3A)
+                appendJSONString(value, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+            }
+        } else {
+            for (key, value) in entries {
+                if !first { bytes.append(0x2C) }
+                first = false
+                appendJSONString(key, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+                bytes.append(0x3A)
+                appendJSONString(value, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+            }
         }
         bytes.append(0x7D)
         return String(decoding: bytes, as: UTF8.self)

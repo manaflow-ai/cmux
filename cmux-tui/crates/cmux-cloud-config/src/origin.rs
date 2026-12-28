@@ -15,13 +15,30 @@ pub struct Parts<'a> {
     pub fragment: Option<&'a str>,
 }
 
-/// The parts of `raw`, or `None` when it is not `scheme://…` with a valid scheme.
-pub fn parse(raw: &str) -> Option<Parts<'_>> {
+/// Borrowed parts of an absolute URL before case normalization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RawParts<'a> {
+    pub scheme: &'a str,
+    pub user: Option<&'a str>,
+    pub password: Option<&'a str>,
+    pub host: &'a str,
+    pub port: Option<&'a str>,
+    pub path: &'a str,
+    pub query: Option<&'a str>,
+    pub fragment: Option<&'a str>,
+}
+
+/// Whether `scheme` is a valid RFC 3986 URL scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`).
+pub(crate) fn is_valid_scheme(scheme: &str) -> bool {
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+/// Zero-allocation parse of `raw` into borrowed URL slices.
+pub(crate) fn parse_raw(raw: &str) -> Option<RawParts<'_>> {
     let (scheme, rest) = raw.split_once("://")?;
-    let mut chars = scheme.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    {
+    if !is_valid_scheme(scheme) {
         return None;
     }
     let (rest, fragment) = match rest.split_once('#') {
@@ -56,35 +73,43 @@ pub fn parse(raw: &str) -> Option<Parts<'_>> {
             None => (hostport, None),
         }
     };
+    Some(RawParts { scheme, user, password, host, port, path, query, fragment })
+}
+
+/// The parts of `raw`, or `None` when it is not `scheme://…` with a valid scheme.
+pub fn parse(raw: &str) -> Option<Parts<'_>> {
+    let parts = parse_raw(raw)?;
     Some(Parts {
-        scheme: scheme.to_ascii_lowercase(),
-        user,
-        password,
-        host: host.to_ascii_lowercase(),
-        port,
-        path,
-        query,
-        fragment,
+        scheme: parts.scheme.to_ascii_lowercase(),
+        user: parts.user,
+        password: parts.password,
+        host: parts.host.to_ascii_lowercase(),
+        port: parts.port,
+        path: parts.path,
+        query: parts.query,
+        fragment: parts.fragment,
     })
 }
 
 /// The lowercased host of `raw`, `None` when it has none.
 pub fn host(raw: &str) -> Option<String> {
-    parse(raw).map(|parts| parts.host).filter(|host| !host.is_empty())
+    parse_raw(raw)
+        .filter(|parts| !parts.host.is_empty())
+        .map(|parts| parts.host.to_ascii_lowercase())
 }
 
 /// Whether `raw` names this machine (or no host at all, which reaches nothing but this machine).
 pub fn is_loopback(raw: &str) -> bool {
-    match host(raw) {
+    match parse_raw(raw).map(|parts| parts.host).filter(|host| !host.is_empty()) {
         None => true,
-        Some(host) => matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1"),
+        Some(host) => host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "::1"),
     }
 }
 
 /// Whether `raw` is a bare origin: https, a host, and no credentials, port, path, query or fragment.
 pub fn is_bare_https_origin(raw: &str) -> bool {
-    parse(raw).is_some_and(|parts| {
-        parts.scheme == "https"
+    parse_raw(raw).is_some_and(|parts| {
+        parts.scheme.eq_ignore_ascii_case("https")
             && !parts.host.is_empty()
             && parts.user.is_none()
             && parts.password.is_none()

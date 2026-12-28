@@ -123,6 +123,7 @@ pub mod retry;
 pub mod run;
 pub mod run_elsewhere_carrier;
 pub mod search_all;
+pub mod search_batch;
 pub(crate) mod select;
 pub(crate) mod send_notice;
 pub use crate::sender;

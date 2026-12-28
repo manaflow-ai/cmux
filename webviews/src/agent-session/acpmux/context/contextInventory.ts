@@ -97,8 +97,13 @@ export function parseInventory(value: unknown): Inventory | undefined {
   const project = text(overrides.project);
   const providerTotalTokens = optionalCount(root.providerTotalTokens);
   const maxTokens = optionalCount(root.maxTokens);
+  const parts: InventoryPart[] = [];
+  for (let i = 0; i < root.parts.length; i += 1) {
+    const parsedPart = part(root.parts[i]);
+    if (parsedPart !== undefined) parts.push(parsedPart);
+  }
   return {
-    parts: root.parts.map(part).filter((p): p is InventoryPart => p !== undefined),
+    parts,
     totalTokens: count(root.totalTokens),
     ...(providerTotalTokens !== undefined ? { providerTotalTokens } : {}),
     cmuxTokens: count(root.cmuxTokens),
@@ -126,9 +131,27 @@ export function groupOf(part: InventoryPart): GroupId {
 /// with no text and no tokens (a server acpmux names but cannot measure) is still listed: it says
 /// what the chat was given.
 export function grouped(inventory: Inventory): { id: GroupId; parts: InventoryPart[] }[] {
-  return GROUPS.map((id) => ({ id, parts: inventory.parts.filter((p) => groupOf(p) === id) })).filter(
-    (group) => group.parts.length > 0,
-  );
+  const buckets: Record<GroupId, InventoryPart[] | undefined> = {
+    cmux: undefined,
+    harness: undefined,
+    memory: undefined,
+    mcp: undefined,
+    skill: undefined,
+  };
+  for (let i = 0; i < inventory.parts.length; i += 1) {
+    const p = inventory.parts[i]!;
+    const id = groupOf(p);
+    let list = buckets[id];
+    if (!list) buckets[id] = list = [];
+    list.push(p);
+  }
+  const out: { id: GroupId; parts: InventoryPart[] }[] = [];
+  for (let i = 0; i < GROUPS.length; i += 1) {
+    const id = GROUPS[i]!;
+    const parts = buckets[id];
+    if (parts) out.push({ id, parts });
+  }
+  return out;
 }
 
 /// What the guidance editor starts from in `scope`: that scope's saved text, else what a new chat

@@ -40,7 +40,7 @@ export function InboxView(props: FeedProps) {
   const items = allItems(groups);
   const compact = snap.route.density === "compact";
   const keys = (event: KeyboardEvent) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey) return;
     if (event.key === "ArrowDown") store.select(moveSelection(lines, shown?.id, 1));
     else if (event.key === "ArrowUp") store.select(moveSelection(lines, shown?.id, -1));
     else if (event.key === "Enter" && shown) store.open(shown.id);
@@ -97,7 +97,7 @@ function InboxHeader({ store, snap, strings, hasUnread, onListKeys }: HeaderProp
   const [menu, openMenu] = useButtonMenu();
   const connection = snap.filter.connection;
   const fieldKeys = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (plain(event) && event.key === "Escape" && snap.filter.query) {
+    if (plain(event) && !event.shiftKey && event.key === "Escape" && snap.filter.query) {
       store.setQuery("");
       event.preventDefault();
       return;

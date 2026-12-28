@@ -262,7 +262,7 @@ public final class SidebarMirror {
     /// document as shown: the ops, or the refusal's code.
     func plan(_ request: [String: Any]) -> Result<[[String: Any]], Refusal> {
         count("plan")
-        guard let body = try? JSONSerialization.data(withJSONObject: request), let answer = reply("plan", cmux_sidebar_mirror_plan, body),
+        guard let body = JSONCoders.jsonData(foundation: request, fragmentsAllowed: false), let answer = reply("plan", cmux_sidebar_mirror_plan, body),
               let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any] else {
             return .failure(Refusal(code: "unavailable"))
         }

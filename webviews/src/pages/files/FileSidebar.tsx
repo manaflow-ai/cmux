@@ -210,6 +210,7 @@ export function InlineCreatorRow({
         onBlur={() => finish(false)}
         onKeyDown={(event) => {
           if (
+            event.defaultPrevented ||
             event.nativeEvent.isComposing ||
             event.keyCode === 229 ||
             event.metaKey ||
@@ -246,7 +247,17 @@ function handleTreeKeyNavigation(
     scrollToPath(path: string): void;
   },
 ): void {
-  if (!rows.length || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (
+    !rows.length ||
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.keyCode === 229 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  ) {
+    return;
+  }
   const target = event.target as HTMLElement | null;
   if (target && /^(INPUT|TEXTAREA)$/.test(target.tagName)) return;
 
@@ -260,23 +271,27 @@ function handleTreeKeyNavigation(
 
   switch (event.key) {
     case "ArrowDown":
+      if (event.shiftKey) return;
       event.preventDefault();
       pick(rows[Math.min(rows.length - 1, curIndex + 1)] ?? rows[0]);
       return;
     case "ArrowUp":
+      if (event.shiftKey) return;
       event.preventDefault();
       pick(rows[curIndex <= 0 ? 0 : curIndex - 1]);
       return;
     case "Home":
+      if (event.shiftKey) return;
       event.preventDefault();
       pick(rows[0]);
       return;
     case "End":
+      if (event.shiftKey) return;
       event.preventDefault();
       pick(rows[rows.length - 1]);
       return;
     case "ArrowRight":
-      if (!current || current.kind !== "directory") return;
+      if (event.shiftKey || !current || current.kind !== "directory") return;
       event.preventDefault();
       if (!current.expanded) {
         callbacks.onExpand(current.path);
@@ -286,7 +301,7 @@ function handleTreeKeyNavigation(
       }
       return;
     case "ArrowLeft": {
-      if (!current) return;
+      if (event.shiftKey || !current) return;
       event.preventDefault();
       if (current.kind === "directory" && current.expanded) {
         callbacks.onCollapse(current.path);
@@ -298,7 +313,7 @@ function handleTreeKeyNavigation(
     }
     case "Enter":
     case " ":
-      if (!current) return;
+      if (event.shiftKey || !current) return;
       event.preventDefault();
       if (current.kind === "directory") callbacks.onToggle(current.path);
       else callbacks.onOpenFile(current.path);

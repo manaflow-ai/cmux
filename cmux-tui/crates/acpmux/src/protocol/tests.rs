@@ -302,3 +302,10 @@ fn protocol_abi_breaks_have_rules() {
     .unwrap_or_else(|e| panic!("acpmux ABI check: {e}"));
     assert!(outcome.ok, "{}", outcome.message);
 }
+
+#[test]
+fn packed_protocol_ir_matches_live_schemars_ir() {
+    static PACKED: cmux_embed::PackedStr =
+        cmux_embed::packed_str!(include_str!("../../spec/acpmux-protocol.json"));
+    assert_eq!(PACKED.inflate(), super::ir_text());
+}
