@@ -22,6 +22,7 @@ import time
 import urllib.parse
 import sys  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import sim_io_stage  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
 from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
@@ -104,8 +105,9 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
          f"session {at_open.get('sessionId')!r})")
 
     video = os.path.join(out, "start-on-send.mp4")
-    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    rec, rec_stage_dir, rec_stage_path = sim_io_stage.record_start(
+        simctl, udid, video, ("--codec", "h264", "--force"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(1)  # the recorder's first frame; it has no ready signal
     ok = False
     try:
@@ -159,5 +161,6 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
             rec.wait(30)
         except subprocess.TimeoutExpired:
             terminate_tree(rec)
+        sim_io_stage.record_finish(video, rec_stage_dir, rec_stage_path)
     note(f"- start-on-send: {'PASS' if ok else 'FAIL'}; video start-on-send.mp4")
     return ok

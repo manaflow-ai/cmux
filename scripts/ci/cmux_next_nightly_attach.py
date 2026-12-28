@@ -39,6 +39,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import cmux_next_pair_e2e as e2e  # noqa: E402  (the token store, the workspace, the log stream)
+import sim_io_stage  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -175,6 +176,7 @@ def main() -> int:
     (work / "side").mkdir()
     side_env = dict(os.environ, CMUX_SIDE_ROOT=str((work / "side").resolve()))
     mac_rec = phone_rec = phone_log = None
+    phone_rec_stage_dir = phone_rec_stage_path = None
     status = 1
     try:
         session = e2e.signin_session()
@@ -229,10 +231,10 @@ def main() -> int:
         prefs.parent.mkdir(parents=True, exist_ok=True)
         with open(prefs, "wb") as handle:
             plistlib.dump({"cmuxMobile.setupComplete": True}, handle)
-        phone_rec = subprocess.Popen(simctl + ["io", a.udid, "recordVideo", "--codec", "h264", "--force",
-                                               str(out / "nightly-attach.mp4")],
-                                     stdout=open(shots / "phone-rec.log", "w"), stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL, start_new_session=True)
+        phone_rec, phone_rec_stage_dir, phone_rec_stage_path = sim_io_stage.record_start(
+            simctl, a.udid, out / "nightly-attach.mp4", ("--codec", "h264", "--force"),
+            stdout=open(shots / "phone-rec.log", "w"), stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, start_new_session=True)
         lkr.wait_for(lambda: "Recording started" in (shots / "phone-rec.log").read_text(), 10, step=0.1)
         phone_log = e2e.Stream(simctl + ["spawn", a.udid, "log", "stream", "--level", "info", "--style", "compact",
                                          "--predicate", 'subsystem == "dev.cmux.mobile"'], str(shots / "phone.log"))
@@ -258,12 +260,12 @@ def main() -> int:
                     allowed.append(pressed)
                     say(f"Mac Settings > Mobile: pressed {pressed} ({time.monotonic() - t0:.0f} s)")
             say(f"phone launch {attempt}: live-terminal {outcome or 'no demo line in 150 s'}")
-            run(simctl + ["io", a.udid, "screenshot", str(shots / f"phone-{attempt}.png")])
+            sim_io_stage.screenshot(simctl, a.udid, shots / f"phone-{attempt}.png", run_fn=run)
             if outcome == "shown":
                 break
             outcome = None  # "no mac"/"no terminal" before Allow: relaunch once the Mac answered
         time.sleep(8)  # the attached terminal on both screens, for the video
-        run(simctl + ["io", a.udid, "screenshot", str(shots / "phone-attached.png")])
+        sim_io_stage.screenshot(simctl, a.udid, shots / "phone-attached.png", run_fn=run)
         receipt["steps"].append({"step": "phone", "outcome": outcome, "allowed": allowed,
                                  "seconds": round(time.monotonic() - t0, 1),
                                  "mac_shots": lkr.shoot(pid, shots, "mac-attached")})
@@ -287,6 +289,7 @@ def main() -> int:
                     proc.wait(30)
                 except subprocess.TimeoutExpired:
                     proc.terminate()
+        sim_io_stage.record_finish(out / "nightly-attach.mp4", phone_rec_stage_dir, phone_rec_stage_path)
         if phone_log:
             phone_log.stop()
         run(simctl + ["terminate", a.udid, a.bundle_id])

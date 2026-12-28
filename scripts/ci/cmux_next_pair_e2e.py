@@ -72,6 +72,7 @@ from cmux_next_cloud_pair_proof import allowlist_public_cloud_artifact, read_pro
 from cmux_next_pair_mac_order import mac_order_leg, mac_window_shot  # noqa: E402
 from cmux_next_pair_start_on_send import start_on_send_leg  # noqa: E402
 from cmux_next_pair_move import move_leg  # noqa: E402
+import sim_io_stage  # noqa: E402
 from ci_process_tree import run_bounded  # noqa: E402
 from ci_process_tree import terminate as terminate_tree  # noqa: E402
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../cmux-next'))
@@ -245,6 +246,14 @@ WEB_PANE = {
     "composer": re.compile(r"agent pane: composer drawn after (\d+) ms"),
     "failed": re.compile(r"agent pane: (page failed: .*|no composer .*)$"),
 }
+
+
+
+_sim_path_on_boot_volume = sim_io_stage.path_on_boot_volume
+_sim_io_root = sim_io_stage.sim_io_root
+_simctl_io_screenshot = sim_io_stage.screenshot
+_simctl_io_record_start = sim_io_stage.record_start
+_simctl_io_record_finish = sim_io_stage.record_finish
 
 
 def web_pane_leg(simctl, udid, bundle_id, ios_app, phone_env, phone_log, phone_shot, note):
@@ -939,7 +948,7 @@ def main():
                        env=phone_env, check=True, capture_output=True)
 
     def phone_shot(name):
-        subprocess.run(simctl + ["io", a.udid, "screenshot", os.path.join(screens, f"{name}.png")], capture_output=True)
+        _simctl_io_screenshot(simctl, a.udid, os.path.join(screens, f"{name}.png"))
         return f"screens/{name}.png"
 
     def phone_settled(timeout=20.0):
@@ -949,7 +958,7 @@ def main():
         deadline, last, same = time.monotonic() + timeout, None, 0
         try:
             while time.monotonic() < deadline:
-                subprocess.run(simctl + ["io", a.udid, "screenshot", probe], capture_output=True)
+                _simctl_io_screenshot(simctl, a.udid, probe)
                 try:
                     digest = hashlib.sha256(open(probe, "rb").read()).hexdigest()
                 except OSError:
@@ -1826,11 +1835,10 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
             subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
             if result_path and os.path.exists(result_path):
                 os.remove(result_path)
-            rec, clip = None, None
+            rec, clip, rec_stage_dir, rec_stage = None, None, None, ""
             if video and run == 1:
                 clip = os.path.join(out, f"termbench-{profile.replace('/', '-')}-{run}.mp4")
-                rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", clip],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                rec, rec_stage_dir, rec_stage = _simctl_io_record_start(simctl, udid, clip, ["--codec=h264", "--force"])
                 time.sleep(2)  # recordVideo's first frame
             since = time.monotonic()
             try:
@@ -1846,6 +1854,8 @@ def terminal_bench_leg(simctl, udid, bundle_id, phone_env, phone_log, phone_shot
                         rec.wait(30)
                     except subprocess.TimeoutExpired:
                         terminate_tree(rec)
+                    if clip:
+                        _simctl_io_record_finish(rec_stage_dir, rec_stage, clip)
             took = time.monotonic() - since
             outcome = (hit[1].group(1) + hit[1].group(2)).strip() if hit else f"no end line in {TERMBENCH_BOUND} s"
             shot = phone_shot(f"termbench-{profile.replace('/', '-')}-{run}")
@@ -2053,8 +2063,7 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
     mine = {v for v in (link_id, rest.get("sessionId")) if isinstance(v, str) and v}
 
     video = os.path.join(out, "open-live.mp4")
-    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    rec, rec_stage_dir, rec_stage = _simctl_io_record_start(simctl, udid, video, ["--codec", "h264", "--force"])
     time.sleep(1)  # the recorder's first frame; it has no ready signal
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}")
     long_prompt = "Count from 1 to 3000, one number per line, with no other text."
@@ -2114,6 +2123,7 @@ def open_live_leg(simctl, udid, bundle_id, phone_env, phone_log, rpc, out, runs,
             rec.wait(30)
         except subprocess.TimeoutExpired:
             terminate_tree(rec)
+        _simctl_io_record_finish(rec_stage_dir, rec_stage, video)
     with open(os.path.join(out, "open-live.json"), "w") as f:
         json.dump({"runs": runs, "rows": rows, "mark": "chat_latest_output_frame",
                    "duress": "each launch opens while the linked chat streams a long Claude reply "
@@ -2439,8 +2449,7 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
     note(f"- size-yield: the Mac's terminal at {mac[0]}x{mac[1]} with no phone on it "
          f"({held[0]}x{held[1]} with the earlier legs' phone still open)")
     video = os.path.join(out, "size-yield.mp4")
-    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    rec, rec_stage_dir, rec_stage = _simctl_io_record_start(simctl, udid, video, ["--codec", "h264", "--force"])
     time.sleep(1)  # the recorder's first frame; it has no ready signal
     rows, ok = [], True
     env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link}")
@@ -2501,6 +2510,7 @@ def size_yield_leg(simctl, udid, bundle_id, phone_env, rpc, out, phone_shot, not
             rec.wait(30)
         except subprocess.TimeoutExpired:
             terminate_tree(rec)
+        _simctl_io_record_finish(rec_stage_dir, rec_stage, video)
     with open(os.path.join(out, "size-yield.json"), "w") as f:
         json.dump({"bound_s": SIZE_YIELD_BOUND, "rows": rows}, f, indent=1)
     note("- size-yield: video size-yield.mp4, numbers size-yield.json")
@@ -2671,7 +2681,7 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     if samples and ok:
         shot = phone_shot("theme-file-phone")
         bmp = os.path.join(out, "theme-file-phone.bmp")
-        subprocess.run(simctl + ["io", udid, "screenshot", "--type=bmp", bmp], capture_output=True)
+        _simctl_io_screenshot(simctl, udid, bmp, extra=("--type=bmp",))
         share = terminal_share(bmp, [hexes[current], hexes[1 - current]]) if os.path.isfile(bmp) else None
         if os.path.isfile(bmp):
             os.unlink(bmp)
@@ -2841,8 +2851,9 @@ def reconnect_after_drop(app, drops, simctl, udid, out, status, phone_log, phone
     the Mac lists the phone connected again and, if the phone began a new dial during the drop, that dial
     reached a fresh mark (CONNECT_FRESH). simctl records the phone's screen for the whole leg."""
     video = os.path.join(out, "reconnect-after-drop.mp4")
-    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    rec, rec_stage_dir, rec_stage_path = _simctl_io_record_start(
+        simctl, udid, video, ("--codec=h264", "--force"),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(2)  # recordVideo's first frame
     ok_all = True
     try:
@@ -2887,6 +2898,7 @@ def reconnect_after_drop(app, drops, simctl, udid, out, status, phone_log, phone
             rec.wait(30)
         except subprocess.TimeoutExpired:
             terminate_tree(rec)
+        _simctl_io_record_finish(video, rec_stage_dir, rec_stage_path)
     note(f"- reconnect recording: {os.path.basename(video) if os.path.exists(video) else 'none (recordVideo failed)'}")
     return ok_all
 
@@ -3067,10 +3079,11 @@ def flap_leg(app, spec, simctl, udid, bundle_id, out, status, phone_log, phone_s
     code, enabled = pf("-E")
     token = next((line.split(":", 1)[1].strip() for line in enabled.splitlines() if line.startswith("Token")), None)
     video = os.path.join(out, "flaps.mp4")
-    rec = None
+    rec = rec_stage_dir = rec_stage_path = None
     if not duration:  # 30 min of video would outgrow the evidence zip
-        rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        rec, rec_stage_dir, rec_stage_path = _simctl_io_record_start(
+            simctl, udid, video, ("--codec=h264", "--force"),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(2)
     note(f"| flip | mode | dwell s | Mac saw phone drop | phone redials (transport) | escaped to | reattach s | "
          f"handshake answers lost/sent | result |")
@@ -3166,6 +3179,7 @@ def flap_leg(app, spec, simctl, udid, bundle_id, out, status, phone_log, phone_s
                 rec.wait(30)
             except subprocess.TimeoutExpired:
                 terminate_tree(rec)
+            _simctl_io_record_finish(video, rec_stage_dir, rec_stage_path)
         _, left = pf("-a", FLAP_ANCHOR, "-s", "rules")
         report["teardown"] = {"anchor_rules_left": left, "token_released": bool(token)}
         save()

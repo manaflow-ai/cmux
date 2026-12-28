@@ -53,5 +53,185 @@ class SimSetVolumeTests(unittest.TestCase):
         self.assertIn('rm -rf "$sims"', script[script.index("cleanup() {"):])
 
 
+
+
+def io_stage_block() -> str:
+    text = SCRIPT.read_text(encoding="utf-8")
+    return text[text.index("# --- sim_io_stage"):text.index("# --- end sim_io_stage")]
+
+
+class SimIOStageTests(unittest.TestCase):
+    def run_simctl_io(self, dest_mount, tmpdir_mount="/System/Volumes/Data", set_root_env=True, extra_flags=""):
+        tmp = tempfile.mkdtemp(prefix="cmux-sim-io-test-")
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        fake_bin = Path(tmp) / "bin"
+        fake_bin.mkdir()
+        boot_stage = Path(tmp) / "boot-stage"
+        boot_stage.mkdir()
+        ext_out = Path(tmp) / "ext-out"
+        ext_out.mkdir()
+        dest = ext_out / "screens" / "launch.png"
+        xcrun_log = Path(tmp) / "xcrun.log"
+
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fake_df = fake_bin / "df"
+        fake_df.write_text(
+            "#!/usr/bin/env bash\n"
+            "p=\"${@: -1}\"\n"
+            "echo 'Filesystem 512-blocks Used Available Capacity Mounted on'\n"
+            "case \"$p\" in\n"
+            f"  \"{ext_out}\"*)\n"
+            f"    echo '/dev/disk5s1 100 50 50 50% {dest_mount}' ;;\n"
+            f"  \"{boot_stage}\"*)\n"
+            "    echo '/dev/disk3s5 100 50 50 50% /System/Volumes/Data' ;;\n"
+            f"  \"{Path(tmp) / 'fake-tmp'}\"*)\n"
+            f"    echo '/dev/disk5s1 100 50 50 50% {tmpdir_mount}' ;;\n"
+            "  /tmp|/tmp/*|/private/tmp|/private/tmp/*)\n"
+            "    echo '/dev/disk3s5 100 50 50 50% /System/Volumes/Data' ;;\n"
+            "  *)\n"
+            f"    echo '/dev/disk5s1 100 50 50 50% {tmpdir_mount}' ;;\n"
+            "esac\n",
+            encoding="utf-8",
+        )
+        fake_df.chmod(0o755)
+
+        fake_xcrun = fake_bin / "xcrun"
+        fake_xcrun.write_text(
+            "#!/usr/bin/env bash\n"
+            f"echo \"$*\" >> \"{xcrun_log}\"\n"
+            "out=\"${@: -1}\"\n"
+            "case \"$out\" in\n"
+            f"  \"{ext_out}\"*)\n"
+            f"    if [[ \"{dest_mount}\" != \"/\" && \"{dest_mount}\" != \"/System/Volumes/Data\" ]]; then\n"
+            "      echo 'Underlying error (domain=NSPOSIXErrorDomain, code=1): Operation not permitted' >&2\n"
+            "      exit 1\n"
+            "    fi\n"
+            "    ;;\n"
+            "esac\n"
+            "python3 -c 'import sys; open(sys.argv[1], \"wb\").write(b\"\\x89PNG\\r\\n\\x1a\\nFAKE\")' \"$out\"\n",
+            encoding="utf-8",
+        )
+        fake_xcrun.chmod(0o755)
+
+        fake_tmp = Path(tmp) / "fake-tmp"
+        fake_tmp.mkdir()
+        harness = Path(tmp) / "h.sh"
+        harness.write_text(
+            "set -euo pipefail\n"
+            'sims="/tmp/fake-sims"\n'
+            + io_stage_block()
+            + f'\nsimctl io TEST-UDID screenshot {extra_flags}"$1"\n',
+            encoding="utf-8",
+        )
+        env = {
+            **os.environ,
+            "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+            "TMPDIR": str(fake_tmp),
+        }
+        if set_root_env:
+            env["CMUX_CI_SIM_SET_ROOT"] = str(boot_stage)
+        else:
+            env.pop("CMUX_CI_SIM_SET_ROOT", None)
+        r = subprocess.run(["bash", str(harness), str(dest)], env=env, text=True, capture_output=True, timeout=20)
+        return r, dest, boot_stage, xcrun_log.read_text(encoding="utf-8") if xcrun_log.exists() else ""
+
+    def test_off_boot_screenshot_stages_on_boot_volume_and_moves(self):
+        r, dest, boot_stage, calls = self.run_simctl_io("/Volumes/ephemeral0", tmpdir_mount="/Volumes/ephemeral0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(dest.is_file(), "staged screenshot must be moved to dest")
+        self.assertTrue(dest.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIn(str(boot_stage) + "/cmux-sim-io.", calls)
+        self.assertIn("capture.png", calls)
+        self.assertNotIn(str(dest), calls, "xcrun simctl must never receive off-boot dest path")
+        # Both sim_display probe and screenshot staging dir must be cleaned up.
+        self.assertEqual(list(boot_stage.iterdir()), [])
+
+    def test_boot_volume_screenshot_writes_directly(self):
+        r, dest, boot_stage, calls = self.run_simctl_io("/System/Volumes/Data")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(dest.is_file())
+        self.assertIn(str(dest), calls)
+        self.assertNotIn("cmux-sim-io.", calls)
+
+    def test_record_video_sites_stage_on_off_boot_and_cleanup_removes_stage_dirs(self):
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("rec_stage_dir", script)
+        self.assertIn("ui_video_stage_dir", script)
+        cleanup = script[script.index("cleanup() {"):]
+        self.assertIn('rm -rf "$rec_stage_dir"', cleanup)
+        self.assertIn('rm -rf "$ui_video_stage_dir"', cleanup)
+
+    def test_python_sim_io_stage_screenshot_and_record_video(self):
+        import sys
+        if str(SCRIPT.parent) not in sys.path:
+            sys.path.insert(0, str(SCRIPT.parent))
+        import sim_io_stage
+
+        tmp = tempfile.mkdtemp(prefix="cmux-py-sim-io-")
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        boot_stage = Path(tmp) / "boot-stage"
+        boot_stage.mkdir()
+        shot_dest = Path(tmp) / "ext" / "shot.png"
+        vid_dest = Path(tmp) / "ext" / "rec.mp4"
+        seen = []
+
+        orig_boot = sim_io_stage.path_on_boot_volume
+        orig_popen = sim_io_stage.subprocess.Popen
+        orig_env = os.environ.get("CMUX_CI_SIM_SET_ROOT")
+        os.environ["CMUX_CI_SIM_SET_ROOT"] = str(boot_stage)
+        try:
+            sim_io_stage.path_on_boot_volume = lambda p: str(p).startswith(str(boot_stage))
+
+            def fake_run(cmd):
+                seen.append(cmd)
+                Path(cmd[-1]).write_bytes(b"\x89PNG\r\n\x1a\nPAIR")
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            res = sim_io_stage.screenshot(["xcrun", "simctl", "--set", "/s"], "UDID1", shot_dest, run_fn=fake_run)
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(shot_dest.read_bytes(), b"\x89PNG\r\n\x1a\nPAIR")
+            self.assertEqual(len(seen), 1)
+            self.assertTrue(seen[0][-1].startswith(str(boot_stage) + "/cmux-sim-io-"), seen[0])
+            self.assertTrue(seen[0][-1].endswith(".png"), seen[0])
+            self.assertEqual(list(boot_stage.iterdir()), [])
+
+            rec_cmds = []
+
+            class FakeProc:
+                def __init__(self, cmd, **kwargs):
+                    rec_cmds.append(cmd)
+                    Path(cmd[-1]).write_bytes(b"ftypmp42FAKE")
+
+            sim_io_stage.subprocess.Popen = FakeProc
+            proc, stage_dir, stage_path = sim_io_stage.record_start(
+                ["xcrun", "simctl", "--set", "/s"], "UDID1", vid_dest, ("--codec", "h264", "--force")
+            )
+            self.assertIsNotNone(stage_dir)
+            self.assertTrue(stage_path.startswith(str(boot_stage) + "/cmux-sim-rec-"), stage_path)
+            self.assertTrue(rec_cmds[0][-1] == stage_path)
+            sim_io_stage.record_finish(vid_dest, stage_dir, stage_path)
+            self.assertEqual(vid_dest.read_bytes(), b"ftypmp42FAKE")
+            self.assertEqual(list(boot_stage.iterdir()), [])
+        finally:
+            sim_io_stage.path_on_boot_volume = orig_boot
+            sim_io_stage.subprocess.Popen = orig_popen
+            if orig_env is None:
+                os.environ.pop("CMUX_CI_SIM_SET_ROOT", None)
+            else:
+                os.environ["CMUX_CI_SIM_SET_ROOT"] = orig_env
+
+    def test_all_ci_python_simctl_io_callers_use_sim_io_stage(self):
+        for name in (
+            "cmux_next_pair_e2e.py",
+            "cmux_next_pair_start_on_send.py",
+            "cmux_next_nightly_attach.py",
+            "cmux_next_screen_sharing_proof.py",
+        ):
+            src = (SCRIPT.parent / name).read_text(encoding="utf-8")
+            self.assertIn("import sim_io_stage", src, name)
+            self.assertNotIn('"recordVideo"', src, f"{name} should route recordVideo through sim_io_stage")
+            self.assertNotIn('"screenshot"', src, f"{name} should route screenshot through sim_io_stage")
+
+
 if __name__ == "__main__":
     unittest.main()

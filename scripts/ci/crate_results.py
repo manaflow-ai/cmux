@@ -67,9 +67,31 @@ SHARED = (
     "scripts/ci/cmux-next-daemon-test-packages.sh", "scripts/cmux-next/cargo-locks.py", "scripts/ci/crate_results.py",
     "scripts/ci/result_key.py",
 )
+RUNTIME_DEP_SECTIONS = ("dependencies", "build-dependencies")
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
+TARGET_EXCLUDED_DIRS = ("benches/", "examples/")
+DEP_EXCLUDED_DIRS = ("tests/", "benches/", "examples/")
+INNER_CFG_TEST_RE = re.compile(
+    r"\A(?:\s*(?://[^\n]*\n|/\*.*?\*/))*\s*#!\[cfg\((?:test|all\(test\b[^)]*\))\)\]",
+    re.S,
+)
+ATTR_MOD_RE = re.compile(
+    r"((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;",
+    re.S,
+)
+CFG_TEST_ATTR_RE = re.compile(r"#\[cfg\((?:test|all\(test\b[^)]*\))\)\]")
+PATH_ATTR_RE = re.compile(r'#\[path\s*=\s*"([^"\\\n]+)"\]')
+INCLUDE_MACRO_RE = re.compile(r'\binclude(?:_str|_bytes)?!\s*\(\s*"([^"\\\n]+)"\s*\)')
 LITERAL = re.compile(rb'"([^"\\\n]{1,240})"')
 CLIMB = re.compile(r"\.\.(?:/\.\.)*/?")
+# Bare ".." / "../" directly in a string predicate, comparison, or match pattern (e.g.
+# `!matches!(name, "." | "..")` or `file.strip_prefix("../")`) is string inspection, not a
+# relative path climb against another literal in the file.
+NON_PATH_CLIMB_BEFORE_RE = re.compile(
+    rb'(?:\.(?:strip_prefix|strip_suffix|starts_with|ends_with|contains|find|rfind|trim_start_matches|trim_end_matches)\s*\(\s*$'
+    rb'|(?:==|!=|\|)\s*$'
+    rb'|\bmatches!\s*\([^;\n)]*,\s*$)'
+)
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 RUNNING_RE = re.compile(
     r"^\s*Running\s+(?:(unittests)\s+)?(\S+)\s+\([^)]*/deps/([A-Za-z0-9_-]+)-[0-9a-f]{8,}(?:\.exe)?\)\s*$"
@@ -103,12 +125,13 @@ def manifest(read: Reader, folder: str) -> dict | None:
         return None
 
 
-def path_deps(folder: str, doc: dict, workspace_paths: dict[str, str]) -> set[str]:
-    """The folders of a package's path dependencies, every kind and every target."""
-    tables = [doc.get(s, {}) for s in DEP_SECTIONS]
+def path_deps(folder: str, doc: dict, workspace_paths: dict[str, str], *, include_dev: bool = True) -> set[str]:
+    """The folders of a package's path dependencies (every target; dev-dependencies only when include_dev=True)."""
+    sections = DEP_SECTIONS if include_dev else RUNTIME_DEP_SECTIONS
+    tables = [doc.get(s, {}) for s in sections]
     for spec in (doc.get("target") or {}).values():
         if isinstance(spec, dict):
-            tables += [spec.get(s, {}) for s in DEP_SECTIONS]
+            tables += [spec.get(s, {}) for s in sections]
     found = set()
     for table in tables:
         if not isinstance(table, dict):
@@ -150,6 +173,7 @@ class Workspace:
         self.docs: dict[str, dict] = {}  # package folder -> its manifest
         self.names: dict[str, str] = {}  # package name -> folder
         self.deps: dict[str, set[str]] = {}
+        self.runtime_deps: dict[str, set[str]] = {}
         todo = [p for m in ws.get("members", []) if (p := norm(posixpath.join(WORKSPACE, m))) is not None]
         if "package" in root:
             todo.append(WORKSPACE)
@@ -165,7 +189,8 @@ class Workspace:
             name = doc["package"].get("name")
             if isinstance(name, str):
                 self.names.setdefault(name, folder)
-            self.deps[folder] = path_deps(folder, doc, self.workspace_paths)
+            self.deps[folder] = path_deps(folder, doc, self.workspace_paths, include_dev=True)
+            self.runtime_deps[folder] = path_deps(folder, doc, self.workspace_paths, include_dev=False)
             todo += sorted(self.deps[folder])
         # Each tracked file belongs to the deepest package folder that holds it.
         self.owned: dict[str, list[str]] = {f: [] for f in self.docs}
@@ -182,17 +207,175 @@ class Workspace:
                 self.under.setdefault(path.rsplit("/", i)[0], []).append(path)
         self.dirs = self.under.keys()
         self._escapes: dict[str, list[str]] = {}
+        self._dep_cfg_test: dict[str, tuple[set[str], set[tuple[str, str]], set[str]]] = {}
         self.gone: set[str] = set()  # deleted paths `reaches` lets a `../` name resolve to
 
     def closure(self, folder: str) -> list[str]:
-        seen, todo = set(), [folder]
+        """Target crate plus transitive path dependencies.
+
+        The target crate itself includes its dependencies, build-dependencies, and dev-dependencies;
+        transitive dependencies follow only dependencies and build-dependencies (Cargo never builds
+        a dependency crate's dev-dependencies).
+        """
+        if folder not in self.docs:
+            return []
+        seen = {folder}
+        todo = list(self.deps[folder])
         while todo:
             f = todo.pop()
             if f in seen or f not in self.docs:
                 continue
             seen.add(f)
-            todo += self.deps[f]
+            todo += self.runtime_deps[f]
         return sorted(seen)
+
+    def _dep_bin_rel(self, dep_folder: str, rel: str) -> bool:
+        """True when `rel` is a default binary target (src/main.rs or src/bin/**) of a library dependency."""
+        if not (rel == "src/main.rs" or rel.startswith("src/bin/")):
+            return False
+        if not self.has_lib(dep_folder):
+            return False
+        doc = self.docs.get(dep_folder, {})
+        lib_cfg = doc.get("lib")
+        lib_rel = (lib_cfg.get("path", "src/lib.rs") if isinstance(lib_cfg, dict) else "src/lib.rs")
+        lib_rel = lib_rel.replace("\\", "/").removeprefix("./")
+        if rel == lib_rel:
+            return False
+        pkg_build = (doc.get("package") or {}).get("build")
+        if isinstance(pkg_build, str) and rel == pkg_build.replace("\\", "/").removeprefix("./"):
+            return False
+        return True
+
+    def _dep_cfg_test_info(self, dep_folder: str) -> tuple[set[str], set[tuple[str, str]], set[str]]:
+        """Fail-closed (proven_files, proven_mods, ungated_files) under dep_folder/src/ never compiled for a lib dep.
+
+        Propagates to fixed point across `#[cfg(test)]`, `#[path = "..."] mod ...;`, and default binary targets
+        (`src/main.rs`, `src/bin/**` when the dependency has a `[lib]`). Any ungated `mod` or `include!` from a
+        live file keeps the target included.
+        """
+        cached = self._dep_cfg_test.get(dep_folder)
+        if cached is not None:
+            return cached
+        prefix = f"{dep_folder}/src/"
+        src_rs = [p for p in self.owned.get(dep_folder, ()) if p.startswith(prefix) and p.endswith(".rs")]
+        inner_cfg: set[str] = set()
+        bin_files: set[str] = set()
+        edges: dict[str, list[tuple[bool, str, object]]] = {}
+        for p in src_rs:
+            rel = p[len(dep_folder) + 1:]
+            if self._dep_bin_rel(dep_folder, rel):
+                bin_files.add(p)
+            raw = self.read(p)
+            if raw is None:
+                continue
+            txt = raw.decode("utf-8", "replace")
+            if INNER_CFG_TEST_RE.match(txt):
+                inner_cfg.add(p)
+            base = posixpath.basename(p)
+            d = posixpath.dirname(p)
+            child_dir = d if base in ("lib.rs", "main.rs", "mod.rs") else p[:-3]
+            file_edges: list[tuple[bool, str, object]] = []
+            for m in ATTR_MOD_RE.finditer(txt):
+                attrs, mod_name = m.group(1), m.group(2)
+                is_cfg = CFG_TEST_ATTR_RE.search(attrs) is not None
+                pm = PATH_ATTR_RE.search(attrs)
+                if pm:
+                    rel_t = pm.group(1).replace("\\", "/")
+                    t1 = norm(posixpath.join(d, rel_t))
+                    t2 = norm(posixpath.join(child_dir, rel_t)) if child_dir != d else None
+                    added = False
+                    for t in (t1, t2):
+                        if t and t in self.files:
+                            file_edges.append((is_cfg, "file", t))
+                            added = True
+                    if not added and t1:
+                        file_edges.append((is_cfg, "file", t1))
+                else:
+                    file_edges.append((is_cfg, "mod", (child_dir, mod_name)))
+            for im in INCLUDE_MACRO_RE.finditer(txt):
+                t = norm(posixpath.join(d, im.group(1).replace("\\", "/")))
+                if t:
+                    file_edges.append((False, "file", t))
+            edges[p] = file_edges
+
+        def matches_proven(path: str, p_files: set[str], p_mods: set[tuple[str, str]]) -> bool:
+            if path in p_files:
+                return True
+            if not p_mods:
+                return False
+            cur = path
+            while cur.startswith(prefix):
+                dd = posixpath.dirname(cur)
+                stem = posixpath.basename(cur)
+                mname = stem[:-3] if (cur == path and stem.endswith(".rs")) else stem
+                if (dd, mname) in p_mods:
+                    return True
+                cur = dd
+            return False
+
+        proven_files: set[str] = set(inner_cfg) | set(bin_files)
+        proven_mods: set[tuple[str, str]] = set()
+        ungated_files: set[str] = set()
+        while True:
+            gated_files: set[str] = set(inner_cfg) | set(bin_files)
+            ungated_files = set()
+            gated_mods: set[tuple[str, str]] = set()
+            ungated_mods: set[tuple[str, str]] = set()
+            for p, file_edges in edges.items():
+                p_dead = matches_proven(p, proven_files, proven_mods)
+                for is_cfg, kind, target in file_edges:
+                    if p_dead or is_cfg:
+                        if kind == "file":
+                            gated_files.add(target)  # type: ignore[arg-type]
+                        else:
+                            gated_mods.add(target)  # type: ignore[arg-type]
+                    else:
+                        if kind == "file":
+                            ungated_files.add(target)  # type: ignore[arg-type]
+                        else:
+                            ungated_mods.add(target)  # type: ignore[arg-type]
+            new_files = gated_files - ungated_files
+            new_mods = gated_mods - ungated_mods
+            if new_files == proven_files and new_mods == proven_mods:
+                break
+            proven_files, proven_mods = new_files, new_mods
+
+        result = (proven_files, proven_mods, ungated_files)
+        self._dep_cfg_test[dep_folder] = result
+        return result
+
+    def _is_excluded_path(self, target_folder: str, pkg_folder: str, path: str) -> bool:
+        """True when Cargo never compiles `path` while testing `target_folder`."""
+        prefix = f"{pkg_folder}/" if pkg_folder else ""
+        if prefix and not path.startswith(prefix):
+            return False
+        rel = path[len(prefix):]
+        if pkg_folder == target_folder:
+            return rel.startswith(TARGET_EXCLUDED_DIRS)
+        if rel.startswith(DEP_EXCLUDED_DIRS):
+            return True
+        src_prefix = f"{pkg_folder}/src/"
+        if not path.startswith(src_prefix):
+            return False
+        proven_files, proven_mods, ungated_files = self._dep_cfg_test_info(pkg_folder)
+        if path in proven_files:
+            return True
+        if self._dep_bin_rel(pkg_folder, rel) and path not in ungated_files:
+            return True
+        if not proven_mods:
+            return False
+        cur = path
+        while cur.startswith(src_prefix):
+            d = posixpath.dirname(cur)
+            stem = posixpath.basename(cur)
+            mod_name = stem[:-3] if (cur == path and stem.endswith(".rs")) else stem
+            if (d, mod_name) in proven_mods:
+                return True
+            cur = d
+        return False
+
+    def _relevant_owned(self, target_folder: str, pkg_folder: str) -> list[str]:
+        return [p for p in self.owned[pkg_folder] if not self._is_excluded_path(target_folder, pkg_folder, p)]
 
     def exists(self, path: str) -> bool:
         return path in self.files or path in self.dirs or path in self.gone
@@ -208,14 +391,21 @@ class Workspace:
         key = f"{oid}:{path}:{folder}"
         if key not in self._escapes:
             out = set()
-            lits = [m.group(1).decode("utf-8", "replace") for m in LITERAL.finditer(self.read(path) or b"")]
-            lits = [lit[1:] if lit.startswith("/..") else lit for lit in lits]
-            words = [lit for lit in lits if lit and not lit.startswith(("/", "..")) and " " not in lit]
+            raw = self.read(path) or b""
+            lits: list[tuple[str, int]] = []
+            for m in LITERAL.finditer(raw):
+                lit = m.group(1).decode("utf-8", "replace")
+                if lit.startswith("/.."):
+                    lit = lit[1:]
+                lits.append((lit, m.start()))
+            words = [lit for lit, _ in lits if lit and not lit.startswith(("/", "..")) and " " not in lit]
             for base in (posixpath.dirname(path), folder):
-                for lit in lits:
+                for lit, start in lits:
                     if not lit.startswith(".."):
                         continue
                     climb = CLIMB.fullmatch(lit) is not None
+                    if climb and NON_PATH_CLIMB_BEFORE_RE.search(raw[max(0, start - 64):start]):
+                        continue
                     for tail in (words if climb else [""]):
                         p = norm(posixpath.join(base, lit, tail) if tail else posixpath.join(base, lit))
                         # Its own folder or one around it ("..".join("crates")) names no file of another package.
@@ -230,7 +420,7 @@ class Workspace:
         paths: set[str] = set()
         prefixes: set[str] = set(self.patches)
         for f in self.closure(folder):
-            for path in self.owned[f]:
+            for path in self._relevant_owned(folder, f):
                 paths.add(path)
                 if path.endswith(".rs"):
                     prefixes.update(self.escapes(path, f))
@@ -257,15 +447,19 @@ class Workspace:
         one under a path its sources name with `../`, a [patch] folder or SHARED. A deleted path counts too (its old
         package; a `../` name it no longer resolves to), so a deletion is never a path no crate reads."""
         closure = set(self.closure(folder))
-        if any(self.owner(p) in closure or p in SHARED for p in changed):
-            return True
+        for p in changed:
+            if p in SHARED:
+                return True
+            own = self.owner(p)
+            if own in closure and not self._is_excluded_path(folder, own, p):
+                return True
         gone = {p for p in changed if p not in self.files}
         gone |= {p.rsplit("/", i)[0] for p in gone for i in range(1, p.count("/") + 1)}
         self.gone = gone
         try:
             prefixes = set(self.patches)
             for f in sorted(closure):
-                for path in self.owned[f]:
+                for path in self._relevant_owned(folder, f):
                     if path.endswith(".rs"):
                         prefixes.update(self.escapes(path, f))
         finally:

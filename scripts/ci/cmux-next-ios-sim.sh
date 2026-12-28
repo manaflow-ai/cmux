@@ -904,6 +904,8 @@ app_log_captured=0
 enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
 simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
+rec_stage_dir=""       # boot-volume staging dir for handoff recordVideo on off-boot work volumes
+ui_video_stage_dir=""  # boot-volume staging dir for UI test recordVideo on off-boot work volumes
 cleanup() {
   local result=$? enospc_line="" enospc_said=0
   if [[ -n "${launch_boot_pid:-}" ]]; then
@@ -935,6 +937,8 @@ cleanup() {
     result=1
   fi
   rm -f "${TMPDIR:-/tmp}/cmux-sim-display.$$."* 2>/dev/null || true  # sim_display's answers
+  [[ -z "${rec_stage_dir:-}" ]] || rm -rf "$rec_stage_dir" 2>/dev/null || true
+  [[ -z "${ui_video_stage_dir:-}" ]] || rm -rf "$ui_video_stage_dir" 2>/dev/null || true
   # A cancelled UI test profile: stop xctrace before its simulator goes.
   if [[ -n "${profile_waiter:-}" ]]; then kill "$profile_waiter" 2>/dev/null || true; fi
   if [[ -n "${profiler:-}" ]]; then stop_profiler "$profiler" 60; fi
@@ -1332,6 +1336,39 @@ if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
     fi
   fi
 fi
+# --- sim_io_stage
+# sim_path_on_boot_volume PATH: 0 when PATH (or its nearest existing ancestor) sits on the boot
+# volume (/ or /System/Volumes/Data); non-zero on an external volume such as /Volumes/ephemeral0
+# (or a scratch sparse image mounted from one), where macOS TCC SystemPolicyRemovableVolumes
+# denies CoreSimulatorService file writes (NSCocoaErrorDomain 513 / EPERM).
+sim_path_on_boot_volume() {
+  local cur="${1:-}" parent="" mount=""
+  while [[ -n "$cur" && ! -e "$cur" ]]; do
+    parent="$(dirname "$cur")"
+    [[ "$parent" != "$cur" ]] || break
+    cur="$parent"
+  done
+  [[ -e "$cur" ]] || return 1
+  mount="$(df -P "$cur" 2>/dev/null | awk 'NR==2 {print $6}')"
+  case "$mount" in
+    /|/System/Volumes/Data) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+# sim_io_root: a boot-volume directory where CoreSimulatorService can write `simctl io` outputs
+# (screenshot, recordVideo) before the shell user moves them into an external work volume.
+sim_io_root() {
+  if [[ -n "${CMUX_CI_SIM_SET_ROOT:-}" ]]; then
+    printf '%s\n' "$CMUX_CI_SIM_SET_ROOT"
+    return
+  fi
+  local t="${TMPDIR:-/tmp}"
+  if sim_path_on_boot_volume "$t"; then
+    printf '%s\n' "$t"
+  else
+    printf '%s\n' "/tmp"
+  fi
+}
 # A device type with two displays (iPhone Duo, the iOS 27.2 runtime's fallback phone) refuses
 # `io UDID screenshot` and `recordVideo` with "Cannot choose between 2 displays" (exit 22) unless
 # --display names one. sim_display prints the primary's flag for a device that has two (once per
@@ -1339,9 +1376,11 @@ fi
 sim_display() {  # UDID [SET]
   # The answer is kept in a file named for this script's pid ($$ is the same in every subshell, and
   # most calls run in one) and only once known: a probe of a device not yet booted keeps nothing.
-  local cache="${TMPDIR:-/tmp}/cmux-sim-display.$$.$1" probe err display=""
+  local cache="${TMPDIR:-/tmp}/cmux-sim-display.$$.$1" io_root probe err display=""
   if [[ ! -f "$cache" ]]; then
-    probe="$(mktemp "${TMPDIR:-/tmp}/sim-display.XXXXXX")"
+    io_root="$(sim_io_root)"
+    mkdir -p "$io_root"
+    probe="$(mktemp "${io_root%/}/sim-display.XXXXXX")"
     if err="$(xcrun simctl ${2:+--set "$2"} io "$1" screenshot "$probe.png" 2>&1 >/dev/null)"; then
       : >"$cache"
     else
@@ -1353,7 +1392,32 @@ sim_display() {  # UDID [SET]
   [[ ! -f "$cache" ]] || cat "$cache"
 }
 simctl() {
-  if [[ "${1-}" == io && ( "${3-}" == screenshot || "${3-}" == recordVideo ) && " $* " != *" --display"* ]]; then
+  if [[ "${1-}" == io && "${3-}" == screenshot && $# -ge 4 ]]; then
+    local display="" dest="${@: -1}"
+    if [[ " $* " != *" --display"* ]]; then
+      display="$(sim_display "$2" "$sims")"
+    fi
+    if ! sim_path_on_boot_volume "$(dirname "$dest")"; then
+      local io_root stage_dir stage ext="" rc=0
+      local -a extra=()
+      if (( $# > 4 )); then extra=("${@:4:$(( $# - 4 ))}"); fi
+      io_root="$(sim_io_root)"
+      mkdir -p "$io_root"
+      stage_dir="$(mktemp -d "${io_root%/}/cmux-sim-io.XXXXXX")"
+      case "${dest##*/}" in *.*) ext=".${dest##*.}" ;; esac
+      stage="$stage_dir/capture$ext"
+      xcrun simctl --set "$sims" io "$2" screenshot ${display:+"$display"} ${extra[@]+"${extra[@]}"} "$stage" || rc=$?
+      if [[ $rc -eq 0 && -f "$stage" ]]; then
+        mkdir -p "$(dirname "$dest")"
+        mv -f "$stage" "$dest" || rc=$?
+      fi
+      rm -rf "$stage_dir"
+      return "$rc"
+    fi
+    xcrun simctl --set "$sims" io "$2" screenshot ${display:+"$display"} "${@:4}"
+    return
+  fi
+  if [[ "${1-}" == io && "${3-}" == recordVideo && " $* " != *" --display"* ]]; then
     local display
     display="$(sim_display "$2" "$sims")"
     xcrun simctl --set "$sims" io "$2" "$3" ${display:+"$display"} "${@:4}"
@@ -1369,6 +1433,7 @@ simctl() {
   fi
   xcrun simctl --set "$sims" "$@"
 }
+# --- end sim_io_stage
 
 note "# cmux-next-ios simulator step ($mode)"
 note ""
@@ -2129,9 +2194,17 @@ if [[ "$mode" == handoff ]]; then
     # ignores SIGINT (an async command in a non-interactive shell) and waits on its xcrun, so the
     # SIGINT below never reached the recorder and the step hung until its 6 h timeout (2026-11-18).
     # The primary display's flag (sim_display, a two-display phone) is read first, in the foreground.
-    local rec_display
+    local rec_display rec_out="$out/recording.mp4"
+    rec_stage_dir=""
+    if declare -F sim_path_on_boot_volume >/dev/null 2>&1 && ! sim_path_on_boot_volume "$out"; then
+      local rec_io_root
+      rec_io_root="$(sim_io_root)"
+      mkdir -p "$rec_io_root"
+      rec_stage_dir="$(mktemp -d "${rec_io_root%/}/cmux-sim-rec.XXXXXX")"
+      rec_out="$rec_stage_dir/recording.mp4"
+    fi
     rec_display="$(sim_display "$udid" "$sims")"
-    xcrun simctl --set "$sims" io "$udid" recordVideo ${rec_display:+"$rec_display"} --codec h264 --force "$out/recording.mp4" >"$work/recording.log" 2>&1 &
+    xcrun simctl --set "$sims" io "$udid" recordVideo ${rec_display:+"$rec_display"} --codec h264 --force "$rec_out" >"$work/recording.log" 2>&1 &
     rec_pid=$!
     # Until the recorder says "Recording started" (simctl prints it once its first frame is in), at most 10 s.
     for _ in $(seq 100); do
@@ -2177,6 +2250,11 @@ if [[ "$mode" == handoff ]]; then
     cmux_fleet_signin_forget
     # recordVideo finishes the file on SIGINT; one that has not stopped in 30 s is ended (bounded).
     if [[ -n "$rec_pid" ]]; then kill -INT "$rec_pid" 2>/dev/null || true; for _ in $(seq 1 30); do kill -0 "$rec_pid" 2>/dev/null || break; sleep 1; done; ! kill -0 "$rec_pid" 2>/dev/null || kill -TERM "$rec_pid" 2>/dev/null || true; wait "$rec_pid" 2>/dev/null || true; fi
+    if [[ -n "${rec_stage_dir:-}" ]]; then
+      [[ ! -f "$rec_out" ]] || mv -f "$rec_out" "$out/recording.mp4" || true
+      rm -rf "$rec_stage_dir"
+      rec_stage_dir=""
+    fi
     simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
     [[ -z "$handoff_sim_reason" ]]
   }
@@ -2713,8 +2791,16 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
       ui_profile_start
     fi
   fi
+  ui_video_rec_out="$out/ui-video.mp4"
+  ui_video_stage_dir=""
   if [[ $ui_video -eq 1 ]]; then
-    xcrun simctl io "$ui_udid" recordVideo $(sim_display "$ui_udid") --codec h264 --force "$out/ui-video.mp4" >"$work/ui-video.log" 2>&1 &
+    if declare -F sim_path_on_boot_volume >/dev/null 2>&1 && ! sim_path_on_boot_volume "$out"; then
+      ui_video_io_root="$(sim_io_root)"
+      mkdir -p "$ui_video_io_root"
+      ui_video_stage_dir="$(mktemp -d "${ui_video_io_root%/}/cmux-sim-uivideo.XXXXXX")"
+      ui_video_rec_out="$ui_video_stage_dir/ui-video.mp4"
+    fi
+    xcrun simctl io "$ui_udid" recordVideo $(sim_display "$ui_udid") --codec h264 --force "$ui_video_rec_out" >"$work/ui-video.log" 2>&1 &
     recorder=$!
     # The wall-clock time of the recording's first frame, for scripts/mobile-bench/cut.py: simctl prints
     # "Recording started" once it writes frames (bounded: 10 s). Without that line the time is the launch's,
@@ -2778,6 +2864,11 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     # recordVideo finishes the file on SIGINT.
     kill -INT "$recorder" 2>/dev/null
     wait "$recorder"
+    if [[ -n "${ui_video_stage_dir:-}" ]]; then
+      [[ ! -f "$ui_video_rec_out" ]] || mv -f "$ui_video_rec_out" "$out/ui-video.mp4" || true
+      rm -rf "$ui_video_stage_dir"
+      ui_video_stage_dir=""
+    fi
     note "- UI test video: ui-video.mp4 ($(du -h "$out/ui-video.mp4" 2>/dev/null | cut -f1 || echo missing))"
     ffmpeg_bin="$(command -v ffmpeg || true)"
     [[ -n "$ffmpeg_bin" || ! -x /opt/homebrew/bin/ffmpeg ]] || ffmpeg_bin=/opt/homebrew/bin/ffmpeg

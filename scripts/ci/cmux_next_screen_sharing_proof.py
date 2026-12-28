@@ -20,6 +20,10 @@ import secrets
 import time
 import zipfile
 from pathlib import Path
+import sys
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sim_io_stage  # noqa: E402
 
 
 class ProofFailure(RuntimeError):
@@ -240,7 +244,7 @@ class Phone:
         # Remove only the previous image made by this adapter, so a failed
         # capture cannot accidentally reuse a stale frame.
         path.unlink(missing_ok=True)
-        self.ui.run(self.ui.simctl + ["io", self.ui.udid, "screenshot", str(path)])
+        sim_io_stage.screenshot(self.ui.simctl, self.ui.udid, path, run_fn=self.ui.run)
         if not path.is_file() or path.stat().st_size < 8 or path.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
             raise ProofFailure("Phone screenshot missing or invalid")
         return path
