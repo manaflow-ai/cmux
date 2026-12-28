@@ -7,7 +7,5 @@ src/agent-session/acpmux/conversation/stepWindow.tsx	1
 src/agent-session/acpmux/ModelPicker.tsx	1
 src/agent-session/acpmux/QuickModelColumns.tsx	1
 src/agent-session/acpmux/subagents/SubagentTray.tsx	1
-src/agent-session/acpmux/subagents/trayGlide.ts	1
-src/agent-session/acpmux/subagents/trayMotionModel.ts	1
 src/agent-session/acpmux/threadMinimap/ThreadMinimap.tsx	2
 src/agent-session/acpmux/VirtualTranscript.tsx	3
