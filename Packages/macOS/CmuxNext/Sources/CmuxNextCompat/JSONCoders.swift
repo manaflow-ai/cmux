@@ -150,4 +150,12 @@ public nonisolated struct JSONCoders {
         }
         bytes.append(0x22)
     }
+
+    /// Returns `string` as an RFC 8259 quoted JSON string (optionally escaping U+2028/U+2029 for JS).
+    public static func jsonString(_ string: String, escapeLineSeparators: Bool = false) -> String {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(string.utf8.count + 2)
+        appendJSONString(string, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+        return String(decoding: bytes, as: UTF8.self)
+    }
 }
