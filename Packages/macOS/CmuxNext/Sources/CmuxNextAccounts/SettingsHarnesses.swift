@@ -178,7 +178,7 @@ public final class SettingsHarnesses {
             await updates
             return
         }
-        if !listAnswered || recheck { loading = true }
+        if !listAnswered || recheck || !plans { loading = true }
         let fresh: [AcpmuxHarnessRow]?
         do { fresh = try await fetch(environment) } catch { fresh = nil }
         guard mine == generation else { await updates; return }
