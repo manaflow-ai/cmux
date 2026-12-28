@@ -1,5 +1,5 @@
 public import CmuxNextAgentGit
-public import CmuxNextSettings
+public import CmuxNextPageContract
 import CmuxNextWakeups
 import Foundation
 public import Observation

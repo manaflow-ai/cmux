@@ -73,7 +73,7 @@ final class AgentPaneChatRows: PageProvider {
             return .null
         }
         guard let sid = body["sid"]?.stringValue else { throw PageError.invalidParams(op) }
-        let request = Data(params.compactText.utf8)
+        let request = params.utf8JSONData(sortedKeys: false)
         switch name {
         case "open":
             guard let chat = body["chat"]?.stringValue else { throw PageError.invalidParams(op) }

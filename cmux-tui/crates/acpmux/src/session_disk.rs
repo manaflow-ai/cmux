@@ -33,6 +33,7 @@
 //!   `session.diskMb` 0).
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -260,7 +261,7 @@ impl Watch {
             State::Stopped(_) => json!("stopped"),
         };
         let mut rows: Vec<&Sample> = self.last.iter().collect();
-        rows.sort_by_key(|s| std::cmp::Reverse(s.used()));
+        rows.sort_by_key_erased(|s| std::cmp::Reverse(s.used()));
         let listed: Vec<Value> = rows
             .iter()
             .enumerate()

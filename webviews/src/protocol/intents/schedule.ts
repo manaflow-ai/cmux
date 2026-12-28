@@ -23,17 +23,29 @@ const defaultYield: Yield = () =>
  */
 export function afterPaint(task: () => void, signal?: AbortSignal): () => void {
   let cancelled = false;
+  let frame: number | undefined;
   const cancel = () => {
     cancelled = true;
+    if (frame !== undefined && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
+    signal?.removeEventListener("abort", cancel);
   };
+  if (signal?.aborted) {
+    cancelled = true;
+    return cancel;
+  }
   signal?.addEventListener("abort", cancel, { once: true });
   const run = () => {
+    frame = undefined;
+    if (cancelled || signal?.aborted) return;
     void defaultYield().then(() => {
       signal?.removeEventListener("abort", cancel);
       if (!cancelled && !signal?.aborted) task();
     });
   };
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+  if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(run);
   else run();
   return cancel;
 }

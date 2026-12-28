@@ -93,8 +93,16 @@ export function hintIsKey(hint: string): boolean {
 }
 
 /// Plan modes (an id ending in "plan") read and propose without editing; the toggle sits apart from the permission chip.
+const PLAN_MODE_RE = /(^|[-_])plan$/i;
+const MODE_SEP_RE = /[-_ ]/g;
+const WS_SPLIT_RE = /\s+/;
+const LEADING_LETTER_RE = /^\p{L}/u;
+const CLAUDE_PREFIX_CI_RE = /^claude\s+/i;
+const CLAUDE_PREFIX_RE = /^claude\s+/;
+const THREE_LETTERS_RE = /\p{L}{3,}/u;
+
 export function isPlan(modeId: string): boolean {
-  return /(^|[-_])plan$/i.test(modeId);
+  return PLAN_MODE_RE.test(modeId);
 }
 
 // The markers of cmux-tui/spec/full-access-modes.json, the rule acpmux and the app enforce.
@@ -103,7 +111,7 @@ const FULL_ACCESS_MARKERS = ["bypass", "fullaccess", "yolo", "dangerous", "autoa
 /// Modes that skip approvals (such as "Full access") draw in the theme's warning color: lowercased,
 /// without `-`, `_` or spaces, the id contains a full-access marker.
 export function unrestricted(modeId: string): boolean {
-  const folded = modeId.toLowerCase().replace(/[-_ ]/g, "");
+  const folded = modeId.toLowerCase().replace(MODE_SEP_RE, "");
   return FULL_ACCESS_MARKERS.some((marker) => folded.includes(marker));
 }
 
@@ -137,7 +145,7 @@ export const LEVEL_KEYS: Record<string, StringKey> = {
 export function shortModelName(name: string, short?: string, harnessName?: string): string | undefined {
   const trimmed = short?.trim();
   if (trimmed && trimmed.length < name.length && name.endsWith(` ${trimmed}`) && namesModel(trimmed)) return trimmed;
-  const vendor = harnessName?.trim().split(/\s+/)[0];
+  const vendor = harnessName?.trim().split(WS_SPLIT_RE)[0];
   const space = name.indexOf(" ");
   if (!vendor || space <= 0) return undefined;
   const rest = name.slice(space + 1).trim();
@@ -147,7 +155,7 @@ export function shortModelName(name: string, short?: string, harnessName?: strin
 /// A shortened model name still names the model when it starts with a letter ("Opus 5.5", "o3"),
 /// not a version number.
 function namesModel(short: string): boolean {
-  return /^\p{L}/u.test(short);
+  return LEADING_LETTER_RE.test(short);
 }
 
 /// A catalog short name that still reads as a model's name, else undefined. The catalog strips a
@@ -166,22 +174,19 @@ export function readableShortName(short: string | undefined): string | undefined
 /// the release's name has none ("Opus · 1M context" running "Opus 5.5" is "Opus 5.5 · 1M context").
 /// Any other name stays: it says more than the family ("Opus plan · Sonnet execute").
 export function aliasNamedAsRelease(name: string, release: string): string {
-  const family = modelFamily(release.replace(/^claude\s+/i, ""))?.toLowerCase();
-  const head = name
-    .split("·")[0]!
-    .trim()
-    .toLowerCase()
-    .replace(/^claude\s+/, "");
-  if (!family || head !== family) return name;
+  const family = modelFamily(release.replace(CLAUDE_PREFIX_CI_RE, ""))?.toLowerCase();
   const variant = name.indexOf("·");
+  const head = (variant < 0 ? name : name.slice(0, variant)).trim().toLowerCase().replace(CLAUDE_PREFIX_RE, "");
+  if (!family || head !== family) return name;
   return variant > 0 && !release.includes("·") ? `${release} ${name.slice(variant).trim()}` : release;
 }
 
 /// A model's family for a narrow controls row: its name's first word ("Opus" of "Opus 5.5") when
 /// that word is a name of at least 3 letters and not the whole name. Undefined otherwise.
 export function modelFamily(name: string): string | undefined {
-  const first = name.trim().split(/\s+/)[0] ?? "";
-  return first !== name.trim() && /\p{L}{3,}/u.test(first) ? first : undefined;
+  const trimmed = name.trim();
+  const first = trimmed.split(WS_SPLIT_RE)[0] ?? "";
+  return first !== trimmed && THREE_LETTERS_RE.test(first) ? first : undefined;
 }
 
 /// The plain levels a catalog row can list (`PickerModel.efforts`).

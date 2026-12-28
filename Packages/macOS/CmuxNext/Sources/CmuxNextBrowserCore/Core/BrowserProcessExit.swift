@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Why a tab's content process ended while the page was open (the "sad

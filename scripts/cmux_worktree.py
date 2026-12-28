@@ -81,6 +81,8 @@ import json
 import os
 import shutil
 import signal
+import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -656,21 +658,76 @@ def _empty_except_git(path: Path) -> None:
 
 _PRISM_DISABLED = frozenset({"0", "off", "false", "no"})
 _PRISM_HEX64 = frozenset("0123456789abcdef")
+_PRISM_WARM_MAX_BYTES = 16 * 1024 * 1024 * 1024  # 16 GiB
+_PRISM_WARM_MIN_FREE_BYTES = 10 * 1024 * 1024 * 1024  # 10 GiB
+
+
+def _prism_real_home() -> Path:
+    try:
+        import pwd
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):
+        return Path.home()
 
 
 def _prism_store_dir() -> Path:
     explicit = os.environ.get("PRISM_STORE", "").strip()
     if explicit:
         return Path(explicit).expanduser()
-    try:
-        import pwd
-        real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except (ImportError, KeyError):
-        real_home = Path.home()
+    real_home = _prism_real_home()
     noindex = real_home / ".local/state.noindex/prism-store"
     if noindex.is_dir():
         return noindex
     return real_home / ".local/state/prism-store"
+
+
+def _prism_probe_socket(path: str, timeout_s: float = 0.5) -> bool:
+    if not path:
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def _prism_daemon_env(base_env: Optional[dict] = None) -> dict:
+    """Return env dict with PRISM_DAEMON_SOCKET discovered iff unset (Rule #0 Yield-If-Set)."""
+    env = dict(os.environ if base_env is None else base_env)
+    if env.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return env
+    if env.get("CMUX_PRISM_DAEMON", "").strip().lower() in _PRISM_DISABLED:
+        return env
+    if "PRISM_DAEMON_SOCKET" in env:
+        return env
+    candidates: List[str] = []
+    explicit = env.get("CMUX_PRISMD_SOCKET", "").strip()
+    if explicit:
+        candidates.append(explicit)
+    real_home = _prism_real_home()
+    candidates.append(str(real_home / "Library/Caches/cmux-prismd/prismd.sock"))
+    if env.get("HOME") and env["HOME"] != str(real_home):
+        candidates.append(os.path.join(env["HOME"], "Library/Caches/cmux-prismd/prismd.sock"))
+    candidates.append("/run/cmux-prismd/prismd.sock")
+    for sock in candidates:
+        if _prism_probe_socket(sock):
+            env["PRISM_DAEMON_SOCKET"] = sock
+            break
+    return env
+
+
+def _prism_is_hex64(value: str) -> bool:
+    return len(value) == 64 and all(ch in _PRISM_HEX64 for ch in value)
 
 
 def _prism_cached_tree(target_commit: str) -> Optional[Tuple[Path, str, str]]:
@@ -686,7 +743,7 @@ def _prism_cached_tree(target_commit: str) -> Optional[Tuple[Path, str, str]]:
     if not marker.is_file():
         return None
     tree_hash = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
-    if len(tree_hash) != 64 or not all(ch in _PRISM_HEX64 for ch in tree_hash):
+    if not _prism_is_hex64(tree_hash):
         return None
     return store, tree_hash, bench
 
@@ -694,10 +751,12 @@ def _prism_cached_tree(target_commit: str) -> Optional[Tuple[Path, str, str]]:
 def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_hash: str, bench: str) -> bool:
     """Hydrate PATH directly from local Prism CAS via APFS CoW `prism-bench materialize --clone`."""
     try:
+        env = _prism_daemon_env()
         with tempfile.TemporaryDirectory(prefix=".cmux-prism-stage-", dir=str(path.parent)) as stage_parent:
             stage_dir = Path(stage_parent) / "checkout"
             proc = subprocess.run(
                 [bench, "materialize", str(store), tree_hash, str(stage_dir), "--clone"],
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=30,
@@ -715,6 +774,188 @@ def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_has
     except (OSError, subprocess.SubprocessError, GitError):
         _empty_except_git(path)
         return False
+
+
+def _prism_warm_commit(
+    repo: Path,
+    commit: str,
+    store: Path,
+    bench: str,
+    *,
+    max_bytes: int = _PRISM_WARM_MAX_BYTES,
+    min_free_bytes: int = _PRISM_WARM_MIN_FREE_BYTES,
+    run_gc: bool = True,
+    timeout_s: int = 120,
+) -> dict:
+    """Opportunistically ingest COMMIT into local Prism CAS with non-blocking flock and bounded GC."""
+    report: dict = {
+        "ok": True,
+        "commit": commit,
+        "store": str(store),
+        "ingested": False,
+        "cached": False,
+        "busy": False,
+        "gc_ran": False,
+        "tree": None,
+        "error": None,
+    }
+    try:
+        sha = git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
+        common_git_dir = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+    except GitError as exc:
+        report["ok"] = False
+        report["error"] = str(exc)
+        return report
+    report["commit"] = sha
+
+    tbc_dir = store / "trees-by-commit"
+    marker = tbc_dir / sha
+    gc_pending = store / ".prism-warm-gc-pending"
+    already_cached = marker.is_file() and _prism_is_hex64(
+        marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+    )
+    if already_cached and not (run_gc and max_bytes > 0 and gc_pending.is_file()):
+        report["cached"] = True
+        report["tree"] = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+        return report
+
+    store.mkdir(parents=True, exist_ok=True)
+    tbc_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = store / ".prism-warm.lock"
+    lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            report["busy"] = True
+            return report
+
+        already_cached = marker.is_file() and _prism_is_hex64(
+            marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+        )
+        if already_cached:
+            report["cached"] = True
+            report["tree"] = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+        else:
+            proc = subprocess.run(
+                [bench, "ingest-commit", str(common_git_dir), sha, str(store)],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+            if proc.returncode != 0:
+                report["ok"] = False
+                report["error"] = f"ingest-commit failed ({proc.returncode}): {proc.stderr.strip()[:200]}"
+                return report
+            tree_hash = ""
+            for line in reversed(proc.stdout.strip().splitlines()):
+                try:
+                    parsed = json.loads(line)
+                    if isinstance(parsed, dict) and isinstance(parsed.get("tree"), str):
+                        tree_hash = parsed["tree"].strip().lower()
+                        break
+                except ValueError:
+                    continue
+            if not _prism_is_hex64(tree_hash):
+                report["ok"] = False
+                report["error"] = "ingest-commit returned invalid tree hash"
+                return report
+            fd, tmp_name = tempfile.mkstemp(prefix=".tbc-", dir=str(tbc_dir))
+            try:
+                os.fchmod(fd, 0o644)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(tree_hash + "\n")
+                if run_gc and max_bytes > 0:
+                    gc_pending.touch()
+                os.replace(tmp_name, marker)
+            except BaseException:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
+            report["ingested"] = True
+            report["tree"] = tree_hash
+
+        if run_gc and max_bytes > 0 and (report["ingested"] or gc_pending.is_file()):
+            gc_proc = subprocess.run(
+                [
+                    bench,
+                    "gc",
+                    str(store),
+                    "--max-bytes",
+                    str(max_bytes),
+                    "--min-free-bytes",
+                    str(max(0, min_free_bytes)),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if gc_proc.returncode == 0:
+                report["gc_ran"] = True
+                try:
+                    gc_pending.unlink()
+                except FileNotFoundError:
+                    pass
+            else:
+                report["ok"] = False
+                detail = (gc_proc.stderr or gc_proc.stdout).strip()[:200]
+                report["error"] = f"gc failed ({gc_proc.returncode}): {detail}"
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(lock_fd)
+    return report
+
+
+def _maybe_spawn_prism_warm(repo: Path, target_commit: str) -> Optional[int]:
+    """Detach a bounded local Prism CAS warm-up on cache miss (zero blocking on `add`)."""
+    wt_flag = os.environ.get("CMUX_PRISM_WORKTREE", "1").strip().lower()
+    warm_flag = os.environ.get("CMUX_PRISM_AUTO_WARM", "1").strip().lower()
+    if (
+        wt_flag in _PRISM_DISABLED
+        or warm_flag in _PRISM_DISABLED
+        or os.environ.get("CMUX_WORKTREE_NO_CLONE") == "1"
+    ):
+        return None
+    bench = shutil.which("prism-bench")
+    if not bench:
+        return None
+    store = _prism_store_dir()
+    marker = store / "trees-by-commit" / target_commit
+    if marker.is_file() and _prism_is_hex64(marker.read_text(encoding="utf-8", errors="ignore").strip().lower()):
+        return None
+    cmd = [
+        sys.executable,
+        "-I",
+        str(Path(__file__).resolve()),
+        "-C",
+        str(repo.resolve()),
+        "prism-warm",
+        target_commit,
+        "--store",
+        str(store),
+        "--prism-bench",
+        bench,
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            close_fds=True,
+        )
+        return proc.pid
+    except OSError:
+        return None
 
 
 def _fill_worktree(repo: Path, path: Path, seed_dir: Path, cargo_dirs: List[str], started: float) -> AddResult:
@@ -778,6 +1019,8 @@ def _fill_worktree(repo: Path, path: Path, seed_dir: Path, cargo_dirs: List[str]
         check=False)
     if result.method == "clone" and (result.files_written or 0) > SEED_STALE_FILES:
         result.seed_moved = move_seed(Seed(seed_dir), target_commit)
+    if not prism_hydrated:
+        _maybe_spawn_prism_warm(repo, target_commit)
     return result
 
 
@@ -1280,7 +1523,12 @@ def git_cow_add(argv: List[str]) -> int:
     if want_json:
         print(json.dumps(result.__dict__, indent=2))
     elif "-q" not in passed and "--quiet" not in passed:
-        how = "cloned" if result.method == "clone" else "checked out"
+        if result.method == "prism":
+            how = "materialized from prism"
+        elif result.method == "clone":
+            how = "cloned"
+        else:
+            how = "checked out"
         print(f"git cow: {result.path} {how} at {result.commit[:12]} in {result.seconds}s", file=sys.stderr)
     return 0
 
@@ -1346,6 +1594,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_gc.add_argument("--landing", action="append", help=f"refs that count as landed (default {', '.join(LANDING_REFS)})")
     p_gc.add_argument("--json", action="store_true")
 
+    p_warm = sub.add_parser("prism-warm", help="opportunistically ingest COMMIT into local Prism CAS with bounded GC")
+    p_warm.add_argument("commit", nargs="?", default="HEAD")
+    p_warm.add_argument("--store", default=None)
+    p_warm.add_argument("--prism-bench", default=None)
+    p_warm.add_argument("--max-bytes", type=int, default=_PRISM_WARM_MAX_BYTES)
+    p_warm.add_argument("--min-free-bytes", type=int, default=_PRISM_WARM_MIN_FREE_BYTES)
+    p_warm.add_argument("--no-gc", action="store_true")
+    p_warm.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     # A stop (SIGTERM) unwinds like an exception, so each `finally` lets go of a git index
     # lock and removes a half-made clone.
@@ -1365,7 +1622,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             print(json.dumps(result.__dict__, indent=2))
         else:
-            how = "cloned from the seed" if result.method == "clone" else "checked out"
+            if result.method == "prism":
+                how = "materialized from Prism CAS"
+            elif result.method == "clone":
+                how = "cloned from the seed"
+            else:
+                how = "checked out"
             print(f"{result.path}: {how} at {result.commit[:12]} in {result.seconds}s"
                   + (f" ({result.files_written} file(s) differ from the seed)" if result.method == "clone" else ""))
             for cargo in result.cargo:
@@ -1405,6 +1667,33 @@ def main(argv: Optional[List[str]] = None) -> int:
                 counts[entry.verdict] = counts.get(entry.verdict, 0) + 1
             print(", ".join(f"{n} {verdict}" for verdict, n in sorted(counts.items())))
         return 0
+    if args.command == "prism-warm":
+        bench = args.prism_bench or shutil.which("prism-bench")
+        if not bench:
+            err = {"ok": False, "error": "prism-bench not found on PATH"}
+            if args.json:
+                print(json.dumps(err, indent=2))
+            else:
+                print(f"prism-warm: {err['error']}", file=sys.stderr)
+            return 1
+        store = Path(args.store).expanduser() if args.store else _prism_store_dir()
+        rep = _prism_warm_commit(
+            repo,
+            args.commit,
+            store,
+            bench,
+            max_bytes=args.max_bytes,
+            min_free_bytes=args.min_free_bytes,
+            run_gc=not args.no_gc,
+        )
+        if args.json:
+            print(json.dumps(rep, indent=2))
+        else:
+            print(
+                f"prism-warm: commit={str(rep['commit'])[:12]} ingested={rep['ingested']} "
+                f"cached={rep['cached']} busy={rep['busy']} gc={rep['gc_ran']}"
+            )
+        return 0 if rep["ok"] else 1
     return 2
 
 

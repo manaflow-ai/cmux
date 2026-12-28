@@ -12,6 +12,7 @@
 //! backgrounded) give no check at all, never a guessed one.
 
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 use regex::Regex;
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -570,7 +571,7 @@ fn claims(reply: &str) -> Vec<(String, ClaimKind, Option<String>)> {
                     found.push((whole.start(), whole.as_str().to_owned(), *kind, ran));
                 }
             }
-            found.sort_by_key(|(at, ..)| *at);
+            found.sort_by_key_erased(|(at, ..)| *at);
             out.extend(found.into_iter().map(|(_, text, kind, ran)| (text, kind, ran)));
         }
     }

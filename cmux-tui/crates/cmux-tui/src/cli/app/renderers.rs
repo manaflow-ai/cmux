@@ -9,6 +9,7 @@
 //! processes (pid, `--renderer-client-id`, CPU over the interval, footprint).
 //! [`rows`] joins them here, one row per pid.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -170,7 +171,7 @@ pub(super) fn rows(report: &Value) -> Value {
             Value::Object(row)
         })
         .collect();
-    rows.sort_by(|a, b| {
+    rows.sort_by_erased(|a, b| {
         let cpu = |row: &Value| row.get("cpu_percent").and_then(Value::as_f64).unwrap_or(-1.0);
         let pid = |row: &Value| row.get("pid").and_then(Value::as_i64).unwrap_or(0);
         cpu(b).total_cmp(&cpu(a)).then(pid(a).cmp(&pid(b)))

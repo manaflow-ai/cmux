@@ -11,6 +11,7 @@
 //! thread, which may block (backpressure): acpmux then fills its own bounded
 //! per-connection queue and reports `_acpmux/lagged`.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -278,7 +279,7 @@ fn sort_newest_first(rows: &mut [Value]) {
     fn peer(row: &Value) -> Option<&str> {
         row.get("peer").and_then(Value::as_str)
     }
-    rows.sort_by(|a, b| {
+    rows.sort_by_erased(|a, b| {
         updated(b)
             .cmp(&updated(a))
             .then_with(|| id(a).cmp(id(b)))

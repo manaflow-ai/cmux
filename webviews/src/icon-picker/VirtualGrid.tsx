@@ -3,6 +3,7 @@
 // row keys are stable, so React keeps the DOM of rows that stay on screen. The viewport is a tiny
 // external store driven by the scroll and resize events (no effects).
 import { observeElementResize } from "../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { rowAt, scrollToReveal, visibleRows, type GridLayout } from "./gridModel";
@@ -10,6 +11,9 @@ import { rowAt, scrollToReveal, visibleRows, type GridLayout } from "./gridModel
 export class GridViewport {
   private element: HTMLElement | null = null;
   private stopResize?: () => void;
+  private stopVisibility?: () => void;
+  private pendingMeasure = false;
+  private pendingScroll = false;
   private state = { row: 0, height: 0, top: 0 };
   private lastWidth = -1;
   private observing = false;
@@ -32,12 +36,27 @@ export class GridViewport {
     this.element?.removeEventListener("scroll", this.onScroll);
     this.stopResize?.();
     this.stopResize = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
+    this.pendingMeasure = false;
+    this.pendingScroll = false;
     this.element = element;
     if (!element) return;
     element.addEventListener("scroll", this.onScroll, { passive: true });
     this.observing = false;
     this.stopResize = observeElementResize(element, () => this.measureOnResize());
     this.observing = true;
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (this.pendingMeasure) {
+        this.pendingMeasure = false;
+        this.measure();
+      }
+      if (this.pendingScroll) {
+        this.pendingScroll = false;
+        this.onScroll();
+      }
+    }, element.ownerDocument);
     this.measure();
   };
 
@@ -60,6 +79,11 @@ export class GridViewport {
 
   private measure() {
     if (!this.element) return;
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingMeasure = true;
+      return;
+    }
+    this.pendingMeasure = false;
     const width = this.element.clientWidth;
     const height = this.element.clientHeight;
     if (width <= 0 || height <= 0) return;
@@ -70,6 +94,11 @@ export class GridViewport {
 
   private measureOnResize(): (() => void) | undefined {
     if (!this.element) return undefined;
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingMeasure = true;
+      return undefined;
+    }
+    this.pendingMeasure = false;
     const width = this.element.clientWidth;
     const height = this.element.clientHeight;
     if (width <= 0 || height <= 0) return undefined;
@@ -92,6 +121,11 @@ export class GridViewport {
 
   private readonly onScroll = () => {
     if (!this.element) return;
+    if (isPageHidden(this.element.ownerDocument)) {
+      this.pendingScroll = true;
+      return;
+    }
+    this.pendingScroll = false;
     const top = this.element.scrollTop;
     // 4 px buckets: the window and the docked header follow the scroll closely, and a frame
     // that scrolls less than 4 px renders nothing.

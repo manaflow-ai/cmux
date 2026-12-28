@@ -6,6 +6,7 @@
 //! Credentials files are never packed, and never unpacked from an archive
 //! that holds one anyway.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -283,7 +284,7 @@ fn walk(
         }
         builder.append_dir(rel, &path)?;
         let mut names: Vec<_> = std::fs::read_dir(&path)?.filter_map(Result::ok).collect();
-        names.sort_by_key(|e| e.file_name());
+        names.sort_by_key_erased(|e| e.file_name());
         for entry in names {
             let name = entry.file_name();
             let name_str = name.to_string_lossy();

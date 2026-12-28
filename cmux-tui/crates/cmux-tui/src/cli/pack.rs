@@ -17,6 +17,7 @@
 //! - `bench DIR [DIR...] [--runs N]`: load, compile and write time, into a
 //!   scratch config folder so the look in use never changes.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -581,7 +582,7 @@ fn bench(global: &GlobalArgs, store: &Store, dirs: &[String], runs: usize, base:
     if let Some(error) = failure {
         return store_fail(global, &error);
     }
-    samples.sort_by(f64::total_cmp);
+    samples.sort_by_erased(f64::total_cmp);
     let (p50, p95) = (percentile(&samples, 50), percentile(&samples, 95));
     let max = samples.last().copied().unwrap_or_default();
     ok(

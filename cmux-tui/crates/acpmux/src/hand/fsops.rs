@@ -3,6 +3,7 @@
 //! then rename), so a reader never sees half a file.
 
 use super::HandError;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -183,7 +184,7 @@ pub fn list(path: &Path) -> Result<Value, HandError> {
         entries
             .push(json!({ "name": e.file_name().to_string_lossy(), "kind": kind, "size": size }));
     }
-    entries.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    entries.sort_by_erased(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     Ok(json!({ "path": path, "entries": entries }))
 }
 
@@ -231,7 +232,7 @@ fn walk(root: &Path, mut visit: impl FnMut(&Path, &str) -> bool) {
     while let Some(dir) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut items: Vec<_> = rd.flatten().collect();
-        items.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+        items.sort_by_key_erased(|e| std::cmp::Reverse(e.file_name()));
         for e in items {
             let Ok(ft) = e.file_type() else { continue };
             let p = e.path();

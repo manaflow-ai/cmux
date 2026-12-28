@@ -62,6 +62,7 @@
 //! meanwhile ([`page_ins`]: a stall under swap is page-ins on a runtime thread, not a lock). A
 //! macOS capture lists the workers' thread ids, as `sample` prints them, after its call graph.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -838,7 +839,7 @@ impl Summary {
         }
         out.push('\n');
         let mut files: Vec<_> = self.files.iter().collect();
-        files.sort_by_key(|(_, (w, o))| std::cmp::Reverse(w + o));
+        files.sort_by_key_erased(|(_, (w, o))| std::cmp::Reverse(w + o));
         for (what, (w, o)) in files.into_iter().take(30) {
             out.push_str(&format!("# waiting: {what} workers={w} others={o}\n"));
         }

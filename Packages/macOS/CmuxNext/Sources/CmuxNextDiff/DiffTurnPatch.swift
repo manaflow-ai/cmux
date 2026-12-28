@@ -1,4 +1,4 @@
-import CmuxNextSettings
+import CmuxNextPageContract
 import Foundation
 
 /// A chat turn's changes as one unified patch the diff page reads (D2, Last turn): the session

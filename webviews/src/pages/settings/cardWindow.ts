@@ -13,6 +13,7 @@
 // as it settles.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import {
   createElement,
@@ -105,8 +106,15 @@ export function useCardWindow(
   useLayoutEffect(() => {
     const column = scroller?.querySelector(":scope > .column") ?? scroller?.firstElementChild;
     if (!column) return;
+    const doc = column.ownerDocument;
     let observing = false;
-    const stop = observeElementResize(column, () => {
+    let pending = false;
+    const stopResize = observeElementResize(column, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readMargin();
       if (next === undefined || Math.abs(lastMarginRef.current - next) < 0.5) return;
       const commit = () => {
@@ -116,11 +124,24 @@ export function useCardWindow(
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
-  }, [readMargin, scroller]);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measureMargin();
+      }
+    }, doc);
+    return () => {
+      stopResize();
+      stopVisibility();
+    };
+  }, [measureMargin, readMargin, scroller]);
 
   // Built once per list: a key's row, so the focused row is found without a scan.
-  const place = useMemo(() => new Map(keys.map((key, index) => [key, index])), [keys]);
+  const place = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let index = 0; index < keys.length; index++) map.set(keys[index]!, index);
+    return map;
+  }, [keys]);
   const [focused, setFocused] = useState<string | null>(null);
   const focusedIndex = focused === null ? -1 : (place.get(focused) ?? -1);
   // The browser's next tab stops from the focused row, and into the list from either side.

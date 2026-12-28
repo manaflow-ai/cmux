@@ -79,10 +79,7 @@ extension SidebarListViewComponents {
                 continue
             }
             rowViews[key] = nil
-            if key == hoveredKey {
-                hoveredKey = nil
-                view.clearHoverImmediately()
-            }
+            if key == hoveredKey { clearHovered(view) }
             guard animate, let was = old.row(for: key) else {
                 recycle(view)
                 continue

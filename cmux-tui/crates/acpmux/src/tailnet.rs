@@ -7,6 +7,7 @@
 //! carries no copy of it. Every call has a bound; a CLI that does not
 //! answer is an error, never a guess.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::HashMap;
 use std::io::Read;
 use std::net::IpAddr;
@@ -320,7 +321,7 @@ pub fn parse_status(raw: &[u8]) -> anyhow::Result<Status> {
         .as_object()
         .map(|map| map.values().map(|v| node(v, &users)).collect())
         .unwrap_or_default();
-    peers.sort_by(|a, b| a.dns_name.cmp(&b.dns_name));
+    peers.sort_by_erased(|a, b| a.dns_name.cmp(&b.dns_name));
     Ok(Status {
         backend_state: doc["BackendState"].as_str().unwrap_or_default().to_owned(),
         this,

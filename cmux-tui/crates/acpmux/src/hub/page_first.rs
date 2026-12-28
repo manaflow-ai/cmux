@@ -23,6 +23,7 @@
 use super::list_guard::BuiltRow;
 use super::session_pages::{PageRow, Picked, pick_page};
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 use super::page_replies::Reach;
 
@@ -649,7 +650,7 @@ impl Hub {
         }
         let pair = row_pair;
         // Stable, so of a row listed twice the first (this daemon's, then a peer's) is kept.
-        rows.sort_by(|(a, ra), (b, rb)| a.cmp(b).then_with(|| pair(ra).cmp(&pair(rb))));
+        rows.sort_by_erased(|(a, ra), (b, rb)| a.cmp(b).then_with(|| pair(ra).cmp(&pair(rb))));
         rows.dedup_by(|(_, a), (_, b)| pair(a) == pair(b));
         if let Some(bound) = bound {
             rows.retain(|(key, _)| *key <= bound);
@@ -746,7 +747,7 @@ pub(super) const WINDOW_ROOM: usize = 64;
 /// `session_pages::sort_session_summaries` sorts: a stable sort, so of two rows alike the one put
 /// first stays first.
 fn sort_rows(rows: &mut [Unbuilt]) {
-    rows.sort_by(|a, b| {
+    rows.sort_by_erased(|a, b| {
         b.updated_at
             .cmp(&a.updated_at)
             .then_with(|| a.session_id().cmp(b.session_id()))
