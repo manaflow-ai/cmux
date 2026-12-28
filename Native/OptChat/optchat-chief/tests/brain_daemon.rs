@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use optchat_chief::brain_gateway;
 
-mod exe;
+use crate::exe;
 
 /// A fake `hermes`: `gateway run` writes its env and argv, starts a grandchild that holds
 /// `gateway.lock` (flock, as Hermes' gateway does), and waits for it
@@ -45,12 +45,12 @@ fn wait_for(cond: impl Fn() -> bool) -> bool {
 
 #[test]
 fn the_hermes_gateway_runs_in_the_chiefs_home_and_ends_with_the_host() {
+    let mut _env = crate::env_guard::lock();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("brains").join("hermes");
     std::fs::create_dir_all(&home).unwrap();
     let hermes = fake_hermes(dir.path());
-    // SAFETY: this test binary's only test.
-    unsafe { std::env::set_var("ANTHROPIC_API_KEY", "sk-person-key") };
+    _env.set("ANTHROPIC_API_KEY", "sk-person-key");
 
     let gateway = brain_gateway::start_hermes(&hermes, &home, &|_| {}).unwrap();
     let pid = gateway.pid() as i32;
@@ -122,6 +122,7 @@ fn fake_broken(dir: &Path, body: &str) -> std::path::PathBuf {
 
 #[test]
 fn a_hermes_gateway_that_never_gets_ready_is_an_error_and_leaves_nothing_running() {
+    let _env = crate::env_guard::lock();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -155,6 +156,7 @@ fn a_hermes_gateway_that_never_gets_ready_is_an_error_and_leaves_nothing_running
 
 #[test]
 fn a_pid_file_naming_another_program_is_never_signalled() {
+    let _env = crate::env_guard::lock();
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();

@@ -237,7 +237,7 @@ cmux-tui/crates/cmux-tui-apps/src/feed_client/github.rs	1
 cmux-tui/crates/cmux-tui-git/src/git_ops/user_run.rs	2
 cmux-tui/crates/cmux-tui-git/src/git_seed/git.rs	1
 cmux-tui/crates/cmux-tui-core/src/journal_hooks.rs	1
-cmux-tui/crates/cmux-tui-core/src/journal_plugin.rs	1
+cmux-tui/crates/cmux-tui-stores/src/journal_plugin.rs	1
 cmux-tui/crates/cmux-tui-core/src/mux/lifecycle.rs	1
 cmux-tui/crates/cmux-tui-core/src/server/agent_session_share_relay.rs	1
 cmux-tui/crates/cmux-tui-core/src/server/agent_session_share_room.rs	1

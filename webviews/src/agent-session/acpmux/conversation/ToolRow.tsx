@@ -5,6 +5,7 @@ import { useToolRowCount } from "./toolRowCount";
 // read or file search found (FileResultCard.tsx) below once opened.
 import { useFindReveal } from "./chatFind";
 import { memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
 import { toolFiles } from "../diff";
 import { useT } from "../i18n";
@@ -176,12 +177,28 @@ export const ToolRow = memo(function ToolRow({
   useLayoutEffect(() => {
     const node = labelRef.current;
     if (hasDetails || open || !node) return;
-    const readClipped = () => node.clientWidth > 0 && node.scrollWidth > node.clientWidth;
-    setClipped(readClipped());
-    return observeElementResize(node, () => {
-      const next = readClipped();
-      return () => setClipped(next);
+    let lastClipped: boolean | undefined;
+    if (node.clientWidth > 0) {
+      lastClipped = node.scrollWidth > node.clientWidth;
+      setClipped(lastClipped);
+    }
+    let observing = false;
+    const stop = observeElementResize(node, () => {
+      if (node.clientWidth <= 0) return;
+      const next = node.scrollWidth > node.clientWidth;
+      if (next === lastClipped) return;
+      const commit = () => {
+        lastClipped = next;
+        setClipped(next);
+      };
+      if (!observing) return commit;
+      return () => {
+        // row-motion-ok: pre-paint ResizeObserver clipped-label toggle in Phase 2 (height unchanged, not row self-motion)
+        flushSync(commit);
+      };
     });
+    observing = true;
+    return stop;
   }, [hasDetails, open, label, expandable]);
   // Any other call opens to its input, one labeled field per argument, over its output
   // (ToolDetail.tsx); read only while drawn, as the diff is.

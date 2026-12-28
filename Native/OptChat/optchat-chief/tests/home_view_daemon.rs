@@ -8,9 +8,8 @@
 //! screen lines. A terminal of another workspace is not in it. A daemon with no Home workspace
 //! gives no block.
 //!
-//! Run: `CMUX_TUI_BIN=<cmux-tui target>/debug/cmux-tui cargo test --test home_view_daemon --
+//! Run: `CMUX_TUI_BIN=<cmux-tui target>/debug/cmux-tui cargo test --test it home_view_daemon:: --
 //! --ignored`.
-#![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;

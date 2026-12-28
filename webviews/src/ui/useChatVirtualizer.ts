@@ -17,7 +17,10 @@ export type ChatVirtualizerOptions = {
   getScrollElement: () => HTMLDivElement | null;
   estimateSize: (index: number) => number;
   getItemKey: (index: number) => string | number;
-  measureElement: (element: Element, entry?: ResizeObserverEntry) => number;
+  /** Returns the row's laid-out body height in px, or `undefined` when undisplayed/unmeasured so `itemSizeCache` is never poisoned with a fallback estimate. */
+  measureElement: (element: Element, entry?: ResizeObserverEntry) => number | undefined;
+  /** Optional freshness predicate for `!entry` ref-attach cache hits; returning `false` forces a live DOM measurement even when `itemSizeCache` holds a prior entry. */
+  isCachedSizeFresh?: (index: number) => boolean;
   followOnAppend: boolean | ScrollBehavior;
   scrollEndThreshold: number;
   overscan: number;
@@ -32,6 +35,12 @@ export type ChatVirtualizerOptions = {
   /** Token whose identity changes whenever `getItemGap` may return different values. */
   itemGapToken?: unknown;
   onProgrammaticWrite?: (landed: number, delta?: number) => void;
+};
+
+export type ItemEstimateInvalidation = {
+  readonly index: number;
+  /** Evict any stale prior DOM size in `itemSizeCache` (true when row body estimate changed offscreen). */
+  readonly evict?: boolean;
 };
 
 export type ChatVirtualizerApi = {
@@ -53,8 +62,11 @@ export type ChatVirtualizerApi = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   syncOffset: (offset: number) => void;
-  /** Refreshes cached sizes for offscreen rows without applying a second scroll correction. */
+  /** Refreshes cached DOM-measured sizes for offscreen rows without applying a second scroll correction. */
   refreshItemSizes: (changes: Iterable<{ index: number; size: number }>) => void;
+  /** Rebuilds offscreen layout positions from updated JS estimates without seeding estimates into
+   *  `itemSizeCache`, optionally evicting stale prior DOM measurements when content changed offscreen. */
+  invalidateItemEstimates: (changes: Iterable<ItemEstimateInvalidation>) => void;
   cancelScroll: () => void;
   /** Synchronously disables end-anchoring before React commits `following = false` so a row resize
    *  (e.g., expanding a disclosure at the bottom) cannot jump `scrollTop` to the new end. */
@@ -144,6 +156,68 @@ function refreshItemSizesInInstance(
     }
   } finally {
     instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
+    instance.options.onChange = prevOnChange;
+  }
+}
+
+/// Rebuilds offscreen virtualizer positions from updated JS estimates (e.g. cold-open `roughAbove`
+/// refinement or offscreen tool-call recalculations) WITHOUT writing unmeasured estimates into
+/// `itemSizeCache`. Seeding estimates into `itemSizeCache` makes `!itemSizeCache.has(key)` false,
+/// defeating first-time above-fold scroll compensation during trackpad scroll. When `evict` is true
+/// (the row's own body estimate changed while offscreen), any stale prior DOM size is deleted so
+/// the row's next mount is compensated as a fresh first measurement.
+function invalidateItemEstimatesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  changes: Iterable<ItemEstimateInvalidation>,
+  gapHolder: GapSyncHolder,
+): void {
+  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
+  let minIndex = Number.POSITIVE_INFINITY;
+  let touched = false;
+  for (const { index, evict } of changes) {
+    if (index < 0 || index >= instance.options.count) continue;
+    const key = instance.options.getItemKey(index);
+    if (elements?.get(key)?.isConnected) continue;
+    if (evict && instance.itemSizeCache.delete(key)) {
+      gapHolder.deleteKey(key);
+    }
+    if (!instance.itemSizeCache.has(key)) {
+      if (index < minIndex) minIndex = index;
+      touched = true;
+    }
+  }
+  if (!touched) return;
+  const internal = instance as unknown as {
+    pendingMin: number | null;
+    itemSizeCacheVersion: number;
+    _singleLaneMeasurements: { flat: Float64Array; items: Array<VirtualItem["key"]> } | null;
+    notify: (sync: boolean) => void;
+  };
+  const single = internal._singleLaneMeasurements;
+  const canReusePrefix =
+    instance.options.lanes === 1 &&
+    single !== null &&
+    single !== undefined &&
+    single.items.length === instance.options.count &&
+    single.items.length >= minIndex &&
+    single.flat.length >= minIndex * 2 &&
+    instance.measurementsCache.length >= minIndex;
+  const nextMin = canReusePrefix ? minIndex : 0;
+  internal.pendingMin =
+    internal.pendingMin === null || internal.pendingMin === undefined
+      ? nextMin
+      : Math.min(internal.pendingMin, nextMin);
+  internal.itemSizeCacheVersion += 1;
+  // Synchronously materialize updated measurements so downstream commit layout effects
+  // (anchor compensation, tail/stack trackers) read fresh offsets without moving scrollTop.
+  freshMeasurements(instance);
+  const prevOnChange = instance.options.onChange;
+  if (prevOnChange) {
+    instance.options.onChange = (inst, _sync) => prevOnChange(inst, false);
+  }
+  try {
+    internal.notify(false);
+  } finally {
     instance.options.onChange = prevOnChange;
   }
 }
@@ -335,8 +409,9 @@ export function readOffsetIn(
   report: ((offset: number) => void) | null,
 ): void {
   const el = instance.scrollElement;
-  const last = (instance as unknown as { _lastElementOffset?: number })._lastElementOffset;
-  if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
+  const last =
+    (instance as unknown as { _lastElementOffset?: number | null })._lastElementOffset ?? instance.scrollOffset;
+  if (report && el && last != null && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
 }
 
 /// During active scroll, still compensate first-time measurements (`!itemSizeCache.has(key)`)
@@ -395,29 +470,44 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
   const estimateSize = options.getItemGap
     ? (index: number) => options.estimateSize(index) + options.getItemGap!(index)
     : options.estimateSize;
+  const currentUnchangedSize = (index: number, instance: Virtualizer<HTMLDivElement, Element>): number => {
+    if (index >= 0 && index < instance.options.count) {
+      const key = instance.options.getItemKey(index);
+      const cached = instance.itemSizeCache.get(key);
+      if (cached !== undefined) return cached;
+      return estimateSize(index);
+    }
+    return 0;
+  };
   const measureElement = options.getItemGap
     ? (element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
         const index = instance.indexFromElement(element);
-        if (!entry && !inExplicitMeasureRef.current && index >= 0 && index < instance.options.count) {
+        const inRange = index >= 0 && index < instance.options.count;
+        if (!entry && !inExplicitMeasureRef.current && inRange) {
           const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
-          if (cached !== undefined) return cached;
+          if (cached !== undefined && (!options.isCachedSizeFresh || options.isCachedSizeFresh(index))) {
+            return cached;
+          }
         }
         const body = options.measureElement(element, entry);
-        const gap = index >= 0 && index < instance.options.count ? options.getItemGap!(index) : 0;
-        if (index >= 0 && index < instance.options.count) {
+        if (body === undefined) return currentUnchangedSize(index, instance);
+        const gap = inRange ? options.getItemGap!(index) : 0;
+        if (inRange) {
           gapHolder.noteMeasured(instance.options.getItemKey(index), gap);
         }
         return body + gap;
       }
     : (element: Element, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLDivElement, Element>) => {
-        if (!entry && !inExplicitMeasureRef.current) {
-          const index = instance.indexFromElement(element);
-          if (index >= 0 && index < instance.options.count) {
-            const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
-            if (cached !== undefined) return cached;
+        const index = instance.indexFromElement(element);
+        const inRange = index >= 0 && index < instance.options.count;
+        if (!entry && !inExplicitMeasureRef.current && inRange) {
+          const cached = instance.itemSizeCache.get(instance.options.getItemKey(index));
+          if (cached !== undefined && (!options.isCachedSizeFresh || options.isCachedSizeFresh(index))) {
+            return cached;
           }
         }
-        return options.measureElement(element, entry);
+        const body = options.measureElement(element, entry);
+        return body === undefined ? currentUnchangedSize(index, instance) : body;
       };
   const virtualizer = useVirtualizer({
     count: options.count,
@@ -459,12 +549,18 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       const size = measureElement(element, entry, instance);
       if (entry && !visibleSizeChange.current && instance.range) {
         const index = instance.indexFromElement(element);
-        // Only visible size changes need a placement render. Ignore ref measurements, unchanged
-        // boxes and overscan. TanStack sends one change after the whole batch.
-        if (index >= instance.range.startIndex && index <= instance.range.endIndex) {
+        // Trigger a synchronous placement render for any visible item whose size changed, OR any
+        // overscan item above `range.startIndex` whose old or new bottom crosses into the visible
+        // viewport (e.g. a tall row estimated at 32px that actually spans 950px down into view).
+        if (index >= 0 && index <= instance.range.endIndex) {
           const item = instance.measurementsCache[index];
-          const cachedSize = item && (instance.itemSizeCache.get(item.key) ?? item.size);
-          if (item && Math.abs(size - cachedSize) > 0.01) visibleSizeChange.current = true;
+          if (item) {
+            const cachedSize = instance.itemSizeCache.get(item.key) ?? item.size;
+            const reachesView =
+              index >= instance.range.startIndex ||
+              item.start + Math.max(size, cachedSize) > (instance.scrollOffset ?? 0);
+            if (reachesView && Math.abs(size - cachedSize) > 0.01) visibleSizeChange.current = true;
+          }
         }
       }
       return size;
@@ -773,6 +869,9 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
           readOffsetIn(instance, readOffsetRef.current);
         }
       });
+    },
+    invalidateItemEstimates: (changes) => {
+      invalidateItemEstimatesInInstance(latestRef.current, changes, gapHolder);
     },
     cancelScroll: () => latestRef.current.cancelScroll(),
     disableEndAnchor: () => {
