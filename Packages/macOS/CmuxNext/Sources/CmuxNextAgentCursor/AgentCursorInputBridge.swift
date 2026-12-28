@@ -115,7 +115,7 @@ public final class AgentCursorInputBridge {
         guard data.range(of: typingKeyBytes) != nil || data.range(of: unicodeEscapeBytes) != nil else {
             return (data, nil)
         }
-        return try AgentCursorTypingJSON.split(data)
+        return try AgentCursorTypingScanner(data).split()
     }
 
     /// A lease frame (`observeLeases`): a session that holds no lease any

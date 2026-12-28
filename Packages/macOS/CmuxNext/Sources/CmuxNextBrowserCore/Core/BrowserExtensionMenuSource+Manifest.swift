@@ -42,36 +42,49 @@ extension BrowserExtensionMenuSource {
             self.init(id: id, name: name)
             return
         }
+        let iconEntries: [(String, String)] = (manifest.icons ?? [:]).compactMap { key, entry in
+            entry.value.map { (key, $0) }
+        }
+        self.init(id: id, name: name, iconEntries: iconEntries, permissions: (manifest.permissions ?? []).compactMap(\.value),
+                  rawShortName: manifest.shortName, defaultLocale: manifest.defaultLocale, folder: folder, fileManager: fileManager)
+    }
+
+    /// Pure apart from reading `_locales` for a `__MSG_…__` short name.
+    package init(id: String, name: String, manifest: [String: Any], folder: URL, fileManager: FileManager) {
+        let iconEntries: [(String, String)] = (manifest["icons"] as? [String: Any] ?? [:]).compactMap { key, value in
+            (value as? String).map { (key, $0) }
+        }
+        let permissions = (manifest["permissions"] as? [Any] ?? []).compactMap { $0 as? String }
+        self.init(id: id, name: name, iconEntries: iconEntries, permissions: permissions,
+                  rawShortName: manifest["short_name"] as? String, defaultLocale: manifest["default_locale"] as? String,
+                  folder: folder, fileManager: fileManager)
+    }
+
+    private init(id: String, name: String, iconEntries: [(String, String)], permissions: [String],
+                 rawShortName: String?, defaultLocale: String?, folder: URL, fileManager: FileManager) {
         var sizes: [(Int, String)] = []
-        for (key, entry) in manifest.icons ?? [:] {
-            guard let size = Int(key), let file = entry.value, !file.isEmpty else { continue }
+        for (key, file) in iconEntries {
+            guard let size = Int(key), !file.isEmpty else { continue }
             sizes.append((size, folder.appendingPathComponent(file.hasPrefix("/") ? String(file.dropFirst()) : file).path))
         }
         sizes.sort { $0.0 < $1.0 }
         func pick(_ minimum: Int) -> String? { (sizes.first { $0.0 >= minimum } ?? sizes.last)?.1 }
-        let permissions = (manifest.permissions ?? []).compactMap(\.value)
-        let shortName = manifest.shortName.flatMap {
-            localizedManifestString($0, defaultLocale: manifest.defaultLocale, folder: folder, fileManager: fileManager)
+        let shortName = rawShortName.flatMap {
+            Self.localizedManifestString($0, defaultLocale: defaultLocale, folder: folder, fileManager: fileManager)
         }
         self.init(id: id, name: name, shortName: shortName, icon1x: pick(16), icon2x: pick(32),
                   mayAddMenuItems: permissions.contains("contextMenus") || permissions.contains("menus"))
     }
 
-    /// Pure apart from reading `_locales` for a `__MSG_…__` short name.
-    package init(id: String, name: String, manifest: [String: Any], folder: URL, fileManager: FileManager) {
-        var sizes: [(Int, String)] = []
-        for (key, value) in manifest["icons"] as? [String: Any] ?? [:] {
-            guard let size = Int(key), let file = value as? String, !file.isEmpty else { continue }
-            sizes.append((size, folder.appendingPathComponent(file.hasPrefix("/") ? String(file.dropFirst()) : file).path))
-        }
-        sizes.sort { $0.0 < $1.0 }
-        func pick(_ minimum: Int) -> String? { (sizes.first { $0.0 >= minimum } ?? sizes.last)?.1 }
-        let permissions = (manifest["permissions"] as? [Any] ?? []).compactMap { $0 as? String }
-        let shortName = (manifest["short_name"] as? String).flatMap {
-            localizedManifestString($0, defaultLocale: manifest["default_locale"] as? String, folder: folder, fileManager: fileManager)
-        }
-        self.init(id: id, name: name, shortName: shortName, icon1x: pick(16), icon2x: pick(32),
-                  mayAddMenuItems: permissions.contains("contextMenus") || permissions.contains("menus"))
+    /// `value`, or its message from the default locale when it is `__MSG_name__`.
+    private static func localizedManifestString(_ value: String, defaultLocale: String?, folder: URL,
+                                                fileManager: FileManager) -> String? {
+        guard value.hasPrefix("__MSG_"), value.hasSuffix("__"), value.count > 8 else { return value.isEmpty ? nil : value }
+        let key = String(value.dropFirst(6).dropLast(2)).lowercased()
+        guard let locale = defaultLocale,
+              let data = fileManager.contents(atPath: folder.appendingPathComponent("_locales/\(locale)/messages.json").path),
+              let messages = try? JSONCoders.decode([String: LocalizedMessageEntry].self, from: data) else { return nil }
+        return (messages.first { $0.key.lowercased() == key }?.value.message).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -82,15 +95,4 @@ private nonisolated struct LocalizedMessageEntry: Decodable {
         let c = try? decoder.container(keyedBy: CodingKeys.self)
         message = try? c?.decodeIfPresent(String.self, forKey: .message)
     }
-}
-
-/// `value`, or its message from the default locale when it is `__MSG_name__`.
-private func localizedManifestString(_ value: String, defaultLocale: String?, folder: URL,
-                                     fileManager: FileManager) -> String? {
-    guard value.hasPrefix("__MSG_"), value.hasSuffix("__"), value.count > 8 else { return value.isEmpty ? nil : value }
-    let key = String(value.dropFirst(6).dropLast(2)).lowercased()
-    guard let locale = defaultLocale,
-          let data = fileManager.contents(atPath: folder.appendingPathComponent("_locales/\(locale)/messages.json").path),
-          let messages = try? JSONCoders.decode([String: LocalizedMessageEntry].self, from: data) else { return nil }
-    return (messages.first { $0.key.lowercased() == key }?.value.message).flatMap { $0.isEmpty ? nil : $0 }
 }

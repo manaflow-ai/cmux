@@ -3,8 +3,12 @@ import Foundation
 
 /// Single-pass UTF-8 JSON scanner for ``AgentCursorInputBridge/splitTyping(_:)``: extracts and validates
 /// the `typing` object and slices it out of the raw JSON bytes without Foundation bridging or re-encoding.
-enum AgentCursorTypingJSON {
-    static func split(_ data: Data) throws -> (data: Data, typing: AgentTyping?) {
+struct AgentCursorTypingScanner {
+    private let data: Data
+
+    init(_ data: Data) { self.data = data }
+
+    func split() throws -> (data: Data, typing: AgentTyping?) {
         try data.withUnsafeBytes { rawBuf in
             let bytes = rawBuf.bindMemory(to: UInt8.self)
             let n = bytes.count
@@ -77,7 +81,7 @@ enum AgentCursorTypingJSON {
         }
     }
 
-    private static func skipWS(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int) {
+    private func skipWS(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int) {
         let n = bytes.count
         while i < n {
             let b = bytes[i]
@@ -85,7 +89,7 @@ enum AgentCursorTypingJSON {
         }
     }
 
-    private static func hexVal(_ b: UInt8) -> UInt32? {
+    private func hexVal(_ b: UInt8) -> UInt32? {
         switch b {
         case 0x30...0x39: return UInt32(b - 0x30)
         case 0x41...0x46: return UInt32(b - 0x41 + 10)
@@ -94,14 +98,14 @@ enum AgentCursorTypingJSON {
         }
     }
 
-    private static func parseHex4(_ bytes: UnsafeBufferPointer<UInt8>, _ p: Int, end: Int) -> UInt32? {
+    private func parseHex4(_ bytes: UnsafeBufferPointer<UInt8>, _ p: Int, end: Int) -> UInt32? {
         guard p + 4 <= end,
               let a = hexVal(bytes[p]), let b = hexVal(bytes[p + 1]),
               let c = hexVal(bytes[p + 2]), let d = hexVal(bytes[p + 3]) else { return nil }
         return (a << 12) | (b << 8) | (c << 4) | d
     }
 
-    private static func decodeString(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int) -> String? {
+    private func decodeString(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int) -> String? {
         let n = bytes.count
         guard i < n, bytes[i] == 0x22 else { return nil }
         i += 1
@@ -122,7 +126,7 @@ enum AgentCursorTypingJSON {
         return nil
     }
 
-    private static func unescapeString(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> String? {
+    private func unescapeString(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> String? {
         var out: [UInt8] = []
         out.reserveCapacity(end - start)
         var p = start
@@ -163,7 +167,7 @@ enum AgentCursorTypingJSON {
         return String(decoding: out, as: UTF8.self)
     }
 
-    private static func decodeBool(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int, end: Int) -> Bool? {
+    private func decodeBool(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int, end: Int) -> Bool? {
         if i + 4 <= end, bytes[i] == 0x74, bytes[i + 1] == 0x72, bytes[i + 2] == 0x75, bytes[i + 3] == 0x65 {
             i += 4; return true
         }
@@ -173,7 +177,7 @@ enum AgentCursorTypingJSON {
         return nil
     }
 
-    private static func parseTyping(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> AgentTyping? {
+    private func parseTyping(_ bytes: UnsafeBufferPointer<UInt8>, start: Int, end: Int) -> AgentTyping? {
         var i = start
         skipWS(bytes, &i)
         guard i < end, bytes[i] == 0x7B else { return nil }
@@ -240,7 +244,7 @@ enum AgentCursorTypingJSON {
         return closed && i == end ? typing : nil
     }
 
-    private static func skipValue(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int, depth: Int) -> Bool {
+    private func skipValue(_ bytes: UnsafeBufferPointer<UInt8>, _ i: inout Int, depth: Int) -> Bool {
         guard depth < 64 else { return false }
         skipWS(bytes, &i)
         let n = bytes.count
