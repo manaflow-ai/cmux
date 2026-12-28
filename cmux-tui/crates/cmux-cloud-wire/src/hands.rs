@@ -215,39 +215,109 @@ pub fn approval_key(hand: &str, id: &str) -> String {
     format!("hand-approval.{hand}.{id}")
 }
 
+fn push_limited(out: &mut String, left: &mut usize, text: &str) {
+    if *left == 0 || text.is_empty() {
+        return;
+    }
+    if text.is_ascii() {
+        let take = text.len().min(*left);
+        if let Some(prefix) = text.get(..take) {
+            out.push_str(prefix);
+            *left -= take;
+        }
+        return;
+    }
+    for ch in text.chars() {
+        if *left == 0 {
+            break;
+        }
+        out.push(ch);
+        *left -= 1;
+    }
+}
+
+fn push_plain_limited(out: &mut String, left: &mut usize, value: &Value) {
+    if *left == 0 {
+        return;
+    }
+    if let Some(text) = value.as_str() {
+        push_limited(out, left, text);
+    } else {
+        let rendered = value.to_string();
+        push_limited(out, left, &rendered);
+    }
+}
+
+fn array_has_non_empty_join(items: &[Value]) -> bool {
+    items.len() >= 2
+        || items.first().is_some_and(|v| !matches!(v, Value::String(s) if s.is_empty()))
+}
+
 /// One line from the hand's summary: `action` and its argv, title, paths or
 /// prompt; a plain string as it is; at most [`SUMMARY_LIMIT`] characters.
 pub fn describe(summary: Option<&Value>) -> String {
-    let line = match summary {
+    match summary {
         Some(Value::Object(object)) => {
             let action = object.get("action").and_then(Value::as_str).unwrap_or_default();
-            let joined = |key: &str, separator: &str| {
-                object
-                    .get(key)
-                    .and_then(Value::as_array)
-                    .map(|items| items.iter().map(plain).collect::<Vec<_>>().join(separator))
-            };
-            let detail = joined("argv", " ")
-                .or_else(|| object.get("title").and_then(Value::as_str).map(str::to_owned))
-                .or_else(|| joined("paths", ", "))
-                .or_else(|| object.get("prompt").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_default();
-            [action, detail.as_str()]
-                .iter()
-                .filter(|part| !part.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join(": ")
-        }
-        Some(Value::String(text)) => text.clone(),
-        _ => String::new(),
-    };
-    line.chars().take(SUMMARY_LIMIT).collect()
-}
+            let mut out = String::new();
+            let mut left = SUMMARY_LIMIT;
+            push_limited(&mut out, &mut left, action);
 
-/// A string as its text, anything else as its JSON.
-fn plain(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+            enum Detail<'a> {
+                Items(&'a [Value], &'static str),
+                Text(&'a str),
+                Empty,
+            }
+            let detail = if let Some(items) = object.get("argv").and_then(Value::as_array) {
+                Detail::Items(items.as_slice(), " ")
+            } else if let Some(title) = object.get("title").and_then(Value::as_str) {
+                Detail::Text(title)
+            } else if let Some(items) = object.get("paths").and_then(Value::as_array) {
+                Detail::Items(items.as_slice(), ", ")
+            } else if let Some(prompt) = object.get("prompt").and_then(Value::as_str) {
+                Detail::Text(prompt)
+            } else {
+                Detail::Empty
+            };
+
+            match detail {
+                Detail::Items(items, sep) if array_has_non_empty_join(items) => {
+                    if !action.is_empty() {
+                        push_limited(&mut out, &mut left, ": ");
+                    }
+                    for (i, item) in items.iter().enumerate() {
+                        if left == 0 {
+                            break;
+                        }
+                        if i > 0 {
+                            push_limited(&mut out, &mut left, sep);
+                        }
+                        push_plain_limited(&mut out, &mut left, item);
+                    }
+                }
+                Detail::Text(text) if !text.is_empty() => {
+                    if !action.is_empty() {
+                        push_limited(&mut out, &mut left, ": ");
+                    }
+                    push_limited(&mut out, &mut left, text);
+                }
+                _ => {}
+            }
+            out
+        }
+        Some(Value::String(text)) => {
+            if text.is_ascii() {
+                let take = text.len().min(SUMMARY_LIMIT);
+                text.get(..take).unwrap_or(text).to_owned()
+            } else {
+                match text.char_indices().nth(SUMMARY_LIMIT) {
+                    Some((idx, _)) => text.get(..idx).unwrap_or(text).to_owned(),
+                    None => text.clone(),
+                }
+            }
+        }
+        _ => String::new(),
+    }
 }
 
 /// How a waiting approval ended (`hand-approval-settled.outcome`).
@@ -295,27 +365,296 @@ pub enum HandFrame {
     Ignored,
 }
 
-impl HandFrame {
-    /// Decodes one text frame. A snapshot (up to about 1.5 MB) is only
-    /// scanned for its type, never built into a value.
-    pub fn decode(text: &[u8], now_ms: f64) -> Self {
-        #[derive(Deserialize)]
-        struct Kind<'a> {
-            #[serde(borrow, default)]
-            t: Option<std::borrow::Cow<'a, str>>,
+macro_rules! ignore_json_others {
+    ($default:expr $(, str)?) => {
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok($default)
         }
-        let Ok(kind) = serde_json::from_slice::<Kind<'_>>(text) else { return Self::Ignored };
-        match kind.t.as_deref() {
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok($default)
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok($default)
+        }
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+            Ok($default)
+        }
+    };
+}
+
+/// Lenient string reader: accepts a JSON string and ignores any other JSON value.
+struct LenientString(Option<String>);
+
+impl<'de> Deserialize<'de> for LenientString {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = LenientString;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(v.to_owned())))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(LenientString(Some(v)))
+            }
+            ignore_json_others!(LenientString(None));
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+/// Lenient `f64` reader: matches `Value::as_f64` while ignoring any non-number value.
+struct LenientF64(Option<f64>);
+
+impl<'de> Deserialize<'de> for LenientF64 {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = LenientF64;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            #[allow(clippy::cast_precision_loss, reason = "matches serde_json::Number::as_f64")]
+            fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(v as f64)))
+            }
+            #[allow(clippy::cast_precision_loss, reason = "matches serde_json::Number::as_f64")]
+            fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(v as f64)))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<Self::Value, E> {
+                Ok(LenientF64(Some(v)))
+            }
+            fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_unit<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_none<E>(self) -> Result<Self::Value, E> {
+                Ok(LenientF64(None))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LenientF64(None))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(LenientF64(None))
+            }
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HandTag {
+    Welcome,
+    Snapshot,
+    Pending,
+    Settled,
+    Other,
+}
+
+struct LenientTag(HandTag);
+
+impl<'de> Deserialize<'de> for LenientTag {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = LenientTag;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(LenientTag(match v {
+                    "welcome" => HandTag::Welcome,
+                    "snapshot" => HandTag::Snapshot,
+                    "hand-approval-pending" => HandTag::Pending,
+                    "hand-approval-settled" => HandTag::Settled,
+                    _ => HandTag::Other,
+                }))
+            }
+            ignore_json_others!(LenientTag(HandTag::Other));
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+struct LenientOutcome(Option<HandOutcome>);
+
+impl<'de> Deserialize<'de> for LenientOutcome {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = LenientOutcome;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(LenientOutcome(HandOutcome::parse(v)))
+            }
+            ignore_json_others!(LenientOutcome(None));
+        }
+        deserializer.deserialize_any(V)
+    }
+}
+
+enum DecodeOutcome {
+    Frame(HandFrame),
+    DuplicateTag,
+}
+
+struct HandFrameSeed {
+    now_ms: f64,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for HandFrameSeed {
+    type Value = DecodeOutcome;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        struct Visitor {
+            now_ms: f64,
+        }
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = DecodeOutcome;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a hand socket frame object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                use serde::de::IgnoredAny;
+                use std::borrow::Cow;
+
+                let mut tag: Option<HandTag> = None;
+                let mut duplicate_tag = false;
+                let mut hand: Option<String> = None;
+                let mut id: Option<String> = None;
+                let mut summary: Option<Value> = None;
+                let mut at: Option<f64> = None;
+                let mut outcome: Option<HandOutcome> = None;
+
+                while let Some(k) = map.next_key::<Cow<'de, str>>()? {
+                    if k.as_ref() == "t" {
+                        if tag.is_some() {
+                            duplicate_tag = true;
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        } else {
+                            tag = Some(map.next_value::<LenientTag>()?.0);
+                        }
+                        continue;
+                    }
+                    if duplicate_tag
+                        || matches!(
+                            tag,
+                            Some(HandTag::Welcome | HandTag::Snapshot | HandTag::Other)
+                        )
+                    {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                        continue;
+                    }
+                    match k.as_ref() {
+                        "hand" => hand = map.next_value::<LenientString>()?.0,
+                        "id" => id = map.next_value::<LenientString>()?.0,
+                        "summary" if tag != Some(HandTag::Settled) => {
+                            summary = Some(map.next_value::<Value>()?);
+                        }
+                        "at" if tag != Some(HandTag::Settled) => {
+                            at = map.next_value::<LenientF64>()?.0;
+                        }
+                        "outcome" if tag != Some(HandTag::Pending) => {
+                            outcome = map.next_value::<LenientOutcome>()?.0;
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                if duplicate_tag {
+                    return Ok(DecodeOutcome::DuplicateTag);
+                }
+                let frame = match tag {
+                    Some(HandTag::Welcome) => HandFrame::Welcome,
+                    Some(HandTag::Snapshot) => HandFrame::Snapshot,
+                    Some(HandTag::Pending) => match (hand, id) {
+                        (Some(hand), Some(id)) if is_hand_id(&hand) && is_approval_id(&id) => {
+                            let key = approval_key(&hand, &id);
+                            HandFrame::Pending(HandApproval {
+                                hand,
+                                id,
+                                summary: describe(summary.as_ref()),
+                                at: at.unwrap_or(self.now_ms),
+                                key,
+                            })
+                        }
+                        _ => HandFrame::Ignored,
+                    },
+                    Some(HandTag::Settled) => match (hand, id, outcome) {
+                        (Some(hand), Some(id), Some(outcome))
+                            if is_hand_id(&hand) && is_approval_id(&id) =>
+                        {
+                            HandFrame::Settled { hand, id, outcome }
+                        }
+                        _ => HandFrame::Ignored,
+                    },
+                    _ => HandFrame::Ignored,
+                };
+                Ok(DecodeOutcome::Frame(frame))
+            }
+        }
+
+        deserializer.deserialize_map(Visitor { now_ms: self.now_ms })
+    }
+}
+
+impl HandFrame {
+    fn decode_from_value(object: &Value, now_ms: f64) -> Self {
+        match object.get("t").and_then(Value::as_str) {
             Some("welcome") => Self::Welcome,
             Some("snapshot") => Self::Snapshot,
-            Some("hand-approval-pending") => serde_json::from_slice::<Value>(text)
-                .ok()
-                .and_then(|object| HandApproval::from_value(&object, None, now_ms))
-                .map_or(Self::Ignored, Self::Pending),
+            Some("hand-approval-pending") => {
+                HandApproval::from_value(object, None, now_ms).map_or(Self::Ignored, Self::Pending)
+            }
             Some("hand-approval-settled") => {
-                let Ok(object) = serde_json::from_slice::<Value>(text) else {
-                    return Self::Ignored;
-                };
                 let field = |key: &str| object.get(key).and_then(Value::as_str);
                 match (field("hand"), field("id"), field("outcome").and_then(HandOutcome::parse)) {
                     (Some(hand), Some(id), Some(outcome))
@@ -326,6 +665,20 @@ impl HandFrame {
                     _ => Self::Ignored,
                 }
             }
+            _ => Self::Ignored,
+        }
+    }
+
+    /// Decodes one text frame in a single pass. A snapshot (up to about 1.5 MB)
+    /// is only scanned for its type, never built into a value.
+    pub fn decode(text: &[u8], now_ms: f64) -> Self {
+        use serde::de::DeserializeSeed;
+        let mut de = serde_json::Deserializer::from_slice(text);
+        match (HandFrameSeed { now_ms }.deserialize(&mut de), de.end()) {
+            (Ok(DecodeOutcome::Frame(frame)), Ok(())) => frame,
+            (Ok(DecodeOutcome::DuplicateTag), Ok(())) => serde_json::from_slice::<Value>(text)
+                .ok()
+                .map_or(Self::Ignored, |v| Self::decode_from_value(&v, now_ms)),
             _ => Self::Ignored,
         }
     }

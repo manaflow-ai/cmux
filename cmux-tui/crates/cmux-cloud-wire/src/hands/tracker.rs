@@ -31,6 +31,8 @@ pub struct Tracker {
     pending: BTreeMap<String, (HandApproval, u64)>,
     /// When each request ended here.
     ended: BTreeMap<String, u64>,
+    /// Earliest timestamp in `ended`, so `settle` prunes expired keys without scanning when fresh.
+    oldest_ended: Option<u64>,
 }
 
 impl Tracker {
@@ -74,9 +76,19 @@ impl Tracker {
         Some(Change::Pending { approval, name })
     }
 
+    fn prune_ended(&mut self, now: u64) {
+        if !self.oldest_ended.is_some_and(|oldest| now.saturating_sub(oldest) >= ENDED_KEEP_MS) {
+            return;
+        }
+        self.ended.retain(|_, at| now.saturating_sub(*at) < ENDED_KEEP_MS);
+        self.oldest_ended = self.ended.values().copied().min();
+    }
+
     /// A request ended. The key is remembered even when it was not waiting here.
     pub fn settle(&mut self, key: &str, outcome: Option<HandOutcome>, now: u64) -> Option<Change> {
+        self.prune_ended(now);
         self.ended.insert(key.to_owned(), now);
+        self.oldest_ended = Some(self.oldest_ended.map_or(now, |oldest| oldest.min(now)));
         let (approval, _) = self.pending.remove(key)?;
         Some(Change::Settled { approval, outcome })
     }
@@ -118,7 +130,7 @@ impl Tracker {
         for key in gone {
             changes.extend(self.settle(&key, None, now));
         }
-        self.ended.retain(|_, at| now.saturating_sub(*at) < ENDED_KEEP_MS);
+        self.prune_ended(now);
         changes
     }
 
