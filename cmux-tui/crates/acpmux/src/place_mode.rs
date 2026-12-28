@@ -25,6 +25,7 @@
 //!
 //! [`placement`]: crate::placement
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -404,7 +405,7 @@ fn best_enrolled(facts: &Facts) -> Option<&EnrolledMachine> {
         .filter(|m| m.auto_cloud.fits(&need.caps))
         .filter(|m| m.room.is_none_or(|r| r > 0.0))
         .collect();
-    fit.sort_by(|a, b| {
+    fit.sort_by_erased(|a, b| {
         b.folder
             .cmp(&a.folder)
             .then(b.room.unwrap_or(0.0).total_cmp(&a.room.unwrap_or(0.0)))

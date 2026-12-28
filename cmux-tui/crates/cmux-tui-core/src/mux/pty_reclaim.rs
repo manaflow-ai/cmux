@@ -43,6 +43,7 @@
 
 use super::park_eligibility::{self, ParkFacts, ParkRefusal, ParkRules, park_refusal};
 use super::*;
+use cmux_tui_util::sort::SliceSortErased as _;
 
 /// Free PTYs under which the owner starts parking idle shells. Also leaves
 /// room for ssh, tmux and other programs on the machine.
@@ -94,7 +95,7 @@ pub(crate) fn unparked_reasons(
         *counts.entry(reason).or_insert(0) += 1;
     }
     let mut counts: Vec<_> = counts.into_iter().collect();
-    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    counts.sort_by_erased(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
     if counts.is_empty() {
         return "no running shell has a tab".into();
     }
@@ -157,7 +158,7 @@ pub(crate) fn pick_reclaim(
             (quiet >= floor_ms).then_some((quiet < long_ms, since, c))
         })
         .collect();
-    eligible.sort_by_key(|(short, since, _)| (*short, *since));
+    eligible.sort_by_key_erased(|(short, since, _)| (*short, *since));
     eligible.into_iter().take(want).flat_map(|(_, _, c)| c.surfaces.iter().copied()).collect()
 }
 
@@ -440,7 +441,7 @@ impl Mux {
             .filter(|(terminal_id, _)| !held.contains(terminal_id))
             .map(|(terminal_id, unplaced_for)| (unplaced_for, terminal_id))
             .collect();
-        oldest.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        oldest.sort_by_erased(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         let mut ended = 0;
         for (_, terminal_id) in oldest {
             if ended == want {

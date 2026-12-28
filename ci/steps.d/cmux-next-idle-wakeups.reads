@@ -9,6 +9,7 @@
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
 .github/workflows/nightly.yml
+Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/PublicSuffixList.dat
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/**
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropShader.swift
@@ -453,6 +454,8 @@ cmux-tui/crates/cmux-tui-platform/Cargo.toml
 cmux-tui/crates/cmux-tui-platform/src/**
 cmux-tui/crates/cmux-tui-remote-access/Cargo.toml
 cmux-tui/crates/cmux-tui-remote-access/src/**
+cmux-tui/crates/cmux-tui-stores/Cargo.toml
+cmux-tui/crates/cmux-tui-stores/src/**
 cmux-tui/crates/cmux-tui-util/Cargo.toml
 cmux-tui/crates/cmux-tui-util/src/**
 cmux-tui/crates/cmux-tui/**

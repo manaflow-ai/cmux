@@ -18,7 +18,7 @@ default = ["rusqlite", "user-settings"]
 rusqlite = ["dep:rusqlite"]
 # Settings-file reads (`user_settings`), pulling only `cmux-config/managed-read`
 # (`location`, `managed::applied_to`) and pure-std `cmux-tui-platform` (`platform::home_dir`).
-user-settings = ["dep:cmux-config", "dep:cmux-json", "dep:cmux-tui-platform"]
+user-settings = ["dep:cmux-config", "dep:cmux-json", "dep:cmux-tui-platform", "dep:serde"]
 # Test seams (the scoped new-workspace placement, published-value holds and poison), for dev-dependencies only.
 test-support = []
 # `Patience::run_async`, waiting on the tokio timer.
@@ -33,6 +33,7 @@ cmux-tui-platform = { path = "../cmux-tui-platform", default-features = false, o
 getrandom.workspace = true
 libc.workspace = true
 rusqlite = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 serde_json.workspace = true
 tokio = { version = "1", default-features = false, features = ["time"], optional = true }
 

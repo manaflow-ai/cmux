@@ -45,6 +45,9 @@ final class PaletteFooterView: NSView {
     private let outerRim = CALayer()
     private var pill: NSView { ReduceTransparency.shared.isEnabled ? fillPill : glassPill }
     private var menuOpen = false
+    private var cachedPageIcon: (symbol: String, size: CGFloat)?
+    private var cachedHintKey: (hints: [PaletteFooterHint], font: NSFont, secondary: NSColor, tertiary: NSColor)?
+    var buildHintText: @MainActor ([PaletteFooterHint]) -> NSAttributedString = PaletteFooterView.hintText
     /// The glass pill's lift, rim and outer hairline: the ink at these alphas. Raycast's foot on a 2x capture
     /// (Lucas 2026-12-08: "more like raycast, with the liquid glass"): the pill 14 levels over the card, its rim 30
     /// and its outer pixel 44; the old 4.5 % and 8 % gave 9 and 18.
@@ -99,7 +102,16 @@ final class PaletteFooterView: NSView {
         pageLabel.isHidden = !titles.isEmpty || !self.hints.isEmpty
         closeLabel.stringValue = closeTitle ?? ""
         closeButton.isHidden = closeTitle == nil || menuOpen
-        pageIcon.image = pageSymbol.isEmpty ? nil : PaletteText.symbol(pageSymbol, size: Metrics.smallIconSize)
+        if pageSymbol.isEmpty {
+            cachedPageIcon = nil
+            if pageIcon.image != nil { pageIcon.image = nil }
+        } else {
+            let iconSize = Metrics.smallIconSize
+            if cachedPageIcon?.symbol != pageSymbol || cachedPageIcon?.size != iconSize {
+                pageIcon.image = PaletteText.symbol(pageSymbol, size: iconSize)
+                cachedPageIcon = (pageSymbol, iconSize)
+            }
+        }
         pageIcon.isHidden = pageSymbol.isEmpty
         pageLabel.stringValue = pageTitle
         primaryLabel.stringValue = primaryTitle ?? ""
@@ -148,10 +160,16 @@ final class PaletteFooterView: NSView {
             }
             CATransaction.commit()
             if !hints.isEmpty {
-                // Set only on a change: a text field's value set on every pass asks for another one.
-                let font = PaletteLayout.headerFont, text = Self.hintText(hints)
+                // Rebuild only when hints, font, or theme inks change.
+                let font = PaletteLayout.headerFont
+                let secondary = Palette.textSecondary
+                let tertiary = Palette.textTertiary
                 if hintsLabel.font != font { hintsLabel.font = font }
-                if !hintsLabel.attributedStringValue.isEqual(to: text) { hintsLabel.attributedStringValue = text }
+                if cachedHintKey?.hints != hints || cachedHintKey?.font != font
+                    || cachedHintKey?.secondary != secondary || cachedHintKey?.tertiary != tertiary {
+                    hintsLabel.attributedStringValue = buildHintText(hints)
+                    cachedHintKey = (hints, font, secondary, tertiary)
+                }
             }
             // The primary action is strong (the ink); the others the ink at 0.72, as Yab's foot buttons.
             primaryLabel.textColor = Palette.textPrimary

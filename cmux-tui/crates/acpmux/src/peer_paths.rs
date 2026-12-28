@@ -32,6 +32,7 @@ use crate::peer_path_stats::LinkStats;
 use cmux_transport::{
     PathId, PathKind, PathState as SelectorState, ProbeOutcome, Selector, SelectorConfig,
 };
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -676,7 +677,7 @@ impl Paths {
             }
         };
         let mut order = self.stream_vias();
-        order.sort_by_key(|via| (rank(*via), *via));
+        order.sort_by_key_erased(|via| (rank(*via), *via));
         order
     }
 

@@ -12,6 +12,7 @@
 //! gets a note at its top ([`super::super::left_note::NAME`]) naming them and how to get a file of
 //! them, so the agent takes them for on the Mac, not missing.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -168,7 +169,7 @@ pub(super) fn fit(
         }
         folders.push((picked, gone));
     }
-    folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    folders.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let left = Left { folders, saved: BTreeMap::new(), before, after: total };
     set.links.remove(left_note::NAME);
     set.files.insert(
@@ -314,7 +315,7 @@ pub(super) fn select_left_from_tape(
         saved_by.insert(picked.clone(), whole);
         left.push((picked, leaves));
     }
-    left.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    left.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     Ok(Left { folders: left, saved: saved_by, before, after: total })
 }
 

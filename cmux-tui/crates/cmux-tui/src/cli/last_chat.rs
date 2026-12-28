@@ -10,6 +10,7 @@
 //! VM keeps its VM, so its follow-up goes there without the app's lookup. Writing it never fails
 //! a command: a folder that cannot be written means only that the next command needs the id.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -127,7 +128,7 @@ pub(super) fn pick(book: &Map<String, Value>, terminal: &str) -> Option<Last> {
 /// `book` with only its `keep` newest entries.
 pub(super) fn pruned(book: Map<String, Value>, keep: usize) -> Map<String, Value> {
     let mut entries: Vec<(String, Value)> = book.into_iter().collect();
-    entries.sort_by_key(|(_, value)| std::cmp::Reverse(at(value)));
+    entries.sort_by_key_erased(|(_, value)| std::cmp::Reverse(at(value)));
     entries.truncate(keep);
     entries.into_iter().collect()
 }

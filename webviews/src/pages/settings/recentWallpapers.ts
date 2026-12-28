@@ -23,7 +23,12 @@ export function shelfMiddle(
   slots: number = SHELF_SLOTS,
 ): string[] {
   const out: string[] = [];
-  for (const id of [...recents, ...presets]) {
+  if (slots <= 0) return out;
+  for (const id of recents) {
+    if (out.length >= slots) return out;
+    if (!out.includes(id)) out.push(id);
+  }
+  for (const id of presets) {
     if (out.length >= slots) break;
     if (!out.includes(id)) out.push(id);
   }
@@ -39,8 +44,27 @@ export function rememberPick(
   canShow: (id: string) => boolean = () => true,
 ): readonly string[] {
   if (!isPickedPicture(current) || !canShow(current)) return recents;
-  if (shelfMiddle(recents.filter(canShow), presets).includes(current)) return recents;
-  return [current, ...recents.filter((id) => id !== current)].slice(0, MAX_REMEMBERED);
+  const shelf: string[] = [];
+  for (const id of recents) {
+    if (!canShow(id) || shelf.includes(id)) continue;
+    if (id === current) return recents;
+    shelf.push(id);
+    if (shelf.length >= SHELF_SLOTS) break;
+  }
+  if (shelf.length < SHELF_SLOTS) {
+    for (const id of presets) {
+      if (shelf.includes(id)) continue;
+      if (id === current) return recents;
+      shelf.push(id);
+      if (shelf.length >= SHELF_SLOTS) break;
+    }
+  }
+  const next: string[] = [current];
+  for (const id of recents) {
+    if (next.length >= MAX_REMEMBERED) break;
+    if (id !== current) next.push(id);
+  }
+  return next;
 }
 
 let cachedRecentWallpapers: { raw: string | null; list: readonly string[] } | undefined;
@@ -54,9 +78,13 @@ export function readRecentWallpapers(): string[] {
       return [];
     }
     const parsed: unknown = JSON.parse(raw);
-    const list = Array.isArray(parsed)
-      ? parsed.filter((id): id is string => typeof id === "string" && isPickedPicture(id)).slice(0, MAX_REMEMBERED)
-      : [];
+    const list: string[] = [];
+    if (Array.isArray(parsed)) {
+      for (const id of parsed) {
+        if (list.length >= MAX_REMEMBERED) break;
+        if (typeof id === "string" && isPickedPicture(id)) list.push(id);
+      }
+    }
     cachedRecentWallpapers = { raw, list };
     return list.slice();
   } catch {

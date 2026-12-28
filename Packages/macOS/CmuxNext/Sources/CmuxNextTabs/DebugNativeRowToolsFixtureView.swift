@@ -104,7 +104,7 @@ public final class DebugNativeRowToolsFixtureView: NSView, DebugNativeRowToolsOv
     /// Bounds for a compact gallery crop in top-left window points. When a native menu is open,
     /// its own window is included so callers can prove the composited snapshot contains it.
     /// A menu extending outside the host window is refused because the compositor clips there.
-    public func snapshotBounds() -> (capture: NSRect, menuVisible: Bool)? {
+    public func snapshotBounds() async -> (capture: NSRect, menuVisible: Bool)? {
         guard let window, window.windowNumber > 0 else { return nil }
         let frame = window.frame
         guard frame.width > 0, frame.height > 0 else { return nil }
@@ -112,7 +112,7 @@ public final class DebugNativeRowToolsFixtureView: NSView, DebugNativeRowToolsOv
         var capture = topLeftWindowRect(rowInWindow, height: frame.height)
         var menuVisible = false
         let globalTop = NSScreen.screens.first?.frame.maxY ?? frame.maxY
-        for screenRect in nativeMenuScreenRects(window: window) {
+        for screenRect in await nativeMenuScreenRects(window: window) {
             let screenBottomRect = NSRect(x: screenRect.minX, y: globalTop - screenRect.maxY,
                                           width: screenRect.width, height: screenRect.height)
             let menuInWindow = NSRect(x: screenBottomRect.minX - frame.minX,
@@ -133,7 +133,7 @@ public final class DebugNativeRowToolsFixtureView: NSView, DebugNativeRowToolsOv
         NSRect(x: rect.minX, y: height - rect.maxY, width: rect.width, height: rect.height)
     }
 
-    private func nativeMenuScreenRects(window: NSWindow) -> [NSRect] {
+    private func nativeMenuScreenRects(window: NSWindow) async -> [NSRect] {
         let parentID = CGWindowID(window.windowNumber)
         let ownPID = Int32(ProcessInfo.processInfo.processIdentifier)
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? window.frame.maxY
@@ -141,12 +141,19 @@ public final class DebugNativeRowToolsFixtureView: NSView, DebugNativeRowToolsOv
             let frame = screen.frame
             return NSRect(x: frame.minX, y: primaryTop - frame.maxY, width: frame.width, height: frame.height)
         }
+        return await Self.menuScreenRects(parentID: parentID, ownPID: ownPID, hostScreen: hostScreen,
+                                          popUpLevel: NSWindow.Level.popUpMenu.rawValue)
+    }
+
+    @concurrent
+    nonisolated private static func menuScreenRects(parentID: CGWindowID, ownPID: Int32, hostScreen: NSRect?,
+                                                    popUpLevel: Int) async -> [NSRect] {
         guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], parentID) as? [[String: Any]] else { return [] }
         return raw.compactMap { info in
             guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == ownPID,
                   let number = (info[kCGWindowNumber as String] as? NSNumber).map({ CGWindowID($0.uint32Value) }), number != parentID,
                   let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue,
-                  layer >= NSWindow.Level.popUpMenu.rawValue,
+                  layer >= popUpLevel,
                   let value = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0 as CFDictionary) }),
                   value.width > 1, value.height > 1,
                   hostScreen?.intersects(value) ?? true else { return nil }

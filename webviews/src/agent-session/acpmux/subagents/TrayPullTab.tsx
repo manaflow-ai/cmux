@@ -32,6 +32,7 @@
 // What it counts: the hat's lines that run now (pullTabCounts). What ended is never counted; it
 // lingers in the open hat a while and then expires (trayLinger.ts).
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { setTrayTucked, type TrayHandleSide } from "../chatDisplay";
 import { useT } from "../i18n";
@@ -106,19 +107,54 @@ export function TrayPullTab({
   // (the hat tucked while work runs) has its slot at full width at once, so its gap lands at once too.
   const [drawn, setDrawn] = useState(false);
   useEffect(() => {
-    let frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => setDrawn(true))));
-    return () => cancelAnimationFrame(frame);
+    const doc = slot.current?.ownerDocument ?? (typeof document === "undefined" ? undefined : document);
+    let frame: number | undefined;
+    let settled = false;
+    const schedule = () => {
+      if (settled || frame !== undefined || isPageHidden(doc)) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (settled || isPageHidden(doc)) return;
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (settled || isPageHidden(doc)) return;
+          settled = true;
+          setDrawn(true);
+        });
+      });
+    };
+    const stopVisibility =
+      doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (frame !== undefined) {
+                cancelAnimationFrame(frame);
+                frame = undefined;
+              }
+            } else {
+              schedule();
+            }
+          }, doc)
+        : () => {};
+    schedule();
+    return () => {
+      settled = true;
+      stopVisibility();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, []);
   const settle = (event: React.TransitionEvent<HTMLSpanElement>) => {
     if (leaving && event.target === event.currentTarget) setKept(undefined);
   };
-  const label = [
-    t("tray.untuck"),
-    waiting > 0 && t("summary.subagents.waiting", { n: waiting }),
-    running > 0 && t("summary.subagents.running", { n: running }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  let label = t("tray.untuck");
+  if (waiting > 0) {
+    const waitingText = t("summary.subagents.waiting", { n: waiting });
+    if (waitingText) label = label ? `${label} · ${waitingText}` : waitingText;
+  }
+  if (running > 0) {
+    const runningText = t("summary.subagents.running", { n: running });
+    if (runningText) label = label ? `${label} · ${runningText}` : runningText;
+  }
   return (
     <div
       className="acpmux-tray-pull"

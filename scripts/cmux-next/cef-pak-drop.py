@@ -49,17 +49,18 @@ import sys
 PREFIX = "IDR_INTRO_SOUND_"
 MAGIC = b"fLaC"
 # Header/binary-named Chrome-only debug resources that cmux never opens (legacy chrome://tracing
-# UI; cmux traces open in ui.perfetto.dev). Resolved by exact macro name from cef_pack_resources.h
-# and from the framework binary's {uint32_t id, uint32_t pad, const char* name} GRIT table.
+# UI; cmux traces open in ui.perfetto.dev, and chrome://histograms). Resolved by exact macro name
+# from cef_pack_resources.h and from the framework binary's
+# {uint32_t id, uint32_t pad, const char* name} GRIT table.
 # The native_image guard and alias held_ids check still apply to every matched entry.
+#
+# Never drop IDR_WEB_DISTILLER_* (especially IDR_WEB_DISTILLER_TRIGGERING_JS, id 39136) or
+# IDR_QUERY_SHOPPING_META_JS: Chromium 159's ReadAnythingOmniboxController::DebounceCheckSuggestion
+# -> ReaderModeServiceFactory loads IDR_WEB_DISTILLER_TRIGGERING_JS during normal page loads and
+# CHECK(!script.empty())-crashes the browser process with SIGTRAP when it is missing (#90404).
 NAMED_RESOURCE_DROPS = (
     "IDR_TRACING_ABOUT_TRACING_HTML",
     "IDR_TRACING_ABOUT_TRACING_JS",
-    "IDR_QUERY_SHOPPING_META_JS",
-    "IDR_WEB_DISTILLER_VIEWER_HTML",
-    "IDR_WEB_DISTILLER_VIEWER_JS",
-    "IDR_WEB_DISTILLER_JS",
-    "IDR_WEB_DISTILLER_TRIGGERING_JS",
     "IDR_HISTOGRAMS_HISTOGRAMS_INTERNALS_JS",
 )
 

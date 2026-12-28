@@ -6,6 +6,7 @@
 //! repository and worktree their target resolved to. Reads take no lock.
 
 pub(super) use cmux_tui_git::git_ops::checkpoint::capture;
+use cmux_tui_util::sort::SliceSortErased as _;
 mod compare;
 pub(super) mod ledger;
 mod reads;
@@ -373,7 +374,7 @@ fn pin(
         stored.record.pins.retain(|pin| pin.pin_id != pin_id);
         if pinning {
             stored.record.pins.push(Pin { pin_id: pin_id.clone(), reason: field("reason") });
-            stored.record.pins.sort_by(|left, right| left.pin_id.cmp(&right.pin_id));
+            stored.record.pins.sort_by_erased(|left, right| left.pin_id.cmp(&right.pin_id));
         }
         if stored.record.pins != before {
             stored.revision += 1;

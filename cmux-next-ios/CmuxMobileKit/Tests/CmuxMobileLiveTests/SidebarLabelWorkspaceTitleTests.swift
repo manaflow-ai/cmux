@@ -9,8 +9,10 @@ import Testing
 /// `Workspace.title`, which is that label.
 @Suite struct SidebarLabelWorkspaceTitleTests {
     /// One workspace row as `list-workspaces` lists it, its front tab `tab`.
-    static func row(_ id: Int, name: String, title: String? = nil, label: String? = nil, tabs: [String], active: Int = 0) -> String {
+    static func row(_ id: Int, name: String, nameSource: String? = nil, title: String? = nil, label: String? = nil,
+                    tabs: [String], active: Int = 0) -> String {
         var fields = [#""id":\#(id)"#, #""key":"ws-\#(id)""#, #""name":"\#(name)""#]
+        if let nameSource { fields.append(#""name_source":"\#(nameSource)""#) }
         if let title { fields.append(#""title":"\#(title)""#) }
         if let label { fields.append(#""label":"\#(label)""#) }
         let pane = #"{"id":\#(id),"active_tab":\#(active),"tabs":[\#(tabs.joined(separator: ","))]}"#
@@ -113,5 +115,27 @@ import Testing
             snapshot: Self.reply([Self.row(5, name: "Billing", label: "Billing", tabs: tabs, active: 1)]), macID: "mac",
             previous: switched.workspaces)
         #expect(renamed.workspaces.first?.title == "Billing")
+    }
+    /// 2026-12-26: a chat workspace named after its folder ("cmuxterm-hq", automatic) whose tab the person renamed
+    /// "ollama harness". The Mac's row and its label show the tab's name; the Mac then writes it as the workspace's
+    /// automatic name, the daemon drops the label that rename made stale, and the phone reads the new name until the
+    /// Mac publishes again: never the folder, and never the phone's older copy of the chat's first prompt.
+    @Test func aWorkspaceTheMacAutoRenamedShowsItsNewNameOnThePhone() async throws {
+        var agents = AgentStates()
+        agents.chatTitles = ["sess-o": "can we check on the pr that i made regarding ollama harness?"]
+        let tabs = [Self.chat(1, session: "sess-o")]
+        let projection = WorkspaceProjection()
+        let labelled = try await projection.reset(
+            snapshot: Self.reply([Self.row(6, name: "cmuxterm-hq", nameSource: "auto", label: "ollama harness", tabs: tabs)]),
+            macID: "mac", agents: agents)
+        #expect(labelled.workspaces.first?.title == "ollama harness")
+        let renamed = try await projection.reset(
+            snapshot: Self.reply([Self.row(6, name: "ollama harness", nameSource: "auto", tabs: tabs)]), macID: "mac",
+            previous: labelled.workspaces, agents: agents)
+        #expect(renamed.workspaces.first?.title == "ollama harness")
+        let republished = try await projection.reset(
+            snapshot: Self.reply([Self.row(6, name: "ollama harness", nameSource: "auto", label: "ollama harness", tabs: tabs)]),
+            macID: "mac", previous: renamed.workspaces, agents: agents)
+        #expect(republished.workspaces.first?.title == "ollama harness")
     }
 }

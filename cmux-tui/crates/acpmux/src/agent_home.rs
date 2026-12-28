@@ -12,6 +12,7 @@
 //! caller). A proposal applies only while the head is still at the revision it was based on; one
 //! based on an older head is refused, and the device proposes its change again on its next sync.
 
+use cmux_tui_util::sort::SliceSortErased as _;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -188,7 +189,7 @@ impl Head {
             }
         }
         // Newest first; the id keeps one order when two share a time.
-        proposals.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        proposals.sort_by_erased(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         Ok(json!({
             "configured": true,
             "generation": read.generation,

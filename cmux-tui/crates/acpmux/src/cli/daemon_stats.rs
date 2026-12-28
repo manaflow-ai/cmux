@@ -5,6 +5,7 @@
 
 use anyhow::Result;
 use clap::ValueEnum;
+use cmux_tui_util::sort::SliceSortErased as _;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -208,7 +209,7 @@ pub(crate) fn render(v: &Value, by: By) -> String {
 pub(crate) fn render_list_replies(list: &Value, top: usize) -> String {
     let mut rows: Vec<(&String, &Value)> =
         list.as_object().map(|o| o.iter().collect()).unwrap_or_default();
-    rows.sort_by(|a, b| (u(b.1, "replies"), a.0).cmp(&(u(a.1, "replies"), b.0)));
+    rows.sort_by_erased(|a, b| (u(b.1, "replies"), a.0).cmp(&(u(a.1, "replies"), b.0)));
     let mut out = String::from(
         "this daemon has no per-caller stats (_acpmux/callers); its list replies \
          (_acpmux/watch, _acpmux/sessions) since it started, by client. Read again a minute \

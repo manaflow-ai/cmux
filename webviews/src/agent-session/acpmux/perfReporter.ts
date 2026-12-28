@@ -492,11 +492,11 @@ class BoundedRing<T> {
 
   drain(): T[] {
     if (this.count === 0) return [];
-    const out = new Array<T>(this.count);
+    const out: T[] = [];
     const start = (this.head - this.count + this.cap) % this.cap;
     for (let i = 0; i < this.count; i += 1) {
       const idx = (start + i) % this.cap;
-      out[i] = this.items[idx] as T;
+      out.push(this.items[idx] as T);
       this.items[idx] = undefined;
     }
     this.head = 0;
@@ -540,7 +540,8 @@ export class PerfReporter {
   private chatSpanFor: number | undefined;
   private switching: Switch | undefined;
   private disturbed = false;
-  private sends: SendTiming[] = [];
+  private sends: (SendTiming | undefined)[] = [];
+  private sendsHead = 0;
   private sendFrame: unknown;
   private frameCount = 0;
   private shiftsObserved = false;
@@ -825,7 +826,17 @@ export class PerfReporter {
   /// A send started (perf.ts `markSend`): time its rows' first paint per frame, first token and shifts.
   sendStarted(mark: PerfSendMark): void {
     if (!this.on) return;
-    if (this.sends.length >= SENDS_CAP) this.emitSend(this.sends.shift()!);
+    if (this.sends.length - this.sendsHead >= SENDS_CAP) {
+      const evicted = this.sends[this.sendsHead]!;
+      this.sends[this.sendsHead] = undefined;
+      this.sendsHead += 1;
+      if (this.sendsHead >= SENDS_CAP && this.sendsHead * 2 >= this.sends.length) {
+        this.sends.copyWithin(0, this.sendsHead);
+        this.sends.length -= this.sendsHead;
+        this.sendsHead = 0;
+      }
+      this.emitSend(evicted);
+    }
     this.sends.push({
       ...mark,
       shifts: 0,
@@ -840,7 +851,7 @@ export class PerfReporter {
   /// Agent text came (perf.ts `markToken`): each send awaiting a first token gets it, as painted.
   tokenCame(at: number): void {
     let waiting: SendTiming[] | undefined;
-    for (let i = 0; i < this.sends.length; i += 1) {
+    for (let i = this.sendsHead; i < this.sends.length; i += 1) {
       const send = this.sends[i]!;
       if (!send.tokenSeen && send.start <= at) {
         send.tokenSeen = true;
@@ -869,7 +880,8 @@ export class PerfReporter {
       const now = this.env.now();
       const afterPaint = this.env.afterPaint ?? ((run: () => void) => run());
       let pending = false;
-      for (const send of this.sends) {
+      for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+        const send = this.sends[i]!;
         if (send.userFrame !== undefined && send.reservedFrame !== undefined) continue;
         if (now - send.start > SEND_PAINT_MAX_MS) continue;
         const drawn = probe.sendRows(send.rowId);
@@ -889,7 +901,8 @@ export class PerfReporter {
   }
 
   private sendShift(at: number, value: number, input: boolean, node: unknown): void {
-    for (const send of this.sends) {
+    for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+      const send = this.sends[i]!;
       if (at < send.start) continue;
       const until = Math.max(
         send.start + SEND_SHIFT_MIN_MS,
@@ -909,16 +922,32 @@ export class PerfReporter {
 
   /// Sends with a whole span (first token painted and shift window past, or past SEND_TOKEN_MAX_MS) go out.
   flushSends(): void {
-    if (!this.sends.length) return;
+    if (this.sendsHead >= this.sends.length) return;
     const now = this.env.now();
-    this.sends = this.sends.filter((send) => {
+    let write = this.sendsHead;
+    for (let i = this.sendsHead; i < this.sends.length; i += 1) {
+      const send = this.sends[i]!;
       const settled =
         send.tokenAt !== undefined &&
         now >= Math.max(send.start + SEND_SHIFT_MIN_MS, send.tokenAt + SEND_SHIFT_AFTER_TOKEN_MS);
-      if (!settled && now - send.start < SEND_TOKEN_MAX_MS) return true;
-      this.emitSend(send);
-      return false;
-    });
+      if (!settled && now - send.start < SEND_TOKEN_MAX_MS) {
+        if (write !== i) this.sends[write] = send;
+        write += 1;
+      } else {
+        this.emitSend(send);
+      }
+    }
+    if (write === this.sendsHead) {
+      this.sends.length = 0;
+      this.sendsHead = 0;
+    } else if (write < this.sends.length) {
+      this.sends.length = write;
+      if (this.sendsHead > 0) {
+        this.sends.copyWithin(0, this.sendsHead);
+        this.sends.length -= this.sendsHead;
+        this.sendsHead = 0;
+      }
+    }
   }
 
   private emitSend(send: SendTiming): void {
@@ -928,7 +957,8 @@ export class PerfReporter {
   private cancelSends(): void {
     if (this.sendFrame !== undefined) this.env.cancelFrame(this.sendFrame);
     this.sendFrame = undefined;
-    this.sends = [];
+    this.sends.length = 0;
+    this.sendsHead = 0;
   }
 
   /// Another chat picked in this page (perf.ts `markChatSwitch`): time it to the first frame after

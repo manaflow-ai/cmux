@@ -49,13 +49,17 @@ export const UNTRACKED_KEYS: ReadonlySet<string> = new Set([
 
 let tracked: ReadonlySet<string> | null = null;
 function trackedKeys(): ReadonlySet<string> {
-  tracked ??= new Set([
-    ...APPEARANCE_CATEGORIES.flatMap((id) => categoryRows(id))
-      .filter((row) => !row.page_hidden && !UNTRACKED_KEYS.has(row.key))
-      .map((row) => row.key),
-    ...MOVED_LOOK_KEYS,
-    ...RETIRED_APPEARANCE_KEYS,
-  ]);
+  if (!tracked) {
+    const next = new Set<string>();
+    for (const id of APPEARANCE_CATEGORIES) {
+      for (const row of categoryRows(id)) {
+        if (!row.page_hidden && !UNTRACKED_KEYS.has(row.key)) next.add(row.key);
+      }
+    }
+    for (const key of MOVED_LOOK_KEYS) next.add(key);
+    for (const key of RETIRED_APPEARANCE_KEYS) next.add(key);
+    tracked = next;
+  }
   return tracked;
 }
 
@@ -73,7 +77,24 @@ export function tracksAppearance(key: string): boolean {
 
 /** `keys` with the keys their writes also change, each once. */
 export function withLinked(keys: readonly string[]): string[] {
-  return [...new Set(keys.flatMap((key) => [key, ...(LINKED[key] ?? [])]))];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const key of keys) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(key);
+    }
+    const linked = LINKED[key];
+    if (linked) {
+      for (const extra of linked) {
+        if (!seen.has(extra)) {
+          seen.add(extra);
+          out.push(extra);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 /** Every key Settings > Appearance edits (Reset to defaults and the opened-with snapshot). */
@@ -90,32 +111,46 @@ export type AppearanceArea = { key: string; title: LocalizedText; keys: string[]
  * A card with no recorded key is left out: nothing of it is undoable here. */
 export function appearanceAreas(categoryId: string): AppearanceArea[] {
   const groups = categoryById(categoryId).groups;
-  return groups.flatMap((group) => {
+  const out: AppearanceArea[] = [];
+  for (const group of groups) {
     // What each background mode last showed (appearance.backgroundMemory) is no look: a card
     // reset leaves it, as Undo and Reset to Defaults do.
-    const keys = group.rows.map((row) => row.key).filter(tracksAppearance);
-    return keys.length === 0 ? [] : [{ key: group.key, title: group.title, keys }];
-  });
+    const keys: string[] = [];
+    for (const row of group.rows) {
+      if (tracksAppearance(row.key)) keys.push(row.key);
+    }
+    if (keys.length > 0) out.push({ key: group.key, title: group.title, keys });
+  }
+  return out;
 }
 
 /** The keys' states as the page has them now. */
 export function captureKeys(state: SettingsState, keys: readonly string[]): KeyState[] {
-  return keys.flatMap((key) => {
+  const out: KeyState[] = [];
+  for (const key of keys) {
     const row = state.rows.get(key);
-    if (!row) return [];
-    return [{ kind: "setting" as const, key, value: row.value, customized: row.customized }];
-  });
+    if (row) out.push({ kind: "setting", key, value: row.value, customized: row.customized });
+  }
+  return out;
 }
 
 /** Each theme level of the active window, as the host lists them. */
 export function captureThemes(state: SettingsState): ThemeState[] {
   const theme = state.host?.theme;
-  return (theme?.levels ?? []).map((level) => ({ kind: "theme" as const, level, spec: theme?.current[level] ?? null }));
+  if (!theme?.levels.length) return [];
+  const out: ThemeState[] = [];
+  for (const level of theme.levels) out.push({ kind: "theme", level, spec: theme.current[level] ?? null });
+  return out;
 }
 
 /** The state of every appearance target: the opened-with snapshot and Reset's starting point. */
 export function captureAppearance(state: SettingsState): TargetState[] {
-  return [...captureKeys(state, appearanceKeys()), ...captureThemes(state)];
+  const out: TargetState[] = captureKeys(state, appearanceKeys());
+  const theme = state.host?.theme;
+  if (theme?.levels) {
+    for (const level of theme.levels) out.push({ kind: "theme", level, spec: theme.current[level] ?? null });
+  }
+  return out;
 }
 
 /** What a target's state shows, in the page's language ("Shuffle Paintings", "45 %", "Default"). */

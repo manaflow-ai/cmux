@@ -6,8 +6,8 @@ tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted TUI leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync)"
-about = "run the extracted cmux-tui-git, cmux-tui-hosts, and cmux-tui-link-sync unit tests before landing, without building cmux-tui-core or cmux-tui"
+title = "Extracted TUI leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-stores)"
+about = "run the extracted cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, and cmux-tui-stores unit tests before landing, without building cmux-tui-core or cmux-tui"
 needs = ["rust"]
 inputs = [
   "ci/steps.d/cmux-next-tui-extracted-crates.toml",
@@ -47,6 +47,14 @@ inputs = [
   "cmux-tui/crates/cmux-tui-link-sync/src/seed_cli/*",
   "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/*",
   "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/remote/*",
+  "cmux-tui/crates/cmux-tui-stores/*",
+  "cmux-tui/crates/cmux-tui-stores/src/*",
+  "cmux-tui/crates/cmux-tui-stores/src/helper_control/*",
+  "cmux-tui/crates/cmux-tui-stores/src/live_auto/*",
+  "cmux-tui/crates/cmux-tui-stores/src/presentation_icon/*",
+  "cmux-tui/crates/cmux-tui-stores/src/presentation_icon/svg_icon/*",
+  "cmux-tui/crates/cmux-tui-stores/src/relaunch_agent_launch/*",
+  "cmux-tui/crates/cmux-tui-stores/src/session_reset/*",
   "cmux-tui/crates/cmux-tui-core/data/emulated-devices.json",
   "cmux-tui/crates/cmux-tui-core/src/program_resume/nvim-program-resume.lua",
 ]
@@ -90,5 +98,8 @@ if [ -f crates/cmux-tui-hosts/Cargo.toml ]; then
 fi
 if [ -f crates/cmux-tui-link-sync/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-link-sync
+fi
+if [ -f crates/cmux-tui-stores/Cargo.toml ]; then
+  run_crate_lib_tests cmux-tui-stores
 fi
 '''

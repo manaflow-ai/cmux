@@ -29,11 +29,10 @@
 //! `FeedAnswer` is [`crate::FeedAnswer`]'s JSON (`{"kind": ...}`).
 
 use crate::{
-    ApnsEnvironment, ApproveMessage, CloudOp, CloudOpReply, FeedAnswer, FeedPushAction,
-    FeedPushActionStyle, FeedPushCategory, FeedPushPayload, FeedPushResponse, ShownText,
+    ApnsEnvironment, CloudOp, CloudOpReply, FeedAnswer, FeedPushAction, FeedPushActionStyle,
+    FeedPushCategory, FeedPushPayload, FeedPushResponse, ShownText, format_approve_message,
 };
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Why an op gave no reply.
@@ -45,21 +44,28 @@ pub enum OpError {
     Invalid,
 }
 
-fn de<T: DeserializeOwned>(request: &Value) -> Result<T, OpError> {
-    serde_json::from_value(request.clone()).map_err(|_| OpError::Invalid)
+fn de<'a, T: Deserialize<'a>>(request: &'a Value) -> Result<T, OpError> {
+    T::deserialize(request).map_err(|_| OpError::Invalid)
 }
 
 #[derive(Deserialize)]
-struct Action {
-    #[serde(default)]
-    action: Value,
+struct ApproveMessageRef<'a> {
+    environment: &'a str,
+    user: &'a str,
+    phone_install: &'a str,
+    mac_install: &'a str,
+    item: &'a str,
+    shown_sha256: &'a str,
+    decision: &'a str,
+    scope: &'a str,
+    timestamp_ms: i64,
 }
 
 #[derive(Deserialize)]
-struct AnswerForAction {
-    action: String,
+struct AnswerForAction<'a> {
+    action: &'a str,
     #[serde(default)]
-    text: Option<String>,
+    text: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -68,45 +74,30 @@ struct AnswerOnly {
 }
 
 #[derive(Deserialize)]
-struct Register {
+struct Register<'a> {
     token: Vec<u8>,
-    topic: String,
+    topic: &'a str,
     environment: ApnsEnvironment,
-    device_name: String,
-    idempotency_key: String,
+    device_name: &'a str,
+    idempotency_key: &'a str,
 }
 
 #[derive(Deserialize)]
-struct Remove {
+struct Remove<'a> {
     token: Vec<u8>,
-    idempotency_key: String,
+    idempotency_key: &'a str,
 }
 
 #[derive(Deserialize)]
-struct Answer {
-    item: String,
+struct Answer<'a> {
+    item: &'a str,
     answer: FeedAnswer,
-    idempotency_key: String,
+    idempotency_key: &'a str,
 }
 
 #[derive(Deserialize)]
-struct Reply {
-    body: String,
-}
-
-#[derive(Deserialize)]
-struct UserInfo {
-    #[serde(default)]
-    user_info: Value,
-}
-
-#[derive(Deserialize)]
-struct Response {
-    action_identifier: String,
-    #[serde(default)]
-    user_text: Option<String>,
-    #[serde(default)]
-    user_info: Value,
+struct Reply<'a> {
+    body: &'a str,
 }
 
 fn style(action: FeedPushAction) -> Value {
@@ -131,15 +122,25 @@ fn answer_json(answer: &FeedAnswer) -> Value {
 pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
     match op {
         "shown_text" => {
-            let Action { action } = de(request)?;
-            let shown = ShownText::from_action(&action);
-            Ok(
-                json!({"canonical": shown.canonical(), "sha256": shown.sha256(), "truncated": shown.truncated}),
-            )
+            let Some(obj) = request.as_object() else { return Err(OpError::Invalid) };
+            let action = obj.get("action").unwrap_or(&Value::Null);
+            let (canonical, sha256, truncated) =
+                ShownText::canonical_sha256_truncated_from_action(action);
+            Ok(json!({"canonical": canonical, "sha256": sha256, "truncated": truncated}))
         }
         "approve_message" => {
-            let message: ApproveMessage = de(request)?;
-            Ok(json!({"text": message.text()}))
+            let message: ApproveMessageRef<'_> = de(request)?;
+            Ok(json!({"text": format_approve_message(
+                message.environment,
+                message.user,
+                message.phone_install,
+                message.mac_install,
+                message.item,
+                message.shown_sha256,
+                message.decision,
+                message.scope,
+                message.timestamp_ms,
+            )}))
         }
         "categories" => {
             let categories: Vec<Value> = FeedPushCategory::ALL
@@ -155,8 +156,8 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         }
         "answer_for_action" => {
             let AnswerForAction { action, text } = de(request)?;
-            let answer = FeedPushAction::from_id(&action)
-                .and_then(|action| FeedAnswer::for_action(action, text.as_deref()));
+            let answer = FeedPushAction::from_id(action)
+                .and_then(|action| FeedAnswer::for_action(action, text));
             Ok(match answer {
                 Some(answer) => json!({"answer": answer_json(&answer), "value": answer.value()}),
                 None => json!({"answer": null, "value": null}),
@@ -168,22 +169,21 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
         }
         "op_register_push_target" => {
             let Register { token, topic, environment, device_name, idempotency_key } = de(request)?;
-            let op = CloudOp::register_push_target(
+            Ok(json!({"body": CloudOp::register_push_target_body(
                 &token,
-                &topic,
+                topic,
                 environment,
-                &device_name,
-                &idempotency_key,
-            );
-            Ok(json!({"body": op.body()}))
+                device_name,
+                idempotency_key,
+            )}))
         }
         "op_remove_push_target" => {
             let Remove { token, idempotency_key } = de(request)?;
-            Ok(json!({"body": CloudOp::remove_push_target(&token, &idempotency_key).body()}))
+            Ok(json!({"body": CloudOp::remove_push_target_body(&token, idempotency_key)}))
         }
         "op_answer" => {
             let Answer { item, answer, idempotency_key } = de(request)?;
-            Ok(json!({"body": CloudOp::answer(&item, &answer, &idempotency_key).body()}))
+            Ok(json!({"body": CloudOp::answer_body(item, &answer, idempotency_key)}))
         }
         "op_reply" => {
             let Reply { body } = de(request)?;
@@ -197,8 +197,9 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             })
         }
         "push_payload" => {
-            let UserInfo { user_info } = de(request)?;
-            Ok(match FeedPushPayload::from_user_info(&user_info) {
+            let Some(obj) = request.as_object() else { return Err(OpError::Invalid) };
+            let user_info = obj.get("user_info").unwrap_or(&Value::Null);
+            Ok(match FeedPushPayload::from_user_info(user_info) {
                 Some(payload) => json!({"payload": {
                     "item": payload.item,
                     "kind": payload.kind,
@@ -209,10 +210,19 @@ pub fn call(op: &str, request: &Value) -> Result<Value, OpError> {
             })
         }
         "push_response" => {
-            let Response { action_identifier, user_text, user_info } = de(request)?;
-            let response =
-                FeedPushResponse::new(&action_identifier, user_text.as_deref(), &user_info);
-            let body = response.op().map(|op| op.body());
+            let Some(obj) = request.as_object() else { return Err(OpError::Invalid) };
+            let Some(action_identifier) = obj.get("action_identifier").and_then(Value::as_str)
+            else {
+                return Err(OpError::Invalid);
+            };
+            let user_text = match obj.get("user_text") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s.as_str()),
+                Some(_) => return Err(OpError::Invalid),
+            };
+            let user_info = obj.get("user_info").unwrap_or(&Value::Null);
+            let response = FeedPushResponse::new(action_identifier, user_text, user_info);
+            let body = response.op_body();
             Ok(match response {
                 FeedPushResponse::Send { item, answer, idempotency_key } => json!({
                     "response": "send",

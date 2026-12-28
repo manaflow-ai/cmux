@@ -26,6 +26,7 @@
 //! `cmux ssh --bench-pipe MACHINE [PORT]` is the carrier route's ssh `ProxyCommand`: stdin and
 //! stdout to MACHINE's loopback port over the carrier.
 
+use cmux_tui_core::sort::SliceSortErased as _;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::os::unix::net::UnixStream;
@@ -190,7 +191,7 @@ pub(super) fn percentile(values: &[f64], p: f64) -> Option<f64> {
         return None;
     }
     let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by_erased(f64::total_cmp);
     let rank = ((p / 100.0) * sorted.len() as f64).ceil().max(1.0) as usize;
     sorted.get(rank.min(sorted.len()) - 1).copied()
 }

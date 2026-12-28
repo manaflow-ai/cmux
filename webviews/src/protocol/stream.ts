@@ -40,7 +40,8 @@ export class ByteStream {
   private sendCredit = 0;
   /** Bytes we granted that the peer has not used yet. */
   private recvCredit = 0;
-  private readonly writes: PendingWrite[] = [];
+  private readonly writes: (PendingWrite | undefined)[] = [];
+  private writeHead = 0;
   private readonly dataListeners = new Set<(chunk: Uint8Array) => void>();
   private readonly buffered: Uint8Array[] = [];
   private readonly endListeners = new Set<(error: ProtocolError | null) => void>();
@@ -166,7 +167,12 @@ export class ByteStream {
   }
 
   private dispatch(chunk: Uint8Array): void {
-    for (const cb of Array.from(this.dataListeners)) cb(chunk);
+    if (this.dataListeners.size === 1) {
+      const only = this.dataListeners.values().next().value!;
+      only(chunk);
+    } else if (this.dataListeners.size > 1) {
+      for (const cb of Array.from(this.dataListeners)) cb(chunk);
+    }
     if (this.window && !this.failure) this.grant(chunk.byteLength);
   }
 
@@ -183,25 +189,39 @@ export class ByteStream {
   fail(error: ProtocolError): void {
     if (this.failure || this.endedNotified) return;
     this.failure = error;
-    for (const write of this.writes.splice(0)) write.reject(error);
+    const pendingWrites = this.writeHead < this.writes.length ? this.writes.slice(this.writeHead) : [];
+    this.writes.length = 0;
+    this.writeHead = 0;
+    for (let i = 0; i < pendingWrites.length; i += 1) {
+      pendingWrites[i]?.reject(error);
+    }
     for (const waiter of this.drainWaiters.splice(0)) waiter();
     this.notifyEnd();
   }
 
   private pump(): void {
-    while (this.writes.length > 0 && this.sendCredit > 0 && !this.failure) {
-      const write = this.writes[0];
+    while (this.writeHead < this.writes.length && this.sendCredit > 0 && !this.failure) {
+      const write = this.writes[this.writeHead]!;
       const remaining = write.data.byteLength - write.offset;
       const size = Math.min(remaining, this.sendCredit, this.maxFramePayload);
       this.host.sendFrame(this.id, write.data.subarray(write.offset, write.offset + size));
       this.sendCredit -= size;
       write.offset += size;
       if (write.offset === write.data.byteLength) {
-        this.writes.shift();
+        this.writes[this.writeHead] = undefined;
+        this.writeHead += 1;
+        if (this.writeHead === this.writes.length) {
+          this.writes.length = 0;
+          this.writeHead = 0;
+        } else if (this.writeHead >= 64 && this.writeHead * 2 >= this.writes.length) {
+          this.writes.copyWithin(0, this.writeHead);
+          this.writes.length -= this.writeHead;
+          this.writeHead = 0;
+        }
         write.resolve();
       }
     }
-    if (this.localEndRequested && !this.localEnded && this.writes.length === 0 && !this.failure) {
+    if (this.localEndRequested && !this.localEnded && this.writeHead === this.writes.length && !this.failure) {
       this.localEnded = true;
       this.host.sendEnd(this.id);
       for (const waiter of this.drainWaiters.splice(0)) waiter();
@@ -217,10 +237,13 @@ export class ByteStream {
     if (this.endedNotified) return;
     this.endedNotified = true;
     this.host.forget(this.id);
-    const listeners = [...this.endListeners];
+    const singleListener = this.endListeners.size === 1 ? this.endListeners.values().next().value : undefined;
+    const listeners =
+      singleListener === undefined && this.endListeners.size > 1 ? Array.from(this.endListeners) : undefined;
     this.endListeners.clear();
     this.dataListeners.clear();
     this.buffered.length = 0;
-    for (const cb of listeners) cb(this.failure);
+    if (singleListener) singleListener(this.failure);
+    else if (listeners) for (let i = 0; i < listeners.length; i += 1) listeners[i]!(this.failure);
   }
 }

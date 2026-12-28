@@ -1,5 +1,6 @@
 import { useCallback, useRef } from "react";
 import { createSharedResizeObserver, hasResizeObserver } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 // scrollHeight/clientHeight round to CSS pixels independently. A one-pixel difference can be
 // rounding rather than a hidden row, and must not dim an otherwise completely visible label.
@@ -90,23 +91,46 @@ export function followScrollEdges(
           startOn = setEdge("data-fade-left", snapshot.start, startOn);
           endOn = setEdge("data-fade-right", snapshot.end, endOn);
         };
+  const doc = node.ownerDocument ?? undefined;
   const mark = () => writeEdges(readEdges());
   // A DOM with no frames (the unit tests' fake platforms) reads in the edit's task, as before.
   const framed = typeof requestAnimationFrame === "function" && typeof cancelAnimationFrame === "function";
   let frame: number | undefined;
+  let pending = false;
   const markNow = () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    pending = false;
     mark();
   };
   const markAtFrame = framed
     ? () => {
+        if (isPageHidden(doc)) {
+          pending = true;
+          return;
+        }
         frame ??= requestAnimationFrame(() => {
           frame = undefined;
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
+          pending = false;
           mark();
         });
       }
-    : mark;
+    : () => {
+        if (isPageHidden(doc)) {
+          pending = true;
+          return;
+        }
+        pending = false;
+        mark();
+      };
   // Two-phase resize delivery via the shared per-window ResizeObserver hub: read geometry while
   // layout is clean (Phase 1), then return a write thunk so sibling scrollers apply DOM attributes
   // together (Phase 2) without interleaved write -> read forced layouts.
@@ -116,6 +140,11 @@ export function followScrollEdges(
       cancelAnimationFrame(frame);
       frame = undefined;
     }
+    if (isPageHidden(doc)) {
+      pending = true;
+      return;
+    }
+    pending = false;
     const snapshot = readEdges();
     return () => writeEdges(snapshot);
   };
@@ -173,10 +202,24 @@ export function followScrollEdges(
   // A scroll event runs in a frame's scroll steps, before its animation frame callbacks, so the
   // frame it asks for is that same frame: the fade follows the scroll with no lag.
   node.addEventListener("scroll", markAtFrame, { passive: true });
-  mark();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      if (framed && frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+        pending = true;
+      }
+    } else if (pending) {
+      pending = false;
+      markAtFrame();
+    }
+  }, doc);
+  if (isPageHidden(doc)) pending = true;
+  else mark();
   return () => {
     if (frame !== undefined) cancelAnimationFrame(frame);
     frame = undefined;
+    stopVisibility();
     resize.disconnect();
     content.disconnect();
     children.clear();

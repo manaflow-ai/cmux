@@ -1,4 +1,5 @@
 import { createSharedResizeObserver } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 // Clips Monaco's scrolling code (`.lines-content`) and gutter (`.margin`) directly below the
 // active `.sticky-widget` header instead of painting an opaque slab behind `.sticky-widget`.
 // That keeps the editor's glass/wallpaper backdrop seamless through the sticky header while
@@ -102,8 +103,24 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
     applyClips();
   };
 
-  const stickyStyleObserver = typeof MutationObserver === "function" ? new MutationObserver(syncStickyHeight) : null;
-  const stickyResizeObserver = createSharedResizeObserver(syncStickyHeight);
+  const doc = hostDom.ownerDocument;
+  let pendingStickySync = false;
+  const onStickyChange = () => {
+    if (isPageHidden(doc)) {
+      pendingStickySync = true;
+      return;
+    }
+    syncStickyHeight();
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (!hidden && pendingStickySync) {
+      pendingStickySync = false;
+      syncStickyHeight();
+    }
+  }, doc);
+
+  const stickyStyleObserver = typeof MutationObserver === "function" ? new MutationObserver(onStickyChange) : null;
+  const stickyResizeObserver = createSharedResizeObserver(onStickyChange);
 
   const bindStickyWidget = () => {
     const found =
@@ -184,6 +201,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
   bindView();
 
   return () => {
+    stopVisibility();
     hostObserver?.disconnect();
     editorObserver?.disconnect();
     overlayObserver?.disconnect();

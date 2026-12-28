@@ -26,13 +26,14 @@ export function zoomDiagramAbout(view: DiagramView, scale: number, point: { x: n
   };
 }
 
+const VIEWBOX_SPLIT_RE = /[\s,]+/;
+const REGEX_ESCAPE_RE = /[.*+?^${}()|[\]\\]/g;
+const URL_REF_RE = /url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g;
+
 /** Parses positive width and height from an SVG viewBox string (`minX minY width height`). */
 export function parseViewBoxSize(viewBox: string | null): { width: number; height: number } | null {
   if (!viewBox) return null;
-  const parts = viewBox
-    .trim()
-    .split(/[\s,]+/)
-    .map(Number);
+  const parts = viewBox.trim().split(VIEWBOX_SPLIT_RE).map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) return null;
   const width = parts[2]!;
   const height = parts[3]!;
@@ -40,11 +41,12 @@ export function parseViewBoxSize(viewBox: string | null): { width: number; heigh
 }
 
 function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(REGEX_ESCAPE_RE, "\\$&");
 }
 
 function rewriteUrlReferences(value: string, idMap: ReadonlyMap<string, string>): string {
-  return value.replace(/url\(\s*(["']?)#([^)"'\s]+)\1\s*\)/g, (match, quote: string, id: string) => {
+  if (!value.includes("url(")) return value;
+  return value.replace(URL_REF_RE, (match, quote: string, id: string) => {
     const renamed = idMap.get(id);
     return renamed ? `url(${quote}#${renamed}${quote})` : match;
   });
