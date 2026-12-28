@@ -347,11 +347,11 @@ describe("Wave 69 — O(1) rings/queues & zero-stringify hot paths across tailCa
     const lt = longTaskSummary(
       [
         {
-          duration: 80,
+          duration: 85,
           scripts: [{ invoker: "rAF", sourceURL: "app.js?v=1", sourceFunctionName: "tick", duration: 40 }],
         },
         {
-          duration: 120,
+          duration: 125,
           blockingDuration: 60,
           scripts: [{ invoker: "rAF", sourceURL: "app.js#hash", sourceFunctionName: "tick", duration: 50 }],
         },
@@ -359,9 +359,9 @@ describe("Wave 69 — O(1) rings/queues & zero-stringify hot paths across tailCa
       "long-animation-frame",
     );
     expect(lt.count).toBe(2);
-    expect(lt.longest_ms).toBe(120);
-    expect(lt.total_ms).toBe(200);
-    expect(lt.blocking_ms).toBe(90);
+    expect(lt.longest_ms).toBe(125);
+    expect(lt.total_ms).toBe(210);
+    expect(lt.blocking_ms).toBe(95);
     expect(lt.script_ms).toBe(90);
     expect(lt.top_scripts[0]!.count).toBe(2);
     expect(lt.top_scripts[0]!.total_ms).toBe(90);
