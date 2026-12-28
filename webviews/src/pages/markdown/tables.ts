@@ -383,19 +383,17 @@ export class ResizableTableView extends TableView {
     const sideways = clientWidth < scrollWidth - 0.5;
     const shouldRefresh = !this.dragging;
     let handlePlan:
-      | {
-          hit: { column: number; line: number; start: number; end: number } | null;
-          boxRect: DOMRect;
-          tableRect: DOMRect;
-        }
+      | { column: number; left: number; width: number; line: number; top: number; height: number }
+      | null
       | undefined;
     if (shouldRefresh && this.pointer) {
       const tableRect = this.table.getBoundingClientRect();
       if (this.pointer.y >= tableRect.top && this.pointer.y < tableRect.bottom) {
         const boxRect = box.getBoundingClientRect();
-        handlePlan = { hit: this.hit(this.pointer.x, boxRect, tableRect), boxRect, tableRect };
+        const hit = this.hit(this.pointer.x, boxRect, tableRect);
+        handlePlan = hit ? this.planHandlePlace(hit, boxRect, tableRect) : null;
       } else {
-        handlePlan = { hit: null, boxRect: tableRect, tableRect };
+        handlePlan = null;
       }
     }
     return () => {
@@ -404,8 +402,8 @@ export class ResizableTableView extends TableView {
         box.toggleAttribute(MORE_RIGHT_ATTRIBUTE, edges.right);
       if (box.hasAttribute(SIDEWAYS_ATTRIBUTE) !== sideways) box.toggleAttribute(SIDEWAYS_ATTRIBUTE, sideways);
       if (shouldRefresh) {
-        if (!this.pointer || !handlePlan || !handlePlan.hit) this.hide();
-        else this.place(handlePlan.hit, handlePlan.boxRect, handlePlan.tableRect);
+        if (!this.pointer || !handlePlan) this.hide();
+        else this.applyHandlePlace(handlePlan);
       }
     };
   }
@@ -575,18 +573,32 @@ export class ResizableTableView extends TableView {
   }
 
   /** Shows the handle over exactly `zone`, its line on the boundary. */
-  private place(
+  private planHandlePlace(
     zone: { column: number; line: number; start: number; end: number },
     box: DOMRect,
     table: DOMRect,
-  ): void {
-    this.column = zone.column;
+  ): { column: number; left: number; width: number; line: number; top: number; height: number } {
     const origin = box.left + this.dom.clientLeft - this.dom.scrollLeft;
-    const left = zone.start - origin;
-    const width = zone.end - zone.start;
-    const line = zone.line - zone.start;
-    const top = table.top - box.top - this.dom.clientTop;
-    const height = table.height;
+    return {
+      column: zone.column,
+      left: zone.start - origin,
+      width: zone.end - zone.start,
+      line: zone.line - zone.start,
+      top: table.top - box.top - this.dom.clientTop,
+      height: table.height,
+    };
+  }
+
+  private applyHandlePlace(plan: {
+    column: number;
+    left: number;
+    width: number;
+    line: number;
+    top: number;
+    height: number;
+  }): void {
+    const { column, left, width, line, top, height } = plan;
+    this.column = column;
     const prev = this.lastHandle;
     if (
       prev &&
@@ -607,6 +619,14 @@ export class ResizableTableView extends TableView {
     this.handle.style.top = `${top}px`;
     this.handle.style.height = `${height}px`;
     if (this.handle.hidden) this.handle.hidden = false;
+  }
+
+  private place(
+    zone: { column: number; line: number; start: number; end: number },
+    box: DOMRect,
+    table: DOMRect,
+  ): void {
+    this.applyHandlePlace(this.planHandlePlace(zone, box, table));
   }
 
   /** Shows the handle on the right boundary of `column` (during a drag and after a fit). */

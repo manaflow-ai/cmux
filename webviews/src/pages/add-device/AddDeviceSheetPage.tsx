@@ -139,8 +139,11 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       if (lastReportedHeightRef.current?.client === client && lastReportedHeightRef.current.height === height) {
         return;
       }
-      lastReportedHeightRef.current = { client, height };
-      void client.call(AddDeviceOps.ready, { height }).catch(() => undefined);
+      const report = { client, height };
+      lastReportedHeightRef.current = report;
+      void client.call(AddDeviceOps.ready, { height }).catch(() => {
+        if (lastReportedHeightRef.current === report) lastReportedHeightRef.current = null;
+      });
     };
     sendHeight(readHeight());
     const stopResize = rootRef.current

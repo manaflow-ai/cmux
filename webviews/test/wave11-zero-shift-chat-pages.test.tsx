@@ -524,10 +524,15 @@ describe("Wave 11 zero-shift & hidden-tab resilience", () => {
     const { AddDeviceOps } = await import("../src/pages/add-device/types");
 
     const readyHeights: number[] = [];
+    let failNextReady = false;
     const client = {
       async call<R>(op: string, params: unknown) {
         if (op === AddDeviceOps.ready) {
           readyHeights.push((params as { height: number }).height);
+          if (failNextReady) {
+            failNextReady = false;
+            throw new Error("host busy");
+          }
           return null as R;
         }
         if (op === AddDeviceOps.state) {
@@ -596,6 +601,16 @@ describe("Wave 11 zero-shift & hidden-tab resilience", () => {
       triggerResizeBatch([sheetEl, probe]);
       expect(countInPhase1).toBe(1);
       expect(readyHeights).toEqual([420, 500]);
+
+      // A rejected AddDeviceOps.ready call must clear its cached height so the next check retries.
+      failNextReady = true;
+      currentHeight = 540;
+      triggerResizeBatch([sheetEl]);
+      expect(readyHeights).toEqual([420, 500, 540]);
+      await Promise.resolve();
+      await Promise.resolve();
+      triggerResizeBatch([sheetEl]);
+      expect(readyHeights).toEqual([420, 500, 540, 540]);
 
       stopProbe();
     } finally {
