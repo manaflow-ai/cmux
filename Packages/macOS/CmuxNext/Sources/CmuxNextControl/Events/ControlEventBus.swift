@@ -30,7 +30,7 @@ public final class ControlEventBus: Sendable {
 
     struct State {
         var nextSequence: Int64 = 1
-        var retained: [RetainedEvent?] = []
+        var retained: [RetainedEvent] = []
         var retainedHead: Int = 0
         var retainedCount: Int = 0
         var subscribers: [UUID: Subscriber] = [:]
@@ -55,12 +55,12 @@ public final class ControlEventBus: Sendable {
 
         var oldestSequence: Int64? {
             guard retainedCount > 0 else { return nil }
-            return retained[checked: retainedHead]??.sequence
+            return retained[checked: retainedHead]?.sequence
         }
 
         func retainedEvent(atOffset offset: Int) -> RetainedEvent? {
             guard offset >= 0, offset < retainedCount, !retained.isEmpty else { return nil }
-            return retained[checked: (retainedHead + offset) % retained.count] ?? nil
+            return retained[checked: (retainedHead + offset) % retained.count]
         }
     }
 
