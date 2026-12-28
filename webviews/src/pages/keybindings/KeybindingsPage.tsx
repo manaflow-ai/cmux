@@ -4,6 +4,7 @@
 // At rest (empty search and All filter), rows are grouped into Settings cards by category; while
 // searching or filtering they auto-flatten into one Settings card. Virtualization stays active in
 // both modes so 1,000+ bindings mount only the viewport plus overscan and kept rows.
+import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import {
   memo,
@@ -193,11 +194,22 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   const body = useCallback((node: HTMLDivElement | null) => {
     listBody.current = node;
     if (!node) return;
-    const read = () => setScrollMargin(SCROLL_PAD + node.offsetTop);
-    read();
+    let lastMargin = SCROLL_PAD + node.offsetTop;
+    setScrollMargin(lastMargin);
     const head = node.previousElementSibling;
     if (!head) return;
-    const stopResize = observeElementResize(head, read);
+    let observing = false;
+    const stopResize = observeElementResize(head, () => {
+      if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
+      const next = SCROLL_PAD + node.offsetTop;
+      if (next === lastMargin) return;
+      const commit = () => {
+        lastMargin = next;
+        setScrollMargin(next);
+      };
+      return observing ? () => flushSync(commit) : commit;
+    });
+    observing = true;
     return () => {
       stopResize();
       listBody.current = null;
