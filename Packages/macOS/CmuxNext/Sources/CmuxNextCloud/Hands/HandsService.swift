@@ -116,7 +116,7 @@ public final class HandsService {
 
     private func handle(_ event: String, _ object: [String: Any]) {
         func decode<T: Decodable>(_ value: Any?, as: T.Type) -> T? {
-            value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }.flatMap { try? JSONCoders.decode(T.self, from: $0) }
+            value.flatMap { JSONCoders.jsonData(foundation: $0) }.flatMap { try? JSONCoders.decode(T.self, from: $0) }
         }
         switch event {
         case "token":

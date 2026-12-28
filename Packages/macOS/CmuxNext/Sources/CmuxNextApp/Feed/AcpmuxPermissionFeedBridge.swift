@@ -167,7 +167,7 @@ final class AcpmuxPermissionFeedBridge {
             replies[id] = waiter
             connection.send(data)
         }
-        return reply.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+        guard let reply else { return nil }; return await JSONCoders.decodeObjectOffMain(reply)
     }
 
     private func handle(_ data: Data) {
@@ -181,8 +181,7 @@ final class AcpmuxPermissionFeedBridge {
                 backoff.reset()
                 Task { await self.recoverPending() }
             } else if let waiter = replies.removeValue(forKey: id) {
-                let result = message["error"] == nil
-                    ? try? JSONSerialization.data(withJSONObject: message["result"] as? [String: Any] ?? [:]) : nil
+                let result = message["error"] == nil ? JSONCoders.jsonData(foundation: message["result"] as? [String: Any] ?? [:], fragmentsAllowed: false) : nil
                 waiter.resume(returning: result)
             }
             return
