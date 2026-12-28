@@ -45,9 +45,10 @@ ASSET_ARCHIVE_EXTENSIONS = PACKED_EXTENSIONS + (".woff2",)
 # Empty include_raw_extensions keeps unpacked first-window chunks raw (pages/__shared); non-empty
 # extensions also fold remaining small raw chunks/assets into chunks.pack to eliminate 4 KiB slack.
 # `use_xz=True` stores >= 4 KiB entries as `<name>.xz` (macOS libcompression LZMA2) when XZ saves
-# >= 256 B over raw-DEFLATE; `pages/__shared` stays raw-DEFLATE for Linux `cmux-tui-core` parity.
+# >= 256 B over raw-DEFLATE. Runs only in macOS Xcode app builds; Linux continues using raw-DEFLATE
+# files produced by `pack-pages.mjs`.
 CHUNK_ARCHIVE_DIRS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
-    ("CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared", (), False),
+    ("CmuxNext_CmuxNextPages.bundle/Contents/Resources/pages/__shared", (), True),
     ("markdown-viewer/webviews-app/chunks", PACKED_EXTENSIONS, True),
     ("markdown-viewer/webviews-app/assets", ASSET_ARCHIVE_EXTENSIONS, True),
     ("CmuxNext_CmuxNextAgentPane.bundle/Contents/Resources/agent-pane/chunks", PACKED_EXTENSIONS, True),
