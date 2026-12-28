@@ -104,6 +104,18 @@ struct OmniboxSiteRowsTests {
         #expect(await Self.completion(removed, "x") == nil)
     }
 
+    /// Clearing part of a site's history removes many pages in one change.
+    @Test func removingManyPagesLeavesTheSiteAsItsOtherPagesHaveIt() async {
+        let older = (1...4).map { OmniboxFixtures.row("https://x.com/\($0)", visits: 1, daysAgo: 5) }
+        let newer = (1...50).map { OmniboxFixtures.row("https://www.x.com/new/\($0)", visits: 1) }
+        let index = await Self.index(older + newer)
+        #expect(await Self.completion(index, "x") == "https://www.x.com/")
+        await index.apply([.remove(newer.map(\.url))], now: Self.now)
+        #expect(await Self.completion(index, "x") == "https://x.com/")
+        await index.apply([.remove(older.map(\.url))], now: Self.now)
+        #expect(await !Self.rows(index, "x").contains { $0.kind == .history })
+    }
+
     /// Better matches that may not complete, too few visits or a match inside the host, never hide a site that may.
     @Test func aSiteThatMayCompleteIsFoundBehindOnesThatMayNot() async {
         let recent = (1...3).map { OmniboxFixtures.row("https://xalpha.example/\($0)", visits: 1) }
