@@ -155,8 +155,20 @@ jobs:
             exit 0
           fi
           status=0
+          # Detached: the controller posts the check run "ui shells build (fleet)" on $REF when the step ends
+          # (success, failure, or neutral for no verdict; report_check.go), so the packed controller slot does not
+          # sit idle for 20 min waiting on a saturated light queue only to exit 75 with no verdict.
+          detach=()
+          if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
+            detach=(--repo "$GITHUB_REPOSITORY" --report-check "ui shells build (fleet)" --detach)
+          fi
           "$client" run --class light --script scripts/ci/ui-shell-shoot.sh --ref "$REF" --arg=--build-all \
-            --no-supersede --timeout 1500 --queue-timeout 1200 > "$RUNNER_TEMP/ui-shells.log" 2>&1 || status=$?
+            --no-supersede ${detach[@]+"${detach[@]}"} --timeout 1500 --queue-timeout 1200 > "$RUNNER_TEMP/ui-shells.log" 2>&1 || status=$?
+          if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -Fq ') detached; check run' "$RUNNER_TEMP/ui-shells.log"; then
+            cat "$RUNNER_TEMP/ui-shells.log"
+            echo "every UI shell host submitted at $REF; the check \"ui shells build (fleet)\" carries the verdict" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
           state_re='"state": *"([a-z_]*)"'
           code_re='"exit_code": *(-?[0-9]+)'
@@ -227,6 +239,8 @@ jobs:
         id: shoot
         env:
           REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Keep the packed slot wait short when the light queue is saturated (push base shots refresh over 7 d).
+          QUEUE_WAIT_S: ${{ github.event_name == 'push' && '180' || '300' }}
         run: |
           set -uo pipefail
           if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
@@ -247,7 +261,7 @@ jobs:
           # properly going."
           "$client" run --class light --script scripts/ci/ui-shell-shoot.sh --ref "$REF" --arg=--gallery \
             --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar \
-            --no-supersede --timeout 1800 --queue-timeout 1200 > "$RUNNER_TEMP/ui-gallery.log" 2>&1 || status=$?
+            --no-supersede --timeout 1800 --queue-timeout "$QUEUE_WAIT_S" > "$RUNNER_TEMP/ui-gallery.log" 2>&1 || status=$?
           step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
           state_re='"state": *"([a-z_]*)"'
           code_re='"exit_code": *(-?[0-9]+)'
@@ -257,6 +271,11 @@ jobs:
             if [[ -z "$id" && "$line" =~ $step_re ]]; then id="${BASH_REMATCH[1]}"; fi
             if [[ "$line" == ui-shell-shoot:* ]]; then printf '    %s\n' "$line" >> "$GITHUB_STEP_SUMMARY"; fi
           done < "$RUNNER_TEMP/ui-gallery.log"
+          if [[ "$status" == 75 && -n "$id" ]]; then
+            # Nobody downloads the artifact after this job exits with no verdict; cancel the queued step so
+            # unconsumed gallery runs do not pile up behind saturated Mac suites.
+            "$client" cancel "$id" --reason "ui gallery shots: queued past ${QUEUE_WAIT_S}s; artifact unconsumed" || true
+          fi
           if [[ -n "$id" ]] && json="$("$client" status "$id" 2>&1)"; then
             if [[ "$json" =~ $state_re ]]; then state="${BASH_REMATCH[1]}"; fi
             if [[ "$json" =~ $code_re ]]; then code="${BASH_REMATCH[1]}"; fi
@@ -289,12 +308,20 @@ jobs:
           HEAD_SHOTS: ${{ steps.shoot.outputs.shots }}
         run: |
           set -uo pipefail
-          base_run="$(gh run list --repo "$REPO" --workflow cmux-next-ui-shells.yml --branch feat-cmux-next \
+          run_id="" base_sha=""
+          while read -r cid csha; do
+            [[ -n "${cid:-}" ]] || continue
+            rm -rf "$RUNNER_TEMP/base"
+            if gh run download "$cid" --repo "$REPO" -n ui-gallery-shots -D "$RUNNER_TEMP/base" 2>/dev/null; then
+              run_id="$cid"
+              base_sha="$csha"
+              break
+            fi
+          done < <(gh run list --repo "$REPO" --workflow cmux-next-ui-shells.yml --branch feat-cmux-next \
             --event push --status success --limit 10 --json databaseId,headSha \
-            --jq '.[0] | "\(.databaseId) \(.headSha)"' 2>/dev/null || true)"
-          read -r run_id base_sha <<< "$base_run"
-          if [[ -z "${run_id:-}" ]] || ! gh run download "$run_id" --repo "$REPO" -n ui-gallery-shots -D "$RUNNER_TEMP/base"; then
-            echo "UI gallery: no base shots yet (no successful push run of this workflow with ui-gallery-shots); nothing to diff" | tee -a "$GITHUB_STEP_SUMMARY"
+            --jq '.[] | "\(.databaseId) \(.headSha)"' 2>/dev/null || true)
+          if [[ -z "${run_id:-}" ]]; then
+            echo "UI gallery: no base shots yet (no recent successful push run of this workflow with ui-gallery-shots); nothing to diff" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "base shots: feat-cmux-next ${base_sha:0:12} (run $run_id)" >> "$GITHUB_STEP_SUMMARY"

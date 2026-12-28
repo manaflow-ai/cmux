@@ -303,6 +303,128 @@ def test_an_alias_a_kept_page_lists_keeps_the_entry_it_points_to():
         assert after.get(30011) == b"shared()" and after[30010] == b"<settings>", after
 
 
+def test_nested_webui_groups_match_full_html_set_and_keep_unmatched_nested_maps():
+    # Nested .html maps (reading mode side panel, New Tab page extension) match their full
+    # .html path set; top-level groups (Chrome feedback) still match top-level HTML even when
+    # nested helper HTMLs are present; unrelated nested maps (pdf/index.html) stay untouched.
+    read_anything = [("images/empty_state.svg", 40001), ("app/read_anything.html", 40002), ("read_anything.js", 40003)]
+    ntp_ext = [("new_tab_page_extension/new_tab_page.html", 40010), ("new_tab_page_extension/new_tab_page.js", 40011)]
+    feedback = [("feedback.html", 40020), ("report_unsafe_site.html", 40021),
+                ("html/system_info.html", 40022), ("feedback.js", 40023)]
+    pdf = [("pdf/index.html", 40030), ("pdf/main.js", 40031)]
+    mixed_nested = [("app/read_anything.html", 40040), ("app/extra.html", 40041)]
+    maps = [read_anything, ntp_ext, feedback, pdf, mixed_nested]
+    binary = macho(sorted({p for run in maps for p, _ in run}), maps)
+    ids = {rid for run in maps for _, rid in run}
+    pages, found = tool.webui_ids(tool.resource_maps(binary, ids), {})
+    assert sorted(found) == ["Chrome feedback", "New Tab page extension", "reading mode side panel"], found
+    assert set(pages) == {40001, 40002, 40003, 40010, 40011, 40020, 40021, 40022, 40023}, sorted(pages)
+    assert 40030 not in pages and 40031 not in pages
+    assert 40040 not in pages and 40041 not in pages
+
+
+def test_webui_path_prefixes_drop_dead_components_while_keeping_shared_and_kept_entries():
+    # A shared chrome://resources map holds both kept components (color_change_listener) and
+    # dead Chrome-only components (composebox, searchbox). GRIT's parallel IDR_* macro table
+    # must not block dropping dead component entries, while a kept WebUI entry sharing an id
+    # (or a header-named id) must still preserve it.
+    resources_map = [
+        ("cr_components/color_change_listener/colors.js", 50001),
+        ("cr_components/composebox/composebox.js", 50002),
+        ("cr_components/searchbox/searchbox.js", 50003),
+        ("cr_components/most_visited/most_visited.js", 50004),
+        ("cr_components/search/audio_wave.js", 50005),
+    ]
+    macro_map = [
+        ("IDR_CR_COMPONENTS_COLOR_CHANGE_LISTENER_COLORS_JS", 50001),
+        ("IDR_CR_COMPONENTS_COMPOSEBOX_COMPOSEBOX_JS", 50002),
+        ("IDR_CR_COMPONENTS_SEARCHBOX_SEARCHBOX_JS", 50003),
+        ("IDR_CR_COMPONENTS_MOST_VISITED_MOST_VISITED_JS", 50004),
+        ("IDR_CR_COMPONENTS_SEARCH_AUDIO_WAVE_JS", 50005),
+    ]
+    kept_page = [("settings.html", 50010), ("reused.js", 50004)]
+    maps = [resources_map, macro_map, kept_page]
+    binary = macho(sorted({p for run in maps for p, _ in run}), maps)
+    ids = {rid for run in maps for _, rid in run}
+    pages, found = tool.webui_ids(tool.resource_maps(binary, ids), {50005: "IDR_NAMED_SEARCH"})
+    assert 50001 not in pages, pages  # kept component
+    assert 50002 in pages and pages[50002] == "AI composebox component"
+    assert 50003 in pages and pages[50003] == "New Tab searchbox component"
+    assert 50004 not in pages, pages  # shared with kept settings.html map
+    assert 50005 not in pages, pages  # named in cef_pack_resources.h
+    assert "AI composebox component" in found and "New Tab searchbox component" in found
+
+
+def macho_with_named_table(strings, maps, named_rows):
+    """Minimal 64-bit Mach-O with both {ptr, id} WebUI maps and {id, pad, ptr} GRIT name rows."""
+    blob, offsets = b"", {}
+    for s in strings:
+        offsets[s] = len(blob)
+        blob += s.encode() + b"\0"
+    const = bytearray()
+    for run in maps:
+        for path, rid in run:
+            const += struct.pack("<QiI", (1 << 40) | (0x1000 + offsets[path]), rid, 0)
+        const += b"\0" * 40
+    for rid, name in named_rows:
+        const += struct.pack("<IIQ", rid, 0, (1 << 40) | (0x1000 + offsets[name]))
+    header = struct.pack("<IIIIIIII", 0xFEEDFACF, 0x0100000C, 0, 6, 1, 72 + 2 * 80, 0, 0)
+    cmd = struct.pack("<II16sQQQQIIII", 0x19, 72 + 2 * 80, b"__DATA_CONST", 0, 0, 0, 0, 0, 0, 2, 0)
+    s1 = struct.pack("<16s16sQQIIIIIIII", b"__cstring", b"__DATA_CONST", 0x1000, len(blob), 0x1000, 0, 0, 0, 0, 0, 0, 0)
+    s2 = struct.pack("<16s16sQQIIIIIIII", b"__const", b"__DATA_CONST", 0x8000, len(const), 0x8000, 0, 0, 0, 0, 0, 0, 0)
+    out = bytearray(0x8000 + len(const))
+    out[:len(header) + len(cmd) + len(s1) + len(s2)] = header + cmd + s1 + s2
+    out[0x1000:0x1000 + len(blob)] = blob
+    out[0x8000:0x8000 + len(const)] = const
+    return bytes(out)
+
+
+def test_drops_tracing_named_resources_and_chrome_internal_webui_pages():
+    # Verifies header/binary-named chrome://tracing resources (IDR_TRACING_ABOUT_TRACING_{HTML,JS}),
+    # dead Chrome internal WebUI maps (traces_internals, omnibox, bluetooth_internals, web_app_settings),
+    # and cr_components/app_management/ are dropped while preserving kept pages, native images,
+    # and unrelated binary-named entries (chrome_track_event_extension_descriptor).
+    traces = [("traces_internals.html", 60001), ("traces.js", 60002)]
+    omnibox = [("aim_eligibility.html", 60010), ("logs.html", 60011), ("ml/ml.html", 60012), ("omnibox.html", 60013)]
+    app_settings = [("web_app_settings.html", 60020), ("app.js", 60021)]
+    shared_res = [
+        ("cr_components/app_management/app_management.mojom-webui.js", 60030),
+        ("cr_components/color_change_listener/colors.js", 60031),
+    ]
+    kept_discards = [("discards.html", 60040), ("discards.js", 60041)]
+    named_rows = [
+        (60050, "chrome_track_event_extension_descriptor"),
+        (60051, "IDR_TRACING_ABOUT_TRACING_HTML"),
+        (60052, "IDR_TRACING_ABOUT_TRACING_JS"),
+    ]
+    maps = [traces, omnibox, app_settings, shared_res, kept_discards]
+    strings = sorted({p for run in maps for p, _ in run} | {n for _, n in named_rows})
+    fw = macho_with_named_table(strings, maps, named_rows)
+    source = pak([
+        (60001, b"<traces>"), (60002, b"traces()"),
+        (60010, b"<aim>"), (60011, b"<logs>"), (60012, b"<ml>"), (60013, b"<omnibox>"),
+        (60020, b"<app-settings>"), (60021, b"app()"),
+        (60030, b"appMgmt()"), (60031, b"colors()"),
+        (60040, b"<discards>"), (60041, b"discards()"),
+        (60050, b"proto-descriptor"),
+        (60051, b"<html>about_tracing</html>"),
+        (60052, b"// about_tracing.js"),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        path, header, bin_path = (os.path.join(tmp, n) for n in ("resources.pak", "cef_pack_resources.h", "CEF"))
+        Path(header).write_text(HEADER + "#define IDR_TRACING_ABOUT_TRACING_HTML 60051\n")
+        Path(bin_path).write_bytes(fw)
+        Path(path).write_bytes(source)
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), path, header, "--webui", bin_path],
+                              capture_output=True, text=True)
+        assert done.returncode == 0, done
+        after = read(Path(path).read_bytes())
+        for dropped_id in (60001, 60002, 60010, 60011, 60012, 60013, 60020, 60021, 60030, 60051, 60052):
+            assert dropped_id not in after, (dropped_id, sorted(after))
+        for kept_id in (60031, 60040, 60041, 60050):
+            assert kept_id in after, (kept_id, sorted(after))
+
+
 if __name__ == "__main__":
     tests = [value for name, value in sorted(globals().items()) if name.startswith("test_")]
     for test in tests:

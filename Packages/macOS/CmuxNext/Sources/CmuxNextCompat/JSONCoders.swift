@@ -103,4 +103,59 @@ public nonisolated struct JSONCoders {
     /// Runs `body` with this thread's cached default `JSONDecoder`. Callers must not mutate the
     /// decoder or escape it across threads.
     public static func withDefaultDecoder<R>(_ body: (JSONDecoder) throws -> R) rethrows -> R { try body(storage().defaultDecoder) }
+
+    /// Appends `string` as an RFC 8259 quoted JSON string (UTF-8 bytes) to `bytes`.
+    /// When `escapeLineSeparators` is true, U+2028 and U+2029 are also escaped so the result is safe
+    /// to embed inside an evaluated JavaScript string literal.
+    public static func appendJSONString(_ string: String, to bytes: inout [UInt8], escapeLineSeparators: Bool = false) {
+        bytes.append(0x22)
+        let utf8 = string.utf8
+        var needsEscape = false
+        for b in utf8 where b < 0x20 || b == 0x22 || b == 0x5C || (escapeLineSeparators && b == 0xE2) {
+            needsEscape = true
+            break
+        }
+        if !needsEscape {
+            bytes.append(contentsOf: utf8)
+            bytes.append(0x22)
+            return
+        }
+        let hex: StaticString = "0123456789abcdef"
+        let source = Array(utf8)
+        var index = 0
+        while index < source.count {
+            let b = source[index]
+            switch b {
+            case 0x22: bytes.append(0x5C); bytes.append(0x22)
+            case 0x5C: bytes.append(0x5C); bytes.append(0x5C)
+            case 0x08: bytes.append(0x5C); bytes.append(0x62)
+            case 0x09: bytes.append(0x5C); bytes.append(0x74)
+            case 0x0A: bytes.append(0x5C); bytes.append(0x6E)
+            case 0x0C: bytes.append(0x5C); bytes.append(0x66)
+            case 0x0D: bytes.append(0x5C); bytes.append(0x72)
+            case 0x00..<0x20:
+                bytes.append(contentsOf: [0x5C, 0x75, 0x30, 0x30])
+                hex.withUTF8Buffer { h in
+                    bytes.append(h[Int(b >> 4)])
+                    bytes.append(h[Int(b & 0x0F)])
+                }
+            case 0xE2 where escapeLineSeparators && index + 2 < source.count
+                && source[index + 1] == 0x80 && (source[index + 2] == 0xA8 || source[index + 2] == 0xA9):
+                bytes.append(contentsOf: [0x5C, 0x75, 0x32, 0x30, 0x32, source[index + 2] == 0xA8 ? 0x38 : 0x39])
+                index += 2
+            default:
+                bytes.append(b)
+            }
+            index += 1
+        }
+        bytes.append(0x22)
+    }
+
+    /// Returns `string` as an RFC 8259 quoted JSON string (optionally escaping U+2028/U+2029 for JS).
+    public static func jsonString(_ string: String, escapeLineSeparators: Bool = false) -> String {
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(string.utf8.count + 2)
+        appendJSONString(string, to: &bytes, escapeLineSeparators: escapeLineSeparators)
+        return String(decoding: bytes, as: UTF8.self)
+    }
 }

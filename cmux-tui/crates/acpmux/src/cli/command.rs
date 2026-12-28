@@ -978,10 +978,9 @@ pub enum Command {
     /// tidy (one group per name in a space; a dry run unless --apply).
     #[command(subcommand)]
     Group(crate::cli::group::GroupCmd),
-    /// Accounts the agents here run on: sign in (again or a new one, GitHub too), sign out,
-    /// switch the default, remove, list, and which providers are ready.
-    #[command(subcommand)]
-    Account(crate::cli::account::AccountCmd),
+    /// Accounts the agents here (or on a connected `--peer`) run on: sign in (again or a new
+    /// one, GitHub too), sign out, switch the default, remove, list, readiness, and plan usage.
+    Account(crate::cli::account::AccountArgs),
     /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly).
     Accounts(crate::cli::accounts::AccountsArgs),
     /// Manually switch or baton-pass agent chat(s) onto another account route (local or peer/Cloud V3).

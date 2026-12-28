@@ -111,8 +111,6 @@
     "method:_acpmux/account/sign_in.finish",
     "method:_acpmux/account/sign_out",
     "method:_acpmux/account/switch",
-    "method:_acpmux/account/usage",
-    "method:_acpmux/accounts",
     "method:_acpmux/agent_login/logout",
     "method:_acpmux/agent_login/recover_finish",
     "method:_acpmux/agent_login/recover_start",
@@ -1047,6 +1045,10 @@
     ],
     "feature:nativeHistory": [
       "method:_acpmux/native_history"
+    ],
+    "feature:peerAccounts": [
+      "method:_acpmux/account/usage",
+      "method:_acpmux/accounts"
     ],
     "feature:peerStateEvents": [
       "notify:_acpmux/peer_state_changed"

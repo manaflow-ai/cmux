@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { FloatingState } from "./floatingState";
 import type { ComposerAttachment } from "./attachments";
 
@@ -41,13 +41,24 @@ export function floatingStatus(waiting: boolean, running: boolean): FloatingStat
 /// the page; Keep on Top is the header's pin button.
 export function useFloatingKeys(floating: QuickFloating | undefined) {
   const latest = useRef(floating);
-  latest.current = floating;
+  useLayoutEffect(() => {
+    latest.current = floating;
+  });
   const holding = floating?.state.holding === true;
   useEffect(() => {
     if (!holding) return;
     const onKey = (event: KeyboardEvent) => {
       const current = latest.current;
-      if (!current || event.isComposing || !event.metaKey || event.altKey || event.ctrlKey) return;
+      if (
+        !current ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        !event.metaKey ||
+        event.altKey ||
+        event.ctrlKey
+      )
+        return;
       const key = event.key.toLowerCase();
       if (key === "j" && !event.shiftKey) current.setCollapsed(!current.state.collapsed);
       else if (key === "i" && event.shiftKey && !current.state.collapsed) current.includeContext();

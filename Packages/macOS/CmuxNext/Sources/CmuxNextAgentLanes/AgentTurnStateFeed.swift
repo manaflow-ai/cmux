@@ -214,21 +214,6 @@ public final class AgentTurnStateFeed {
     /// The most pages one usage read follows (`SESSION_PAGE`-sized byte pages: far past any real list).
     static let usagePages = 50
 
-    /// `_acpmux/sessions` with `usage: true` (id 3), from `cursor` on: acpmux reads each chat's
-    /// harness records first (one pass at most every 5 s, waited for at most 750 ms) instead of
-    /// answering the last pass's numbers, or none when nothing asked since it started. The watch's
-    /// own list carries only those, so the hover card's usage row stayed empty or stale. Asked
-    /// once each time the watch (re)connects, never on a timer: after it, each chat's turn end
-    /// brings its own fresh numbers over `_acpmux/session_changed`.
-    static func usageRequest(cursor: String?) -> Data {
-        var params: [String: Any] = ["usage": true]
-        if let cursor { params["cursor"] = cursor }
-        let request: [String: Any] = ["jsonrpc": "2.0", "id": 3, "method": "_acpmux/sessions", "params": params]
-        var line = (try? JSONSerialization.data(withJSONObject: request)) ?? Data()
-        line.append(0x0A)
-        return line
-    }
-
     /// Lays a whole watch result over the store: every session of this watch is the result's, but the
     /// `keeping` ones, which a push changed while its later pages were read.
     /// `only`: a follow's changed sessions, laid alone over a store that holds the rest.

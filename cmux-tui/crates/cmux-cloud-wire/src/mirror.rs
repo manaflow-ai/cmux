@@ -158,13 +158,22 @@ impl Rows {
         for w in writes {
             match w {
                 RowWrite::Upsert { table, key, n, row } => {
-                    let t = self.tables.entry(table.clone()).or_default();
                     let stored = StoredRow { key: key.clone(), n: *n, row: row.clone() };
-                    t.insert(key.clone(), stored);
+                    if let Some(t) = self.tables.get_mut(table.as_str()) {
+                        t.insert(key.clone(), stored);
+                    } else {
+                        let mut t = BTreeMap::new();
+                        t.insert(key.clone(), stored);
+                        self.tables.insert(table.clone(), t);
+                    }
                 }
                 RowWrite::Delete { table, key } => {
                     // The TypeScript mirror keeps an emptied table; so does this one.
-                    self.tables.entry(table.clone()).or_default().remove(key);
+                    if let Some(t) = self.tables.get_mut(table.as_str()) {
+                        t.remove(key);
+                    } else {
+                        self.tables.insert(table.clone(), BTreeMap::new());
+                    }
                 }
                 // Callers check `known_writes` first; an unknown write never applies.
                 RowWrite::Unknown => {}
@@ -174,8 +183,16 @@ impl Rows {
 
     fn load(&mut self, table: &str, rows: &[StoredRow]) {
         // Like the TypeScript mirror, an empty page creates no table.
+        if rows.is_empty() {
+            return;
+        }
+        let t = if let Some(existing) = self.tables.get_mut(table) {
+            existing
+        } else {
+            self.tables.entry(table.to_owned()).or_default()
+        };
         for r in rows {
-            self.tables.entry(table.to_owned()).or_default().insert(r.key.clone(), r.clone());
+            t.insert(r.key.clone(), r.clone());
         }
     }
 
@@ -543,12 +560,24 @@ impl<R: Reducer> StreamMirror<R> {
     /// ([`Received::snapshot_retry`]). Any other frame that does not decode
     /// is ignored.
     pub fn receive_value(&mut self, frame: Value, now: i64) -> Received {
-        let kind = frame.get("t").and_then(Value::as_str).unwrap_or_default().to_owned();
+        #[derive(Clone, Copy)]
+        enum RawKind {
+            Event,
+            Snapshot,
+            Other,
+        }
+        let kind = match frame.get("t").and_then(Value::as_str) {
+            Some("event") => RawKind::Event,
+            Some("snapshot") => RawKind::Snapshot,
+            _ => RawKind::Other,
+        };
         match OwnerFrame::from_value(frame) {
             Ok(frame) => self.receive_applied(frame),
             Err(_) if !self.connected => Received::default(),
-            Err(_) if kind == "event" => Received { send: self.resync(), ..Received::default() },
-            Err(_) if kind == "snapshot" => {
+            Err(_) if matches!(kind, RawKind::Event) => {
+                Received { send: self.resync(), ..Received::default() }
+            }
+            Err(_) if matches!(kind, RawKind::Snapshot) => {
                 Received { snapshot_retry: Some(self.snapshot_failed(now)), ..Received::default() }
             }
             Err(_) => Received::default(),
@@ -590,6 +619,9 @@ impl<R: Reducer> StreamMirror<R> {
 
     /// Moves intents older than [`INTENT_TTL_MS`] from `pending` to `expired`.
     pub fn expire_stale(&mut self, now: i64) {
+        if self.pending.is_empty() {
+            return;
+        }
         let cutoff = now - INTENT_TTL_MS;
         let mut keep = Vec::with_capacity(self.pending.len());
         for i in std::mem::take(&mut self.pending) {
@@ -710,7 +742,13 @@ impl<R: Reducer> StreamMirror<R> {
     }
 
     fn flush_held(&mut self) {
+        if self.held.is_empty() {
+            return;
+        }
         let seq = self.seq;
+        if !self.held.iter().any(|h| seq >= h.sequence) {
+            return;
+        }
         let (ready, wait): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.held).into_iter().partition(|h| seq >= h.sequence);
         self.held = wait;
@@ -738,12 +776,36 @@ impl<R: Reducer> StreamMirror<R> {
             if let (Some(rows), true) = (&snap.rows, self.track_rows) {
                 self.rows.load(&rows.table, &rows.rows);
             }
-            for d in &snap.decided {
-                self.pending.retain(|i| i.idempotency_key != d.idempotency_key);
-                self.expired.retain(|i| i.idempotency_key != d.idempotency_key);
-                self.issued_at.remove(&d.idempotency_key);
-                if d.ok {
-                    self.settled_ok.insert(d.idempotency_key.clone());
+            if !snap.decided.is_empty() {
+                if snap.decided.len() > 4 && (!self.pending.is_empty() || !self.expired.is_empty())
+                {
+                    let decided_keys: std::collections::HashSet<&str> =
+                        snap.decided.iter().map(|d| d.idempotency_key.as_str()).collect();
+                    if !self.pending.is_empty() {
+                        self.pending.retain(|i| !decided_keys.contains(i.idempotency_key.as_str()));
+                    }
+                    if !self.expired.is_empty() {
+                        self.expired.retain(|i| !decided_keys.contains(i.idempotency_key.as_str()));
+                    }
+                    for d in &snap.decided {
+                        self.issued_at.remove(&d.idempotency_key);
+                        if d.ok {
+                            self.settled_ok.insert(d.idempotency_key.clone());
+                        }
+                    }
+                } else {
+                    for d in &snap.decided {
+                        if !self.pending.is_empty() {
+                            self.pending.retain(|i| i.idempotency_key != d.idempotency_key);
+                        }
+                        if !self.expired.is_empty() {
+                            self.expired.retain(|i| i.idempotency_key != d.idempotency_key);
+                        }
+                        self.issued_at.remove(&d.idempotency_key);
+                        if d.ok {
+                            self.settled_ok.insert(d.idempotency_key.clone());
+                        }
+                    }
                 }
             }
             self.applied.push(Applied::Snapshot(Box::new(snap)));
