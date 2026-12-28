@@ -36,8 +36,17 @@ export interface PageMenuProps {
  * opens it at the control's bottom start corner, as `ContextMenu` does (ui/ContextMenu.tsx). Null
  * for any other key; a hit is handled (default prevented). */
 export function pageMenuKey(event: KeyboardEvent): { x: number; y: number; returnFocus: HTMLElement } | null {
-  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return null;
-  if (!(event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) return null;
+  if (
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.keyCode === 229 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey
+  ) {
+    return null;
+  }
+  if (!((event.key === "ContextMenu" && !event.shiftKey) || (event.key === "F10" && event.shiftKey))) return null;
   const target = event.target;
   if (!(target instanceof HTMLElement)) return null;
   event.preventDefault();
