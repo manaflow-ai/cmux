@@ -88,9 +88,34 @@ export function parseDock(raw: string | null): DockState | undefined {
   }
 }
 
+const MAX_DOCK_CACHE_PER_STORE = 32;
+const dockCache = new WeakMap<object, Map<string, { raw: string | null; dock: DockState | undefined }>>();
+
+function storeDockCache(storage: object, k: string, raw: string | null, dock: DockState | undefined): void {
+  let byKey = dockCache.get(storage);
+  if (!byKey) {
+    byKey = new Map();
+    dockCache.set(storage, byKey);
+  }
+  byKey.delete(k);
+  byKey.set(k, { raw, dock });
+  while (byKey.size > MAX_DOCK_CACHE_PER_STORE) {
+    const oldest = byKey.keys().next().value;
+    if (oldest === undefined) break;
+    byKey.delete(oldest);
+  }
+}
+
 export function loadDock(pane: string, storage: Pick<Storage, "getItem"> | undefined = safeStorage()) {
+  if (!storage) return undefined;
   try {
-    return parseDock(storage?.getItem(key(pane)) ?? null);
+    const k = key(pane);
+    const raw = storage.getItem(k);
+    const cached = dockCache.get(storage)?.get(k);
+    if (cached && cached.raw === raw) return cached.dock ? { ...cached.dock } : undefined;
+    const dock = parseDock(raw);
+    storeDockCache(storage, k, raw, dock);
+    return dock ? { ...dock } : undefined;
   } catch {
     return undefined;
   }
@@ -101,10 +126,17 @@ export function saveDock(
   dock: DockState,
   storage: (Pick<Storage, "setItem"> & Partial<Pick<Storage, "getItem">>) | undefined = safeStorage(),
 ) {
+  if (!storage) return;
   try {
     const k = key(pane);
     const raw = JSON.stringify(dock);
-    if (storage && storage.getItem?.(k) !== raw) storage.setItem(k, raw);
+    if (storage.getItem?.(k) !== raw) storage.setItem(k, raw);
+    const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+    const cached =
+      ok(dock.x) && ok(dock.y) && ok(dock.width) && ok(dock.height) && MODES.includes(dock.mode)
+        ? { x: dock.x, y: dock.y, width: dock.width, height: dock.height, mode: dock.mode }
+        : undefined;
+    storeDockCache(storage, k, raw, cached);
   } catch {
     // Storage full or blocked: the window just forgets its place.
   }
@@ -118,11 +150,19 @@ function safeStorage(): Storage | undefined {
   }
 }
 
+let lastSearch = "";
+let lastSearchKey: string | undefined;
+
 /// What names a pane's saved window: the host's pane id when the page URL carries one, else the
 /// chat it shows (a pane that moves between chats keeps its place with the chat it was set on).
 export function framesPaneKey(sessionId: string | undefined, search = safeSearch()): string {
-  const params = new URLSearchParams(search);
-  return params.get("pane") ?? params.get("panel") ?? params.get("tab") ?? sessionId ?? "default";
+  if (!search) return sessionId ?? "default";
+  if (search !== lastSearch) {
+    const params = new URLSearchParams(search);
+    lastSearch = search;
+    lastSearchKey = params.get("pane") ?? params.get("panel") ?? params.get("tab") ?? undefined;
+  }
+  return lastSearchKey ?? sessionId ?? "default";
 }
 
 function safeSearch(): string {

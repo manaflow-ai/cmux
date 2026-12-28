@@ -28,6 +28,8 @@ const PROFILES_KEY = "cmux.acpmux.harnessProfiles.v1";
 
 export class HarnessProfiles {
   private profiles: Map<string, HarnessProfile> | undefined;
+  private lastSavedStore: Storage | undefined;
+  private lastSavedText: string | undefined;
   constructor(private readonly storage: () => Storage | undefined = defaultStorage) {}
 
   get(harness: string | undefined): HarnessProfile | undefined {
@@ -44,14 +46,30 @@ export class HarnessProfiles {
     // modes too: none there (the published summary drops copied ones, permissionModes.ts) is none.
     const reportsOptions = (summary.configOptions?.length ?? 0) > 0;
     const modeless = summary.modes === undefined && (reportsOptions || before?.modeless === true);
+    const startModel = started && summary.model ? summary.model : before?.startModel;
+    const model = summary.model ?? before?.model;
+    const modes = summary.modes ?? (reportsOptions ? undefined : before?.modes);
+    const configOptions = summary.configOptions?.length ? summary.configOptions : before?.configOptions;
+    const promptCapabilities = summary.promptCapabilities ?? before?.promptCapabilities;
+    if (
+      before &&
+      before.startModel === startModel &&
+      before.model === model &&
+      before.modes === modes &&
+      before.modeless === (modeless ? true : undefined) &&
+      before.configOptions === configOptions &&
+      before.promptCapabilities === promptCapabilities
+    ) {
+      return;
+    }
     const next: HarnessProfile = {
       harness: summary.harness,
-      startModel: started && summary.model ? summary.model : before?.startModel,
-      model: summary.model ?? before?.model,
-      modes: summary.modes ?? (reportsOptions ? undefined : before?.modes),
+      startModel,
+      model,
+      modes,
       ...(modeless ? { modeless: true as const } : {}),
-      configOptions: summary.configOptions?.length ? summary.configOptions : before?.configOptions,
-      promptCapabilities: summary.promptCapabilities ?? before?.promptCapabilities,
+      configOptions,
+      promptCapabilities,
     };
     profiles.set(summary.harness, next);
     this.save();
@@ -61,10 +79,16 @@ export class HarnessProfiles {
     if (this.profiles) return this.profiles;
     this.profiles = new Map();
     try {
-      const value: unknown = JSON.parse(this.storage()?.getItem(PROFILES_KEY) ?? "[]");
+      const store = this.storage();
+      const raw = store?.getItem(PROFILES_KEY) ?? null;
+      const value: unknown = JSON.parse(raw ?? "[]");
       if (Array.isArray(value))
         for (const entry of value as HarnessProfile[])
           if (typeof entry?.harness === "string") this.profiles.set(entry.harness, entry);
+      if (store && raw !== null) {
+        this.lastSavedStore = store;
+        this.lastSavedText = raw;
+      }
     } catch {
       // A broken entry is dropped; the next observation writes a good one.
     }
@@ -75,7 +99,11 @@ export class HarnessProfiles {
     const text = JSON.stringify([...this.load().values()]);
     try {
       const store = this.storage();
-      if (store && store.getItem(PROFILES_KEY) !== text) store.setItem(PROFILES_KEY, text);
+      if (!store) return;
+      if (this.lastSavedStore === store && this.lastSavedText === text) return;
+      if (store.getItem(PROFILES_KEY) !== text) store.setItem(PROFILES_KEY, text);
+      this.lastSavedStore = store;
+      this.lastSavedText = text;
     } catch {
       // Private windows and blocked storage keep the profiles for this page only.
     }

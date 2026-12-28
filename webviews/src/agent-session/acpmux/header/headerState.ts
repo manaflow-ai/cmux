@@ -198,11 +198,29 @@ function savedLook(): Partial<HeaderLook> {
     return {};
   }
 }
+let lastSavedLook: HeaderLook | undefined;
+let lastSavedStore: Storage | undefined;
+
+function sameLook(a: HeaderLook, b: HeaderState): boolean {
+  return (
+    a.sessionInfo === b.sessionInfo &&
+    a.headerControls === b.headerControls &&
+    a.headerMotion === b.headerMotion &&
+    a.headerIcons === b.headerIcons &&
+    a.topRightLayout === b.topRightLayout
+  );
+}
+
 function saveLook(state: HeaderState): void {
-  const look = JSON.stringify(lookOf(state));
+  const store = storage();
+  if (!store) return;
+  if (lastSavedStore === store && lastSavedLook && sameLook(lastSavedLook, state)) return;
+  const currentLook = lookOf(state);
+  const look = JSON.stringify(currentLook);
   try {
-    const store = storage();
-    if (store && store.getItem(LOOK_KEY) !== look) store.setItem(LOOK_KEY, look);
+    if (store.getItem(LOOK_KEY) !== look) store.setItem(LOOK_KEY, look);
+    lastSavedStore = store;
+    lastSavedLook = currentLook;
   } catch {}
 }
 // One header a pane view (paneViewStore.ts); the page itself is the null view.
@@ -215,6 +233,8 @@ export function resetHeaderStateForTests(): void {
   stateSince.clear();
   pagePlaced.clear();
   appPlaces.clear();
+  lastSavedLook = undefined;
+  lastSavedStore = undefined;
 }
 
 /// The `moveReasons` object: each non-empty string reason by action id.
