@@ -16,37 +16,38 @@ impl std::io::Write for ByteCounter {
     }
 }
 
-/// Borrowed serialization layout matching [`EventRecord`] with `msg: null`, avoiding cloning
-/// `dir` and `kind` while counting envelope bytes.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct RecordEnvelope<'a> {
-    seq: u64,
-    at: u64,
-    dir: &'a str,
-    kind: &'a str,
-    msg: (),
-    #[serde(skip_serializing_if = "Option::is_none")]
-    host_seq: Option<u64>,
+/// Exact decimal digit length of `n` without formatting.
+#[inline]
+const fn u64_decimal_len(n: u64) -> usize {
+    if n == 0 { 1 } else { (n.ilog10() as usize) + 1 }
 }
 
+#[inline]
+const fn i64_decimal_len(n: i64) -> usize {
+    if n < 0 { 1 + u64_decimal_len(n.unsigned_abs()) } else { u64_decimal_len(n as u64) }
+}
+
+/// Fixed literal bytes of `{"seq":,"at":,"dir":,"kind":,"msg":}` (without values).
+const ENVELOPE_FIXED_BYTES: usize = 36;
+/// Fixed literal bytes of `,"hostSeq":` when `host_seq` is `Some(_)`.
+const HOST_SEQ_KEY_BYTES: usize = 11;
+
 /// About what a record adds to a page's JSON: the record as written, escapes and all, plus the
-/// `sessionId` the page adds. Its envelope goes through a zero-allocation counting writer, its
+/// `sessionId` the page adds. Computes the envelope length directly in O(1) arithmetic and its
 /// `msg` through [`json_bytes`]: written out only to be counted, a page's records were most of
 /// its read after the log's own parse (2026-12-18: a long Codex chat read back whole, 578 of
 /// 3,206 samples in this count's escaping).
 pub(super) fn record_bytes(rec: &EventRecord) -> usize {
-    let envelope = RecordEnvelope {
-        seq: rec.seq,
-        at: rec.at,
-        dir: &rec.dir,
-        kind: &rec.kind,
-        msg: (),
-        host_seq: rec.host_seq,
-    };
-    let len = serialized_bytes(&envelope).unwrap_or(0);
-    // `null` stands where the `msg` goes.
-    len.saturating_sub(4).saturating_add(json_bytes(&rec.msg)).saturating_add(120)
+    let host_seq_bytes =
+        rec.host_seq.map_or(0, |h| HOST_SEQ_KEY_BYTES.saturating_add(u64_decimal_len(h)));
+    ENVELOPE_FIXED_BYTES
+        .saturating_add(u64_decimal_len(rec.seq))
+        .saturating_add(u64_decimal_len(rec.at))
+        .saturating_add(string_bytes(&rec.dir))
+        .saturating_add(string_bytes(&rec.kind))
+        .saturating_add(json_bytes(&rec.msg))
+        .saturating_add(host_seq_bytes)
+        .saturating_add(120)
 }
 
 /// The bytes of `value` as compact JSON, counted without allocating a serialized buffer.
@@ -65,8 +66,14 @@ pub(crate) fn json_bytes(value: &Value) -> usize {
         Value::Bool(true) => 4,
         Value::Bool(false) => 5,
         Value::Number(n) => {
-            let mut counter = ByteCounter(0);
-            if serde_json::to_writer(&mut counter, n).is_ok() { counter.0 } else { 0 }
+            if let Some(u) = n.as_u64() {
+                u64_decimal_len(u)
+            } else if let Some(i) = n.as_i64() {
+                i64_decimal_len(i)
+            } else {
+                let mut counter = ByteCounter(0);
+                if serde_json::to_writer(&mut counter, n).is_ok() { counter.0 } else { 0 }
+            }
         }
         Value::String(s) => string_bytes(s),
         Value::Array(items) => {
@@ -82,16 +89,46 @@ pub(crate) fn json_bytes(value: &Value) -> usize {
     }
 }
 
+#[inline]
+const fn escape_extra(b: u8) -> usize {
+    match b {
+        b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
+        0..=0x1f => 5,
+        _ => 0,
+    }
+}
+
+/// True when any byte in `word` is `< 0x20`, `"` (`0x22`), or `\` (`0x5c`).
+#[inline]
+const fn word_needs_escape(word: u64) -> bool {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let has_ctrl = word.wrapping_sub(LO * 0x20) & !word & HI;
+    let q = word ^ (LO * (b'"' as u64));
+    let has_quote = q.wrapping_sub(LO) & !q & HI;
+    let bs = word ^ (LO * (b'\\' as u64));
+    let has_bs = bs.wrapping_sub(LO) & !bs & HI;
+    (has_ctrl | has_quote | has_bs) != 0
+}
+
 /// A JSON string's bytes as `serde_json` escapes it: `"` and `\` and the short control escapes
 /// (`\b \f \n \r \t`) take two bytes, every other control byte six (`\u00XX`), the rest one.
 pub(crate) fn string_bytes(s: &str) -> usize {
-    let extra = s.as_bytes().iter().fold(0usize, |sum, &b| {
-        sum.saturating_add(match b {
-            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 1,
-            0..=0x1f => 5,
-            _ => 0,
-        })
-    });
+    let mut extra = 0usize;
+    let mut chunks = s.as_bytes().chunks_exact(8);
+    for chunk in chunks.by_ref() {
+        if let Ok(arr) = <[u8; 8]>::try_from(chunk) {
+            let word = u64::from_ne_bytes(arr);
+            if word_needs_escape(word) {
+                for &b in chunk {
+                    extra = extra.saturating_add(escape_extra(b));
+                }
+            }
+        }
+    }
+    for &b in chunks.remainder() {
+        extra = extra.saturating_add(escape_extra(b));
+    }
     s.len().saturating_add(2).saturating_add(extra)
 }
 

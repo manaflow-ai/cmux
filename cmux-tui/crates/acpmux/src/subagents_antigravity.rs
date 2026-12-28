@@ -757,6 +757,10 @@ fn failure(update: &Value) -> Option<&str> {
     said.or_else(|| update.get("rawOutput").and_then(Value::as_str)).filter(|s| !s.is_empty())
 }
 
+#[path = "subagents_antigravity_line.rs"]
+mod line_filter;
+pub(crate) use line_filter::is_ignored_child_tool_line;
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "subagents_antigravity_tests.rs"]
 mod tests;

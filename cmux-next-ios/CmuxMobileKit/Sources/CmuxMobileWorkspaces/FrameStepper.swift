@@ -7,10 +7,9 @@ import CmuxMobileLinkFFI
 import CmuxMobileModel
 import CmuxMobileScreenSharing
 import Observation
-import QuartzCore
+import Foundation
 import OSLog
-import SwiftUI
-import UIKit
+import QuartzCore
 
 /// Calls `step` once per display frame until it returns false.
 @MainActor

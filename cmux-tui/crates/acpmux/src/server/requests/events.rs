@@ -4,6 +4,140 @@
 use super::*;
 use crate::hub::page_replies;
 
+/// Wire view of one `EventRecord` in an `_acpmux/events` page, serialized directly without
+/// allocating an intermediate `serde_json::Map` per record.
+#[derive(serde::Serialize)]
+struct EventWire<'a> {
+    #[serde(rename = "sessionId", skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+    seq: u64,
+    at: u64,
+    dir: &'a str,
+    kind: &'a str,
+    msg: &'a Value,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EmptySeenReply {
+    last_seq: u64,
+    events: [(); 0],
+    has_more: bool,
+    page_through: u64,
+    created_at: u64,
+    seen_seq: Option<u64>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptIndexReply<'a> {
+    last_seq: u64,
+    events: &'a [EventWire<'a>],
+    has_more: bool,
+    page_through: u64,
+    created_at: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TurnWindowReply<'a> {
+    last_seq: u64,
+    events: &'a [EventWire<'a>],
+    has_more: bool,
+    page_through: u64,
+    created_at: u64,
+    turns: usize,
+    cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_opener: Option<Option<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lean: Option<bool>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EventsPageReply<'a> {
+    last_seq: u64,
+    events: &'a [EventWire<'a>],
+    has_more: bool,
+    page_through: u64,
+    created_at: u64,
+    log_stamp: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seen_seq: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lean: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn_opener: Option<Option<Value>>,
+}
+
+fn serialize_reply<T: serde::Serialize>(reply: &T) -> Result<Arc<String>, RpcError> {
+    serde_json::to_string(reply)
+        .map(Arc::new)
+        .map_err(|e| RpcError::internal(format!("serialize events reply: {e}")))
+}
+
+fn prepare_wire<'a>(
+    session_id: &'a str,
+    records: &'a mut [crate::store::EventRecord],
+    lean: bool,
+) -> Vec<EventWire<'a>> {
+    for rec in records.iter_mut() {
+        crate::hub::image_size::fill_record_sizes(&rec.kind, &mut rec.msg);
+    }
+    let sid = (!lean).then_some(session_id);
+    records
+        .iter()
+        .map(|r| EventWire {
+            session_id: sid,
+            seq: r.seq,
+            at: r.at,
+            dir: &r.dir,
+            kind: &r.kind,
+            msg: &r.msg,
+        })
+        .collect()
+}
+
+pub(super) async fn dispatch_conn(
+    hub: &Arc<Hub>,
+    conn: &Arc<Conn>,
+    method: &str,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let has_after_hash = method == method::MUX_EVENTS
+        && crate::hub::migration_fence::parse_after_hash_param(params)?.is_some();
+    let needs_epoch = crate::hub::migration_fence::parse_ownership_epoch_param(params)?.is_some()
+        || has_after_hash;
+    if needs_epoch {
+        let s = hub.resolve(session_key(params)?)?;
+        hub.session_log(&s).await;
+    }
+    // Wait without occupying a blocking thread. Queued reads of the same page can use
+    // the cached reply while the log stays unchanged.
+    let slot_key = (method == method::MUX_EVENTS).then(|| page_replies::key(params));
+    let _read = match &slot_key {
+        Some(key) => hub.page_replies.read_slot(key).await,
+        None => None,
+    };
+    let caller = conn.caller();
+    // Direct pre-serialized wire send for non-peer, non-dual `_acpmux/events` reads: avoids
+    // building/cloning/re-serializing a `serde_json::Value` DOM on both cache hits and misses.
+    let direct_serialized = method == method::MUX_EVENTS
+        && !has_after_hash
+        && conn.raw_text
+        && conn.origin != Origin::Peer
+        && super::super::dual_requests::key_of(Some(params)).is_none();
+    if direct_serialized {
+        let text =
+            crate::qos::off_worker(|| handle_serialized(hub, params, caller, slot_key.as_deref()))?;
+        let in_order = super::super::outbound::asks_in_order(method, Some(params));
+        return super::super::list_reply::send_events(conn, text, in_order);
+    }
+    crate::qos::off_worker(|| handle_with_key(hub, method, params, caller, slot_key.as_deref()))
+}
+
+#[cfg(test)]
 pub(super) async fn dispatch(
     hub: &Arc<Hub>,
     method: &str,
@@ -17,14 +151,12 @@ pub(super) async fn dispatch(
         let s = hub.resolve(session_key(params)?)?;
         hub.session_log(&s).await;
     }
-    // Wait without occupying a blocking thread. Queued reads of the same page can use
-    // the cached reply while the log stays unchanged.
-    let _read = if method == method::MUX_EVENTS {
-        hub.page_replies.read_slot(&page_replies::key(params)).await
-    } else {
-        None
+    let slot_key = (method == method::MUX_EVENTS).then(|| page_replies::key(params));
+    let _read = match &slot_key {
+        Some(key) => hub.page_replies.read_slot(key).await,
+        None => None,
     };
-    crate::qos::off_worker(|| handle(hub, method, params, caller))
+    crate::qos::off_worker(|| handle_with_key(hub, method, params, caller, slot_key.as_deref()))
 }
 
 pub(in crate::server) fn handle(
@@ -32,6 +164,16 @@ pub(in crate::server) fn handle(
     m: &str,
     params: &Value,
     caller: Option<&str>,
+) -> Result<Value, RpcError> {
+    handle_with_key(hub, m, params, caller, None)
+}
+
+fn handle_with_key(
+    hub: &Arc<Hub>,
+    m: &str,
+    params: &Value,
+    caller: Option<&str>,
+    precomputed_key: Option<&str>,
 ) -> Result<Value, RpcError> {
     let incoming_epoch = crate::hub::migration_fence::parse_ownership_epoch_param(params)?;
     let s = hub.resolve(session_key(params)?)?;
@@ -51,6 +193,32 @@ pub(in crate::server) fn handle(
     if let Some(after_hash) = crate::hub::migration_fence::parse_after_hash_param(params)? {
         return handle_delta_events(hub, &s, params, after_hash);
     }
+    let text = handle_events_serialized(hub, &s, params, caller, precomputed_key)?;
+    serde_json::from_str(&text).map_err(|e| RpcError::internal(format!("parse events reply: {e}")))
+}
+
+pub(super) fn handle_serialized(
+    hub: &Arc<Hub>,
+    params: &Value,
+    caller: Option<&str>,
+    precomputed_key: Option<&str>,
+) -> Result<Arc<String>, RpcError> {
+    let incoming_epoch = crate::hub::migration_fence::parse_ownership_epoch_param(params)?;
+    let s = hub.resolve(session_key(params)?)?;
+    if let Some(incoming_epoch) = incoming_epoch {
+        hub.validate_session_ownership_epoch(&s, incoming_epoch)
+            .map_err(crate::hub::migration_fence::EpochFenceError::into_rpc_error)?;
+    }
+    handle_events_serialized(hub, &s, params, caller, precomputed_key)
+}
+
+fn handle_events_serialized(
+    hub: &Arc<Hub>,
+    s: &Arc<crate::hub::Session>,
+    params: &Value,
+    caller: Option<&str>,
+    precomputed_key: Option<&str>,
+) -> Result<Arc<String>, RpcError> {
     let pattern = str_param(params, "match");
     crate::hub::validate_match(pattern)?;
     let since_seen = params.get("sinceSeen").and_then(Value::as_bool).unwrap_or(false);
@@ -108,11 +276,11 @@ pub(in crate::server) fn handle(
     // After a hard stop the log runs ahead of the saved session until the chat's log loads: a
     // client reading the records it missed (its own cursor, a lag's resync) asks past the saved
     // `lastSeq`, and was refused as `cursor_future`, so its hole stayed.
-    hub.catch_up_tail(&s);
+    hub.catch_up_tail(s);
     let seen_seq = if since_seen {
         let author = crate::author::author(params)?;
         let reader = crate::hub::reader_of(author.as_ref());
-        hub.read_through(&s, reader)
+        hub.read_through(s, reader)
             .map(|seq| hub.presence.active_cutover(&s.id, reader).unwrap_or(seq))
     } else {
         None
@@ -123,14 +291,14 @@ pub(in crate::server) fn handle(
         // A chat with no saved cursor has never been focused. It must not turn a recap
         // request into an all-history read from seq 0.
         let Some(seen) = seen_seq else {
-            return Ok(json!({
-                "events": [],
-                "hasMore": false,
-                "lastSeq": last,
-                "pageThrough": 0,
-                "createdAt": created,
-                "seenSeq": Value::Null,
-            }));
+            return serialize_reply(&EmptySeenReply {
+                last_seq: last,
+                events: [],
+                has_more: false,
+                page_through: 0,
+                created_at: created,
+                seen_seq: None,
+            });
         };
         after = seen;
     }
@@ -144,53 +312,61 @@ pub(in crate::server) fn handle(
     // strictly before that bound, so tail appends cannot change its contents while `log_stamp`
     // stays unchanged.
     let sealed_historical = !prompt_index && before.or(cursor).is_some_and(|bound| bound <= last);
-    // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
-    // asks for a chat's newest page again and again while nothing is appended, and sealed
-    // historical pages stay cached even while new events append at the tail.
+    // The same ask of an unchanged log is answered directly from its pre-serialized JSON
+    // (`hub/page_replies.rs`) with zero Value cloning or re-serialization.
     let kept = (!since_seen && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
         .then(|| hub.page_log_stamp(&s.id))
         .flatten()
-        .map(|stamp| (page_replies::key(params), stamp));
+        .map(|stamp| {
+            let key = precomputed_key.map_or_else(|| page_replies::key(params), str::to_owned);
+            (key, stamp)
+        });
     if let Some((key, stamp)) = &kept
-        && let Some(reply) = hub.page_replies.get(&s.id, key, last, *stamp)
+        && let Some(cached) = hub.page_replies.get_serialized(&s.id, key, last, *stamp)
     {
         if !prompt_index {
-            hub.lane_report_event_page_read(caller, &s.id, &reply);
+            hub.lane_report_cached_page_read(caller, &s.id, &cached.lane_turns);
         }
-        return Ok(reply);
+        return Ok(cached.json);
     }
     // The prompt index (`Hub::prompt_index`): the newest prompts before `beforeSeq`, cut short,
     // in a page `limit` and `maxBytes` bound, so the rail draws a long chat's every turn before
-    // its history pages in, and asks for the older pages by `hasMore`. A daemon without it reads
-    // `promptIndex` as nothing and answers the bounded page the pane also asks for. Kept while the
-    // log is unchanged, as the other pages are: no prompt reads as live state.
+    // its history pages in, and asks for the older pages by `hasMore`.
     if prompt_index {
         let include_replies = params.get("includeReplies").and_then(Value::as_bool).unwrap_or(true);
-        let page = hub
+        let mut page = hub
             .prompt_index_with_options(&s.id, before, limit, max_bytes, include_replies)
             .map_err(|e| RpcError::internal(e.to_string()))?;
         let through = newest_seq(&page.events);
         let keep = kept.filter(|(_, stamp)| {
             s.read_meta(|m| m.last_seq) == last && hub.page_log_stamp(&s.id) == Some(*stamp)
         });
-        let reply = json!({
-            "events": values(&s.id, page.events),
-            "hasMore": page.has_more,
-            "lastSeq": last,
-            "pageThrough": through,
-            "createdAt": created,
-        });
+        let wire = prepare_wire(&s.id, &mut page.events, false);
+        let json = serialize_reply(&PromptIndexReply {
+            last_seq: last,
+            events: &wire,
+            has_more: page.has_more,
+            page_through: through,
+            created_at: created,
+        })?;
         if let Some((key, stamp)) = keep {
-            hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
+            hub.page_replies.put_serialized(
+                &s.id,
+                key,
+                last,
+                stamp,
+                false,
+                page_replies::CachedPage { json: Arc::clone(&json), lane_turns: Arc::from([]) },
+            );
         }
-        return Ok(reply);
+        return Ok(json);
     }
     if let Some(turns) = turns {
         let turns = usize::try_from(turns).unwrap_or(usize::MAX);
         let window = hub
             .turn_window(&s.id, cursor, turns, limit, max_bytes, &filter)
             .map_err(|e| RpcError::internal(e.to_string()))?;
-        let page = window.page;
+        let mut page = window.page;
         // A window from the log's end holds to it; an older one to its own newest record.
         let through = if cursor.is_none() { last } else { newest_seq(&page.events) };
         let opener = if turn_opener { turn_opener::turn_opener(hub, &s.id, &page) } else { None };
@@ -200,33 +376,35 @@ pub(in crate::server) fn handle(
                 && (sealed_historical || s.read_meta(|m| m.last_seq) == last)
                 && hub.page_log_stamp(&s.id) == Some(*stamp)
         });
-        let mut reply = json!({
-            "events": page_values(&s.id, page.events, lean),
-            "hasMore": page.has_more,
-            "lastSeq": last,
-            "pageThrough": through,
-            "createdAt": created,
-            "turns": window.turns,
-            "cursor": window.before.map(window_cursor_text),
-        });
-        if turn_opener && let Some(object) = reply.as_object_mut() {
-            object.insert("turnOpener".to_owned(), json!(opener));
-        }
-        if lean && let Some(object) = reply.as_object_mut() {
-            object.insert("lean".to_owned(), json!(true));
-        }
+        let lane_turns =
+            if keep.is_some() { Hub::lane_report_turn_spans(&page.events) } else { Arc::from([]) };
+        let wire = prepare_wire(&s.id, &mut page.events, lean);
+        let json = serialize_reply(&TurnWindowReply {
+            last_seq: last,
+            events: &wire,
+            has_more: page.has_more,
+            page_through: through,
+            created_at: created,
+            turns: window.turns,
+            cursor: window.before.map(window_cursor_text),
+            turn_opener: turn_opener.then_some(opener),
+            lean: lean.then_some(true),
+        })?;
         if let Some((key, stamp)) = keep {
-            if sealed_historical {
-                hub.page_replies.put_sealed(&s.id, key, last, stamp, reply.clone());
-            } else {
-                hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
-            }
+            hub.page_replies.put_serialized(
+                &s.id,
+                key,
+                last,
+                stamp,
+                sealed_historical,
+                page_replies::CachedPage { json: Arc::clone(&json), lane_turns },
+            );
         }
-        return Ok(reply);
+        return Ok(json);
     }
     // beforeSeq pages backwards: the newest `limit` records before it.
     let read_started = std::time::Instant::now();
-    let page = hub
+    let mut page = hub
         .events_page(&s.id, after, before, limit, max_bytes, before.is_some(), &filter)
         .map_err(|e| RpcError::internal(e.to_string()))?;
     // A subagent pane's open is these reads (Leo, 2026-11-27: "these take way too long to load"):
@@ -257,41 +435,37 @@ pub(in crate::server) fn handle(
     let opener = if turn_opener { turn_opener::turn_opener(hub, &s.id, &page) } else { None };
     hub.lane_report_events_read(caller, &s.id, &page.events);
     // Kept when the log neither changed nor (for non-sealed tail reads) grew while reading.
+    let log_stamp = hub.page_log_stamp(&s.id);
     let keep = kept.filter(|(_, stamp)| {
         page_replies::keepable(&page.events)
             && (sealed_historical || s.read_meta(|m| m.last_seq) == last)
-            && hub.page_log_stamp(&s.id) == Some(*stamp)
+            && log_stamp == Some(*stamp)
     });
-    let mut reply = json!({
-        "events": page_values(&s.id, page.events, lean),
-        "hasMore": page.has_more,
-        "lastSeq": last,
-        "pageThrough": through,
-        // The session the page is of: a copy never joins another journal of the same id.
-        "createdAt": created,
-        // The chat's count of changes to lines already written (`Store::log_stamp`): a reader
-        // that keeps pages (the phone's kept older pages) reads them again when it differs.
-        // Null when the log does not read; a daemon before this field sends none.
-        "logStamp": hub.page_log_stamp(&s.id),
-    });
-    if let Some(seen) = seen_seq {
-        reply["seenSeq"] = json!(seen);
-    }
-    // Says the records are lean: a daemon before `lean` sends them whole and says nothing.
-    if lean && let Some(object) = reply.as_object_mut() {
-        object.insert("lean".to_owned(), json!(true));
-    }
-    if turn_opener && let Some(object) = reply.as_object_mut() {
-        object.insert("turnOpener".to_owned(), json!(opener));
-    }
+    let lane_turns =
+        if keep.is_some() { Hub::lane_report_turn_spans(&page.events) } else { Arc::from([]) };
+    let wire = prepare_wire(&s.id, &mut page.events, lean);
+    let json = serialize_reply(&EventsPageReply {
+        last_seq: last,
+        events: &wire,
+        has_more: page.has_more,
+        page_through: through,
+        created_at: created,
+        log_stamp,
+        seen_seq,
+        lean: lean.then_some(true),
+        turn_opener: turn_opener.then_some(opener),
+    })?;
     if let Some((key, stamp)) = keep {
-        if sealed_historical {
-            hub.page_replies.put_sealed(&s.id, key, last, stamp, reply.clone());
-        } else {
-            hub.page_replies.put(&s.id, key, last, stamp, reply.clone());
-        }
+        hub.page_replies.put_serialized(
+            &s.id,
+            key,
+            last,
+            stamp,
+            sealed_historical,
+            page_replies::CachedPage { json: Arc::clone(&json), lane_turns },
+        );
     }
-    Ok(reply)
+    Ok(json)
 }
 
 /// A window's `cursor` as the reply carries it: opaque to a client, which only sends it back.
@@ -348,28 +522,6 @@ pub(super) fn newest_seq(records: &[crate::store::EventRecord]) -> u64 {
 /// held twice.
 pub(super) fn values(session_id: &str, records: Vec<crate::store::EventRecord>) -> Vec<Value> {
     records.into_iter().map(|r| into_event_value(session_id, r)).collect()
-}
-
-/// A page's records: as [`values`], or lean without the `sessionId` each repeats (the page's,
-/// named in its ask).
-fn page_values(
-    session_id: &str,
-    records: Vec<crate::store::EventRecord>,
-    lean: bool,
-) -> Vec<Value> {
-    if !lean {
-        return values(session_id, records);
-    }
-    records
-        .into_iter()
-        .map(|r| {
-            let mut value = into_event_value(session_id, r);
-            if let Some(object) = value.as_object_mut() {
-                object.remove("sessionId");
-            }
-            value
-        })
-        .collect()
 }
 
 fn handle_delta_events(
