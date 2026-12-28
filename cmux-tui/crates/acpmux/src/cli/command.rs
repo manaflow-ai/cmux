@@ -981,7 +981,7 @@ pub enum Command {
     /// Accounts the agents here (or on a connected `--peer`) run on: sign in (again or a new
     /// one, GitHub too), sign out, switch the default, remove, list, readiness, and plan usage.
     Account(crate::cli::account::AccountArgs),
-    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly).
+    /// List configured accounts across Claude, Codex, and Antigravity (`--usage` for 5h + weekly, `--peer` for a peer).
     Accounts(crate::cli::accounts::AccountsArgs),
     /// Manually switch or baton-pass agent chat(s) onto another account route (local or peer/Cloud V3).
     #[command(name = "switch-account")]

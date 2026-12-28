@@ -254,3 +254,298 @@ fn summarize_usage_and_format_table_render_5h_and_weekly_windows() {
     assert!(lines[1].contains("80% (3d4h)"));
     assert!(lines[1].contains("2 (1 blocked)"));
 }
+
+struct MockAccountsTransport {
+    sessions: Value,
+    resolved: std::collections::HashMap<String, String>,
+    handler: Box<dyn Fn(&str, &Value) -> Result<Value> + Send + Sync>,
+    calls: std::sync::Mutex<Vec<(String, Value)>>,
+}
+
+impl MockAccountsTransport {
+    fn new(
+        sessions: Value,
+        handler: impl Fn(&str, &Value) -> Result<Value> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            sessions,
+            resolved: std::collections::HashMap::new(),
+            handler: Box::new(handler),
+            calls: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn with_resolved(mut self, key: &str, sid: &str) -> Self {
+        self.resolved.insert(key.to_owned(), sid.to_owned());
+        self
+    }
+
+    fn recorded(&self, method_name: &str) -> Vec<Value> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _)| m == method_name)
+            .map(|(_, p)| p.clone())
+            .collect()
+    }
+}
+
+impl AccountsTransport for MockAccountsTransport {
+    fn request<'a>(
+        &'a self,
+        method_name: &'a str,
+        params: Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value>> + 'a>> {
+        self.calls.lock().unwrap().push((method_name.to_owned(), params.clone()));
+        let res = (self.handler)(method_name, &params);
+        Box::pin(async move { res })
+    }
+
+    fn list_sessions<'a>(&'a self) -> Pin<Box<dyn Future<Output = Result<Value>> + 'a>> {
+        let sessions = self.sessions.clone();
+        Box::pin(async move { Ok(sessions) })
+    }
+
+    fn resolve_id<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String>> + 'a>> {
+        let out = self.resolved.get(key).cloned().unwrap_or_else(|| key.to_owned());
+        Box::pin(async move { Ok(out) })
+    }
+}
+
+#[test]
+fn collect_accounts_for_host_counts_peer_live_and_blocked_chats_only() {
+    let accounts_reply = json!({
+        "peer": "leo-home",
+        "accounts": [
+            {
+                "id": "claude-login", "family": "claude", "name": "Claude Code login",
+                "email": "peer@cmux.dev", "signedIn": true, "enabled": true,
+                "builtin": true, "default": true
+            }
+        ]
+    });
+    let sessions_reply = json!({
+        "sessions": [
+            {"sessionId": "s-local", "family": "claude", "status": "idle"},
+            {"sessionId": "s-other-peer", "peer": "other-box", "family": "claude", "status": "idle"},
+            {
+                "sessionId": "s-peer-1", "peer": "leo-home", "family": "claude", "status": "idle",
+                "lastTurn": {"status": "failed", "errorKind": "usage.limit"}
+            },
+            {"sessionId": "s-peer-2", "host": "leo-home", "family": "claude", "status": "idle"},
+            {"sessionId": "s-peer-closed", "peer": "leo-home", "family": "claude", "status": "closed"}
+        ]
+    });
+
+    let rows = collect_accounts_for_host(
+        &accounts_reply,
+        &Value::Null,
+        &sessions_reply,
+        Some("leo-home"),
+        None,
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].route_id, "claude-login");
+    assert_eq!(rows[0].live_chats, 2);
+    assert_eq!(rows[0].quota_blocked_chats, 1);
+}
+
+#[test]
+fn format_table_for_peer_renders_peer_header_and_preserves_local_output() {
+    let row = AccountEntry {
+        route_id: "claude-work".into(),
+        family: "claude".into(),
+        label: "Work".into(),
+        email: Some("work@cmux.dev".into()),
+        plan: None,
+        signed_in: true,
+        enabled: true,
+        builtin: false,
+        default: true,
+        active: true,
+        account_home: None,
+        live_chats: 1,
+        quota_blocked_chats: 0,
+        usage: None,
+    };
+    assert_eq!(
+        format_table_for_peer(&[row.clone()], false, None),
+        format_table(&[row.clone()], false)
+    );
+    let peer_lines = format_table_for_peer(&[row], false, Some("leo-home"));
+    assert_eq!(peer_lines[0], "Accounts on leo-home:");
+    assert!(peer_lines[1].contains("ROUTE_ID"));
+    assert!(peer_lines[2].contains("claude-work"));
+
+    assert_eq!(
+        format_table_for_peer(&[], false, Some("leo-home")),
+        vec!["No matching accounts configured on leo-home.".to_owned()]
+    );
+}
+
+#[tokio::test]
+async fn execute_with_transport_peer_forwards_peer_to_accounts_and_usage() {
+    let now = now_unix_secs();
+    let transport = MockAccountsTransport::new(
+        json!({
+            "sessions": [
+                {"sessionId": "s-remote", "peer": "leo-home", "family": "antigravity", "status": "idle"}
+            ]
+        }),
+        move |m, p| match m {
+            method::MUX_ACCOUNTS => Ok(json!({
+                "peer": p["peer"],
+                "accounts": [
+                    {
+                        "id": "antigravity-2", "family": "antigravity", "name": "Agy 2",
+                        "email": "agy2@cloud.dev", "signedIn": true, "enabled": true,
+                        "builtin": false, "default": true
+                    },
+                    {
+                        "id": "antigravity-out", "family": "antigravity", "name": "Agy Out",
+                        "email": "out@cloud.dev", "signedIn": false, "enabled": true,
+                        "builtin": false, "default": false
+                    }
+                ]
+            })),
+            method::MUX_ACCOUNT_USAGE => Ok(json!({
+                "id": p["id"],
+                "peer": p["peer"],
+                "kept": true,
+                "usageLimits": {
+                    "windows": [
+                        {"id": "session", "usedPercent": 35.0, "windowMins": 300, "resetsAt": now + 3600}
+                    ]
+                }
+            })),
+            other => bail!("unexpected method {other}"),
+        },
+    );
+
+    let args = AccountsArgs {
+        family: Some("gemini".into()),
+        usage: true,
+        cached: true,
+        session: None,
+        peer: Some("  leo-home  ".into()),
+    };
+    let payload = execute_with_transport(&transport, &args).await.unwrap();
+    assert_eq!(payload["peer"], "leo-home");
+    assert_eq!(payload["family"], "antigravity");
+    assert!(payload["session"].is_null());
+
+    let acct_calls = transport.recorded(method::MUX_ACCOUNTS);
+    assert_eq!(acct_calls, vec![json!({"peer": "leo-home", "family": "antigravity"})]);
+    assert!(transport.recorded(method::MUX_ROUTE_LIST).is_empty());
+
+    let usage_calls = transport.recorded(method::MUX_ACCOUNT_USAGE);
+    assert_eq!(
+        usage_calls,
+        vec![json!({"id": "antigravity-2", "peer": "leo-home", "keptOnly": true})]
+    );
+
+    let rows: Vec<AccountEntry> = serde_json::from_value(payload["accounts"].clone()).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].route_id, "antigravity-2");
+    assert_eq!(rows[0].live_chats, 1);
+    assert_eq!(rows[0].usage.as_ref().unwrap().session_5h.as_ref().unwrap().used_percent, 35.0);
+    assert!(rows[1].usage.is_none(), "signed-out peer account skips usage query");
+}
+
+#[tokio::test]
+async fn execute_with_transport_peer_session_queries_usage_with_peer() {
+    let now = now_unix_secs();
+    let transport = MockAccountsTransport::new(json!({"sessions": []}), move |m, p| match m {
+        method::MUX_ROUTE_LIST => Ok(json!({
+            "family": "claude",
+            "active": {"routeId": "claude-work", "scope": "chat"},
+            "bindings": {},
+            "builtins": {},
+            "routes": [{
+                "id": "claude-work", "name": "Work", "families": ["claude"],
+                "serves": true, "enabled": true, "signedIn": true, "email": "w@cloud.dev"
+            }]
+        })),
+        method::MUX_ACCOUNT_USAGE => Ok(json!({
+            "id": p["id"],
+            "peer": p["peer"],
+            "usageLimits": {
+                "windows": [{"id": "session", "usedPercent": 12.0, "windowMins": 300, "resetsAt": now + 600}]
+            }
+        })),
+        other => bail!("unexpected method {other}"),
+    })
+    .with_resolved("leo-home/s-1", "leo-home/s-1");
+
+    let args = AccountsArgs {
+        usage: true,
+        session: Some("leo-home/s-1".into()),
+        ..AccountsArgs::default()
+    };
+    let payload = execute_with_transport(&transport, &args).await.unwrap();
+    assert_eq!(payload["peer"], "leo-home");
+    assert_eq!(payload["session"], "leo-home/s-1");
+    assert_eq!(
+        transport.recorded(method::MUX_ACCOUNT_USAGE),
+        vec![json!({"id": "claude-work", "peer": "leo-home"})]
+    );
+}
+
+#[tokio::test]
+async fn execute_with_transport_peer_fails_closed_on_invalid_offline_or_mismatch() {
+    let transport = MockAccountsTransport::new(json!({"sessions": []}), |m, p| match m {
+        method::MUX_ACCOUNTS => bail!("no peer {:?}", p["peer"].as_str().unwrap_or("")),
+        other => bail!("unexpected {other}"),
+    })
+    .with_resolved("other/s-1", "other/s-1")
+    .with_resolved("leo-home/local-1", "local-1");
+
+    let empty_err = execute_with_transport(
+        &transport,
+        &AccountsArgs { peer: Some("   ".into()), ..AccountsArgs::default() },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(empty_err.contains("non-empty"), "{empty_err}");
+    assert!(transport.recorded(method::MUX_ACCOUNTS).is_empty());
+
+    let unknown_err = execute_with_transport(
+        &transport,
+        &AccountsArgs { peer: Some("ghost-box".into()), ..AccountsArgs::default() },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(unknown_err.contains("no peer"), "{unknown_err}");
+
+    let mismatch_peer_err = execute_with_transport(
+        &transport,
+        &AccountsArgs {
+            peer: Some("leo-home".into()),
+            session: Some("other/s-1".into()),
+            ..AccountsArgs::default()
+        },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(mismatch_peer_err.contains("other") && mismatch_peer_err.contains("leo-home"));
+
+    let mismatch_local_err = execute_with_transport(
+        &transport,
+        &AccountsArgs {
+            peer: Some("leo-home".into()),
+            session: Some("local-1".into()),
+            ..AccountsArgs::default()
+        },
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(mismatch_local_err.contains("local") && mismatch_local_err.contains("leo-home"));
+}
