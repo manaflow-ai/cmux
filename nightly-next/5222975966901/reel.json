@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "build": "5222975966901",
+  "notes": "notes/5222975966901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90387,
+      "title": "perf(webviews): wave 59 — O(1) ring buffer and head-cursor queues across perf, lanes, documentPump, and frameBudget",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90404,
+      "title": "chore(bundle-size): drop Chrome shopping/distiller/histograms and 37 dead Chrome-only WebUI maps from CEF resources.pak (-293 KiB)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90372,
+      "title": "perf(macos): direct UTF-8 BrowserJSValue/Bookmark/Sidebar serializers & off-main MacScreen JSON (wave 28)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90372/hv-f36b46313cc9-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90380,
+      "title": "build(rust): extract cmux-tui-git (29k LOC) from cmux-tui-core to parallelize Rust builds (Wave 30C)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
