@@ -356,13 +356,13 @@ async fn scoped_output_with_budget(
     // old for a filter sends the rows anyway, and `keeps` drops them below. A peer's name is
     // matched here only: `--host` takes it in any case, the daemon's `peer` in one.
     let mut params = json!({});
-    if with_tools {
+    if with_tools && !count {
         params.set("withTools", json!(true));
     }
     // Only a listing that shows usage has the daemon read it first (`hub/usage_view.rs`); the
-    // compact one shows the rows as they are. Every page asks; the daemon reads at most once
-    // in 5 s, so the pages after the first take the rows that read left.
-    let usage = shows_usage(wide, json_out, fields.as_deref());
+    // compact and `--count` views discard usage fields and skip the read. Every page asks; the
+    // daemon reads at most once in 5 s, so the pages after the first take the rows that read left.
+    let usage = shows_usage(wide, json_out, count, fields.as_deref());
     if usage {
         params.set("usage", json!(true));
     }
@@ -968,8 +968,12 @@ pub(crate) fn parse_duration_ms(text: &str) -> Result<u64> {
     Ok(total)
 }
 
-/// A projected listing reads usage only if that projection includes it.
-fn shows_usage(wide: bool, json_out: bool, fields: Option<&[String]>) -> bool {
+/// A projected listing reads usage only if that projection includes it; `--count` discards all
+/// row bodies and never asks the daemon to refresh usage.
+fn shows_usage(wide: bool, json_out: bool, count: bool, fields: Option<&[String]>) -> bool {
+    if count {
+        return false;
+    }
     match fields {
         Some(fields) => fields.iter().any(|f| f == "usageStats" || f.starts_with("usageStats.")),
         None => wide || json_out,

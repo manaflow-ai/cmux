@@ -30,8 +30,23 @@ pub struct PendingArgs {
     pub count: bool,
 }
 
+/// Strip a leading `<peer>/` prefix from `value` when `peer` is present (case-insensitive on the
+/// host prefix, as `remote_summary` stores peer names as `host/name`).
+fn strip_peer_prefix<'a>(value: &'a str, peer: Option<&str>) -> &'a str {
+    let Some(p) = peer else {
+        return value;
+    };
+    if let Some((head, rest)) = value.split_once('/')
+        && head.eq_ignore_ascii_case(p)
+    {
+        return rest;
+    }
+    value
+}
+
 /// Whether `session` matches any target in `filters` (exact `sessionId`, case-insensitive `name`
-/// or `handle`, or `peer/<id|name|handle>`). Empty `filters` matches every session.
+/// or `handle`, or `peer/<id|name|handle>`). Handles both bare peer names and `remote_summary`'s
+/// `host/name` peer format. Empty `filters` matches every session.
 pub(crate) fn matches_session_filter(session: &Value, filters: &[String]) -> bool {
     if filters.is_empty() {
         return true;
@@ -41,10 +56,17 @@ pub(crate) fn matches_session_filter(session: &Value, filters: &[String]) -> boo
     let handle = session.get("handle").and_then(Value::as_str).unwrap_or("");
     let peer = session.get("peer").and_then(Value::as_str).map(str::trim).filter(|p| !p.is_empty());
 
+    let bare_id = strip_peer_prefix(id, peer);
+    let bare_name = strip_peer_prefix(name, peer);
+    let bare_handle = strip_peer_prefix(handle, peer);
+
     let matches_key = |needle: &str| -> bool {
-        (!id.is_empty() && id == needle)
-            || (!name.is_empty() && name.eq_ignore_ascii_case(needle))
-            || (!handle.is_empty() && handle.eq_ignore_ascii_case(needle))
+        (!id.is_empty() && (id == needle || bare_id == needle))
+            || (!name.is_empty()
+                && (name.eq_ignore_ascii_case(needle) || bare_name.eq_ignore_ascii_case(needle)))
+            || (!handle.is_empty()
+                && (handle.eq_ignore_ascii_case(needle)
+                    || bare_handle.eq_ignore_ascii_case(needle)))
     };
 
     filters.iter().any(|raw| {
@@ -59,6 +81,12 @@ pub(crate) fn matches_session_filter(session: &Value, filters: &[String]) -> boo
             matches_key(f)
         }
     })
+}
+
+/// Collapse embedded line breaks and whitespace runs into single spaces so `--compact` stays
+/// strictly one line per item even for multiline titles (e.g. `AskUserQuestion`).
+fn compact_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What `acpmux pending` prints: each pending permission of a listed session (read with one
@@ -179,19 +207,25 @@ pub(crate) fn render_pending(
     if args.compact {
         for p in out {
             let g = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("");
-            let session =
-                Some(g("session")).filter(|s| !s.is_empty()).unwrap_or_else(|| g("sessionId"));
-            let pid = g("permissionId");
+            let session = compact_one_line(
+                Some(g("session")).filter(|s| !s.is_empty()).unwrap_or_else(|| g("sessionId")),
+            );
+            let kind = compact_one_line(g("kind"));
+            let title = compact_one_line(g("title"));
+            let pid = compact_one_line(g("permissionId"));
             let id_part = if pid.is_empty() { String::new() } else { format!(" id={pid}") };
-            text.push_str(&format!("{session} [{}] {}{id_part}\n", g("kind"), g("title")));
+            text.push_str(&format!("{session} [{kind}] {title}{id_part}\n"));
         }
         for h in held {
             let g = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or("");
-            let session =
-                Some(g("session")).filter(|s| !s.is_empty()).unwrap_or_else(|| g("sessionId"));
-            let from = Some(g("fromName")).filter(|n| !n.is_empty()).unwrap_or_else(|| g("from"));
-            let from = if from.is_empty() { "another-session" } else { from };
-            let cause = g("cause");
+            let session = compact_one_line(
+                Some(g("session")).filter(|s| !s.is_empty()).unwrap_or_else(|| g("sessionId")),
+            );
+            let from_raw =
+                Some(g("fromName")).filter(|n| !n.is_empty()).unwrap_or_else(|| g("from"));
+            let from =
+                compact_one_line(if from_raw.is_empty() { "another-session" } else { from_raw });
+            let cause = compact_one_line(g("cause"));
             let cause_part = if cause.is_empty() { String::new() } else { format!(" ({cause})") };
             text.push_str(&format!("{session} [held] from={from}{cause_part}\n"));
         }
