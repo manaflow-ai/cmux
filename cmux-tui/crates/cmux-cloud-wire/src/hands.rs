@@ -11,6 +11,7 @@
 //! replay), so each subscribe answer (`snapshot`) asks for the waiting list
 //! again ([`tracker::Tracker`] merges the two).
 
+mod decode;
 pub mod tracker;
 
 use serde::{Deserialize, Serialize};
@@ -215,39 +216,109 @@ pub fn approval_key(hand: &str, id: &str) -> String {
     format!("hand-approval.{hand}.{id}")
 }
 
+fn push_limited(out: &mut String, left: &mut usize, text: &str) {
+    if *left == 0 || text.is_empty() {
+        return;
+    }
+    if text.is_ascii() {
+        let take = text.len().min(*left);
+        if let Some(prefix) = text.get(..take) {
+            out.push_str(prefix);
+            *left -= take;
+        }
+        return;
+    }
+    for ch in text.chars() {
+        if *left == 0 {
+            break;
+        }
+        out.push(ch);
+        *left -= 1;
+    }
+}
+
+fn push_plain_limited(out: &mut String, left: &mut usize, value: &Value) {
+    if *left == 0 {
+        return;
+    }
+    if let Some(text) = value.as_str() {
+        push_limited(out, left, text);
+    } else {
+        let rendered = value.to_string();
+        push_limited(out, left, &rendered);
+    }
+}
+
+fn array_has_non_empty_join(items: &[Value]) -> bool {
+    items.len() >= 2
+        || items.first().is_some_and(|v| !matches!(v, Value::String(s) if s.is_empty()))
+}
+
 /// One line from the hand's summary: `action` and its argv, title, paths or
 /// prompt; a plain string as it is; at most [`SUMMARY_LIMIT`] characters.
 pub fn describe(summary: Option<&Value>) -> String {
-    let line = match summary {
+    match summary {
         Some(Value::Object(object)) => {
             let action = object.get("action").and_then(Value::as_str).unwrap_or_default();
-            let joined = |key: &str, separator: &str| {
-                object
-                    .get(key)
-                    .and_then(Value::as_array)
-                    .map(|items| items.iter().map(plain).collect::<Vec<_>>().join(separator))
-            };
-            let detail = joined("argv", " ")
-                .or_else(|| object.get("title").and_then(Value::as_str).map(str::to_owned))
-                .or_else(|| joined("paths", ", "))
-                .or_else(|| object.get("prompt").and_then(Value::as_str).map(str::to_owned))
-                .unwrap_or_default();
-            [action, detail.as_str()]
-                .iter()
-                .filter(|part| !part.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join(": ")
-        }
-        Some(Value::String(text)) => text.clone(),
-        _ => String::new(),
-    };
-    line.chars().take(SUMMARY_LIMIT).collect()
-}
+            let mut out = String::new();
+            let mut left = SUMMARY_LIMIT;
+            push_limited(&mut out, &mut left, action);
 
-/// A string as its text, anything else as its JSON.
-fn plain(value: &Value) -> String {
-    value.as_str().map_or_else(|| value.to_string(), str::to_owned)
+            enum Detail<'a> {
+                Items(&'a [Value], &'static str),
+                Text(&'a str),
+                Empty,
+            }
+            let detail = if let Some(items) = object.get("argv").and_then(Value::as_array) {
+                Detail::Items(items.as_slice(), " ")
+            } else if let Some(title) = object.get("title").and_then(Value::as_str) {
+                Detail::Text(title)
+            } else if let Some(items) = object.get("paths").and_then(Value::as_array) {
+                Detail::Items(items.as_slice(), ", ")
+            } else if let Some(prompt) = object.get("prompt").and_then(Value::as_str) {
+                Detail::Text(prompt)
+            } else {
+                Detail::Empty
+            };
+
+            match detail {
+                Detail::Items(items, sep) if array_has_non_empty_join(items) => {
+                    if !action.is_empty() {
+                        push_limited(&mut out, &mut left, ": ");
+                    }
+                    for (i, item) in items.iter().enumerate() {
+                        if left == 0 {
+                            break;
+                        }
+                        if i > 0 {
+                            push_limited(&mut out, &mut left, sep);
+                        }
+                        push_plain_limited(&mut out, &mut left, item);
+                    }
+                }
+                Detail::Text(text) if !text.is_empty() => {
+                    if !action.is_empty() {
+                        push_limited(&mut out, &mut left, ": ");
+                    }
+                    push_limited(&mut out, &mut left, text);
+                }
+                _ => {}
+            }
+            out
+        }
+        Some(Value::String(text)) => {
+            if text.is_ascii() {
+                let take = text.len().min(SUMMARY_LIMIT);
+                text.get(..take).unwrap_or(text).to_owned()
+            } else {
+                match text.char_indices().nth(SUMMARY_LIMIT) {
+                    Some((idx, _)) => text.get(..idx).unwrap_or(text).to_owned(),
+                    None => text.clone(),
+                }
+            }
+        }
+        _ => String::new(),
+    }
 }
 
 /// How a waiting approval ended (`hand-approval-settled.outcome`).
@@ -296,38 +367,10 @@ pub enum HandFrame {
 }
 
 impl HandFrame {
-    /// Decodes one text frame. A snapshot (up to about 1.5 MB) is only
-    /// scanned for its type, never built into a value.
+    /// Decodes one text frame in a single pass. A snapshot (up to about 1.5 MB)
+    /// is only scanned for its type, never built into a value.
     pub fn decode(text: &[u8], now_ms: f64) -> Self {
-        #[derive(Deserialize)]
-        struct Kind<'a> {
-            #[serde(borrow, default)]
-            t: Option<std::borrow::Cow<'a, str>>,
-        }
-        let Ok(kind) = serde_json::from_slice::<Kind<'_>>(text) else { return Self::Ignored };
-        match kind.t.as_deref() {
-            Some("welcome") => Self::Welcome,
-            Some("snapshot") => Self::Snapshot,
-            Some("hand-approval-pending") => serde_json::from_slice::<Value>(text)
-                .ok()
-                .and_then(|object| HandApproval::from_value(&object, None, now_ms))
-                .map_or(Self::Ignored, Self::Pending),
-            Some("hand-approval-settled") => {
-                let Ok(object) = serde_json::from_slice::<Value>(text) else {
-                    return Self::Ignored;
-                };
-                let field = |key: &str| object.get(key).and_then(Value::as_str);
-                match (field("hand"), field("id"), field("outcome").and_then(HandOutcome::parse)) {
-                    (Some(hand), Some(id), Some(outcome))
-                        if is_hand_id(hand) && is_approval_id(id) =>
-                    {
-                        Self::Settled { hand: hand.to_owned(), id: id.to_owned(), outcome }
-                    }
-                    _ => Self::Ignored,
-                }
-            }
-            _ => Self::Ignored,
-        }
+        decode::decode_frame(text, now_ms)
     }
 }
 
