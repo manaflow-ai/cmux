@@ -10,7 +10,6 @@ use crate::data::policy;
 use crate::error::Refusal;
 use crate::json_keys::{self, Verdict};
 use serde_json::{Map, Value, json};
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 
@@ -231,6 +230,30 @@ pub fn refusal_frame_noted(
 /// the first counts, as Foundation's `JSONSerialization` keeps it
 /// (AcpmuxPaneMethods.swift `identity`); serde_json's map would keep the last.
 pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
+    enum Field {
+        Method,
+        Id,
+        Other,
+    }
+    impl<'de> serde::Deserialize<'de> for Field {
+        fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+            struct FieldVisit;
+            impl serde::de::Visitor<'_> for FieldVisit {
+                type Value = Field;
+                fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                    f.write_str("a JSON object key")
+                }
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Field, E> {
+                    Ok(match v {
+                        "method" => Field::Method,
+                        "id" => Field::Id,
+                        _ => Field::Other,
+                    })
+                }
+            }
+            d.deserialize_identifier(FieldVisit)
+        }
+    }
     struct First(Option<Value>, Option<Value>);
     impl<'de> serde::Deserialize<'de> for First {
         fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -245,18 +268,19 @@ pub(crate) fn identity(text: &str) -> (Option<String>, Option<String>) {
                     mut map: A,
                 ) -> Result<First, A::Error> {
                     let mut first = First(None, None);
-                    while let Some(key) = map.next_key::<Cow<'de, str>>()? {
-                        let slot = match key.as_ref() {
-                            "method" => &mut first.0,
-                            "id" => &mut first.1,
-                            _ => {
+                    while let Some(key) = map.next_key::<Field>()? {
+                        let slot = match key {
+                            Field::Method => &mut first.0,
+                            Field::Id => &mut first.1,
+                            Field::Other => {
                                 map.next_value::<serde::de::IgnoredAny>()?;
                                 continue;
                             }
                         };
-                        let value = map.next_value::<Value>()?;
-                        if slot.is_none() {
-                            *slot = Some(value);
+                        if slot.is_some() {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                        } else {
+                            *slot = Some(map.next_value::<Value>()?);
                         }
                     }
                     Ok(first)
@@ -306,5 +330,16 @@ pub fn raw_id(value: &Value) -> Option<String> {
             if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::identity;
+
+    #[test]
+    fn identity_keeps_first_key_and_handles_escaped_and_unknown_keys() {
+        let frame = r#"{"jsonrpc":"2.0","extra":{"a":1},"\u006dethod":"first","method":"second","id":7,"id":9}"#;
+        assert_eq!(identity(frame), (Some("first".into()), Some("7".into())));
     }
 }
