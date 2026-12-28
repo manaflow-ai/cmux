@@ -44,7 +44,9 @@ type Options = {
 
 export function useInlineAttachments(options: Options) {
   const live = useRef(options);
-  live.current = options;
+  useLayoutEffect(() => {
+    live.current = options;
+  });
   /// The markdown last seen, from an edit or from outside: what the next edit changed.
   const seen = useRef(options.text);
   /// Attachments removed from the text or strip, by id, for undo or pasting their node back.
@@ -82,36 +84,10 @@ export function useInlineAttachments(options: Options) {
   }, [options.scope]);
   const [views, setViews] = useState<ReadonlyMap<string, HTMLElement>>(() => new Map());
 
-  // An outside value (chat draft, send's clear) is not an edit: nothing is removed, attachments
-  // come with it (keptAttachments.ts).
-  useLayoutEffect(() => {
-    seen.current = options.text;
-    placedNow.current = placedIn(options.text, true);
-  }, [options.text]);
-
   const keep = (attachment: ComposerAttachment) => {
     removed.current.delete(attachment.id);
     removed.current.set(attachment.id, attachment);
   };
-
-  // A placeholder that ended with no chip of its id (image sent as a file link) leaves the text;
-  // one that became its chip belongs to the chip.
-  useEffect(() => {
-    const { field } = live.current;
-    // This render's own lists: the effect may run after a later paste placed a new placeholder.
-    const { pending, attachments } = options;
-    for (const id of placed.current) {
-      if (pending.some((chip) => chip.id === id)) {
-        drawnLoading.current.add(id);
-        continue;
-      }
-      const chip = attachments.some((attachment) => attachment.id === id);
-      if (!chip && !drawnLoading.current.has(id)) continue;
-      placed.current.delete(id);
-      drawnLoading.current.delete(id);
-      if (!chip) field.current?.removeInline(id);
-    }
-  }, [options.pending, options.attachments]);
 
   const sourceFor = (id: string): ComposerAttachment | undefined => {
     let parent: string | undefined = id;
@@ -138,6 +114,32 @@ export function useInlineAttachments(options: Options) {
   };
   /// By id, the nodes in the text after the last edit or outside value.
   const placedNow = useRef<string[]>([]);
+
+  // An outside value (chat draft, send's clear) is not an edit: nothing is removed, attachments
+  // come with it (keptAttachments.ts).
+  useLayoutEffect(() => {
+    seen.current = options.text;
+    placedNow.current = placedIn(options.text, true);
+  }, [options.text]);
+
+  // A placeholder that ended with no chip of its id (image sent as a file link) leaves the text;
+  // one that became its chip belongs to the chip.
+  useEffect(() => {
+    const { field } = live.current;
+    // This render's own lists: the effect may run after a later paste placed a new placeholder.
+    const { pending, attachments } = options;
+    for (const id of placed.current) {
+      if (pending.some((chip) => chip.id === id)) {
+        drawnLoading.current.add(id);
+        continue;
+      }
+      const chip = attachments.some((attachment) => attachment.id === id);
+      if (!chip && !drawnLoading.current.has(id)) continue;
+      placed.current.delete(id);
+      drawnLoading.current.delete(id);
+      if (!chip) field.current?.removeInline(id);
+    }
+  }, [options.pending, options.attachments]);
   /// Whether `id` went with a prompt and was not put back.
   const isSent = (id: string) =>
     sentIds.current.has(id) && !live.current.attachmentsRef.current.some((attachment) => attachment.id === id);
