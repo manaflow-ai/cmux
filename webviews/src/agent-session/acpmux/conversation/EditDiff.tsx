@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { editPatch, type TurnFile } from "../diff";
+import { useSessionScopedState } from "../useSessionScopedState";
 import { copyTextResult } from "./clipboard";
 import { Check, Copy } from "./icons";
 import { COPIED_MS } from "./copyButtonModel";
@@ -113,12 +114,13 @@ export function EditDiffFrame({
   hunks: ComponentType<{ file: TurnFile; patches: string[]; wrap: boolean }>;
 }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
+  const patchText = useMemo(() => patches.join(""), [patches]);
+  const copyScopeKey = `${file.path}\0${patchText}`;
+  const [copied, setCopied] = useSessionScopedState(copyScopeKey, false);
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const patches = useMemo(() => file.edits.map((edit) => editPatch(file, edit)), [file]);
-  const patchText = useMemo(() => patches.join(""), [patches]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -132,7 +134,6 @@ export function EditDiffFrame({
     copyGeneration.current += 1;
     clearTimeout(copyTimer.current);
     copyTimer.current = undefined;
-    setCopied(false);
   }, [file.path, patchText]);
   const name = label || file.path.split("/").pop() || file.path;
   const kind = fileBlockKind(file.path);
