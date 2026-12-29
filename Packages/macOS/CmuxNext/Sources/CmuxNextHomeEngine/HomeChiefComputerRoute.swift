@@ -50,7 +50,11 @@ public nonisolated struct HomeChiefComputerRoute: Sendable {
     public func status() async -> HomeChiefComputer.Status? {
         guard let base = agent().flatMap(Self.base(of:)), let reply = try? await send("GET", "\(base)/computer", nil),
               reply.status == 200 else { return nil }
-        return HomeChiefComputer.Status(json: reply.body)
+        return await Self.decodeStatus(reply.body)
+    }
+
+    @concurrent nonisolated private static func decodeStatus(_ body: Data) async -> HomeChiefComputer.Status? {
+        HomeChiefComputer.Status(json: body)
     }
 
     /// The screen now, decoded off the main thread; nil while it sleeps or when not reached.

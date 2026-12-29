@@ -204,7 +204,7 @@ public final class PageInputReadiness {
                 guard let before = self?.notReadyReports else { return }
                 let state = await self?.readState()
                 guard let self, !isReady else { self?.refreshing = false; return }
-                if notReadyReports == before, let state = Self.parseState(state), state["ready"] as? Bool == true {
+                if notReadyReports == before, let state = await Self.parseState(state), state["ready"] as? Bool == true {
                     trace("refresh ready")
                     receive(state)
                     refreshing = false
@@ -233,7 +233,7 @@ public final class PageInputReadiness {
     /// the old element (1 to 9 of 600 per launch, hq#15723).
     public func epochAfterRefusedInsert(at expected: Int) async -> Int? {
         let before = notReadyReports
-        guard let state = Self.parseState(await readState()), notReadyReports == before else { return nil }
+        guard let state = await Self.parseState(await readState()), notReadyReports == before else { return nil }
         receive(state)
         guard isReady, isEditableFocused, focusEpoch != expected else { return nil }
         trace("refused insert at \(expected), page at \(focusEpoch)")
@@ -250,7 +250,7 @@ public final class PageInputReadiness {
     }
 
     /// The state ``stateExpression`` read, as the readiness script's message; nil for anything else.
-    static func parseState(_ json: String?) -> [String: Any]? {
+    @concurrent nonisolated static func parseState(_ json: String?) async -> sending [String: Any]? {
         guard let data = json?.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }

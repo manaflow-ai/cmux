@@ -119,7 +119,14 @@ public nonisolated struct TerminalCommentAnchor {
     }
 
     private static func firstLine(of quote: String) -> Substring? {
-        quote.split(whereSeparator: \.isNewline).first { !$0.allSatisfy(\.isWhitespace) }
+        var cursor = quote.startIndex
+        while cursor < quote.endIndex {
+            let lineEnd = quote[cursor...].firstIndex(where: \.isNewline) ?? quote.endIndex
+            let line = quote[cursor..<lineEnd]
+            if !line.isEmpty, !line.allSatisfy(\.isWhitespace) { return line }
+            cursor = lineEnd < quote.endIndex ? quote.index(after: lineEnd) : quote.endIndex
+        }
+        return nil
     }
 
     private static func key(of quote: String) -> String? {

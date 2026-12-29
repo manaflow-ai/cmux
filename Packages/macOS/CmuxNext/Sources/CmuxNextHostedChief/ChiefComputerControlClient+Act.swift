@@ -21,10 +21,10 @@ extension ChiefComputerControlClient {
         guard let key = HomeChiefComputerRoute.localKey(chief), Self.actOps.contains(op) else {
             return .refused(String(localized: "cloud.chiefComputer.invalid", defaultValue: "Name the Chief's computer (chief:<id>) and one of its ops.", table: "HostedChief", bundle: .localizedModule))
         }
-        let args = invocation["args"]?.stringValue.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        let body = args.merging(["op": op]) { _, new in new }
+        let rawArgs = invocation["args"]?.stringValue
         return .applied(result: {
             do {
+                let body = await Self.buildActBody(rawArgs: rawArgs, op: op)
                 let value = try await act(agent: key, body)
                 return .success(value.compactMapValues(Self.resultValue))
             } catch let failure as Failure {
@@ -46,5 +46,10 @@ extension ChiefComputerControlClient {
         case is NSNull: .null
         default: nil
         }
+    }
+
+    @concurrent nonisolated private static func buildActBody(rawArgs: String?, op: String) async -> sending [String: Any] {
+        let args = rawArgs.flatMap { $0.data(using: .utf8) }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        return args.merging(["op": op]) { _, new in new }
     }
 }
