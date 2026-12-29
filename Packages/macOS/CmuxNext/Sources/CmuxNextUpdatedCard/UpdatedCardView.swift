@@ -93,12 +93,12 @@ final class UpdatedCardView: NSView {
         let fonts = Self.fonts
         let words = copied ? "\(text.headline) · \(text.copied)" : text.headline
         return NSAttributedString(string: words, attributes: [.font: fonts.title, .foregroundColor: Palette.textPrimary,
-                                                               .paragraphStyle: Self.style(fonts.titleLine, wraps: false)])
+                                                               .paragraphStyle: cachedStyle(fonts.titleLine, wraps: false)])
     }
 
     private func noteString(_ text: UpdatedCardText) -> NSAttributedString {
         let fonts = Self.fonts
-        let style = Self.style(fonts.noteLine, wraps: true)
+        let style = cachedStyle(fonts.noteLine, wraps: true)
         let out = NSMutableAttributedString()
         if let area = text.area {
             out.append(NSAttributedString(string: area + " ", attributes: [.font: fonts.area, .foregroundColor: Palette.textPrimary, .paragraphStyle: style]))
@@ -107,13 +107,32 @@ final class UpdatedCardView: NSView {
         return out
     }
 
-    private static func style(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
+    private struct StyleKey: Hashable {
+        let line: CGFloat
+        let wraps: Bool
+    }
+
+    private struct BaselineKey: Hashable {
+        let font: NSFont
+        let line: CGFloat
+    }
+
+    private static let maxCachedMetrics = 32
+    private var cachedStyles: [StyleKey: NSParagraphStyle] = [:]
+    private var cachedBaselines: [BaselineKey: CGFloat] = [:]
+
+    func cachedStyle(_ line: CGFloat, wraps: Bool) -> NSParagraphStyle {
+        let key = StyleKey(line: line, wraps: wraps)
+        if let cached = cachedStyles[key] { return cached }
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line
         style.maximumLineHeight = line
         // `overflow-wrap: anywhere`: a word longer than the line breaks inside it rather than overflowing.
         style.lineBreakMode = wraps ? .byWordWrapping : .byClipping
-        return style
+        let immutable = (style.copy() as? NSParagraphStyle) ?? style
+        if cachedStyles.count >= Self.maxCachedMetrics { cachedStyles.removeAll(keepingCapacity: true) }
+        cachedStyles[key] = immutable
+        return immutable
     }
 
     // MARK: Layout
@@ -177,15 +196,20 @@ final class UpdatedCardView: NSView {
         l.noteBaselines = lines.map { $0 + shift }
         l.noteOrigin = CGPoint(x: side, y: shift)
         // The title's line box top: its baseline less the line box's ascent above the baseline.
-        l.titleOrigin = CGPoint(x: side, y: l.titleBaseline - Self.baselineInLine(fonts.title, line: fonts.titleLine))
+        l.titleOrigin = CGPoint(x: side, y: l.titleBaseline - cachedBaselineInLine(fonts.title, line: fonts.titleLine))
         measured = (key, l)
         return l
     }
 
     /// The baseline's distance from the top of a line box `line` tall in `font`, as TextKit sets it.
-    private static func baselineInLine(_ font: NSFont, line: CGFloat) -> CGFloat {
-        let s = NSAttributedString(string: "X", attributes: [.font: font, .paragraphStyle: style(line, wraps: false)])
-        return baselines(s, width: 10_000).first ?? font.ascender
+    func cachedBaselineInLine(_ font: NSFont, line: CGFloat) -> CGFloat {
+        let key = BaselineKey(font: font, line: line)
+        if let cached = cachedBaselines[key] { return cached }
+        let s = NSAttributedString(string: "X", attributes: [.font: font, .paragraphStyle: cachedStyle(line, wraps: false)])
+        let result = Self.baselines(s, width: 10_000).first ?? font.ascender
+        if cachedBaselines.count >= Self.maxCachedMetrics { cachedBaselines.removeAll(keepingCapacity: true) }
+        cachedBaselines[key] = result
+        return result
     }
 
     private static func descent(_ fonts: Fonts) -> CGFloat { -fonts.note.descender }

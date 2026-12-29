@@ -34,6 +34,8 @@ final class DensityOverlayButton: ClickableButton {
         return paragraph
     }()
     private var cachedLabelSize: (font: NSFont, size: NSSize)?
+    private(set) var cachedTitleKey: (font: NSFont, textPrimary: ThemeRGB)?
+    private var cachedIntrinsicKey: (font: NSFont, hPad: CGFloat, vPad: CGFloat)?
 
     override var isHighlighted: Bool { didSet { applyFill() } }
 
@@ -53,10 +55,20 @@ final class DensityOverlayButton: ClickableButton {
     func refresh() {
         layer?.cornerRadius = Metrics.buttonCornerRadius
         applyFill()
-        attributedTitle = NSAttributedString(string: label, attributes: [
-            .font: Typography.body, .foregroundColor: tokens.textPrimary.nsColor, .paragraphStyle: Self.centeredStyle,
-        ])
-        invalidateIntrinsicContentSize()
+        let font = Typography.body
+        let primary = tokens.textPrimary
+        if cachedTitleKey?.font != font || cachedTitleKey?.textPrimary != primary {
+            cachedTitleKey = (font, primary)
+            attributedTitle = NSAttributedString(string: label, attributes: [
+                .font: font, .foregroundColor: primary.nsColor, .paragraphStyle: Self.centeredStyle,
+            ])
+        }
+        let hPad = Metrics.space4
+        let vPad = Metrics.space2
+        if cachedIntrinsicKey?.font != font || cachedIntrinsicKey?.hPad != hPad || cachedIntrinsicKey?.vPad != vPad {
+            cachedIntrinsicKey = (font, hPad, vPad)
+            invalidateIntrinsicContentSize()
+        }
     }
 
     private func applyFill() {

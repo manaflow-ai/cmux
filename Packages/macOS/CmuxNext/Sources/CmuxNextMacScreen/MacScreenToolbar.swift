@@ -47,7 +47,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
     private var accessIsViewOnly: Bool?
     private var reportedHeight: CGFloat?
     private var isFullScreen: Bool?
-    /// The viewer look whose material the toolbar was painted in (nil: not yet).
+    var cachedTextWidths: [MacScreenTextWidthKey: CGFloat] = [:]
     private var paintedLook: MacScreenViewerLook?
     /// The look's material behind the controls (``MacScreenViewerStyle/makeToolbarSurface``) and the look it was made for.
     private var surface: NSView?
@@ -649,7 +649,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
         } else {
             return ceil(control.fittingSize.width)
         }
-        let textWidth = titles.map { NSAttributedString(string: $0, attributes: [.font: MacScreenType.body]).size().width }.max() ?? 0
+        let textWidth = titles.map { cachedRawTextWidth($0, font: MacScreenType.body) }.max() ?? 0
         return ceil(textWidth + Metrics.space6 + Metrics.space2)
     }
 
@@ -664,7 +664,7 @@ final class MacScreenToolbarView: MacScreenThemedView {
         room.hostKbps = rated ? 888_000 : nil
         room.latencyMs = 888
         let roomText = Self.pillLine(room)
-        let latencyRoom = statsSlot ? max(Self.textWidth(stats), ceil(NSAttributedString(string: roomText, attributes: [.font: MacScreenType.stats]).size().width) + 4) + gap : 0
+        let latencyRoom = statsSlot ? max(Self.textWidth(stats), ceil(cachedRawTextWidth(roomText, font: MacScreenType.stats)) + 4) + gap : 0
         let hintRoom = hintSlot ? hint.fittingSize.width + gap : 0
         let controls = pillControls
         let controlsRoom = controls.reduce(0) { $0 + controlWidth($1) + gap }

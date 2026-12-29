@@ -490,17 +490,16 @@ private nonisolated enum TourAuroraRenderer {
         let opacity: CGFloat
     }
 
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private static let sheenStrokeColor = makeColor((1, 1, 1), alpha: 0.05)
+    private static func makeColor(_ rgb: (CGFloat, CGFloat, CGFloat), alpha: CGFloat = 1.0) -> CGColor {
+        CGColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha) // colour-allow: approved immersive onboarding studio palette
+    }
     static func render(size: CGSize) -> CGImage? {
-        let iw = max(1, Int(ceil(size.width)))
-        let ih = max(1, Int(ceil(size.height)))
-        let w = CGFloat(iw)
-        let h = CGFloat(ih)
-        let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        let iw = max(1, Int(ceil(size.width))), ih = max(1, Int(ceil(size.height)))
+        let w = CGFloat(iw), h = CGFloat(ih), cs = srgbSpace
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-
-        func makeColor(_ rgb: (CGFloat, CGFloat, CGFloat), alpha: CGFloat = 1.0) -> CGColor {
-            CGColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha) // colour-allow: approved immersive onboarding studio palette
-        }
 
         // Pass 1: draw rays + sheen lines in flipped (top-down) coordinates, then apply 7.5px Gaussian blur
         guard let rayCtx = CGContext(data: nil, width: iw, height: ih, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: bitmapInfo) else {
@@ -557,7 +556,7 @@ private nonisolated enum TourAuroraRenderer {
         for deg in sheenAngles {
             let rad = deg * .pi / 180.0
             rayCtx.saveGState()
-            rayCtx.setStrokeColor(makeColor((1, 1, 1), alpha: 0.05))
+            rayCtx.setStrokeColor(Self.sheenStrokeColor)
             rayCtx.setLineWidth(1.5)
             rayCtx.beginPath()
             rayCtx.move(to: origin)
@@ -572,8 +571,7 @@ private nonisolated enum TourAuroraRenderer {
             blur.inputImage = CIImage(cgImage: rawRays).clampedToExtent()
             blur.radius = 7.5
             if let out = blur.outputImage {
-                let ciCtx = CIContext(options: [.useSoftwareRenderer: false])
-                blurredRays = ciCtx.createCGImage(out, from: CGRect(x: 0, y: 0, width: w, height: h)) ?? rawRays
+                blurredRays = Self.ciContext.createCGImage(out, from: CGRect(x: 0, y: 0, width: w, height: h)) ?? rawRays
             }
         }
 
