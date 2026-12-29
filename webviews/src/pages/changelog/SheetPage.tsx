@@ -127,9 +127,20 @@ export function SheetPage({
 
 /** The days a focus can scroll to (useFocusScroll): those holding the update's builds, else the newest. */
 function focusDays(days: { builds: IndexEntry[] }[], inSpan: string[]): number[] {
+  if (days.length === 0) return [];
+  if (inSpan.length === 0) return [0];
   const span = new Set(inSpan);
-  const found = days.flatMap((day, index) => (day.builds.some((b) => span.has(b.build)) ? [index] : []));
-  return found.length > 0 || days.length === 0 ? found : [0];
+  const found: number[] = [];
+  for (let index = 0; index < days.length; index += 1) {
+    const builds = days[index]!.builds;
+    for (let j = 0; j < builds.length; j += 1) {
+      if (span.has(builds[j]!.build)) {
+        found.push(index);
+        break;
+      }
+    }
+  }
+  return found.length > 0 ? found : [0];
 }
 
 /** How many days useFocusDay reads at once while it looks for the focused change. */
@@ -153,11 +164,25 @@ function useFocusDay(
   useEffect(() => {
     if (key === undefined || entry === undefined) return undefined;
     let live = true;
-    const order = [...new Set([...focusDays(days, inSpan), ...days.keys()])];
+    const prioritized = focusDays(days, inSpan);
+    const seenDays = new Set<number>(prioritized);
+    const order = prioritized.slice();
+    for (let index = 0; index < days.length; index += 1) {
+      if (!seenDays.has(index)) order.push(index);
+    }
     const lists = (index: number) => {
       const { loaded } = store.getSnapshot();
-      const notes = days[index]!.builds.map((b) => loaded[b.build]).filter((x): x is ReleaseNotes => !!x);
-      return sheetRows(mergedView(notes, language)).some((row) => titleKey(row.title) === entry);
+      const dayBuilds = days[index]!.builds;
+      const notes: ReleaseNotes[] = [];
+      for (let j = 0; j < dayBuilds.length; j += 1) {
+        const note = loaded[dayBuilds[j]!.build];
+        if (note) notes.push(note);
+      }
+      const rows = sheetRows(mergedView(notes, language));
+      for (let j = 0; j < rows.length; j += 1) {
+        if (titleKey(rows[j]!.title) === entry) return true;
+      }
+      return false;
     };
     void (async () => {
       for (let start = 0; start < order.length; start += FOCUS_SEARCH_BATCH) {
@@ -220,10 +245,17 @@ const SheetDay = memo(function SheetDay({
   entry,
   kept,
 }: SheetDayProps) {
-  const loaded = builds.map((b) => s.loaded[b.build]).filter((n): n is ReleaseNotes => !!n);
-  const pending = builds.some((b) => !s.loaded[b.build] && !s.unavailable[b.build]);
+  const loaded: ReleaseNotes[] = [];
+  let pending = false;
+  let installed = false;
+  for (let i = 0; i < builds.length; i += 1) {
+    const id = builds[i]!.build;
+    const notes = s.loaded[id];
+    if (notes) loaded.push(notes);
+    else if (!s.unavailable[id]) pending = true;
+    if (id === s.current) installed = true;
+  }
   const rows = sheetRows(mergedView(loaded, strings.language), strings);
-  const installed = builds.some((b) => b.build === s.current);
   const key = `${day}/${builds[0]!.build}`;
   const [versions, setVersions] = useKept(kept, `${key}/versions`);
   return (
@@ -359,7 +391,10 @@ const PLACES = new WeakMap<IndexEntry[], Map<string, number>>();
 function buildPlaces(all: IndexEntry[]): Map<string, number> {
   let places = PLACES.get(all);
   if (!places) {
-    places = new Map(all.map((b, index) => [b.build, index]));
+    places = new Map<string, number>();
+    for (let index = 0; index < all.length; index += 1) {
+      places.set(all[index]!.build, index);
+    }
     PLACES.set(all, places);
   }
   return places;

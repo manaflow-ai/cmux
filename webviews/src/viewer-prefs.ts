@@ -96,8 +96,9 @@ export function saveViewerPrefs(prefs: ViewerPrefs, writes: DiffWrites): void {
   const sanitized = sanitizeViewerPrefs(prefs);
   const page = pageDiffPrefsClient();
   if (page) {
-    for (const [key, value] of Object.entries(sanitized)) {
-      page.call<unknown>(DIFF_PREFS_SET_OP, { key, value }).catch(() => {
+    for (const key in sanitized) {
+      if (!Object.prototype.hasOwnProperty.call(sanitized, key)) continue;
+      page.call<unknown>(DIFF_PREFS_SET_OP, { key, value: sanitized[key as keyof ViewerPrefs] }).catch(() => {
         // Preferences are a convenience; a failed save must never surface.
       });
     }
@@ -106,10 +107,11 @@ export function saveViewerPrefs(prefs: ViewerPrefs, writes: DiffWrites): void {
   if (diffCommentsBridgeAvailable()) {
     // Preferences are a convenience; a failed save never surfaces. The outbox keeps writes of the
     // same keys in order and sends only the newest of a burst (diff-writes.ts).
-    const keys = Object.keys(sanitized).sort();
+    const keys = Object.keys(sanitized);
     if (keys.length > 0) {
+      const resourceKey = keys.length === 1 ? keys[0]! : keys.sort().join(",");
       writes.dispatch("prefs", {
-        resource: `prefs:${keys.join(",")}`,
+        resource: `prefs:${resourceKey}`,
         write: { method: "viewerPrefs.set", params: { preferences: sanitized } },
       });
     }

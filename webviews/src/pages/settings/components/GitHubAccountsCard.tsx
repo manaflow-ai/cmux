@@ -116,15 +116,26 @@ export function GitHubAccountsCard({
   const authModeState = useRowState(CLOUD_GITHUB_AUTH_MODE_KEY);
   const useLoginState = useRowState(CLOUD_USE_MY_GITHUB_LOGIN_KEY);
 
-  const cliRows = hideCli
-    ? []
-    : (signInAccounts ?? []).flatMap((raw) => parseAccountRow(raw) ?? []).filter((row) => row.family === "github");
+  const cliRows: ReturnType<typeof parseAccountRow> extends infer R ? NonNullable<R>[] : never = [];
+  if (!hideCli && signInAccounts) {
+    for (let i = 0; i < signInAccounts.length; i += 1) {
+      const parsed = parseAccountRow(signInAccounts[i]);
+      if (parsed && parsed.family === "github") cliRows.push(parsed);
+    }
+  }
   // One row per App installation even when the backend reports it twice (older hosts send the raw list).
   const deduped = github ? { ...github, connections: dedupeGitHubConnections(github.connections) } : github;
   const joined = githubIdentities(deduped, cliRows);
-  const identities = hideCli
-    ? joined.filter((identity) => identity.app).map((identity) => ({ ...identity, cli: null, default: false }))
-    : joined;
+  let identities: typeof joined;
+  if (hideCli) {
+    identities = [];
+    for (let i = 0; i < joined.length; i += 1) {
+      const identity = joined[i]!;
+      if (identity.app) identities.push({ ...identity, cli: null, default: false });
+    }
+  } else {
+    identities = joined;
+  }
 
   const hasContent = Boolean(github) || identities.length > 0 || Boolean(footer);
   const fade = useLoadFade(hasContent);

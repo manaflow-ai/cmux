@@ -288,23 +288,23 @@ impl Request {
     fn bytes(&self) -> usize {
         let held = match self {
             Self::Wake | Self::Close { .. } => 0,
-            Self::Sub { sub, .. } => size_of::<stream::ChatSub>() + sub.sid.len(),
+            Self::Sub { sub, .. } => size_of::<stream::ChatSub>().saturating_add(sub.sid.len()),
             Self::Resume { sid, .. } | Self::End { sid, .. } => sid.len(),
             Self::Presence(op) => encoded_len(op),
             // Every member a page may carry (positions, keys, a filter), as its JSON counts them.
-            Self::Page { page, .. } => size_of::<Page>() + encoded_len(page) + size_of::<Reply>(),
-            Self::Blob { blob, .. } => {
-                size_of::<Blob>()
-                    + blob.id.len()
-                    + blob.stream.as_str().len()
-                    + blob.prompt.as_ref().map_or(0, String::len)
-                    + blob.from.as_ref().map_or(0, String::len)
-                    + size_of::<Reply>()
-            }
+            Self::Page { page, .. } => size_of::<Page>()
+                .saturating_add(encoded_len(page))
+                .saturating_add(size_of::<Reply>()),
+            Self::Blob { blob, .. } => size_of::<Blob>()
+                .saturating_add(blob.id.len())
+                .saturating_add(blob.stream.as_str().len())
+                .saturating_add(blob.prompt.as_ref().map_or(0, String::len))
+                .saturating_add(blob.from.as_ref().map_or(0, String::len))
+                .saturating_add(size_of::<Reply>()),
             #[cfg(test)]
             Self::SetPerson(person) => person.folds.len() * 8,
         };
-        size_of::<Self>() + held
+        size_of::<Self>().saturating_add(held)
     }
 }
 
@@ -313,7 +313,7 @@ fn encoded_len(value: &impl serde::Serialize) -> usize {
     struct Count(usize);
     impl Write for Count {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
+            self.0 = self.0.saturating_add(bytes.len());
             Ok(bytes.len())
         }
         fn flush(&mut self) -> std::io::Result<()> {
@@ -663,8 +663,7 @@ fn random_u64() -> u64 {
     {
         return u64::from_le_bytes(bytes);
     }
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_nanos() as u64)
-        ^ u64::from(std::process::id()) << 32
+    crate::encode::unix_nanos_u64() ^ u64::from(std::process::id()) << 32
 }
 
 fn run_supervised(
@@ -1224,7 +1223,7 @@ fn wait_for_work(state: &ActorState, rx: &Receiver<Request>, stop: &AtomicBool) 
             if at <= now {
                 return Wait::Checkpoint;
             }
-            wait = wait.min(at - now);
+            wait = wait.min(at.saturating_duration_since(now));
         }
         // Held text is due.
         if let Some(at) = state.subs.flush_at() {
@@ -1232,7 +1231,7 @@ fn wait_for_work(state: &ActorState, rx: &Receiver<Request>, stop: &AtomicBool) 
             if at <= now {
                 return Wait::Read;
             }
-            wait = wait.min(at - now);
+            wait = wait.min(at.saturating_duration_since(now));
         }
         match rx.recv_timeout(wait) {
             Ok(request) => {
@@ -1396,7 +1395,7 @@ fn apply_ops(
     } else if !state.translate.in_turn() {
         // A turn's end: once the source is quiet ([`CHECKPOINT_QUIET`]), not before the lines
         // that may follow at once.
-        state.checkpoint_due = Some(Instant::now() + CHECKPOINT_QUIET);
+        state.checkpoint_due = Some(crate::encode::instant_after(CHECKPOINT_QUIET));
     }
     Ok(())
 }
