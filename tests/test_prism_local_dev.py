@@ -1546,6 +1546,84 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 srv.close()
 
 
+    def test_wave11_verify_local_caches_swift_syntax_and_invalidates_on_edit_or_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / "Sources").mkdir(parents=True)
+            swift_file = repo / "Sources/Sample.swift"
+            swift_file.write_text("let greeting = \"hello\"\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                check=True, timeout=10,
+            )
+
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            parse_count = root / "swiftc-parses.txt"
+            ver_file = root / "swiftc-version.txt"
+            ver_file.write_text("Apple Swift version 6.1 (swiftlang-6.1.0)\n", encoding="utf-8")
+            fake_swiftc = bin_dir / "swiftc"
+            fake_swiftc.write_text(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"--version\" ]; then\n"
+                f"  cat '{ver_file}'\n"
+                "  exit 0\n"
+                "fi\n"
+                f"echo parse >> '{parse_count}'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            os.chmod(fake_swiftc, 0o755)
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismd(sock, support_ac_has=True)
+            try:
+                env = {
+                    "PATH": f"{bin_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                }
+                cmd = [sys.executable, str(VERIFY_LOCAL_PY), "--repo", str(repo), "--only", "swift-syntax", "--swift", "Sources/Sample.swift", "--receipt", "-"]
+                # Run 1: cold miss -> runs swiftc and caches verdict in prismd
+                p1 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p1.returncode, 0, p1.stderr)
+                e1 = json.loads(p1.stdout)["evidence"]["executions"][0]
+                self.assertEqual(e1["id"], "swift-syntax")
+                self.assertIsNone(e1.get("cache"))
+                self.assertEqual(len(parse_count.read_text().splitlines()), 1)
+
+                # Run 2: warm hit -> skips swiftc completely
+                p2 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p2.returncode, 0, p2.stderr)
+                e2 = json.loads(p2.stdout)["evidence"]["executions"][0]
+                self.assertEqual(e2.get("cache"), "prismd")
+                self.assertEqual(len(parse_count.read_text().splitlines()), 1)
+
+                # Run 3: dirty edit to Sample.swift -> cache miss, then Run 4 hits even while dirty!
+                swift_file.write_text("let greeting = \"updated\"\n", encoding="utf-8")
+                p3 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p3.returncode, 0, p3.stderr)
+                self.assertIsNone(json.loads(p3.stdout)["evidence"]["executions"][0].get("cache"))
+                self.assertEqual(len(parse_count.read_text().splitlines()), 2)
+
+                p4 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p4.returncode, 0, p4.stderr)
+                self.assertEqual(json.loads(p4.stdout)["evidence"]["executions"][0].get("cache"), "prismd")
+                self.assertEqual(len(parse_count.read_text().splitlines()), 2)
+
+                # Run 5: toolchain version bump -> cache miss (never serves stale Xcode/Swift verdict)
+                ver_file.write_text("Apple Swift version 6.2 (swiftlang-6.2.0)\n", encoding="utf-8")
+                p5 = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=15, check=False)
+                self.assertEqual(p5.returncode, 0, p5.stderr)
+                self.assertIsNone(json.loads(p5.stdout)["evidence"]["executions"][0].get("cache"))
+                self.assertEqual(len(parse_count.read_text().splitlines()), 3)
+            finally:
+                srv.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 
