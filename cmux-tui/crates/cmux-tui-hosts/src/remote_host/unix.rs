@@ -144,9 +144,22 @@ impl Paths {
 /// The paths for the daemon on `daemon_socket` with durable state under `state_root`.
 pub fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
     use sha2::{Digest, Sha256};
-    let digest = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-    let socket_digest = digest(daemon_socket.as_os_str().as_encoded_bytes());
-    let leaf = format!("rh-{}", &socket_digest[..12]);
+    fn prefixed_digest_hex(prefix: &str, bytes: &[u8], hex_chars: usize) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let digest = Sha256::digest(bytes);
+        let mut out = String::with_capacity(prefix.len().saturating_add(hex_chars));
+        out.push_str(prefix);
+        for &byte in digest.iter().take(hex_chars / 2) {
+            if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+                out.push(char::from(hi));
+            }
+            if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+                out.push(char::from(lo));
+            }
+        }
+        out
+    }
+    let leaf = prefixed_digest_hex("rh-", daemon_socket.as_os_str().as_encoded_bytes(), 12);
     let mut runtime = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
     #[cfg(unix)]
     if !crate::socket_path::unix_socket_path_fits(&runtime.join("w-screen.sock")) {
@@ -154,11 +167,10 @@ pub fn paths_for(daemon_socket: &Path, state_root: &Path) -> Paths {
     }
     // The name from before NEXT's folder move: the build keeps its Keychain items, so its device.
     let scope_root = cmux_agent_pane_policy::build_identity::path_identity(state_root);
-    let scope_digest = digest(scope_root.as_os_str().as_encoded_bytes());
     Paths {
         runtime,
         state: state_root.join("remote"),
-        scope: format!("s{}", &scope_digest[..16]),
+        scope: prefixed_digest_hex("s", scope_root.as_os_str().as_encoded_bytes(), 16),
         daemon_socket: daemon_socket.to_path_buf(),
     }
 }

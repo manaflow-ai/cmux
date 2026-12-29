@@ -116,7 +116,7 @@ impl Shared {
         drop_kept(&mut inner, &key);
         let (tx, rx) = watch::channel(Outcome::Pending);
         let id = inner.next;
-        inner.next += 1;
+        inner.next = inner.next.saturating_add(1);
         inner.slots.insert(key, Slot::Running { id, rx });
         Turn::Lead(Leader {
             shared: self.clone(),
@@ -157,7 +157,7 @@ impl Shared {
         for k in expired {
             drop_kept(&mut inner, &k);
         }
-        while inner.kept_bytes + len > self.total_cap {
+        while inner.kept_bytes.saturating_add(len) > self.total_cap {
             let oldest = inner
                 .slots
                 .iter()
@@ -169,15 +169,15 @@ impl Shared {
             let Some((_, k)) = oldest else { break };
             drop_kept(&mut inner, &k);
         }
-        inner.kept_bytes += len;
-        let until = now + fresh;
+        inner.kept_bytes = inner.kept_bytes.saturating_add(len);
+        let until = now.checked_add(fresh).unwrap_or(now);
         inner.slots.insert(key, Slot::Kept { answer, until, id });
     }
 }
 
 fn drop_kept(inner: &mut Inner, key: &Key) {
     if let Some(Slot::Kept { answer, .. }) = inner.slots.remove(key) {
-        inner.kept_bytes -= answer.body.len();
+        inner.kept_bytes = inner.kept_bytes.saturating_sub(answer.body.len());
     }
 }
 
@@ -200,7 +200,7 @@ impl Leader {
         if self.over {
             return;
         }
-        if self.body.len() + chunk.len() > self.shared.entry_cap {
+        if self.body.len().saturating_add(chunk.len()) > self.shared.entry_cap {
             self.over = true;
             self.body = Vec::new();
             self.unshare();

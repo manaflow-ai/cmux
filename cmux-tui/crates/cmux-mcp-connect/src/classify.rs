@@ -148,9 +148,10 @@ fn scan_verbs(name: &str) -> (bool, bool) {
                 for lc in c.to_lowercase() {
                     let mut tmp = [0u8; 4];
                     let encoded = lc.encode_utf8(&mut tmp).as_bytes();
-                    if let Some(dst) = buf.get_mut(len..len + encoded.len()) {
+                    let end = len.saturating_add(encoded.len());
+                    if let Some(dst) = buf.get_mut(len..end) {
                         dst.copy_from_slice(encoded);
-                        len += encoded.len();
+                        len = end;
                     } else {
                         overflow = true;
                     }
@@ -160,9 +161,10 @@ fn scan_verbs(name: &str) -> (bool, bool) {
             has_chars = true;
             let mut tmp = [0u8; 4];
             let encoded = c.encode_utf8(&mut tmp).as_bytes();
-            if let Some(dst) = buf.get_mut(len..len + encoded.len()) {
+            let end = len.saturating_add(encoded.len());
+            if let Some(dst) = buf.get_mut(len..end) {
                 dst.copy_from_slice(encoded);
-                len += encoded.len();
+                len = end;
             } else {
                 overflow = true;
             }

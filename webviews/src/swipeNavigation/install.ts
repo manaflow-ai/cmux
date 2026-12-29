@@ -27,17 +27,16 @@ const isElement = (target: EventTarget | null): target is Element => (target as 
  * (`preventDefault`): a carousel keeps swipes off. A capture listener on the window runs before any
  * page handler can stop the event, and reads `defaultPrevented` once dispatch has finished.
  */
-export function watchPreventedWheels(view: Window, onPrevented: (at: number) => void): void {
-  view.addEventListener(
-    "wheel",
-    (event) => {
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
-      view.setTimeout(() => {
-        if (event.defaultPrevented) onPrevented(view.performance.now());
-      }, 0);
-    },
-    { capture: true, passive: true },
-  );
+export function watchPreventedWheels(view: Window, onPrevented: (at: number) => void): () => void {
+  const onWheel = (event: WheelEvent) => {
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+    // timeout: read event.defaultPrevented right after bubble dispatch finishes
+    view.setTimeout(() => {
+      if (event.defaultPrevented) onPrevented(view.performance.now());
+    }, 0);
+  };
+  view.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  return () => view.removeEventListener("wheel", onWheel, { capture: true });
 }
 
 export function installSwipeNavigation(client: SwipeClient, doc: Document = document): void {
@@ -48,17 +47,30 @@ export function installSwipeNavigation(client: SwipeClient, doc: Document = docu
   let target: Element | null = null;
   let preventedAt = -Infinity;
   let released: number | undefined;
-  view.addEventListener(
-    "wheel",
-    (event) => {
-      target = isElement(event.target) ? event.target : null;
-    },
-    { capture: true, passive: true },
-  );
-  watchPreventedWheels(view, (at) => (preventedAt = at));
-  subscribePageVisibilityWake(() => {
-    if (isPageHidden(doc)) visuals.reset();
-  }, doc);
+  const onWheelTarget = (event: WheelEvent) => {
+    target = isElement(event.target) ? event.target : null;
+  };
+  let stopWheels: (() => void) | undefined;
+  const syncWheelVisibility = () => {
+    if (isPageHidden(doc)) {
+      stopWheels?.();
+      stopWheels = undefined;
+      target = null;
+      visuals.reset();
+      return;
+    }
+    if (stopWheels) return;
+    view.addEventListener("wheel", onWheelTarget, { capture: true, passive: true });
+    const stopPrevented = watchPreventedWheels(view, (at) => {
+      preventedAt = at;
+    });
+    stopWheels = () => {
+      view.removeEventListener("wheel", onWheelTarget, { capture: true });
+      stopPrevented();
+    };
+  };
+  syncWheelVisibility();
+  subscribePageVisibilityWake(syncWheelVisibility, doc);
 
   const apply = (step: SwipeStep, g: number | undefined) => {
     switch (step.kind) {
