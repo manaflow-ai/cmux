@@ -487,9 +487,11 @@ function CloudFleetAndBilling({ accountKey }: { accountKey: string }) {
     writeCloudCache({ account: accountKey, billing, plan, machines, snapshots });
   }, [accountKey, billingQuery.data, planQuery.data, liveMachines, machinesQuery.data, snapshotsQuery.data, cached]);
 
-  useEffect(() => {
+  const [prevMachinesData, setPrevMachinesData] = useState(machinesQuery.data);
+  if (prevMachinesData !== machinesQuery.data) {
+    setPrevMachinesData(machinesQuery.data);
     if (machinesQuery.data) setLiveMachines(machinesQuery.data);
-  }, [machinesQuery.data]);
+  }
 
   // Subscribe to live Cloud machine watch events without polling.
   useEffect(() => {

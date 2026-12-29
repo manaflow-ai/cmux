@@ -1152,10 +1152,10 @@ function ComposerFrame({
   // Modal vim in the prompt (composer/vimKeys.ts) when `agentPane.composerVimKeys` is on. State is in a ref; only the mode renders.
   const vimState = useRef<VimState>(VIM_INITIAL);
   const [vimMode, setVimMode] = useState<VimMode>(VIM_INITIAL.mode);
-  useEffect(() => {
+  if (!vimKeys && vimMode !== VIM_INITIAL.mode) setVimMode(VIM_INITIAL.mode);
+  useLayoutEffect(() => {
     if (vimKeys) return;
     vimState.current = VIM_INITIAL;
-    setVimMode(VIM_INITIAL.mode);
   }, [vimKeys]);
   // Claude's look draws desktop's draft-sensitive ↵ slot before the mic; Codex's draws ↑ after it, always present so the mic never steps (composerLook.ts; Leo 2026-11-04: "our codex style composer should look like codex's/chatgpt's").
   const look = useComposerLookWithV2();
