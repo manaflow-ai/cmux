@@ -90,7 +90,9 @@ type RowProps = AnswerState & { item: ViewItem; store: FeedStore; strings: Strin
  * again, and its answer state), never the snapshot, so a selection, a read or a new clock draws no
  * row whose request did not change. Its age is a leaf of its own (NeedsYouAge). */
 const NeedsYouRow = memo(function NeedsYouRow({ item, store, strings, ...answer }: RowProps) {
-  const who = [item.row.who, item.row.where].filter(Boolean).join(" · ") || item.poster.label;
+  const who =
+    (item.row.who ? (item.row.where ? `${item.row.who} · ${item.row.where}` : item.row.who) : item.row.where) ||
+    item.poster.label;
   return (
     <div className={cx("feed-needs-row", answer.pending && "pending")} data-item={item.id}>
       <button type="button" className="feed-needs-opener" onClick={() => store.open(item.id)}>

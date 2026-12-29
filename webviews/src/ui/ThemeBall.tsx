@@ -28,7 +28,7 @@ export const ThemeBall = memo(function ThemeBall({
   size?: number;
 }) {
   const style = size ? { width: size, height: size, flexShrink: 0 } : undefined;
-  const classes = ["theme-ball", className].filter(Boolean).join(" ");
+  const classes = className ? `theme-ball ${className}` : "theme-ball";
   if (!colors) return <span className={`${classes} theme-ball-empty`} style={style} aria-hidden="true" />;
   const ball = ballOf(colors);
   return (
