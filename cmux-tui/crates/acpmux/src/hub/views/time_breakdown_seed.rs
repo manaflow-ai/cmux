@@ -63,6 +63,11 @@ impl Hub {
         self.seed_time_breakdown(session, false);
     }
 
+    #[cfg(test)]
+    pub(crate) fn seed_time_breakdown_backfill_for_test(&self, session: &Session) {
+        self.seed_time_breakdown(session, true);
+    }
+
     /// Whether a time-breakdown seed of the chat is running, for a server test that waits out
     /// the one an attach started.
     #[cfg(test)]

@@ -588,9 +588,9 @@ async fn info_and_queue_reads_do_not_rehydrate_cold_archived_chat() {
             "name": id,
             "harness": "claude",
             "cwd": "/tmp",
-            "status": "idle",
-            "createdAt": 1_000,
-            "updatedAt": 1_000,
+            "status": "closed",
+            "createdAt": 1,
+            "updatedAt": 2,
             "lastSeq": 2,
             "eventCount": 2,
         });
@@ -613,16 +613,17 @@ async fn info_and_queue_reads_do_not_rehydrate_cold_archived_chat() {
                 )
                 .unwrap();
         }
+        store.close_log(id);
         store.flush().unwrap();
     }
-    let hub = Hub::new_deferred(
-        cfg.clone(),
-        crate::store::open(&cfg.store, &dir.0).unwrap(),
-        crate::mailbox::Mailbox::memory(),
-    );
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &dir.0).unwrap());
     hub.load_logs();
     let session = hub.resolve(id).unwrap();
-    hub.seed_time_breakdown_for_test(&session);
+    hub.seed_time_breakdown_backfill_for_test(&session);
+    assert!(
+        dir.0.join("sessions").join(id).join("time-breakdown.json").is_file(),
+        "precondition: time-breakdown.json saved before cold archive"
+    );
     hub.cold_archive_request(session, true).await.unwrap();
     hub.store.flush().unwrap();
     hub.shutdown_all().await;
