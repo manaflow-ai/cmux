@@ -274,7 +274,7 @@ extension NSWindow {
         let info = CGImageAlphaInfo.premultipliedLast.rawValue
         func pixels(_ source: CGImage) -> Data? {
             var bytes = Data(count: width * height * 4)
-            let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            let drawn = bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) -> Bool in
                 guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
                                               bytesPerRow: width * 4, space: space, bitmapInfo: info) else { return false }
                 context.interpolationQuality = .high
@@ -284,8 +284,8 @@ extension NSWindow {
             return drawn ? bytes : nil
         }
         guard var result = pixels(coverage), let composite = pixels(image) else { return nil }
-        result.withUnsafeMutableBytes { out in
-            composite.withUnsafeBytes { under in
+        result.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            composite.withUnsafeBytes { (under: UnsafeRawBufferPointer) in
                 for index in stride(from: 0, to: out.count, by: 4) where out[index + 3] == 255 {
                     out[index] = under[index]; out[index + 1] = under[index + 1]; out[index + 2] = under[index + 2]
                 }

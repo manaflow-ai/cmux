@@ -171,14 +171,12 @@ extension ProfileBarView {
         refresh()
     }
 
-    private nonisolated static let dotDragRGBSpace = CGColorSpaceCreateDeviceRGB()
-
     /// `draw` rendered at `scale` into an image `size` big, in flipped coordinates like the bar's.
     static func render(_ size: NSSize, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
         let width = Int((size.width * scale).rounded(.up)), height = Int((size.height * scale).rounded(.up))
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: dotDragRGBSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                                      space: DotDragColorSpace.rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return nil }
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: 0, y: size.height)
@@ -196,4 +194,8 @@ extension ProfileBarView {
         let band = superview.map { convert($0.bounds, from: $0) }.map { $0.union(bounds) } ?? bounds
         return band.insetBy(dx: 0, dy: -Metrics.space2).contains(point)
     }
+}
+
+private enum DotDragColorSpace {
+    nonisolated static let rgb = CGColorSpaceCreateDeviceRGB()
 }
