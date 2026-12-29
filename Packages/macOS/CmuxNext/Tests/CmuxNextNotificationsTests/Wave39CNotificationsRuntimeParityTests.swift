@@ -151,7 +151,7 @@ nonisolated struct Wave39CNotificationsRuntimeParityTests {
         let posters: [String?] = [nil, "", "  ", "staging", "  prod  "]
         let workspaces: [String?] = [nil, "", "api-server", String(repeating: "w", count: 55)]
         let tabs: [String?] = [nil, "api-server", "Fix login", "Claude Code", String(repeating: "t", count: 50)]
-        let hosts: [String?] = [nil, "", "cmux26"]
+        let hosts: [String?] = [nil, "", "test-host-1"]
         var count = 0
         for h in headlines {
             for p in posters {

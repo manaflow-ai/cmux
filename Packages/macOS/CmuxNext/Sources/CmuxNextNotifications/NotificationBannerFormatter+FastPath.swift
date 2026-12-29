@@ -236,13 +236,20 @@ nonisolated enum NotificationBannerFastPath {
         var i = 0
         while i < n {
             if bytes[i] == 0x2A && (i == 0 || !isASCIIWordOrStar(bytes[i - 1]))
-                && i + 2 < n && bytes[i + 1] != 0x2A && !isASCIIWhitespace(bytes[i + 1]) {
-                var j = i + 2
-                while j < n && bytes[j] != 0x2A { j += 1 }
-                if j < n && !isASCIIWhitespace(bytes[j - 1]) && (j + 1 == n || !isASCIIWordOrStar(bytes[j + 1])) {
-                    out.append(contentsOf: bytes[(i + 1)..<j])
-                    i = j + 1
-                    continue
+                && i + 2 < n && !isASCIIWhitespace(bytes[i + 1]) {
+                var k = i + 2
+                while k < n && bytes[k] != 0x2A { k += 1 }
+                if k < n {
+                    if !isASCIIWhitespace(bytes[k - 1]) && (k + 1 == n || !isASCIIWordOrStar(bytes[k + 1])) {
+                        out.append(contentsOf: bytes[(i + 1)..<k])
+                        i = k + 1
+                        continue
+                    }
+                    if k + 1 < n && bytes[k + 1] == 0x2A && (k + 2 == n || !isASCIIWordOrStar(bytes[k + 2])) {
+                        out.append(contentsOf: bytes[(i + 1)..<(k + 1)])
+                        i = k + 2
+                        continue
+                    }
                 }
             }
             out.append(bytes[i])

@@ -112,9 +112,13 @@ nonisolated public struct UpdateChangelog: Codable, Equatable, Sendable {
         while i < utf8.endIndex && utf8[i] != separator { utf8.formIndex(after: &i) }
         guard i > start0 && i < utf8.endIndex else { return nil }
         let end0 = i
-        while i < utf8.endIndex && utf8[i] == separator { utf8.formIndex(after: &i) }
-        guard i < utf8.endIndex else { return nil }
-        return (slice[start0..<end0], slice[i..<utf8.endIndex])
+        let afterSep = utf8.index(after: i)
+        guard afterSep < utf8.endIndex else { return nil }
+        // If only separators remain, omittingEmptySubsequences produces a single slice.
+        var check = afterSep
+        while check < utf8.endIndex && utf8[check] == separator { utf8.formIndex(after: &check) }
+        guard check < utf8.endIndex else { return nil }
+        return (slice[start0..<end0], slice[afterSep..<utf8.endIndex])
     }
 
     /// Non-empty lines of a description, markup and list markers removed.

@@ -166,3 +166,129 @@ extension CloudDaemon {
         CloudGitHubFastPath.isValidChiefID(id)
     }
 }
+
+nonisolated extension CloudGitHubFastPath {
+    static func equalsASCIIIgnoreCase(_ a: String, _ b: String) -> Bool {
+        let au = a.utf8, bu = b.utf8
+        guard au.count == bu.count else { return false }
+        var ia = au.startIndex, ib = bu.startIndex
+        while ia < au.endIndex {
+            let ba = au[ia], bb = bu[ib]
+            if ba != bb {
+                let la = (ba >= 0x41 && ba <= 0x5A) ? (ba | 0x20) : ba
+                let lb = (bb >= 0x41 && bb <= 0x5A) ? (bb | 0x20) : bb
+                if la != lb { return false }
+                if ba >= 0x80 || bb >= 0x80 { return a.lowercased() == b.lowercased() }
+            }
+            au.formIndex(after: &ia); bu.formIndex(after: &ib)
+        }
+        return true
+    }
+
+    static func equalsASCIIIgnoreCase(_ a: String, lowerLiteral: StaticString) -> Bool {
+        let au = a.utf8
+        guard au.count == lowerLiteral.utf8CodeUnitCount else { return false }
+        return lowerLiteral.withUTF8Buffer { nb in
+            var ia = au.startIndex, k = 0
+            while k < nb.count {
+                let ba = au[ia]
+                let la = (ba >= 0x41 && ba <= 0x5A) ? (ba | 0x20) : ba
+                if la != nb[k] { return false }
+                au.formIndex(after: &ia); k += 1
+            }
+            return true
+        }
+    }
+
+    static func containsASCIIIgnoreCase(_ haystack: String, lowerLiteral: StaticString) -> Bool {
+        let h = Array(haystack.utf8), m = lowerLiteral.utf8CodeUnitCount
+        guard h.count >= m else { return false }
+        return lowerLiteral.withUTF8Buffer { nb in
+            let limit = h.count - m
+            var i = 0
+            while i <= limit {
+                var ok = true, k = 0
+                while k < m {
+                    let b = h[i + k]
+                    let lowered = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                    if lowered != nb[k] { ok = false; break }
+                    k += 1
+                }
+                if ok { return true }
+                i += 1
+            }
+            return false
+        }
+    }
+
+    /// Matches `^team_[0-9a-f]{20}$`.
+    static func isValidTeamID(_ team: String) -> Bool {
+        let bytes = Array(team.utf8)
+        guard bytes.count == 25,
+              bytes[0] == 0x74 && bytes[1] == 0x65 && bytes[2] == 0x61
+                && bytes[3] == 0x6D && bytes[4] == 0x5F else { return false }
+        var i = 5
+        while i < 25 {
+            let b = bytes[i]
+            guard (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66) else { return false }
+            i += 1
+        }
+        return true
+    }
+
+    /// Matches `^[A-Za-z0-9_.-]{1,100}$`.
+    static func isValidRepoOwner(_ owner: String) -> Bool {
+        let utf8 = owner.utf8
+        guard utf8.count >= 1 && utf8.count <= 100 else { return false }
+        for b in utf8 where !(isAlnumOrHyphen(b) || b == 0x5F || b == 0x2E) { return false }
+        return true
+    }
+
+    /// Matches `^agent_[0-9A-HJKMNP-TV-Z]{26}$` (Crockford base32 uppercase).
+    static func isValidChiefID(_ id: String) -> Bool {
+        let bytes = Array(id.utf8)
+        guard bytes.count == 32,
+              bytes[0] == 0x61 && bytes[1] == 0x67 && bytes[2] == 0x65
+                && bytes[3] == 0x6E && bytes[4] == 0x74 && bytes[5] == 0x5F else { return false }
+        var i = 6
+        while i < 32 {
+            let b = bytes[i]
+            let ok = (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x48)
+                || (b >= 0x4A && b <= 0x4B) || (b >= 0x4D && b <= 0x4E)
+                || (b >= 0x50 && b <= 0x54) || (b >= 0x56 && b <= 0x5A)
+            if !ok { return false }
+            i += 1
+        }
+        return true
+    }
+
+    static func isASCIIDigits(_ s: String) -> Bool {
+        for b in s.utf8 where b < 0x30 || b > 0x39 { return false }
+        return true
+    }
+
+    /// FNV-1a 64 over `code`, `\n`, `installationID`, `\n`, `setupAction` without intermediate String allocation.
+    static func idempotencyKey(state: String, code: String?, installationID: String?, setupAction: String?) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        @inline(__always) func feed(_ s: String?) {
+            guard let s else { return }
+            for byte in s.utf8 { hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01b3 }
+        }
+        @inline(__always) func feedNewline() { hash = (hash ^ 0x0A) &* 0x0000_0100_0000_01b3 }
+        feed(code); feedNewline(); feed(installationID); feedNewline(); feed(setupAction)
+        let suffix = state.suffix(40)
+        var out = String()
+        out.reserveCapacity(9 + suffix.utf8.count + 17)
+        out.append("complete:"); out.append(contentsOf: suffix); out.append(":")
+        out.append(String(unsafeUninitializedCapacity: 16) { buf in
+            var h = hash, idx = 15
+            while idx >= 0 {
+                let nib = UInt8(h & 0xF)
+                buf[idx] = nib < 10 ? (0x30 &+ nib) : (0x57 &+ nib)
+                h >>= 4; idx -= 1
+            }
+            return 16
+        })
+        return out
+    }
+}

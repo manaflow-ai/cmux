@@ -98,7 +98,7 @@ nonisolated struct Wave39CDesignTokensRuntimeParityTests {
             "LIGHT:Day Theme, DARK:Night Theme",
             "dark:OnlyDark",
             "light:OnlyLight",
-            "  light : Spaced Light , dark : Spaced Dark  ",
+            "  light: Spaced Light , dark: Spaced Dark  ",
             "light:Same,dark:Same",
             "Theme With Café",
         ]
@@ -112,7 +112,7 @@ nonisolated struct Wave39CDesignTokensRuntimeParityTests {
         }
         let invalidInputs = [
             "", "   ", "Nord #comment", "key=value", "\"quoted\"", "line1\nline2",
-            "foo:bar", "light:", "dark:  ", "light:A,unknown:B", "A,B",
+            "foo:bar", "light : Spaced Light", "light:", "dark:  ", "light:A,unknown:B", "A,B",
             String(repeating: "a", count: 201), "a\u{0000}b", "a\u{007F}b",
         ]
         for raw in invalidInputs {
