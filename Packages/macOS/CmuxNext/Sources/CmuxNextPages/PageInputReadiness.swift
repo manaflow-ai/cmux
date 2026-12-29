@@ -202,8 +202,7 @@ public final class PageInputReadiness {
         Task { [weak self] in
             for _ in 0..<Self.refreshLimit {
                 guard let before = self?.notReadyReports else { return }
-                let raw = await self?.readState()
-                let parsed = await Self.parseState(raw)
+                let parsed = await Self.parseState(await self?.readState())
                 guard let self, !isReady else { self?.refreshing = false; return }
                 if notReadyReports == before, let state = parsed, state["ready"] as? Bool == true {
                     trace("refresh ready")
