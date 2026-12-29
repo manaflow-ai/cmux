@@ -121,12 +121,14 @@ package nonisolated enum WindowImageLayer: Sendable {
 
     /// `base` (an image of a window `size` points large) with `layers` painted over it, bottom
     /// first; nil without layers. Any thread.
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     package static func composite(base: CGImage, windowSize size: CGSize, layers: [WindowImageLayer]) -> CGImage? {
         guard !layers.isEmpty, size.width > 0, size.height > 0 else { return nil }
         let width = base.width
         let height = base.height
         // sRGB, the space the written PNG is tagged with.
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = Self.srgbSpace,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                       bytesPerRow: width * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

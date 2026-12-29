@@ -9,12 +9,22 @@ final class ThemedPopUpButtonCell: NSPopUpButtonCell {
     var ink: NSColor?
     /// The bezel's fill; nil draws AppKit's own bezel and arrows.
     var fill: NSColor?
+    private(set) var cachedInkedTitle: (source: NSAttributedString, ink: NSColor, inked: NSAttributedString)?
+
+    func inkedTitle(for title: NSAttributedString, ink: NSColor) -> NSAttributedString {
+        if let cached = cachedInkedTitle, cached.ink == ink, cached.source.isEqual(to: title) {
+            return cached.inked
+        }
+        let mutable = NSMutableAttributedString(attributedString: title)
+        mutable.addAttribute(.foregroundColor, value: ink, range: NSRange(location: 0, length: mutable.length))
+        let inked = NSAttributedString(attributedString: mutable)
+        cachedInkedTitle = (NSAttributedString(attributedString: title), ink, inked)
+        return inked
+    }
 
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
         guard let ink, title.length > 0 else { return super.drawTitle(title, withFrame: frame, in: controlView) }
-        let inked = NSMutableAttributedString(attributedString: title)
-        inked.addAttribute(.foregroundColor, value: ink, range: NSRange(location: 0, length: inked.length))
-        return super.drawTitle(inked, withFrame: frame, in: controlView)
+        return super.drawTitle(inkedTitle(for: title, ink: ink), withFrame: frame, in: controlView)
     }
 
     static func renderChevron(pullsDown: Bool, ink: NSColor, pointSize: CGFloat) -> NSImage? {

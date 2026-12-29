@@ -9,7 +9,13 @@ export const BEZIER_Y_RANGE = [-1, 2] as const;
 
 const BEZIER_PREFIX_RE = /^cubic-bezier\(\s*/i;
 const BEZIER_SUFFIX_RE = /\s*\)$/;
-const BEZIER_SPLIT_RE = /[\s,]+/;
+const UNICODE_WS_RE = /\s/;
+
+function isBezierSep(text: string, index: number): boolean {
+  const c = text.charCodeAt(index);
+  if (c === 44 || c === 32 || (c >= 9 && c <= 13)) return true;
+  return c >= 160 && UNICODE_WS_RE.test(text[index]!);
+}
 
 const round = (value: number) => Math.round(value * 1000) / 1000;
 
@@ -25,9 +31,28 @@ export function formatBezier(curve: CubicBezier): string {
 /** Four numbers split by commas or spaces, with or without `cubic-bezier( )`; x in 0...1. */
 export function parseBezier(text: string): CubicBezier | undefined {
   const inner = text.trim().replace(BEZIER_PREFIX_RE, "").replace(BEZIER_SUFFIX_RE, "");
-  const parts = inner.split(BEZIER_SPLIT_RE).filter(Boolean).map(Number);
-  if (parts.length !== 4 || !parts.every(Number.isFinite)) return undefined;
-  const [x1, y1, x2, y2] = parts as [number, number, number, number];
+  const len = inner.length;
+  let i = 0;
+  let count = 0;
+  let x1 = 0;
+  let y1 = 0;
+  let x2 = 0;
+  let y2 = 0;
+  while (i < len) {
+    while (i < len && isBezierSep(inner, i)) i += 1;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !isBezierSep(inner, i)) i += 1;
+    if (count === 4) return undefined;
+    const num = Number(inner.slice(start, i));
+    if (!Number.isFinite(num)) return undefined;
+    if (count === 0) x1 = num;
+    else if (count === 1) y1 = num;
+    else if (count === 2) x2 = num;
+    else y2 = num;
+    count += 1;
+  }
+  if (count !== 4) return undefined;
   const [low, high] = BEZIER_Y_RANGE;
   if (x1 < 0 || x1 > 1 || x2 < 0 || x2 > 1) return undefined;
   if (y1 < low || y1 > high || y2 < low || y2 > high) return undefined;
