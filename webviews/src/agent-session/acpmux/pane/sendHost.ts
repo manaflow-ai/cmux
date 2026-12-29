@@ -59,15 +59,16 @@ const sendWhenTaken =
     untilLinked().then(
       () =>
         new Promise<void>((resolve, reject) => {
-          callNative("chat.send", {
+          const params: Record<string, unknown> = {
             text,
             attachments,
             accepted: () => resolve(),
             steer: steer || steered?.() === true,
-            ...(chat ? { expectedSessionId: chat } : {}),
-            ...(gesture ? { gesture } : {}),
-            ...(drawnAs ? { drawnAs } : {}),
-          }).then(
+          };
+          if (chat) params.expectedSessionId = chat;
+          if (gesture) params.gesture = gesture;
+          if (drawnAs) params.drawnAs = drawnAs;
+          callNative("chat.send", params).then(
             () => resolve(),
             (error: unknown) => (heldRefusal(error) ? resolve() : reject(error)),
           );
@@ -101,21 +102,23 @@ export function sendGestureParam(value: unknown): SendGesture | undefined {
 export function heldPromptParams(value: unknown): HeldSend | undefined {
   const held = value as { promptId?: unknown; ticket?: unknown } | null | undefined;
   if (typeof held?.promptId !== "string") return undefined;
-  return { promptId: held.promptId, ...(typeof held.ticket === "string" ? { ticket: held.ticket } : {}) };
+  const result: HeldSend = { promptId: held.promptId };
+  if (typeof held.ticket === "string") result.ticket = held.ticket;
+  return result;
 }
 
 /// A guest's queued prompt (held for the owner, or approved and waiting): a person's, drawn on its own.
 export const isPersonQueuedRow = (row: AcpmuxRow) => Boolean(row.queuedMessage?.person || row.queuedMessage?.held);
 
 /// The owner's Approve or Decline of a guest's held prompt (conversation/QueuedMessageCard.tsx).
-export const answerHeld = (promptId: string, approve: boolean, revision?: number): Promise<HeldAnswer> =>
-  callNative(approve ? "chat.queue.approve" : "chat.queue.decline", {
-    promptId,
-    ...(approve && revision !== undefined ? { revision } : {}),
-  }).then(
+export const answerHeld = (promptId: string, approve: boolean, revision?: number): Promise<HeldAnswer> => {
+  const params: Record<string, unknown> = { promptId };
+  if (approve && revision !== undefined) params.revision = revision;
+  return callNative(approve ? "chat.queue.approve" : "chat.queue.decline", params).then(
     () => "ok",
     (error: { reason?: unknown } | null) =>
       error?.reason === "queue.stale" ? "stale" : error?.reason === "queue.not_found" ? "gone" : "failed",
   );
+};
 
 export { sendWhenTaken };

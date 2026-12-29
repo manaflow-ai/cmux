@@ -426,7 +426,7 @@ pub(crate) fn reconnect_after(
         Decision::Act { step, after, attempt } => {
             let after = match class {
                 ResumeErrorClass::Transient => {
-                    config.min_backoff.saturating_mul(1u32 << (attempt - 1).min(16))
+                    config.min_backoff.saturating_mul(1u32 << attempt.saturating_sub(1).min(16))
                 }
                 _ => after,
             };
@@ -703,14 +703,21 @@ impl SubscribeEvents {
                     if name == Some("overflow") {
                         break "overflow".to_string();
                     }
-                    let raw = follow.raw.then(|| DaemonEvent::Event {
-                        name: name.unwrap_or_default().to_owned(),
-                        frame: frame.clone(),
-                    });
-                    if let Some(event) = typed_event(cmux::raw::decode_event(frame), follow) {
-                        emit(&shared, &on_event, &event);
-                    }
-                    if let Some(event) = raw {
+                    let wants_typed = wants_typed_event(name, follow);
+                    if wants_typed {
+                        let raw = follow.raw.then(|| DaemonEvent::Event {
+                            name: name.unwrap_or_default().to_owned(),
+                            frame: frame.clone(),
+                        });
+                        if let Some(event) = typed_event(cmux::raw::decode_event(frame), follow) {
+                            emit(&shared, &on_event, &event);
+                        }
+                        if let Some(event) = raw {
+                            emit(&shared, &on_event, &event);
+                        }
+                    } else if follow.raw {
+                        let event =
+                            DaemonEvent::Event { name: name.unwrap_or_default().to_owned(), frame };
                         emit(&shared, &on_event, &event);
                     }
                 };
@@ -727,6 +734,17 @@ impl SubscribeEvents {
                 )
             })?;
         Ok(Self { closer, thread: Some(thread) })
+    }
+}
+
+/// Whether `name` can decode into a typed `DaemonEvent` enabled in `follow`.
+fn wants_typed_event(name: Option<&str>, follow: Follow) -> bool {
+    match name {
+        Some("bookmarks-changed") => follow.bookmarks,
+        Some("personal-changed") => follow.personal,
+        Some("history-changed") => follow.history,
+        Some("keybindings-changed") => follow.keybindings,
+        _ => false,
     }
 }
 

@@ -16,25 +16,21 @@ const listeners = new Set<() => void>();
 let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  if (listenersSnapshot === null) {
-    listenersSnapshot = Array.from(listeners);
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
   }
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
-}
-
-function sameSwitches(a: ExperimentSwitches, b: ExperimentSwitches): boolean {
-  let count = 0;
-  for (const name in a) {
-    if (!Object.hasOwn(a, name)) continue;
-    count += 1;
-    if (!Object.hasOwn(b, name) || a[name] !== b[name]) return false;
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
   }
-  for (const name in b) {
-    if (Object.hasOwn(b, name)) count -= 1;
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
   }
-  return count === 0;
 }
 
 /// The host's `experiments` object: each `true` value is on, anything else (or a missing key) is off.
@@ -42,15 +38,29 @@ function sameSwitches(a: ExperimentSwitches, b: ExperimentSwitches): boolean {
 /// on by default can pick a look when the person turns it off.
 export function setExperimentSwitches(value: unknown): void {
   const next: Record<string, boolean> = {};
+  let nextCount = 0;
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    const raw = value as Record<string, unknown>;
-    for (const name in raw) {
-      if (!Object.hasOwn(raw, name)) continue;
-      const on = raw[name];
-      if (typeof on === "boolean") next[name] = on;
+    const record = value as Record<string, unknown>;
+    for (const name in record) {
+      if (!Object.hasOwn(record, name)) continue;
+      const on = record[name];
+      if (typeof on === "boolean") {
+        next[name] = on;
+        nextCount += 1;
+      }
     }
   }
-  if (sameSwitches(current, next)) return;
+  let currentCount = 0;
+  let same = true;
+  for (const name in current) {
+    if (!Object.hasOwn(current, name)) continue;
+    currentCount += 1;
+    if (next[name] !== current[name]) {
+      same = false;
+      break;
+    }
+  }
+  if (same && currentCount === nextCount) return;
   current = next;
   notifyListeners();
 }
@@ -77,8 +87,7 @@ export function subscribeExperimentSwitches(listener: () => void): () => void {
   listeners.add(listener);
   listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
-    listenersSnapshot = null;
+    if (listeners.delete(listener)) listenersSnapshot = null;
   };
 }
 

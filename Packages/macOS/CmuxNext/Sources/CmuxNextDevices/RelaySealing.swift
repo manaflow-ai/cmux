@@ -103,13 +103,18 @@ public struct RelaySealing: Sendable {
         return (username, Data(mac).base64EncodedString(), expires)
     }
 
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
     /// A device's name as a TURN username label: lowercase ASCII letters,
     /// digits and single dashes (apostrophes dropped, diacritics folded), at
     /// most 32 characters; the first 8 of the device id when nothing is left,
     /// and `device` when there is no id either. Never empty.
     public static func relayLabel(deviceName: String, deviceID: String) -> String {
+        if let fast = fastRelayNameLabel(deviceName) {
+            return fast.isEmpty ? fastDeviceIDLabel(deviceID) : fast
+        }
         let folded = deviceName.replacingOccurrences(of: "\u{2019}", with: "").replacingOccurrences(of: "'", with: "")
-            .folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: Self.posixLocale)
             .lowercased()
         var label = ""
         for scalar in folded.unicodeScalars {
@@ -122,6 +127,72 @@ public struct RelaySealing: Sendable {
         label = String(label.prefix(32))
         while label.hasSuffix("-") { label.removeLast() }
         if !label.isEmpty { return label }
+        return fastDeviceIDLabel(deviceID)
+    }
+
+    /// Single-pass UTF-8 fast path for ASCII + U+2019 curly apostrophe device names (e.g. "Leo’s MacBook Pro").
+    /// Returns `nil` when any other non-ASCII byte is present so ICU diacritic/width folding handles it.
+    private static func fastRelayNameLabel(_ deviceName: String) -> String? {
+        var copy = deviceName
+        return copy.withUTF8 { buf in
+            let n = buf.count
+            return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 32) { out in
+                var count = 0
+                var i = 0
+                while i < n {
+                    let b = buf[i]
+                    if b == 0x27 { // ASCII apostrophe
+                        i += 1
+                        continue
+                    }
+                    if b == 0xE2, i + 2 < n, buf[i + 1] == 0x80, buf[i + 2] == 0x99 { // U+2019 curly apostrophe
+                        i += 3
+                        continue
+                    }
+                    if b >= 0x80 { return nil }
+                    if count < 32 {
+                        if b >= 0x41 && b <= 0x5A {
+                            out[count] = b | 0x20
+                            count += 1
+                        } else if (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) {
+                            out[count] = b
+                            count += 1
+                        } else if count > 0 && out[count - 1] != 0x2D {
+                            out[count] = 0x2D
+                            count += 1
+                        }
+                    }
+                    i += 1
+                }
+                while count > 0 && out[count - 1] == 0x2D { count -= 1 }
+                if count == 0 { return "" }
+                return String(decoding: UnsafeBufferPointer(start: out.baseAddress, count: count), as: UTF8.self)
+            }
+        }
+    }
+
+    private static func fastDeviceIDLabel(_ deviceID: String) -> String {
+        var copy = deviceID
+        let fast: String? = copy.withUTF8 { buf in
+            withUnsafeTemporaryAllocation(of: UInt8.self, capacity: 8) { out in
+                var count = 0
+                for b in buf {
+                    if b >= 0x80 { return nil }
+                    if count < 8 {
+                        if b >= 0x41 && b <= 0x5A {
+                            out[count] = b | 0x20
+                            count += 1
+                        } else if (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) {
+                            out[count] = b
+                            count += 1
+                        }
+                    }
+                }
+                if count == 0 { return "device" }
+                return String(decoding: UnsafeBufferPointer(start: out.baseAddress, count: count), as: UTF8.self)
+            }
+        }
+        if let fast { return fast }
         let id = deviceID.lowercased().unicodeScalars.filter { ("a" ... "z").contains($0) || ("0" ... "9").contains($0) }
         return id.isEmpty ? "device" : String(String(id).prefix(8))
     }

@@ -4,6 +4,7 @@
 // create popover, the inline editor, the keyboard's current message and a short notice.
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Strings } from "../shared/i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AttachmentContext } from "./AttachmentViews";
 import { AvatarContext } from "./avatars";
 import { Avatar, ChannelMark, PicturesContext } from "./Avatar";
@@ -340,10 +341,35 @@ export function HomeChannelsPage({
     setEditing(undefined);
     void store.openThread(root);
   };
-  const focusComposer = (scope: string) =>
-    window.requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`${scope} [contenteditable="true"], ${scope} textarea`)?.focus(),
-    );
+  const focusComposerFrame = useRef<number | null>(null);
+  const focusComposerStopVis = useRef<(() => void) | null>(null);
+  const cancelFocusComposer = () => {
+    if (focusComposerFrame.current !== null) {
+      window.cancelAnimationFrame(focusComposerFrame.current);
+      focusComposerFrame.current = null;
+    }
+    focusComposerStopVis.current?.();
+    focusComposerStopVis.current = null;
+  };
+  useEffect(() => cancelFocusComposer, []);
+  const focusComposer = (scope: string) => {
+    cancelFocusComposer();
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (isPageHidden(doc)) return;
+    if (doc && typeof doc.addEventListener === "function") {
+      focusComposerStopVis.current = onPageVisibilityChange((hidden) => {
+        if (hidden) cancelFocusComposer();
+      }, doc);
+    }
+    focusComposerFrame.current = window.requestAnimationFrame(() => {
+      focusComposerFrame.current = null;
+      focusComposerStopVis.current?.();
+      focusComposerStopVis.current = null;
+      if (!isPageHidden(doc)) {
+        document.querySelector<HTMLElement>(`${scope} [contenteditable="true"], ${scope} textarea`)?.focus();
+      }
+    });
+  };
   /** Resolves or reopens a thread on its owner (`thread.update`); the root's event shows it. */
   const toggleStatus = (rootId: string) => {
     const root = threadSource.find((m) => m.id === rootId) ?? shown.find((m) => m.id === rootId);
