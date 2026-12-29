@@ -146,7 +146,7 @@ fn place_chat_without_repo_manifest_falls_back_to_default() {
     let v = super::place_chat_decision_with_peers(
         &params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
     assert_eq!(v["placement"], json!({"at": "here"}));
@@ -167,7 +167,7 @@ fn place_chat_malformed_repo_manifest_fails_open_to_default() {
     let v = super::place_chat_decision_with_peers(
         &params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
     assert_eq!(v["placement"], json!({"at": "here"}));
@@ -191,14 +191,14 @@ fn place_chat_prefer_remote_routes_to_healthy_peer_when_local_is_idle_or_unknown
         let v = super::place_chat_decision_with_peers(
             &params,
             local_budget,
-            &[healthy_peer("cmux26", 1)],
+            &[healthy_peer("devbox-2", 1)],
             None,
         );
-        assert_eq!(v["placement"], json!({"at": "there", "place": "cmux26"}));
+        assert_eq!(v["placement"], json!({"at": "there", "place": "devbox-2"}));
         assert_eq!(v["reason"], json!({"code": "repo_manifest", "prefer": "remote"}));
         assert_eq!(v["targets"], 2);
         let why = v["why"].as_str().unwrap();
-        assert!(why.contains(".cmux/setup.json") && why.contains("cmux26"), "{why}");
+        assert!(why.contains(".cmux/setup.json") && why.contains("devbox-2"), "{why}");
     }
 
     // With no connected peer, `prefer: "remote"` still uses a healthy Cloud target.
@@ -251,10 +251,10 @@ fn place_chat_prefer_devbox_and_cloud_distinguish_target_kinds() {
     let with_peer = super::place_chat_decision_with_peers(
         &devbox_params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
-    assert_eq!(with_peer["placement"], json!({"at": "there", "place": "cmux26"}));
+    assert_eq!(with_peer["placement"], json!({"at": "there", "place": "devbox-2"}));
     assert_eq!(with_peer["reason"], json!({"code": "repo_manifest", "prefer": "devbox"}));
 
     // Without a devbox peer (and without localGitFetchRestricted), falls back to default when idle.
@@ -274,7 +274,7 @@ fn place_chat_prefer_devbox_and_cloud_distinguish_target_kinds() {
     let picked_cloud = super::place_chat_decision_with_peers(
         &cloud_params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
     assert_eq!(picked_cloud["placement"], json!({"at": "there", "place": "cloud"}));
@@ -296,10 +296,10 @@ fn place_chat_local_git_fetch_restricted_steers_off_local() {
     let peer = super::place_chat_decision_with_peers(
         &params,
         within(),
-        &[healthy_peer("cmux26", 2)],
+        &[healthy_peer("devbox-2", 2)],
         None,
     );
-    assert_eq!(peer["placement"], json!({"at": "there", "place": "cmux26"}));
+    assert_eq!(peer["placement"], json!({"at": "there", "place": "devbox-2"}));
     assert_eq!(peer["reason"], json!({"code": "repo_manifest", "localGitFetchRestricted": true}));
     assert!(peer["why"].as_str().unwrap().contains("local git fetch"));
 
@@ -336,8 +336,12 @@ fn place_chat_prefer_local_keeps_chat_here_even_over_budget() {
         "cwd": repo.path().to_str().unwrap(),
         "targets": [{"place": "cloud", "headroom": "room"}]
     });
-    let v =
-        super::place_chat_decision_with_peers(&params, over(), &[healthy_peer("cmux26", 0)], None);
+    let v = super::place_chat_decision_with_peers(
+        &params,
+        over(),
+        &[healthy_peer("devbox-2", 0)],
+        None,
+    );
     assert_eq!(v["placement"], json!({"at": "here"}));
     assert_eq!(v["reason"], json!({"code": "repo_manifest", "prefer": "local"}));
     assert_eq!(v["why"], "repo .cmux/setup.json prefers local");
@@ -360,7 +364,7 @@ fn place_chat_explicit_where_overrides_repo_manifest() {
     let here_v = super::place_chat_decision_with_peers(
         &here_params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
     assert_eq!(here_v["placement"], json!({"at": "here"}));
@@ -373,7 +377,7 @@ fn place_chat_explicit_where_overrides_repo_manifest() {
     let cloud_v = super::place_chat_decision_with_peers(
         &cloud_params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
     assert_eq!(cloud_v["placement"], json!({"at": "there", "place": "cloud"}));
@@ -399,10 +403,10 @@ fn place_chat_walks_up_from_subdir_to_repo_root() {
     let v = super::place_chat_decision_with_peers(
         &params,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
-    assert_eq!(v["placement"], json!({"at": "there", "place": "cmux26"}));
+    assert_eq!(v["placement"], json!({"at": "there", "place": "devbox-2"}));
     assert_eq!(
         v["reason"],
         json!({"code": "repo_manifest", "prefer": "devbox", "localGitFetchRestricted": true})
@@ -420,27 +424,27 @@ fn place_chat_ranks_healthy_peers_and_respects_caller_headroom_and_registry_hold
         "targets": []
     });
     let peers =
-        vec![healthy_peer("cmux27", 4), healthy_peer("cmux26", 1), healthy_peer("cmux25", 1)];
+        vec![healthy_peer("devbox-3", 4), healthy_peer("devbox-2", 1), healthy_peer("devbox-1", 1)];
 
     // Without default_machine, fewest live sessions then alphabetical name wins.
     let least_busy = super::place_chat_decision_with_peers(&params, within(), &peers, None);
-    assert_eq!(least_busy["placement"], json!({"at": "there", "place": "cmux25"}));
+    assert_eq!(least_busy["placement"], json!({"at": "there", "place": "devbox-1"}));
 
     // Configured default_machine takes priority among healthy peers.
     let with_default =
-        super::place_chat_decision_with_peers(&params, within(), &peers, Some("cmux27"));
-    assert_eq!(with_default["placement"], json!({"at": "there", "place": "cmux27"}));
+        super::place_chat_decision_with_peers(&params, within(), &peers, Some("devbox-3"));
+    assert_eq!(with_default["placement"], json!({"at": "there", "place": "devbox-3"}));
 
-    // Caller marking cmux26 as stale prevents peer row from overriding that headroom.
+    // Caller marking devbox-2 as stale prevents peer row from overriding that headroom.
     let stale_caller = json!({
         "where": "auto",
         "cwd": repo.path().to_str().unwrap(),
-        "targets": [{"place": "cmux26", "headroom": "stale"}]
+        "targets": [{"place": "devbox-2", "headroom": "stale"}]
     });
     let v = super::place_chat_decision_with_peers(
         &stale_caller,
         within(),
-        &[healthy_peer("cmux26", 0)],
+        &[healthy_peer("devbox-2", 0)],
         None,
     );
     assert_eq!(v["placement"], json!({"at": "here"}));
@@ -453,16 +457,16 @@ fn place_chat_ranks_healthy_peers_and_respects_caller_headroom_and_registry_hold
     };
     let registry = json!({
         "machines": {
-            "cmux26": {"hold": "maintenance"}
+            "devbox-2": {"hold": "maintenance"}
         }
     });
     let held = super::place_chat_decision_with_hint(
         &params,
         within(),
-        &[healthy_peer("cmux26", 0), healthy_peer("cmux27", 2)],
-        Some("cmux26"),
+        &[healthy_peer("devbox-2", 0), healthy_peer("devbox-3", 2)],
+        Some("devbox-2"),
         Some(&hint),
         Some(&registry),
     );
-    assert_eq!(held["placement"], json!({"at": "there", "place": "cmux27"}));
+    assert_eq!(held["placement"], json!({"at": "there", "place": "devbox-3"}));
 }

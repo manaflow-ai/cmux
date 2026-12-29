@@ -26,10 +26,8 @@ use std::fs::File;
 use std::io::Read as _;
 use std::path::Path;
 
-/// Repo-relative folder holding cmux repository manifests.
-pub const SETUP_REL_DIR: &str = ".cmux";
-/// Setup manifest file name under [`SETUP_REL_DIR`].
-pub const SETUP_FILE_NAME: &str = "setup.json";
+/// Repo-relative path to the cmux repository setup manifest.
+pub const SETUP_MANIFEST_REL_PATH: &str = ".cmux/setup.json";
 /// Maximum ancestor directories walked from `cwd` toward the repository root.
 pub const MAX_WALK_DEPTH: usize = 32;
 /// Maximum manifest size read from disk (64 KiB).
@@ -162,15 +160,15 @@ pub(crate) fn load_for_cwd_with_home(cwd: &Path, home: Option<&Path>) -> Option<
 /// `Some(Some(hint))` when a valid hint was parsed, and `Some(None)` when `.cmux` or
 /// `.cmux/setup.json` was present but rejected or carried no hint (caller stops walking).
 fn read_manifest_in_dir(dir: &Path) -> Option<Option<RepoPlacementHint>> {
-    let cmux_dir = dir.join(SETUP_REL_DIR);
-    let cmux_meta = std::fs::symlink_metadata(&cmux_dir).ok()?;
+    let setup_path = dir.join(SETUP_MANIFEST_REL_PATH);
+    let cmux_dir = setup_path.parent()?;
+    let cmux_meta = std::fs::symlink_metadata(cmux_dir).ok()?;
     if cmux_meta.file_type().is_symlink() {
         return Some(None);
     }
     if !cmux_meta.file_type().is_dir() {
         return None;
     }
-    let setup_path = cmux_dir.join(SETUP_FILE_NAME);
     let file_meta = std::fs::symlink_metadata(&setup_path).ok()?;
     if file_meta.file_type().is_symlink() || !file_meta.file_type().is_file() {
         return Some(None);
