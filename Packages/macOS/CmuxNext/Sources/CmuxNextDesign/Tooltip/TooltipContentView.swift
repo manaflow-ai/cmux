@@ -65,7 +65,9 @@ final class TooltipContentView: NSView {
 
     /// The first line of `value`, trimmed: a tooltip is one line, so a second never shows.
     static func firstLine(_ value: String) -> String {
-        value.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        let trimmedStart = value.drop(while: \.isNewline)
+        guard !trimmedStart.isEmpty else { return "" }
+        return trimmedStart.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
     }
 
     /// The keys' size (their glyphs' natural size), zero without them.

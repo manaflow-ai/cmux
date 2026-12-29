@@ -18,7 +18,7 @@ public struct HomeChiefComputer: Equatable, Sendable {
     }
 
     /// The owner's answer of `GET v1/chiefs/<agent>/computer`.
-    public struct Status: Equatable, Sendable {
+    public nonisolated struct Status: Equatable, Sendable {
         /// The Chief has set up a computer at least once.
         public var used: Bool
         /// The computer now (its sandbox id and Freestyle state); nil when it has none.

@@ -31,7 +31,7 @@ extension AgentPaneGitPullRequest {
         let branch = symbolic.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard symbolic.status == 0, !branch.isEmpty else { return nil }
         let listed = await git(["remote"])
-        let remotes = listed.text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let remotes = await Self.parseRemotes(listed.text)
         var base: String?
         for remote in remotes {
             if await configValue("remote.\(remote).gh-resolved", git: git) == "base" {
@@ -95,7 +95,7 @@ extension AgentPaneGitPullRequest {
         }
         let repo = await github(["op": "get", "repo": place.repository, "path": ""])
         guard let object = repo.object, let url = object["html_url"] as? String, let defaultBranch = object["default_branch"] as? String,
-              let shaped = try? JSONSerialization.data(withJSONObject: ["url": url, "defaultBranchRef": ["name": defaultBranch]]),
+              let shaped = JSONCoders.jsonData(foundation: ["url": url, "defaultBranchRef": ["name": defaultBranch]]),
               let form = await formURL(branch: branch, base: target, repo: String(decoding: shaped, as: UTF8.self), git: git),
               let link = URL(string: form) else {
             return .refused(repo.ok ? mergeChangedMessage : repo.refusal)
@@ -105,6 +105,10 @@ extension AgentPaneGitPullRequest {
     }
 
     /// Opens `link` off the main thread; whether it opened.
+    @concurrent nonisolated private static func parseRemotes(_ text: String) async -> [String] {
+        text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
     @MainActor private static func openInBrowser(_ link: URL) async -> Bool {
         await withCheckedContinuation { done in NSWorkspace.shared.openInBackground(link) { done.resume(returning: $0) } }
     }
