@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
+import CmuxNextApps
 import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextHome
@@ -348,6 +349,96 @@ import WebKit
         phone.frame = NSRect(x: 8, y: 8, width: 80, height: 80)
         fixture.plain.addSubview(phone)
         #expect(ScreenshotMask.read(fixture.window, rules: .app).regions.contains(phone.convert(phone.bounds, to: nil)))
+    }
+
+    /// The mask lets through only the exact views a capture shows (an agent's own dev pane, ``AppPaneCapture``):
+    /// the same app mounted in another tab, and a native scene host, stay covered.
+    @Test func showingLetsThroughOnlyTheNamedPaneViews() throws {
+        let descriptor = PageDescriptor(id: "local.custom-pane", resource: "files", namespaces: []) // a bundled page's files stand in for the app's
+        let ownedWeb = try #require(PageWebView(descriptor: descriptor, routes: []))
+        let otherWeb = try #require(PageWebView(descriptor: descriptor, routes: []))
+        defer { ownedWeb.close(); otherWeb.close() }
+        let ownedPage = InternalPageView(key: "owned", page: InternalPageID(rawValue: "app:local/custom-pane"), content: ownedWeb)
+        let rules = ScreenshotMask.Rules.app.showing([ObjectIdentifier(ownedPage), ObjectIdentifier(ownedWeb)])
+        #expect(ScreenshotMask.Rules.app.covers(ownedWeb), "an app's web pane is masked by default")
+        #expect(!rules.covers(ownedWeb), "the shown pane's page is visible")
+        #expect(rules.covers(otherWeb), "another tab of the same app stays masked")
+
+        let ownedNative = AppSceneHostingView(model: AppSceneModel(), bundleDirectory: nil)
+        let otherNative = AppSceneHostingView(model: AppSceneModel(), bundleDirectory: nil)
+        let nativePage = InternalPageView(key: "native", page: InternalPageID(rawValue: "app:local/custom-pane"), content: ownedNative)
+        let nativeRules = ScreenshotMask.Rules.app.showing([ObjectIdentifier(nativePage), ObjectIdentifier(ownedNative)])
+        #expect(ScreenshotMask.covers(nativePage), "an app's native pane is masked by default")
+        #expect(ScreenshotMask.covers(otherNative), "an unshown native scene stays masked")
+        #expect(!nativeRules.covers(nativePage) && !nativeRules.covers(ownedNative), "the shown native pane is visible")
+    }
+
+    private func appRecord(_ id: String, source: AppSource) throws -> AppRecord {
+        let manifest = try #require(AppManifest(json: ["id": .string(id), "manifestVersion": 2, "version": "1.0.0"]))
+        return AppRecord(manifest: manifest, tier: .unverified, installed: true, source: source)
+    }
+
+    private func caller(_ session: String?) -> ActionInvocation {
+        var invocation = ActionInvocation(origin: .cli)
+        invocation.callerAgentSession = session
+        return invocation
+    }
+
+    /// Only a local development app's pane (`cmux ext dev`, `local/<name>`) that the same caller opened
+    /// shows. A store, bundled or default app the agent opens stays masked: it may show accounts,
+    /// mail or Chief data through its grants (verifier, pane-shot finding 2).
+    @Test func onlyACallersOwnDevAppPaneShows() throws {
+        var owners = AppPaneCaptureOwnership()
+        let dev = try appRecord("local/custom-pane", source: .local)
+        let agent = caller("agent-1"), other = caller("agent-2"), nobody = caller(nil)
+        #expect(owners.hidden(dev, from: agent) == .notOpenedByCaller)
+        owners.claim(appID: dev.id, for: agent)
+        #expect(owners.hidden(dev, from: agent) == nil, "the caller's own dev pane shows")
+        #expect(owners.hidden(dev, from: other) == .notOpenedByCaller, "another session's capture keeps it masked")
+        owners.claim(appID: dev.id, for: nobody)
+        #expect(owners.hidden(dev, from: nobody) == .noCaller, "a run naming no caller owns nothing")
+
+        for source in [AppSource.user, .bundled, .default] {
+            let installed = try appRecord("acme/mail", source: source)
+            owners.claim(appID: installed.id, for: agent)
+            #expect(owners.hidden(installed, from: agent) == .notDevApp, "an installed \(source) app opened by the agent stays masked")
+        }
+        #expect(owners.hidden(nil, from: agent) == .notDevApp, "an app no longer installed stays masked")
+    }
+
+    /// A pane the person had open before the agent's `cmux app open` is claimed all the same (the claim is
+    /// by app, not by a view the open made), and a pane that stays grey is named with why
+    /// (`masked_app_panes`), so the agent never reads its own pane's mask as a blank pane (finding 3).
+    @Test func anAlreadyOpenPaneIsClaimedAndAGreyOneSaysWhy() throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let devContent = NSView(), storeContent = NSView()
+        let devPane = InternalPageView(key: "dev", page: InternalPageID(rawValue: "app:local/custom-pane"), content: devContent)
+        let storePane = InternalPageView(key: "store", page: InternalPageID(rawValue: "app:acme/mail"), content: storeContent)
+        devPane.frame = NSRect(x: 0, y: 0, width: 200, height: 200)
+        storePane.frame = NSRect(x: 200, y: 0, width: 200, height: 200)
+        root.addSubview(devPane)
+        root.addSubview(storePane)
+
+        var owners = AppPaneCaptureOwnership()
+        let records = [try appRecord("local/custom-pane", source: .local), try appRecord("acme/mail", source: .user)]
+        let agent = caller("agent-1")
+        func capture(crop: NSRect? = nil) -> AppPaneCapture {
+            AppPaneCapture(window, crop: crop, pane: AppPanePage.pane(of:)) { id in owners.hidden(records.first { $0.id == id }, from: agent) }
+        }
+
+        // Open before the agent asked: grey, and the result says so.
+        #expect(capture().shown.isEmpty)
+        #expect(capture().masked == [.init(app: "acme/mail", why: .notDevApp), .init(app: "local/custom-pane", why: .notOpenedByCaller)])
+        // The agent's `app open` of the already open pane claims it.
+        owners.claim(appID: "local/custom-pane", for: agent)
+        #expect(capture().shown == [ObjectIdentifier(devPane), ObjectIdentifier(devContent)])
+        #expect(capture().masked == [.init(app: "acme/mail", why: .notDevApp)])
+        #expect(capture().field == .array([.object(["app": .string("acme/mail"), "why": .string("not-dev-app")])]))
+        // A crop names only the grey panes it holds.
+        #expect(capture(crop: NSRect(x: 0, y: 0, width: 100, height: 100)).masked.isEmpty)
     }
 
     /// An area that moves between two readings may have shown its pixels between the two frames,

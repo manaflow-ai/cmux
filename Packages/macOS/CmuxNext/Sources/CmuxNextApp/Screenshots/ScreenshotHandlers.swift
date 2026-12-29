@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextApps
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -32,7 +33,8 @@ import Foundation
 /// (``AppWindowImage/maskedCapture(_:)``, ``ScreenshotMask``), and `masked`,
 /// how many areas the image covers, with `masked_areas`, what the grey areas in
 /// the image are (`home`, `chat`, `browser`, ...: ``ScreenshotMask/areaName(_:)``),
-/// so an agent never reads a privacy mask as a blank pane. Page pixels reach automation
+/// so an agent never reads a privacy mask as a blank pane, and `masked_app_panes`, each app pane
+/// left grey with why (``AppPaneCapture``: only a local development app its caller opened shows). Page pixels reach automation
 /// only through the browser host's guarded capture (`cmux browser page
 /// screenshot`), so a browser tab no window shows is refused to it.
 enum ScreenshotHandlers {
@@ -110,7 +112,8 @@ enum ScreenshotHandlers {
         let image: CGImage
         let scale: Double
         let method: String
-        var masked: Int?
+        /// How many areas it masks, and the app panes it leaves grey and why (``AppPaneCapture/field``); nil: a person's raw capture.
+        var masked: Int?, maskedAppPanes: ActionResultValue?
         /// What the image's masked areas are, each name once, sorted (nil: a person's raw capture).
         var maskedAreas: [String]?
 
@@ -120,7 +123,7 @@ enum ScreenshotHandlers {
             var result: [String: ActionResultValue] = [
                 "width": .int(image.width), "height": .int(image.height), "scale": .double(scale), "method": .string(method),
             ]
-            if let masked { result["masked"] = .int(masked) }
+            if let masked { result["masked"] = .int(masked); result["masked_app_panes"] = maskedAppPanes }
             if let maskedAreas { result["masked_areas"] = .array(maskedAreas.map { .string($0) }) }
             return result
         }
@@ -130,8 +133,10 @@ enum ScreenshotHandlers {
     /// masked for any other (``ActionInvocation/isPersonsOwnRun``).
     static func shown(_ window: NSWindow, crop view: NSView?, for invocation: ActionInvocation, services: AppServices) async throws -> Capture {
         let shot: (image: CGImage, masked: Int?, areas: [ScreenshotMask.Area]?)
-        if !invocation.isPersonsOwnRun {
-            let result = try await AppWindowImage.maskedCapture(window)
+        // An agent's own local development app pane shows; every other app pane stays grey, named with why.
+        let panes = invocation.isPersonsOwnRun ? nil : AppPaneCapture(window, crop: view.map { $0.convert($0.bounds, to: nil) }, pane: AppPanePage.pane(of:)) { [apps = services.apps] in apps.appPaneOwners.hidden(apps.client.app($0), from: invocation) }
+        if let panes {
+            let result = try await AppWindowImage.maskedCapture(window, showing: panes.shown)
             shot = (result.image, result.masked, result.areas)
         } else {
             shot = (try await AppWindowImage(services: services).capture(window), nil, nil)
@@ -140,7 +145,8 @@ enum ScreenshotHandlers {
         let size = window.frame.size
         let scale = size.width > 0 ? Double(full.width) / size.width : Double(window.backingScaleFactor)
         guard let view else {
-            return Capture(image: full, scale: scale, method: "window", masked: count, maskedAreas: shot.areas.map { ScreenshotMask.Area.names($0, in: nil) })
+            return Capture(image: full, scale: scale, method: "window", masked: count, maskedAppPanes: panes?.field,
+                           maskedAreas: shot.areas.map { ScreenshotMask.Area.names($0, in: nil) })
         }
         // The view may have left the window while the capture ran.
         let rect = view.convert(view.bounds, to: nil)
@@ -148,7 +154,8 @@ enum ScreenshotHandlers {
               let cropped = full.cropped(toWindowRect: rect, windowSize: size) else {
             throw ActionWorkFailure(code: unavailableCode, reason: ScreenshotStrings.outsideWindow)
         }
-        return Capture(image: cropped, scale: scale, method: "window", masked: count, maskedAreas: shot.areas.map { ScreenshotMask.Area.names($0, in: rect) })
+        return Capture(image: cropped, scale: scale, method: "window", masked: count, maskedAppPanes: panes?.field,
+                       maskedAreas: shot.areas.map { ScreenshotMask.Area.names($0, in: rect) })
     }
 
     /// A browser tab no window shows, rendered by its engine in the

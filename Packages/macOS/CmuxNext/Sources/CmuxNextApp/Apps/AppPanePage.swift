@@ -17,7 +17,12 @@ final class AppPanePage: InternalPageProvider {
         self.apps = apps
     }
 
-    static func pageID(_ appID: String) -> InternalPageID { InternalPageID(rawValue: "app:" + appID) }
+    static func pageID(_ appID: String) -> InternalPageID { InternalPageID(rawValue: AppPaneCapture.pagePrefix + appID) }
+
+    /// The app id and content of `view` when it is an app page tab (``AppPaneCapture``), else nil.
+    static func pane(of view: NSView) -> (app: String, content: NSView)? {
+        (view as? InternalPageView).flatMap { tab in AppPaneCapture.appID(ofPage: tab.page.rawValue).map { ($0, tab.content) } }
+    }
 
     var page: InternalPageID { Self.pageID(appID) }
     var title: String { app?.manifest.name.resolved() ?? appID }

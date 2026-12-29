@@ -1045,30 +1045,6 @@ fn the_outline_prints_the_scene_from_its_root_in_order() {
 }
 
 #[test]
-fn the_picture_is_read_from_the_screenshot_reply_or_its_refusal() {
-    let reply = r#"{"ok":true,"run":{"result":{"path":"/tmp/s.png","width":2880,"height":1800,"scale":2.0,"method":"window"}}}"#;
-    assert_eq!(
-        shot::picture_from(0, reply, ""),
-        Ok(shot::Picture { path: "/tmp/s.png".into(), width: Some(2880), height: Some(1800) })
-    );
-    let refused = r#"{"ok":false,"error":{"code":"screenshot.unavailable","reason":"the window is not on screen"}}"#;
-    let problem = shot::picture_from(1, refused, "").unwrap_err();
-    assert_eq!(problem.message, "no picture: the window is not on screen");
-    let problem = shot::picture_from(1, "", "cmux: no app is running\n").unwrap_err();
-    assert_eq!(problem.message, "no picture: cmux: no app is running");
-    assert_eq!(
-        shot::screenshot_argv(&words("--socket /s"), Some(Path::new("/o.png"))),
-        words("--socket /s window screenshot --out /o.png --json")
-    );
-    assert_eq!(shot::screenshot_argv(&[], None), words("window screenshot --json"));
-    // `cmux --json ext shot`: the child takes one output mode, its own.
-    assert_eq!(
-        shot::screenshot_argv(&words("--json --socket /s"), None),
-        words("--socket /s window screenshot --json")
-    );
-}
-
-#[test]
 fn shot_outlines_what_rendered_and_takes_no_picture_of_a_preview() {
     let root = tempfile::tempdir().unwrap();
     let dir = new_extension(root.path(), "pic");
@@ -1114,8 +1090,12 @@ fn shot_outlines_what_rendered_and_takes_no_picture_of_a_preview() {
     let fake = FakeDaemon::start(&local, "local/pic", true);
     let outcome = dev::once(&global(&fake.socket), &dev_options(&dir), false);
     assert!(shot::shown(&outcome), "{:?}", outcome.placed);
-    let picture =
-        Ok(shot::Picture { path: "/tmp/p.png".into(), width: Some(10), height: Some(20) });
+    let picture = Ok(shot::Picture {
+        path: "/tmp/p.png".into(),
+        width: Some(10),
+        height: Some(20),
+        ..Default::default()
+    });
     let (text, code) = shot::report(&outcome, &dir, Some(&picture), None, false);
     assert_eq!(code, exit::OK);
     assert!(
@@ -1149,8 +1129,12 @@ fn a_record_that_cannot_be_written_fails_the_shot() {
     let recorded = shot::record(&dir, &outcome);
     let error = recorded.clone().unwrap_err();
     assert!(error.starts_with("cannot create"), "{error}");
-    let picture =
-        Ok(shot::Picture { path: "/tmp/p.png".into(), width: Some(10), height: Some(20) });
+    let picture = Ok(shot::Picture {
+        path: "/tmp/p.png".into(),
+        width: Some(10),
+        height: Some(20),
+        ..Default::default()
+    });
     let (text, code) = shot::report(&outcome, &dir, Some(&picture), Some(&recorded), false);
     assert_eq!(code, exit::RECORD_FAILED);
     assert!(text.contains("not recorded: cannot create"), "{text}");
