@@ -936,9 +936,20 @@ def swift_files(root: str) -> list[str]:
 
 def _usable_cpus() -> int:
     try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:
-        return os.cpu_count() or 1
+        _ci_dir = os.path.dirname(os.path.abspath(__file__))
+        if _ci_dir not in sys.path:
+            sys.path.insert(0, _ci_dir)
+        from ci_process_tree import usable_cpus as _slot_usable_cpus
+        cpus = _slot_usable_cpus()
+    except ImportError:
+        try:
+            cpus = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            cpus = os.cpu_count() or 1
+    raw = (os.environ.get("CMUX_CI_CPU_BUDGET") or "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        cpus = min(cpus, int(raw))
+    return max(1, cpus)
 
 
 # Fork-pool shared read-only state (set right before fork, cleared in finally).
@@ -1146,3 +1157,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

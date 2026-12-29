@@ -176,6 +176,15 @@ class UnderBash3(unittest.TestCase):
             self.assertIn(f"::error file={p3},line=3::", r.stderr)
             self.assertNotIn(str(p2), r.stderr)
 
+    def test_worker_count_respects_cmux_ci_cpu_budget(self):
+        from unittest import mock
+        sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import bash32_comsub_check
+        with mock.patch.dict(os.environ, {"CMUX_PARSE_JOBS": "", "CMUX_CI_CPU_BUDGET": "3"}):
+            self.assertLessEqual(bash32_comsub_check._worker_count(), 3)
+            self.assertGreaterEqual(bash32_comsub_check._worker_count(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
+

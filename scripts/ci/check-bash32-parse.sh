@@ -352,7 +352,10 @@ AWK
   : >"$work/bash4"
   if [ -s "$work/check" ]; then
     n_files="$(wc -l <"$work/check" | tr -d ' ')"
-    n_jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
+    n_jobs="$(python3 -I "$SELF_DIR/ci_process_tree.py" 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)"
+    if [[ "${CMUX_CI_CPU_BUDGET:-}" =~ ^[1-9][0-9]*$ ]] && [ "$CMUX_CI_CPU_BUDGET" -lt "$n_jobs" ]; then
+      n_jobs="$CMUX_CI_CPU_BUDGET"
+    fi
     [ "$n_jobs" -gt 8 ] && n_jobs=8
     if [ "$n_files" -ge 100 ] && [ "$n_jobs" -gt 1 ]; then
       chunk_lines=$(( (n_files + n_jobs - 1) / n_jobs ))
@@ -404,3 +407,4 @@ if [ "$checked" -eq 0 ]; then
   exit 1
 fi
 exit "$failed"
+
