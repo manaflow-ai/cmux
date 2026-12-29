@@ -21,6 +21,7 @@ import {
   type ReactNode,
 } from "react";
 import { lazyChunk } from "../../../lazyChunk";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { movedFrom, slidUnderStillPointer, trackPointerRest, type PointerPlace } from "../../../ui/scrollHover";
 import { useHoverCard, type HoverCard } from "./useHoverCard";
 import { useDescription } from "./useDescription";
@@ -31,43 +32,58 @@ let factsCard: FactsCardModule | undefined;
 let factsCardLoad: Promise<FactsCardModule> | undefined;
 
 /** Fetches the card's chunk once; resolves to it. */
+let stopDeferredIdle: (() => void) | undefined;
+let resolveDeferredIdle: (() => void) | undefined;
+let mountedTriggers = 0;
+function clearDeferredIdle(wakePending = true): void {
+  stopDeferredIdle?.();
+  const wake = resolveDeferredIdle;
+  stopDeferredIdle = resolveDeferredIdle = undefined;
+  if (wakePending) wake?.();
+}
+
 export const loadFactsCard = lazyChunk((): Promise<FactsCardModule> => {
+  clearDeferredIdle();
   factsCardLoad ??= import("./FactsCard").then(
     (module) => (factsCard = module),
-    (error: unknown) => {
-      // A failed fetch (a web update swapped the files) is tried again on the next ask.
-      factsCardLoad = undefined;
-      throw error;
-    },
+    (error: unknown) => ((factsCardLoad = undefined), Promise.reject(error)),
   );
   return factsCardLoad;
 });
 
 let idleLoad: Promise<FactsCardModule> | undefined;
-/** Fetches the card's chunk when the page is next idle (at most 2 s later), once. */
 function loadFactsCardWhenIdle(): Promise<FactsCardModule> {
   idleLoad ??= new Promise<void>((resolve) => {
-    if (typeof requestIdleCallback === "function") requestIdleCallback(() => resolve(), { timeout: 2000 });
-    else setTimeout(resolve, 0);
+    const schedule = () =>
+      typeof requestIdleCallback === "function"
+        ? requestIdleCallback(() => resolve(), { timeout: 2000 })
+        : setTimeout(resolve, 0);
+    if (!isPageHidden()) return void schedule();
+    stopDeferredIdle?.();
+    resolveDeferredIdle = resolve;
+    stopDeferredIdle = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopDeferredIdle?.();
+      stopDeferredIdle = resolveDeferredIdle = undefined;
+      schedule();
+    });
   })
     .then(loadFactsCard)
-    .catch((error: unknown) => {
-      idleLoad = undefined;
-      throw error;
-    });
+    .catch((error: unknown) => ((idleLoad = undefined), Promise.reject(error)));
   return idleLoad;
 }
 
-/** Starts the one idle preload without subscribing idle trigger rows to React state updates. */
 function scheduleIdleFactsCard(): void {
-  if (factsCard || idleLoad) return;
-  void loadFactsCardWhenIdle();
+  if (factsCard || idleLoad || stopDeferredIdle) return;
+  if (!isPageHidden()) return void loadFactsCardWhenIdle();
+  stopDeferredIdle = onPageVisibilityChange((hidden) => {
+    if (hidden) return;
+    clearDeferredIdle();
+    if (!factsCard && !idleLoad) void loadFactsCardWhenIdle();
+  });
 }
 
-/**
- * The card's module: at once when it is loaded; else loaded immediately when `wanted` (an active
- * card opened before the idle fetch finished).
- */
+/** The card's module: at once when loaded, or immediately when `wanted`. */
 function useFactsCard(wanted: boolean): FactsCardModule | undefined {
   const [module, setModule] = useState(factsCard);
   useEffect(() => {
@@ -88,11 +104,7 @@ type FactsActivation =
   | { mode: "focus"; target: HTMLElement }
   | { mode: "hover"; target: HTMLElement; point: { x: number; y: number } };
 
-/**
- * Lightweight trigger state for an idle `WithFacts` row: avoids allocating `HoverBridge`, wheel
- * listeners, or post-mount `setAnchor` state updates until the row actually receives hover intent
- * or keyboard focus.
- */
+/** Lightweight trigger state for an idle `WithFacts` row until hover intent or keyboard focus. */
 function useLazyFactsTrigger() {
   const anchorRef = useRef<HTMLElement | null>(null);
   const handlersRef = useRef<HoverCard["trigger"] | null>(null);
@@ -102,8 +114,15 @@ function useLazyFactsTrigger() {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
+    mountedTriggers += 1;
     trackPointerRest();
     scheduleIdleFactsCard();
+    return () => {
+      if ((mountedTriggers = Math.max(0, mountedTriggers - 1)) === 0 && stopDeferredIdle) {
+        clearDeferredIdle(false);
+        if (!factsCardLoad) idleLoad = undefined;
+      }
+    };
   }, []);
 
   const attachAnchor = useCallback((element: HTMLElement | null) => {
@@ -290,14 +309,17 @@ export interface FactsTrigger {
   onBlur?: () => void;
 }
 
+const EMPTY_FACTS: HoverFact[] = [];
+
 /** The facts that say something: a fact with no value is left out. */
 function shown(facts: readonly (HoverFact | false | null | undefined)[]): HoverFact[] {
+  if (facts.length === 0) return EMPTY_FACTS;
   const out: HoverFact[] = [];
   for (let i = 0; i < facts.length; i += 1) {
     const fact = facts[i];
     if (fact && typeof fact.value === "string" && fact.value.trim() !== "") out.push(fact);
   }
-  return out;
+  return out.length === 0 ? EMPTY_FACTS : out;
 }
 
 /** Its facts as one sentence for screen readers. */

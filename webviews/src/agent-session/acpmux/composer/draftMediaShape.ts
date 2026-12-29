@@ -1,8 +1,8 @@
 // A local draft's picture can arrive after its path. Reserve one box from its first paint while
 // resolving the path and sending independently. Only the renderer subscribes to this measurement.
 import { useSyncExternalStore } from "react";
-
 import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
+
 import { imageSize, thumbRatio } from "./imageWork";
 import { videoShapeOf } from "./videoShape";
 
@@ -69,46 +69,53 @@ export function draftShapeOf(file: File, video: boolean): LocalDraftShape {
       // placeholder boxes are incongruent ... and the chat attachment itself").
       if (video) return () => paints.delete(paint);
       // The sent image shows the full picture, so allow its short header read three frames to
-      // preserve that aspect. Hibernate the countdown while the tab is parked.
+      // preserve that aspect, pausing frame waits while the tab is hidden.
+      const doc = typeof document === "undefined" ? undefined : document;
       let frames = 3;
-      let frame = 0;
+      let frame: number | undefined;
       let active = true;
-      let stopVisibility: (() => void) | undefined;
       const cancelFrame = () => {
-        if (frame) {
+        if (frame !== undefined) {
           cancelAnimationFrame(frame);
-          frame = 0;
+          frame = undefined;
         }
       };
       const stopWatch = () => {
         if (!active) return;
         active = false;
+        cleanups.delete(stopWatch);
         cancelFrame();
-        stopVisibility?.();
-        stopVisibility = undefined;
+        stopVisibility();
       };
       const tick = () => {
-        frame = 0;
-        if (!active || ratio || isPageHidden()) return;
+        frame = undefined;
+        if (!active || ratio) {
+          stopWatch();
+          return;
+        }
+        if (isPageHidden(doc)) return;
         if (--frames) frame = requestAnimationFrame(tick);
         else {
           stopWatch();
           settle(undefined);
         }
       };
-      const start = () => {
-        if (!active || ratio || frame || isPageHidden()) return;
+      const arm = () => {
+        if (!active || ratio || frame !== undefined || isPageHidden(doc)) return;
         frame = requestAnimationFrame(tick);
       };
-      stopVisibility = onPageVisibilityChange((hidden) => {
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!active || ratio) {
+          stopWatch();
+          return;
+        }
         if (hidden) cancelFrame();
-        else start();
-      });
+        else arm();
+      }, doc);
       cleanups.add(stopWatch);
-      start();
+      arm();
       return () => {
         paints.delete(paint);
-        cleanups.delete(stopWatch);
         stopWatch();
       };
     },

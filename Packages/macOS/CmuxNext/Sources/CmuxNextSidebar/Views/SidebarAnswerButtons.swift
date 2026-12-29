@@ -45,12 +45,50 @@ final class SidebarAnswerButtons: NSView {
 /// One of ``SidebarAnswerButtons``: its title, then its key in the caption's ink, on a chip sized to
 /// its text. The pointer over it lifts the fill, a press darkens it (the sidebar's chrome fills).
 final class SidebarAnswerButton: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct InkKey: Equatable {
+        let title: ColorKey
+        let key: ColorKey
+    }
+
+    private struct MeasureCache {
+        let titleFont: NSFont?
+        let keyFont: NSFont?
+        let titleSize: NSSize
+        let keySize: NSSize
+    }
+
     var onPress: (() -> Void)?
     private let title = SidebarRowView.label(font: SidebarStyle.subtitleFont)
     private let keyLabel = SidebarRowView.label(font: Typography.caption)
     private let prominent: Bool
     private var hovering = false, pressing = false
     private var pointerHover: PointerHover?
+    private var cachedMeasure: MeasureCache?
+    private var appliedInkKey: InkKey?
+    var measureLabels: @MainActor (ChromeLabel, ChromeLabel) -> (title: NSSize, key: NSSize) = {
+        ($0.naturalSize, $1.naturalSize)
+    }
+    var onApplyInk: (@MainActor () -> Void)?
 
     init(title text: String, key: String, label: String, prominent: Bool) {
         self.prominent = prominent
@@ -64,8 +102,9 @@ final class SidebarAnswerButton: NSView {
         setAccessibilityLabel(label)
         setAccessibilityHelp(Strings.answerKeyHelp(key))
         pointerHover = PointerHover(self) { [weak self] hovering in
-            self?.hovering = hovering
-            self?.needsDisplay = true
+            guard let self, self.hovering != hovering else { return }
+            self.hovering = hovering
+            self.needsDisplay = true
         }
     }
 
@@ -74,9 +113,20 @@ final class SidebarAnswerButton: NSView {
 
     override var isFlipped: Bool { true }
 
+    private func measuredLabelSizes() -> (title: NSSize, key: NSSize) {
+        let titleFont = title.font
+        let keyFont = keyLabel.font
+        if let cached = cachedMeasure, cached.titleFont == titleFont, cached.keyFont == keyFont {
+            return (cached.titleSize, cached.keySize)
+        }
+        let measured = measureLabels(title, keyLabel)
+        cachedMeasure = MeasureCache(titleFont: titleFont, keyFont: keyFont, titleSize: measured.title, keySize: measured.key)
+        return measured
+    }
+
     /// The title and keycap with the side padding a quiet chip takes.
     var naturalSize: NSSize {
-        let t = title.naturalSize, k = keyLabel.naturalSize
+        let (t, k) = measuredLabelSizes()
         return NSSize(width: ceil(t.width) + Metrics.space1 + ceil(k.width) + 2 * Metrics.space2,
                       height: ceil(max(t.height, k.height)) + Metrics.space1)
     }
@@ -115,21 +165,39 @@ final class SidebarAnswerButton: NSView {
 
     override func layout() {
         super.layout()
-        let t = title.naturalSize, k = keyLabel.naturalSize
+        let (t, k) = measuredLabelSizes()
         title.frame = NSRect(x: Metrics.space2, y: (bounds.height - t.height) / 2, width: ceil(t.width), height: t.height)
         keyLabel.frame = NSRect(x: title.frame.maxX + Metrics.space1, y: (bounds.height - k.height) / 2,
                                 width: ceil(k.width), height: k.height)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
         performWithTheme {
-            title.setColor(prominent ? Palette.textPrimary : Palette.textSecondary)
-            keyLabel.setColor(Palette.textTertiary)
+            let titleColor = prominent ? Palette.textPrimary : Palette.textSecondary
+            let keyColor = Palette.textTertiary
+            let inkKey: InkKey?
+            if let tKey = ColorKey(titleColor, in: effectiveAppearance),
+               let kKey = ColorKey(keyColor, in: effectiveAppearance) {
+                inkKey = InkKey(title: tKey, key: kKey)
+            } else {
+                inkKey = nil
+            }
+            if inkKey == nil || appliedInkKey != inkKey {
+                title.setColor(titleColor)
+                keyLabel.setColor(keyColor)
+                appliedInkKey = inkKey
+                onApplyInk?()
+            }
             guard let layer else { return }
-            layer.cornerRadius = Metrics.buttonCornerRadius
-            layer.cornerCurve = .continuous
+            if layer.cornerRadius != Metrics.buttonCornerRadius { layer.cornerRadius = Metrics.buttonCornerRadius }
+            if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
             let rest = prominent ? Palette.badgeFill : nil
             let fill = pressing ? Palette.pressedFill
                 : hovering && DesignSettings.shared.showsHoverFills ? (rest == nil ? Palette.hoverFill : ChromeHover.raisedHoverFill) : rest

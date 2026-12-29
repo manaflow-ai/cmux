@@ -1,8 +1,4 @@
-import CmuxNextCompat
-import CmuxNextDaemon
-import CmuxNextDaemonService
-import CmuxNextTerminal
-import Foundation
+import CmuxNextCompat; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextTerminal; import Foundation
 
 /// Gives every daemon the app shows (``MachineRegistry/daemons``) the colors
 /// the app paints terminals with, so the daemon's answers to OSC 10/11/12
@@ -23,9 +19,7 @@ final class TerminalColorSync {
     ///   - machines: The daemons to keep in step.
     ///   - colors: The colors terminals are painted with now; nil while unknown.
     init(machines: MachineRegistry, colors: @escaping @MainActor () -> TerminalDefaultColors?) {
-        self.machines = machines
-        self.colors = colors
-        observeMachines()
+        self.machines = machines; self.colors = colors; observeMachines()
     }
 
     /// Sets the current colors on every daemon (each sends only a change).
@@ -45,9 +39,14 @@ final class TerminalColorSync {
 }
 
 extension TerminalDefaultColors {
-    /// The default colors of the applied Ghostty theme.
-    init(_ theme: GhosttyThemeColors) {
-        func hex(_ color: GhosttyThemeColors.RGB) -> String { String(format: "#%02x%02x%02x", color.r, color.g, color.b) }
-        self.init(foreground: hex(theme.foreground), background: hex(theme.background), cursor: theme.cursor.map(hex))
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+    private static func hex(_ c: GhosttyThemeColors.RGB) -> String {
+        String(unsafeUninitializedCapacity: 7) { b in
+            b[0] = 0x23; b[1] = hexDigits[Int(c.r &>> 4)]; b[2] = hexDigits[Int(c.r & 0x0F)]
+            b[3] = hexDigits[Int(c.g &>> 4)]; b[4] = hexDigits[Int(c.g & 0x0F)]; b[5] = hexDigits[Int(c.b &>> 4)]; b[6] = hexDigits[Int(c.b & 0x0F)]
+            return 7
+        }
     }
+    /// The default colors of the applied Ghostty theme.
+    init(_ theme: GhosttyThemeColors) { self.init(foreground: Self.hex(theme.foreground), background: Self.hex(theme.background), cursor: theme.cursor.map(Self.hex)) }
 }

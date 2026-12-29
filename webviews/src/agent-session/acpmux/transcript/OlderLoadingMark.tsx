@@ -5,6 +5,7 @@
 // #48720). The box stays, with its label, so the status is announced all along; only the spinner waits
 // for the reader. The shared spinner clock (ui/spinnerClock.ts) pins the phase, so it never jumps in.
 import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Spinner } from "../conversation/icons";
 
@@ -15,7 +16,32 @@ export function OlderLoadingMark({ label, style }: { label: string; style: CSSPr
   useEffect(() => {
     const element = box.current;
     if (!element || !hasIntersectionObserver(element)) return;
-    return observeElementIntersection(element, (entry) => setSeen(entry.isIntersecting));
+    const doc = element.ownerDocument;
+    let active = true;
+    let stopObserve: (() => void) | undefined;
+    const stopCurrent = () => {
+      stopObserve?.();
+      stopObserve = undefined;
+    };
+    const startObserve = () => {
+      if (!active || stopObserve || isPageHidden(doc)) return;
+      stopObserve = observeElementIntersection(element, (entry) => setSeen(entry.isIntersecting));
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) {
+        stopCurrent();
+        setSeen(false);
+      } else {
+        startObserve();
+      }
+    }, doc);
+    if (!isPageHidden(doc)) startObserve();
+    return () => {
+      active = false;
+      stopCurrent();
+      stopVisibility();
+    };
   }, []);
   return (
     <output ref={box} className="acpmux-older-loading" aria-label={label} style={style}>

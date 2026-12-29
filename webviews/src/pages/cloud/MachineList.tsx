@@ -148,10 +148,24 @@ const noticeDismissed = (row: MachineRow, dismissed: ReadonlySet<string>) => {
 
 /** Rows rebuilt from an unchanged machine (the mirror rebuilds every row on each event) count as
  * unchanged: a row draws again only when its own machine, intent or selection changed. */
-const sameItem = (a: MachineItemProps, b: MachineItemProps) =>
-  (Object.keys(a) as (keyof MachineItemProps)[]).every((key) =>
-    key === "row" ? sameRow(a.row, b.row) : Object.is(a[key], b[key]),
-  ) && Object.keys(a).length === Object.keys(b).length;
+const sameItem = (a: MachineItemProps, b: MachineItemProps): boolean => {
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key)) return false;
+    if (key === "row") {
+      if (!sameRow(a.row, b.row)) return false;
+    } else if (!Object.is(a[key as keyof MachineItemProps], b[key as keyof MachineItemProps])) {
+      return false;
+    }
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
+};
 
 // Every field of a row (its machine by identity: the mirror keeps an unchanged machine's object). A
 // new field fails to compile here until it is listed, so a rebuilt row never hides a change.
@@ -166,7 +180,14 @@ const ROW_FIELDS: Record<keyof MachineRow, true> = {
   classic: true,
 };
 const FIELDS = Object.keys(ROW_FIELDS) as (keyof MachineRow)[];
-const sameRow = (a: MachineRow, b: MachineRow) => a === b || FIELDS.every((key) => Object.is(a[key], b[key]));
+const sameRow = (a: MachineRow, b: MachineRow): boolean => {
+  if (a === b) return true;
+  for (let i = 0; i < FIELDS.length; i += 1) {
+    const key = FIELDS[i]!;
+    if (!Object.is(a[key], b[key])) return false;
+  }
+  return true;
+};
 
 const MachineItem = memo(function MachineItem({
   row,

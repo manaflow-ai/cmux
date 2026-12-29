@@ -162,7 +162,7 @@ jobs:
             "$client" history --kind ci-step --state queued --label measure --fields id,step_key --format json --limit 1000 \
               > "$out/queued.json" 2>/dev/null || true
             python3 -I - "$out/queued.json" "$PR_NUMBER" "$EVENT_BEFORE" "$([[ "$PR_ACTION" == closed ]] || echo "$SHA")" > "$out/stale" <<'PY' || true
-          import json, sys
+          import json, re, sys
           path, pr, before, head = sys.argv[1:5]
           try:
               rows = json.load(open(path))
@@ -170,7 +170,7 @@ jobs:
               rows = []
           mine = (f"scale-fixture-pr{pr}-",) + ((f"scale-fixture-{before}-",) if len(before) == 40 and set(before) != {"0"} else ())
           for r in rows if isinstance(rows, list) else []:
-              k = str(r.get("step_key") or "")
+              k = re.sub(r"^gha-ci-\d+-\d+-", "", str(r.get("step_key") or ""))
               if k.startswith(mine) and not (head and f"-{head}-" in k):
                   print(r.get("id"))
           PY

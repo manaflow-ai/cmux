@@ -6,6 +6,10 @@
 #   --ref SHA --cef sha256:CEF --artifact artifacts/cef-app-size.tgz \
 #   --arg NIGHTLY_NUMBER --arg DMG_SHA256 --arg CEF_FORK_SHA --timeout 1800
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$root/scripts/cmux-next/lib/fleet-only.sh"
 cmux_next_require_fleet cef-app-size.sh 'codesign and app launch' 'CMUX-570 paired CEF app proof'
@@ -65,7 +69,11 @@ pathlib.Path(path_output).write_text(str(binary.resolve()))
 PY
 candidate="$(cat "$work/binary-path")"
 url="https://files-next.cmux.com/nightly-next/cmux-nightly-next-macos-arm64-$nightly.dmg"
-curl --fail --location --retry 2 --retry-all-errors --connect-timeout 15 --max-time 600 -o "$work/nightly.dmg" "$url"
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$url" "$work/nightly.dmg" cmux-cef-app-size/1 "CEF-SIZE"
+else
+  curl --fail --location --retry 2 --retry-all-errors --connect-timeout 15 --max-time 600 -o "$work/nightly.dmg" "$url"
+fi
 [[ "$(shasum -a 256 "$work/nightly.dmg" | cut -c1-64)" == "$digest" ]] || {
   echo 'Nightly DMG checksum mismatch' >&2; exit 1;
 }

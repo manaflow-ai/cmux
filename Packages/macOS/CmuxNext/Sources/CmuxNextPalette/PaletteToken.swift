@@ -105,10 +105,44 @@ public nonisolated struct PaletteScopeToken: Sendable, Hashable {
         }
     }
 
+    struct PreparedMatcher: Sendable {
+        let token: PaletteScopeToken
+        let loweredASCIINeedle: [UInt8]?
+
+        init(_ token: PaletteScopeToken) {
+            self.token = token
+            var copy = token.text
+            self.loweredASCIINeedle = copy.withUTF8 { buf in
+                guard GlobalSearchText.isSafeASCII(buf) else { return nil }
+                return buf.map(GlobalSearchText.lowerASCII)
+            }
+        }
+
+        @inline(__always)
+        func matches(title: String, subtitle: String?) -> Bool {
+            let field = token.kind == .session ? title : (subtitle ?? "")
+            if let needle = loweredASCIINeedle {
+                if needle.isEmpty { return false }
+                var copy = field
+                let fast: Bool? = copy.withUTF8 { buf in
+                    guard GlobalSearchText.isSafeASCII(buf) else { return nil }
+                    guard let hayBase = buf.baseAddress else { return false }
+                    return needle.withUnsafeBufferPointer { nb in
+                        guard let needleBase = nb.baseAddress else { return false }
+                        return GlobalSearchText.findLoweredNeedleInRawASCII(
+                            base: hayBase, length: buf.count, needle: needleBase, needleLength: nb.count
+                        ) != nil
+                    }
+                }
+                if let fast { return fast }
+            }
+            return field.range(of: token.text, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
     /// Whether a row with this title and subtitle passes (case and diacritic insensitive).
     func matches(title: String, subtitle: String?) -> Bool {
-        let field = kind == .session ? title : (subtitle ?? "")
-        return field.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        PreparedMatcher(self).matches(title: title, subtitle: subtitle)
     }
 }
 
@@ -140,9 +174,10 @@ enum PaletteScopeFilter {
     /// The rows every token passes, sections left empty dropped. Suggestion rows always stay.
     static func filtered(_ sections: [PaletteResultSection], tokens: [PaletteScopeToken]) -> [PaletteResultSection] {
         guard !tokens.isEmpty else { return sections }
+        let matchers = tokens.map(PaletteScopeToken.PreparedMatcher.init)
         return sections.compactMap { section in
             let rows = section.rows.filter { row in
-                row.id.hasPrefix(suggestionPrefix) || tokens.allSatisfy { $0.matches(title: row.item.title, subtitle: row.item.subtitle) }
+                row.id.hasPrefix(suggestionPrefix) || matchers.allSatisfy { $0.matches(title: row.item.title, subtitle: row.item.subtitle) }
             }
             return rows.isEmpty ? nil : PaletteResultSection(section: section.section, rows: rows)
         }

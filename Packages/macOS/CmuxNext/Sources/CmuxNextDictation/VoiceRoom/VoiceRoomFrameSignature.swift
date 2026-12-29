@@ -20,11 +20,13 @@ public struct VoiceRoomFrameSignature: Equatable, Sendable {
     /// The thumbnail of `image`, nil when it cannot be drawn.
     ///
     /// - Parameter image: A screen frame.
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
+
     public init?(image: CGImage) {
         var pixels = [UInt8](repeating: 0, count: Self.width * Self.height)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: Self.width, height: Self.height, bitsPerComponent: 8,
-                                          bytesPerRow: Self.width, space: CGColorSpaceCreateDeviceGray(),
+                                          bytesPerRow: Self.width, space: Self.deviceGraySpace,
                                           bitmapInfo: CGImageAlphaInfo.none.rawValue)
             else { return false }
             context.interpolationQuality = .low

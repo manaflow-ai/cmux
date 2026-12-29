@@ -7,6 +7,7 @@
 // machine whose daemon has no file ops yet (`fs-v1`) shows "Not available yet" for that machine.
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
@@ -226,13 +227,20 @@ function FileRows({
     return { margin, height: scroller.clientHeight };
   }, [findViewport]);
   useLayoutEffect(() => {
-    const initial = readMetrics();
-    if (initial) {
-      lastMetricsRef.current = initial;
-      setScrollMargin((previous) => (previous === initial.margin ? previous : initial.margin));
-      setViewportHeight((previous) => (previous === initial.height ? previous : initial.height));
-    }
     const scroller = findViewport();
+    const doc = scroller?.ownerDocument ?? list.current?.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    const applyMetrics = (next: { margin: number; height: number }) => {
+      if (!active) return;
+      lastMetricsRef.current = next;
+      setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+      setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+    };
+    if (!pending) {
+      const initial = readMetrics();
+      if (initial) applyMetrics(initial);
+    }
     if (!scroller) return;
     const targets: Element[] = [];
     for (let node: HTMLElement | null = list.current; node; node = node.parentElement) {
@@ -243,19 +251,33 @@ function FileRows({
       if (node === scroller) break;
     }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = readMetrics();
+        if (next && (next.margin !== lastMetricsRef.current.margin || next.height !== lastMetricsRef.current.height)) {
+          applyMetrics(next);
+        }
+      }
+    }, doc);
     const stop = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = readMetrics();
       if (!next) return;
       if (next.margin === lastMetricsRef.current.margin && next.height === lastMetricsRef.current.height) return;
-      const commit = () => {
-        lastMetricsRef.current = next;
-        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
-        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
-      };
+      const commit = () => applyMetrics(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
   }, [findViewport, readMetrics]);
 
   const pathOf = useCallback((entry: FsEntry) => entry.path ?? joinPath(folder, entry.name ?? ""), [folder]);

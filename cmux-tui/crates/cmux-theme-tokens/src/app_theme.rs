@@ -60,7 +60,17 @@ impl ThemeAccent {
     /// The value of a cmux.json string; None for anything else (Swift
     /// `AccentSetting.parse` then uses neutral with a diagnostic).
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.as_str() == value)
+        Some(match value {
+            "neutral" => Self::Neutral,
+            "theme" => Self::Theme,
+            "red" => Self::Red,
+            "green" => Self::Green,
+            "yellow" => Self::Yellow,
+            "blue" => Self::Blue,
+            "magenta" => Self::Magenta,
+            "cyan" => Self::Cyan,
+            _ => return None,
+        })
     }
 
     /// The ANSI slot of a named accent (its bright variant is 8 higher).
@@ -187,16 +197,38 @@ const TEXT_SURFACES: [AppToken; 8] = [
 ];
 const STATUS_SURFACES: [AppToken; 5] = [T::Window, T::Sidebar, T::Content, T::Elevated, T::Hover];
 
+fn fails_lums(lums: &[f64; 20]) -> bool {
+    let check = |token: AppToken, surfaces: &[AppToken], minimum: f64| -> bool {
+        let a = lums.get(token as usize).copied().unwrap_or(0.0);
+        surfaces.iter().any(|&s| {
+            let b = lums.get(s as usize).copied().unwrap_or(0.0);
+            contrast_lums(a, b) < minimum
+        })
+    };
+    check(T::Text, &TEXT_SURFACES, TEXT_MINIMUM)
+        || check(T::TextSecondary, &TEXT_SURFACES, TEXT_MINIMUM)
+        || check(T::Icon, &TEXT_SURFACES, UI_MINIMUM)
+        || check(T::Accent, &PLAIN_SURFACES, UI_MINIMUM)
+        || check(T::OnAccent, &[T::Accent], TEXT_MINIMUM)
+        || check(T::AccentText, &STATUS_SURFACES, TEXT_MINIMUM)
+        || check(T::FocusRing, &PLAIN_SURFACES, UI_MINIMUM)
+        || check(T::ControlStroke, &PLAIN_SURFACES, UI_MINIMUM)
+        || check(T::Danger, &STATUS_SURFACES, TEXT_MINIMUM)
+        || check(T::Warning, &STATUS_SURFACES, TEXT_MINIMUM)
+        || check(T::Success, &STATUS_SURFACES, TEXT_MINIMUM)
+}
+
 impl AppTheme {
     /// The token's color.
+    #[inline]
     pub fn get(&self, token: AppToken) -> Rgb {
-        self.tokens[token as usize]
+        self.tokens.get(token as usize).copied().unwrap_or(Rgb::BLACK)
     }
 
     /// Every pair the tokens are used in: (token, on, minimum) (Swift
     /// `AppTheme.contract`).
     pub fn contract() -> Vec<(AppToken, AppToken, f64)> {
-        let mut pairs = Vec::new();
+        let mut pairs = Vec::with_capacity(61);
         let mut add = |token: AppToken, on: &[AppToken], minimum: f64| {
             pairs.extend(on.iter().map(|o| (token, *o, minimum)));
         };
@@ -222,32 +254,6 @@ impl AppTheme {
         pairs
     }
 
-    /// Whether any contract pair is below its minimum.
-    fn fails(&self) -> bool {
-        let mut lums = [0.0f64; 20];
-        for (slot, &c) in lums.iter_mut().zip(&self.tokens) {
-            *slot = luminance_quantized(c);
-        }
-        let check = |token: AppToken, surfaces: &[AppToken], minimum: f64| -> bool {
-            let a = lums.get(token as usize).copied().unwrap_or(0.0);
-            surfaces.iter().any(|&s| {
-                let b = lums.get(s as usize).copied().unwrap_or(0.0);
-                contrast_lums(a, b) < minimum
-            })
-        };
-        check(T::Text, &TEXT_SURFACES, TEXT_MINIMUM)
-            || check(T::TextSecondary, &TEXT_SURFACES, TEXT_MINIMUM)
-            || check(T::Icon, &TEXT_SURFACES, UI_MINIMUM)
-            || check(T::Accent, &PLAIN_SURFACES, UI_MINIMUM)
-            || check(T::OnAccent, &[T::Accent], TEXT_MINIMUM)
-            || check(T::AccentText, &STATUS_SURFACES, TEXT_MINIMUM)
-            || check(T::FocusRing, &PLAIN_SURFACES, UI_MINIMUM)
-            || check(T::ControlStroke, &PLAIN_SURFACES, UI_MINIMUM)
-            || check(T::Danger, &STATUS_SURFACES, TEXT_MINIMUM)
-            || check(T::Warning, &STATUS_SURFACES, TEXT_MINIMUM)
-            || check(T::Success, &STATUS_SURFACES, TEXT_MINIMUM)
-    }
-
     /// The tokens of a terminal palette (alpha ignored) with `accent`. Every
     /// contract pair meets its minimum. `accent_color` is the theme's own
     /// accent (a `<theme>/accent` edit or the theme file's `# cmux-accent`):
@@ -262,24 +268,41 @@ impl AppTheme {
         let (bg, fg) = (background.with_alpha(1.0), foreground.with_alpha(1.0));
         let palette = palette.map(|c| c.with_alpha(1.0));
         let source = accent_color.map(|c| c.with_alpha(1.0));
-        let mut theme = derive_at(bg, fg, &palette, accent, source, TINT_SCALES[0]);
-        for scale in &TINT_SCALES[1..] {
-            if !theme.fails() {
+        let is_dark = luminance(bg) < luminance(fg);
+        let seeds = DeriveSeeds {
+            is_dark,
+            accent: accent_seed(accent, source, fg, &palette),
+            danger: colorful(&palette, 1, 9),
+            warning: colorful(&palette, 3, 11),
+            success: colorful(&palette, 2, 10),
+        };
+        let Some((&first, rest)) = TINT_SCALES.split_first() else {
+            return derive_at(bg, fg, &seeds, 0.0).0;
+        };
+        let (mut theme, mut lums) = derive_at(bg, fg, &seeds, first);
+        for &scale in rest {
+            if !fails_lums(&lums) {
                 break;
             }
-            theme = derive_at(bg, fg, &palette, accent, source, *scale);
+            (theme, lums) = derive_at(bg, fg, &seeds, scale);
         }
         theme
     }
 }
 
+struct DeriveSeeds {
+    is_dark: bool,
+    accent: Rgb,
+    danger: Rgb,
+    warning: Rgb,
+    success: Rgb,
+}
+
 /// The more colorful of a normal and a bright slot.
 fn colorful(palette: &[Rgb; 16], normal: usize, bright: usize) -> Rgb {
-    if oklch(palette[bright]).c > oklch(palette[normal]).c + 0.02 {
-        palette[bright]
-    } else {
-        palette[normal]
-    }
+    let n = palette.get(normal).copied().unwrap_or(Rgb::BLACK);
+    let b = palette.get(bright).copied().unwrap_or(Rgb::BLACK);
+    if oklch_chroma(b) > oklch_chroma(n) + 0.02 { b } else { n }
 }
 
 /// The accent's starting color (Swift `AppTheme.accentSeed`): the theme's
@@ -289,18 +312,18 @@ fn accent_seed(accent: ThemeAccent, color: Option<Rgb>, fg: Rgb, palette: &[Rgb;
         return color;
     }
     if let Some(slot) = accent.slot() {
-        return colorful(palette, slot, slot + 8);
+        return colorful(palette, slot, slot.saturating_add(8));
     }
     if accent == ThemeAccent::Theme {
         for named in [ThemeAccent::Magenta, ThemeAccent::Blue, ThemeAccent::Cyan] {
             let slot = named.slot().unwrap_or(0);
-            let color = colorful(palette, slot, slot + 8);
-            if oklch(color).c >= HUED_CHROMA {
+            let color = colorful(palette, slot, slot.saturating_add(8));
+            if oklch_chroma(color) >= HUED_CHROMA {
                 return color;
             }
         }
     }
-    from_oklch(Oklch { l: oklch(fg).l, c: 0.0, h: 0.0 })
+    from_oklch(Oklch { l: oklab(fg).0, c: 0.0, h: 0.0 })
 }
 
 fn fill_constraints<const N: usize>(
@@ -315,30 +338,27 @@ fn fill_constraints<const N: usize>(
     out
 }
 
-fn derive_at(
-    bg: Rgb,
-    fg: Rgb,
-    palette: &[Rgb; 16],
-    accent: ThemeAccent,
-    accent_color: Option<Rgb>,
-    tint: f64,
-) -> AppTheme {
-    let is_dark = luminance(bg) < luminance(fg);
+fn derive_at(bg: Rgb, fg: Rgb, seeds: &DeriveSeeds, tint: f64) -> (AppTheme, [f64; 20]) {
+    let is_dark = seeds.is_dark;
     let dark = |d: f64, l: f64| if is_dark { d } else { l };
     let mut t = [Rgb::BLACK; 20];
     let mut lums = [0.0f64; 20];
-    let set_q = |t: &mut [Rgb; 20], lums: &mut [f64; 20], tok: AppToken, c: Rgb| -> Rgb {
-        let (q, lum) = quantized_with_lum(c);
+    let set_pair = |t: &mut [Rgb; 20], lums: &mut [f64; 20], tok: AppToken, c: Rgb, lum: f64| {
         if let Some(slot) = t.get_mut(tok as usize) {
-            *slot = q;
+            *slot = c;
         }
         if let Some(slot) = lums.get_mut(tok as usize) {
             *slot = lum;
         }
+    };
+    let set_q = |t: &mut [Rgb; 20], lums: &mut [f64; 20], tok: AppToken, c: Rgb| -> Rgb {
+        let (q, lum) = quantized_with_lum(c);
+        set_pair(t, lums, tok, q, lum);
         q
     };
-    let window = set_q(&mut t, &mut lums, T::Window, bg);
-    let _ = set_q(&mut t, &mut lums, T::Content, bg);
+    let (window, window_lum) = quantized_with_lum(bg);
+    set_pair(&mut t, &mut lums, T::Window, window, window_lum);
+    set_pair(&mut t, &mut lums, T::Content, window, window_lum);
     let _ = set_q(&mut t, &mut lums, T::Sidebar, bg.mixed(fg, dark(0.04, 0.035) * tint));
     let _ = set_q(
         &mut t,
@@ -355,83 +375,50 @@ fn derive_at(
     let away = if is_dark { lighter } else { darker };
 
     let on_accent_wanted = if is_dark { window } else { Rgb::WHITE };
-    let on_accent_wanted_lum =
-        if is_dark { lums.get(T::Window as usize).copied().unwrap_or(0.0) } else { 1.0 };
+    let on_accent_wanted_lum = if is_dark { window_lum } else { 1.0 };
     let [p0, p1, p2, p3] = fill_constraints(&lums, &PLAIN_SURFACES, UI_MINIMUM);
     let accent_on =
         [p0, p1, p2, p3, Constraint { on_lum: on_accent_wanted_lum, minimum: TEXT_MINIMUM }];
-    let (accent, accent_lum) =
-        fit_with_lum(accent_seed(accent, accent_color, fg, palette), &accent_on, away);
-    if let Some(slot) = t.get_mut(T::Accent as usize) {
-        *slot = accent;
-    }
-    if let Some(slot) = lums.get_mut(T::Accent as usize) {
-        *slot = accent_lum;
-    }
-    if let Some(slot) = t.get_mut(T::FocusRing as usize) {
-        *slot = accent;
-    }
-    if let Some(slot) = lums.get_mut(T::FocusRing as usize) {
-        *slot = accent_lum;
-    }
+    let (accent, accent_lum) = fit_with_lum(seeds.accent, &accent_on, away);
+    set_pair(&mut t, &mut lums, T::Accent, accent, accent_lum);
+    set_pair(&mut t, &mut lums, T::FocusRing, accent, accent_lum);
     let on_accent_rule = [Constraint { on_lum: accent_lum, minimum: TEXT_MINIMUM }];
     let (on_accent, on_accent_lum) = if meets_lum(on_accent_wanted_lum, &on_accent_rule) {
         (on_accent_wanted, on_accent_wanted_lum)
     } else {
         fit_with_lum(if is_dark { Rgb::BLACK } else { Rgb::WHITE }, &on_accent_rule, None)
     };
-    if let Some(slot) = t.get_mut(T::OnAccent as usize) {
-        *slot = on_accent;
-    }
-    if let Some(slot) = lums.get_mut(T::OnAccent as usize) {
-        *slot = on_accent_lum;
-    }
+    set_pair(&mut t, &mut lums, T::OnAccent, on_accent, on_accent_lum);
     let _ = set_q(&mut t, &mut lums, T::Selection, bg.mixed(accent, dark(0.26, 0.16) * tint));
 
     let text_c = fill_constraints(&lums, &TEXT_SURFACES, TEXT_MINIMUM);
-    let (text, _) = fit_with_lum(fg, &text_c, None);
-    if let Some(slot) = t.get_mut(T::Text as usize) {
-        *slot = text;
-    }
-    let (text_sec, _) = fit_with_lum(text.mixed(bg, 0.34), &text_c, away);
-    if let Some(slot) = t.get_mut(T::TextSecondary as usize) {
-        *slot = text_sec;
-    }
+    let (text, text_lum) = fit_with_lum(fg, &text_c, None);
+    set_pair(&mut t, &mut lums, T::Text, text, text_lum);
+    let (text_sec, text_sec_lum) = fit_with_lum(text.mixed(bg, 0.34), &text_c, away);
+    set_pair(&mut t, &mut lums, T::TextSecondary, text_sec, text_sec_lum);
     let icon_c = fill_constraints(&lums, &TEXT_SURFACES, UI_MINIMUM);
-    let (icon, _) = fit_with_lum(text.mixed(bg, 0.3), &icon_c, away);
-    if let Some(slot) = t.get_mut(T::Icon as usize) {
-        *slot = icon;
-    }
+    let (icon, icon_lum) = fit_with_lum(text.mixed(bg, 0.3), &icon_c, away);
+    set_pair(&mut t, &mut lums, T::Icon, icon, icon_lum);
     let ctrl_c = fill_constraints(
         &lums,
         &[T::Window, T::Sidebar, T::Content, T::Elevated, T::Control],
         UI_MINIMUM,
     );
-    let (ctrl_stroke, _) = fit_with_lum(bg.mixed(fg, 0.42), &ctrl_c, away);
-    if let Some(slot) = t.get_mut(T::ControlStroke as usize) {
-        *slot = ctrl_stroke;
-    }
+    let (ctrl_stroke, ctrl_stroke_lum) = fit_with_lum(bg.mixed(fg, 0.42), &ctrl_c, away);
+    set_pair(&mut t, &mut lums, T::ControlStroke, ctrl_stroke, ctrl_stroke_lum);
     let status_and_selection =
         [T::Window, T::Sidebar, T::Content, T::Elevated, T::Hover, T::Selection];
     let accent_text_c = fill_constraints(&lums, &status_and_selection, TEXT_MINIMUM);
-    let (accent_text, _) = fit_with_lum(accent, &accent_text_c, away);
-    if let Some(slot) = t.get_mut(T::AccentText as usize) {
-        *slot = accent_text;
-    }
+    let (accent_text, accent_text_lum) = fit_with_lum(accent, &accent_text_c, away);
+    set_pair(&mut t, &mut lums, T::AccentText, accent_text, accent_text_lum);
     let status_c = fill_constraints(&lums, &STATUS_SURFACES, TEXT_MINIMUM);
-    let (danger, _) = fit_with_lum(colorful(palette, 1, 9), &status_c, away);
-    if let Some(slot) = t.get_mut(T::Danger as usize) {
-        *slot = danger;
-    }
-    let (warning, _) = fit_with_lum(colorful(palette, 3, 11), &status_c, away);
-    if let Some(slot) = t.get_mut(T::Warning as usize) {
-        *slot = warning;
-    }
-    let (success, _) = fit_with_lum(colorful(palette, 2, 10), &status_c, away);
-    if let Some(slot) = t.get_mut(T::Success as usize) {
-        *slot = success;
-    }
-    AppTheme { is_dark, tokens: t }
+    let (danger, danger_lum) = fit_with_lum(seeds.danger, &status_c, away);
+    set_pair(&mut t, &mut lums, T::Danger, danger, danger_lum);
+    let (warning, warning_lum) = fit_with_lum(seeds.warning, &status_c, away);
+    set_pair(&mut t, &mut lums, T::Warning, warning, warning_lum);
+    let (success, success_lum) = fit_with_lum(seeds.success, &status_c, away);
+    set_pair(&mut t, &mut lums, T::Success, success, success_lum);
+    (AppTheme { is_dark, tokens: t }, lums)
 }
 
 // The color math (Swift `AppColor`, the web `color.ts`).
@@ -468,9 +455,51 @@ fn linear_lut() -> &'static [f64; 256] {
     })
 }
 
+/// Linear-light thresholds `linear((k + 0.5) / 255.0)` for `k in 0..255`.
+/// Because `gamma` is strictly monotonic on `[0, 1]`, searching this table maps
+/// linear light directly to its exact rounded sRGB `u8` with zero `powf` calls.
+fn linear_round_thresholds() -> &'static [f64; 255] {
+    static THRESH: OnceLock<[f64; 255]> = OnceLock::new();
+    THRESH.get_or_init(|| {
+        let mut table = [0.0f64; 255];
+        for (k, slot) in table.iter_mut().enumerate() {
+            *slot = linear((k as f64 + 0.5) / 255.0);
+        }
+        table
+    })
+}
+
 #[inline]
 fn byte_u8(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Exact equivalent of `byte_u8(gamma(c.clamp(0.0, 1.0)))` without `powf` in the
+/// common case, using a branchless 8-step binary search over the 255 thresholds;
+/// falls back to `gamma` only within 1e-12 of a rounding midpoint.
+#[inline]
+fn byte_from_linear(c: f64, thresh: &[f64; 255]) -> u8 {
+    if c <= 0.0 {
+        return 0;
+    }
+    if c >= 1.0 {
+        return 255;
+    }
+    // Branchless search over 0..255 (255 = 128 + 64 + 32 + 16 + 8 + 4 + 2 + 1).
+    let mut base = 0usize;
+    for step in [128usize, 64, 32, 16, 8, 4, 2, 1] {
+        let probe = base.saturating_add(step).saturating_sub(1);
+        if thresh.get(probe).is_some_and(|&t| c >= t) {
+            base = base.saturating_add(step);
+        }
+    }
+    let near_prev =
+        base > 0 && thresh.get(base.saturating_sub(1)).is_some_and(|&t| (c - t).abs() <= 1e-12);
+    let near_curr = thresh.get(base).is_some_and(|&t| (c - t).abs() <= 1e-12);
+    if near_prev || near_curr {
+        return byte_u8(gamma(c));
+    }
+    u8::try_from(base).unwrap_or(255)
 }
 
 /// The color as its 8-bit hex rounds it (opaque), paired with its exact relative luminance.
@@ -485,18 +514,6 @@ fn quantized_with_lum(c: Rgb) -> (Rgb, f64) {
     let lb = lut.get(usize::from(bb)).copied().unwrap_or(0.0);
     let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
     (Rgb::new(f64::from(br) / 255.0, f64::from(bg) / 255.0, f64::from(bb) / 255.0, 1.0), lum)
-}
-
-#[inline]
-fn luminance_quantized(c: Rgb) -> f64 {
-    let br = byte_u8(c.r);
-    let bg = byte_u8(c.g);
-    let bb = byte_u8(c.b);
-    let lut = linear_lut();
-    let lr = lut.get(usize::from(br)).copied().unwrap_or(0.0);
-    let lg = lut.get(usize::from(bg)).copied().unwrap_or(0.0);
-    let lb = lut.get(usize::from(bb)).copied().unwrap_or(0.0);
-    0.2126 * lr + 0.7152 * lg + 0.0722 * lb
 }
 
 fn linear(c: f64) -> f64 {
@@ -516,8 +533,8 @@ fn contrast_lums(x: f64, y: f64) -> f64 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
-/// The OKLCH value of an opaque sRGB color (Swift `ThemeRGB.oklch`).
-pub fn oklch(c: Rgb) -> Oklch {
+#[inline]
+fn oklab(c: Rgb) -> (f64, f64, f64) {
     let (r, g, b) = (linear(c.r), linear(c.g), linear(c.b));
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
@@ -525,6 +542,18 @@ pub fn oklch(c: Rgb) -> Oklch {
     let lightness = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
     let a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
     let bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    (lightness, a, bb)
+}
+
+#[inline]
+fn oklch_chroma(c: Rgb) -> f64 {
+    let (_, a, bb) = oklab(c);
+    a.hypot(bb)
+}
+
+/// The OKLCH value of an opaque sRGB color (Swift `ThemeRGB.oklch`).
+pub fn oklch(c: Rgb) -> Oklch {
+    let (lightness, a, bb) = oklab(c);
     let hue = bb.atan2(a) * 180.0 / std::f64::consts::PI;
     Oklch { l: lightness, c: a.hypot(bb), h: if hue < 0.0 { hue + 360.0 } else { hue } }
 }
@@ -533,12 +562,7 @@ pub fn oklch(c: Rgb) -> Oklch {
 /// (opaque; out-of-gamut channels clamp, as a browser draws them). The chat's
 /// link blue is such a mix (webviews `--agent-link`).
 pub fn mix_oklab(a: Rgb, b: Rgb, fraction: f64) -> Rgb {
-    let lab = |c: Rgb| {
-        let v = oklch(c);
-        let (sin_h, cos_h) = (v.h * std::f64::consts::PI / 180.0).sin_cos();
-        (v.l, v.c * cos_h, v.c * sin_h)
-    };
-    let (x, y, t) = (lab(a), lab(b), fraction.clamp(0.0, 1.0));
+    let (x, y, t) = (oklab(a), oklab(b), fraction.clamp(0.0, 1.0));
     let (l, aa, bb) = (x.0 + (y.0 - x.0) * t, x.1 + (y.1 - x.1) * t, x.2 + (y.2 - x.2) * t);
     let (r, g, b) = to_linear_ab(l, aa, bb);
     let channel = |c: f64| gamma(c.clamp(0.0, 1.0)).clamp(0.0, 1.0);
@@ -561,37 +585,57 @@ fn to_linear_ab(l_in: f64, a: f64, b: f64) -> (f64, f64, f64) {
 }
 
 #[inline]
+fn to_linear_dir(l_in: f64, c: f64, dl: f64, dm: f64, ds: f64) -> (f64, f64, f64) {
+    let l0 = l_in + c * dl;
+    let m0 = l_in + c * dm;
+    let s0 = l_in + c * ds;
+    let l = l0 * l0 * l0;
+    let m = m0 * m0 * m0;
+    let s = s0 * s0 * s0;
+    (
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    )
+}
+
+#[inline]
 fn in_gamut((r, g, b): (f64, f64, f64)) -> bool {
     (-1e-4..=1.0 + 1e-4).contains(&r)
         && (-1e-4..=1.0 + 1e-4).contains(&g)
         && (-1e-4..=1.0 + 1e-4).contains(&b)
 }
 
-fn from_oklch_trig(l_in: f64, c_in: f64, cos_h: f64, sin_h: f64) -> Rgb {
+#[inline]
+fn from_oklch_linear_dir(l_in: f64, c_in: f64, dl: f64, dm: f64, ds: f64) -> (f64, f64, f64) {
     let l = l_in.clamp(0.0, 1.0);
     let mut low = 0.0;
     let mut high = c_in.max(0.0);
-    let mut rgb = to_linear_ab(l, high * cos_h, high * sin_h);
+    let mut rgb = to_linear_dir(l, high, dl, dm, ds);
     if !in_gamut(rgb) {
         for _ in 0..24 {
             let middle = (low + high) * 0.5;
-            if in_gamut(to_linear_ab(l, middle * cos_h, middle * sin_h)) {
+            if in_gamut(to_linear_dir(l, middle, dl, dm, ds)) {
                 low = middle;
             } else {
                 high = middle;
             }
         }
-        rgb = to_linear_ab(l, low * cos_h, low * sin_h);
+        rgb = to_linear_dir(l, low, dl, dm, ds);
     }
-    let channel = |c: f64| gamma(c.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    Rgb::new(channel(rgb.0), channel(rgb.1), channel(rgb.2), 1.0)
+    rgb
 }
 
 /// The sRGB color of an OKLCH value; out of gamut, chroma drops until it fits
 /// (Swift `ThemeRGB(oklchLightness:chroma:hue:)`).
 pub fn from_oklch(v: Oklch) -> Rgb {
     let (sin_h, cos_h) = (v.h * std::f64::consts::PI / 180.0).sin_cos();
-    from_oklch_trig(v.l, v.c, cos_h, sin_h)
+    let dl = 0.3963377774 * cos_h + 0.2158037573 * sin_h;
+    let dm = -0.1055613458 * cos_h - 0.0638541728 * sin_h;
+    let ds = -0.0894841775 * cos_h - 1.291485548 * sin_h;
+    let rgb = from_oklch_linear_dir(v.l, v.c, dl, dm, ds);
+    let channel = |c: f64| gamma(c.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    Rgb::new(channel(rgb.0), channel(rgb.1), channel(rgb.2), 1.0)
 }
 
 #[inline]
@@ -625,35 +669,121 @@ fn fit_with_lum(color: Rgb, constraints: &[Constraint], prefer: Option<Direction
     if meets_lum(start_lum, constraints) {
         return (start, start_lum);
     }
-    let lch = oklch(start);
-    let (sin_h, cos_h) = (lch.h * std::f64::consts::PI / 180.0).sin_cos();
+    let (lch_l, a, bb) = oklab(start);
+    let lch_c = a.hypot(bb);
+    let (cos_h, sin_h) = if lch_c > 0.0 { (a / lch_c, bb / lch_c) } else { (1.0, 0.0) };
+    let dl = 0.3963377774 * cos_h + 0.2158037573 * sin_h;
+    let dm = -0.1055613458 * cos_h - 0.0638541728 * sin_h;
+    let ds = -0.0894841775 * cos_h - 1.291485548 * sin_h;
+    let thresh = linear_round_thresholds();
+    let lut = linear_lut();
     let average =
         constraints.iter().map(|c| c.on_lum).sum::<f64>() / constraints.len().max(1) as f64;
     let first =
         prefer.unwrap_or(if average < 0.18 { Direction::Lighter } else { Direction::Darker });
     let second = if first == Direction::Lighter { Direction::Darker } else { Direction::Lighter };
+    let is_gray = lch_c == 0.0;
     for direction in [first, second] {
         let pole = if direction == Direction::Lighter { 1.0 } else { 0.0 };
-        let at = |t: f64| {
-            quantized_with_lum(from_oklch_trig(lch.l + (pole - lch.l) * t, lch.c, cos_h, sin_h))
+        let lum_at = |t: f64| -> f64 {
+            let l = (lch_l + (pole - lch_l) * t).clamp(0.0, 1.0);
+            if is_gray {
+                let b = byte_from_linear(l * l * l, thresh);
+                return lut.get(usize::from(b)).copied().unwrap_or(0.0);
+            }
+            let (r, g, b) = from_oklch_linear_dir(l, lch_c, dl, dm, ds);
+            let br = byte_from_linear(r, thresh);
+            let bg = byte_from_linear(g, thresh);
+            let bb = byte_from_linear(b, thresh);
+            let lr = lut.get(usize::from(br)).copied().unwrap_or(0.0);
+            let lg = lut.get(usize::from(bg)).copied().unwrap_or(0.0);
+            let lb = lut.get(usize::from(bb)).copied().unwrap_or(0.0);
+            0.2126 * lr + 0.7152 * lg + 0.0722 * lb
         };
-        if !meets_lum(at(1.0).1, constraints) {
+        if !meets_lum(lum_at(1.0), constraints) {
             continue;
         }
         let (mut low, mut high) = (0.0, 1.0);
         for _ in 0..28 {
             let middle = (low + high) * 0.5;
-            if meets_lum(at(middle).1, constraints) {
+            if meets_lum(lum_at(middle), constraints) {
                 high = middle;
             } else {
                 low = middle;
             }
         }
-        return at(high);
+        let (r, g, b) = from_oklch_linear_dir(lch_l + (pole - lch_l) * high, lch_c, dl, dm, ds);
+        let br = byte_from_linear(r, thresh);
+        let bg = byte_from_linear(g, thresh);
+        let bb = byte_from_linear(b, thresh);
+        let lr = lut.get(usize::from(br)).copied().unwrap_or(0.0);
+        let lg = lut.get(usize::from(bg)).copied().unwrap_or(0.0);
+        let lb = lut.get(usize::from(bb)).copied().unwrap_or(0.0);
+        let lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+        return (
+            Rgb::new(f64::from(br) / 255.0, f64::from(bg) / 255.0, f64::from(bb) / 255.0, 1.0),
+            lum,
+        );
     }
     let worst = |pole_lum: f64| {
         constraints.iter().map(|c| contrast_lums(pole_lum, c.on_lum)).fold(f64::INFINITY, f64::min)
     };
     let (white, black) = if constraints.is_empty() { (0.0, 0.0) } else { (worst(1.0), worst(0.0)) };
     if white >= black { (Rgb::WHITE, 1.0) } else { (Rgb::BLACK, 0.0) }
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn byte_from_linear_matches_gamma_across_range_and_thresholds() {
+        let thresh = linear_round_thresholds();
+        for i in 0..=4096 {
+            let c = f64::from(i) / 4096.0;
+            assert_eq!(byte_from_linear(c, thresh), byte_u8(gamma(c)), "mismatch at {c}");
+        }
+        for &t in thresh {
+            for delta in [-1e-13, -1e-10, 0.0, 1e-13, 1e-10] {
+                let c = (t + delta).clamp(0.0, 1.0);
+                assert_eq!(
+                    byte_from_linear(c, thresh),
+                    byte_u8(gamma(c)),
+                    "threshold mismatch at {c}"
+                );
+            }
+        }
+        assert_eq!(byte_from_linear(-0.1, thresh), 0);
+        assert_eq!(byte_from_linear(1.2, thresh), 255);
+    }
+
+    #[test]
+    fn mix_oklab_matches_oklch_round_trip() {
+        let pairs = [
+            (Rgb::hex(0x282C34), Rgb::hex(0x61AFEF)),
+            (Rgb::hex(0x000000), Rgb::hex(0xFFFFFF)),
+            (Rgb::hex(0xE06C75), Rgb::hex(0x98C379)),
+        ];
+        for (a, b) in pairs {
+            for step in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let got = mix_oklab(a, b, step);
+                let lab_via_lch = |c: Rgb| {
+                    let v = oklch(c);
+                    let (sin_h, cos_h) = (v.h * std::f64::consts::PI / 180.0).sin_cos();
+                    (v.l, v.c * cos_h, v.c * sin_h)
+                };
+                let (x, y) = (lab_via_lch(a), lab_via_lch(b));
+                let (r, g, b_ch) = to_linear_ab(
+                    x.0 + (y.0 - x.0) * step,
+                    x.1 + (y.1 - x.1) * step,
+                    x.2 + (y.2 - x.2) * step,
+                );
+                let ch = |v: f64| gamma(v.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                let want = Rgb::new(ch(r), ch(g), ch(b_ch), 1.0);
+                assert!((got.r - want.r).abs() < 1e-12);
+                assert!((got.g - want.g).abs() < 1e-12);
+                assert!((got.b - want.b).abs() < 1e-12);
+            }
+        }
+    }
 }

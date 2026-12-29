@@ -9,7 +9,7 @@
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
-import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../../ui/visibleInterval";
 import {
   useCallback,
   useEffect,
@@ -84,14 +84,26 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   useLayoutEffect(() => {
     const element = layer.current;
     if (!element) return;
+    const doc = element.ownerDocument;
+    const visibilityDoc = doc && typeof doc.addEventListener === "function" ? doc : undefined;
     let lastW = 0;
     let lastH = 0;
-    const initial = element.getBoundingClientRect();
-    if (initial.width > 0 && initial.height > 0) {
-      lastW = initial.width;
-      lastH = initial.height;
+    let pendingFit = false;
+    if (isPageHidden(visibilityDoc)) {
+      pendingFit = true;
+    } else {
+      const initial = element.getBoundingClientRect();
+      if (initial.width > 0 && initial.height > 0) {
+        lastW = initial.width;
+        lastH = initial.height;
+      }
     }
-    return observeElementResize(element, () => {
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(visibilityDoc)) {
+        pendingFit = true;
+        return;
+      }
+      pendingFit = false;
       const box = element.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
       if (loaded.current && box.width === lastW && box.height === lastH) return;
@@ -103,6 +115,21 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
         flushSync(() => dispatch({ type: "fit", pane: next }));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pendingFit) return;
+      pendingFit = false;
+      const box = element.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return;
+      if (loaded.current && box.width === lastW && box.height === lastH) return;
+      lastW = box.width;
+      lastH = box.height;
+      loaded.current = true;
+      dispatch({ type: "fit", pane: { width: box.width, height: box.height } });
+    }, visibilityDoc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [hasFrame]);
 
   // A new chat starts from its own frames.

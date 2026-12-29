@@ -65,6 +65,7 @@ set_output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1=$2" >> "$GITHUB_O
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lan_cache="$script_dir/lan_cache_fetch.py"
+lan_cache_unavailable=0
 restore_fetch_deadline=0
 run_fetch() {
   # The same deadline covers all candidates, transports and curl's retries.
@@ -83,7 +84,8 @@ fetch() { # <relative object path> <destination file>
   # An archive comes from the site's LAN cache host first, through the mini's glaeda broker: the minis
   # share one slow uplink, and the host fetches each object over it once. A miss there means the bucket
   # has none; anything else (no broker, host down) falls through to the bucket.
-  if [[ "$1" == */objects/* ]] && [[ -S "${CMUX_LAN_CACHE_SOCKET:-$HOME/.local/state/glaeda/lan-fetch/fetch.sock}" ]] \
+  if [[ "$1" == */objects/* ]] && [[ "${CMUX_LAN_CACHE:-1}" != "0" ]] && (( lan_cache_unavailable == 0 )) \
+      && [[ -S "${CMUX_LAN_CACHE_SOCKET:-$HOME/.local/state/glaeda/lan-fetch/fetch.sock}" ]] \
       && command -v python3 >/dev/null 2>&1; then
     # The broker writes into a directory of its own, removed afterwards: a broker that answers late can
     # never touch the file the bucket download below writes.
@@ -97,6 +99,8 @@ fetch() { # <relative object path> <destination file>
       fi
       rm -rf "$lan_dir"
       [[ "$lan_status" == 3 ]] && return 22
+      # Host unreachable, old broker, or timeout: skip redundant LAN retries on later extensions/prefixes.
+      lan_cache_unavailable=1
     fi
   fi
   if [[ "$1" == */objects/* ]] && [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" ]]; then
@@ -164,7 +168,42 @@ host_fetch() { # <relative object path> <destination file>
     echo "r2-cache: host store hit ${1##*/}"
   fi
   touch -c "$path" 2>/dev/null # last use, for host_prune's LRU order
-  ln -f "$path" "$2" 2>/dev/null || cp -f "$path" "$2" || return 1
+  host_materialize "$path" "$2" || return 1
+  host_prune
+  return 0
+}
+# Materialize an immutable host-store object with zero-copy hardlink or CoW clone when supported,
+# falling back to a plain copy across filesystems that support neither.
+host_materialize() { # <source> <dest>
+  ln -f "$1" "$2" 2>/dev/null && return 0
+  cp --reflink=auto -f "$1" "$2" 2>/dev/null && return 0
+  cp -c -f "$1" "$2" 2>/dev/null && return 0
+  cp -f "$1" "$2"
+}
+# Write-through a freshly uploaded archive into CMUX_HOST_OBJECT_CACHE so later jobs on this host
+# hit local SSD without downloading back from R2. Best-effort: never fails save().
+host_put() { # <relative object path> <source archive>
+  local path part lock
+  [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" && -d "$CMUX_HOST_OBJECT_CACHE" && -w "$CMUX_HOST_OBJECT_CACHE" ]] \
+    && [[ -s "$2" ]] && command -v flock >/dev/null 2>&1 || return 0
+  path="$(host_object_path "$1")" || return 0
+  mkdir -p "$(dirname "$path")" 2>/dev/null || return 0
+  if [[ -s "$path" ]]; then
+    touch -c "$path" 2>/dev/null || true
+    return 0
+  fi
+  exec {lock}>"$path.lock" 2>/dev/null || return 0  # bash32-parse: ok (the Linux runner pool's host store)
+  if flock -w 5 "$lock"; then
+    if [[ ! -s "$path" ]]; then
+      part="$path.part.$$"
+      if host_materialize "$2" "$part" && [[ -s "$part" ]] && mv -f "$part" "$path"; then
+        echo "r2-cache: host store seeded ${1##*/} ($(wc -c <"$path" | tr -d ' ') bytes)"
+      else
+        rm -f "$part"
+      fi
+    fi
+  fi
+  exec {lock}>&-  # bash32-parse: ok (the Linux runner pool's host store)
   host_prune
   return 0
 }
@@ -194,23 +233,160 @@ host_drop() { # <relative object path>: an archive that would not unpack is neve
   return 0
 }
 
+# rename(2) and nothing else. Where the kernel cannot rename a directory in place (one in an image's lower
+# overlayfs layer, such as a one-job runner container's /opt/cargo, answers EXDEV), mv copies the tree and then
+# deletes the source where it stands: the "swap" becomes a minutes-long delete under the live path that outlives
+# the step's timeout. cmux-tui headless debug job 153199264209: the /opt/cargo/registry restore timed out and
+# ~40 s into the next step's cargo build, files cargo was unpacking under registry/src vanished ("failed to
+# unpack zerocopy-derive-0.8.62/.cargo_vcs_info.json ... No such file or directory").
+rename_dir() { # <from> <to>; fails, changing nothing, where rename(2) fails
+  python3 -c 'import os, sys; os.rename(sys.argv[1], sys.argv[2])' "$1" "$2" 2>/dev/null
+}
+
+# A restore's own staging names are never cache content. Before rename_dir, `mv` put the staging directory INTO a
+# directory that had come back meanwhile; the next save packed it, and every restore and save since carried it on
+# (2026-12-25: one 7 GiB registry.r2-restoring.30onaS from 12-09 in the Cargo registries of four hosts). Left out of
+# both unpack and save, so an archive that has one is clean from its next save.
+not_staging='*.r2-restoring.*'
+
 unpack() { # <extension> <archive> <into>
   if [[ "$1" == "tar.zst" ]]; then
     # Consume padding through EOF, otherwise bsdtar exits early and zstd
     # receives SIGPIPE, turning a valid restore into a miss under pipefail.
     zstd -dc "$2" | {
       local tar_status=0
-      tar -xf - -C "$3" || tar_status=$?
+      tar -xf - --exclude="$not_staging" -C "$3" || tar_status=$?
       cat > /dev/null
       return "$tar_status"
     }
+  elif command -v pigz >/dev/null 2>&1; then
+    pigz -dc "$2" | tar -xf - --exclude="$not_staging" -C "$3"
   else
-    tar -xzf "$2" -C "$3"
+    tar -xzf "$2" --exclude="$not_staging" -C "$3"
   fi
+}
+
+# Shared per-host cargo registries (clippy-base-seed, ios-link-ffi) are read concurrently by sibling elastic slots,
+# so a restore must never rename away or delete the live directory: serialize under a lock, skip if already present,
+# and merge missing files atomically via hardlink/non-clobbering copy without touching existing files or mtimes.
+is_shared_registry_dir() {
+  if [[ "${CI_CACHE_R2_MERGE_RESTORE:-}" == "1" ]]; then return 0; fi
+  case "${dir%/}" in
+    */cmux-clippy-seed-cargo-home/registry|*/cmux-ios-ffi-cargo-home/registry) return 0 ;;
+  esac
+  return 1
+}
+
+merge_tree_non_clobber() { # <from> <to>: atomically add missing files without overwriting or bumping existing mtimes
+  python3 -I - "$1" "$2" <<'PY_MERGE'
+import errno, os, shutil, sys, tempfile
+
+src_root, dst_root = sys.argv[1], sys.argv[2]
+os.makedirs(dst_root, exist_ok=True)
+for dirpath, dirnames, filenames in os.walk(src_root):
+    rel = os.path.relpath(dirpath, src_root)
+    dst_dir = dst_root if rel == "." else os.path.join(dst_root, rel)
+    os.makedirs(dst_dir, exist_ok=True)
+    for name in filenames:
+        src = os.path.join(dirpath, name)
+        dst = os.path.join(dst_dir, name)
+        if os.path.lexists(dst):
+            continue
+        try:
+            if os.path.islink(src):
+                os.symlink(os.readlink(src), dst)
+            else:
+                os.link(src, dst)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
+                raise
+            fd, tmp = tempfile.mkstemp(prefix=".r2-merge.", dir=dst_dir)
+            os.close(fd)
+            try:
+                shutil.copy2(src, tmp)
+                try:
+                    os.link(tmp, dst)
+                except FileExistsError:
+                    pass
+            finally:
+                try:
+                    os.unlink(tmp)
+                except FileNotFoundError:
+                    pass
+PY_MERGE
+}
+
+restore_key_merge() { # <key>; non-destructive locked merge restore into shared $dir
+  local candidate="$1" parent stamp lock_file work extension staging
+  parent="$(dirname "${dir%/}")"
+  mkdir -p "$parent" "$dir"
+  stamp="$parent/.cmux-registry-restored"
+  lock_file="$parent/.cmux-registry-restore.lock"
+
+  _do_merge_restore() {
+    if [[ -f "$stamp" ]] && [[ "$(head -c 512 "$stamp" 2>/dev/null | tr -d '[:space:]')" == "$candidate" ]]         && [[ -n "$(find "$dir" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+      echo "r2-cache: shared registry already holds $candidate; skipped"
+      return 0
+    fi
+    work="$(mktemp -d)"
+    for extension in tar.zst tar.gz; do
+      if [[ "$extension" == "tar.zst" ]] && ! command -v zstd >/dev/null 2>&1; then
+        continue
+      fi
+      if fetch "$namespace/objects/$candidate.$extension" "$work/archive" 2>/dev/null; then
+        staging="$(mktemp -d "${dir%/}.r2-merge.XXXXXX")"
+        if unpack "$extension" "$work/archive" "$staging"; then
+          if ! step_alive; then
+            rm -rf "$staging" "$work"
+            echo "r2-cache: step ended before $candidate.$extension unpacked; left $dir as it was" >&2
+            return 1
+          fi
+          if merge_tree_non_clobber "$staging" "$dir"; then
+            printf '%s\n' "$candidate" > "$stamp.tmp.$$" && mv -f "$stamp.tmp.$$" "$stamp" || rm -f "$stamp.tmp.$$"
+            rm -rf "$staging" "$work"
+            return 0
+          fi
+        else
+          host_drop "$namespace/objects/$candidate.$extension"
+          echo "r2-cache: could not unpack $candidate.$extension"
+        fi
+        rm -rf "$staging"
+      fi
+    done
+    rm -rf "$work"
+    return 1
+  }
+
+  if command -v flock >/dev/null 2>&1; then
+    (
+      flock -x -w 180 9 || { echo "r2-cache: timed out waiting for shared registry lock $lock_file" >&2; exit 1; }
+      _do_merge_restore
+    ) 9>"$lock_file"
+    return $?
+  fi
+  local lock_dir="$lock_file.d" waited=0
+  while ! mkdir "$lock_dir" 2>/dev/null; do
+    if (( waited >= 180 )); then
+      echo "r2-cache: timed out waiting for shared registry lock $lock_dir" >&2
+      return 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  local rc=0
+  _do_merge_restore || rc=$?
+  rmdir "$lock_dir" 2>/dev/null || true
+  return "$rc"
 }
 
 restore_key() { # <key>; returns 0 when the directory was restored
   local candidate="$1" work extension target
+  if is_shared_registry_dir; then
+    restore_key_merge "$candidate"
+    return $?
+  fi
   # nightly_build_state.py links workspace cache paths to a persistent runner
   # directory. Preserve that link and its populated contents: replacing it
   # would silently move a multi-GiB cache back into the ephemeral workspace.
@@ -227,6 +403,15 @@ PY2
     fi
     dir="$target"
   fi
+  # A directory that cannot be renamed in place is never replaced: say so before downloading anything.
+  if [[ -e "$dir" ]]; then
+    local probe="${dir%/}.r2-restoring.probe.$$"
+    if ! rename_dir "$dir" "$probe"; then
+      echo "r2-cache: $dir cannot be renamed in place (an image layer?); left as it was"
+      return 1
+    fi
+    rename_dir "$probe" "$dir" || { echo "r2-cache: could not rename $probe back to $dir" >&2; return 1; }
+  fi
   work="$(mktemp -d)"
   for extension in tar.zst tar.gz; do
     if [[ "$extension" == "tar.zst" ]] && ! command -v zstd >/dev/null 2>&1; then
@@ -239,8 +424,12 @@ PY2
       # such a kill leaves the directory as it was and only the staging directory behind.
       local staging stale
       mkdir -p "$(dirname "$dir")"
-      # An earlier killed restore's staging directory: a persistent runner workspace would keep it for good.
-      for stale in "${dir%/}".r2-restoring.*; do [[ -d "$stale" ]] && rm -rf "$stale"; done
+      # An earlier killed restore's staging directory: a persistent runner workspace would keep it for good. Only one
+      # over an hour old: a younger one may be another step's, unpacking right now (base linux job 160359119949,
+      # 2026-12-26 00:20Z: two steps deleted each other's and both ended in "could not unpack").
+      for stale in "${dir%/}".r2-restoring.*; do
+        [[ -d "$stale" && -n "$(find "$stale" -maxdepth 0 -mmin +60)" ]] && rm -rf "$stale"
+      done
       staging="$(mktemp -d "${dir%/}.r2-restoring.XXXXXX")"
       if unpack "$extension" "$work/archive" "$staging"; then
         if ! step_alive; then
@@ -252,8 +441,17 @@ PY2
         # Rename the old directory aside before the new one goes in, so a delete that outlives this step
         # only ever removes the set-aside copy, never the directory a later step builds in.
         local aside="${dir%/}.r2-restoring.old.$$"
-        if [[ -e "$dir" ]]; then mv "$dir" "$aside"; fi
-        mv "$staging" "$dir"
+        if [[ -e "$dir" ]] && ! rename_dir "$dir" "$aside"; then
+          rm -rf "$staging" "$work"
+          echo "r2-cache: $dir cannot be renamed in place; left it as it was"
+          return 1
+        fi
+        if ! rename_dir "$staging" "$dir"; then
+          if [[ -e "$aside" ]]; then rename_dir "$aside" "$dir" || true; fi
+          rm -rf "$staging" "$work"
+          echo "r2-cache: could not rename $candidate.$extension into $dir; left it as it was"
+          return 1
+        fi
         rm -rf "$aside" "$work"
         return 0
       fi
@@ -391,7 +589,11 @@ PY
     sleep "$((attempt * 5))"
   done
   rm -f "$work/part.$n"
-  printf '%s %s\n' "$status" "$(header etag "$work/part.$n.headers")" > "$work/part.$n.result"
+  local etag=""
+  if [[ "$status" == 200 && -s "$work/part.$n.headers" ]]; then
+    etag="$(header etag "$work/part.$n.headers")"
+  fi
+  printf '%s %s\n' "$status" "$etag" > "$work/part.$n.result"
 }
 
 # Prints the HTTP status: 200 once the object exists, anything else when it does not. No If-None-Match
@@ -535,7 +737,7 @@ save() {
     return
   fi
 
-  local extension="tar.gz" work status generation url
+  local extension="tar.gz" work status generation url uploaded_here=0
   command -v zstd >/dev/null 2>&1 && extension="tar.zst"
   # GITHUB_RUN_ID increases across every workflow in the repository, in the
   # order runs were created. Run numbers count per workflow, and nightly.yml
@@ -568,9 +770,11 @@ save() {
   fi
   if [[ "$status" == 404 ]]; then
     if [[ "$extension" == "tar.zst" ]]; then
-      tar -cf - -C "$dir" . | zstd -T0 -3 -q -o "$work/archive"
+      tar -cf - --exclude="$not_staging" -C "$dir" . | zstd -T0 -3 -q -o "$work/archive"
+    elif command -v pigz >/dev/null 2>&1; then
+      tar -cf - --exclude="$not_staging" -C "$dir" . | pigz -1 > "$work/archive"
     else
-      tar -cf - -C "$dir" . | gzip -1 > "$work/archive"
+      tar -cf - --exclude="$not_staging" -C "$dir" . | gzip -1 > "$work/archive"
     fi
     echo "r2-cache: archive is $(du -m "$work/archive" | cut -f1) MB"
     # A dropped connection (HTTP 000: no response, which curl's own --retry does not retry) or a 5xx
@@ -581,7 +785,10 @@ save() {
     if (($(wc -c < "$work/archive" | tr -d ' ') > multipart_bytes)); then
       status="$(multipart_upload "$work/archive" "$url" "$generation" "$work")"
       # Read the stored generation back, as after a 412: another writer may have completed first.
-      [[ "$status" != 200 ]] || status=412
+      if [[ "$status" == 200 ]]; then
+        uploaded_here=1
+        status=412
+      fi
     else
       for attempt in 1 2 3; do
         status="$(request -H 'If-None-Match: *' -H "x-amz-meta-generation: $generation" \
@@ -594,6 +801,7 @@ save() {
     if [[ "$status" == 412 ]]; then
       status="$(request --head --dump-header "$work/headers" "$url")" || status=000
     elif [[ "$status" == 200 ]]; then
+      uploaded_here=1
       # The archive was created by this run; no metadata read is needed.
       printf 'x-amz-meta-generation: %s\n' "$generation" > "$work/headers"
     fi
@@ -624,6 +832,9 @@ save() {
     publish_pointer "$prefix" "$work" "$generation" \
       || missed="$missed $prefix"
   done
+  if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
+    host_put "$namespace/objects/$key.$extension" "$work/archive" || true
+  fi
   rm -rf "$work"
   # A reader restores by prefix through these pointers: one left behind hides this save from it.
   [[ -z "$missed" ]] || { not_saved "pointer(s)$missed not updated"; return; }

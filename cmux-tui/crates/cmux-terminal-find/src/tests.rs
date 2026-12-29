@@ -268,3 +268,114 @@ fn literal_fast_paths_match_regex_on_overlapping_case_and_unicode_folding() {
         );
     }
 }
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+#[test]
+fn whole_word_and_rare_byte_literal_fast_paths_match_regex_parity() {
+    let queries = [
+        "a", "e", "error", "export", "https://", "needle", "foo_bar", "--", "-foo", "foo-", "a-b",
+        "a b", "aa", "zz", "123", "k", "s", "caf", "Error:42",
+    ];
+    let haystacks = [
+        "error ERROR Error_1 _error error-code (error) [ERROR] error",
+        "export default const foo_bar foo_bar2 _foo_bar foo-bar -foo a-foo a-foo-b",
+        "aaaaa aa aA AA a_a_a a-b-a-b -- a--b  --  123 0123 1234",
+        "https://example.com HTTPS://LOCALHOST/error:42 Error:42",
+        "k K \u{212A} kelvin s S \u{017F} long-s caf\u{00E9} caf CAF",
+        "compiling crate needle ok\t\x0B\x0C\r\n   NEEDLE  ",
+        "",
+    ];
+    let mut got_digest = 0xcbf2_9ce4_8422_2325u64;
+    let mut ref_digest = 0xcbf2_9ce4_8422_2325u64;
+    for &query in &queries {
+        for case_sensitive in [false, true] {
+            for whole_word in [false, true] {
+                let opts = FindOptions { case_sensitive, whole_word, regex: false };
+                let m = matcher(query, opts);
+                let escaped = regex::escape(query);
+                let pat = if whole_word { format!(r"\b(?:{escaped})\b") } else { escaped };
+                let re = regex::RegexBuilder::new(&pat)
+                    .case_insensitive(!case_sensitive)
+                    .build()
+                    .unwrap();
+                for &hay in &haystacks {
+                    let got: Vec<(usize, usize)> = m.ranges(hay).collect();
+                    let expected: Vec<(usize, usize)> = re
+                        .find_iter(hay)
+                        .filter(|f| !f.is_empty())
+                        .map(|f| (f.start(), f.end()))
+                        .collect();
+                    assert_eq!(
+                        got, expected,
+                        "mismatch query={query:?} cs={case_sensitive} ww={whole_word} hay={hay:?}"
+                    );
+                    for (s, e) in &got {
+                        got_digest ^= fnv1a_64(&s.to_le_bytes());
+                        got_digest = got_digest.wrapping_mul(0x0100_0000_01b3);
+                        got_digest ^= fnv1a_64(&e.to_le_bytes());
+                        got_digest = got_digest.wrapping_mul(0x0100_0000_01b3);
+                    }
+                    for (s, e) in &expected {
+                        ref_digest ^= fnv1a_64(&s.to_le_bytes());
+                        ref_digest = ref_digest.wrapping_mul(0x0100_0000_01b3);
+                        ref_digest ^= fnv1a_64(&e.to_le_bytes());
+                        ref_digest = ref_digest.wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(got_digest, ref_digest);
+}
+
+#[test]
+fn snippet_ascii_fast_path_matches_general_path_including_vertical_tab() {
+    let cases = [
+        ("  \t\x0B\x0C\r\nhello world\x0B\t  ", 8, 13),
+        ("prefix needle suffix", 7, 13),
+        (&format!("{}needle{}", " ".repeat(80), " ".repeat(140)), 80, 86),
+        ("a\x0Bmatch\x0Bb", 2, 7),
+    ];
+    for (line, start, end) in cases {
+        assert!(line.is_ascii());
+        let fast = lines::snippet_with_ascii(line, start, end, true);
+        let slow = lines::snippet(line, start, end);
+        assert_eq!(fast, slow, "line={line:?} range={start}..{end}");
+    }
+}
+
+#[test]
+fn mapped_spans_and_single_row_fast_path_match_across_chunk_sizes() {
+    let text = "\
+first line with foo and foo\n\
+second wrapped line that is long enough to span multiple terminal rows with foo and 中foo文 and foo\n\
+\n\
+plain foo row\n\
+another FOO row\n\
+wide 中文字 foo 漢字 foo end";
+    let rows = screen(text, 20);
+    let m = matcher("foo", FindOptions { case_sensitive: false, whole_word: true, regex: false });
+    let mut all_pages = Vec::new();
+    for chunk in [1u64, 2, 3, 7, 64] {
+        let mut before = Some(rows.len() as u64);
+        let mut collected = Vec::new();
+        while let Some(at) = before {
+            let page = scan_page(&m, at, 3, MATCH_CAP, chunk, fetcher(&rows));
+            collected.extend(page.matches);
+            before = page.next_before;
+        }
+        all_pages.push(collected);
+    }
+    for (i, matches) in all_pages.iter().enumerate().skip(1) {
+        assert_eq!(matches, &all_pages[0], "chunk variant {i} diverged");
+    }
+    assert!(!all_pages[0].is_empty());
+}

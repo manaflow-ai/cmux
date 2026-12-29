@@ -17,6 +17,10 @@
 # and returns 3 with `LR swap refused: <why>` when a commit's diff from the nightly's touches what a swap cannot carry
 # (swap-binary.sh check: Info.plist, entitlements, the project, helpers, web bundles...) or a build fails. It never
 # falls back to a full build.
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 swap_nightly() {
   local out="$1" nightly="$2" tool cache url="" dmg hex mnt found commit version side sha arg
   shift 2
@@ -36,7 +40,11 @@ swap_nightly() {
           | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
       fi
       [[ "$url" == https://* ]] || { echo "LR swap refused: no nightly DMG in the feed"; return 3; }
-      curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-ready/1 -o "$cache/dl.dmg" "$url" \
+      if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+        measure_download_nightly_dmg "$url" "$cache/dl.dmg" cmux-launch-ready/1 "SWAP"
+      else
+        curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-ready/1 -o "$cache/dl.dmg" "$url"
+      fi \
         || { echo "LR swap refused: download of $url failed"; return 3; }
       hex="$(shasum -a 256 "$cache/dl.dmg" | cut -d' ' -f1)"
       mv -f "$cache/dl.dmg" "$cache/$hex.dmg"; echo "$url" >"$cache/$hex.url"
