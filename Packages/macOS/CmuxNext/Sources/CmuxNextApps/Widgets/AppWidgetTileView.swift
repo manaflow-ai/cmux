@@ -9,6 +9,31 @@ import CmuxNextWakeups
 /// bound (``QuietHold/connectionDelay``, 10 s: a render that recovers on its retry says nothing); it never blanks. In edit mode a
 /// minus badge removes it and the scene takes no clicks (the area drags the tile instead).
 final class AppWidgetTileView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let cornerRadius: CGFloat
+        let space1: CGFloat
+        let space2: CGFloat
+        let isHintHidden: Bool
+        let isBadgeHidden: Bool
+        let hintFont: NSFont?
+    }
+
     let instance: String
     let mount: AppMount
     let scene: AppSceneHostingView
@@ -20,6 +45,14 @@ final class AppWidgetTileView: NSView {
     /// Holds the "Retrying" line back until the failure lasts ``QuietHold/connectionDelay``.
     private let hintHold: QuietHold
     private var hintDue = false
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedHintColor: ColorKey?
+    private var appliedCardColor: ColorKey?
+    private var cachedHintSize: (font: NSFont?, size: NSSize)?
+    var layoutApplyCount = 0
+    var themeApplyCount = 0
+    var cardLayerUpdateCount = 0
+    var measureHintSize: @MainActor (ChromeLabel) -> NSSize = { $0.naturalSize }
 
     var isEditing = false {
         didSet {
@@ -56,6 +89,7 @@ final class AppWidgetTileView: NSView {
         addSubview(staleHint)
         removeBadge.isHidden = true
         addSubview(removeBadge)
+        applyTheme()
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityIdentifier("cmux.widgets.tile.\(instance)")
@@ -71,12 +105,19 @@ final class AppWidgetTileView: NSView {
         super.viewDidMoveToWindow()
         feed?.cancel()
         feed = nil
+        applyTheme()
         guard window != nil else { return }
         showStale(mount.model.staleReason)
         // task-owner: this view (cancelled when it leaves its window); event-driven (Observation).
         feed = Task { [weak self, model = mount.model] in
             for await stale in ObservationStream({ model.staleReason }) { self?.showStale(stale) }
         }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyTheme()
+        needsDisplay = true
     }
 
     /// The stale look: the last scene dimmed and the retry hint, or the plain tile again.
@@ -115,34 +156,72 @@ final class AppWidgetTileView: NSView {
 
     private func place(_ view: NSView, _ rect: CGRect) { if view.frame != rect { view.frame = rect } }
 
+    private func measuredHintSize() -> NSSize {
+        let font = staleHint.font
+        if let cached = cachedHintSize, cached.font == font { return cached.size }
+        let size = measureHintSize(staleHint)
+        cachedHintSize = (font, size)
+        return size
+    }
+
     override func layout() {
         super.layout()
-        let radius = Self.cornerRadius
-        if card.frame != bounds || card.cornerRadius != radius || scene.layer?.cornerRadius != radius {
+        let cornerRadius = Self.cornerRadius
+        let space1 = Metrics.space1
+        let space2 = Metrics.space2
+        let key = LayoutKey(
+            bounds: bounds,
+            cornerRadius: cornerRadius,
+            space1: space1,
+            space2: space2,
+            isHintHidden: staleHint.isHidden,
+            isBadgeHidden: removeBadge.isHidden,
+            hintFont: staleHint.font
+        )
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
+        if card.frame != bounds || card.cornerRadius != cornerRadius || scene.layer?.cornerRadius != cornerRadius {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             if card.frame != bounds { card.frame = bounds }
-            if card.cornerRadius != radius { card.cornerRadius = radius }
-            if scene.layer?.cornerRadius != radius { scene.layer?.cornerRadius = radius }
+            if card.cornerRadius != cornerRadius { card.cornerRadius = cornerRadius }
+            if scene.layer?.cornerRadius != cornerRadius { scene.layer?.cornerRadius = cornerRadius }
             CATransaction.commit()
         }
         place(scene, bounds)
         if !staleHint.isHidden {
-            let hint = staleHint.naturalSize, inset = Metrics.space2
-            place(staleHint, CGRect(x: bounds.maxX - inset - hint.width, y: bounds.maxY - inset - hint.height,
+            let hint = measuredHintSize()
+            place(staleHint, CGRect(x: bounds.maxX - space2 - hint.width, y: bounds.maxY - space2 - hint.height,
                                     width: hint.width, height: hint.height))
         }
         if !removeBadge.isHidden {
             let side = AppWidgetBadgeView.side
             // Inside the corner, so the whole badge takes the click.
-            place(removeBadge, CGRect(x: Metrics.space1, y: Metrics.space1, width: side, height: side))
+            place(removeBadge, CGRect(x: space1, y: space1, width: side, height: side))
+        }
+    }
+
+    private func applyTheme() {
+        performWithTheme {
+            let secondary = Palette.textSecondary
+            let key = ColorKey(secondary)
+            guard appliedHintColor != key else { return }
+            appliedHintColor = key
+            themeApplyCount += 1
+            staleHint.textColor = secondary
         }
     }
 
     override func updateLayer() {
         performWithTheme {
-            card.backgroundColor = Palette.hoverFill.cgColor
-            staleHint.textColor = Palette.textSecondary
+            let fill = Palette.hoverFill
+            let key = ColorKey(fill)
+            guard appliedCardColor != key else { return }
+            appliedCardColor = key
+            cardLayerUpdateCount += 1
+            card.backgroundColor = fill.cgColor
         }
     }
 
