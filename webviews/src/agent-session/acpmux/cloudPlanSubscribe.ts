@@ -83,9 +83,11 @@ export function createCloudPlanSubscribe({
           if (asked !== turn) return;
           wanted = ready;
           set({ pending: undefined, waiting: true });
-          unwatch ??= watchKey(() => {
-            if (isKey()) check();
-          });
+          if (!unwatch) {
+            unwatch = watchKey(() => {
+              if (isKey()) check();
+            });
+          }
         },
         (error: unknown) => {
           if (asked !== turn) return;

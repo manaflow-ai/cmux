@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: df82a4e7fdc7e8a038f032e3aa9369823735bb5b53c9b9d89962d6bcf0fbe468
+// app-ffi-pin-checksum: 7a2b01c41423583fc5a50a577fe623eaa064d6b18a7cbb23fd042b76fedbb0a1
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -676,7 +676,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextStash",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -1234,7 +1233,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
             ],
             swiftSettings: daemonSwiftSettings,
             // The FFI's request and reply types cmux-tui/bindings/codegen/swift_ffi/window_rules.json lists,
@@ -2995,7 +2993,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextRemoteLocalhostService",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
@@ -3264,6 +3261,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextLayout",
                 "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
+                "CmuxNextWindowRules",
                 .product(name: "CmuxUpdater", package: "CmuxUpdater"),
             ],
             swiftSettings: uiSwiftSettings
@@ -3790,7 +3788,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextMobileHost",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextAgentPane",
                 "CmuxNextBrowserCore",
                 "CmuxNextCloud",
                 "CmuxNextCompat",

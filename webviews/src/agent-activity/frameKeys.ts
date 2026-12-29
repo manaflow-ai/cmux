@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 
 /** Frame-stepping keys (Left/Right/Home/End) when plain and not composing. */
 export function frameKeyStep(
@@ -30,27 +31,31 @@ function ownsArrows(target: EventTarget | null): boolean {
 /** Left / Right (Home / End) step the shown frames wherever focus is not in a field or a control that
  * moves with the arrows: in the split layout and in the dialog over the timeline or grid alike (only
  * one viewer is ever shown). F turns Full Screen on or off and Escape leaves it. A chord stays the
- * host's. */
+ * host's. Hibernates the window keydown listener while the page is hidden. */
 export function useFrameKeys(
   step: (delta: number) => void,
   full: boolean,
   setFull: ((on: boolean) => void) | undefined,
 ) {
   const latest = useRef({ step, full, setFull });
-  latest.current = { step, full, setFull };
+  useLayoutEffect(() => {
+    latest.current.step = step;
+    latest.current.full = full;
+    latest.current.setFull = setFull;
+  }, [step, full, setFull]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || ownsArrows(event.target)) return;
       const chord = event.metaKey || event.ctrlKey || event.altKey;
-      const { setFull } = latest.current;
-      if (!chord && setFull && (event.key === "f" || event.key === "F")) {
+      const { setFull: toggleFull } = latest.current;
+      if (!chord && toggleFull && (event.key === "f" || event.key === "F")) {
         event.preventDefault();
-        setFull(!latest.current.full);
+        toggleFull(!latest.current.full);
         return;
       }
       if (!chord && !event.shiftKey && event.key === "Escape" && latest.current.full) {
         event.preventDefault();
-        setFull?.(false);
+        toggleFull?.(false);
         return;
       }
       const delta = frameKeyStep(event);
@@ -58,7 +63,25 @@ export function useFrameKeys(
       event.preventDefault();
       latest.current.step(delta);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      window.addEventListener("keydown", onKey);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
+      window.removeEventListener("keydown", onKey);
+    };
+    if (!isPageHidden()) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    });
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, []);
 }

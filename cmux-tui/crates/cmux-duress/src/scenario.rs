@@ -213,14 +213,29 @@ impl Theme {
     }
 }
 
-pub fn hex_rgb(text: &str) -> Result<[u8; 3], String> {
-    let digits = text.strip_prefix('#').unwrap_or(text);
-    let bad = || format!("{text:?} is not #rrggbb");
-    if digits.len() != 6 {
-        return Err(bad());
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
-    let byte = |i: usize| u8::from_str_radix(digits.get(i..i + 2).unwrap_or(""), 16);
-    Ok([byte(0).map_err(|_| bad())?, byte(2).map_err(|_| bad())?, byte(4).map_err(|_| bad())?])
+}
+
+pub fn hex_rgb(text: &str) -> Result<[u8; 3], String> {
+    let digits = text.strip_prefix('#').unwrap_or(text).as_bytes();
+    let bad = || format!("{text:?} is not #rrggbb");
+    let &[r1, r2, g1, g2, b1, b2] = digits else {
+        return Err(bad());
+    };
+    let pair = |hi, lo| -> Result<u8, String> {
+        let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo)) else {
+            return Err(bad());
+        };
+        Ok((h << 4) | l)
+    };
+    Ok([pair(r1, r2)?, pair(g1, g2)?, pair(b1, b2)?])
 }
 
 /// One check of the verdict: `stat` of `metric` against `max` and/or `min`.
@@ -599,9 +614,15 @@ pub struct Mark {
 /// stays so.
 pub fn apply_pause(times: &mut [f64], at_ms: u64, ms: u64) -> Mark {
     let (from, to) = (at_ms as f64, (at_ms + ms) as f64);
-    for t in times.iter_mut() {
-        if *t >= from && *t < to {
-            *t = to;
+    let start = times.partition_point(|&t| t < from);
+    if let Some(tail) = times.get_mut(start..) {
+        for t in tail {
+            if *t >= to {
+                break;
+            }
+            if *t >= from {
+                *t = to;
+            }
         }
     }
     Mark { kind: "resume", from_ms: to, burst_ms: to, target_ms: to }
@@ -631,9 +652,15 @@ pub fn reset_times(
 /// window (the new path's handshake is one round trip).
 pub fn apply_reset(times: &mut [f64], at: f64, stall: f64, rtt_ms: f64) -> Mark {
     let back = at + stall + rtt_ms;
-    for t in times.iter_mut() {
-        if *t >= at && *t < back {
-            *t = back;
+    let start = times.partition_point(|&t| t < at);
+    if let Some(tail) = times.get_mut(start..) {
+        for t in tail {
+            if *t >= back {
+                break;
+            }
+            if *t >= at {
+                *t = back;
+            }
         }
     }
     Mark { kind: "reset", from_ms: at, burst_ms: back, target_ms: back }
@@ -678,20 +705,50 @@ pub struct Metric {
 
 impl Metric {
     pub fn stat(&self, stat: Stat) -> Option<f64> {
-        let mut sorted = self.samples.clone();
-        sorted.sort_by(f64::total_cmp);
-        let at = |q: f64| {
-            let last = sorted.len().checked_sub(1)?;
-            sorted.get((last as f64 * q).round() as usize).copied()
-        };
         match stat {
-            Stat::N => Some(sorted.len() as f64),
-            Stat::P50 => at(0.5),
-            Stat::P95 => at(0.95),
-            Stat::Max => sorted.last().copied(),
-            Stat::Min => sorted.first().copied(),
-            Stat::Sum => (!sorted.is_empty()).then(|| sorted.iter().sum()),
+            Stat::N => Some(self.samples.len() as f64),
+            Stat::Max => self.samples.iter().copied().max_by(f64::total_cmp),
+            Stat::Min => self.samples.iter().copied().min_by(f64::total_cmp),
+            Stat::Sum => (!self.samples.is_empty()).then(|| self.samples.iter().sum()),
+            Stat::P50 => self.quantile(0.5),
+            Stat::P95 => self.quantile(0.95),
         }
+    }
+
+    fn quantile(&self, q: f64) -> Option<f64> {
+        let last = self.samples.len().checked_sub(1)?;
+        let idx = (last as f64 * q).round() as usize;
+        if idx >= self.samples.len() {
+            return None;
+        }
+        let mut scratch = self.samples.clone();
+        let (_, median, _) = scratch.select_nth_unstable_by(idx, f64::total_cmp);
+        Some(*median)
+    }
+
+    /// Computes `(p50, p95, max)` in a single clone instead of three full sorts.
+    fn p50_p95_max(&self) -> (Option<f64>, Option<f64>, Option<f64>) {
+        let Some(last) = self.samples.len().checked_sub(1) else {
+            return (None, None, None);
+        };
+        let mut scratch = self.samples.clone();
+        let idx50 = (last as f64 * 0.5).round() as usize;
+        let idx95 = (last as f64 * 0.95).round() as usize;
+        let (_, p95_ref, right95) = scratch.select_nth_unstable_by(idx95, f64::total_cmp);
+        let p95 = *p95_ref;
+        let max = right95
+            .iter()
+            .copied()
+            .fold(p95, |acc, v| if acc.total_cmp(&v).is_lt() { v } else { acc });
+        let p50 = if idx50 == idx95 {
+            p95
+        } else if let Some(left) = scratch.get_mut(..idx95) {
+            let (_, p50_ref, _) = left.select_nth_unstable_by(idx50, f64::total_cmp);
+            *p50_ref
+        } else {
+            p95
+        };
+        (Some(p50), Some(p95), Some(max))
     }
 }
 
@@ -701,23 +758,35 @@ pub struct Metrics(pub BTreeMap<String, Metric>);
 
 impl Metrics {
     pub fn push(&mut self, name: &str, unit: &'static str, value: f64) {
-        let metric = self.0.entry(name.to_owned()).or_default();
-        metric.unit = unit;
+        if let Some(metric) = self.0.get_mut(name) {
+            metric.unit = unit;
+            metric.samples.push(value);
+            return;
+        }
+        let mut metric = Metric { samples: Vec::new(), unit };
         metric.samples.push(value);
+        self.0.insert(name.to_owned(), metric);
     }
 
     /// A metric that is a count, present (at 0) even with no samples.
     pub fn count(&mut self, name: &str, add: f64) {
-        let metric = self.0.entry(name.to_owned()).or_default();
-        metric.unit = "count";
-        match metric.samples.first_mut() {
-            Some(first) => *first += add,
-            None => metric.samples.push(add),
+        if let Some(metric) = self.0.get_mut(name) {
+            metric.unit = "count";
+            match metric.samples.first_mut() {
+                Some(first) => *first += add,
+                None => metric.samples.push(add),
+            }
+            return;
         }
+        self.0.insert(name.to_owned(), Metric { samples: vec![add], unit: "count" });
     }
 
     pub fn declare(&mut self, name: &str, unit: &'static str) {
-        self.0.entry(name.to_owned()).or_default().unit = unit;
+        if let Some(metric) = self.0.get_mut(name) {
+            metric.unit = unit;
+            return;
+        }
+        self.0.insert(name.to_owned(), Metric { samples: Vec::new(), unit });
     }
 }
 
@@ -779,8 +848,9 @@ pub fn report_json(
         let mut entry = serde_json::Map::new();
         entry.insert("unit".into(), json!(metric.unit));
         entry.insert("n".into(), json!(metric.samples.len()));
-        for stat in [Stat::P50, Stat::P95, Stat::Max] {
-            entry.insert(stat.name().into(), metric.stat(stat).map_or(Value::Null, round));
+        let (p50, p95, max) = metric.p50_p95_max();
+        for (stat, val) in [(Stat::P50, p50), (Stat::P95, p95), (Stat::Max, max)] {
+            entry.insert(stat.name().into(), val.map_or(Value::Null, round));
         }
         entry.insert("source".into(), json!(HEADLESS));
         out_metrics.insert(name.clone(), Value::Object(entry));
@@ -851,12 +921,13 @@ pub fn report_text(scenario: &Scenario, metrics: &Metrics, judged: &[Judged]) ->
         ));
     }
     for (name, metric) in &metrics.0 {
-        let show = |stat| metric.stat(stat).map_or("-".to_owned(), |v| format!("{v:.3}"));
+        let (p50, p95, max) = metric.p50_p95_max();
+        let show = |val: Option<f64>| val.map_or("-".to_owned(), |v| format!("{v:.3}"));
         out.push_str(&format!(
             "  {name:<28} p50 {} p95 {} max {} n {} ({})\n",
-            show(Stat::P50),
-            show(Stat::P95),
-            show(Stat::Max),
+            show(p50),
+            show(p95),
+            show(max),
             metric.samples.len(),
             metric.unit,
         ));

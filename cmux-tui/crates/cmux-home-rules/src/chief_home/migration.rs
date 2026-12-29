@@ -210,12 +210,12 @@ pub fn plan(sources: &[Source]) -> Plan {
     });
     let mut seen_ids = BTreeSet::new();
     let mut seen_keys = BTreeSet::new();
-    let mut duplicates = 0;
+    let mut duplicates: usize = 0;
     let mut items = Vec::new();
     for item in ordered {
         let key = format!("{}\0{}", item.message.author, item.message.client_msg_id);
         if seen_ids.contains(&item.message.id) || seen_keys.contains(&key) {
-            duplicates += 1;
+            duplicates = duplicates.saturating_add(1);
             continue;
         }
         seen_ids.insert(item.message.id.clone());
@@ -263,7 +263,7 @@ pub fn plan(sources: &[Source]) -> Plan {
                 let cut = kept
                     .iter()
                     .rposition(|item| time::time(&item.message.created_at) <= last)
-                    .map_or(0, |i| i + 1);
+                    .map_or(0, |i| i.saturating_add(1));
                 let mut kept = kept;
                 let tail = kept.split_off(cut);
                 items = kept.into_iter().chain(late_items).chain(tail).collect();
@@ -296,7 +296,7 @@ pub fn imports(plan: &Plan) -> Vec<Value> {
 
 /// `ChiefMigrationPlan.logLine`: sorted keys, slashes as they are, one line.
 pub fn log_line(i: i64, kind: &str, text: &str, date: &str) -> String {
-    let size = kind.len() + 2 + text.len();
+    let size = kind.len().saturating_add(2).saturating_add(text.len());
     format!(
         "{{\"date\":{},\"i\":{i},\"kind\":{},\"size\":{size},\"text\":{}}}\n",
         time::string(date, false),
@@ -380,10 +380,20 @@ pub fn memory_lines_dated(
         let date = local_date(&item.message.created_at, item_offset);
         appends.push(Append {
             file: day_file(&date),
-            line: log_line((count + offset) as i64, "user", &item.message.text(), &date),
+            line: log_line(
+                i64::try_from(count.saturating_add(offset)).unwrap_or(i64::MAX),
+                "user",
+                &item.message.text(),
+                &date,
+            ),
         });
     }
-    MemoryLines { memory: plan.memory, copy_from, appends, entries: count + plan.unlogged.len() }
+    MemoryLines {
+        memory: plan.memory,
+        copy_from,
+        appends,
+        entries: count.saturating_add(plan.unlogged.len()),
+    }
 }
 
 /// `writeMemory`'s first check: a memory from an interrupted move is kept.
@@ -425,7 +435,7 @@ pub fn message_from_json(text: &str) -> Option<Message> {
     let seq = fields.get("seq")?.as_f64()?;
     Some(Message {
         id: fields.get("id")?.as_str()?.to_owned(),
-        seq: seq as u64,
+        seq: crate::ops::f64_to_u64_saturating(seq),
         author: fields.get("author")?.as_str()?.to_owned(),
         client_msg_id: fields.get("client_msg_id")?.as_str()?.to_owned(),
         created_at: fields.get("created_at")?.as_str()?.to_owned(),
@@ -443,7 +453,7 @@ pub fn read_log(files: &[String]) -> Vec<LogEntry> {
             let value: Value = serde_json::from_str(line).ok()?;
             let object = value.as_object()?;
             let i = object.get("i")?;
-            let i = i.as_i64().or_else(|| i.as_f64().map(|n| n as i64))?;
+            let i = i.as_i64().or_else(|| i.as_f64().map(crate::ops::f64_to_i64_saturating))?;
             Some(LogEntry {
                 i,
                 kind: object.get("kind")?.as_str()?.to_owned(),
@@ -484,7 +494,11 @@ pub fn cursor_from_host_json(text: &str) -> Cursor {
         host_conversation: state.get("conversation").and_then(Value::as_str).map(str::to_owned),
         logged_seq: state
             .get("logged_seq")
-            .and_then(|n| n.as_u64().or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)))
+            .and_then(|n| {
+                n.as_u64().or_else(|| {
+                    n.as_f64().filter(|f| *f >= 0.0).map(crate::ops::f64_to_u64_saturating)
+                })
+            })
             .unwrap_or(0),
     }
 }

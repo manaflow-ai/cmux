@@ -211,3 +211,64 @@ async fn the_async_driver_fires_each_bound_on_a_paused_clock() {
     assert_eq!(d.state(), &Link::Failed);
     assert_eq!(d.overruns().len(), 5);
 }
+
+#[test]
+fn label_matches_debug_split_across_payloads_and_long_names() {
+    #[derive(Debug, Clone, PartialEq)]
+    #[allow(dead_code)]
+    enum RichState {
+        Unit,
+        Tuple(String, Vec<u64>),
+        Struct { host: String, attempts: u32, payload: Vec<String> },
+        VeryLongStateVariantNameExceedingSixtyFourBytesInLengthToExerciseOverflowPath(u32),
+    }
+
+    struct RichMachine(RichState);
+    impl BoundedMachine for RichMachine {
+        type State = RichState;
+        type Event = ();
+        const NAME: &'static str = "test.rich_label";
+        fn wait(state: &RichState) -> Wait<()> {
+            match state {
+                RichState::Unit
+                | RichState::Tuple(..)
+                | RichState::Struct { .. }
+                | RichState::VeryLongStateVariantNameExceedingSixtyFourBytesInLengthToExerciseOverflowPath(_) => {
+                    Wait::Settled
+                }
+            }
+        }
+        fn step(&mut self, (): ()) {}
+        fn state(&self) -> &RichState {
+            &self.0
+        }
+    }
+
+    let cases = [
+        RichState::Unit,
+        RichState::Tuple("alpha beta".into(), vec![1, 2, 3, 4]),
+        RichState::Struct {
+            host: "example.test".into(),
+            attempts: 9,
+            payload: vec!["x".repeat(512); 8],
+        },
+        RichState::VeryLongStateVariantNameExceedingSixtyFourBytesInLengthToExerciseOverflowPath(7),
+    ];
+    for state in &cases {
+        let formatted = format!("{state:?}");
+        let expected = formatted.split(['(', '{', ' ']).next().unwrap_or_default().to_owned();
+        assert_eq!(RichMachine::label(state), expected);
+    }
+}
+
+#[test]
+fn overrun_total_and_count_track_multiple_machines_consistently() {
+    let t0 = Instant::now();
+    let total_before = cmux_bounded::overrun_total();
+    let owned_name = String::from("test.link");
+    let link_before = overrun_count(&owned_name);
+    let mut d = Driver::<_, Instant>::new_at(LinkMachine(Link::Connecting { attempt: 1 }), t0);
+    assert!(d.expire_due_at(t0 + S(6)).is_some());
+    assert!(overrun_count(&owned_name) > link_before);
+    assert!(cmux_bounded::overrun_total() > total_before);
+}
