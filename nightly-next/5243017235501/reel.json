@@ -1,0 +1,177 @@
+{
+  "version": 1,
+  "build": "5243017235501",
+  "notes": "notes/5243017235501.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 90798,
+      "title": "perf(cmux-feed-core): zero-DOM FeedItem ser/de, streaming cloud Frame & GitHub pulls/notifications, fast parse_http & UTC parse_time (Wave 83)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90794,
+      "title": "perf(rust): optimize hot paths in cmux-kitty-media, cmux-message-preview, and cmux-local-auth (Wave 37B)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90805,
+      "title": "perf(cmux-tasks-core): buffered streaming fingerprint, deferred reduce hash, zero-clone preview::respond, 2-byte SWAR ASCII search, and in-place sort_key (Wave 84)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90555,
+      "title": "build(rust): extract acpmux-rpc and acpmux-claude-stdio (22k LOC) from acpmux for parallel builds (Wave 33A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90806,
+      "title": "perf(webviews): Wave 79 — single-pass menuDrag/modelCatalogData/useRenderDiff/gutterSelect/UserBubble and zero-Set-alloc webSwap",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90806/hv-b48680ee686a-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90729,
+      "title": "perf(macos): prewarm pinned workspaces, Needs You tray, tab strip, and notifications panel hovers (Wave 12)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90802,
+      "title": "perf(webviews): Wave 78 — reusable Uint8Array chatMinimap paint buffer, direct NodeList chatSnapshot/capture, zero-Array.from useTurnCheckpoints, single-pass checkpoints/strings/toolbar-model/attachmentIntakeModel",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90802/hv-a62a86e901ae-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90797,
+      "title": "refactor(cmux-tui-cloud-conversations): generate CLOUD_OP_KINDS and fast op-kind matcher from one macro (Greptile P2)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90803,
+      "title": "perf(ci): unify Part 0/1 workspace features, fuse leaf-crate ratchet handoff, and narrow baseline diffs",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90779,
+      "title": "perf(macos): cache WorkspaceRowView timeLabel width, MacScreenText styled text, TerminalSizeHatch layout & CGColorSpace (Wave 39)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90776,
+      "title": "perf(cmux-server): LUT hex/unhex32, stack-nonce temp_sibling, and zero-alloc pairing URI & locale parsing (Wave 80)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90793,
+      "title": "perf(webviews): park chatCut observer, cache storage parses, and cut handler/growth churn (PR #2bi)",
+      "author": "quota-goblin-9022[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90793/hv-ddf6b571c9bc-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90790,
+      "title": "perf(webviews): optimize Tasks, Processes, Home Channels, TimeHover, SubagentFold & HarnessInstalls hot paths (Wave 37A)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90790/hv-3ca3b8fde63e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90787,
+      "title": "perf(webviews): Wave 76 — single-listener zero-Array.from fast paths, zero-JSON intl string[] locales, and recentWallpapers write fast path",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90791,
+      "title": "perf(cmux-cloud-api): cached fs/exec shell prefixes, boxed Direct::Done, reusable directory JSON buffer, zero-DOM JWT subject, and zero-copy exec_answer (Wave 79)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90771,
+      "title": "perf(macos): cache MacScreenStatsPanel style/size, button cell titles, SpaceComposer placeholder & CGColorSpace (Wave 38)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90771/hv-c85c09882542-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90658,
+      "title": "perf(webviews): defer parked-tab popup/diff/card/preview/landing observers and trim hot-path allocations (PR #2at)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90658/hv-8737ae0175b1-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90761,
+      "title": "perf(webviews): make chat trayGlide, composerScrollLane, composerRowFit, and useBesideStack two-phase and hidden-tab safe (wave 15)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90761/hv-351adb3b4191-flow-after.mp4",
+      "source": "manual",
+      "note": "6 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90785,
+      "title": "perf(webviews): cut memo/prop equality churn, park loading observer, and cancel tray rAFs (PR #2bh)",
+      "author": "quota-goblin-9013[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90785/hv-ed5c8556fe9b-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 90754,
+      "title": "perf(rust): Wave 65 — consolidate 27 more acpmux integration test suites into 4 binaries",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90788,
+      "title": "perf(webviews): Wave 77 — zero-alloc sceneStyle/sceneGradient/gradientImage, direct NodeList chatSnapshot/live loops, zero-Object.entries chatDisplay/harnessSwitch, and single-pass appearance/commandActions",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90784,
+      "title": "perf(cmux-tui-cloud-conversations): single-pass JWT claim decode, zero-copy contract JSON extraction, and zero-alloc origin/ws_url helpers (Wave 81)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90786,
+      "title": "perf(cmux-browser-rules): in-place TabStateMachine::apply, specificity-pruned UrlFilter, O(1) input tables, LUT restore_id & O(N+M) restore_plan (Wave 82)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90759,
+      "title": "perf(macos): cache VerticalTab glass gradients, HomeFirstRunRow & UIPointerHighlight text metrics, and CGColorSpace (Wave 37)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90703,
+      "title": "feat(acpmux): add stdin - piping for archive/unarchive, ls --count & --archived -q, and pending session/--compact/-q/--count",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
