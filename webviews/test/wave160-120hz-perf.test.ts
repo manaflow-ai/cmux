@@ -45,10 +45,14 @@ describe("Wave 160 120Hz perf regressions", () => {
       const a1 = {
         id: "a1",
         text: "first",
-        quote: "q1",
-        where: { kind: "browser" as const, url: "https://example.com" },
+        source: { messageId: "m1", startOffset: 0, endOffset: 5 },
+        where: { kind: "browser" as const, tab: "t1", url: "https://example.com", selector: "h1" },
       };
-      const a2 = { id: "a2", text: "second", quote: "q2" };
+      const a2 = {
+        id: "a2",
+        text: "second",
+        source: { messageId: "m1", startOffset: 6, endOffset: 12 },
+      };
       trackSentAnnotations(session, [a1]);
       const numbered = numberedAnnotations([a1, a2], session, true);
       expect(numbered.map((item) => item.number)).toEqual([1, 2]);
@@ -62,7 +66,9 @@ describe("Wave 160 120Hz perf regressions", () => {
     });
 
     test("fittingAttachments rejects duplicates and counts chars in single pass", () => {
-      const existing = [{ id: "f1", kind: "text" as const, name: "a.txt", mimeType: "text/plain", text: "hello" }];
+      const existing = [
+        { id: "f1", kind: "text" as const, name: "a.txt", mimeType: "text/plain", size: 5, text: "hello" },
+      ];
       const incoming: ComposerAttachment[] = [
         { id: "f1", kind: "text", name: "a.txt", mimeType: "text/plain", size: 5, text: "hello" },
         { id: "f2", kind: "text", name: "b.txt", mimeType: "text/plain", size: 5, text: "world" },
@@ -74,7 +80,9 @@ describe("Wave 160 120Hz perf regressions", () => {
     });
 
     test("parseAnnotatedPrompt and withoutAnnotationsRow strip trailing newline and shift paste ranges", () => {
-      const block = withAnnotations("please apply\n", [{ id: "a1", text: "fix this", quote: "foo" }]);
+      const block = withAnnotations("please apply\n", [
+        { id: "a1", text: "fix this", source: { messageId: "m1", startOffset: 0, endOffset: 8 } },
+      ]);
       const parsed = parseAnnotatedPrompt(block);
       expect(parsed?.request).toBe("please apply");
       expect(parsed?.annotations.length).toBe(1);
@@ -176,14 +184,14 @@ describe("Wave 160 120Hz perf regressions", () => {
 
     test("commandGroupSaid summarizes repeated reads and matching bare actions without Set churn", () => {
       const reads = [
-        { id: "1", name: "Bash", command: "cat a.ts", status: "completed" as const },
-        { id: "2", name: "Bash", command: "cat b.ts", status: "completed" as const },
+        { id: "1", title: "Bash", command: "cat a.ts", status: "completed" as const },
+        { id: "2", title: "Bash", command: "cat b.ts", status: "completed" as const },
       ];
       expect(commandGroupSaid(t, reads, "action")).toBe("tools.read.other:n=2");
 
       const listings = [
-        { id: "1", name: "Bash", command: "ls src", status: "completed" as const },
-        { id: "2", name: "Bash", command: "ls test", status: "completed" as const },
+        { id: "1", title: "Bash", command: "ls src", status: "completed" as const },
+        { id: "2", title: "Bash", command: "ls test", status: "completed" as const },
       ];
       expect(commandGroupSaid(t, listings, "action")).toBe("commandGroup.twice:action=command.listedFiles");
     });
