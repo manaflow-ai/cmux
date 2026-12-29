@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 package import AppKit
 
 /// A page window's clip shape in window coordinates (``WindowImageLayer/page(_:_:holes:clip:)``),
@@ -72,3 +73,4 @@ package nonisolated enum WindowImageLayer: Sendable {
     /// DevTools drew nothing there.
     case notCaptured(NSRect)
 }
+#endif

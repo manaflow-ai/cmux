@@ -1,3 +1,4 @@
+#if canImport(SQLite3)
 public import Foundation
 import SQLite3
 
@@ -92,3 +93,4 @@ public nonisolated struct SQLiteRow {
         return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, column)))
     }
 }
+#endif

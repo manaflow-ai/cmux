@@ -1,7 +1,9 @@
 import CmuxAgentBrands
 
 /// Pure agent brand metadata lookups exposed by `CmuxNextTabs` so `CmuxNextBridge` does not import `CmuxAgentBrands`.
-public nonisolated enum TabAgentBrandLookup {
+public nonisolated struct TabAgentBrandLookup {
+    public nonisolated init() {}
+
     /// Canonical brand raw id for an agent, harness, alias, or provider id.
     public static func brandID(for agent: String?) -> String? {
         AgentBrandCatalog.brand(for: agent)?.rawValue

@@ -1,4 +1,6 @@
+#if canImport(Darwin)
 import Darwin
+#endif
 public import Foundation
 
 /// Why the launcher's last `server ensure` failed: what the person reads beside "Restart cmux-tui"
@@ -45,6 +47,7 @@ public nonisolated struct DaemonStartFailure: Sendable, Equatable {
     /// Free bytes on the volume that holds `url`, or on its nearest existing parent; nil when
     /// none can be read. One `statfs` per folder: only after a failed ensure, off the main actor.
     package static func freeBytes(at url: URL) -> UInt64? {
+        #if canImport(Darwin)
         var path = url.path
         for _ in 0..<64 {
             var info = statfs()
@@ -57,6 +60,9 @@ public nonisolated struct DaemonStartFailure: Sendable, Equatable {
             path = parent
         }
         return nil
+        #else
+        return nil
+        #endif
     }
 }
 
