@@ -60,11 +60,13 @@ Writes host=..., pin=..., reason=..., hedge_host=..., hedge_pin=... and hedge_re
 """
 from __future__ import annotations
 
+import concurrent.futures
 import datetime as dt
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -79,6 +81,9 @@ import glaeda_log  # noqa: E402
 import pr_runner_pool as pool  # noqa: E402
 import signing_runner  # noqa: E402
 from signing_runner import SIGNER_LABEL, member  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 # Nightly runs the workflow commit's sparse checkout. Older signing_runner copies
 # expose only the single trusted signer label, which remains their entire allowlist.
@@ -734,32 +739,45 @@ def api_get(repo: str, tokens: Sequence[str]) -> Callable[[str], Any]:
     """A reader that sends each request as the first token that still has budget: a 403 or 429 moves to the next."""
     remaining = [token for token in tokens if token]
     retried: set[str] = set()
+    lock = threading.Lock()
 
     def get(path: str) -> Any:
         while True:
+            with lock:
+                token = remaining[0]
             request = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", headers={
-                "Accept": "application/vnd.github+json", "Authorization": f"Bearer {remaining[0]}",
+                "Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}",
                 "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux-nightly-next-signer-pick"})
             try:
-                _, body, _ = deadline_http.request(request, READ_TIMEOUT, follow_redirects=False, raise_errors=True)
+                if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                    _, body, _ = _HTTP_POOL.request(request, READ_TIMEOUT, follow_redirects=False, raise_errors=True)
+                else:
+                    _, body, _ = deadline_http.request(request, READ_TIMEOUT, follow_redirects=False, raise_errors=True)
             except urllib.error.HTTPError as error:
-                if error.code in (403, 429) and len(remaining) > 1:
-                    remaining.pop(0)
-                    continue
+                if error.code in (403, 429):
+                    with lock:
+                        if remaining[0] != token:
+                            continue
+                        if len(remaining) > 1:
+                            remaining.pop(0)
+                            continue
                 raise
             except deadline_http.RequestTimeout:
                 # A slow answer (run 48181025488, 2026-12-08: "reading the answer: past the 10 s deadline") moves to
                 # the next token once, as a 403 does; with none left the pick falls back.
-                if len(remaining) > 1:
-                    remaining.pop(0)
-                    continue
-                # TIMEOUT_RETRIES_ONCE (run 48249091382, 2026-12-09): with no other token left the pick fell back to the
-                # label alone, GitHub handed nightly-next-one to a signer whose trusted-main runner was mid-seed, and
-                # the job was refused after its 10 min drain (07:12:31Z to 07:23:24Z): a 30 min stall from one slow
-                # read. A timeout is not a budget answer, so the last token retries the same read once first.
-                if path not in retried:
-                    retried.add(path)
-                    continue
+                with lock:
+                    if remaining[0] != token:
+                        continue
+                    if len(remaining) > 1:
+                        remaining.pop(0)
+                        continue
+                    # TIMEOUT_RETRIES_ONCE (run 48249091382, 2026-12-09): with no other token left the pick fell back to the
+                    # label alone, GitHub handed nightly-next-one to a signer whose trusted-main runner was mid-seed, and
+                    # the job was refused after its 10 min drain (07:12:31Z to 07:23:24Z): a 30 min stall from one slow
+                    # read. A timeout is not a budget answer, so the last token retries the same read once first.
+                    if path not in retried:
+                        retried.add(path)
+                        continue
                 raise
             return json.loads(body)
     return get
@@ -839,8 +857,20 @@ def main_long_builds(own: str, get: Callable[[str], Any]) -> list[Mapping[str, A
         others = get("actions/workflows/nightly.yml/runs?" + urllib.parse.urlencode(
             {"status": "in_progress", "per_page": 20}))["workflow_runs"]
         runs = [run for run in others if run.get("head_branch") != "nightly-next" and str(run.get("id")) != own]
-        for run in runs[:MAX_DRAIN_RUNS]:
-            for job in get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]:
+        targets = runs[:MAX_DRAIN_RUNS]
+
+        def fetch_jobs(run: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
+            return get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
+
+        if len(targets) == 1:
+            batches = [fetch_jobs(targets[0])]
+        elif targets:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(targets))) as executor:
+                batches = list(executor.map(fetch_jobs, targets))
+        else:
+            batches = []
+        for jobs in batches:
+            for job in jobs:
                 if job.get("status") == "in_progress" and job.get("runner_name"):
                     out.append(job)  # SIGNER_CONTENTION: every live job holds its runner, not only a long build
     except Exception as error:  # noqa: BLE001
@@ -877,13 +907,24 @@ def take_verdicts(holders: list, jobs_by_run: Mapping[Any, Sequence[Mapping[str,
         return holders, pending
     finished = {int(job.get("id") or 0) for jobs in jobs_by_run.values() for job in jobs
                 if job.get("name") == PICK_JOB and job.get("status") == "completed"}
-    claimed = []
-    for _, job_id in earlier:
-        if job_id not in finished:
-            continue
+    to_read = [job_id for _, job_id in earlier if job_id in finished]
+
+    def read_one(job_id: int) -> tuple[str | None, Exception | None]:
         try:
-            pin = earlier_verdict(log(job_id))
+            return earlier_verdict(log(job_id)), None
         except Exception as error:  # noqa: BLE001
+            return None, error
+
+    if len(to_read) == 1:
+        results = [read_one(to_read[0])]
+    elif to_read:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_read))) as executor:
+            results = list(executor.map(read_one, to_read))
+    else:
+        results = []
+    claimed = []
+    for job_id, (pin, error) in zip(to_read, results):
+        if error is not None:
             print(f"::warning title=nightly-next signer pick::earlier pick {job_id} log read failed ({type(error).__name__})")
             continue
         if pin is None:
@@ -928,9 +969,21 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
             raise LookupError(f"{len(runs)} open nightly-next loop runs (more than {MAX_RUNS})")
         holders = []
         jobs_by_run: dict[int, list[Mapping[str, Any]]] = {}
-        for run in runs:
-            jobs_by_run[int(run["id"])] = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
-            holders.extend(jobs_by_run[int(run["id"])])
+
+        def fetch_run_jobs(run: Mapping[str, Any]) -> tuple[int, list[Mapping[str, Any]]]:
+            run_id = int(run["id"])
+            return run_id, get(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")["jobs"]
+
+        if len(runs) == 1:
+            open_batches = [fetch_run_jobs(runs[0])]
+        elif runs:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(runs))) as executor:
+                open_batches = list(executor.map(fetch_run_jobs, runs))
+        else:
+            open_batches = []
+        for run_id, run_jobs in open_batches:
+            jobs_by_run[run_id] = run_jobs
+            holders.extend(run_jobs)
         pending = 0
         if pending_picks(jobs_by_run, ("~", 0)):  # read this run's own pick start only when another pick is pending
             try:  # advisory: a failed read of this run's own pick start keeps the pick without pending picks
@@ -947,6 +1000,7 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
         now_dt = now or dt.datetime.now(dt.timezone.utc)
         try:  # the health read is advisory: a failure here keeps the pick, without it
             finished_runs = [run for run in listing["workflow_runs"] if loop_run(run, finished=True)]
+            eligible: list[tuple[int, Mapping[str, Any]]] = []
             for idx, run in enumerate(finished_runs[:CORRUPT_DONE]):
                 if idx >= RECENT_DONE:
                     stamp = str(run.get("updated_at") or run.get("created_at") or "")
@@ -956,7 +1010,15 @@ def evaluate_all(env: Mapping[str, str], get: Callable[[str], Any] | None = None
                         age = CORRUPT_WORKSPACE_QUARANTINE_SECONDS + 1
                     if not (0 <= age <= CORRUPT_WORKSPACE_QUARANTINE_SECONDS):
                         continue
-                run_jobs = get(f"actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100")["jobs"]
+                eligible.append((idx, run))
+            if len(eligible) == 1:
+                finished_batches = [fetch_run_jobs(eligible[0][1])]
+            elif eligible:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(eligible))) as executor:
+                    finished_batches = list(executor.map(fetch_run_jobs, (r for _, r in eligible)))
+            else:
+                finished_batches = []
+            for (idx, _), (_, run_jobs) in zip(eligible, finished_batches):
                 if idx < RECENT_DONE:
                     done.extend(run_jobs)
                 else:

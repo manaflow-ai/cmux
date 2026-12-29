@@ -402,6 +402,49 @@ class BaseRedSkip(unittest.TestCase):
             self.assertIn("restore-keys: base-red-v1-cmux-next-guards-tooling-tests-", text, name)
             self.assertIn("--cached .base-red-verdict/tooling-tests.json", text, name)
 
+    def test_base_verdicts_fetches_multiple_events_concurrently_and_rotates_tokens_once(self):
+        import concurrent.futures
+        import threading
+        barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_read(path):
+            if "event=push" in path:
+                barrier.wait()
+                return {"workflow_runs": [{"id": 10, "created_at": "2026-11-23T22:50:00Z", "html_url": "u/10"}]}
+            if "event=workflow_dispatch" in path:
+                barrier.wait()
+                return {"workflow_runs": [{"id": 11, "created_at": "2026-11-23T22:55:00Z",
+                                           "display_title": "cmux-next base tier", "html_url": "u/11"}]}
+            if "/runs/11/jobs" in path:
+                return {"jobs": [{"name": "gen", "conclusion": "failure", "html_url": "u/11/j"}]}
+            return {"jobs": [{"name": "gen", "conclusion": "success", "html_url": "u/10/j"}]}
+
+        got = brs.base_verdicts(
+            "o/r", "w.yml", ["gen"], "feat-cmux-next", 5, fake_read, now=NOW,
+            events=("push", "workflow_dispatch"), dispatch_title="cmux-next base tier",
+        )
+        self.assertEqual(got, {"gen": (True, "u/11/j")})
+
+        # Concurrent 403s on token 0 advance token_reader only once so fallback token 1 is used.
+        rot_barrier = threading.Barrier(2, timeout=5.0)
+        seen = []
+        lock = threading.Lock()
+
+        def fake_get(path, token, deadline):
+            with lock:
+                seen.append(token)
+            if token == "t0":
+                rot_barrier.wait()
+                raise brs.Refused("403")
+            return {"path": path}
+
+        tr = brs.token_reader(["t0", "t1"], brs.deadline_http.Deadline(30.0), get=fake_get)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            res = list(ex.map(tr, ["/a", "/b"]))
+        self.assertEqual(res, [{"path": "/a"}, {"path": "/b"}])
+        self.assertEqual(seen.count("t0"), 2)
+        self.assertEqual(seen.count("t1"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

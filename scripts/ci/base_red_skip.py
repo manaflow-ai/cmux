@@ -59,18 +59,23 @@ once GH_TOKEN is refused with a 401, 403 or 429), GITHUB_RUN_ID, GITHUB_RUN_ATTE
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import hashlib
 import http.client
 import json
 import os
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 # The whole read set (one list, then at most --runs jobs reads) ends by DEADLINE_S; each read try by READ_S of it, so
@@ -111,8 +116,11 @@ def get_json(path: str, token: str, deadline: deadline_http.Deadline, sleep=time
             sleep(pause)
             left -= pause
         try:
-            status, body, headers = deadline_http.request(
-                req, deadline=deadline_http.Deadline(min(READ_S, left), clock=deadline.clock))
+            call_deadline = deadline_http.Deadline(min(READ_S, left), clock=deadline.clock)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, body, headers = _HTTP_POOL.request(req, deadline=call_deadline)
+            else:
+                status, body, headers = deadline_http.request(req, deadline=call_deadline)
         except (OSError, http.client.HTTPException) as err:  # RequestTimeout and URLError are OSErrors
             last = f"{type(err).__name__}: {err}"
             continue
@@ -135,15 +143,22 @@ def token_reader(tokens: list[str], deadline: deadline_http.Deadline, get=get_js
     answered 403 to 4 of 6 generated-files decides, so each ran the 20-60 min job the base already had red. The
     jobs pass a GitHub App token as GH_TOKEN_FALLBACK, which has its own quota."""
     state = {"at": 0}
+    lock = threading.Lock()
 
     def read(path: str):
         errors = []
-        while state["at"] < len(tokens):
+        while True:
+            with lock:
+                idx = state["at"]
+            if idx >= len(tokens):
+                break
             try:
-                return get(path, tokens[state["at"]], deadline)
+                return get(path, tokens[idx], deadline)
             except Refused as err:
                 errors.append(str(err))
-                state["at"] += 1
+                with lock:
+                    if state["at"] == idx:
+                        state["at"] += 1
         raise RuntimeError("; ".join(errors) or "no token to read the base with")
     return read
 
@@ -164,22 +179,31 @@ def base_verdicts(repo: str, workflow: str, jobs: list[str], base: str, runs: in
     workflow's pre-job decides all of its jobs for the price one job cost (row 12 of hq RFD 0148: a breaker per job,
     not per workflow)."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    listed_runs = []
-    for event in events:
+
+    def list_event(event: str) -> list[dict]:
         titled = event == "workflow_dispatch" and bool(dispatch_title)
         # A titled list reads one page of 100 (about 12 h of cmux-next.yml dispatches, 2026-11-24) and keeps --runs.
         query = urllib.parse.urlencode({"branch": base, "event": event, "status": "completed",
                                         "per_page": 100 if titled else min(runs, 100)})
         listed = read(f"/repos/{repo}/actions/workflows/{urllib.parse.quote(workflow)}/runs?{query}")
-        kept = 0
+        out = []
         for run in listed.get("workflow_runs") or []:
             # cmux-next.yml's dispatches are mostly DEV daily runs without the job; only the base tier judges it.
             if titled and not (run.get("display_title") or "").startswith(dispatch_title):
                 continue
-            listed_runs.append(run)
-            kept += 1
-            if kept >= runs:
+            out.append(run)
+            if len(out) >= runs:
                 break
+        return out
+
+    listed_runs = []
+    if len(events) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(events)) as executor:
+            for batch in executor.map(list_event, events):
+                listed_runs.extend(batch)
+    else:
+        for event in events:
+            listed_runs.extend(list_event(event))
     # Newest first across the events (ISO timestamps sort as text); one event keeps GitHub's own order. Each event
     # keeps its own --runs: base pushes come every few minutes, and a shared cap would leave out the slower dispatch.
     if len(events) > 1:

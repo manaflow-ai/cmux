@@ -1340,5 +1340,81 @@ class SwappingHostTests(unittest.TestCase):
         self.assertNotEqual(hedge[0], first, hedge[2])
 
 
+class SignerPickConcurrencyTests(unittest.TestCase):
+    def test_open_runs_and_main_long_builds_fetch_jobs_concurrently(self):
+        import threading
+        open_runs = [loop_run(11), loop_run(12), loop_run(13)]
+        main_runs = [
+            {"id": 21, "head_branch": "main", "status": "in_progress"},
+            {"id": 22, "head_branch": "main", "status": "in_progress"},
+        ]
+        open_barrier = threading.Barrier(3, timeout=5.0)
+        main_barrier = threading.Barrier(2, timeout=5.0)
+
+        def fake_get(path):
+            if "branch=nightly-next" in path:
+                return {"workflow_runs": open_runs}
+            if "status=in_progress" in path:
+                return {"workflow_runs": main_runs}
+            run_id = int(path.split("actions/runs/")[1].split("/")[0])
+            if run_id in (11, 12, 13):
+                open_barrier.wait()
+                return {"jobs": [one("in_progress", f"{SIGNER_A}-{POOL}")] if run_id == 11 else []}
+            if run_id in (21, 22):
+                main_barrier.wait()
+                return {"jobs": []}
+            raise AssertionError(f"unexpected path: {path}")
+
+        (host, pin, why), _ = pick_mod.evaluate_all(env(), get=fake_get, now=NOW)
+        self.assertEqual(host, SIGNER_B, why)
+        self.assertEqual(pin, pick_mod.pin_for(f"{SIGNER_B}-{POOL}"), why)
+
+    def test_take_verdicts_reads_earlier_logs_concurrently(self):
+        import threading
+        jobs_by_run = {
+            1: [{"id": 501, "name": pick_mod.PICK_JOB, "status": "completed"}],
+            2: [{"id": 502, "name": pick_mod.PICK_JOB, "status": "completed"}],
+        }
+        earlier = [("2026-12-01T00:00:00Z", 501), ("2026-12-01T00:00:05Z", 502)]
+        barrier = threading.Barrier(2, timeout=5.0)
+        pin_a = pick_mod.pin_for(f"{SIGNER_A}-{POOL}")
+
+        def fake_log(job_id):
+            barrier.wait()
+            if job_id == 501:
+                return f"nightly-next signer: host={SIGNER_A} pin={pin_a}"
+            raise RuntimeError("transient log failure")
+
+        holders, pending = pick_mod.take_verdicts([], jobs_by_run, earlier, fake_log, 2)
+        self.assertEqual(len(holders), 1)
+        self.assertEqual(pending, 1)
+
+    def test_api_get_rotates_token_once_under_concurrent_403(self):
+        import concurrent.futures
+        import io
+        import threading
+        import urllib.error
+        barrier = threading.Barrier(2, timeout=5.0)
+        tokens_seen = []
+        lock = threading.Lock()
+
+        def fake_req(request, timeout, follow_redirects=False, raise_errors=False):
+            tok = request.headers["Authorization"].split()[-1]
+            with lock:
+                tokens_seen.append(tok)
+            if tok == "spare":
+                barrier.wait()
+                raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {}, io.BytesIO(b""))
+            return 200, b'{"ok": true}', {}
+
+        with mock.patch.object(pick_mod.deadline_http, "request", side_effect=fake_req):
+            get = pick_mod.api_get("o/r", ["spare", "fallback"])
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                res = list(ex.map(get, ["a", "b"]))
+        self.assertEqual(res, [{"ok": True}, {"ok": True}])
+        self.assertEqual(tokens_seen.count("spare"), 2)
+        self.assertEqual(tokens_seen.count("fallback"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
