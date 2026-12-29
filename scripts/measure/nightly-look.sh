@@ -15,6 +15,8 @@
 # The look is hot-verify.py look with the NIGHTLY's own commit as the source: no layer, no build, so before/ and
 # steps/ are NIGHTLY's own window. Prints NLK lines; report.tgz holds look/ (before/, after/, steps/, receipt.json).
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/nightly-look"
@@ -46,11 +48,11 @@ if [[ -z "$nightly" ]]; then
   nightly="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors -H "Cache-Control: no-cache" https://files-next.cmux.com/nightly-next/appcast-arm64.xml \
     | grep -oE 'url="https://[^"]+-macos-arm64-[0-9]+\.dmg"' | head -1 | cut -d'"' -f2)"
 fi
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$nightly" || { echo "NLK download failed"; exit 3; }
+measure_download_nightly_dmg "$nightly" "$work/nightly.dmg" "cmux-measure/1" "NLK" || { echo "NLK download failed"; exit 3; }
 mkdir -p "$work/mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$work/mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$work/mnt" >/dev/null
+measure_detach_dmg "$work/mnt"
 app="$work/app/cmux NIGHTLY.app"
 commit="$(plutil -extract CMUXCommit raw -o - "$app/Contents/Info.plist")"
 # A nightly stamps CMUXCommit with 7 hex: resolve it as ui-proof-look.sh does.
