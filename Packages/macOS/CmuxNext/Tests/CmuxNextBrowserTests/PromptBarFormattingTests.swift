@@ -100,4 +100,19 @@ import Testing
         #expect((text.attribute(.font, at: proseRange.location + 6, effectiveRange: nil) as? NSFont) == BrowserMetrics.bodyFont)
         #expect((text.attribute(.font, at: appRange.location + 2, effectiveRange: nil) as? NSFont) == BrowserMetrics.emphasizedFont)
     }
+
+    @Test func attributedMarkedReusesDefaultParagraphStyleAndPreservesCustomSpacing() throws {
+        let a = PromptBarView.attributedMarked({ "Allow \($0("a"))" }, baseFont: BrowserMetrics.bodyFont, emphasizedFont: BrowserMetrics.emphasizedFont)
+        let b = PromptBarView.attributedMarked({ "Allow \($0("b"))" }, baseFont: BrowserMetrics.bodyFont, emphasizedFont: BrowserMetrics.emphasizedFont)
+        let pa = try #require(a.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        let pb = try #require(b.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(pa === pb)
+        #expect(pa.lineSpacing == 3)
+
+        let custom = PromptBarView.attributedMarked({ "Allow \($0("c"))" }, baseFont: BrowserMetrics.bodyFont, emphasizedFont: BrowserMetrics.emphasizedFont, lineSpacing: 5, paragraphSpacing: 4)
+        let pc = try #require(custom.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        #expect(pc !== pa)
+        #expect(pc.lineSpacing == 5)
+        #expect(pc.paragraphSpacing == 4)
+    }
 }

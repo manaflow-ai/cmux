@@ -240,13 +240,15 @@ public final class MockBrowserTab: BrowserTab {
     /// picture has stripes, so it is not blank).
     @ObservationIgnored public var snapshotPixelSize = CGSize(width: 4, height: 4)
 
+    private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
     public func snapshot() async throws -> CGImage {
         guard !isClosed else { throw BrowserTabError.closed }
         snapshotCount += 1
         let width = Int(snapshotPixelSize.width), height = Int(snapshotPixelSize.height)
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            space: Self.srgbSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
         context?.setFillColor(gray: 0.5, alpha: 1)

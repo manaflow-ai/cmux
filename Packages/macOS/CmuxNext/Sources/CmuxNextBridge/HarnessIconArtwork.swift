@@ -62,21 +62,28 @@ public final class HarnessIconArtwork {
         return image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 
+    private static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
+    private static let singleLetterFont: CTFont = CTFontCreateUIFontForLanguage(.emphasizedSystem, CGFloat(pixels) * 0.58, nil)
+        ?? CTFontCreateWithName("Helvetica-Bold" as CFString, CGFloat(pixels) * 0.5, nil)
+    private static let multiLetterFont: CTFont = CTFontCreateUIFontForLanguage(.emphasizedSystem, CGFloat(pixels) * 0.46, nil)
+        ?? CTFontCreateWithName("Helvetica-Bold" as CFString, CGFloat(pixels) * 0.5, nil)
+    private static let monogramPath = CGPath(roundedRect: CGRect(x: 0, y: 0, width: CGFloat(pixels), height: CGFloat(pixels)),
+                                                         cornerWidth: CGFloat(pixels) * 0.28, cornerHeight: CGFloat(pixels) * 0.28, transform: nil)
+    private static let whiteColor = NSColor.white.cgColor
+
     /// `letters` in white on a rounded square of `hue` (the pages' light-surface color, which
     /// reads on both themes).
     static func monogram(_ letters: String, hue: Int) -> CGImage? {
         let side = CGFloat(pixels)
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let space = srgbSpace,
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         let fill = NSColor(hue: CGFloat(hue) / 360, saturation: 0.62, brightness: 0.70, alpha: 1)
         context.setFillColor(fill.cgColor)
-        let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        context.addPath(CGPath(roundedRect: rect, cornerWidth: side * 0.28, cornerHeight: side * 0.28, transform: nil))
+        context.addPath(monogramPath)
         context.fillPath()
-        let font = CTFontCreateUIFontForLanguage(.emphasizedSystem, side * (letters.count > 1 ? 0.46 : 0.58), nil)
-            ?? CTFontCreateWithName("Helvetica-Bold" as CFString, side * 0.5, nil)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white.cgColor]
+        let font = letters.count > 1 ? multiLetterFont : singleLetterFont
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: whiteColor]
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: letters, attributes: attributes))
         let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
         context.textPosition = CGPoint(x: (side - bounds.width) / 2 - bounds.minX, y: (side - bounds.height) / 2 - bounds.minY)
