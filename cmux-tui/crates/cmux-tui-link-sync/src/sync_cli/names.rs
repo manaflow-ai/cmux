@@ -93,11 +93,9 @@ pub(super) fn folded_path(relative: &str) -> String {
         } else {
             scratch.clear();
             scratch.extend(name.nfd().filter(|&c| !is_hfs_ignorable(c)));
-            for c in scratch.chars() {
-                for lc in c.to_lowercase() {
-                    out.extend(lc.nfd());
-                }
-            }
+            // Use whole-component `str::to_lowercase()` to preserve context-sensitive mappings
+            // such as Greek final sigma (`ΟΣ` -> `ος`) and canonical NFD reordering.
+            out.extend(scratch.to_lowercase().nfd());
         }
     }
     out

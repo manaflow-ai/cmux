@@ -98,6 +98,7 @@ fn zero_alloc_credential_secret_and_names_match_case_and_hfs_edge_cases() {
     assert!(!is_dotgit("components"));
     assert_eq!(folded_path("Packages/Web/App.TSX"), "packages/web/app.tsx");
     assert_eq!(folded_path("sub/Caf\u{00e9}/f.txt"), folded_path("sub/Cafe\u{0301}/f.txt"));
+    assert_eq!(folded_path("\u{039f}\u{03a3}/file"), folded_path("\u{03bf}\u{03c2}/file"));
     assert!(folded_within("Sub/.G\u{200c}it/config", "sub/.git"));
     assert!(carries_repository_or_hook("a/b/He\u{200c}Ad", &[]));
     assert!(is_repository_part("PACKED-REFS"));
