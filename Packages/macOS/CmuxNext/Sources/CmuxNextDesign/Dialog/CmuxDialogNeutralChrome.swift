@@ -35,7 +35,8 @@ final class CmuxDialogHairline: NSView {
     }
 
     private func applyTheme() {
-        heightConstraint?.constant = CmuxDialogMetrics.hairline(in: window)
+        let hairline = CmuxDialogMetrics.hairline(in: window)
+        if let heightConstraint, heightConstraint.constant != hairline { heightConstraint.constant = hairline }
         performWithTheme {
             layer?.backgroundColor = Palette.separator.cgColor
         }
@@ -88,6 +89,11 @@ final class CmuxDialogGroupBox: NSView {
 /// Quiet 28x28 close button in the top-trailing corner of a neutral sheet dialog header.
 @MainActor
 final class CmuxDialogHeaderCloseButton: ClickableButton {
+    private static let closeSymbol: NSImage? = {
+        let config = NSImage.SymbolConfiguration(pointSize: TypeScale.Base.detail, weight: TypeScale.emphasis)
+        return NSImage(systemSymbolName: "xmark", accessibilityDescription: CmuxDialogStrings.cancel)?.withSymbolConfiguration(config)
+    }()
+
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }
     private var tracking: NSTrackingArea?
 
@@ -99,8 +105,7 @@ final class CmuxDialogHeaderCloseButton: ClickableButton {
         focusRingType = .none
         wantsLayer = true
         title = ""
-        let config = NSImage.SymbolConfiguration(pointSize: TypeScale.Base.detail, weight: TypeScale.emphasis)
-        image = NSImage(systemSymbolName: "xmark", accessibilityDescription: CmuxDialogStrings.cancel)?.withSymbolConfiguration(config)
+        image = Self.closeSymbol
         imagePosition = .imageOnly
         self.target = target
         self.action = action
@@ -116,7 +121,7 @@ final class CmuxDialogHeaderCloseButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isHighlighted: Bool { didSet { applyTheme() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyTheme() } } }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
