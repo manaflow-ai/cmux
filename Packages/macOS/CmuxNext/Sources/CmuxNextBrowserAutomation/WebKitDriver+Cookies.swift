@@ -11,7 +11,16 @@ extension WebKitDriver {
         let store = try anyTab(params).webView.configuration.websiteDataStore.httpCookieStore
         let urls = try params.strings("urls").compactMap(URL.init(string:))
         let cookies = await store.allCookies()
-        return .array(cookies.filter { cookie in urls.isEmpty || urls.contains { Self.cookie(cookie, matches: $0) } }.map(Self.json))
+        if urls.isEmpty { return .array(cookies.map(Self.json)) }
+        let targets = urls.compactMap(ParsedCookieURL.init)
+        if targets.isEmpty { return .array([]) }
+        var matched: [DriverJSON] = []
+        for cookie in cookies {
+            if targets.contains(where: { Self.cookie(cookie, matches: $0) }) {
+                matched.append(Self.json(cookie))
+            }
+        }
+        return .array(matched)
     }
 
     /// `cookies.set {cookies, targetId}`: Playwright cookies (`url`, or
@@ -167,20 +176,125 @@ extension WebKitDriver {
     /// Whether a clear on `host` covers a cookie of `domain`: the host's
     /// own cookies, its parent domains' (they are sent to the host), and
     /// its subdomains'. A sibling subdomain is not covered.
+    private struct ParsedCookieURL {
+        let host: String
+        let hostIsASCII: Bool
+        let isHTTPS: Bool
+        let path: String
+
+        init?(_ url: URL) {
+            guard let rawHost = url.host else { return nil }
+            let lowered = rawHost.utf8.contains(where: { ($0 >= 0x41 && $0 <= 0x5A) || $0 >= 0x80 }) ? rawHost.lowercased() : rawHost
+            self.host = lowered
+            self.hostIsASCII = !lowered.utf8.contains(where: { $0 >= 0x80 })
+            self.isHTTPS = url.scheme == "https"
+            let rawPath = url.path
+            self.path = rawPath.isEmpty ? "/" : rawPath
+        }
+    }
+
     static func inScope(_ domain: String, host: String) -> Bool {
-        let cookieDomain = domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        var domCopy = domain
+        var hostCopy = host
+        let fast: Bool? = domCopy.withUTF8 { dbuf in
+            hostCopy.withUTF8 { hbuf in
+                var dStart = 0, dEnd = dbuf.count
+                while dStart < dEnd && dbuf[dStart] == 0x2E { dStart += 1 }
+                while dEnd > dStart && dbuf[dEnd - 1] == 0x2E { dEnd -= 1 }
+                let dLen = dEnd - dStart
+                guard dLen > 0 else { return false }
+                for i in dStart..<dEnd where dbuf[i] >= 0x80 { return nil }
+                for b in hbuf where b >= 0x80 { return nil }
+                let hLen = hbuf.count
+                if dLen == hLen {
+                    for i in 0..<dLen {
+                        let db = dbuf[dStart + i]
+                        let dl = (db >= 0x41 && db <= 0x5A) ? (db | 0x20) : db
+                        if dl != hbuf[i] { return false }
+                    }
+                    return true
+                }
+                if hLen > dLen {
+                    let off = hLen - dLen
+                    guard hbuf[off - 1] == 0x2E else { return false }
+                    for i in 0..<dLen {
+                        let db = dbuf[dStart + i]
+                        let dl = (db >= 0x41 && db <= 0x5A) ? (db | 0x20) : db
+                        if dl != hbuf[off + i] { return false }
+                    }
+                    return true
+                }
+                // dLen > hLen: cookieDomain.hasSuffix("." + host)
+                let off = dLen - hLen
+                guard dbuf[dStart + off - 1] == 0x2E else { return false }
+                for i in 0..<hLen {
+                    let db = dbuf[dStart + off + i]
+                    let dl = (db >= 0x41 && db <= 0x5A) ? (db | 0x20) : db
+                    if dl != hbuf[i] { return false }
+                }
+                return true
+            }
+        }
+        if let fast { return fast }
+        let cookieDomain = domain.lowercased().trimmingCharacters(in: Self.dotCharacterSet)
         guard !cookieDomain.isEmpty else { return false }
         return cookieDomain == host || host.hasSuffix("." + cookieDomain) || cookieDomain.hasSuffix("." + host)
     }
 
-    private static func cookie(_ cookie: HTTPCookie, matches url: URL) -> Bool {
-        guard let host = url.host?.lowercased() else { return false }
-        let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        guard host == domain || host.hasSuffix("." + domain) else { return false }
-        if cookie.isSecure, url.scheme != "https" { return false }
-        let path = url.path.isEmpty ? "/" : url.path
-        return path == cookie.path || (path.hasPrefix(cookie.path) && (cookie.path.hasSuffix("/") || path.dropFirst(cookie.path.count).hasPrefix("/")))
+    static func cookie(_ cookie: HTTPCookie, matches url: URL) -> Bool {
+        guard let target = ParsedCookieURL(url) else { return false }
+        return self.cookie(cookie, matches: target)
     }
+
+    private static func cookie(_ cookie: HTTPCookie, matches target: ParsedCookieURL) -> Bool {
+        if cookie.isSecure && !target.isHTTPS { return false }
+        if !domainMatchesHost(cookie.domain, loweredHost: target.host, hostIsASCII: target.hostIsASCII) { return false }
+        return cookiePathMatches(urlPath: target.path, cookiePath: cookie.path)
+    }
+
+    private static func domainMatchesHost(_ domain: String, loweredHost: String, hostIsASCII: Bool) -> Bool {
+        if hostIsASCII {
+            var domCopy = domain
+            var hostCopy = loweredHost
+            let fast: Bool? = domCopy.withUTF8 { dbuf in
+                hostCopy.withUTF8 { hbuf in
+                    var dStart = 0, dEnd = dbuf.count
+                    while dStart < dEnd && dbuf[dStart] == 0x2E { dStart += 1 }
+                    while dEnd > dStart && dbuf[dEnd - 1] == 0x2E { dEnd -= 1 }
+                    let dLen = dEnd - dStart
+                    for i in dStart..<dEnd where dbuf[i] >= 0x80 { return nil }
+                    let hLen = hbuf.count
+                    guard dLen <= hLen else { return false }
+                    let off = hLen - dLen
+                    if off > 0 && hbuf[off - 1] != 0x2E { return false }
+                    for i in 0..<dLen {
+                        let db = dbuf[dStart + i]
+                        let dl = (db >= 0x41 && db <= 0x5A) ? (db | 0x20) : db
+                        if dl != hbuf[off + i] { return false }
+                    }
+                    return true
+                }
+            }
+            if let fast { return fast }
+        }
+        let trimmed = domain.lowercased().trimmingCharacters(in: Self.dotCharacterSet)
+        return loweredHost == trimmed || loweredHost.hasSuffix("." + trimmed)
+    }
+
+    private static func cookiePathMatches(urlPath: String, cookiePath: String) -> Bool {
+        var uCopy = urlPath, cCopy = cookiePath
+        return uCopy.withUTF8 { ubuf in
+            cCopy.withUTF8 { cbuf in
+                let uLen = ubuf.count, cLen = cbuf.count
+                guard uLen >= cLen else { return false }
+                for i in 0..<cLen where ubuf[i] != cbuf[i] { return false }
+                if uLen == cLen { return true }
+                return (cLen > 0 && cbuf[cLen - 1] == 0x2F) || ubuf[cLen] == 0x2F
+            }
+        }
+    }
+
+    private static let dotCharacterSet = CharacterSet(charactersIn: ".")
 
     private static func json(_ cookie: HTTPCookie) -> DriverJSON {
         var row: [String: DriverJSON] = [
@@ -253,10 +367,18 @@ nonisolated struct BackedUpCookie: Codable, Sendable {
         if expires > 0 { properties[.expires] = Date(timeIntervalSince1970: expires) }
         if secure { properties[.secure] = "TRUE" }
         if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
-        switch sameSite?.lowercased() {
-        case "lax": properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteLax.rawValue
-        case "strict": properties[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteStrict.rawValue
-        default: break
+        if var ss = sameSite {
+            let policy: HTTPCookieStringPolicy? = ss.withUTF8 { buf in
+                if buf.count == 3, (buf[0] | 0x20) == 0x6C, (buf[1] | 0x20) == 0x61, (buf[2] | 0x20) == 0x78 {
+                    return .sameSiteLax
+                }
+                if buf.count == 6, (buf[0] | 0x20) == 0x73, (buf[1] | 0x20) == 0x74, (buf[2] | 0x20) == 0x72,
+                   (buf[3] | 0x20) == 0x69, (buf[4] | 0x20) == 0x63, (buf[5] | 0x20) == 0x74 {
+                    return .sameSiteStrict
+                }
+                return nil
+            }
+            if let policy { properties[.sameSitePolicy] = policy.rawValue }
         }
         return HTTPCookie(properties: properties)
     }

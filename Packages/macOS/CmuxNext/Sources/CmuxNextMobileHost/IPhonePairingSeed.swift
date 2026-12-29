@@ -42,10 +42,47 @@ public nonisolated struct IPhonePairingSeed: Sendable, Equatable {
 
         func matches(_ request: MobileHostPairRequest) -> Bool {
             guard id != nil || name != nil else { return false }
-            return (id.map { $0.lowercased() == request.phoneDeviceID.lowercased() } ?? true)
+            return (id.map { Self.asciiCaseInsensitiveEqual($0, request.phoneDeviceID) } ?? true)
                 && (name.map { $0 == request.name } ?? true)
-                && (identityKey.map { $0.lowercased() == request.identityKey } ?? true)
-                && (approvalKey.map { $0.lowercased() == request.approvalKey } ?? true)
+                && (identityKey.map { Self.asciiLowercasedEqual($0, expected: request.identityKey) } ?? true)
+                && (approvalKey.map { Self.asciiLowercasedEqual($0, expected: request.approvalKey) } ?? true)
+        }
+
+        private static func asciiCaseInsensitiveEqual(_ lhs: String, _ rhs: String) -> Bool {
+            var a = lhs, b = rhs
+            let fast: Bool? = a.withUTF8 { ab in
+                b.withUTF8 { bb in
+                    for c in ab where c >= 0x80 { return nil }
+                    for c in bb where c >= 0x80 { return nil }
+                    guard ab.count == bb.count else { return false }
+                    for i in 0..<ab.count {
+                        let ca = ab[i], cb = bb[i]
+                        let la = (ca >= 0x41 && ca <= 0x5A) ? (ca | 0x20) : ca
+                        let lb = (cb >= 0x41 && cb <= 0x5A) ? (cb | 0x20) : cb
+                        if la != lb { return false }
+                    }
+                    return true
+                }
+            }
+            return fast ?? (lhs.lowercased() == rhs.lowercased())
+        }
+
+        private static func asciiLowercasedEqual(_ raw: String, expected: String) -> Bool {
+            var a = raw, b = expected
+            let fast: Bool? = a.withUTF8 { ab in
+                b.withUTF8 { bb in
+                    for c in ab where c >= 0x80 { return nil }
+                    for c in bb where c >= 0x80 { return nil }
+                    guard ab.count == bb.count else { return false }
+                    for i in 0..<ab.count {
+                        let ca = ab[i]
+                        let la = (ca >= 0x41 && ca <= 0x5A) ? (ca | 0x20) : ca
+                        if la != bb[i] { return false }
+                    }
+                    return true
+                }
+            }
+            return fast ?? (raw.lowercased() == expected)
         }
     }
 
