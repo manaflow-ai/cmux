@@ -515,7 +515,7 @@ fn fast_path_helpers_match_edge_cases() {
     assert!(!holdable(&"a".repeat(MAX_NAME_BYTES + 1)));
 
     // heavy_folder: unconditional heavy folders without touching disk, normal paths return None
-    let top = std::path::Path::new("/nonexistent-cmux-test-root");
+    let top = Path::new("/nonexistent-cmux-test-root");
     assert_eq!(heavy_folder(top, "packages/web/src/index.ts"), None);
     assert_eq!(
         heavy_folder(top, "packages/web/node_modules/react/index.js"),
