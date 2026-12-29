@@ -25,7 +25,7 @@
 //! middle is a store, so a third end (another machine) costs the Mac
 //! nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -258,26 +258,58 @@ pub(super) fn cut(data: &[u8]) -> usize {
 
 /// The pieces of `reader`'s bytes, cut by [`cut`].
 pub(super) fn chunks(reader: &mut dyn std::io::Read) -> std::io::Result<Vec<Piece>> {
+    const MAX_BUF: usize = 2 * CHUNK_MAX;
     let mut pieces = Vec::new();
-    let mut buffer: Vec<u8> = Vec::with_capacity(2 * CHUNK_MAX);
+    // Reserve up to 2 * CHUNK_MAX once and grow initialized length monotonically without
+    // truncating or zero-filling CHUNK_MAX bytes on every read().
+    let mut buffer: Vec<u8> = Vec::with_capacity(MAX_BUF);
+    let mut head = 0usize;
+    let mut tail = 0usize;
     let mut offset = 0u64;
     let mut eof = false;
     loop {
-        while !eof && buffer.len() < CHUNK_MAX {
-            let start = buffer.len();
-            buffer.resize(start + CHUNK_MAX, 0);
-            let read = reader.read(buffer.split_at_mut(start).1)?;
-            buffer.truncate(start + read);
-            eof = read == 0;
+        while !eof && tail.saturating_sub(head) < CHUNK_MAX {
+            if tail == buffer.len() {
+                if buffer.len() < MAX_BUF {
+                    let next_len = if buffer.is_empty() { CHUNK_MAX } else { MAX_BUF };
+                    buffer.resize(next_len, 0);
+                } else {
+                    // buffer.len() == 2 * CHUNK_MAX and tail - head < CHUNK_MAX => head > CHUNK_MAX.
+                    buffer.copy_within(head..tail, 0);
+                    tail = tail.saturating_sub(head);
+                    head = 0;
+                }
+            }
+            let Some(dst) = buffer.get_mut(tail..) else {
+                break;
+            };
+            let read = reader.read(dst)?;
+            if read == 0 {
+                eof = true;
+            } else {
+                tail = tail.saturating_add(read);
+            }
         }
-        if buffer.is_empty() {
+        if head == tail {
             return Ok(pieces);
         }
-        let size = cut(&buffer);
-        let (piece, _) = buffer.split_at(size);
+        let Some(window) = buffer.get(head..tail) else {
+            return Ok(pieces);
+        };
+        let size = cut(window);
+        if size == 0 {
+            return Ok(pieces);
+        }
+        let Some(piece) = window.get(..size) else {
+            return Ok(pieces);
+        };
         pieces.push(Piece { offset, size: size as u64, sha256: hex(&Sha256::digest(piece)) });
-        offset += size as u64;
-        buffer.drain(..size);
+        offset = offset.saturating_add(size as u64);
+        head = head.saturating_add(size);
+        if head == tail {
+            head = 0;
+            tail = 0;
+        }
     }
 }
 
@@ -319,6 +351,56 @@ fn read_piece(file: &LocalFile, piece: &Piece) -> anyhow::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+#[derive(serde::Serialize)]
+struct PlanChunk<'a> {
+    sha256: &'a str,
+    size: u64,
+}
+
+#[derive(serde::Serialize)]
+struct PlanFile<'a> {
+    path: &'a str,
+    permissions: u32,
+    size: u64,
+    sha256: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunks: Option<Vec<PlanChunk<'a>>>,
+}
+
+#[derive(serde::Serialize)]
+struct Plan<'a> {
+    version: u8,
+    files: Vec<PlanFile<'a>>,
+}
+
+pub(super) fn encode_plan(
+    pending: &[Pending<'_>],
+    file_pieces: &[Vec<Piece>],
+) -> serde_json::Result<Vec<u8>> {
+    let mut files = Vec::with_capacity(pending.len());
+    for (file, pieces) in pending.iter().zip(file_pieces.iter()) {
+        let whole = pieces.len() == 1 && pieces.first().is_some_and(|p| p.sha256 == file.sha256);
+        let chunks = if !whole && file.size > 0 {
+            Some(
+                pieces
+                    .iter()
+                    .map(|p| PlanChunk { sha256: p.sha256.as_str(), size: p.size })
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        files.push(PlanFile {
+            path: file.target.as_str(),
+            permissions: file.file.permissions,
+            size: file.size,
+            sha256: file.sha256.as_str(),
+            chunks,
+        });
+    }
+    serde_json::to_vec(&Plan { version: 1, files })
+}
+
 /// Pushes `pending` through the store: uploads what it lacks, then has the
 /// machine fetch and write every file. `progress` hears the bytes done.
 pub(super) fn send(
@@ -332,29 +414,17 @@ pub(super) fn send(
     let mut sent = Sent::default();
 
     // Every piece of every file, and the plan that names them.
-    let mut plan_files = Vec::with_capacity(pending.len());
+    let mut file_pieces = Vec::with_capacity(pending.len());
+    for file in pending {
+        file_pieces.push(pieces_of(file)?);
+    }
+    let plan = encode_plan(pending, &file_pieces)?;
+    let plan_size = plan.len();
+    let plan_sha = hex(&Sha256::digest(&plan));
+
     let mut wanted: BTreeMap<String, (usize, Piece)> = BTreeMap::new();
-    for (index, file) in pending.iter().enumerate() {
-        let pieces = pieces_of(file)?;
-        let mut entry = json!({
-            "path": file.target,
-            "permissions": file.file.permissions,
-            "size": file.size,
-            "sha256": file.sha256,
-        });
+    for (index, (file, pieces)) in pending.iter().zip(file_pieces).enumerate() {
         let whole = pieces.len() == 1 && pieces.first().is_some_and(|p| p.sha256 == file.sha256);
-        if !whole
-            && file.size > 0
-            && let Some(entry) = entry.as_object_mut()
-        {
-            entry.insert(
-                "chunks".into(),
-                Value::Array(
-                    pieces.iter().map(|p| json!({"sha256": p.sha256, "size": p.size})).collect(),
-                ),
-            );
-        }
-        plan_files.push(entry);
         if !whole && file.size > 0 {
             sent.chunks
                 .insert(file.sha256.clone(), pieces.iter().map(|p| p.sha256.clone()).collect());
@@ -363,30 +433,28 @@ pub(super) fn send(
             wanted.entry(piece.sha256.clone()).or_insert((index, piece));
         }
     }
-    let plan = serde_json::to_vec(&json!({"version": 1, "files": plan_files}))?;
-    let plan_sha = hex(&Sha256::digest(&plan));
 
-    let hashes: Vec<String> = wanted.keys().cloned().collect();
+    let hashes: Vec<&str> = wanted.keys().map(String::as_str).collect();
     let missing = client.missing(&hashes)?;
     sent.reused = wanted
         .iter()
-        .filter(|(sha, _)| !missing.contains(*sha))
+        .filter(|(sha, _)| !missing.contains(sha.as_str()))
         .map(|(_, (_, piece))| piece.size)
         .sum();
     progress(sent.reused);
-    let uploads: Vec<(&LocalFile, Piece)> = missing
+    let uploads: Vec<(&LocalFile, Piece)> = wanted
         .iter()
-        .filter_map(|sha| wanted.get(sha))
-        .filter_map(|(index, piece)| Some((pending.get(*index)?.file, piece.clone())))
+        .filter(|(sha, _)| missing.contains(sha.as_str()))
+        .filter_map(|(_, (index, piece))| Some((pending.get(*index)?.file, piece.clone())))
         .collect();
     let mut done = sent.reused;
     sent.uploaded += client.upload_all(&uploads, &mut |bytes| {
         done += bytes;
         progress(done);
     })?;
-    if client.missing(std::slice::from_ref(&plan_sha))?.contains(&plan_sha) {
-        client.put(&plan_sha, plan.clone())?;
-        sent.uploaded += plan.len() as u64;
+    if client.missing(&[plan_sha.as_str()])?.contains(&plan_sha) {
+        client.put(&plan_sha, plan)?;
+        sent.uploaded += plan_size as u64;
     }
     let grant = client.grant()?;
 
@@ -397,7 +465,7 @@ pub(super) fn send(
         json!({
             "store": {"origin": config.origin, "grant": grant},
             "plan": plan_sha,
-            "plan_size": plan.len(),
+            "plan_size": plan_size,
             "target": remote_root,
         }),
     );
@@ -545,7 +613,7 @@ impl Client {
     }
 
     /// The hashes of `hashes` the store lacks.
-    fn missing(&self, hashes: &[String]) -> anyhow::Result<BTreeSet<String>> {
+    fn missing<S: serde::Serialize>(&self, hashes: &[S]) -> anyhow::Result<HashSet<String>> {
         self.runtime.block_on(async {
             use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
             let answers: Vec<Value> = stream::iter(hashes.chunks(MISSING_BATCH))
@@ -553,7 +621,7 @@ impl Client {
                 .buffer_unordered(4)
                 .try_collect()
                 .await?;
-            let mut missing = BTreeSet::new();
+            let mut missing = HashSet::new();
             for answer in answers {
                 let list = answer
                     .get("missing")
@@ -567,19 +635,23 @@ impl Client {
 
     async fn put_async(&self, sha256: &str, bytes: Vec<u8>) -> anyhow::Result<()> {
         let url = self.url(&format!("/v1/sync/blobs/{sha256}"));
+        // Build the request once so reqwest::RequestBuilder::try_clone() reuses the Bytes-backed
+        // body via O(1) refcount clone instead of cloning up to 8 MiB per attempt.
+        let request = self
+            .http
+            .put(&url)
+            .bearer_auth(&self.credential)
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes);
         let mut last = anyhow!("the store did not answer");
         for attempt in 0..TRIES {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(250 << attempt)).await;
             }
-            let sent = self
-                .http
-                .put(&url)
-                .bearer_auth(&self.credential)
-                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-                .body(bytes.clone())
-                .send()
-                .await;
+            let Some(attempt_req) = request.try_clone() else {
+                bail!("blob request could not be cloned for upload");
+            };
+            let sent = attempt_req.send().await;
             match sent {
                 Ok(response) if response.status().is_success() => return Ok(()),
                 Ok(response) if response.status().is_server_error() => {
@@ -689,10 +761,10 @@ pub(super) fn publish_catalog(
         if batch.is_empty() {
             return Ok(());
         }
-        let hashes: Vec<String> = batch.iter().map(|(sha, _)| sha.clone()).collect();
+        let hashes: Vec<&str> = batch.iter().map(|(sha, _)| sha.as_str()).collect();
         let missing = client.missing(&hashes)?;
         let pending: Vec<(String, Vec<u8>)> =
-            batch.drain(..).filter(|(sha, _)| missing.contains(sha)).collect();
+            batch.drain(..).filter(|(sha, _)| missing.contains(sha.as_str())).collect();
         if !pending.is_empty() {
             *sent = sent.saturating_add(client.put_blobs(pending)?);
         }
@@ -746,7 +818,14 @@ impl Client {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    let nibble =
+        |n: u8| if n < 10 { b'0'.wrapping_add(n) } else { b'a'.wrapping_add(n.wrapping_sub(10)) };
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        out.push(nibble(byte >> 4));
+        out.push(nibble(byte & 0x0f));
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(test)]
