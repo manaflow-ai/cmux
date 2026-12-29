@@ -67,21 +67,53 @@ function wholeHomeLists(
   asks: readonly WatchedAsk[],
   tabs: readonly AttentionTab[],
 ): { waiting: NeedsYouItem[]; review: AcpmuxSessionEntry[] } {
-  const others = withoutChildren(sessions.filter(listed)).filter((session) => session.sessionId !== currentId);
-  const shown = new Set(others.map((session) => session.sessionId));
+  const listedSessions: AcpmuxSessionEntry[] = [];
+  for (let i = 0; i < sessions.length; i += 1) {
+    const entry = sessions[i]!;
+    if (listed(entry)) listedSessions.push(entry);
+  }
+  const topLevel = withoutChildren(listedSessions);
+  const others: AcpmuxSessionEntry[] = [];
+  const shown = new Set<string>();
+  for (let i = 0; i < topLevel.length; i += 1) {
+    const entry = topLevel[i]!;
+    if (entry.sessionId === currentId) continue;
+    others.push(entry);
+    shown.add(entry.sessionId);
+  }
+  const allWaiting = needsYouItems({ sessions, asks, tabs });
+  const waiting: NeedsYouItem[] = [];
+  for (let i = 0; i < allWaiting.length; i += 1) {
+    const item = allWaiting[i]!;
+    if (item.kind === "tab" || shown.has(item.sessionId)) waiting.push(item);
+  }
   return {
-    waiting: needsYouItems({ sessions, asks, tabs }).filter((item) => item.kind === "tab" || shown.has(item.sessionId)),
+    waiting,
     review: newestReviewReady(others),
   };
 }
 
-/// The open pull requests ready for review among `shown`, newest first. Only the rows it shows are
-/// sorted: a stable sort of the filtered rows keeps the order a sort of every chat would.
-const newestReviewReady = (shown: readonly AcpmuxSessionEntry[]) =>
-  shown
-    .filter((session) => session.pullRequest?.state === "open" && session.pullRequest.reviewReady)
-    .sort((left, right) => (activityTime(right) ?? 0) - (activityTime(left) ?? 0))
-    .slice(0, HOME_ROWS);
+/// The open pull requests ready for review among `shown`, newest first (top `HOME_ROWS`, stable on ties).
+function newestReviewReady(shown: readonly AcpmuxSessionEntry[]): AcpmuxSessionEntry[] {
+  const top: AcpmuxSessionEntry[] = [];
+  const topTimes: number[] = [];
+  for (let i = 0; i < shown.length; i += 1) {
+    const session = shown[i]!;
+    if (session.pullRequest?.state !== "open" || !session.pullRequest.reviewReady) continue;
+    const at = activityTime(session) ?? 0;
+    let insertAt = top.length;
+    while (insertAt > 0 && at > topTimes[insertAt - 1]!) insertAt -= 1;
+    if (insertAt < HOME_ROWS) {
+      top.splice(insertAt, 0, session);
+      topTimes.splice(insertAt, 0, at);
+      if (top.length > HOME_ROWS) {
+        top.pop();
+        topTimes.pop();
+      }
+    }
+  }
+  return top;
+}
 
 /// First shared wall-clock minute where `age`'s text changes (clock.ts useLabelClock): the next
 /// minute in its first hour, hour in its first day, day in its first week; a date never changes.
@@ -99,20 +131,30 @@ export function nextAge(at: number, now: number): number {
 }
 
 /// A compact age for a row's right edge, from milliseconds since the epoch.
+const AGE_STEPS: ReadonlyArray<readonly [number, StringKey]> = [
+  [60 * 24 * 360, "age.years"],
+  [60 * 24 * 30, "age.months"],
+  [60 * 24, "age.days"],
+  [60, "age.hours"],
+  [1, "age.minutes"],
+];
+
 export function age(updatedAt: number | undefined, now = Date.now(), t: Translate = translate): string | undefined {
   const value = ageWithDate(
     updatedAt,
     now,
     (minutes, translate) => {
       if (minutes < 1) return translate("age.now");
-      const steps: [number, StringKey][] = [
-        [60 * 24 * 360, "age.years"],
-        [60 * 24 * 30, "age.months"],
-        [60 * 24, "age.days"],
-        [60, "age.hours"],
-        [1, "age.minutes"],
-      ];
-      const [size, unit] = steps.find(([size]) => minutes >= size)!;
+      let size = 1;
+      let unit: StringKey = "age.minutes";
+      for (let i = 0; i < AGE_STEPS.length; i += 1) {
+        const step = AGE_STEPS[i]!;
+        if (minutes >= step[0]) {
+          size = step[0];
+          unit = step[1];
+          break;
+        }
+      }
       const count =
         unit === "age.years" ? Math.max(1, Math.round(minutes / (60 * 24 * 365))) : Math.floor(minutes / size);
       return translate(HOME_LABELS.ago, { time: translate(unit, { n: count }) });

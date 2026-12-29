@@ -26,10 +26,6 @@ impl Stamp {
         Self { commit: commit.filter(|c| !c.is_empty()), id: id.filter(|i| !i.is_empty()) }
     }
 
-    fn normalized(&self) -> Self {
-        Self::new(self.commit.clone(), self.id.clone())
-    }
-
     /// The build in `cmux --version --json` output (`build_commit`,
     /// `build_identity`); none when the output is not a JSON object with
     /// string (or null) fields.
@@ -50,8 +46,8 @@ impl Stamp {
 /// the hex digits right after the first `(`, at least 7 of them.
 pub fn build_commit_from_version_text(text: &str) -> Option<String> {
     let (_, after) = text.split_once('(')?;
-    let commit: String = after.chars().take_while(char::is_ascii_hexdigit).collect();
-    (commit.chars().count() >= 7).then_some(commit)
+    let len = after.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
+    (len >= 7).then(|| after.get(..len).unwrap_or_default().to_owned())
 }
 
 /// What the app does with a running daemon of another build.
@@ -70,27 +66,28 @@ pub enum Decision {
 /// `daemon-build-v1` has none and the stamped commits decide. With neither,
 /// the owner is kept and the reason names the unknown side.
 pub fn version_decision(running: &Stamp, bundled: Option<&Stamp>) -> Decision {
-    let running = running.normalized();
-    let bundled = bundled.map(Stamp::normalized);
+    fn non_empty(s: &Option<String>) -> Option<&str> {
+        s.as_deref().filter(|v| !v.is_empty())
+    }
     if let (Some(running_id), Some(bundled_id)) =
-        (&running.id, bundled.as_ref().and_then(|b| b.id.clone()))
+        (non_empty(&running.id), bundled.and_then(|b| non_empty(&b.id)))
     {
-        return if *running_id == bundled_id {
+        return if running_id == bundled_id {
             Decision::Keep("same build".into())
         } else {
-            Decision::Restart { running: running_id.clone(), bundled: bundled_id }
+            Decision::Restart { running: running_id.to_owned(), bundled: bundled_id.to_owned() }
         };
     }
-    let Some(running) = running.commit else {
+    let Some(running_commit) = non_empty(&running.commit) else {
         return Decision::Keep("running build unknown".into());
     };
-    let Some(bundled) = bundled.and_then(|b| b.commit) else {
+    let Some(bundled_commit) = bundled.and_then(|b| non_empty(&b.commit)) else {
         return Decision::Keep("bundled build unknown".into());
     };
-    if running == bundled {
+    if running_commit == bundled_commit {
         Decision::Keep("same build".into())
     } else {
-        Decision::Restart { running, bundled }
+        Decision::Restart { running: running_commit.to_owned(), bundled: bundled_commit.to_owned() }
     }
 }
 

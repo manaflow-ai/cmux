@@ -144,35 +144,78 @@ function ProviderOptions({
   const searching = query.trim() !== "";
   const listId = useId();
   const optionId = (id: string) => `${listId}-${id}`;
-  const matches = searchProviders(query).filter(
-    (provider) =>
-      provider.group !== "local" &&
-      canAddProvider(provider, cloud) &&
-      listedInConnectPicker(provider) &&
-      !providerDisabledReason(provider) &&
-      !connected?.has(provider.id),
-  );
+  type CatalogProvider = ReturnType<typeof searchProviders>[number];
+  const searched = searchProviders(query);
+  const plans: CatalogProvider[] = [];
+  const keys: CatalogProvider[] = [];
+  const keyById = new Map<string, CatalogProvider>();
+  let matchCount = 0;
+  for (let i = 0; i < searched.length; i += 1) {
+    const provider = searched[i]!;
+    if (
+      provider.group === "local" ||
+      !canAddProvider(provider, cloud) ||
+      !listedInConnectPicker(provider) ||
+      providerDisabledReason(provider) ||
+      connected?.has(provider.id)
+    ) {
+      continue;
+    }
+    matchCount += 1;
+    if (provider.group === "subscriptions" || provider.group === "codingPlans") {
+      plans.push(provider);
+    } else if (provider.group === "keys" || provider.group === "gateways") {
+      keys.push(provider);
+      keyById.set(provider.id, provider);
+    }
+  }
   const needle = query.trim().toLowerCase();
-  const agentMatches = cloud
-    ? []
-    : agents.filter((agent) => !needle || agent.name.toLowerCase().includes(needle) || agent.id.includes(needle));
-  const agentById = new Map(agentMatches.map((agent) => [`${agentPrefix}${agent.id}`, agent]));
+  const agentMatches: HarnessSettings[] = [];
+  const agentById = new Map<string, HarnessSettings>();
+  const agentIds: string[] = [];
+  if (!cloud) {
+    for (let i = 0; i < agents.length; i += 1) {
+      const agent = agents[i]!;
+      if (needle && !agent.name.toLowerCase().includes(needle) && !agent.id.includes(needle)) continue;
+      const prefixed = `${agentPrefix}${agent.id}`;
+      agentMatches.push(agent);
+      agentById.set(prefixed, agent);
+      agentIds.push(prefixed);
+    }
+  }
   const pick = (id: string) => {
     const agent = agentById.get(id);
     if (agent) onPickAgent?.(agent);
     else onPick(id);
   };
-  const plans = matches.filter((provider) => provider.group === "subscriptions" || provider.group === "codingPlans");
-  const keys = matches.filter((provider) => provider.group === "keys" || provider.group === "gateways");
-  const paired = plans.map(({ id }) => keys.find((key) => key.id === planKeys[id]));
-  const priority = (id: string) => (id === "openrouter" ? 0 : id === "deepseek" ? 1 : 2);
-  const remaining = keys.filter((key) => !paired.includes(key)).sort((a, b) => priority(a.id) - priority(b.id));
-  const orderedKeys = searching
-    ? keys
-    : paired
-        .flatMap((key) => [key ?? remaining.shift(), remaining.shift()])
-        .concat(remaining)
-        .filter((key) => key !== undefined);
+  let orderedKeys: CatalogProvider[];
+  if (searching) {
+    orderedKeys = keys;
+  } else {
+    const pairedIds = new Set<string>();
+    const paired: (CatalogProvider | undefined)[] = [];
+    for (let i = 0; i < plans.length; i += 1) {
+      const pairedId = planKeys[plans[i]!.id];
+      const match = pairedId ? keyById.get(pairedId) : undefined;
+      paired.push(match);
+      if (match) pairedIds.add(match.id);
+    }
+    const priority = (id: string) => (id === "openrouter" ? 0 : id === "deepseek" ? 1 : 2);
+    const remaining: CatalogProvider[] = [];
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
+      if (!pairedIds.has(key.id)) remaining.push(key);
+    }
+    remaining.sort((a, b) => priority(a.id) - priority(b.id));
+    orderedKeys = [];
+    let remIdx = 0;
+    for (let i = 0; i < paired.length; i += 1) {
+      const first = paired[i] ?? (remIdx < remaining.length ? remaining[remIdx++] : undefined);
+      if (first) orderedKeys.push(first);
+      if (remIdx < remaining.length) orderedKeys.push(remaining[remIdx++]!);
+    }
+    while (remIdx < remaining.length) orderedKeys.push(remaining[remIdx++]!);
+  }
   const groups = [
     {
       id: "plans",
@@ -185,19 +228,33 @@ function ProviderOptions({
       providers: orderedKeys,
     },
   ] as const;
-  const agentIds = [...agentById.keys()];
-  const choices = [
-    ...groups[0].providers.filter((p) => !providerDisabledReason(p)).map((p) => p.id),
-    ...agentIds,
-    ...groups[1].providers.filter((p) => !providerDisabledReason(p)).map((p) => p.id),
-    custom,
-  ];
   // The column view's arrows: Plans is one column, the keys grid two. Right and Left cross between them on the same
   // row; Down and Up move within a column (a grid row at a time) and past either end reach Add custom provider.
   // Coding agents sit under Plans in the left column, so the arrows treat them as its rows.
-  const planIds = [...groups[0].providers.map((p) => p.id), ...agentIds];
-  const keyIds = groups[1].providers.map((p) => p.id);
-  const enabled = new Set(choices);
+  const planIds: string[] = [];
+  const keyIds: string[] = [];
+  const choices: string[] = [];
+  const enabled = new Set<string>();
+  for (let i = 0; i < plans.length; i += 1) {
+    const id = plans[i]!.id;
+    planIds.push(id);
+    choices.push(id);
+    enabled.add(id);
+  }
+  for (let i = 0; i < agentIds.length; i += 1) {
+    const id = agentIds[i]!;
+    planIds.push(id);
+    choices.push(id);
+    enabled.add(id);
+  }
+  for (let i = 0; i < orderedKeys.length; i += 1) {
+    const id = orderedKeys[i]!.id;
+    keyIds.push(id);
+    choices.push(id);
+    enabled.add(id);
+  }
+  choices.push(custom);
+  enabled.add(custom);
   const gridStep = (from: string | undefined, key: string): string | undefined => {
     const first = choices[0];
     if (!from) return first;
@@ -235,7 +292,7 @@ function ProviderOptions({
   };
   const active =
     highlight && choices.includes(highlight) ? highlight : query.trim() && choices.length > 1 ? choices[0] : undefined;
-  const providerRow = (provider: (typeof matches)[number]) => {
+  const providerRow = (provider: CatalogProvider) => {
     const reason = providerDisabledReason(provider);
     return (
       <DrivenRow
@@ -388,7 +445,7 @@ function ProviderOptions({
               {groups[1].providers.map(providerRow)}
             </Group>
           )}
-          {!matches.length && !agentMatches.length && (
+          {!matchCount && !agentMatches.length && (
             <div className="models-picker-caption" role="presentation">
               {t("settingsWindow.models.catalog.noProviders")}
             </div>

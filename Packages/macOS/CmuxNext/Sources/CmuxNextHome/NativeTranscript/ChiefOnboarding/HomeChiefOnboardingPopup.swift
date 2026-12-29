@@ -10,6 +10,8 @@ final class HomeChiefOnboardingPopup: NSView {
     private var items: [HomeChiefOnboardingEngine.Item] = []
     private var selected: String?
     private var scale: CGFloat = 1
+    private var appliedScale: CGFloat?
+    private(set) var cachedTitleWidth: (text: String, font: NSFont?, width: CGFloat)?
     var onPick: (String?) -> Void = { _ in }
     var isEnabled = true { didSet { alphaValue = isEnabled ? 1 : 0.5; setAccessibilityEnabled(isEnabled) } }
 
@@ -49,6 +51,8 @@ final class HomeChiefOnboardingPopup: NSView {
     }
 
     func applyScale(_ scale: CGFloat) {
+        guard appliedScale != scale else { return }
+        appliedScale = scale
         self.scale = scale
         label.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
         chevron.symbolConfiguration = .init(pointSize: Self.chevronSide * scale * 0.8, weight: .semibold)
@@ -66,7 +70,16 @@ final class HomeChiefOnboardingPopup: NSView {
 
     /// Its width for its title, at least the lab's 162 points.
     var fittingWidth: CGFloat {
-        max(Self.minWidth * scale, ceil(label.attributedStringValue.size().width) + (Self.leading + Self.trailing) * scale)
+        let text = label.stringValue
+        let font = label.font
+        let width: CGFloat
+        if let cached = cachedTitleWidth, cached.text == text, cached.font == font {
+            width = cached.width
+        } else {
+            width = ceil(label.attributedStringValue.size().width)
+            cachedTitleWidth = (text, font, width)
+        }
+        return max(Self.minWidth * scale, width + (Self.leading + Self.trailing) * scale)
     }
 
     override func layout() {
