@@ -55,13 +55,13 @@ export function keepUnchanged<T>(
     const item = previous[i]!;
     held.set(key(item, i), item);
   }
-  const kept = new Array<T>(next.length);
+  const kept: T[] = [];
   let allSame = next.length === previous.length;
   for (let i = 0; i < next.length; i += 1) {
     const item = next[i]!;
     const old = held.get(key(item, i));
     const chosen = old !== undefined && sameValue(old, item) ? old : item;
-    kept[i] = chosen;
+    kept.push(chosen);
     if (allSame && chosen !== previous[i]) allSame = false;
   }
   return allSame ? previous : kept;

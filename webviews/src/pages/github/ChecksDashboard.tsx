@@ -616,22 +616,21 @@ export function mergeHeldIndices(near: number[], held: readonly number[], count:
     }
   }
   if (far === null) return near;
-  const out = new Array<number>(near.length + far.length);
+  const out: number[] = [];
   let i = 0;
   let j = 0;
-  let k = 0;
   while (i < near.length && j < far.length) {
     const a = near[i]!;
     const b = far[j]!;
     if (a < b) {
-      out[k++] = a;
+      out.push(a);
       i += 1;
     } else {
-      out[k++] = b;
+      out.push(b);
       j += 1;
     }
   }
-  while (i < near.length) out[k++] = near[i++]!;
-  while (j < far.length) out[k++] = far[j++]!;
+  while (i < near.length) out.push(near[i++]!);
+  while (j < far.length) out.push(far[j++]!);
   return out;
 }

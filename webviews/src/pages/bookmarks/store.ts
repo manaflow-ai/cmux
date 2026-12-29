@@ -107,11 +107,11 @@ const EMPTY_TREE = buildTree([]);
 /** The listing with each node whose fields all match the tree's kept as the tree's object: a list
  * row takes its node as a prop, so a re-read after one change elsewhere re-renders that row only. */
 function keepUnchanged(listing: readonly Bookmark[], previous: ReadonlyMap<string, Bookmark>): Bookmark[] {
-  const out = new Array<Bookmark>(listing.length);
+  const out: Bookmark[] = [];
   for (let i = 0; i < listing.length; i += 1) {
     const node = listing[i]!;
     const kept = previous.get(node.id);
-    out[i] = kept && sameFields(kept, node) ? kept : node;
+    out.push(kept && sameFields(kept, node) ? kept : node);
   }
   return out;
 }
@@ -381,11 +381,11 @@ export class BookmarksStore {
         }
       }
       const nodes = this.snapshot.tree.nodes;
-      const results = new Array<Bookmark>(reply.bookmarks.length);
+      const results: Bookmark[] = [];
       for (let i = 0; i < reply.bookmarks.length; i += 1) {
         const row = reply.bookmarks[i]!;
         const kept = last.get(row.id) ?? nodes.get(row.id);
-        results[i] = kept && sameFields(kept, row) ? kept : row;
+        results.push(kept && sameFields(kept, row) ? kept : row);
       }
       this.set({ results });
     } catch (error) {
