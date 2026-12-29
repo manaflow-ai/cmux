@@ -144,11 +144,12 @@ struct TerminalAccessibilityTextTests {
     private func pasteKey(
         sourcePID: Int64,
         flags: CGEventFlags = .maskCommand,
-        keyCode: CGKeyCode = 9
+        keyCode: CGKeyCode = 9,
+        timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) throws -> NSEvent {
         let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
         // A synthetic event that never goes through the event queue starts at zero.
-        key.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
+        key.timestamp = CGEventTimestamp(timestamp * 1_000_000_000)
         key.flags = flags
         let characters = Array("v".utf16)
         key.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)
@@ -232,18 +233,18 @@ struct TerminalAccessibilityTextTests {
         #expect(queued.delivery?.matches("one\ntwo\n", on: surface) == true)
     }
 
-    @Test("Only a prior readback survives the no-echo notification", .timeLimit(.minutes(1)), arguments: [false, true])
+    @Test("The no-echo notification does not decide whether a paste is a retry", .timeLimit(.minutes(1)), arguments: [false, true])
     func retryAfterNoEchoNotification(verifiedBeforeNotification: Bool) async throws {
-        let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
         let view = NSView()
         await withCheckedContinuation { done in
             text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) { done.resume() }
-            if verifiedBeforeNotification { _ = text.value(now: retry.timestamp) { screen } }
+            if verifiedBeforeNotification { _ = text.value { screen } }
         }
-        if !verifiedBeforeNotification { _ = text.value(now: retry.timestamp) { screen } }
+        if !verifiedBeforeNotification { _ = text.value { screen } }
+        let retry = try pasteKey(sourcePID: 1)
         let delivery = text.beginInput(paste: retry)?.delivery
-        #expect((delivery?.matches("words", on: surface) == true) == verifiedBeforeNotification)
+        #expect(delivery?.matches("words", on: surface) == true)
         #expect(text.beginInput(paste: retry) == nil)
     }
 
@@ -261,13 +262,12 @@ struct TerminalAccessibilityTextTests {
         #expect(!delivery.matches("é", on: .init(surfaceAddress: 2, generation: 2)))
     }
 
-    @Test("An injected paste created after the value notification is a new input")
-    func newPasteAfterNotification() throws {
+    @Test("A delayed notification cannot extend a write past 500 ms")
+    func expiredWriteCannotSuppressPaste() throws {
         let text = model(vending: [screen])
         text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
         _ = text.value { screen }
-        try #require(text.screenDidChange { screen + "words" })
-        let later = try pasteKey(sourcePID: 1)
+        let later = try pasteKey(sourcePID: 1, timestamp: ProcessInfo.processInfo.systemUptime + 0.8)
         #expect(text.beginInput(paste: later) == nil)
     }
 
@@ -280,25 +280,36 @@ struct TerminalAccessibilityTextTests {
         #expect(text.beginInput(paste: earlier) == nil)
     }
 
-    @Test("A middle click interrupts verification before the clipboard queue drains")
-    func queuedMiddleClick() throws {
+    @Test("A mouse press interrupts verification at arrival, never on replay",
+          arguments: [CGMouseButton.left, .right, .center], [true, false])
+    func queuedMousePress(button: CGMouseButton, beforeWrite: Bool) throws {
         let view = GhosttyNSView(frame: .zero)
         let text = view.terminalAccessibilityText
+        let type: CGEventType = button == .left ? .leftMouseDown : (button == .right ? .rightMouseDown : .otherMouseDown)
+        let mouse = try #require(CGEvent(
+            mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: button
+        ))
+        let click = try #require(NSEvent(cgEvent: mouse))
+        try #require(click.buttonNumber == Int(button.rawValue))
+        let epoch = view.terminalSurface?.runtimeSurfaceGeneration ?? .max
+        view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
+        try #require(view.hasClipboardInputDeferral)
+        func press() {
+            switch button {
+            case .left: view.mouseDown(with: click)
+            case .right: view.rightMouseDown(with: click)
+            default: view.otherMouseDown(with: click)
+            }
+        }
+        if beforeWrite { press() }
         _ = text.value { screen }
         text.insert("words", on: surface, for: view, send: { $0?.accept("words") })
         _ = text.value { screen }
-        let mouse = try #require(CGEvent(
-            mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: .zero, mouseButton: .center
-        ))
-        let click = try #require(NSEvent(cgEvent: mouse))
-        try #require(click.buttonNumber == 2)
-        let epoch = view.terminalSurface?.runtimeSurfaceGeneration ?? .max
-        view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
-        defer { view.cancelClipboardRead(1, currentEpoch: epoch, deferredInputDisposition: .discard) }
-        try #require(view.hasClipboardInputDeferral)
-        view.otherMouseDown(with: click)
+        if beforeWrite { view.completeClipboardRead(1, confirmed: false) } else { press() }
         let retry = try pasteKey(sourcePID: 1)
-        #expect(text.beginInput(paste: retry) == nil)
+        let delivery = text.beginInput(paste: retry)?.delivery
+        #expect((delivery?.matches("words", on: surface) == true) == beforeWrite)
+        if !beforeWrite { view.cancelClipboardRead(1, currentEpoch: epoch, deferredInputDisposition: .discard) }
     }
 
     @Test("A new screen observation cannot renew an earlier verification")
