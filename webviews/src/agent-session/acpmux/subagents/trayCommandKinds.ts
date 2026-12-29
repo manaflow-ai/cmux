@@ -78,14 +78,34 @@ const BUILD = atCommand(
   String.raw`cmux-ci\s+(?:compile-check|run|build)\b|cargo\s+(?:build|check|clippy)\b|swift\s+build\b|xcodebuild\b|make\b|(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?build\b|(?:bunx\s+|npx\s+)?(?:vite\s+build|tsc)\b|cmake\s+--build\b|ninja\b|gradle\b`,
 );
 
-/// The kind of work a background command does, from its command line.
-export function commandKind(command: string): CommandKind {
+const SEND_CMD = /\b(?:acpmux|lane-gh)\s+send\b/;
+const COMMAND_KIND_CACHE_MAX = 256;
+const COMMAND_KIND_CACHE_MAX_LEN = 1024;
+const commandKindCache = new Map<string, CommandKind>();
+
+function classifyCommandKind(command: string): CommandKind {
   // A message to another agent, waiting on its reply.
-  if (/\b(?:acpmux|lane-gh)\s+send\b/.test(command) || acpmuxSend(command)) return "sends";
+  if (SEND_CMD.test(command) || acpmuxSend(command)) return "sends";
   if (REVIEW.test(command)) return "reviews";
   if (WAIT.test(command)) return "waits";
   if (TEST.test(command)) return "tests";
   if (BUILD.test(command)) return "builds";
   if (servesCommand(command)) return "servers";
   return "commands";
+}
+
+/// The kind of work a background command does, from its command line.
+export function commandKind(command: string): CommandKind {
+  if (command.length <= COMMAND_KIND_CACHE_MAX_LEN) {
+    const cached = commandKindCache.get(command);
+    if (cached !== undefined) return cached;
+  }
+  const kind = classifyCommandKind(command);
+  if (command.length <= COMMAND_KIND_CACHE_MAX_LEN) {
+    if (commandKindCache.size >= COMMAND_KIND_CACHE_MAX) {
+      commandKindCache.delete(commandKindCache.keys().next().value!);
+    }
+    commandKindCache.set(command, kind);
+  }
+  return kind;
 }

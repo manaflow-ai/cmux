@@ -37,10 +37,30 @@ fi
 tested="$(awk '$1 == "verified" {print $2}' "$RUNNER_TEMP/verified.line")"
 [ -n "$tested" ] || { echo "verify-dmg-artifact.sh reported no verified digest" >&2; exit 1; }
 # The immutable DMG is a copy of the release DMG: require the same bytes.
-for dmg in final-dmg/"${CHANNEL_DMG_PREFIX}"-*.dmg; do
-  [ -f "$dmg" ] || continue
-  actual="$(shasum -a 256 "$dmg" | awk '{print $1}')"
-  [ "$actual" = "$tested" ] || { echo "$(basename "$dmg") differs from the DMG that was verified" >&2; exit 1; }
-  printf '%s  %s\n' "$actual" "$(basename "$dmg")" >> "tested/tested-${NIGHTLY_VARIANT}.sha256"
-done
+# Read both copies independently. Emit receipts in shell glob order only after all checks pass.
+python3 -I - "$tested" "$release" final-dmg/"${CHANNEL_DMG_PREFIX}"-*.dmg > "tested/tested-${NIGHTLY_VARIANT}.sha256" <<'PY'
+import hashlib
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+expected, release = sys.argv[1:3]
+
+def check(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    actual = digest.hexdigest()
+    if actual != expected:
+        raise SystemExit(f"{path.name} differs from the DMG that was verified")
+    return f"{actual}  {path.name}"
+
+images = [path for path in map(Path, sys.argv[3:]) if path.is_file()]
+if Path(release) not in images:
+    raise SystemExit(f"missing release DMG: {release}")
+with ThreadPoolExecutor(max_workers=2) as pool:
+    receipts = list(pool.map(check, images))
+print("\n".join(receipts))
+PY
 cat "tested/tested-${NIGHTLY_VARIANT}.sha256"
