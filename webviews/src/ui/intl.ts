@@ -36,8 +36,8 @@ function flatOptionsKey(options: unknown): string | undefined {
   if (options === null || typeof options !== "object" || Array.isArray(options)) return undefined;
   let out = "";
   const record = options as Record<string, unknown>;
+  // Include inherited enumerable options because native Intl constructors read prototype properties.
   for (const k in record) {
-    if (!Object.prototype.hasOwnProperty.call(record, k)) continue;
     const v = record[k];
     if (v === undefined) continue;
     if (typeof v === "string") out += `${k.length}:${k}=s${v.length}:${v},`;
@@ -69,10 +69,15 @@ function cached<T>(kind: string, locales: unknown, options: unknown, make: () =>
   } else {
     const locPart = localesKeyPart(locales);
     const optPart = locPart !== undefined ? flatOptionsKey(options) : undefined;
-    key =
-      optPart !== undefined
-        ? `${kind}\u0000f:${locPart}|${optPart}`
-        : `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
+    if (optPart !== undefined) {
+      key = `${kind}\u0000f:${locPart}|${optPart}`;
+    } else {
+      if (options !== null && typeof options === "object") {
+        const proto = Object.getPrototypeOf(options);
+        if (proto !== null && proto !== Object.prototype) return make();
+      }
+      key = `${kind}\u0000j:${JSON.stringify(locales ?? null)}\u0000${JSON.stringify(options)}`;
+    }
   }
   let found = cache.get(key) as T | undefined;
   if (found === undefined) {

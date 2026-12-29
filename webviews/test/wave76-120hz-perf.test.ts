@@ -187,6 +187,22 @@ describe("Wave 76 120Hz perf optimizations", () => {
         JSON.stringify = originalStringify;
       }
     });
+
+    test("preserves inherited formatting options on prototype objects and bypasses JSON fallback cache", () => {
+      const plainFmt = intl.NumberFormat("en-US", {});
+      const inheritedPercent = intl.NumberFormat(
+        "en-US",
+        Object.create({ style: "percent" }) as Intl.NumberFormatOptions,
+      );
+      expect(inheritedPercent).not.toBe(plainFmt);
+      expect(inheritedPercent.format(0.5)).toBe("50%");
+
+      // Custom prototype with a non-primitive value falls back without colliding in JSON cache.
+      const customProto = Object.create({ style: "percent", extra: { nested: true } }) as Intl.NumberFormatOptions;
+      const customFmt = intl.NumberFormat("en-US", customProto);
+      expect(customFmt).not.toBe(plainFmt);
+      expect(customFmt.format(0.5)).toBe("50%");
+    });
   });
 
   describe("pages/settings/recentWallpapers: cached no-op write fast path", () => {
