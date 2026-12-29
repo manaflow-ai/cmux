@@ -617,3 +617,29 @@ fn compact_line_zero_dom_stream_and_tool_edge_cases() {
     assert!(compact_line(main_done, &mut timing, &mut stats).is_some());
     assert!(!timing.unclosed_tools.contains("t-main"));
 }
+
+#[test]
+fn compact_line_rejects_array_shaped_nested_fields() {
+    let mut timing = Timing::default();
+    let mut stats = Compaction::default();
+
+    let start = br#"{"seq":1,"at":1,"dir":"in","kind":"claude.stream_event","msg":{"event":{"type":"message_start"}}}
+"#;
+    assert!(compact_line(start, &mut timing, &mut stats).is_some());
+
+    // Array-shaped `event` must NOT consume `awaiting_first_delta`, matching `Value::pointer`.
+    let arr_event = br#"{"seq":2,"at":2,"dir":"in","kind":"claude.stream_event","msg":{"event":["content_block_delta"]}}
+"#;
+    assert!(compact_line(arr_event, &mut timing, &mut stats).is_none());
+
+    // Next real `content_block_delta` must still be kept.
+    let real_delta = br#"{"seq":3,"at":3,"dir":"in","kind":"claude.stream_event","msg":{"event":{"type":"content_block_delta"}}}
+"#;
+    assert!(compact_line(real_delta, &mut timing, &mut stats).is_some());
+
+    // Array-shaped `params`/`update` must not register positional elements as an open tool.
+    let arr_tool = br#"{"seq":4,"at":4,"dir":"in","kind":"tool_call","msg":{"params":[null,["t-arr",null,"tool_call"]]}}
+"#;
+    assert!(compact_line(arr_tool, &mut timing, &mut stats).is_some());
+    assert!(!timing.unclosed_tools.contains("t-arr"));
+}

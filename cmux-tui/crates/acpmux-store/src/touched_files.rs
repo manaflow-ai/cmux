@@ -164,39 +164,41 @@ fn origin_url(config: &str) -> Option<String> {
 }
 
 /// Normalizes `head` (optional prefix before `/`) + `tail`, replacing `:/` with `/` and
-/// lowercasing in a single allocation.
+/// lowercasing in a single allocation for ASCII remotes, while preserving whole-string Unicode
+/// casefolding (e.g. Greek final sigma) for non-ASCII remotes.
 fn normalize_remote_parts(head: Option<&str>, tail: &str) -> String {
     let cap = head.map_or(0, |h| h.len().saturating_add(1)).saturating_add(tail.len());
     let mut out = String::with_capacity(cap);
-    let push_norm = |s: &str, out: &mut String| {
+    let is_ascii = head.is_none_or(str::is_ascii) && tail.is_ascii();
+    let push_part = |s: &str, out: &mut String| {
         let mut rest = s;
         while let Some(pos) = rest.find(":/") {
             if let Some(before) = rest.get(..pos) {
-                for c in before.chars() {
-                    if c.is_ascii() {
-                        out.push(c.to_ascii_lowercase());
-                    } else {
-                        out.extend(c.to_lowercase());
+                if is_ascii {
+                    for &b in before.as_bytes() {
+                        out.push(b.to_ascii_lowercase() as char);
                     }
+                } else {
+                    out.push_str(before);
                 }
             }
             out.push('/');
             rest = rest.get(pos.saturating_add(2)..).unwrap_or_default();
         }
-        for c in rest.chars() {
-            if c.is_ascii() {
-                out.push(c.to_ascii_lowercase());
-            } else {
-                out.extend(c.to_lowercase());
+        if is_ascii {
+            for &b in rest.as_bytes() {
+                out.push(b.to_ascii_lowercase() as char);
             }
+        } else {
+            out.push_str(rest);
         }
     };
     if let Some(h) = head {
-        push_norm(h, &mut out);
+        push_part(h, &mut out);
         out.push('/');
     }
-    push_norm(tail, &mut out);
-    out
+    push_part(tail, &mut out);
+    if is_ascii { out } else { out.to_lowercase() }
 }
 
 /// `https://github.com/o/r.git`, `git@github.com:o/r`, `ssh://git@github.com/o/r` all become

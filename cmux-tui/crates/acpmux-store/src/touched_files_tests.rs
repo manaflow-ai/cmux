@@ -283,6 +283,8 @@ fn remote_id_edge_cases_match_canonical_normalization() {
     );
     assert_eq!(remote_id("user@host.git:/").as_deref(), Some("host"));
     assert_eq!(remote_id("git@github.com:.git").as_deref(), Some("github.com/"));
+    // Context-sensitive Unicode casefolding (Greek final sigma) matches whole-string to_lowercase().
+    assert_eq!(remote_id("https://host/ΟΔΟΣ.git").as_deref(), Some("host/οδος"));
     assert_eq!(
         remote_id("ssh://git@github.com:22/Org/Repo.git").as_deref(),
         Some("github.com:22/org/repo")

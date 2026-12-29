@@ -232,10 +232,39 @@ struct TurnPromptLine<'a> {
     _host_seq: Option<u64>,
 }
 
-#[derive(Deserialize)]
+/// Map-only `msg` extractor so array-shaped `msg` (e.g. `msg: [true]`) falls back to
+/// `EventRecord` instead of matching positional struct fields.
 struct TurnPromptMsg {
-    #[serde(default)]
     steer: Option<bool>,
+}
+
+impl<'de> serde::Deserialize<'de> for TurnPromptMsg {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct PromptMsgVisitor;
+        impl<'de> serde::de::Visitor<'de> for PromptMsgVisitor {
+            type Value = TurnPromptMsg;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a user_message msg object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut steer = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key.as_ref() == "steer" {
+                        steer = map.next_value::<Option<bool>>()?;
+                    } else {
+                        let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(TurnPromptMsg { steer })
+            }
+        }
+        deserializer.deserialize_map(PromptMsgVisitor)
+    }
 }
 
 /// Returns `Some(seq)` when raw NDJSON `line` is a turn-opening prompt (`dir == "mux"`,
