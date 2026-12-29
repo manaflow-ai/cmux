@@ -21,18 +21,29 @@ Usage: fast_gate_static_checks.py [--repo DIR] [--base REV] [--head REV] [--chan
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures
+import errno
 import hashlib
+import http.client
 import json
 import os
 import platform
 import re
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import zlib
 from pathlib import Path
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
@@ -313,39 +324,64 @@ def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> st
     image = runner_image()
     if not image or bootstrap is None:
         return ""
-    if git(repo, "rev-parse", "HEAD") != git(repo, "rev-parse", head):
+    # Wave 1: run all 6 hygiene checks concurrently (combining rev-parse HEAD + head into one call).
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        f_revs = pool.submit(git, repo, "rev-parse", "HEAD", head)
+        f_status = pool.submit(
+            git, repo, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
+            "--", *CONCURRENCY_INPUTS,
+        )
+        f_index = pool.submit(git, repo, "ls-files", "-v", "-z", "--", *CONCURRENCY_INPUTS)
+        f_attr_info = pool.submit(git, repo, "rev-parse", "--git-path", "info/attributes")
+        f_attr_global = pool.submit(git, repo, "var", "GIT_ATTR_GLOBAL")
+        f_attr_system = pool.submit(git, repo, "var", "GIT_ATTR_SYSTEM")
+        revs = f_revs.result().splitlines()
+        status_out = f_status.result()
+        index = f_index.result()
+        attr_info = f_attr_info.result().strip()
+        attr_global = f_attr_global.result().splitlines()
+        attr_system = f_attr_system.result().splitlines()
+    if len(revs) != 2 or revs[0] != revs[1]:
         return ""
-    if git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
-           "--", *CONCURRENCY_INPUTS):
+    if status_out:
         return ""
-    index = git(repo, "ls-files", "-v", "-z", "--", *CONCURRENCY_INPUTS)
     if any(not row.startswith("H ") for row in index.split("\0") if row):
         return ""
-    attributes = [git(repo, "rev-parse", "--git-path", "info/attributes").strip()]
-    for var in ("GIT_ATTR_GLOBAL", "GIT_ATTR_SYSTEM"):
-        attributes.extend(git(repo, "var", var).splitlines())
+    attributes = [attr_info, *attr_global, *attr_system]
     if any((repo / path).exists() for path in attributes):
         return ""
-    trees = []
-    for rev in (base, head):
-        entries = git(repo, "ls-tree", "-r", "-z", rev, "--", *CONCURRENCY_INPUTS)
+    # Wave 2: run base/head tree listings, .gitattributes checks, and 4 runtime version probes concurrently.
+    tools = ("python3", "bash", "git", "tar")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        f_trees = [pool.submit(git, repo, "ls-tree", "-r", "-z", rev, "--", *CONCURRENCY_INPUTS) for rev in (base, head)]
+        f_greps = [
+            pool.submit(
+                run_bounded,
+                ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
+                 "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
+                 ".gitattributes", ":(glob)**/.gitattributes"],
+                timeout=10,
+            )
+            for rev in (base, head)
+        ]
+        f_runtime = [
+            pool.submit(
+                run_bounded, [exe, "--version"], cwd=repo, text=True, timeout=5,
+                stdout=subprocess.PIPE, check=True,
+            )
+            for exe in tools
+        ]
+        trees = [fut.result() for fut in f_trees]
+        greps = [fut.result() for fut in f_greps]
+        runtime_res = [fut.result() for fut in f_runtime]
+    for entries, check in zip(trees, greps):
         if any(not row.startswith(("100644 blob ", "100755 blob ")) for row in entries.split("\0") if row):
             return ""  # A symlink or gitlink could read objects outside the declared inputs.
         # Export substitution can make archived bytes depend on the commit SHA
         # even with identical blobs. Checkout filters can read outside the tree.
-        check = run_bounded(
-            ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
-             "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
-             ".gitattributes", ":(glob)**/.gitattributes"],
-            timeout=10,
-        )
         if check.returncode != 1:  # Only Git's definite no-match is reusable.
             return ""
-        trees.append(entries)
-    runtime = [
-        run_bounded([exe, "--version"], cwd=repo, text=True, timeout=5, stdout=subprocess.PIPE, check=True).stdout
-        for exe in ("python3", "bash", "git", "tar")
-    ]
+    runtime = [res.stdout for res in runtime_res]
     payload = (image, platform.machine(), runtime, bootstrap, commands, trees)
     return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
 
@@ -391,7 +427,9 @@ def runner_image() -> list[str]:
         if not executable:
             return []
         files.append(Path(executable))
-    return ["installed", platform.release(), *(hashlib.sha256(file.read_bytes()).hexdigest() for file in files)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(files)) as pool:
+        digests = list(pool.map(lambda f: hashlib.sha256(f.read_bytes()).hexdigest(), files))
+    return ["installed", platform.release(), *digests]
 
 
 def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:
@@ -404,24 +442,343 @@ def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
     start = time.monotonic()
     try:
-        p = run_bounded([a.replace("{root}", str(root)) for a in argv], cwd=root, capture_output=True, text=True,
-                           timeout=TIMEOUT_S, env={**os.environ, "GITHUB_WORKSPACE": str(root)})
+        p = run_bounded(
+            [a.replace("{root}", str(root)) for a in argv],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT_S,
+            env={**os.environ, "GITHUB_WORKSPACE": str(root), "PYTHONDONTWRITEBYTECODE": "1"},
+        )
         return p.returncode, p.stdout + p.stderr, time.monotonic() - start
     except subprocess.TimeoutExpired as e:
         return 124, f"timed out after {TIMEOUT_S} s\n{e.stdout or ''}{e.stderr or ''}", time.monotonic() - start
 
 
-def export(repo: Path, rev: str, into: Path) -> None:
-    """REV's tree into INTO, streamed from git archive into tar (the tree is about 1.6 GB: holding it in memory first
-    cost a runner that much RAM and the copy's time)."""
-    archive = subprocess.Popen(["git", "-C", str(repo), "archive", "--format=tar", rev], stdout=subprocess.PIPE, start_new_session=True)
+_EXPORT_TLS = threading.local()
+_FAST_EXPORT_MAX_ARCHIVE_PATHS = 4000
+_FAST_EXPORT_ARCHIVE_CHUNK = 500
+
+
+def _base_temp_parent(repo: Path) -> str | None:
+    """Prefer a writable sibling directory on the same filesystem as `repo` so base export can hardlink."""
+    parent = repo.parent
+    if parent != repo and parent.is_dir() and os.access(str(parent), os.W_OK | os.X_OK):
+        return str(parent)
+    return None
+
+
+def _stream_archive(
+    repo: Path,
+    rev: str,
+    into: Path,
+    paths: list[str] | None = None,
+    abort_event: threading.Event | None = None,
+) -> bool:
+    """Stream `git archive` into `tar -x`, terminating early when `abort_event` is set.
+
+    Returns True when completed, False when aborted early.
+    """
+    cmd = ["git", "-C", str(repo), "archive", "--format=tar", rev]
+    if paths:
+        cmd.append("--")
+        cmd.extend(paths)
+    archive = subprocess.Popen(cmd, stdout=subprocess.PIPE, start_new_session=True)
+    untar = subprocess.Popen(["tar", "-x", "-C", str(into)], stdin=archive.stdout, start_new_session=True)
+    assert archive.stdout is not None
+    archive.stdout.close()
     try:
-        subprocess.run(["tar", "-x", "-C", str(into)], stdin=archive.stdout, check=True)
+        while True:
+            rc = untar.poll()
+            if rc is not None:
+                break
+            if abort_event is not None and abort_event.is_set():
+                for proc in (archive, untar):
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                for proc in (archive, untar):
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                        proc.wait()
+                return False
+            time.sleep(0.05)
+        arch_rc = archive.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, "tar")
+        if arch_rc != 0:
+            raise subprocess.CalledProcessError(arch_rc, "git archive")
+        return True
+    except BaseException:
+        for proc in (archive, untar):
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                proc.wait()
+        raise
+
+
+def _fast_rmtree(root: Path) -> None:
+    """Remove a large exported tree in parallel across top-level entries to avoid serial rmtree stalls."""
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    if len(entries) >= 8:
+        def _rm_one(entry: Path) -> None:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass
+
+        workers = min(8, os.cpu_count() or 4, len(entries))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_rm_one, entries))
+    else:
+        for entry in entries:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                try:
+                    entry.unlink()
+                except OSError:
+                    pass
+
+
+def _collapse_archive_pathspecs(need_archive: list[str], preserved_paths: list[str]) -> list[str]:
+    """Collapse complete subtrees of `need_archive` into directory pathspecs when no path under that
+    directory is in `preserved_paths`.
+
+    Sparse checkouts omit entire directories (e.g. thousands of files under `cmux-next-ios/verify/`).
+    Collapsing them keeps `git archive` pathspecs tiny so `_try_fast_export()` hardlinks all present
+    files instead of bailing out to a full-repo `git archive | tar -x`.
+    """
+    if not need_archive:
+        return []
+    blocked_dirs: set[str] = {""}
+    for rel in preserved_paths:
+        cur = os.path.dirname(rel)
+        while cur and cur not in blocked_dirs:
+            blocked_dirs.add(cur)
+            cur = os.path.dirname(cur)
+    specs: set[str] = set()
+    for rel in need_archive:
+        cur = rel
+        while True:
+            parent = os.path.dirname(cur)
+            if parent in blocked_dirs:
+                break
+            cur = parent
+        specs.add(cur)
+    return sorted(specs)
+
+
+def _try_fast_export(
+    repo: Path,
+    rev: str,
+    into: Path,
+    abort_event: threading.Event | None = None,
+    *,
+    with_history: bool = False,
+) -> tuple[bool, bool, bool]:
+    """Materialize `rev` into `into` by hardlinking unchanged clean tracked files on the same FS
+    and streaming `git archive` only for changed/dirty/sparse/non-regular entries.
+
+    When `with_history=True`, overlaps `give_history(repo, rev, into)` (which writes only `into/.git/`)
+    with parallel hardlinking and `git archive`.
+
+    Returns (handled, aborted, history_done): handled=False means caller should fall back to full `git archive`.
+    """
+    if os.environ.get("CMUX_STATIC_CHECKS_FAST_EXPORT", "1").strip().lower() in ("0", "false", "off", "no"):
+        return False, False, False
+    try:
+        if os.stat(repo).st_dev != os.stat(into).st_dev:
+            return False, False, False
+    except OSError:
+        return False, False, False
+    head_check = subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", "HEAD^{commit}"],
+                                capture_output=True)
+    if head_check.returncode != 0:
+        return False, False, False
+    if abort_event is not None and abort_event.is_set():
+        return True, True, False
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as git_pool:
+            f_changed = git_pool.submit(
+                subprocess.check_output,
+                ["git", "-C", str(repo), "diff", "--no-renames", "--name-only", "-z", rev, "HEAD"],
+            )
+            f_dirty = git_pool.submit(
+                subprocess.check_output,
+                ["git", "-C", str(repo), "diff", "--name-only", "-z", "HEAD"],
+            )
+            f_tree = git_pool.submit(
+                subprocess.check_output,
+                ["git", "-C", str(repo), "ls-tree", "-r", "-z", rev],
+            )
+            f_sparse = git_pool.submit(skip_worktree_paths, repo)
+            changed_raw = f_changed.result()
+            dirty_raw = f_dirty.result()
+            tree_raw = f_tree.result()
+            sparse_paths = f_sparse.result()
+    except (OSError, subprocess.CalledProcessError):
+        return False, False, False
+
+    skip = {p for p in changed_raw.decode("utf-8", "surrogateescape").split("\0") if p}
+    skip.update(p for p in dirty_raw.decode("utf-8", "surrogateescape").split("\0") if p)
+    skip.update(sparse_paths)
+
+    repo_s = str(repo)
+    into_s = str(into)
+    dirs: set[str] = set()
+    links: list[tuple[str, str, str]] = []
+    need_archive: list[str] = []
+    submodule_paths: list[str] = []
+    for entry in tree_raw.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, rel_b = entry.partition(b"\t")
+        if not rel_b:
+            continue
+        mode = meta.split(b" ", 1)[0]
+        rel = rel_b.decode("utf-8", "surrogateescape")
+        if mode == b"160000":
+            dirs.add(os.path.join(into_s, rel))
+            submodule_paths.append(rel)
+            continue
+        if mode not in (b"100644", b"100755") or rel in skip:
+            need_archive.append(rel)
+            continue
+        dst = os.path.join(into_s, rel)
+        parent = os.path.dirname(dst)
+        if parent and parent != into_s:
+            dirs.add(parent)
+        links.append((os.path.join(repo_s, rel), dst, rel))
+
+    if not links or (len(need_archive) > _FAST_EXPORT_MAX_ARCHIVE_PATHS and len(need_archive) > 3 * len(links)):
+        return False, False, False
+    pre_specs = _collapse_archive_pathspecs(
+        need_archive, [rel for _, _, rel in links] + submodule_paths
+    )
+    if len(pre_specs) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
+        return False, False, False
+
+    for d in sorted(dirs):
+        if abort_event is not None and abort_event.is_set():
+            return True, True, False
+        os.makedirs(d, exist_ok=True)
+
+    # Probe one link before fanning out so unsupported-hardlink FS errors bail cleanly.
+    fatal_errnos = {errno.EXDEV, errno.EPERM, errno.EACCES, errno.EOPNOTSUPP}
+    link_fallback: list[str] = []
+
+    def _link_chunk(chunk: list[tuple[str, str, str]]) -> tuple[list[str], bool]:
+        missed: list[str] = []
+        for idx, (src, dst, rel) in enumerate(chunk):
+            if abort_event is not None and (idx & 63) == 0 and abort_event.is_set():
+                return missed, False
+            try:
+                os.link(src, dst)
+            except OSError as err:
+                if err.errno in fatal_errnos:
+                    return missed, True
+                missed.append(rel)
+        return missed, False
+
+    first_src, first_dst, first_rel = links[0]
+    try:
+        os.link(first_src, first_dst)
+    except OSError as err:
+        if err.errno in fatal_errnos:
+            return False, False, False
+        link_fallback.append(first_rel)
+
+    history_pool: concurrent.futures.ThreadPoolExecutor | None = None
+    history_fut: concurrent.futures.Future | None = None
+    history_done = False
+    if with_history and not (abort_event is not None and abort_event.is_set()):
+        history_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        history_fut = history_pool.submit(give_history, repo, rev, into, abort_event)
+
+    try:
+        rest = links[1:]
+        if rest and not (abort_event is not None and abort_event.is_set()):
+            if len(rest) >= 512:
+                workers = min(8, os.cpu_count() or 4)
+                chunk_sz = max(256, (len(rest) + workers - 1) // workers)
+                chunks = [rest[i : i + chunk_sz] for i in range(0, len(rest), chunk_sz)]
+                with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as link_pool:
+                    for missed, fatal in link_pool.map(_link_chunk, chunks):
+                        if fatal:
+                            return False, False, False
+                        link_fallback.extend(missed)
+            else:
+                missed, fatal = _link_chunk(rest)
+                if fatal:
+                    return False, False, False
+                link_fallback.extend(missed)
+
+        if abort_event is not None and abort_event.is_set():
+            return True, True, False
+
+        if link_fallback:
+            fallback_set = set(link_fallback)
+            need_archive.extend(link_fallback)
+            preserved = [rel for _, _, rel in links if rel not in fallback_set] + submodule_paths
+            archive_specs = _collapse_archive_pathspecs(need_archive, preserved)
+        else:
+            archive_specs = pre_specs
+        if len(archive_specs) > _FAST_EXPORT_MAX_ARCHIVE_PATHS:
+            return False, False, False
+        for i in range(0, len(archive_specs), _FAST_EXPORT_ARCHIVE_CHUNK):
+            if not _stream_archive(repo, rev, into, archive_specs[i : i + _FAST_EXPORT_ARCHIVE_CHUNK], abort_event):
+                return True, True, False
+        if history_fut is not None:
+            history_fut.result()
+            history_done = True
+        return True, False, history_done
     finally:
-        archive.stdout.close()
-        if archive.wait() != 0:
-            raise subprocess.CalledProcessError(archive.returncode, "git archive")
-    give_history(repo, rev, into)
+        if history_pool is not None:
+            history_pool.shutdown(wait=True)
+
+
+def export(repo: Path, rev: str, into: Path) -> None:
+    """REV's tree into INTO, hardlinking unchanged clean tracked files on the same filesystem
+    (streaming only changed/dirty/sparse entries via git archive) and falling back to full
+    `git archive | tar -x` across filesystems or on huge diffs."""
+    abort_event = getattr(_EXPORT_TLS, "abort_event", None)
+    handled, aborted, history_done = _try_fast_export(repo, rev, into, abort_event, with_history=True)
+    if aborted:
+        return
+    if not handled:
+        # Clean any partial dirs/files if fast export bailed mid-flight before full archive fallback.
+        for child in list(into.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                try:
+                    child.unlink()
+                except OSError:
+                    pass
+        if not _stream_archive(repo, rev, into, None, abort_event):
+            return
+    if abort_event is not None and abort_event.is_set():
+        return
+    if not history_done:
+        give_history(repo, rev, into, abort_event)
+    if abort_event is not None and abort_event.is_set():
+        return
     lay_head_overlay(repo, into)
 
 
@@ -439,44 +796,81 @@ def lay_head_overlay(repo: Path, into: Path) -> int:
     placement, as did 3 more PRs on older bases (jobs 3389de50, 837592a3). guards_reached.sh and new_red_only.sh lay
     the overlay on their base the same way (cmux-infra#6665, #6452). The change itself is committed, so nothing of it
     moves. Returns the number of files laid."""
-    listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
-                             *OVERLAY_ROOTS], capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
-                                *OVERLAY_ROOTS], capture_output=True, text=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as git_pool:
+        f_listed = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        f_untracked = git_pool.submit(
+            subprocess.run,
+            ["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--", *OVERLAY_ROOTS],
+            capture_output=True, text=True,
+        )
+        listed = f_listed.result()
+        untracked = f_untracked.result()
     if listed.returncode != 0 or untracked.returncode != 0:
         return 0
-    laid = 0
-    for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0")))):
-        src = repo / rel
-        if not src.is_file() or src.is_symlink():
-            continue
+    rels = [
+        rel
+        for rel in sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+        if (repo / rel).is_file() and not (repo / rel).is_symlink()
+    ]
+    for parent in sorted({(into / rel).parent for rel in rels}):
+        parent.mkdir(parents=True, exist_ok=True)
+    def _copy_overlay(rel: str) -> None:
         dst = into / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        laid += 1
+        # Unlink first so copying over a hardlinked base file never mutates `repo` or raises SameFileError.
+        try:
+            dst.unlink()
+        except FileNotFoundError:
+            pass
+        shutil.copy2(repo / rel, dst)
+
+    if len(rels) >= 16:
+        workers = min(8, os.cpu_count() or 4)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_copy_overlay, rels))
+    else:
+        for rel in rels:
+            _copy_overlay(rel)
+    laid = len(rels)
     if laid:
         print(f"static checks: laid the merge checkout's overlay ({laid} file(s) under scripts/ci and tests) on the base")
     return laid
 
 
-def give_history(repo: Path, rev: str, into: Path) -> None:
+def give_history(
+    repo: Path,
+    rev: str,
+    into: Path,
+    abort_event: threading.Event | None = None,
+) -> None:
     """Make the export a git tree whose HEAD is REV and whose HEAD^1 resolves, reading REPO's objects (no copy).
     Why: a guard that ratchets against HEAD^1 (check-connection-notices.sh) exits 2 "cannot judge" in a tree with no
     git and prints no finding, so every finding the base has was counted as added by the pull request (run
     46573239182: 3 "added" in Swift files a gallery change never touched). Where REPO is too shallow to hold REV's
     parent, HEAD is a stand-in commit of REV's tree on a parent with the same tree: the base judged against itself."""
+    if abort_event is not None and abort_event.is_set():
+        return
     tip = git(repo, "rev-parse", f"{rev}^{{commit}}").strip()
     if subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{tip}^1^{{commit}}"],
                       capture_output=True).returncode != 0:
-        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid"]
+        who = ["-c", "user.name=static-checks", "-c", "user.email=static-checks@invalid",
+               "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
         tree = git(repo, "rev-parse", f"{tip}^{{tree}}").strip()
         parent = git(repo, *who, "commit-tree", tree, "-m", "stand-in for the base's parent").strip()
         tip = git(repo, *who, "commit-tree", tree, "-p", parent, "-m", "stand-in for the base").strip()
+    if abort_event is not None and abort_event.is_set():
+        return
     objects = (repo / git(repo, "rev-parse", "--git-common-dir").strip() / "objects").resolve()
-    git(into, "init", "-q")
+    no_maint = ("-c", "gc.auto=0", "-c", "maintenance.auto=false")
+    git(into, *no_maint, "init", "-q")
     (into / ".git/objects/info/alternates").write_text(f"{objects}\n")
-    git(into, "update-ref", "--no-deref", "HEAD", tip)
-    git(into, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
+    git(into, *no_maint, "update-ref", "--no-deref", "HEAD", tip)
+    if abort_event is not None and abort_event.is_set():
+        return
+    git(into, *no_maint, "read-tree", "HEAD")  # the index lists the tree, so a guard's `git ls-files` sees what it sees on the merge
 
 
 # What varies between two runs of one guard and is no finding: the tree's root (the merge is the checkout, the base a
@@ -534,12 +928,46 @@ def added_findings(merge_out: str, base_out: str, roots: tuple[str, ...] = ()) -
     return added
 
 
+def skip_worktree_paths(repo: Path) -> set[str]:
+    """Tracked paths left off disk by a sparse checkout (`S ` in `git ls-files -t -z`)."""
+    p = subprocess.run(["git", "-C", str(repo), "ls-files", "-t", "-z"], capture_output=True)
+    if p.returncode != 0:
+        return set()
+    return {
+        e[2:].decode("utf-8", "surrogateescape")
+        for e in p.stdout.split(b"\0")
+        if e.startswith(b"S ")
+    }
+
+
 def sparse(repo: Path) -> bool:
     """True when REPO's checkout leaves tracked files off disk (skip-worktree: a sparse checkout). A fleet placement
     checks cmux out sparse (cmux-next-ios/verify/ and other heavy paths are left out), while the base side is a full
     `git archive` export, so a guard that reads the whole tree saw two different trees."""
-    p = subprocess.run(["git", "-C", str(repo), "ls-files", "-t", "-z"], capture_output=True)
-    return p.returncode == 0 and any(e.startswith(b"S ") for e in p.stdout.split(b"\0"))
+    return bool(skip_worktree_paths(repo))
+
+
+def _sparse_reds_needing_full_head(
+    reds: list[str],
+    results: dict[str, tuple[int, str, float]],
+    base_results: dict[str, tuple[int, str, float]],
+    roots: tuple[str, ...],
+    changed: list[str],
+    omitted_paths: set[str],
+) -> list[str]:
+    """Subset of sparse-checkout red guards that still require a full HEAD `git archive` export.
+
+    When the PR touches any skip-worktree (sparse-omitted) path, every red guard re-runs on a full
+    HEAD export so findings in sparse-omitted edits are never missed. Otherwise HEAD and BASE are
+    byte-identical on every omitted path, so a guard that already cleanly matched base debt (not
+    `cannot_judge` and zero added findings vs full base) does not need a second 1.6 GB HEAD export.
+    """
+    if not reds or not omitted_paths:
+        return []
+    if any(p in omitted_paths for p in changed):
+        return list(reds)
+    pre_new = set(judge(results, base_results, roots))
+    return [n for n in reds if n in pre_new or cannot_judge(results[n])]
 
 
 # A guard's own word that it could not read the tree or its history (check-connection-notices.py exits 2 with "cannot
@@ -576,6 +1004,711 @@ def judge(results: dict[str, tuple[int, str, float]], base_results: dict[str, tu
     return new
 
 
+
+BASE_CACHE_SCHEMA = 1
+BASE_CACHE_TTL_S = 86400
+BASE_CACHE_PRISM_SCOPE = "static-checks-base"
+BASE_CACHE_PRISM_TIMEOUT_S = 0.25
+BASE_CACHE_MAX_BYTES = 256 * 1024
+BASE_CACHE_DISK_MAX_ENTRIES = 512
+BASE_CACHE_SENTINEL_ROOT = "{BASE_ROOT}"
+DEFAULT_PRISMD_SOCKET = "/run/cmux-prismd/prismd.sock"
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+_PRISM_SUBPROCESS_RUN = subprocess.run
+HEAD_CACHE_SCHEMA = "cmux-static-checks-head/v1"
+HEAD_CACHE_PRISM_SCOPE = "static-checks-head"
+HEAD_CACHE_TTL_S = 604800
+HEAD_CACHE_MAX_BODY_BYTES = 60000
+HEAD_CACHE_MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+HEAD_CACHE_SENTINEL_ROOT = "{HEAD_ROOT}"
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_HAS_BATCH_SIZE = 256
+# Guards that inspect git history (HEAD^1 / git log) cannot be cached by HEAD tree alone.
+_HEAD_CACHE_EXCLUDED_GUARDS = frozenset({
+    COPY_GUARD,
+    "Connection notices",
+})
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return True
+    if e.get("CMUX_PRISM_DAEMON", "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if e.get("CMUX_STATIC_CHECKS_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_NEW_RED_ONLY_RECHECK_PATHS", "").strip():
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def _base_cache_enabled() -> bool:
+    raw = os.environ.get("CMUX_STATIC_CHECKS_BASE_CACHE", "1").strip().lower()
+    return raw not in ("0", "false", "off", "no")
+
+
+def _resolve_prismd_socket(env: dict[str, str] | None = None) -> str | None:
+    if not hasattr(socket, "AF_UNIX"):
+        return None
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return None
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "".
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = e.get("PRISM_DAEMON_SOCKET", "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else None
+    candidates: list[str] = []
+    if e.get("CMUX_PRISMD_SOCKET"):
+        candidates.append(e["CMUX_PRISMD_SOCKET"].strip())
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = e.get("HOME", "")
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append(DEFAULT_PRISMD_SOCKET)
+    if e.get("XDG_RUNTIME_DIR"):
+        candidates.append(os.path.join(e["XDG_RUNTIME_DIR"], "cmux-prismd", "prismd.sock"))
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if _prism_probe_socket(candidate):
+            return candidate
+    return None
+
+
+def _prismd_ac_has(sock_path: str, scope: str, digests: list[str]) -> set[str] | None:
+    """1-RTT batch POST /v1/ac/has preflight. Returns None if unavailable (fail-open to direct GET)."""
+    if not sock_path or not digests:
+        return set()
+    present: set[str] = set()
+    scope_prefix = f"{scope}/"
+    unique = list(dict.fromkeys(digests))
+    for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
+        chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
+        body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
+        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+        try:
+            conn.request(
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+            )
+            resp = conn.getresponse()
+            raw = resp.read(262144)
+            if resp.status != 200:
+                return None
+            data = json.loads(raw.decode("utf-8"))
+            raw_present = data.get("present") if isinstance(data, dict) else None
+            if not isinstance(raw_present, list):
+                return None
+            for item in raw_present:
+                if not isinstance(item, str):
+                    continue
+                present.add(item[len(scope_prefix):] if item.startswith(scope_prefix) else item)
+        except Exception:  # noqa: BLE001 - fail-open local cache
+            return None
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return present
+
+
+def _prism_git(repo: Path, *args: str) -> str | None:
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _is_overlay_rel(rel: str) -> bool:
+    for root in OVERLAY_ROOTS:
+        prefix = root.rstrip("/") + "/"
+        if rel == root or rel.startswith(prefix):
+            return True
+    return False
+
+
+def _head_repo_is_clean(repo: Path) -> bool:
+    """True when no dirty/untracked path exists outside OVERLAY_ROOTS (`scripts/ci`, `tests`).
+
+    ci-stable overlays (RFD 0284) modify files under `scripts/ci/` and `tests/` in the working
+    tree without committing them; those files are cryptographically bound into every HEAD cache
+    key via `_overlay_digest(repo)`. Any dirty/untracked path outside OVERLAY_ROOTS fails closed.
+    """
+    if not (repo / ".git").exists():
+        return False
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), "status", "--porcelain", "-z", "--untracked-files=normal"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    tokens = proc.stdout.split(b"\0")
+    idx = 0
+    while idx < len(tokens):
+        rec = tokens[idx]
+        idx += 1
+        if not rec:
+            continue
+        if len(rec) < 4 or rec[2:3] != b" ":
+            return False
+        code = rec[:2].decode("ascii", "replace")
+        rel = os.fsdecode(rec[3:])
+        if not _is_overlay_rel(rel):
+            return False
+        if code[0] in ("R", "C") or code[1] in ("R", "C"):
+            if idx >= len(tokens) or not tokens[idx]:
+                return False
+            orig = os.fsdecode(tokens[idx])
+            idx += 1
+            if not _is_overlay_rel(orig):
+                return False
+    return True
+
+
+def _head_ac_get(sock_path: str, digest_hex: str, expected_name: str, repo_str: str) -> tuple[int, str, float] | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{HEAD_CACHE_PRISM_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(HEAD_CACHE_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        if data.get("schema") != HEAD_CACHE_SCHEMA or data.get("name") != expected_name:
+            return None
+        rc = data.get("rc")
+        b64 = data.get("out_zlib_b64")
+        if not isinstance(rc, int) or isinstance(rc, bool) or not isinstance(b64, str):
+            return None
+        compressed = base64.b64decode(b64.encode("ascii"), validate=True)
+        dobj = zlib.decompressobj()
+        decompressed = dobj.decompress(compressed, HEAD_CACHE_MAX_DECOMPRESSED_BYTES + 1)
+        if len(decompressed) > HEAD_CACHE_MAX_DECOMPRESSED_BYTES or not dobj.eof:
+            return None
+        out = decompressed.decode("utf-8", errors="replace")
+        norm_repo = repo_str.rstrip("/")
+        out = out.replace(HEAD_CACHE_SENTINEL_ROOT + "/", norm_repo + "/").replace(
+            HEAD_CACHE_SENTINEL_ROOT, norm_repo
+        )
+        return (rc, out, 0.0)
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _head_ac_put(sock_path: str, digest_hex: str, name: str, res: tuple[int, str, float], repo_str: str) -> bool:
+    if not _base_verdict_cacheable(res):
+        return False
+    rc, out, _ = res
+    norm_repo = repo_str.rstrip("/")
+    norm_out = out.replace(norm_repo + "/", HEAD_CACHE_SENTINEL_ROOT + "/").replace(
+        norm_repo, HEAD_CACHE_SENTINEL_ROOT
+    )
+    try:
+        compressed = zlib.compress(norm_out.encode("utf-8", errors="replace"), level=6)
+        payload = {
+            "schema": HEAD_CACHE_SCHEMA,
+            "name": name,
+            "rc": rc,
+            "out_zlib_b64": base64.b64encode(compressed).decode("ascii"),
+        }
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except Exception:  # noqa: BLE001
+        return False
+    if len(body) > HEAD_CACHE_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{HEAD_CACHE_PRISM_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(HEAD_CACHE_TTL_S),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _build_head_guard_cache_keys(
+    repo: Path,
+    head_sha: str,
+    head_tree: str,
+    overlay: str,
+    plat: list[str],
+    guards: list[Guard],
+    *,
+    omitted_paths: set[str] | None = None,
+) -> dict[str, str]:
+    """Compute 2-tier content-addressed prismd AC keys for clean HEAD guards.
+
+    - Fail-closed (omits key) for history/diff-reading guards (_HEAD_CACHE_EXCLUDED_GUARDS).
+    - Tier A (cross-commit prefix-scoped): batches one `git ls-tree -r -z HEAD -- <pathspecs>`
+      so commits touching unrelated directories keep unchanged guards cached cross-commit.
+      On sparse checkouts (`omitted_paths` non-empty), a Tier A guard is still eligible ONLY
+      when zero omitted paths fall under its declared input prefixes or `OVERLAY_ROOTS`.
+    - Tier B (whole-tree non-diff-sensitive): keys on `HEAD^{tree}` for pure whole-tree guards
+      such as FLEET_RULE_GUARD (~18s) and MAPPED_GUARD; always omitted on sparse checkouts.
+    """
+    omitted = omitted_paths or set()
+    if omitted and any(_is_overlay_rel(p) for p in omitted):
+        return {}
+    prefix_eligible: list[tuple[str, list[str], tuple[str, ...]]] = []
+    whole_eligible: list[tuple[str, list[str]]] = []
+    pathspecs: set[str] = set()
+    for name, argv, prefixes in guards:
+        if name in _HEAD_CACHE_EXCLUDED_GUARDS:
+            continue
+        clean = _guard_tree_prefixes(name, prefixes)
+        if clean is not None:
+            if omitted and any(p.startswith(pre) for p in omitted for pre in clean):
+                continue
+            prefix_eligible.append((name, argv, clean))
+            for pre in clean:
+                if pre.endswith("/"):
+                    pathspecs.add(pre.rstrip("/"))
+                else:
+                    parent = pre.rsplit("/", 1)[0] if "/" in pre else pre
+                    pathspecs.add(parent)
+        elif not omitted:
+            whole_eligible.append((name, argv))
+
+    out: dict[str, str] = {}
+    if prefix_eligible and pathspecs:
+        try:
+            raw = _PRISM_SUBPROCESS_RUN(
+                ["git", "-C", str(repo), "ls-tree", "-r", "-z", head_sha, "--", *sorted(pathspecs)],
+                check=True,
+                capture_output=True,
+                timeout=15,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            raw = None
+        if raw is not None:
+            entries: list[tuple[str, bytes]] = []
+            for rec in raw.split(b"\0"):
+                if not rec:
+                    continue
+                meta, sep, rel_b = rec.partition(b"\t")
+                if not sep:
+                    continue
+                entries.append((rel_b.decode("utf-8", "surrogateescape"), meta))
+            for name, argv, clean in prefix_eligible:
+                th = hashlib.sha256()
+                for rel, meta in entries:
+                    if any(rel.startswith(pre) for pre in clean):
+                        th.update(meta + b"\t" + rel.encode("utf-8", "surrogateescape") + b"\0")
+                out[name] = hashlib.sha256(json.dumps(
+                    {"schema": HEAD_CACHE_SCHEMA, "tier": "prefix-tree", "tree": th.hexdigest(),
+                     "overlay": overlay, "platform": plat, "name": name, "argv": argv},
+                    sort_keys=True, separators=(",", ":"),
+                ).encode("utf-8")).hexdigest()
+
+    for name, argv in whole_eligible:
+        out[name] = hashlib.sha256(json.dumps(
+            {"schema": HEAD_CACHE_SCHEMA, "tier": "head-tree", "head_tree": head_tree,
+             "overlay": overlay, "platform": plat, "name": name, "argv": argv},
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+    return out
+
+
+def _head_cache_context(
+    repo: Path,
+    head_rev: str,
+    guards: list[Guard],
+    *,
+    no_prism_cache: bool = False,
+) -> dict | None:
+    if no_prism_cache:
+        return None
+    sock_path = _resolve_prismd_socket()
+    if not sock_path:
+        return None
+    if not _head_repo_is_clean(repo):
+        return None
+    # On sparse checkouts, omit whole-tree guards and any prefix-scoped guard whose inputs overlap
+    # skip-worktree paths; Tier A guards whose declared inputs are 100% present remain cacheable.
+    omitted = skip_worktree_paths(repo)
+    head_sha = _prism_git(repo, "rev-parse", "--verify", f"{head_rev}^{{commit}}")
+    actual_head = _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}")
+    if not head_sha or not actual_head or head_sha != actual_head:
+        return None
+    head_tree = _prism_git(repo, "rev-parse", "--verify", f"{head_sha}^{{tree}}")
+    if not head_tree:
+        return None
+    ov = _overlay_digest(repo)
+    if not ov:
+        return None
+    plat = [platform.system(), platform.machine(), f"{sys.version_info[0]}.{sys.version_info[1]}"]
+    keys = _build_head_guard_cache_keys(repo, head_sha, head_tree, ov, plat, guards, omitted_paths=omitted)
+    if not keys:
+        return None
+    return {
+        "sock": sock_path,
+        "head_sha": head_sha,
+        "overlay": ov,
+        "keys": keys,
+    }
+
+
+def _resolve_disk_cache_dir() -> Path | None:
+    override = os.environ.get("CMUX_STATIC_CHECKS_BASE_CACHE_DIR", "").strip()
+    if override:
+        base = Path(override)
+    else:
+        if "CMUX_CI_SHARED_CACHE_DIR" in os.environ:
+            shared = os.environ.get("CMUX_CI_SHARED_CACHE_DIR", "").strip()
+            if not shared:
+                return None
+            base = Path(shared) / "static-checks-base-cache"
+        else:
+            shared = os.environ.get("CI_SHARED_CACHE_DIR", "").strip()
+            if shared:
+                base = Path(shared) / "static-checks-base-cache"
+            else:
+                job_base = os.environ.get("NEW_RED_ONLY_BASE_CACHE", "").strip()
+                if not job_base:
+                    return None
+                job_base_path = Path(job_base)
+                if job_base_path.is_symlink() or not job_base_path.is_dir():
+                    return None
+                base = job_base_path / "static-checks-base-cache"
+    if base.is_symlink():
+        return None
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return base if os.access(str(base), os.R_OK | os.W_OK) else None
+    except OSError:
+        return None
+
+
+def _prismd_request(sock_path: str, method: str, key: str, body: bytes | None = None) -> tuple[int, bytes]:
+    req_path = f"/v1/ac/{BASE_CACHE_PRISM_SCOPE}/{key}"
+    headers = [f"{method} {req_path} HTTP/1.1", "Host: prismd", "Connection: close"]
+    if body is not None:
+        headers.append("Content-Type: application/json")
+        headers.append(f"X-Prism-TTL-Seconds: {BASE_CACHE_TTL_S}")
+        headers.append(f"Content-Length: {len(body)}")
+    raw_req = ("\r\n".join(headers) + "\r\n\r\n").encode("ascii") + (body or b"")
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(BASE_CACHE_PRISM_TIMEOUT_S)
+        sock.connect(sock_path)
+        sock.sendall(raw_req)
+        chunks: list[bytes] = []
+        total = 0
+        while total < BASE_CACHE_MAX_BYTES + 4096:
+            chunk = sock.recv(16384)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        resp = b"".join(chunks)
+    finally:
+        sock.close()
+    head, sep, payload = resp.partition(b"\r\n\r\n")
+    if not sep:
+        return 0, b""
+    first = head.split(b"\r\n", 1)[0].split()
+    status = int(first[1]) if len(first) >= 2 and first[1].isdigit() else 0
+    return status, payload
+
+
+def _cache_get(key: str, sock_path: str | None, disk_dir: Path | None) -> dict | None:
+    now = time.time()
+    for raw in _cache_read_raws(key, sock_path, disk_dir):
+        if len(raw) > BASE_CACHE_MAX_BYTES:
+            continue
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            continue
+        if not isinstance(doc, dict) or doc.get("schema") != BASE_CACHE_SCHEMA or doc.get("key") != key:
+            continue
+        ts = doc.get("ts")
+        if not isinstance(ts, (int, float)) or now - ts > BASE_CACHE_TTL_S or ts - now > 300:
+            continue
+        return doc
+    return None
+
+
+def _cache_read_raws(key: str, sock_path: str | None, disk_dir: Path | None):
+    if sock_path:
+        try:
+            status, payload = _prismd_request(sock_path, "GET", key)
+            if status == 200 and payload:
+                yield payload
+        except OSError:
+            pass
+    if disk_dir is not None:
+        fp = disk_dir / f"{key}.json"
+        try:
+            if fp.is_file() and fp.stat().st_size <= BASE_CACHE_MAX_BYTES:
+                yield fp.read_bytes()
+        except OSError:
+            pass
+
+
+def _cache_put(key: str, doc: dict, sock_path: str | None, disk_dir: Path | None) -> None:
+    payload = json.dumps({**doc, "schema": BASE_CACHE_SCHEMA, "key": key, "ts": int(time.time())},
+                         sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if len(payload) > BASE_CACHE_MAX_BYTES:
+        return
+    if sock_path:
+        try:
+            _prismd_request(sock_path, "PUT", key, payload)
+        except OSError:
+            pass
+    if disk_dir is not None:
+        tmp = disk_dir / f".{key}.{secrets.token_hex(4)}.tmp"
+        dst = disk_dir / f"{key}.json"
+        try:
+            tmp.write_bytes(payload)
+            os.replace(tmp, dst)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _overlay_digest(repo: Path) -> str:
+    """Digest of fast_gate_static_checks.py plus every uncommitted file lay_head_overlay() copies onto base."""
+    h = hashlib.sha256()
+    try:
+        h.update(Path(__file__).read_bytes())
+    except OSError:
+        h.update(b"missing-self")
+    listed = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=d", "HEAD", "--",
+                             *OVERLAY_ROOTS], capture_output=True, text=True)
+    deleted = subprocess.run(["git", "-C", str(repo), "diff", "-z", "--name-only", "--diff-filter=D", "HEAD", "--",
+                              *OVERLAY_ROOTS], capture_output=True, text=True)
+    untracked = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "-o", "--exclude-standard", "--",
+                                *OVERLAY_ROOTS], capture_output=True, text=True)
+    if listed.returncode != 0 or deleted.returncode != 0 or untracked.returncode != 0:
+        return ""
+    raw_rels = sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+    del_rels = sorted(set(filter(None, deleted.stdout.split("\0"))))
+    rels: list[str] = []
+    for rel in raw_rels:
+        p = repo / rel
+        if p.is_symlink():
+            return ""
+        if p.is_file():
+            rels.append(rel)
+    def _hash_rel(rel: str) -> str | None:
+        try:
+            return hashlib.sha256((repo / rel).read_bytes()).hexdigest()
+        except OSError:
+            return None
+    if len(rels) >= 32:
+        workers = min(8, os.cpu_count() or 4)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            digests = list(pool.map(_hash_rel, rels))
+    else:
+        digests = [_hash_rel(rel) for rel in rels]
+    for rel, dig in zip(rels, digests):
+        if dig is None:
+            return ""
+        h.update(rel.encode("utf-8") + b"\0" + dig.encode("ascii") + b"\n")
+    for rel in del_rels:
+        h.update(rel.encode("utf-8") + b"\0deleted\n")
+    return h.hexdigest()
+
+
+def _base_cache_context(repo: Path, base_rev: str, *, no_prism_cache: bool = False) -> dict | None:
+    if not _base_cache_enabled():
+        return None
+    sock_path = None if no_prism_cache else _resolve_prismd_socket()
+    disk_dir = _resolve_disk_cache_dir()
+    if sock_path is None and disk_dir is None:
+        return None
+    try:
+        base_sha = git(repo, "rev-parse", f"{base_rev}^{{commit}}").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    if not _SHA40_RE.fullmatch(base_sha):
+        return None
+    has_parent = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{base_sha}^1^{{commit}}"],
+        capture_output=True,
+    ).returncode == 0
+    ov = _overlay_digest(repo)
+    if not ov:
+        return None
+    plat = [platform.system(), platform.machine(), f"{sys.version_info[0]}.{sys.version_info[1]}"]
+    seen_key = hashlib.sha256(json.dumps(
+        {"schema": BASE_CACHE_SCHEMA, "kind": "base-seen", "base": base_sha, "has_parent": has_parent,
+         "overlay": ov, "platform": plat},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    return {
+        "base_sha": base_sha, "has_parent": has_parent, "overlay": ov, "platform": plat,
+        "sock": sock_path, "disk": disk_dir, "seen_key": seen_key,
+    }
+
+
+# Guards whose base output depends on the entire tree, git history (HEAD^1), or added paths cannot use
+# a prefix-scoped tree digest across different base SHAs and stay keyed on base_sha only.
+_TREE_KEY_EXCLUDED_GUARDS = frozenset({
+    FLEET_RULE_GUARD,
+    COPY_GUARD,
+    MAPPED_GUARD,
+    "Connection notices",
+})
+
+
+def _guard_cache_key(ctx: dict, name: str, argv: list[str]) -> str:
+    return hashlib.sha256(json.dumps(
+        {"schema": BASE_CACHE_SCHEMA, "kind": "guard", "base": ctx["base_sha"], "has_parent": ctx["has_parent"],
+         "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
+        sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+
+
+def _guard_tree_prefixes(name: str, prefixes: tuple[str, ...]) -> tuple[str, ...] | None:
+    if name in _TREE_KEY_EXCLUDED_GUARDS or not prefixes:
+        return None
+    cleaned: list[str] = []
+    for pre in prefixes:
+        if not pre or pre == ADDED or any(ch in pre for ch in ("*", "?", "[")):
+            return None
+        cleaned.append(pre)
+    return tuple(sorted(set(cleaned)))
+
+
+def _build_guard_tree_cache_keys(repo: Path, ctx: dict, guards: list[Guard]) -> dict[str, str]:
+    """Compute content-addressed per-guard input-tree cache keys at ctx['base_sha'] via one batched git ls-tree.
+
+    When feat-cmux-next advances touching unrelated directories, guards whose declared input prefixes
+    have identical git tree entries still hit cache and avoid re-exporting the 1.6 GB base tree."""
+    eligible: list[tuple[str, list[str], tuple[str, ...]]] = []
+    pathspecs: set[str] = set()
+    for name, argv, prefixes in guards:
+        clean = _guard_tree_prefixes(name, prefixes)
+        if clean is None:
+            continue
+        eligible.append((name, argv, clean))
+        for pre in clean:
+            # Strip trailing slash for git pathspec; prefix matching handles prefix-of-filename patterns
+            # (e.g. scripts/cmux-next/check-retry-prompts -> scan its parent dir).
+            if pre.endswith("/"):
+                pathspecs.add(pre.rstrip("/"))
+            else:
+                parent = pre.rsplit("/", 1)[0] if "/" in pre else pre
+                pathspecs.add(parent)
+    if not eligible or not pathspecs:
+        return {}
+    try:
+        raw = subprocess.run(
+            ["git", "-C", str(repo), "ls-tree", "-r", "-z", ctx["base_sha"], "--", *sorted(pathspecs)],
+            check=True, capture_output=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    entries: list[tuple[str, bytes]] = []
+    for rec in raw.split(b"\0"):
+        if not rec:
+            continue
+        meta, sep, rel_b = rec.partition(b"\t")
+        if not sep:
+            continue
+        entries.append((rel_b.decode("utf-8", "surrogateescape"), meta))
+    out: dict[str, str] = {}
+    for name, argv, clean in eligible:
+        th = hashlib.sha256()
+        for rel, meta in entries:
+            if any(rel.startswith(pre) for pre in clean):
+                th.update(meta + b"\t" + rel.encode("utf-8", "surrogateescape") + b"\0")
+        out[name] = hashlib.sha256(json.dumps(
+            {"schema": BASE_CACHE_SCHEMA, "kind": "guard-tree", "tree": th.hexdigest(),
+             "overlay": ctx["overlay"], "platform": ctx["platform"], "name": name, "argv": argv},
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+    return out
+
+
+def _base_verdict_cacheable(result: tuple[int, str, float]) -> bool:
+    rc, out, secs = result
+    return rc != 124 and rc < 128 and not cannot_judge((rc, out, secs))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=".")
@@ -592,6 +1725,8 @@ def main(argv: list[str] | None = None) -> int:
     reuse.add_argument("--concurrency-key", action="store_true", help="print a key for the two concurrency guards")
     reuse.add_argument("--concurrency-hit", action="store_true", help="reuse the validated concurrency guard verdict")
     reuse.add_argument("--concurrency-receipt", type=Path, help="write a result output after a cacheable comparison")
+    ap.add_argument("--no-prism-cache", action="store_true",
+                    help="disable local prismd action cache lookups and writes")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     changed = (Path(args.changed).read_text().splitlines() if args.changed
@@ -626,48 +1761,237 @@ def main(argv: list[str] | None = None) -> int:
     # step took 178 s, its slowest merge guard 57 s). A base result is read only for a guard
     # red on the merge, as before; one green on the merge is computed and dropped. Detector:
     # test_ci_fast_gate_static_checks.BaseBesideMerge
-    with tempfile.TemporaryDirectory(prefix="static-checks-base-") as tmp, \
-            concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
-        base_root = tmp
-        exported = pool.submit(export, repo, args.base, Path(tmp))
-        merge_base = copy_base(repo, args.base, args.head)
-        merge_futs = {name: pool.submit(run, on_merge(cmd, merge_base), repo) for name, cmd, _ in guards}
+    head_ctx = _head_cache_context(repo, args.head, guards, no_prism_cache=args.no_prism_cache)
+    head_hits: dict[str, tuple[int, str, float]] = {}
+    if head_ctx is not None:
+        head_present = _prismd_ac_has(head_ctx["sock"], HEAD_CACHE_PRISM_SCOPE, list(head_ctx["keys"].values()))
+        repo_str = str(repo)
+        for name, digest in head_ctx["keys"].items():
+            if head_present is not None and digest not in head_present:
+                continue
+            cached_res = _head_ac_get(head_ctx["sock"], digest, name, repo_str)
+            if cached_res is not None:
+                head_hits[name] = cached_res
 
-        def on_base(cmd: list[str]) -> tuple[int, str, float]:
-            exported.result()
-            return run(cmd, Path(tmp))
-
-        base_futs = {name: pool.submit(on_base, cmd) for name, cmd, _ in guards}
-        results = {n: f.result() for n, f in merge_futs.items()}
-        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
-        base_results: dict[str, tuple[int, str, float]] = {n: base_futs[n].result() for n in reds}
-        for n, f in base_futs.items():
-            if n not in base_results:
-                f.cancel()
-        if not reds:
-            base_root = ""
-        else:
-            exported.result()
-        # The merge's reds again on a full export of HEAD when the checkout is sparse: the base runs on a full tree, so
-        # the merge must too, or a guard that reads the whole tree judges two different trees (cmux#85114). Only the
-        # reds: a guard green on the sparse tree read nothing the sparse paths hold.
+    all_head_green_cached = (
+        len(head_hits) == len(guards)
+        and all(rc == 0 for rc, _, _ in head_hits.values())
+    )
+    if all_head_green_cached:
+        results = {name: head_hits[name] for name, _, _ in guards}
+        base_results: dict[str, tuple[int, str, float]] = {}
+        base_root = ""
         head_root = ""
-        if reds and sparse(repo):
-            head_tmp = tempfile.mkdtemp(prefix="static-checks-head-")
-            head_root = head_tmp
+        reds: list[str] = []
+    else:
+        cache_ctx = _base_cache_context(repo, args.base, no_prism_cache=args.no_prism_cache)
+        guard_keys = (
+            {name: _guard_cache_key(cache_ctx, name, cmd) for name, cmd, _ in guards}
+            if cache_ctx is not None else {}
+        )
+        tree_guard_keys = (
+            _build_guard_tree_cache_keys(repo, cache_ctx, guards)
+            if cache_ctx is not None else {}
+        )
+        base_prism_present: set[str] | None = None
+        if cache_ctx is not None and cache_ctx["sock"]:
+            probe_keys = [cache_ctx["seen_key"], *guard_keys.values(), *tree_guard_keys.values()]
+            base_prism_present = _prismd_ac_has(cache_ctx["sock"], BASE_CACHE_PRISM_SCOPE, probe_keys)
+        base_seen = (
+            _cache_get(
+                cache_ctx["seen_key"],
+                cache_ctx["sock"] if (base_prism_present is None or cache_ctx["seen_key"] in base_prism_present) else None,
+                cache_ctx["disk"],
+            ) is not None
+            if cache_ctx is not None else False
+        )
+        with tempfile.TemporaryDirectory(prefix="static-checks-base-", dir=_base_temp_parent(repo)) as tmp:
             try:
-                export(repo, args.head, Path(head_tmp))
-                print(f"static checks: the checkout is sparse; {len(reds)} red guard(s) run again on a full export "
-                      f"of {args.head}")
-                again = {n: pool.submit(run, on_merge(cmd, merge_base), Path(head_tmp))
-                         for n, cmd, _ in guards if n in reds}
-                results.update({n: f.result() for n, f in again.items()})
-            except (OSError, subprocess.CalledProcessError) as error:
-                print(f"static checks: the checkout is sparse and {args.head} did not export ({error}); the sparse "
-                      "results stand")
+                with concurrent.futures.ThreadPoolExecutor(max_workers=2 * len(guards) + 1) as pool:
+                    base_root = tmp
+                    merge_base = copy_base(repo, args.base, args.head)
+                    merge_futs = {
+                        name: pool.submit(run, on_merge(cmd, merge_base), repo)
+                        for name, cmd, _ in guards
+                        if name not in head_hits
+                    }
+                    cached_base: dict[str, tuple[int, str, float]] = {}
+
+                    def _store_base(name: str, res: tuple[int, str, float]) -> None:
+                        if cache_ctx is None or not _base_verdict_cacheable(res):
+                            return
+                        rc_b, out_b, _ = res
+                        norm_out = out_b.replace(tmp.rstrip("/") + "/", BASE_CACHE_SENTINEL_ROOT + "/").replace(
+                            tmp.rstrip("/"), BASE_CACHE_SENTINEL_ROOT
+                        )
+                        payload = {"rc": rc_b, "out": norm_out}
+                        _cache_put(guard_keys[name], payload, cache_ctx["sock"], cache_ctx["disk"])
+                        tkey = tree_guard_keys.get(name)
+                        if tkey:
+                            _cache_put(tkey, payload, cache_ctx["sock"], cache_ctx["disk"])
+
+                    def _lookup_one(name: str) -> dict | None:
+                        gk = guard_keys[name]
+                        g_sock = cache_ctx["sock"] if (base_prism_present is None or gk in base_prism_present) else None
+                        doc = _cache_get(gk, g_sock, cache_ctx["disk"])
+                        if doc is None and name in tree_guard_keys:
+                            tk = tree_guard_keys[name]
+                            t_sock = cache_ctx["sock"] if (base_prism_present is None or tk in base_prism_present) else None
+                            doc = _cache_get(tk, t_sock, cache_ctx["disk"])
+                        return doc
+
+                    def _lookup_cached_base(names: list[str]) -> None:
+                        if cache_ctx is None or not names:
+                            return
+                        pending = [name for name in names if name not in cached_base]
+                        if not pending:
+                            return
+                        if len(pending) == 1:
+                            name = pending[0]
+                            doc = _lookup_one(name)
+                            if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
+                                cached_base[name] = (doc["rc"], doc["out"], 0.0)
+                            return
+                        futs = {name: pool.submit(_lookup_one, name) for name in pending}
+                        for name, fut in futs.items():
+                            doc = fut.result()
+                            if doc is not None and isinstance(doc.get("rc"), int) and isinstance(doc.get("out"), str):
+                                cached_base[name] = (doc["rc"], doc["out"], 0.0)
+
+                    def _collect_merge_results() -> dict[str, tuple[int, str, float]]:
+                        out_res: dict[str, tuple[int, str, float]] = {}
+                        for name, _, _ in guards:
+                            if name in head_hits:
+                                out_res[name] = head_hits[name]
+                            else:
+                                out_res[name] = merge_futs[name].result()
+                        return out_res
+
+                    if not base_seen and tree_guard_keys:
+                        _lookup_cached_base([name for name, _, _ in guards])
+                        if len(cached_base) == len(guards):
+                            base_seen = True
+
+                    if base_seen:
+                        # A prior run already evaluated this exact (base_sha, overlay): skip the speculative
+                        # export and resolve any merge reds from the base cache first.
+                        results = _collect_merge_results()
+                        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+                        _lookup_cached_base(reds)
+                        missing_reds = [n for n in reds if n not in cached_base]
+                        base_results = {n: cached_base[n] for n in reds if n in cached_base}
+                        if missing_reds:
+                            export(repo, args.base, Path(tmp))
+                            cmd_by_name = {name: cmd for name, cmd, _ in guards}
+                            miss_futs = {n: pool.submit(run, cmd_by_name[n], Path(tmp)) for n in missing_reds}
+                            for n, fut in miss_futs.items():
+                                res = fut.result()
+                                base_results[n] = res
+                                _store_base(n, res)
+                        elif not reds:
+                            base_root = ""
+                        else:
+                            base_root = BASE_CACHE_SENTINEL_ROOT
+                    else:
+                        # Cold base_sha: run export + base beside merge (BaseBesideMerge), but skip launching on_base
+                        # for guards that already passed on merge while export() was running or already hit cache,
+                        # and abort speculative export immediately if all merge guards pass (reds == []).
+                        _lookup_cached_base([name for name, _, _ in guards])
+                        abort_export = threading.Event()
+
+                        def _run_speculative_export() -> None:
+                            _EXPORT_TLS.abort_event = abort_export
+                            try:
+                                export(repo, args.base, Path(tmp))
+                            finally:
+                                _EXPORT_TLS.abort_event = None
+
+                        exported = pool.submit(_run_speculative_export)
+
+                        def on_base(name: str, cmd: list[str]) -> tuple[int, str, float]:
+                            if name in cached_base:
+                                return cached_base[name]
+                            if name in head_hits and head_hits[name][0] == 0:
+                                return (0, "", 0.0)
+                            exported.result()
+                            if abort_export.is_set():
+                                return (0, "", 0.0)
+                            mf = merge_futs.get(name)
+                            if mf is not None and mf.done():
+                                try:
+                                    if mf.result()[0] == 0:
+                                        return (0, "", 0.0)
+                                except Exception:
+                                    pass
+                            res = run(cmd, Path(tmp))
+                            _store_base(name, res)
+                            return res
+
+                        base_futs = {name: pool.submit(on_base, name, cmd) for name, cmd, _ in guards}
+                        results = _collect_merge_results()
+                        reds = [n for n, (rc, _, _) in results.items() if rc != 0]
+                        if not reds:
+                            abort_export.set()
+                            base_results = {}
+                            for f in base_futs.values():
+                                f.cancel()
+                            base_root = ""
+                        else:
+                            base_results = {n: base_futs[n].result() for n in reds}
+                            for n, f in base_futs.items():
+                                if n not in base_results:
+                                    f.cancel()
+                            if all(n in cached_base for n in reds):
+                                abort_export.set()
+                                base_root = BASE_CACHE_SENTINEL_ROOT
+                            else:
+                                exported.result()
+                        if cache_ctx is not None:
+                            _cache_put(cache_ctx["seen_key"], {"seen": True}, cache_ctx["sock"], cache_ctx["disk"])
+
+                    # Store newly computed HEAD guard verdicts when tree is still clean & HEAD unchanged.
+                    if (
+                        head_ctx is not None
+                        and merge_futs
+                        and _prism_git(repo, "rev-parse", "--verify", "HEAD^{commit}") == head_ctx["head_sha"]
+                        and _head_repo_is_clean(repo)
+                        and _overlay_digest(repo) == head_ctx["overlay"]
+                    ):
+                        repo_str = str(repo)
+                        for name in merge_futs:
+                            digest = head_ctx["keys"].get(name)
+                            if digest and name in results:
+                                _head_ac_put(head_ctx["sock"], digest, name, results[name], repo_str)
+
+                    # The merge's reds again on a full export of HEAD when the checkout is sparse: the base runs on a full tree, so
+                    # the merge must too, or a guard that reads the whole tree judges two different trees (cmux#85114). Only the
+                    # reds: a guard green on the sparse tree read nothing the sparse paths hold.
+                    head_root = ""
+                    if reds:
+                        omitted_paths = skip_worktree_paths(repo)
+                        pre_roots = (str(repo), str(base_root), BASE_CACHE_SENTINEL_ROOT)
+                        need_full_head = _sparse_reds_needing_full_head(
+                            reds, results, base_results, pre_roots, changed, omitted_paths
+                        )
+                        if need_full_head:
+                            head_tmp = tempfile.mkdtemp(prefix="static-checks-head-", dir=_base_temp_parent(repo))
+                            head_root = head_tmp
+                            try:
+                                export(repo, args.head, Path(head_tmp))
+                                print(f"static checks: the checkout is sparse; {len(need_full_head)} red guard(s) run again on a full export "
+                                      f"of {args.head}")
+                                again = {n: pool.submit(run, on_merge(cmd, merge_base), Path(head_tmp))
+                                         for n, cmd, _ in guards if n in need_full_head}
+                                results.update({n: f.result() for n, f in again.items()})
+                            except (OSError, subprocess.CalledProcessError) as error:
+                                print(f"static checks: the checkout is sparse and {args.head} did not export ({error}); the sparse "
+                                      "results stand")
+                            finally:
+                                _fast_rmtree(Path(head_tmp))
+                                shutil.rmtree(head_tmp, ignore_errors=True)
             finally:
-                shutil.rmtree(head_tmp, ignore_errors=True)
-    roots = (str(repo), str(base_root), head_root)
+                _fast_rmtree(Path(tmp))
+    roots = (str(repo), str(base_root), BASE_CACHE_SENTINEL_ROOT, head_root)
     new = judge(results, base_results, roots)
     lines = ["| check | merge | base | seconds |", "|---|---|---|---|"]
     for name, (rc, out, secs) in results.items():
@@ -690,6 +2014,8 @@ def main(argv: list[str] | None = None) -> int:
             print(out.rstrip()[-20000:])
             print("::endgroup::")
             print(f"::{kind} title={name}::{what} (the checks job's step of the same name)")
+    if head_hits:
+        print(f"static checks: {len(head_hits)}/{len(guards)} merge guard(s) cached (prismd)")
     print("\n".join(lines))
     if args.summary:
         with open(args.summary, "a") as fh:

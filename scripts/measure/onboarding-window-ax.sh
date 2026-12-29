@@ -12,6 +12,8 @@
 # look after the first shows page content, 1 when a look holds only the title bar, 3 when it could not read.
 # It changes no default and no account state: the copy has its own bundle id and the home is a temp folder.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 dmg="" looks="5,20,40,80,130"
@@ -39,7 +41,7 @@ name="owax" mnt=""
 cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work" ${home:+"$home"}
 }
 trap cleanup EXIT
@@ -48,12 +50,12 @@ trap 'exit 143' TERM
 # The short /private/tmp home is made only once the trap above removes it.
 home="$(mktemp -d /private/tmp/owax-home.XXXXXX)"; mkdir -p "$home/Library/Preferences"
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "OWAX download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "OWAX" || { echo "OWAX download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 app="$work/app/cmux NIGHTLY.app"
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-hdiutil detach "$mnt" >/dev/null || exit 3
+measure_detach_dmg "$mnt" || exit 3
 mnt=""
 "$side" make "$name" --from "$app" --label "cmux owax" >"$work/make.log" 2>&1 || { cat "$work/make.log"; exit 3; }
 copy="$("$side" path "$name")"
