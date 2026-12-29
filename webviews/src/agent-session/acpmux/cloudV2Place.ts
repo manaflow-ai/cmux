@@ -46,12 +46,27 @@ export const MAX_CLOUD_V2_SESSIONS = 256;
 const moves = new Map<string, CloudV2MoveNow>();
 const chats = new Map<string, CloudV2Chat>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let mover: CloudV2Mover | undefined;
 let version = 0;
 
 function changed() {
   version += 1;
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 export function setCloudV2Mover(next: CloudV2Mover | undefined): void {
@@ -131,13 +146,23 @@ export const CONFLICT_FILES_SHOWN = 5;
 
 /// The failed move's reason in one line: the bridge's words, then the files a conflict names, the first few by
 /// name and the rest as a count (`a.txt, b.txt +3`: a number, so it needs no translation).
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+const TRAILING_PUNCT_RE = /[.:]$/;
+
 export function cloudV2MoveReason(move: Pick<CloudV2MoveNow, "message" | "files">): string | undefined {
-  const files = move.files ?? [];
-  const shown = files.slice(0, CONFLICT_FILES_SHOWN).join(", ");
-  const rest = files.length - CONFLICT_FILES_SHOWN;
-  const list = shown && rest > 0 ? `${shown} +${rest}` : shown;
-  const message = move.message?.trim().replace(/[.:]$/, "");
-  return [message, list].filter(Boolean).join(": ") || undefined;
+  const files = move.files;
+  let list = "";
+  if (files && files.length > 0) {
+    const end = files.length < CONFLICT_FILES_SHOWN ? files.length : CONFLICT_FILES_SHOWN;
+    let shown = files[0]!;
+    for (let i = 1; i < end; i += 1) shown += `, ${files[i]!}`;
+    const rest = files.length - CONFLICT_FILES_SHOWN;
+    list = rest > 0 ? `${shown} +${rest}` : shown;
+  }
+  const message = move.message ? move.message.trim().replace(TRAILING_PUNCT_RE, "") : "";
+  if (message && list) return `${message}: ${list}`;
+  if (message) return message;
+  return list || undefined;
 }
 
 /// The page's move as the app's `MoveView`, so the machine row draws it with the rows it has: Moving while it runs,
@@ -149,7 +174,7 @@ export function cloudV2MoveView(
   now: number,
 ): MoveView {
   const toCloud = move.kind === "move";
-  return {
+  const out: Mutable<MoveView> = {
     session,
     direction: toCloud ? "toCloud" : "toLocal",
     trigger: "person",
@@ -168,9 +193,10 @@ export function cloudV2MoveView(
     runsAt: toCloud ? "local" : "cloud",
     carries: [],
     interruptsTurn: false,
-    ...(reason ? { reason } : {}),
     canRetry: move.state === "failed",
   };
+  if (reason) out.reason = reason;
+  return out;
 }
 
 /// The chat's place with Cloud v2 on. A bridge chat is in Cloud unless the bridge says it came back; it offers Local
@@ -190,28 +216,35 @@ export function cloudV2PlaceState(
     // `lab` remains in the options shape for older callers. AutoCloud is now a normal Cloud placement choice.
     const modes: PlaceMode[] = moved ? ["local", "cloud", "auto"] : [];
     const policy = moved ? POLICY_MODE[moved.policy] : "cloud";
-    return {
+    const out: Mutable<PlaceState> = {
       mode: policy,
       at: moved?.place ?? "cloud",
       modes,
-      ...(view ? { move: view } : {}),
     };
+    if (view) out.move = view;
+    return out;
   }
   // A chat of this computer: the app's own state without its Cloud's gate, and never its AutoCloud (the bridge
   // has none for a chat it has not moved).
-  return {
+  const out: Mutable<PlaceState> = {
     mode: "local",
     at: "local",
-    ...(place?.cloudName ? { cloudName: place.cloudName } : {}),
     modes: ["local", "cloud"],
-    ...(view ? { move: view } : {}),
   };
+  if (place?.cloudName) out.cloudName = place.cloudName;
+  if (view) out.move = view;
+  return out;
 }
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
+
+const getVersion = () => version;
 
 /// The chat's place for Session Info: the app's while Cloud v2 is off, the bridge's while it is on.
 export function useCloudV2Place(
@@ -220,11 +253,7 @@ export function useCloudV2Place(
   lab: boolean,
   own?: CloudV2Chat,
 ): PlaceState | undefined {
-  useSyncExternalStore(
-    subscribe,
-    () => version,
-    () => version,
-  );
+  useSyncExternalStore(subscribe, getVersion, getVersion);
   return cloudV2PlaceOf(place, session, lab, own);
 }
 
