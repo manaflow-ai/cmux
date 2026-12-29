@@ -112,7 +112,9 @@ pub(super) fn write_archive(
         if FLIP_BEFORE_CHECK.with(std::cell::Cell::get) {
             let mut bytes = std::fs::read(&tmp)?;
             let at = bytes.len() / 2;
-            bytes[at] ^= 0x5a;
+            if let Some(byte) = bytes.get_mut(at) {
+                *byte ^= 0x5a;
+            }
             crate::home_fs::write(&tmp, &bytes)?;
         }
         // Every chunk decoded back from the disk and checked before anything is in place.

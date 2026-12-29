@@ -49,7 +49,7 @@ impl StoreOps for LocalStore {
         let path = self.dir(id).join(ADOPTION_CHECKPOINT);
         let mut bytes = write_if_changed::read_noted(&path, held_file_bytes)?;
         let nl = bytes.iter().position(|&b| b == b'\n')?;
-        if bytes[..nl] != *self.compaction_digest(id).as_bytes() {
+        if bytes.get(..nl) != Some(self.compaction_digest(id).as_bytes()) {
             return None;
         }
         // In place: a long chat's checkpoint is tens of MB, which a copy held twice.

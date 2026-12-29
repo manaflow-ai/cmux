@@ -360,6 +360,6 @@ impl ChunkEncoder {
             self.comp.resize(bound, 0);
         }
         let n = self.compressor.compress_to_buffer(raw, &mut self.comp)?;
-        Ok(&self.comp[..n])
+        self.comp.get(..n).ok_or_else(|| std::io::Error::other("compressed length exceeds buffer"))
     }
 }

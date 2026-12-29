@@ -4,7 +4,6 @@ pub use acpmux_store::cache_rebuild::{CacheRebuildState, LastTurnCache};
 
 use serde_json::{Map, Value, json};
 
-pub use acpmux_claude_stdio::cache_rebuild::CallRebuilds;
 pub use acpmux_claude_stdio::cache_rebuild::{COMPACTED, IDLE_1H_S, IDLE_5M_S, rebuilt};
 
 /// The `turn_result` field a Claude turn's per-call count rides in to `rebuild_fields` (not kept).

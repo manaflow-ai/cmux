@@ -253,13 +253,13 @@ pub(super) fn claude_resume_refusal(
 ) -> Option<&'static str> {
     if meta.claude_unstored
         && !super::claude_keep::stored_with_prompt(
-            &crate::store::claude_store(&meta, &profile.env),
+            &crate::store::claude_store(meta, &profile.env),
             sid,
         )
     {
         return Some("never finished a turn");
     }
-    let store = crate::store::claude_store(&meta, &profile.env);
+    let store = crate::store::claude_store(meta, &profile.env);
     if !crate::adopt::claude_session_exists_near(&store, sid, &meta.cwd) {
         // Which store it is missing from, so the log and the `resume_failed`
         // row read as what happened.

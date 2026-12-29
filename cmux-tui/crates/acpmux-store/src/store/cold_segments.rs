@@ -392,8 +392,10 @@ impl Write for Out {
         if let Some(left) = self.left.as_mut() {
             if *left < buf.len() as u64 {
                 let n = usize::try_from(*left).unwrap_or(0);
-                if n > 0 {
-                    self.file.write_all(&buf[..n])?;
+                if let Some(prefix) = buf.get(..n)
+                    && !prefix.is_empty()
+                {
+                    self.file.write_all(prefix)?;
                 }
                 *left = 0;
                 return Err(std::io::Error::new(
