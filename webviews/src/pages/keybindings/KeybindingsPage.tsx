@@ -5,6 +5,7 @@
 // searching or filtering they auto-flatten into one Settings card. Virtualization stays active in
 // both modes so 1,000+ bindings mount only the viewport plus overscan and kept rows.
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -193,23 +194,61 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   const body = useCallback((node: HTMLDivElement | null) => {
     listBody.current = node;
     if (!node) return;
-    let lastMargin = SCROLL_PAD + node.offsetTop;
-    setScrollMargin(lastMargin);
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
+    let lastMargin = -1;
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMargin = next;
+      setScrollMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) applyMargin(SCROLL_PAD + node.offsetTop);
     const head = node.previousElementSibling;
-    if (!head) return;
+    if (!head) {
+      if (!pending) {
+        return () => {
+          active = false;
+          listBody.current = null;
+        };
+      }
+      const stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden && pending) {
+          pending = false;
+          applyMargin(SCROLL_PAD + node.offsetTop);
+        }
+      }, doc);
+      return () => {
+        active = false;
+        stopVisibility();
+        listBody.current = null;
+      };
+    }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
+        const next = SCROLL_PAD + node.offsetTop;
+        if (next !== lastMargin) applyMargin(next);
+      }
+    }, doc);
     const stopResize = observeElementResize(head, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (head.clientHeight <= 0 && head.clientWidth <= 0 && node.clientWidth <= 0) return;
       const next = SCROLL_PAD + node.offsetTop;
       if (next === lastMargin) return;
-      const commit = () => {
-        lastMargin = next;
-        setScrollMargin(next);
-      };
+      const commit = () => applyMargin(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
     return () => {
+      active = false;
+      stopVisibility();
       stopResize();
       listBody.current = null;
     };
@@ -821,15 +860,31 @@ function Recorder({
     recording.confirmed > 0 &&
     !recording.held &&
     (!recording.key || keyMatches(recording.key, { key: binding.key, exact: true }));
-  const saved = showsSaved
-    ? binding.conflicts.flatMap((id) => bindings.filter((other) => other.id === id && !other.removed))
-    : [];
   const prompt = recording.prompt;
-  const owners = prompt
-    ? [...new Set(prompt.conflicts.map((other) => formatCommandTitle(other.title)))].join(", ")
-    : "";
+  let owners = "";
+  if (prompt && prompt.conflicts.length > 0) {
+    const seenOwners = new Set<string>();
+    for (let i = 0; i < prompt.conflicts.length; i += 1) {
+      const title = formatCommandTitle(prompt.conflicts[i]!.title);
+      if (seenOwners.has(title)) continue;
+      seenOwners.add(title);
+      owners = owners ? `${owners}, ${title}` : title;
+    }
+  }
   const scoped = Boolean(prompt?.conflicts.length) && prompt!.conflicts.every((other) => other.takesAll === false);
-  const titles = prompt ? [] : [...new Set(saved.map((other) => formatCommandTitle(other.title)))];
+  const titles: string[] = [];
+  if (!prompt && showsSaved && binding.conflicts.length > 0) {
+    const conflictIds = new Set(binding.conflicts);
+    const seenTitles = new Set<string>();
+    for (let i = 0; i < bindings.length; i += 1) {
+      const other = bindings[i]!;
+      if (other.removed || !conflictIds.has(other.id)) continue;
+      const title = formatCommandTitle(other.title);
+      if (seenTitles.has(title)) continue;
+      seenTitles.add(title);
+      titles.push(title);
+    }
+  }
   const taken = Boolean(prompt || recording.refusal);
   const cleanTitle = formatCommandTitle(binding.title);
   const refusalOwner = recording.refusalOwner ? formatCommandTitle(recording.refusalOwner) : undefined;

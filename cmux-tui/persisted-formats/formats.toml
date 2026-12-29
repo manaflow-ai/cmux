@@ -307,7 +307,7 @@ downgrade = "reads"
 downgrade_note = "an older TUI reads the docks it knows; a dock, orientation or field it lacks is kept in WindowFrameRecord.unread and saved back as written, so its next dock action never erases a newer client's docks"
 
 [[format]]
-file = "crates/cmux-tui-core/src/state/window_record_parts.rs"
+file = "crates/cmux-tui-runtime/src/window_record_parts.rs"
 const = "PARTS_FORMAT_VERSION"
 name = "window-record-parts"
 about = "a window record whose lists (the workspaces the window lists, the selected tab of each pane) are rows of window_record_parts in the session registry, beside its head row in window_records"

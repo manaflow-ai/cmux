@@ -15,17 +15,51 @@ import {
 } from "./timeline";
 import "./replay.css";
 import { rangeDrag } from "../../../ui/rangeRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 function startReplayLoop(step: (deltaMs: number) => boolean): () => void {
+  const doc = typeof document === "undefined" ? undefined : document;
   let last = performance.now();
-  let frame = 0;
-  const tick = (now: number) => {
-    const delta = now - last;
-    last = now;
-    if (step(delta)) frame = requestAnimationFrame(tick);
+  let frame: number | undefined;
+  let stopped = false;
+  let stopVisibility: (() => void) | undefined;
+  const cancelFrame = () => {
+    if (frame !== undefined) {
+      cancelAnimationFrame(frame);
+      frame = undefined;
+    }
   };
-  frame = requestAnimationFrame(tick);
-  return () => cancelAnimationFrame(frame);
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelFrame();
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const tick = (now: number) => {
+    frame = undefined;
+    if (stopped || isPageHidden(doc)) return;
+    const delta = Math.max(0, now - last);
+    last = now;
+    if (!step(delta)) {
+      stop();
+      return;
+    }
+    if (!stopped && !isPageHidden(doc)) frame = requestAnimationFrame(tick);
+  };
+  const arm = () => {
+    if (stopped || frame !== undefined || isPageHidden(doc)) return;
+    last = performance.now();
+    frame = requestAnimationFrame(tick);
+  };
+  if (doc && typeof doc.addEventListener === "function") {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelFrame();
+      else arm();
+    }, doc);
+  }
+  arm();
+  return stop;
 }
 
 type Loaded = { client: AcpmuxDirectClient; timeline: ReplayTimeline };

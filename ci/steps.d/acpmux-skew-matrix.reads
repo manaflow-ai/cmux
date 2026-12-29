@@ -504,6 +504,8 @@ cmux-tui/crates/cmux-tui-platform/Cargo.toml
 cmux-tui/crates/cmux-tui-platform/src/**
 cmux-tui/crates/cmux-tui-remote-access/Cargo.toml
 cmux-tui/crates/cmux-tui-remote-access/src/**
+cmux-tui/crates/cmux-tui-runtime/Cargo.toml
+cmux-tui/crates/cmux-tui-runtime/src/**
 cmux-tui/crates/cmux-tui-stores/Cargo.toml
 cmux-tui/crates/cmux-tui-stores/src/**
 cmux-tui/crates/cmux-tui-util/Cargo.toml

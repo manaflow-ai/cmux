@@ -10,6 +10,7 @@ final class KeystrokeHUDNSView: NSView {
     private let keysLabel = NSTextField(labelWithString: "")
     private let divider = NSView()
     private let descLabel = NSTextField(labelWithString: "")
+    private(set) var cachedContent: (keys: String, label: String)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -53,6 +54,8 @@ final class KeystrokeHUDNSView: NSView {
     }
 
     func setContent(keys: String, label: String) {
+        if cachedContent?.keys == keys, cachedContent?.label == label { return }
+        cachedContent = (keys, label)
         let attr = NSAttributedString(
             string: keys,
             attributes: [.font: keysLabel.font as Any, .foregroundColor: NSColor.white, .kern: 1.2]

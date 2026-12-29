@@ -37,11 +37,12 @@ const EMPTY: Sizes = new Map();
 function offsetsOf(items: readonly WindowItem[], sizes: Sizes): number[] {
   const row = sizes.get(ROW_TYPICAL) ?? ROW_GUESS;
   const group = sizes.get(GROUP_TYPICAL) ?? GROUP_GUESS;
-  const offsets = Array.from<number>({ length: items.length + 1 });
-  offsets[0] = 0;
-  for (let at = 0; at < items.length; at++) {
+  const offsets: number[] = [0];
+  let acc = 0;
+  for (let at = 0; at < items.length; at += 1) {
     const item = items[at]!;
-    offsets[at + 1] = offsets[at]! + (sizes.get(item.key) ?? (item.group ? group : row));
+    acc += sizes.get(item.key) ?? (item.group ? group : row);
+    offsets.push(acc);
   }
   return offsets;
 }
@@ -84,16 +85,52 @@ function shownOf(items: readonly WindowItem[], offsets: readonly number[], view:
     first = itemAt(offsets, view.top - view.margin - over);
     last = itemAt(offsets, view.top - view.margin + stepOf(view.height) + view.height + over);
   }
-  const extra = new Set([headingOf(items, first)]);
-  if (focus >= 0 && focus < items.length && (focus < first || focus > last)) {
-    extra.add(headingOf(items, focus));
-    extra.add(focus);
+  const shown: number[] = [];
+  const firstHead = headingOf(items, first);
+  const focusOut = focus >= 0 && focus < items.length && (focus < first || focus > last);
+  const focusHead = focusOut ? headingOf(items, focus) : -1;
+  // At most 3 distinct indices before `first`: collect & sort inline without Set/filter/sort/concat.
+  let b0 = -1;
+  let b1 = -1;
+  let b2 = -1;
+  const addBefore = (idx: number) => {
+    if (idx < 0 || idx >= first || idx === b0 || idx === b1 || idx === b2) return;
+    if (b0 < 0) b0 = idx;
+    else if (b1 < 0) b1 = idx;
+    else b2 = idx;
+  };
+  addBefore(firstHead);
+  if (focusOut) {
+    addBefore(focusHead);
+    addBefore(focus);
   }
-  const before = [...extra].filter((index) => index >= 0 && index < first).sort((a, b) => a - b);
-  const after = [...extra].filter((index) => index > last).sort((a, b) => a - b);
-  const shown = [...before];
-  for (let index = first; index <= last; index++) shown.push(index);
-  return shown.concat(after);
+  if (b1 >= 0 && b0 > b1) {
+    const tmp = b0;
+    b0 = b1;
+    b1 = tmp;
+  }
+  if (b2 >= 0) {
+    if (b1 > b2) {
+      const tmp = b1;
+      b1 = b2;
+      b2 = tmp;
+    }
+    if (b0 > b1) {
+      const tmp = b0;
+      b0 = b1;
+      b1 = tmp;
+    }
+  }
+  if (b0 >= 0) shown.push(b0);
+  if (b1 >= 0) shown.push(b1);
+  if (b2 >= 0) shown.push(b2);
+  for (let index = first; index <= last; index += 1) shown.push(index);
+  // `focusHead <= focus` always holds, so appending both preserves strict ascending order.
+  if (focusOut) {
+    if (focusHead > last) shown.push(focusHead);
+    if (focus > last && focus !== focusHead) shown.push(focus);
+  }
+  return shown;
 }
 
 /// The drawn items' heights merged into `sizes` (none: measured afresh), and the first drawn item. `next`

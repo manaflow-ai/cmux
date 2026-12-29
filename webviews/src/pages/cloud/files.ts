@@ -420,14 +420,31 @@ export class FilesReader {
 /** `next`, with each entry that reads the same as one in `previous` (by name) kept as that object. */
 function keepUnchanged(previous: readonly FsEntry[] | undefined, next: FsEntry[]): FsEntry[] {
   if (!previous?.length) return next;
-  const held = new Map(previous.map((entry) => [entry.path ?? entry.name, entry]));
-  return next.map((entry) => {
+  const held = new Map<string | undefined, FsEntry>();
+  for (let i = 0; i < previous.length; i += 1) {
+    const entry = previous[i]!;
+    held.set(entry.path ?? entry.name, entry);
+  }
+  const out: FsEntry[] = [];
+  for (let i = 0; i < next.length; i += 1) {
+    const entry = next[i]!;
     const old = held.get(entry.path ?? entry.name);
-    return old && sameEntry(old, entry) ? old : entry;
-  });
+    out.push(old && sameEntry(old, entry) ? old : entry);
+  }
+  return out;
 }
 
 function sameEntry(a: FsEntry, b: FsEntry): boolean {
-  const keys = Object.keys(a) as (keyof FsEntry)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  if (a === b) return true;
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key) || a[key as keyof FsEntry] !== b[key as keyof FsEntry]) return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
 }

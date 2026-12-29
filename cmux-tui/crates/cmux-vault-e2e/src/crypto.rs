@@ -8,6 +8,8 @@
 //!
 //! No error here carries a value or key byte.
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hpke::aead::ChaCha20Poly1305;
@@ -57,10 +59,61 @@ impl std::fmt::Display for CryptoError {
 
 impl std::error::Error for CryptoError {}
 
-fn push_lp(out: &mut Vec<u8>, field: &[u8]) {
-    let length = u16::try_from(field.len()).unwrap_or(u16::MAX);
-    out.extend_from_slice(&length.to_be_bytes());
-    out.extend_from_slice(field.get(..usize::from(length)).unwrap_or_default());
+/// Stack-backed byte buffer for AAD and HPKE info (spills to heap only if > 256 bytes).
+#[allow(clippy::large_enum_variant, reason = "short-lived stack-backed AAD/info buffer")]
+enum SmallBuf {
+    Stack { buf: [u8; 256], len: usize },
+    Heap(Vec<u8>),
+}
+
+impl SmallBuf {
+    fn with_capacity(total_len: usize) -> Self {
+        if total_len <= 256 {
+            Self::Stack { buf: [0_u8; 256], len: 0 }
+        } else {
+            Self::Heap(Vec::with_capacity(total_len))
+        }
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, slice: &[u8]) {
+        match self {
+            Self::Stack { buf, len } => {
+                let next_len = len.saturating_add(slice.len());
+                if let Some(dst) = buf.get_mut(*len..next_len) {
+                    dst.copy_from_slice(slice);
+                    *len = next_len;
+                } else {
+                    let mut heap = Vec::with_capacity(next_len);
+                    heap.extend_from_slice(buf.get(..*len).unwrap_or_default());
+                    heap.extend_from_slice(slice);
+                    *self = Self::Heap(heap);
+                }
+            }
+            Self::Heap(v) => v.extend_from_slice(slice),
+        }
+    }
+
+    #[inline]
+    fn push_lp(&mut self, field: &[u8]) {
+        let length = u16::try_from(field.len()).unwrap_or(u16::MAX);
+        self.extend_from_slice(&length.to_be_bytes());
+        self.extend_from_slice(field.get(..usize::from(length)).unwrap_or_default());
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Stack { buf, len } => buf.get(..*len).unwrap_or_default(),
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+}
+
+#[inline]
+fn lp_wire_len(field: &[u8]) -> usize {
+    let clamped = usize::from(u16::try_from(field.len()).unwrap_or(u16::MAX));
+    clamped.saturating_add(2)
 }
 
 fn random<const N: usize>() -> Result<Zeroizing<[u8; N]>, CryptoError> {
@@ -238,10 +291,18 @@ pub struct ItemPlace<'a> {
 }
 
 impl ItemPlace<'_> {
-    fn aad(&self) -> Vec<u8> {
-        let mut out = ITEM_LABEL.to_vec();
+    fn aad(&self) -> SmallBuf {
+        let total = ITEM_LABEL
+            .len()
+            .saturating_add(lp_wire_len(self.vault.as_bytes()))
+            .saturating_add(lp_wire_len(self.item_id.as_bytes()))
+            .saturating_add(lp_wire_len(self.name.as_bytes()))
+            .saturating_add(lp_wire_len(self.scope.as_bytes()))
+            .saturating_add(16);
+        let mut out = SmallBuf::with_capacity(total);
+        out.extend_from_slice(ITEM_LABEL);
         for field in [self.vault, self.item_id, self.name, self.scope] {
-            push_lp(&mut out, field.as_bytes());
+            out.push_lp(field.as_bytes());
         }
         out.extend_from_slice(&self.revision.to_be_bytes());
         out.extend_from_slice(&self.epoch.to_be_bytes());
@@ -272,7 +333,7 @@ pub fn seal_item(
         XChaCha20Poly1305::new_from_slice(key.as_bytes()).map_err(|_| CryptoError::BadKey)?;
     let aad = place.aad();
     let ciphertext = cipher
-        .encrypt(XNonce::from_slice(nonce.as_slice()), Payload { msg: value, aad: &aad })
+        .encrypt(XNonce::from_slice(nonce.as_slice()), Payload { msg: value, aad: aad.as_slice() })
         .map_err(|_| CryptoError::SealFailed)?;
     Ok(SealedItem { nonce: *nonce, ciphertext })
 }
@@ -286,15 +347,24 @@ pub fn open_item(
         XChaCha20Poly1305::new_from_slice(key.as_bytes()).map_err(|_| CryptoError::BadKey)?;
     let aad = place.aad();
     cipher
-        .decrypt(XNonce::from_slice(&item.nonce), Payload { msg: &item.ciphertext, aad: &aad })
+        .decrypt(
+            XNonce::from_slice(&item.nonce),
+            Payload { msg: &item.ciphertext, aad: aad.as_slice() },
+        )
         .map(Zeroizing::new)
         .map_err(|_| CryptoError::OpenFailed)
 }
 
-fn wrap_info(vault: &str, device_id: &str, epoch: u64) -> Vec<u8> {
-    let mut out = WRAP_LABEL.to_vec();
-    push_lp(&mut out, vault.as_bytes());
-    push_lp(&mut out, device_id.as_bytes());
+fn wrap_info(vault: &str, device_id: &str, epoch: u64) -> SmallBuf {
+    let total = WRAP_LABEL
+        .len()
+        .saturating_add(lp_wire_len(vault.as_bytes()))
+        .saturating_add(lp_wire_len(device_id.as_bytes()))
+        .saturating_add(8);
+    let mut out = SmallBuf::with_capacity(total);
+    out.extend_from_slice(WRAP_LABEL);
+    out.push_lp(vault.as_bytes());
+    out.push_lp(device_id.as_bytes());
     out.extend_from_slice(&epoch.to_be_bytes());
     out
 }
@@ -307,7 +377,8 @@ pub fn wrap_key(
     device_public: &[u8],
     epoch: u64,
 ) -> Result<Sealed, CryptoError> {
-    hpke_seal(device_public, &wrap_info(vault, device_id, epoch), key.as_bytes())
+    let info = wrap_info(vault, device_id, epoch);
+    hpke_seal(device_public, info.as_slice(), key.as_bytes())
 }
 
 pub fn unwrap_key(
@@ -317,14 +388,21 @@ pub fn unwrap_key(
     epoch: u64,
     wrap: &Sealed,
 ) -> Result<VaultKey, CryptoError> {
-    let bytes = hpke_open(device.private_bytes(), &wrap_info(vault, device_id, epoch), wrap)?;
+    let info = wrap_info(vault, device_id, epoch);
+    let bytes = hpke_open(device.private_bytes(), info.as_slice(), wrap)?;
     VaultKey::from_bytes(&bytes)
 }
 
-fn deliver_info(machine_id: &str, name: &str, revision: u64) -> Vec<u8> {
-    let mut out = DELIVER_LABEL.to_vec();
-    push_lp(&mut out, machine_id.as_bytes());
-    push_lp(&mut out, name.as_bytes());
+fn deliver_info(machine_id: &str, name: &str, revision: u64) -> SmallBuf {
+    let total = DELIVER_LABEL
+        .len()
+        .saturating_add(lp_wire_len(machine_id.as_bytes()))
+        .saturating_add(lp_wire_len(name.as_bytes()))
+        .saturating_add(8);
+    let mut out = SmallBuf::with_capacity(total);
+    out.extend_from_slice(DELIVER_LABEL);
+    out.push_lp(machine_id.as_bytes());
+    out.push_lp(name.as_bytes());
     out.extend_from_slice(&revision.to_be_bytes());
     out
 }
@@ -337,7 +415,8 @@ pub fn seal_delivery(
     revision: u64,
     value: &[u8],
 ) -> Result<Sealed, CryptoError> {
-    hpke_seal(machine_key, &deliver_info(machine_id, name, revision), value)
+    let info = deliver_info(machine_id, name, revision);
+    hpke_seal(machine_key, info.as_slice(), value)
 }
 
 /// The machine's side: open one delivered value with the daemon's private key.
@@ -348,11 +427,20 @@ pub fn open_delivery(
     revision: u64,
     sealed: &Sealed,
 ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
-    hpke_open(daemon_private, &deliver_info(machine_id, name, revision), sealed)
+    let info = deliver_info(machine_id, name, revision);
+    hpke_open(daemon_private, info.as_slice(), sealed)
 }
 
 /// The 8 digits both devices show before an approve: the first 40 bits of SHA-256 over the label and the new
 /// device's public key, as `1234 5678`.
+const DEC_PAIRS: &str = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+
+#[inline]
+fn push_two_digits(out: &mut String, pair: usize) {
+    let start = pair.saturating_mul(2);
+    out.push_str(DEC_PAIRS.get(start..start.saturating_add(2)).unwrap_or("00"));
+}
+
 pub fn safety_code(public_key: &[u8]) -> String {
     let mut hash = Sha256::new();
     hash.update(CODE_LABEL);
@@ -362,24 +450,46 @@ pub fn safety_code(public_key: &[u8]) -> String {
     for byte in digest.iter().take(5) {
         n = (n << 8) | u64::from(*byte);
     }
-    let digits = n % 100_000_000;
-    format!("{:04} {:04}", digits / 10_000, digits % 10_000)
+    let digits = usize::try_from(n % 100_000_000).unwrap_or(0);
+    let hi = digits.checked_div(10_000).unwrap_or(0);
+    let lo = digits.checked_rem(10_000).unwrap_or(0);
+    let mut out = String::with_capacity(9);
+    push_two_digits(&mut out, hi.checked_div(100).unwrap_or(0));
+    push_two_digits(&mut out, hi.checked_rem(100).unwrap_or(0));
+    out.push(' ');
+    push_two_digits(&mut out, lo.checked_div(100).unwrap_or(0));
+    push_two_digits(&mut out, lo.checked_rem(100).unwrap_or(0));
+    out
 }
 
 /// Whether `typed` is `code` with its spaces and dashes left out or in.
 pub fn same_code(code: &str, typed: &str) -> bool {
-    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
-    let typed_digits = digits(typed);
-    typed_digits.len() == 8 && typed_digits == digits(code)
+    let mut code_digits = code.bytes().filter(u8::is_ascii_digit);
+    let mut typed_digits = typed.bytes().filter(u8::is_ascii_digit);
+    for _ in 0..8 {
+        match (code_digits.next(), typed_digits.next()) {
+            (Some(a), Some(b)) if a == b => {}
+            _ => return false,
+        }
+    }
+    code_digits.next().is_none() && typed_digits.next().is_none()
 }
 
 /// The item id of a name in a scope: the same on every device, so two devices that keep one name never make two
 /// items. 22 base64url characters (128 bits of SHA-256).
 pub fn item_id(vault: &str, name: &str, scope: &str) -> String {
-    let mut buf = ID_LABEL.to_vec();
+    let mut hash = Sha256::new();
+    hash.update(ID_LABEL);
     for field in [vault, name, scope] {
-        push_lp(&mut buf, field.as_bytes());
+        let bytes = field.as_bytes();
+        let length = u16::try_from(bytes.len()).unwrap_or(u16::MAX);
+        hash.update(length.to_be_bytes());
+        hash.update(bytes.get(..usize::from(length)).unwrap_or_default());
     }
-    let digest = Sha256::digest(&buf);
-    crate::b64::encode(digest.get(..16).unwrap_or_default())
+    let digest = hash.finalize();
+    let mut encoded = [0_u8; 22];
+    let n = URL_SAFE_NO_PAD
+        .encode_slice(digest.get(..16).unwrap_or_default(), &mut encoded)
+        .unwrap_or(0);
+    std::str::from_utf8(encoded.get(..n).unwrap_or_default()).unwrap_or_default().to_owned()
 }

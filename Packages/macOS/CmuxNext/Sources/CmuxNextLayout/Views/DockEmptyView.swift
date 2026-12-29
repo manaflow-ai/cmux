@@ -205,10 +205,11 @@ public final class DockEmptyView: NSView {
             let tone = Palette.textSecondary
             for label in [titleLabel, subtitleLabel, hintLabel] { label.textColor = tone }
             iconView.contentTintColor = tone
+            let bodyFont = Typography.body
             for case let button as DockEmptyButton in [chatButton, terminalButton, chiefButton] {
                 (button.fill, button.hover) = (Palette.groupFill, Palette.hoverFill)
-                button.contentTintColor = tone
-                button.attributedTitle = NSAttributedString(string: button.title, attributes: [.foregroundColor: tone, .font: Typography.body])
+                if button.contentTintColor != tone { button.contentTintColor = tone }
+                button.applyStyledTitle(color: tone, font: bodyFont)
             }
         }
     }
@@ -229,10 +230,24 @@ public final class DockEmptyView: NSView {
 /// pointer; no bezel and no accent.
 @MainActor
 final class DockEmptyButton: NSButton {
-    var fill: NSColor = .clear { didSet { redraw() } }
-    var hover: NSColor = .clear { didSet { redraw() } }
-    private var hovered = false { didSet { redraw() } }
+    var fill: NSColor = .clear { didSet { if fill != oldValue || layer == nil { redraw() } } }
+    var hover: NSColor = .clear { didSet { if hover != oldValue { redraw() } } }
+    private var hovered = false { didSet { if hovered != oldValue { redraw() } } }
     private var tracking: NSTrackingArea?
+    private(set) var cachedTitleKey: (title: String, font: NSFont, color: NSColor)?
+
+    override var title: String {
+        didSet { cachedTitleKey = nil }
+    }
+
+    func applyStyledTitle(color: NSColor, font: NSFont) {
+        let currentTitle = title
+        if cachedTitleKey?.title == currentTitle, cachedTitleKey?.font == font, cachedTitleKey?.color == color {
+            return
+        }
+        cachedTitleKey = (currentTitle, font, color)
+        attributedTitle = NSAttributedString(string: currentTitle, attributes: [.foregroundColor: color, .font: font])
+    }
 
     override var intrinsicContentSize: NSSize {
         let size = super.intrinsicContentSize

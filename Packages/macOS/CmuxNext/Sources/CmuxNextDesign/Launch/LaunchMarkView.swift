@@ -18,6 +18,7 @@ public final class LaunchMarkView: NSView {
     let body = CAShapeLayer()
     /// The style the mark last resolved with (nil until `reveal`).
     public private(set) var revealedStyle: LaunchMarkStyle?
+    private(set) var cachedLayoutKey: (bounds: CGRect, lineWidth: CGFloat)?
 
     public override init(frame: NSRect) {
         super.init(frame: frame)
@@ -49,11 +50,16 @@ public final class LaunchMarkView: NSView {
 
     public override func layout() {
         super.layout()
+        let lineWidth = Metrics.lineWidth(1.5)
+        if cachedLayoutKey?.bounds == bounds, cachedLayoutKey?.lineWidth == lineWidth, body.path != nil {
+            return
+        }
+        cachedLayoutKey = (bounds, lineWidth)
         Motion.panes.transaction(nil) {
             mark.frame = bounds
             body.frame = mark.bounds
             outline.frame = mark.bounds
-            let path = CGPath.launchMark(in: bounds.insetBy(dx: Metrics.lineWidth(1.5), dy: Metrics.lineWidth(1.5)))
+            let path = CGPath.launchMark(in: bounds.insetBy(dx: lineWidth, dy: lineWidth))
             body.path = path
             outline.path = path
             mark.shadowPath = path
