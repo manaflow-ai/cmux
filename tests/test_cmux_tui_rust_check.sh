@@ -37,6 +37,7 @@ cat >"$work/toolchain/bin/cargo" <<'S'
 echo "cargo $*" >>"$CALLS"
 echo "toolchain=${RUSTUP_TOOLCHAIN:-unset} cargo $*" >>"$CALLS.env"
 [[ " $* " != *" duress_bench "* ]] || echo '{}' >"$FAST_CHECKS_OUT/duress-bench.json"
+[[ "${1:-}" != metadata ]] || echo '{"packages":[]}'
 S
 cat >"$work/bin/git" <<'S'
 #!/usr/bin/env bash
