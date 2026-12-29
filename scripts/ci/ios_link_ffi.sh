@@ -122,6 +122,6 @@ if [[ "$status" != 0 || ! -f "$out/CmuxMobileLinkFFI.xcframework/Info.plist" ]];
 fi
 mkdir -p "$dest"
 rm -rf "$xcf"
-cp -R "$out/CmuxMobileLinkFFI.xcframework" "$dest/"
+cp -c -R "$out/CmuxMobileLinkFFI.xcframework" "$dest/" 2>/dev/null || { rm -rf "$xcf"; cp -R "$out/CmuxMobileLinkFFI.xcframework" "$dest/"; }
 [[ -z "$key" ]] || printf '%s\n' "$key" > "$mark"
 echo "fleet-built xcframework after $((SECONDS - start)) s"

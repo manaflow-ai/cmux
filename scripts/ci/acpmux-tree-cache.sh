@@ -38,6 +38,8 @@ cd "$repo_root"
 
 note() { echo "acpmux-tree-cache: $*" >&2; }
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
+clone_file() { cp -c -f "$1" "$2" 2>/dev/null || cp -f "$1" "$2"; }
+clone_dir() { cp -c -R "$1" "$2" 2>/dev/null || { rm -rf "$2"; cp -R "$1" "$2"; }; }
 
 # HEAD's own tree, never the fallback one the job runs on.
 if ! key="$(env -u CMUX_TUI_TREE_KEY scripts/cmux-next/pin-cmux-tui.sh key --rev HEAD 2>/dev/null)" ||
@@ -75,13 +77,13 @@ host_keep=6
 if [[ "$mode" == save ]]; then
   [[ -x "$output" && -f "$output" && ! -L "$output" ]] || { note "no executable at $output; nothing saved"; exit 0; }
   mkdir -p "$work/entry"
-  cp -f "$output" "$work/entry/acpmux"
+  clone_file "$output" "$work/entry/acpmux"
   sha256_of "$work/entry/acpmux" > "$work/entry/acpmux.sha256"
   printf '%s\n' "$key" > "$work/entry/tree-key"
   if [[ -n "$host_cache" ]] && mkdir -p "$host_cache" 2>/dev/null; then
     # Staged beside the entry and renamed into place, so a restore never reads half an entry.
     staged="$host_cache/.$name.$$"
-    if rm -rf "$staged" && cp -R "$work/entry" "$staged" && rm -rf "$host_cache/$name" && mv "$staged" "$host_cache/$name"; then
+    if rm -rf "$staged" && clone_dir "$work/entry" "$staged" && rm -rf "$host_cache/$name" && mv "$staged" "$host_cache/$name"; then
       note "kept $name on this host ($host_cache)"
       # shellcheck disable=SC2012
       ls -1t "$host_cache" 2>/dev/null | grep '^acpmux-v1-' | tail -n "+$((host_keep + 1))" |
@@ -95,7 +97,7 @@ if [[ "$mode" == save ]]; then
   exit 0
 fi
 
-if [[ -n "$host_cache" && -f "$host_cache/$name/acpmux" ]] && cp -R "$host_cache/$name" "$work/entry" 2>/dev/null; then
+if [[ -n "$host_cache" && -f "$host_cache/$name/acpmux" ]] && clone_dir "$host_cache/$name" "$work/entry" 2>/dev/null; then
   note "found $name on this host ($host_cache)"
 else
   rm -rf "$work/entry"
@@ -116,7 +118,7 @@ for arch in $archs; do
   [[ " $have " == *" $arch "* ]] || { note "entry $name has architectures '${have:-unknown}', not $archs; building"; exit 1; }
 done
 mkdir -p "$(dirname "$output")"
-cp -f "$entry/acpmux" "$output.tmp.$$"
+clone_file "$entry/acpmux" "$output.tmp.$$"
 chmod 755 "$output.tmp.$$"
 # Rename into place: a rewritten Mach-O keeps a stale code signature.
 mv -f "$output.tmp.$$" "$output"

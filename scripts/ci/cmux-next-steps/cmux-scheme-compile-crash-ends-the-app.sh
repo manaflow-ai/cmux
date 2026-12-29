@@ -86,7 +86,7 @@ if [[ "$mode" == gate ]]; then
   [[ -d "$built" ]] || { echo "::error::crash gate: the handed-on app holds no cmux DEV app (not a crash freeze)"; exit 1; }
   /bin/mv "$built" "$app"
 else
-  /bin/cp -R "$(derived_app)" "$app"
+  /bin/cp -c -R "$(derived_app)" "$app" 2>/dev/null || { rm -rf "$app"; /bin/cp -R "$(derived_app)" "$app"; }
 fi
 trap 'python3 scripts/cmux-next/tag_teardown.py "$app" || true; rm -rf "$HOME/Library/Application Support/cmux-next/tags/$tag" "$HOME/Library/Application Support/cmux/tags/$tag" "$HOME/Library/Application Support/cmux-next/com.cmuxterm.app.debug.${tag//-/.}" "$HOME/Library/Caches/SentryCrash/cmux DEV $tag" "$HOME/.acpmux/builds/com.cmuxterm.app.debug--$tag" "$HOME/.cmux/mux/tags/$tag" "$app" "$unpacked"' EXIT
 python3 scripts/cmux-next/crash-ends-app-gate.py --app "$app" --out "$RUNNER_TEMP/crash-gate/out"

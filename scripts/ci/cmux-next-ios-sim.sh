@@ -898,6 +898,8 @@ xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
 launch_boot_pid=""  # background sim_create/sim_boot_and_wait for $udid overlapped with the build
+ui_boot_pid=""  # background sim_create/sim_boot_and_wait for $ui_udid overlapped with launch/kit
+ui_udid=""
 app_zip_pid=""  # background ditto of $app overlapped with launch/kit/UI tests
 app_zip_path=""
 app_log_captured=0
@@ -913,6 +915,17 @@ cleanup() {
     kill "$launch_boot_pid" 2>/dev/null || true
     wait "$launch_boot_pid" 2>/dev/null || true
     launch_boot_pid=""
+  fi
+  if [[ -n "${ui_boot_pid:-}" ]]; then
+    pkill -P "$ui_boot_pid" 2>/dev/null || true
+    kill "$ui_boot_pid" 2>/dev/null || true
+    wait "$ui_boot_pid" 2>/dev/null || true
+    ui_boot_pid=""
+    if [[ -z "${ui_udid:-}" && -n "${work:-}" && -s "$work/ui-sim-udid" ]]; then
+      ui_udid="$(cat "$work/ui-sim-udid")"
+    elif [[ -z "${ui_udid:-}" && -n "${CMUX_CI_STEP_KEY:-}" ]]; then
+      sim_delete_named "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY}"
+    fi
   fi
   if [[ -n "${app_zip_pid:-}" ]]; then
     pkill -P "$app_zip_pid" 2>/dev/null || true
@@ -1138,6 +1151,21 @@ sim_set_dir() {
     /|/System/Volumes/Data) mkdir -p "$1/sims" && printf '%s\n' "$1/sims" ;;
     *) local root="${CMUX_CI_SIM_SET_ROOT:-${TMPDIR:-/tmp}}"; mkdir -p "$root" && mktemp -d "${root%/}/cmux-ios-sim-sims.XXXXXX" ;;
   esac
+}
+# sim_preboot_ui_start NAME DEVICE_TYPE RUNTIME WORK: create + boot the UI test simulator in the
+# background while the launch check (install, settle, screenshot, memory, shutdown) and any kit/logic
+# tests run. Writes the UDID to WORK/ui-sim-udid immediately after sim_create so cleanup() deletes it
+# on any early exit or cancel.
+sim_preboot_ui_start() {
+  local name=$1 type=$2 rt=$3 wdir=$4
+  rm -f "$wdir/ui-sim-udid" "$wdir/ui-sim-boot.log"
+  (
+    local pre_udid=""
+    pre_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "$name" "$type" "$rt")" || exit $?
+    printf '%s\n' "$pre_udid" >"$wdir/ui-sim-udid"
+    sim_boot_and_wait "$pre_udid"
+  ) >"$wdir/ui-sim-boot.log" 2>&1 &
+  ui_boot_pid=$!
 }
 # --- end sim_create
 
@@ -1986,7 +2014,7 @@ build_base_app() {
     # The same FFI inputs as the head: its build.
     { mkdir -p "$base_src/$(dirname "$ffi_xcf")" "$base_src/$(dirname "$ffi_swift")" &&
       rm -rf "${base_src:?}/$ffi_xcf" &&
-      cp -R "$ffi_xcf" "$base_src/$ffi_xcf" &&
+      { cp -c -R "$ffi_xcf" "$base_src/$ffi_xcf" 2>/dev/null || { rm -rf "${base_src:?}/$ffi_xcf"; cp -R "$ffi_xcf" "$base_src/$ffi_xcf"; }; } &&
       cp "$ffi_swift" "$base_src/$ffi_swift"; } || exit 1
     base_ffi_how="the head's (same inputs)"
   else
@@ -2083,6 +2111,12 @@ if [[ -n "${launch_boot_pid:-}" ]]; then
   fi
 else
   sim_boot_and_wait --set "$sims" "$udid"
+fi
+# Launch simulator has finished booting and released the host boot lock; overlap the UI test
+# simulator's create+slim+boot (45-60 s on SIMWARM_MISS) with launch install/settle/screenshot
+# and any kit/logic tests.
+if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 && "${CMUX_IOS_SIM_PREBOOT_UI:-1}" != 0 ]]; then
+  sim_preboot_ui_start "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime" "$work"
 fi
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
   note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
@@ -2722,7 +2756,18 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # CMUX_CI_SIM_WARM_OK=1: this iPhone may come already booted from the worker's warm pool (hq
   # build-fleet/cmd/worker/sim_warm.go), leased in seconds instead of made and booted; every boot below
   # tolerates a booted device.
-  ui_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
+  if [[ -n "${ui_boot_pid:-}" ]]; then
+    ui_boot_rc=0
+    wait "$ui_boot_pid" || ui_boot_rc=$?
+    ui_boot_pid=""
+    [[ ! -s "$work/ui-sim-boot.log" ]] || cat "$work/ui-sim-boot.log" >&2
+    if [[ -z "${ui_udid:-}" && -s "$work/ui-sim-udid" ]]; then
+      ui_udid="$(cat "$work/ui-sim-udid")"
+    fi
+  fi
+  if [[ -z "${ui_udid:-}" ]]; then
+    ui_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
+  fi
   recorder=""
   # Booted here, before any UI test, so the recording covers the whole run and XCUIDevice.appearance works
   # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
