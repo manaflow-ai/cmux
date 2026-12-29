@@ -494,3 +494,39 @@ fn a_plain_copy_honours_a_gitignore_and_names_what_it_leaves() {
     let shared = collect(&top, Rules::Share, None).unwrap();
     assert!(shared.files.contains_key("out/a.bin"));
 }
+
+#[test]
+fn fast_path_helpers_match_edge_cases() {
+    use super::{MAX_NAME_BYTES, clean_config, heavy_folder, holdable, is_per_worktree};
+
+    // is_per_worktree: exact and prefix matches vs non-matches
+    assert!(is_per_worktree("HEAD"));
+    assert!(is_per_worktree("logs/HEAD"));
+    assert!(is_per_worktree("index"));
+    assert!(!is_per_worktree("objects/pack/pack-123.idx"));
+    assert!(!is_per_worktree("HEAD2"));
+
+    // holdable: ASCII control, DEL, non-ASCII C1 control, and 255-byte component limit
+    assert!(holdable("packages/web/src/components/editor/toolbar.tsx"));
+    assert!(!holdable("a/b\x07c/d.txt"));
+    assert!(!holdable("a/b\x7fc/d.txt"));
+    assert!(!holdable("a/b/caf\u{00e9}/\u{0085}ctrl.txt"));
+    assert!(holdable(&"a".repeat(MAX_NAME_BYTES)));
+    assert!(!holdable(&"a".repeat(MAX_NAME_BYTES + 1)));
+
+    // heavy_folder: unconditional heavy folders without touching disk, normal paths return None
+    let top = std::path::Path::new("/nonexistent-cmux-test-root");
+    assert_eq!(heavy_folder(top, "packages/web/src/index.ts"), None);
+    assert_eq!(
+        heavy_folder(top, "packages/web/node_modules/react/index.js"),
+        Some("packages/web/node_modules")
+    );
+
+    // clean_config: case-insensitive sections/keys, quoted dots, and multiple URL userinfo strips
+    let cfg = "[CORE]\n\tBare = false\n[REMOTE \"my.fork\"]\n\tURL = https://alice:secret@github.com/alice/repo.git\n[remote.legacy]\n\turl = https://bad\n";
+    let cleaned = clean_config(cfg);
+    assert!(cleaned.contains("[CORE]\n\tBare = false\n"));
+    assert!(cleaned.contains("[REMOTE \"my.fork\"]\n\tURL = https://github.com/alice/repo.git\n"));
+    assert!(!cleaned.contains("secret"));
+    assert!(!cleaned.contains("legacy"));
+}
