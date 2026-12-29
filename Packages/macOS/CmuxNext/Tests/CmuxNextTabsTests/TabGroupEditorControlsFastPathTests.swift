@@ -12,15 +12,15 @@ import Testing
         swatch.frame = NSRect(x: 0, y: 0, width: 24, height: 24)
         swatch.layout()
 
-        let firstBounds = swatch.appliedSwatchBounds
+        let firstGeometry = swatch.appliedSwatchGeometry
         let unchosenPaint = swatch.appliedPaintState
-        #expect(firstBounds == NSRect(x: 0, y: 0, width: 24, height: 24))
+        #expect(firstGeometry == TabGroupSwatchView.SwatchGeometryKey(bounds: NSRect(x: 0, y: 0, width: 24, height: 24), inset: Metrics.space1 + 1))
         #expect(unchosenPaint != nil)
         #expect(swatch.appliedAccessibilityChosen == false)
 
         // Steady-state layout keeps geometry and paint caches.
         swatch.layout()
-        #expect(swatch.appliedSwatchBounds == firstBounds)
+        #expect(swatch.appliedSwatchGeometry == firstGeometry)
         #expect(swatch.appliedPaintState == unchosenPaint)
 
         // Toggling isChosen refreshes ring border and accessibility value.

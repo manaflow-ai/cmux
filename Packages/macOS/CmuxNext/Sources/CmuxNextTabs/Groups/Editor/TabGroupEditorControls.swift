@@ -7,6 +7,11 @@ final class TabGroupSwatchView: NSView {
     let color: GroupColor
     var isChosen = false { didSet { if oldValue != isChosen { updateColors() } } }
     var onPick: ((GroupColor) -> Void)?
+    struct SwatchGeometryKey: Equatable {
+        let bounds: CGRect
+        let inset: CGFloat
+    }
+
     struct SwatchPaintState: Equatable {
         let fill: CGColor
         let border: CGColor
@@ -15,7 +20,7 @@ final class TabGroupSwatchView: NSView {
     private let fill = CALayer()
     private let ring = CALayer()
     private var isHovered = false { didSet { if oldValue != isHovered { updateColors() } } }
-    private(set) var appliedSwatchBounds: CGRect?
+    private(set) var appliedSwatchGeometry: SwatchGeometryKey?
     private(set) var appliedPaintState: SwatchPaintState?
     private(set) var appliedAccessibilityChosen: Bool?
 
@@ -47,17 +52,19 @@ final class TabGroupSwatchView: NSView {
 
     override func layout() {
         super.layout()
-        if appliedSwatchBounds != bounds {
+        let inset = Metrics.space1 + 1
+        let key = SwatchGeometryKey(bounds: bounds, inset: inset)
+        if appliedSwatchGeometry != key {
             let side = min(bounds.width, bounds.height)
             let outer = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
             if ring.frame != outer { ring.frame = outer }
             let outerRadius = side / 2
             if ring.cornerRadius != outerRadius { ring.cornerRadius = outerRadius }
-            let inner = outer.insetBy(dx: Metrics.space1 + 1, dy: Metrics.space1 + 1)
+            let inner = outer.insetBy(dx: inset, dy: inset)
             if fill.frame != inner { fill.frame = inner }
             let innerRadius = inner.width / 2
             if fill.cornerRadius != innerRadius { fill.cornerRadius = innerRadius }
-            appliedSwatchBounds = bounds
+            appliedSwatchGeometry = key
         }
         updateColors()
     }
