@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { signsInByPage, type LoginAgent, type LoginStart } from "../agent-session/acpmux/cloudAgentLogin";
 import { Spinner } from "../agent-session/acpmux/conversation/icons";
 import { useT } from "../agent-session/acpmux/i18n";
@@ -22,7 +23,9 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
   const inFlight = useRef<"checking" | "start" | "finish" | "cancel" | undefined>(undefined);
   const alive = useRef(true);
   const expired = useRef(onExpired);
-  expired.current = onExpired;
+  useLayoutEffect(() => {
+    expired.current = onExpired;
+  });
   const begin = () => {
     active.current?.abort();
     const controller = new AbortController();
@@ -96,22 +99,70 @@ export function MachineSignIn({ run, api, onExpired }: { run: string; api: Machi
   const expiry = state.login?.expiresAtMs;
   useEffect(() => {
     if (expiry === undefined || state.phase === "finishing") return;
-    const timer = setTimeout(
-      () => {
-        active.current?.abort();
-        inFlight.current = undefined;
-        setCode("");
-        setState((old) => ({
-          ...old,
-          phase: "ready",
-          login: undefined,
-          error: "expired",
-          recover: false,
-        }));
-      },
-      Math.max(0, Math.min(2_147_483_647, expiry - Date.now())),
-    );
-    return () => clearTimeout(timer);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let stopVisibility: (() => void) | undefined;
+    const clearPending = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const expireNow = () => {
+      if (done) return;
+      done = true;
+      clearPending();
+      stopVisibility?.();
+      stopVisibility = undefined;
+      active.current?.abort();
+      inFlight.current = undefined;
+      setCode("");
+      setState((old) => ({
+        ...old,
+        phase: "ready",
+        login: undefined,
+        error: "expired",
+        recover: false,
+      }));
+    };
+    const schedule = (now: number) => {
+      if (done) return;
+      clearPending();
+      if (typeof document !== "undefined" && isPageHidden(document)) return;
+      const remaining = expiry - now;
+      if (remaining <= 0) {
+        expireNow();
+        return;
+      }
+      // timeout: expire login challenge at its deadline while page is visible
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          const left = expiry - Date.now();
+          if (left > 0) {
+            schedule(Date.now());
+            return;
+          }
+          expireNow();
+        },
+        Math.min(2_147_483_647, remaining),
+      );
+    };
+    const initialNow = Date.now();
+    if (typeof document !== "undefined") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clearPending();
+        else schedule(Date.now());
+      }, document);
+    }
+    schedule(initialNow);
+    return () => {
+      done = true;
+      clearPending();
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
   }, [expiry, state.phase]);
   const start = () => {
     if (inFlight.current) return;

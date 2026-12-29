@@ -112,7 +112,7 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
       if (page.has(child) || child.localName === "svg") continue;
       if (child.matches(COVER)) {
         if (child instanceof view.HTMLElement) {
-          open ??= new Set();
+          if (!open) open = new Set();
           open.add(child);
         }
       } else {
@@ -120,7 +120,7 @@ export function installPageGlassBlur(doc: Document, attach: Attach = attachSeeTh
         for (let j = 0; j < matches.length; j += 1) {
           const surface = matches[j]!;
           if (surface instanceof view.HTMLElement) {
-            open ??= new Set();
+            if (!open) open = new Set();
             open.add(surface);
           }
         }

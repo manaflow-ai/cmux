@@ -4,6 +4,7 @@
 // (SidebarGroupEditor.swift) draws the glass behind it and sizes itself to the card; mount.tsx
 // feeds it the host's session. Every press goes out through the callbacks; the card edits nothing.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type Ref } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { SET_ICON_ITEM, type GroupEditorItem, type GroupEditorSession } from "./host";
 
 /**
@@ -175,6 +176,7 @@ export function GroupEditorCard({
   onClose,
 }: GroupEditorCardProps) {
   const press = usePress();
+  const resetPress = press.reset;
   const { strings } = session;
   // Escape closes from anywhere on the page (a typed name is kept, as the native bubble does), and
   // every mouse-down forgets the control the last one pressed.
@@ -194,13 +196,33 @@ export function GroupEditorCard({
       event.preventDefault();
       onClose();
     };
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", press.reset, true);
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", press.reset, true);
+    let bound = false;
+    const syncVisibility = () => {
+      if (isPageHidden(document)) {
+        if (bound) {
+          document.removeEventListener("keydown", onKey);
+          document.removeEventListener("mousedown", resetPress, true);
+          bound = false;
+        }
+        resetPress();
+        return;
+      }
+      if (!bound) {
+        document.addEventListener("keydown", onKey);
+        document.addEventListener("mousedown", resetPress, true);
+        bound = true;
+      }
     };
-  }, [onClose, press.reset]);
+    syncVisibility();
+    const stopVisibility = onPageVisibilityChange(syncVisibility, document);
+    return () => {
+      stopVisibility();
+      if (bound) {
+        document.removeEventListener("keydown", onKey);
+        document.removeEventListener("mousedown", resetPress, true);
+      }
+    };
+  }, [onClose, resetPress]);
   const chosen = (id: string, sessionChosen: boolean) => (picked === undefined ? sessionChosen : picked === id);
   const customChosen = picked === undefined && session.custom.chosen;
   // The keyboard enters the dots on the chosen one, else the first.

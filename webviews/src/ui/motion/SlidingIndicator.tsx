@@ -56,6 +56,17 @@ function drawnBox(mark: HTMLElement, rest: Box): Box {
   return { x: matrix.e, y: matrix.f, w: rest.w * matrix.a, h: rest.h * matrix.d };
 }
 
+function setMarkEmpty(element: HTMLElement): void {
+  element.dataset.empty = "";
+}
+
+function placeMarkBox(element: HTMLElement, target: Box, clearEmpty: boolean): void {
+  if (clearEmpty) delete element.dataset.empty;
+  element.style.width = `${target.w}px`;
+  element.style.height = `${target.h}px`;
+  element.style.transform = `translate(${target.x}px, ${target.y}px)`;
+}
+
 export type SlidingIndicatorOptions = {
   /** Changes whenever the selection does (the selected value). The highlight moves when it changes. */
   selected: unknown;
@@ -90,7 +101,7 @@ export function useSlidingIndicator(
       slide.current?.cancel();
       slide.current = null;
       rest.current = null;
-      element.dataset.empty = "";
+      setMarkEmpty(element);
       return;
     }
     const target = boxIn(parent, item);
@@ -101,10 +112,7 @@ export function useSlidingIndicator(
     slide.current?.cancel();
     slide.current = null;
     rest.current = target;
-    delete element.dataset.empty;
-    element.style.width = `${target.w}px`;
-    element.style.height = `${target.h}px`;
-    element.style.transform = `translate(${target.x}px, ${target.y}px)`;
+    placeMarkBox(element, target, true);
     if (!from || same(from, target) || travel === "none" || motionMode(element.ownerDocument) !== "full") return;
     const scaleX = target.w > 0 ? from.w / target.w : 1;
     const scaleY = target.h > 0 ? from.h / target.h : 1;
@@ -141,9 +149,7 @@ export function useSlidingIndicator(
     };
     const applyBox = (target: Box) => {
       rest.current = target;
-      element.style.width = `${target.w}px`;
-      element.style.height = `${target.h}px`;
-      element.style.transform = `translate(${target.x}px, ${target.y}px)`;
+      placeMarkBox(element, target, false);
     };
     const place = () => {
       const target = readTarget();

@@ -27,7 +27,7 @@ export function frameCaretScroll(): Plugin {
       return;
     }
     if (typeof requestAnimationFrame !== "function") return;
-    frame ??= requestAnimationFrame(run);
+    if (frame === undefined) frame = requestAnimationFrame(run);
   };
   const run = () => {
     frame = undefined;

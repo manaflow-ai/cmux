@@ -11,17 +11,20 @@ import "../../ui/popupSurface.css";
 import type { Strings } from "../shared/i18n";
 
 const SHOWN = 120;
+const EMPTY_RECORDS: EmojiRecord[] = [];
 let table: Promise<EmojiTable> | undefined;
 
 /** The decoded emoji table, loaded once per page. */
 export function loadEmoji(): Promise<EmojiTable> {
-  table ??= import("../../icon-picker/generated/emoji-data.json")
-    .then((module) => decodeEmojiTable((module.default ?? module) as unknown as RawEmojiTable))
-    .catch((error: unknown) => {
-      // The next open tries again.
-      table = undefined;
-      throw error;
-    });
+  if (!table) {
+    table = import("../../icon-picker/generated/emoji-data.json")
+      .then((module) => decodeEmojiTable((module.default ?? module) as unknown as RawEmojiTable))
+      .catch((error: unknown) => {
+        // The next open tries again.
+        table = undefined;
+        throw error;
+      });
+  }
   return table;
 }
 
@@ -37,7 +40,7 @@ export function EmojiPicker({ anchor, emoji, strings, onPick, onClose }: EmojiPi
   const [query, setQuery] = useState("");
   const gridEdges = useScrollEdges();
   const results = useMemo<EmojiRecord[]>(
-    () => (emoji ? search(emoji.records, query, undefined, SHOWN) : []),
+    () => (emoji ? search(emoji.records, query, undefined, SHOWN) : EMPTY_RECORDS),
     [emoji, query],
   );
   const label = strings.t("emoji.title");

@@ -39,25 +39,45 @@ export function installPageKey(doc: Document = document): () => void {
     if (key === pageIsKey(doc)) return;
     if (key) delete root.dataset.pageInactive;
     else root.dataset.pageInactive = "";
-    for (const run of watchers.get(doc) ?? []) run();
+    const list = watchers.get(doc);
+    if (list) {
+      for (const run of list) run();
+    }
   };
-  const check = () => set(!isPageHidden(doc) && doc.hasFocus());
+  let inputBound = false;
   const key = () => set(true);
+  const syncInput = (hidden: boolean) => {
+    if (hidden) {
+      if (inputBound) {
+        doc.removeEventListener("pointerdown", key, true);
+        doc.removeEventListener("keydown", key, true);
+        inputBound = false;
+      }
+      return;
+    }
+    if (!inputBound) {
+      doc.addEventListener("pointerdown", key, true);
+      // ui-allow: a key press only marks the page key; it handles no key.
+      doc.addEventListener("keydown", key, true);
+      inputBound = true;
+    }
+  };
+  const check = () => {
+    const hidden = isPageHidden(doc);
+    syncInput(hidden);
+    set(!hidden && doc.hasFocus());
+  };
   const onFocus = () => set(!isPageHidden(doc));
   const away = () => set(false);
   check();
   view.addEventListener("focus", onFocus);
   view.addEventListener("blur", away);
   const stopVisibility = subscribePageVisibilityWake(check, doc);
-  doc.addEventListener("pointerdown", key, true);
-  // ui-allow: a key press only marks the page key; it handles no key.
-  doc.addEventListener("keydown", key, true);
   return () => {
     view.removeEventListener("focus", onFocus);
     view.removeEventListener("blur", away);
     stopVisibility();
-    doc.removeEventListener("pointerdown", key, true);
-    doc.removeEventListener("keydown", key, true);
+    syncInput(true);
     delete root.dataset.pageInactive;
   };
 }

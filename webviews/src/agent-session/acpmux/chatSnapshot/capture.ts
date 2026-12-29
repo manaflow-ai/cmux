@@ -48,8 +48,8 @@ function exactStyle(element: Element): string | undefined {
     const part = parts[i]!;
     const match = ROUNDED_LENGTH.exec(part);
     if (!match) continue;
-    box ??= element.getBoundingClientRect();
-    computed ??= element.ownerDocument.defaultView?.getComputedStyle(element);
+    if (!box) box = element.getBoundingClientRect();
+    if (!computed) computed = element.ownerDocument.defaultView?.getComputedStyle(element);
     if (!computed) continue;
     let value: number | undefined;
     if (match[2]!.toLowerCase() === "top") {
@@ -101,18 +101,18 @@ function planFor(element: Element, viewHeight: number): Plan | undefined {
   if (tag === "INPUT") {
     const type = (element as HTMLInputElement).type;
     if (type === "checkbox" || type === "radio") {
-      plan ??= { drop: false };
+      if (!plan) plan = { drop: false };
       plan.checked = (element as HTMLInputElement).checked;
     }
   }
   const style = exactStyle(element);
   if (style !== undefined) {
-    plan ??= { drop: false };
+    if (!plan) plan = { drop: false };
     plan.style = style;
   }
   const shadow = element.shadowRoot;
   if (shadow) {
-    plan ??= { drop: false };
+    if (!plan) plan = { drop: false };
     plan.shadow = shadow;
   }
   return plan;
@@ -121,12 +121,12 @@ function planFor(element: Element, viewHeight: number): Plan | undefined {
 function sheetText(sheet: CSSStyleSheet): string {
   try {
     const rules = sheet.cssRules;
-    let out = "";
-    for (let i = 0; i < rules.length; i += 1) {
-      const text = rules[i]!.cssText;
-      out = i === 0 ? text : `${out}\n${text}`;
-    }
-    return out;
+    const len = rules.length;
+    if (len === 0) return "";
+    if (len === 1) return rules[0]!.cssText;
+    const parts: string[] = [];
+    for (let i = 0; i < len; i += 1) parts.push(rules[i]!.cssText);
+    return parts.join("\n");
   } catch {
     return "";
   }

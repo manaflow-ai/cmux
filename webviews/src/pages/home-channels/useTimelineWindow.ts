@@ -84,26 +84,28 @@ class TimelineMetrics {
         if (!hidden && this.pendingSync) this.flushVisible();
       }, ownerDoc);
     }
-    this.observer ??= createSharedResizeBatchObserver((entries) => {
-      if (isPageHidden(this.doc)) {
-        this.pendingSync = true;
-        return;
-      }
-      this.pendingSync = false;
-      let heights: Map<string, number> | undefined;
-      for (let i = 0; i < entries.length; i += 1) {
-        const entry = entries[i]!;
-        const key = (entry.target as HTMLElement).dataset.key;
-        if (!key) continue;
-        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
-        const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
-        if (current !== height) {
-          heights ??= new Map(this.snapshot.heights);
-          heights.set(key, height);
+    if (!this.observer) {
+      this.observer = createSharedResizeBatchObserver((entries) => {
+        if (isPageHidden(this.doc)) {
+          this.pendingSync = true;
+          return;
         }
-      }
-      if (heights) this.publish({ ...this.snapshot, heights });
-    });
+        this.pendingSync = false;
+        let heights: Map<string, number> | undefined;
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i]!;
+          const key = (entry.target as HTMLElement).dataset.key;
+          if (!key) continue;
+          const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+          const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
+          if (current !== height) {
+            if (!heights) heights = new Map(this.snapshot.heights);
+            heights.set(key, height);
+          }
+        }
+        if (heights) this.publish({ ...this.snapshot, heights });
+      });
+    }
     this.observed.add(element);
     this.observer.observe(element);
     const observer = this.observer;
@@ -124,7 +126,7 @@ class TimelineMetrics {
       if (!(height > 0)) continue;
       const current = heights ? heights.get(key) : this.snapshot.heights.get(key);
       if (current !== height) {
-        heights ??= new Map(this.snapshot.heights);
+        if (!heights) heights = new Map(this.snapshot.heights);
         heights.set(key, height);
       }
     }
