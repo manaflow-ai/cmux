@@ -24,11 +24,20 @@ import CmuxNextDesign
 /// hint chips), so it takes the terminal's theme; frosted before macOS 26, the opaque popup surface
 /// under Reduce Transparency. Hover and press fill the pill inside the glass.
 final class TerminalSizedForChip: NSView {
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let hasSurface: Bool
+    }
+
     private let glyph = ThemedImageView()
     private let label = ThemedLabel(labelWithString: "")
     private let stack = NSStackView()
     private var cachedGlyph: (symbol: String, image: NSImage)?
     private var cachedGenericGlyph: NSImage?
+    private var appliedLayoutKey: LayoutKey?
+    private var hasAppliedShow = false
+    var showApplyCount = 0
+    var layoutApplyCount = 0
     var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
     /// The pill's glass, made when the chip first shows (a hidden glass view still lays out its host on
     /// every frame of a pane motion, `PaneZoomIndicatorView`).
@@ -136,6 +145,11 @@ final class TerminalSizedForChip: NSView {
 
     override func layout() {
         super.layout()
+        let key = LayoutKey(bounds: bounds, hasSurface: surface != nil)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
         let radius = Self.cornerRadius(for: bounds.size)
         if let surface {
             if surface.frame != bounds { surface.frame = bounds }
@@ -199,9 +213,13 @@ final class TerminalSizedForChip: NSView {
     /// Shows `sizedFor` (nil hides it). It fades in on `fadeIn` when it appears; a later change
     /// of owner or grid only changes the glyph and the numbers.
     func show(_ sizedFor: TerminalSizedFor?) {
+        let targetHidden = sizedFor == nil
+        if hasAppliedShow, shown == sizedFor, isHidden == targetHidden { return }
+        hasAppliedShow = true
+        showApplyCount += 1
         shown = sizedFor
         guard let sizedFor else {
-            isHidden = true
+            if !isHidden { isHidden = true }
             return
         }
         let long = Self.text(for: sizedFor)
@@ -224,7 +242,7 @@ final class TerminalSizedForChip: NSView {
                 layer.add(fade, forKey: "terminalSizedFor.reveal")
             }
         }
-        isHidden = false
+        if isHidden { isHidden = false }
     }
 
     private func resolvedGlyph(for symbol: String) -> NSImage? {

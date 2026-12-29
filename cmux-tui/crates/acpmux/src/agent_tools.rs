@@ -70,10 +70,10 @@ pub mod prompt_sources;
 mod skill_files;
 pub mod skill_index;
 
+use crate::session_manifest as sm;
+use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
@@ -877,9 +877,9 @@ pub(crate) fn persons_cmux_entry_under(
                 entry = ?record.entry,
                 "codex mcp get cmux: the session manifest's answer"
             );
-            return Asked { entry: record.entry(), record: Some(record) };
+            return Asked { entry: sm::codex_record_entry(&record), record: Some(record) };
         }
-        crate::session_manifest::count_codex_ask();
+        sm::count_codex_ask();
         let (entry, took) = crate::codex_cmux_entry::resolve(
             std::path::Path::new(&program),
             &args,
@@ -892,7 +892,7 @@ pub(crate) fn persons_cmux_entry_under(
             entry = ?entry,
             "codex mcp get cmux"
         );
-        let record = key.and_then(|key| crate::session_manifest::CodexRecord::of(key, &entry));
+        let record = key.and_then(|key| sm::codex_record_of(key, &entry));
         Asked { entry, record }
     };
     match launch.answer {

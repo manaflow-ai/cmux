@@ -43,7 +43,7 @@ echo "NCR host $(hostname -s) macOS $(sw_vers -productVersion) dmg $dmg"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/nightly-cli-readback.XXXXXX")"
 mnt=""
-cleanup() { [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1; rm -rf "$work"; }
+cleanup() { [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"; rm -rf "$work"; }
 trap cleanup EXIT
 if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
   measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-nightly-cli-readback/1 "NCR" || { echo "NCR download failed"; exit 3; }
@@ -54,7 +54,7 @@ mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 src="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
 ditto "$src" "$work/app.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 app="$work/app.app"
 plist="$app/Contents/Info.plist"
 for key in CFBundleShortVersionString CFBundleVersion CFBundleIdentifier; do

@@ -160,7 +160,9 @@ export function queuedTiles(
         }
       }
       const durationMs = video?.durationMs;
-      tiles.push({ kind: "video", name, poster: image, ids: [image.id], ...(durationMs ? { durationMs } : {}) });
+      const tile: QueuedTile = { kind: "video", name, poster: image, ids: [image.id] };
+      if (durationMs) tile.durationMs = durationMs;
+      tiles.push(tile);
       left = video?.frames ? video.frames - 1 : undefined;
       lengthMs = durationMs;
     }
@@ -178,18 +180,10 @@ export function queuedTiles(
       const mimeType = "mimeType" in part && part.mimeType ? part.mimeType : "image/png";
       const name = "name" in part && part.name ? part.name : pathFileName(path);
       const source = "source" in part ? part.source : undefined;
-      tiles.push({
-        kind: "image",
-        image: {
-          id,
-          mimeType,
-          name,
-          ...(primed ? { src: primed } : {}),
-          local: true,
-          ...(source ? { source } : {}),
-        },
-        linkedPath: path,
-      });
+      const queuedImage: QueuedPromptImage = { id, mimeType, name, local: true };
+      if (primed) queuedImage.src = primed;
+      if (source) queuedImage.source = source;
+      tiles.push({ kind: "image", image: queuedImage, linkedPath: path });
     }
   }
   return tiles;
@@ -222,24 +216,26 @@ export function queuedFileAttachments(
       if (linkedImagePath(part)) continue;
       if (!part.uri) continue;
       if (part.video) {
-        videoTileNames ??= collectVideoTileNames(images);
+        if (videoTileNames === undefined) videoTileNames = collectVideoTileNames(images);
         if (videoTileNames.has(part.name)) continue;
       }
-      files.push({
+      const entry: QueuedFileAttachment = {
         key: `file-${index}-${part.name}`,
         kind: part.mimeType?.startsWith("image/") ? "image" : "file",
         name: part.name,
-        ...(part.mimeType ? { mimeType: part.mimeType } : {}),
-        ...(part.uri ? { path: attachmentPath(part.uri) } : {}),
-      });
+        path: attachmentPath(part.uri),
+      };
+      if (part.mimeType) entry.mimeType = part.mimeType;
+      files.push(entry);
       continue;
     }
-    files.push({
+    const entry: QueuedFileAttachment = {
       key: `${part.kind}-${index}-${part.name}`,
       kind: part.kind,
       name: part.name,
-      ...(part.mimeType ? { mimeType: part.mimeType } : {}),
-    });
+    };
+    if (part.mimeType) entry.mimeType = part.mimeType;
+    files.push(entry);
   }
   return files;
 }

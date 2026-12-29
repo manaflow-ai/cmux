@@ -84,7 +84,7 @@ fn number_int(value: &Value) -> Option<i64> {
         Value::Number(n) => n
             .as_i64()
             .or_else(|| n.as_u64().map(|u| i64::try_from(u).unwrap_or(i64::MAX)))
-            .or_else(|| n.as_f64().map(|f| f as i64)),
+            .or_else(|| n.as_f64().map(crate::ops::f64_to_i64_saturating)),
         Value::Bool(b) => Some(i64::from(*b)),
         _ => None,
     }

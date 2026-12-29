@@ -18,13 +18,19 @@ final class RemoteHoverToolbar: NSView {
     var onKeepShown: (() -> Void)?
     /// More offers Keep Toolbar Shown (the reveal has a pin).
     var showsKeepShown = false {
-        didSet { moreButton.isHidden = !showsKeepShown }
+        didSet {
+            if showsKeepShown != oldValue { appliedUpdateKey = nil }
+            moreButton.isHidden = !showsKeepShown
+        }
     }
     /// Keep Toolbar Shown's checkmark.
     var keepsShown = false
     /// Stop sits apart from the other controls (``RemoteTopBarRules/leaveApart``), so a click meant for More never ends it.
     var leavesStopApart = false {
-        didSet { spaceStop() }
+        didSet {
+            if leavesStopApart != oldValue { appliedUpdateKey = nil }
+            spaceStop()
+        }
     }
 
     static let height: CGFloat = 38
@@ -42,7 +48,25 @@ final class RemoteHoverToolbar: NSView {
         let title: String
         let help: String
     }
+    private struct AppliedUpdateKey: Equatable {
+        let state: RemotePaneState
+        let settings: RemoteDesktopSettings
+        let colors: RemotePaneColors
+        let showsKeepShown: Bool
+        let leavesStopApart: Bool
+    }
+
+    private struct AppliedStopSpacingKey: Equatable {
+        let leavesStopApart: Bool
+        let stopHidden: Bool
+        let beforeViewID: ObjectIdentifier?
+    }
+
     private var lastTakeOverState: TakeOverState?
+    private var appliedUpdateKey: AppliedUpdateKey?
+    private var appliedStopSpacingKey: AppliedStopSpacingKey?
+    var onApplyUpdate: (@MainActor () -> Void)?
+    var onApplyStopSpacing: (@MainActor () -> Void)?
     private static let takeOverIcon = NSImage.icon(symbol: takeOverSymbol, size: .iconRowSize(forLabelPointSize: 11))
     private static let handBackIcon = NSImage.icon(symbol: handBackSymbol, size: .iconRowSize(forLabelPointSize: 11))
     private let displayButton = RemoteChromeButton(title: RemoteViewStrings.display(1), symbol: "chevron.down")
@@ -117,10 +141,14 @@ final class RemoteHoverToolbar: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        if surface.frame != bounds { surface.frame = bounds }
     }
 
     func update(state: RemotePaneState, settings: RemoteDesktopSettings, colors: RemotePaneColors) {
+        let key = AppliedUpdateKey(state: state, settings: settings, colors: colors,
+                                   showsKeepShown: showsKeepShown, leavesStopApart: leavesStopApart)
+        if appliedUpdateKey == key { return }
+        appliedUpdateKey = key
         quality = settings.quality
         hostLabel.stringValue = state.hostName
         hostLabel.textColor = colors.textPrimary
@@ -151,16 +179,25 @@ final class RemoteHoverToolbar: NSView {
         }
         setAccessibilityLabel(RemoteViewStrings.accessibilityPane(state.hostName))
         spaceStop()
+        onApplyUpdate?()
     }
 
     /// The gap before Stop: a stack view drops the spacing after a hidden view, so it goes after the shown one before Stop.
     private func spaceStop() {
         let views = row.arrangedSubviews
         guard let stop = views.firstIndex(of: stopButton) else { return }
+        let before = views[..<stop].last(where: { !$0.isHidden })
+        let key = AppliedStopSpacingKey(leavesStopApart: leavesStopApart, stopHidden: stopButton.isHidden,
+                                        beforeViewID: before.map(ObjectIdentifier.init))
+        if appliedStopSpacingKey == key { return }
+        appliedStopSpacingKey = key
         for view in views[..<stop] where view !== icon { row.setCustomSpacing(Self.spacing, after: view) }
-        guard leavesStopApart, !stopButton.isHidden,
-              let before = views[..<stop].last(where: { !$0.isHidden }) else { return }
+        guard leavesStopApart, !stopButton.isHidden, let before else {
+            onApplyStopSpacing?()
+            return
+        }
         row.setCustomSpacing(Self.stopApartSpacing, after: before)
+        onApplyStopSpacing?()
     }
 
     /// The gap before Stop (tests).

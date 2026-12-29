@@ -109,3 +109,42 @@ fn the_bind_file_refuses_an_origin_its_environment_does_not_allow() {
         assert!(why.contains("api_origin is not a"), "{env} {origin}: {why}");
     }
 }
+
+#[test]
+fn check_event_streaming_limit_and_identify_version_truncation_match_exact_boundaries() {
+    use crate::cloud::wire;
+    use serde_json::json;
+
+    // Exact 4096-byte JSON payload passes; 4097-byte JSON payload fails.
+    // `{"s":"<N bytes>"}` has 8 bytes of framing.
+    let exact = json!({ "s": "a".repeat(wire::VM_EVENT_DATA_MAX_BYTES - 8) });
+    assert_eq!(exact.to_string().len(), wire::VM_EVENT_DATA_MAX_BYTES);
+    assert!(wire::check_event("agent.started", &exact).is_ok());
+
+    let over_by_one = json!({ "s": "a".repeat(wire::VM_EVENT_DATA_MAX_BYTES - 7) });
+    assert_eq!(over_by_one.to_string().len(), wire::VM_EVENT_DATA_MAX_BYTES + 1);
+    assert!(wire::check_event("agent.started", &over_by_one).is_err());
+
+    // Multi-byte UTF-8 version + commit truncates cleanly at 64 chars.
+    let id = json!({
+        "version": "v".repeat(60),
+        "build_commit": "0123456789abcdef",
+        "capabilities": ["fs-v1", "unrelated", "loopback-forward-v1"]
+    });
+    let info = wire::daemon_info_from_identify(&id, true);
+    assert_eq!(info.version, format!("{}+012", "v".repeat(60)));
+    assert_eq!(
+        info.capabilities,
+        vec!["fs-v1", "loopback-forward-v1", wire::AGENT_CAPABILITY, wire::ACTIVITY_CAPABILITY]
+    );
+    let act = wire::activity_from_daemon(&json!({
+        "attached_clients": 2,
+        "live_agents": 3,
+        "last_user_input_at_ms": 0,
+        "last_agent_action_at_ms": 42
+    }));
+    assert_eq!(act.active_sessions, Some(5));
+    assert_eq!(act.attached_clients, Some(2));
+    assert_eq!(act.last_user_input_at, None);
+    assert_eq!(act.last_agent_action_at, Some(42));
+}

@@ -5,6 +5,8 @@
 
 #[path = "../codex_store_reads.rs"]
 mod codex_store_reads;
+#[path = "../degenerate_transcripts.rs"]
+mod degenerate_transcripts;
 #[path = "../incremental_merge.rs"]
 mod incremental_merge;
 #[path = "../incremental_oracle.rs"]

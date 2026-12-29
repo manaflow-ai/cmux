@@ -384,13 +384,13 @@ fn is_test_attr(attrs: &[syn::Attribute]) -> bool {
         }
         let syn::Meta::List(list) = &attr.meta else { return false };
         let text: String = list.tokens.to_string().chars().filter(|c| !c.is_whitespace()).collect();
-        if text == "test" {
+        let is_test_part = |t: &str| t == "test" || t == "any(test,feature=\"test-support\")";
+        if is_test_part(&text) {
             return true;
         }
-        // `all(test, ...)`: test-only; `any(...)` and `not(test)` are not.
         text.strip_prefix("all(")
             .and_then(|rest| rest.strip_suffix(')'))
-            .is_some_and(|inner| top_level(inner).iter().any(|part| part == "test"))
+            .is_some_and(|inner| top_level(inner).iter().any(|part| is_test_part(part)))
     })
 }
 
@@ -828,11 +828,29 @@ impl<'a> Index<'a> {
         let Some(candidates) = self.by_name.get(name) else { return Vec::new() };
         let expanded = self.expand(module, segments);
         let free_in = |m: &[String]| -> Vec<usize> {
-            candidates
-                .iter()
-                .copied()
-                .filter(|&i| self.funcs[i].module == m && self.funcs[i].self_ty.is_none())
-                .collect()
+            let mut m_cur = m.to_vec();
+            for _ in 0..3 {
+                let exact: Vec<_> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|&i| self.funcs[i].module == m_cur && self.funcs[i].self_ty.is_none())
+                    .collect();
+                if !exact.is_empty() {
+                    return exact;
+                }
+                let Some(target) = self.uses.get(&m_cur).and_then(|u| u.alias.get(name)) else {
+                    break;
+                };
+                if target.len() < 2 {
+                    break;
+                }
+                m_cur = if target[0] == "crate" {
+                    target[1..target.len() - 1].to_vec()
+                } else {
+                    [m_cur.as_slice(), &target[..target.len() - 1]].concat()
+                };
+            }
+            Vec::new()
         };
         let method_of = |ty: &str| -> Vec<usize> {
             candidates
@@ -912,7 +930,11 @@ impl<'a> Index<'a> {
         let first = segments.first()?;
         let rest = &segments[1..];
         match first.as_str() {
-            "crate" => return Some(segments.to_vec()),
+            "crate" | "acpmux_store" => {
+                return Some(
+                    std::iter::once("crate".to_owned()).chain(rest.iter().cloned()).collect(),
+                );
+            }
             "self" => {
                 let mut out = vec!["crate".to_owned()];
                 out.extend(module.iter().cloned());
@@ -949,7 +971,10 @@ impl<'a> Index<'a> {
 fn use_tree(module: &[String], prefix: Vec<String>, tree: &syn::UseTree, uses: &mut Uses) {
     let absolute = |mut path: Vec<String>| -> Vec<String> {
         match path.first().map(String::as_str) {
-            Some("crate") => path,
+            Some("crate" | "acpmux_store") => {
+                path[0] = "crate".to_owned();
+                path
+            }
             Some("self") => {
                 let mut out = vec!["crate".to_owned()];
                 out.extend(module.iter().cloned());
@@ -1676,7 +1701,9 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
         index.funcs.iter().map(|func| extract_facts(&index, func)).collect();
     let mut state = State::default();
     for (i, f) in index.funcs.iter().enumerate() {
-        if f.module == ["config"] && matches!(f.name.as_str(), "home" | "default_home") {
+        if f.module.first().is_some_and(|m| m == "config")
+            && matches!(f.name.as_str(), "home" | "default_home")
+        {
             state.returns.insert(i);
         }
     }
@@ -1716,10 +1743,11 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
 }
 
 fn crate_sources() -> Vec<Source> {
-    let crate_dir = PathBuf::from(crate::manifest_dir());
+    let root = PathBuf::from(crate::manifest_dir());
     let mut sources = Vec::new();
-    let lib = crate_dir.join("src").join("lib.rs");
-    load(&crate_dir, &lib, Vec::new(), crate_dir.join("src"), &mut sources);
+    for dir in [root.clone(), root.join("../acpmux-store")] {
+        load(&dir, &dir.join("src/lib.rs"), Vec::new(), dir.join("src"), &mut sources);
+    }
     sources
 }
 
@@ -1735,7 +1763,7 @@ fn all_rows() -> Vec<Row> {
         .get_or_init(|| {
             analyze(&crate_sources())
                 .into_iter()
-                .filter(|row| row.rel != "src/home_fs.rs")
+                .filter(|r| r.rel != "src/home_fs.rs" && !r.rel.starts_with("src/home_fs/"))
                 .collect()
         })
         .clone()
@@ -2077,55 +2105,5 @@ fn the_detector_finds_each_shape_of_a_home_write_by_path() {
     assert_eq!(rows, want, "rows");
 }
 
-/// #41462 review F1: every `OpenOptions` chain in `home_fs.rs` names its mode (`.mode(..)`), so
-/// no helper there makes a file with the default 0666 (less the umask) and narrows it after its
-/// bytes are in. `std::fs::OpenOptions` there is its Windows arm, which has no mode: the
-/// owner-only creates (`owner_only`) give those files their access list.
-#[test]
-fn every_open_in_home_fs_names_its_mode() {
-    struct Opens(Vec<(usize, String)>);
-    impl<'ast> Visit<'ast> for Opens {
-        fn visit_expr_method_call(&mut self, m: &'ast syn::ExprMethodCall) {
-            if m.method == "open" {
-                let mut methods = HashSet::new();
-                let mut expr = &*m.receiver;
-                while let syn::Expr::MethodCall(inner) = expr {
-                    methods.insert(inner.method.to_string());
-                    expr = &inner.receiver;
-                }
-                if let syn::Expr::Call(c) = expr
-                    && let syn::Expr::Path(p) = &*c.func
-                    && path_segments(&p.path) == ["OpenOptions", "new"]
-                    && !methods.contains("mode")
-                {
-                    let chain = methods.into_iter().collect::<BTreeSet<_>>();
-                    self.0.push((m.span().start().line, format!("{chain:?}")));
-                }
-            }
-            syn::visit::visit_expr_method_call(self, m);
-        }
-        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
-            if !is_test_attr(&m.attrs) {
-                syn::visit::visit_item_mod(self, m);
-            }
-        }
-        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
-            if !is_test_attr(&f.attrs) {
-                syn::visit::visit_item_fn(self, f);
-            }
-        }
-    }
-    let path = PathBuf::from(crate::manifest_dir()).join("src/home_fs.rs");
-    let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let mut opens = Opens(Vec::new());
-    opens.visit_file(&file);
-    let rows: Vec<String> =
-        opens.0.iter().map(|(line, chain)| format!("  src/home_fs.rs:{line} {chain}")).collect();
-    assert!(
-        rows.is_empty(),
-        "{} OpenOptions chain(s) in home_fs.rs name no mode: give each `.mode(..)` (0600, or the \
-         source's mode narrowed to it), set before any byte is written:\n{}",
-        rows.len(),
-        rows.join("\n")
-    );
-}
+#[path = "home_writers_by_path_mode_tests.rs"]
+mod home_fs_mode_tests;

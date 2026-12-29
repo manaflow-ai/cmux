@@ -37,8 +37,14 @@ final class HomeChiefOnboardingSetupView: NSView {
     private var entering = false
     private var codeWrong = false
     private var way: String?
+    struct FramesKey: Equatable {
+        let width: CGFloat; let scale: CGFloat; let stateGeneration: Int; let backingScale: CGFloat
+    }
     private var scale: CGFloat = 1
+    private var appliedScale: CGFloat?
     private var ink: HomeChiefOnboardingInk?
+    private var stateGeneration = 0
+    private(set) var cachedFrames: (key: FramesKey, height: CGFloat, split: CGFloat, place: [(NSView, CGRect)])?
 
     static let rowPad: CGFloat = 10
     static let numberSide: CGFloat = 20
@@ -137,6 +143,8 @@ final class HomeChiefOnboardingSetupView: NSView {
         signInCancel.isHidden = !signingIn && !entering
         signInSpinner.spin(signingIn)
         for view in [signInNumber, signInTitle, signInDetail] as [NSView] { view.alphaValue = installed ? 1 : 0.5 }
+        stateGeneration += 1
+        cachedFrames = nil
         if let ink { applyInk(ink) }
         needsLayout = true
     }
@@ -153,14 +161,25 @@ final class HomeChiefOnboardingSetupView: NSView {
     }
 
     func applyScale(_ scale: CGFloat) {
+        guard appliedScale != scale else { return }
+        appliedScale = scale
         self.scale = scale
-        for label in [installTitle, signInTitle] { label.font = .systemFont(ofSize: TypeScale.Base.body * scale, weight: TypeScale.emphasis) }
-        for label in [installDetail, signInDetail] { label.font = .systemFont(ofSize: TypeScale.Base.caption * scale) }
+        cachedFrames = nil
+        let titleFont = NSFont.systemFont(ofSize: TypeScale.Base.body * scale, weight: TypeScale.emphasis)
+        let detailFont = NSFont.systemFont(ofSize: TypeScale.Base.caption * scale)
+        for label in [installTitle, signInTitle] { label.font = titleFont }
+        for label in [installDetail, signInDetail] { label.font = detailFont }
         keyField.font = .systemFont(ofSize: TypeScale.Base.detail * scale)
         keyBox.layer?.cornerRadius = Self.fieldRadius * scale
         for number in [installNumber, signInNumber] { number.applyScale(scale) }
         for button in [installButton, installCancel, signInButton, signInCancel, getKey] { button.applyScale(scale) }
         ways.applyScale(scale)
+        needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedFrames = nil
         needsLayout = true
     }
 
@@ -196,6 +215,8 @@ final class HomeChiefOnboardingSetupView: NSView {
     }
 
     private func frames(width: CGFloat) -> (height: CGFloat, split: CGFloat, place: [(NSView, CGRect)]) {
+        let key = FramesKey(width: width, scale: scale, stateGeneration: stateGeneration, backingScale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedFrames, cached.key == key { return (cached.height, cached.split, cached.place) }
         let s = scale, inset = 2 * s, side = Self.numberSide * s, copyX = side + Self.numberGap * s
         var place: [(NSView, CGRect)] = []
         func text(_ label: ChromeLabel, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
@@ -283,12 +304,15 @@ final class HomeChiefOnboardingSetupView: NSView {
             }
         }
         y += Self.rowPad * s
-        return (ceil(y), split, place)
+        let totalHeight = ceil(y)
+        cachedFrames = (key, totalHeight, split, place)
+        return (totalHeight, split, place)
     }
 
     /// A row's number in its circle, or a check once its step is done.
     private final class Number: NSView {
         private let label = ChromeLabel(labelWithString: "")
+        private static let checkImage: NSImage? = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
         private let check = NSImageView()
         private var scale: CGFloat = 1
         private var ink: HomeChiefOnboardingInk?
@@ -300,7 +324,7 @@ final class HomeChiefOnboardingSetupView: NSView {
             label.stringValue = text
             label.alignment = .center
             label.isSelectable = false
-            check.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+            check.image = Self.checkImage
             addSubview(label)
             addSubview(check)
             setAccessibilityElement(false)
@@ -334,10 +358,15 @@ final class HomeChiefOnboardingSetupView: NSView {
 
         override func layout() {
             super.layout()
-            layer?.cornerRadius = bounds.height / 2
-            let height = ceil(label.intrinsicContentSize.height)
-            label.frame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
-            check.frame = bounds.insetBy(dx: 4 * scale, dy: 4 * scale)
+            let radius = bounds.height / 2
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if !label.isHidden {
+                let height = ceil(label.intrinsicContentSize.height)
+                let labelFrame = CGRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
+                if label.frame != labelFrame { label.frame = labelFrame }
+            }
+            let checkFrame = bounds.insetBy(dx: 4 * scale, dy: 4 * scale)
+            if check.frame != checkFrame { check.frame = checkFrame }
         }
     }
 }

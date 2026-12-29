@@ -1,5 +1,5 @@
 public import CmuxNextFiles
-import CmuxNextCompat
+public import CmuxNextCompat
 import Darwin
 public import Foundation
 
