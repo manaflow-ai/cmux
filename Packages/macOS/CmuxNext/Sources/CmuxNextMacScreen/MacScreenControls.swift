@@ -8,6 +8,7 @@ final class MacScreenText: NSTextField, MacScreenInked {
     private let ink: KeyPath<MacScreenColors, NSColor>
     private let emphasizedRuns: [String]
     let wraps: Bool
+    private(set) var cachedStyledText: (text: String, font: NSFont, baseColor: NSColor, primaryColor: NSColor, alignment: NSTextAlignment, lineBreakMode: NSLineBreakMode, lineBreakStrategy: NSParagraphStyle.LineBreakStrategy, attributed: NSAttributedString)?
 
     init(_ text: String, font: NSFont, ink: KeyPath<MacScreenColors, NSColor> = \.primary, wraps: Bool = false,
          alignment: NSTextAlignment = .natural, width: CGFloat? = nil, emphasizedRuns: [String] = []) {
@@ -58,25 +59,39 @@ final class MacScreenText: NSTextField, MacScreenInked {
             return
         }
         let baseFont = font ?? MacScreenType.detail
+        let text = stringValue
+        if let cached = cachedStyledText,
+           cached.text == text,
+           cached.font == baseFont,
+           cached.baseColor == baseColor,
+           cached.primaryColor == colors.primary,
+           cached.alignment == alignment,
+           cached.lineBreakMode == lineBreakMode,
+           cached.lineBreakStrategy == lineBreakStrategy {
+            return
+        }
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
         paragraph.lineBreakMode = lineBreakMode
         paragraph.lineBreakStrategy = lineBreakStrategy
-        let attributed = NSMutableAttributedString(string: stringValue, attributes: [
+        let attributed = NSMutableAttributedString(string: text, attributes: [
             .font: baseFont,
             .foregroundColor: baseColor,
             .paragraphStyle: paragraph,
         ])
-        let full = stringValue as NSString
+        let full = text as NSString
+        let emphasizedFont = Typography.system(size: baseFont.pointSize, weight: TypeScale.emphasis)
         for run in emphasizedRuns {
             let range = full.range(of: run)
             guard range.location != NSNotFound else { continue }
             attributed.addAttributes([
-                .font: Typography.system(size: baseFont.pointSize, weight: TypeScale.emphasis),
+                .font: emphasizedFont,
                 .foregroundColor: colors.primary,
             ], range: range)
         }
-        attributedStringValue = attributed
+        let snapshot = NSAttributedString(attributedString: attributed)
+        cachedStyledText = (text, baseFont, baseColor, colors.primary, alignment, lineBreakMode, lineBreakStrategy, snapshot)
+        attributedStringValue = snapshot
     }
 
     /// A wrapping label lays its lines out at the width it was given.
