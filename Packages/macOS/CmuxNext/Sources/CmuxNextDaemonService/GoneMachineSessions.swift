@@ -1,4 +1,5 @@
 import os
+public import CmuxNextDaemon
 
 /// Forgets the home registry's records of Cloud machines that are gone for good, and with each record the machine's
 /// sidebar section and placements (the home daemon's `forget-session` takes both in one call). Without it a deleted

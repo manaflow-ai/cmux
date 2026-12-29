@@ -28,6 +28,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Automations/AutomationsHostingVi
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Automations/AutomationsPageHost.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Automations/AutomationsPageView.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Automations/AutomationsPalette.swift
+Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/SignInButton+SwiftUI.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ConnectionChip.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogActionButton.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogButtonFace.swift
@@ -40,7 +41,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Motion/Motion+SwiftUI.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Motion/MotionInFlight.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/CmuxOverlayModifier.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/PopupCardColors.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/SignInButton+SwiftUI.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/StatusIndicator/ThemedSpinner+SwiftUI.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ThemeTokens+Unresolved.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ThemedField+SwiftUI.swift

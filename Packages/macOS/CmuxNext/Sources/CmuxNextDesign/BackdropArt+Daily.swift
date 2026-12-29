@@ -17,7 +17,7 @@ extension BackdropArt {
     /// zone's 1 AD local mean time, so outside UTC it turns off local midnight (London in summer time
     /// at 01:01:15), after ``nextDay(after:calendar:)`` re-picks the work. In UTC the count is the
     /// same as that ordinality, so each day keeps the work it always had there.
-    nonisolated static func dayNumber(of date: Date, calendar: Calendar) -> Int {
+    package nonisolated static func dayNumber(of date: Date, calendar: Calendar) -> Int {
         var local = Calendar(identifier: .gregorian)
         local.timeZone = calendar.timeZone
         var utc = Calendar(identifier: .gregorian)
@@ -35,7 +35,7 @@ extension BackdropArt {
     }
 
     /// The first of a fixed list of primes coprime to `count`: `wallpaper.dailyStride` in cmux-design-core.
-    nonisolated static func dailyStride(count: Int) -> Int {
+    package nonisolated static func dailyStride(count: Int) -> Int {
         DesignCore.value("wallpaper.dailyStride", ["count": count], as: Int.self, else: 1)
     }
 }

@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxNextDesign
 
 /// A background that changes through the day (`appearance.backgroundSchedule`): each entry's
 /// picture shows from its time until the next entry's. A time is a local clock time (`07:00`) or a

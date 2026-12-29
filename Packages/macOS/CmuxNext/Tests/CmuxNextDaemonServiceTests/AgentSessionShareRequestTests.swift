@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CmuxNextDaemon
+@testable import CmuxNextDaemonService
 
 /// The link share verbs as the daemon reads them (cmux-tui-core agent_session_shares.rs, whose
 /// params refuse unknown fields): snake_case fields, absent options left out.

@@ -23,7 +23,7 @@ public final class MainPaneCardView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
     override public func setFrameOrigin(_ newOrigin: NSPoint) {
         let changed = frame.origin != newOrigin
