@@ -427,3 +427,39 @@ fn gatekeeper_prewarm_runs_only_for_fresh_verified_copies_before_swap() {
     assert!(rejected.is_err());
     assert!(events.borrow().is_empty());
 }
+
+#[test]
+fn digest_of_matches_sha256_across_large_multi_part_files_and_search_apps_dedups() {
+    use sha2::{Digest, Sha256};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("Test Helper.app");
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    std::fs::create_dir_all(app.join("Contents/_CodeSignature")).unwrap();
+    let exe = vec![0xab_u8; 100 * 1024 + 13];
+    let seal = b"<plist>seal</plist>";
+    let info = b"<plist>info</plist>";
+    std::fs::write(app.join("Contents/MacOS/helper"), &exe).unwrap();
+    std::fs::write(app.join("Contents/_CodeSignature/CodeResources"), seal).unwrap();
+    std::fs::write(app.join("Contents/Info.plist"), info).unwrap();
+
+    let parts = digest_parts("helper");
+    let got = digest_of(&app, &parts).unwrap();
+    let mut expected = Sha256::new();
+    expected.update(&exe);
+    expected.update(seal);
+    expected.update(info);
+    assert_eq!(got, format!("{:x}", expected.finalize()));
+
+    let apps = search_apps(
+        Path::new("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux"),
+        &INSTALLED_APPS,
+    );
+    assert_eq!(
+        apps,
+        vec![
+            PathBuf::from("/Applications/cmux NIGHTLY.app"),
+            PathBuf::from("/Applications/cmux.app"),
+        ]
+    );
+}
