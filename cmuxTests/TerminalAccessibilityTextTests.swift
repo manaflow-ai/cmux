@@ -1,4 +1,6 @@
 import AppKit
+import CmuxTerminal
+import CmuxTerminalCore
 import Foundation
 import GhosttyKit
 import Testing
@@ -266,6 +268,36 @@ struct TerminalAccessibilityTextTests {
         try #require(text.screenDidChange { screen + "words" })
         let later = try pasteKey(sourcePID: 1)
         #expect(text.beginInput(paste: later) == nil)
+    }
+
+    @Test("A paste already in the event queue when the client reads back is independent")
+    func pasteBeforeReadback() throws {
+        let earlier = try pasteKey(sourcePID: 1)
+        let text = model(vending: [screen])
+        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
+        _ = text.value(now: earlier.timestamp + 1) { screen }
+        #expect(text.beginInput(paste: earlier) == nil)
+    }
+
+    @Test("A middle click interrupts verification before the clipboard queue drains")
+    func queuedMiddleClick() throws {
+        let view = GhosttyNSView(frame: .zero)
+        let text = view.terminalAccessibilityText
+        _ = text.value { screen }
+        text.insert("words", on: surface, for: view, send: { $0?.accept("words") })
+        _ = text.value { screen }
+        let mouse = try #require(CGEvent(
+            mouseEventSource: nil, mouseType: .otherMouseDown, mouseCursorPosition: .zero, mouseButton: .center
+        ))
+        let click = try #require(NSEvent(cgEvent: mouse))
+        try #require(click.buttonNumber == 2)
+        let epoch = view.terminalSurface?.runtimeSurfaceGeneration ?? .max
+        view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
+        defer { view.cancelClipboardRead(1, currentEpoch: epoch, deferredInputDisposition: .discard) }
+        try #require(view.hasClipboardInputDeferral)
+        view.otherMouseDown(with: click)
+        let retry = try pasteKey(sourcePID: 1)
+        #expect(text.beginInput(paste: retry) == nil)
     }
 
     @Test("A new screen observation cannot renew an earlier verification")

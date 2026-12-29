@@ -43,13 +43,13 @@ extension TerminalPlainTextPasteStartupTests {
         defer { fixture.close() }
         try await fixture.waitUntilReady()
         let view = fixture.view
-        let key = try dictationRetry(in: fixture.window)
         let before = try #require(view.accessibilityValue() as? String)
         let surface = try #require(TerminalClipboardRequestSurfaceIdentity(terminalSurface: fixture.surface))
         let epoch = fixture.surface.runtimeSurfaceGeneration
         view.terminalClipboardInputSequencer.beginRequest(id: 1, epoch: epoch)
         view.setAccessibilitySelectedText(words)
         try #require(view.accessibilityValue() as? String == before)
+        let key = try dictationRetry(in: fixture.window)
         let retry = try #require(view.terminalAccessibilityText.beginInput(paste: key))
         #expect(retry.delivery == nil)
         if deliver {
@@ -71,8 +71,6 @@ extension TerminalPlainTextPasteStartupTests {
         defer { fixture.close() }
         try await fixture.waitUntilReady()
         try #require(fixture.window.makeFirstResponder(fixture.view))
-        let retry = try dictationRetry(in: fixture.window)
-
         // The raw receiver never echoes. A client verifying its AX write
         // immediately sees the old screen and retries with Cmd+V (#21815).
         let generation = fixture.surface.clipboardReadGeneration
@@ -118,6 +116,7 @@ extension TerminalPlainTextPasteStartupTests {
         }
         if scenario == .interveningText { fixture.view.insertText(" / ") }
         if scenario == .socketAfterWrite { try #require(fixture.surface.sendInputResult(" / ") == .sent) }
+        let retry = try dictationRetry(in: fixture.window)
         if scenario == .range {
             try #require(fixture.view.performKeyEquivalent(with: retry))
         } else if scenario == .queuedPasteKey {
@@ -155,11 +154,11 @@ extension TerminalPlainTextPasteStartupTests {
         try await fixture.waitUntilReady()
         let view = fixture.view
         try #require(fixture.window.makeFirstResponder(view))
-        let retry = try dictationRetry(in: fixture.window)
         let generation = fixture.surface.clipboardReadGeneration
         let before = try #require(view.accessibilityValue() as? String)
         view.setAccessibilitySelectedText(raw)
         try #require(view.accessibilityValue() as? String == before)
+        let retry = try dictationRetry(in: fixture.window)
         try #require(view.performKeyEquivalentAfterMenuMiss(with: retry))
 
         // A second block ends the receiver's next record. A duplicate would
