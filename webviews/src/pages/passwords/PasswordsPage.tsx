@@ -43,6 +43,7 @@ import {
 import type { PasswordsStore } from "./store";
 import type { PasswordException, SavedPasskey, SavedPassword } from "./types";
 import { intl } from "../../ui/intl";
+import { insertSortedUnique } from "../../ui/virtualRange";
 
 /** Item heights before the first of their kind is measured (styles.css): a site's header carries its
  *  group's 4 px above, its last login the 4 px below. */
@@ -163,15 +164,25 @@ export function PasswordsPage({ store, strings }: { store: PasswordsStore; strin
   // that holds a tab stop (where Tab and Shift-Tab enter the list) and the focused one's neighbours
   // (where they leave it), however far the list scrolled. The browser scrolls the row Tab reached into
   // view and the window follows.
-  const kept = (list: Windowed<unknown>, ...keys: (string | undefined)[]) => {
-    const indexes = [list.firstStop, list.lastStop];
-    for (const key of keys) {
-      const index = key === undefined ? undefined : list.place.get(key);
-      if (index === undefined) continue;
+  const kept = (list: Windowed<unknown>, primaryKey: string | undefined, secondaryKey?: string) => {
+    const indexes: number[] = [];
+    if (list.firstStop >= 0) indexes.push(list.firstStop);
+    if (list.lastStop >= 0 && list.lastStop !== list.firstStop) indexes.push(list.lastStop);
+    const pushKey = (key: string | undefined) => {
+      if (key === undefined) return;
+      const index = list.place.get(key);
+      if (index === undefined || index < 0) return;
       indexes.push(index);
-      if (key === focused) indexes.push(neighbourStop(list, index, -1), neighbourStop(list, index, 1));
-    }
-    return indexes.filter((index) => index >= 0);
+      if (key === focused) {
+        const prev = neighbourStop(list, index, -1);
+        if (prev >= 0) indexes.push(prev);
+        const next = neighbourStop(list, index, 1);
+        if (next >= 0) indexes.push(next);
+      }
+    };
+    pushKey(primaryKey);
+    if (secondaryKey !== undefined && secondaryKey !== primaryKey) pushKey(secondaryKey);
+    return indexes;
   };
 
   const notice = snap.notice && (
@@ -458,11 +469,7 @@ function WindowedList<T>({ scroller, list, size, kept, item }: WindowedListProps
     scrollMargin: margin,
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const index of kept)
-        if (!indexes.includes(index)) {
-          indexes.push(index);
-          indexes.sort((a, b) => a - b);
-        }
+      for (let i = 0; i < kept.length; i += 1) insertSortedUnique(indexes, kept[i]!);
       return indexes;
     },
   });
@@ -598,7 +605,7 @@ const LoginRow = memo(function LoginRow({
         <span className="pw-meta">
           {row.last_used == null
             ? t("passwords.page.neverUsed")
-            : strings.format("passwords.page.lastUsed", dateFormat(strings.language).format(new Date(row.last_used)))}
+            : strings.format("passwords.page.lastUsed", dateFormat(strings.language).format(row.last_used))}
         </span>
         <span className="pw-actions">
           <RowButton icon="reveal" label={t("passwords.page.reveal")} onClick={() => onReveal(row)} />
