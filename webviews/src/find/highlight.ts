@@ -547,7 +547,15 @@ export function installFindHighlightPainter(options: PainterOptions): FindHighli
       if (frame != null) {
         cancelAnimationFrame(frame);
         frame = null;
-        if (getSnapshot().query !== "") pendingPaint = true;
+        if (getSnapshot().query === "") {
+          pendingPaint = false;
+          if (hasPainted) {
+            clearHighlights();
+            hasPainted = false;
+          }
+        } else {
+          pendingPaint = true;
+        }
       }
       return;
     }

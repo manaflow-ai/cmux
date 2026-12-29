@@ -155,6 +155,20 @@ test("installFindHighlightPainter defers repaints while hidden, clears empty que
   painter.repaint();
   expect(raf.scheduledCount).toBe(scheduledBeforeClear);
   expect(highlights.has(FIND_HIGHLIGHT_NAME)).toBe(false);
+
+  // Clearing query while visible and hiding before the queued frame runs still clears highlights.
+  setDocHidden(doc, false);
+  snapshot = { query: "hello", active: null, activeItemSpan: null };
+  painter.repaint();
+  raf.flush();
+  expect(highlights.has(FIND_HIGHLIGHT_NAME)).toBe(true);
+
+  snapshot = { query: "", active: null, activeItemSpan: null };
+  painter.repaint();
+  expect(raf.pendingSize).toBe(1);
+  setDocHidden(doc, true);
+  expect(raf.pendingSize).toBe(0);
+  expect(highlights.has(FIND_HIGHLIGHT_NAME)).toBe(false);
 });
 
 test("reportHostGlass defers hidden measurement/rAF ticks, reconciles on show, and withdraws removed surfaces immediately", async () => {
