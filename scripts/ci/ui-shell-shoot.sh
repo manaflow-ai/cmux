@@ -268,7 +268,7 @@ if [ "$mode" = build ] && [ "$gallery" = 0 ] && [ -f "$script_dir/reuse_package_
   # Prototypes/UiLayerHost. Probe local prismd L1 AC before binary artifact prefetch and swift build.
   # Strip slot-dependent scheduling/cache flags (`--jobs N`, `--skip-update`) from the key so warm
   # and cold slots with different CPU budgets share the same compile-verdict cache entry.
-  ui_prism_filter="$(python3 -I - "${products[*]-}" ${swift_build_args[@]+"${swift_build_args[@]}"} <<'PY' 2>/dev/null || true
+  ui_prism_filter="$(python3 -I -B - "${products[*]-}" ${swift_build_args[@]+"${swift_build_args[@]}"} <<'PY' 2>/dev/null || true
 import hashlib, sys
 prods = sys.argv[1]
 raw_args = sys.argv[2:]
@@ -291,7 +291,7 @@ PY
   if [ -n "$ui_prism_filter" ]; then
     ui_prism_state="$(mktemp -t ui-shell-prism-state.XXXXXX)"
     ui_prism_hits="$(mktemp -t ui-shell-prism-hits.XXXXXX)"
-    CMUX_CI_DISPLAY_ROUTED=0 python3 -I "$script_dir/reuse_package_results.py" \
+    CMUX_CI_DISPLAY_ROUTED=0 python3 -I -B "$script_dir/reuse_package_results.py" \
       --repo "$repo" --package Prototypes/UiLayerHost \
       --state "$ui_prism_state" --hits-out "$ui_prism_hits" \
       --filter "$ui_prism_filter" \
@@ -348,7 +348,7 @@ link_package_frameworks "$bin_dir"
 
 if [ "$mode" = build ] && [ "$gallery" = 0 ]; then
   if [ -n "$ui_prism_state" ] && [ -s "$ui_prism_state" ] && [ -n "$ui_prism_filter" ] && [ -f "$script_dir/reuse_package_results.py" ]; then
-    CMUX_CI_DISPLAY_ROUTED=0 python3 -I "$script_dir/reuse_package_results.py" \
+    CMUX_CI_DISPLAY_ROUTED=0 python3 -I -B "$script_dir/reuse_package_results.py" \
       --repo "$repo" --state "$ui_prism_state" --suite-record "$ui_prism_filter" >/dev/null 2>&1 || true
   fi
   [ -z "$ui_prism_state" ] || rm -f "$ui_prism_state"

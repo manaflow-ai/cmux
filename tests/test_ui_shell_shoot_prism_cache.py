@@ -166,9 +166,21 @@ class UiShellShootPrismCacheTests(unittest.TestCase):
             dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
             dst.chmod(0o755)
         (repo / "docs" / "note.md").write_text("v1\n", encoding="utf-8")
-        (repo / ".gitignore").write_text(".build/\n", encoding="utf-8")
+        (repo / ".gitignore").write_text(".build/\n__pycache__/\n*.pyc\n", encoding="utf-8")
         _git(repo, "init", "-q")
         _commit(repo, "init")
+
+    def test_overlay_digest_ignores_untracked_pycache_even_without_gitignore(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="uish-pyc-") as td:
+            repo = Path(td) / "repo"
+            self._init_swift_repo(repo)
+            (repo / ".gitignore").write_text(".build/\n", encoding="utf-8")
+            _commit(repo, "strip pycache gitignore")
+            self.assertEqual(rpr._prism_repo_overlay_digest(repo), "")
+            pyc = repo / "scripts" / "ci" / "__pycache__" / "ci_process_tree.cpython-312.pyc"
+            pyc.parent.mkdir(parents=True, exist_ok=True)
+            pyc.write_bytes(b"\x00\x01bytecode")
+            self.assertEqual(rpr._prism_repo_overlay_digest(repo), "")
 
     def test_local_swiftpm_closure_key_tracks_transitive_deps_and_fails_closed_on_escape(self) -> None:
         with tempfile.TemporaryDirectory(dir="/tmp", prefix="uish-clos-") as td:

@@ -1537,7 +1537,11 @@ def _prism_overlay_digest(repo: Path) -> str:
     if listed.returncode != 0 or deleted.returncode != 0 or untracked.returncode != 0:
         return ""
     h = hashlib.sha256()
-    raw_rels = sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+    untracked_rels = [
+        rel for rel in filter(None, untracked.stdout.split("\0"))
+        if "__pycache__" not in rel.rstrip("/").split("/") and not rel.endswith((".pyc", ".pyo"))
+    ]
+    raw_rels = sorted(set(filter(None, listed.stdout.split("\0"))) | set(untracked_rels))
     del_rels = sorted(set(filter(None, deleted.stdout.split("\0"))))
     for rel in raw_rels:
         p = repo / rel

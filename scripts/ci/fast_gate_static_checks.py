@@ -1563,7 +1563,11 @@ def _overlay_digest(repo: Path) -> str:
                                 *OVERLAY_ROOTS], capture_output=True, text=True)
     if listed.returncode != 0 or deleted.returncode != 0 or untracked.returncode != 0:
         return ""
-    raw_rels = sorted(set(filter(None, (listed.stdout + untracked.stdout).split("\0"))))
+    untracked_rels = [
+        rel for rel in filter(None, untracked.stdout.split("\0"))
+        if "__pycache__" not in rel.rstrip("/").split("/") and not rel.endswith((".pyc", ".pyo"))
+    ]
+    raw_rels = sorted(set(filter(None, listed.stdout.split("\0"))) | set(untracked_rels))
     del_rels = sorted(set(filter(None, deleted.stdout.split("\0"))))
     rels: list[str] = []
     for rel in raw_rels:
