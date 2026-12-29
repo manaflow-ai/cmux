@@ -530,6 +530,21 @@ const PARKED_DOCK_STYLE = {
   pointerEvents: "none",
 } as const satisfies React.CSSProperties;
 
+export function openStatusIslandSession(
+  sessionId: string,
+  currentSessionId: string | undefined,
+  openOther: (sessionId: string) => void,
+  doc: Document = document,
+): void {
+  if (sessionId === currentSessionId) {
+    if (isPageHidden(doc)) return;
+    const failures = doc.querySelectorAll(".cv-turn-error__cause");
+    failures[failures.length - 1]?.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  openOther(sessionId);
+}
+
 export function drawPaneBody({
   held,
   knowsWhatItIs,
@@ -890,15 +905,12 @@ export function drawPaneBody({
               // The chat on screen: its failure is right here, at the foot of the transcript. Another
               // chat opens beside this one (`chat.asks.open`), which the host does only for a chat on
               // this Mac's acpmux and never from New Tab: there the card offers no Open Chat.
-              openSession: (sessionId) => {
-                if (sessionId === snapshot.sessionId) {
-                  if (isPageHidden(document)) return;
-                  const failures = document.querySelectorAll(".cv-turn-error__cause");
-                  failures[failures.length - 1]?.scrollIntoView({ block: "nearest" });
-                  return;
-                }
-                void callNative("chat.asks.open", { sessionId }).catch(() => undefined);
-              },
+              openSession: (sessionId) =>
+                openStatusIslandSession(
+                  sessionId,
+                  snapshot.sessionId,
+                  (targetId) => void callNative("chat.asks.open", { sessionId: targetId }).catch(() => undefined),
+                ),
               canOpen: (sessionId) =>
                 !showNewTab &&
                 (sessionId === snapshot.sessionId ||

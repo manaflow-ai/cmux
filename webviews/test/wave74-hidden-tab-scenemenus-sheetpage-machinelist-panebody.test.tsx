@@ -2,7 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
+import { openStatusIslandSession } from "../src/agent-session/acpmux/pane/PaneBody";
 import { SceneContextMenu } from "../src/apps/scene/sceneMenus";
+import { useFocusScroll } from "../src/pages/changelog/SheetPage";
+import type { ChangelogFocus } from "../src/pages/changelog/store";
 import { MachineList } from "../src/pages/cloud/MachineList";
 import { createStrings } from "../src/pages/shared/i18n";
 import cloudStrings from "../src/pages/cloud/generated/strings.json";
@@ -145,7 +148,7 @@ describe("Wave 74 hidden-tab guards", () => {
     expect(wrap.hasAttribute("data-popup-open")).toBe(false);
   });
 
-  test("MachineList skips scrollIntoView on selection while hidden", async () => {
+  test("MachineList skips scrollIntoView on selection while hidden and scrolls when visible", async () => {
     const doc = installDom();
     const host = doc.createElement("div");
     doc.body.appendChild(host);
@@ -169,7 +172,7 @@ describe("Wave 74 hidden-tab guards", () => {
         root!.render(
           <MachineList
             rows={rows}
-            layout="list"
+            layout="rows"
             selection="m1"
             strings={strings}
             onSelect={() => {}}
@@ -180,8 +183,127 @@ describe("Wave 74 hidden-tab guards", () => {
         );
       });
       expect(scrolls).toBe(0);
+
+      setHidden(doc, false);
+      await act(async () => {
+        root!.render(
+          <MachineList
+            rows={rows}
+            layout="rows"
+            selection="m2"
+            strings={strings}
+            onSelect={() => {}}
+            onOpen={() => {}}
+            onPause={() => {}}
+            onResume={() => {}}
+          />,
+        );
+      });
+      expect(scrolls).toBe(1);
     } finally {
       doc.defaultView!.HTMLElement.prototype.scrollIntoView = origScroll;
     }
+  });
+
+  test("SheetPage useFocusScroll defers scroll/mark until visible once and cleans up on focus change or unmount", async () => {
+    const doc = installDom();
+    const host = doc.createElement("div");
+    doc.body.appendChild(host);
+    root = createRoot(host);
+
+    const scrolled: string[] = [];
+
+    function Harness({ focus }: { focus: ChangelogFocus | undefined }) {
+      const main = useFocusScroll(focus, true, false, []);
+      return (
+        <main ref={main}>
+          <div className="cls-row" data-entry="first change" />
+          <div className="cls-row" data-entry="second change" />
+        </main>
+      );
+    }
+
+    const origScroll = doc.defaultView!.HTMLElement.prototype.scrollIntoView;
+    doc.defaultView!.HTMLElement.prototype.scrollIntoView = function () {
+      scrolled.push((this as HTMLElement).dataset.entry ?? "");
+    };
+
+    try {
+      setHidden(doc, true);
+      await act(async () => {
+        root!.render(<Harness focus={{ entry: "First change" }} />);
+      });
+      const firstRow = host.querySelector<HTMLElement>('[data-entry="first change"]')!;
+      const secondRow = host.querySelector<HTMLElement>('[data-entry="second change"]')!;
+      expect(scrolled).toEqual([]);
+      expect(firstRow.hasAttribute("data-focus")).toBe(false);
+
+      // Focus changes while still hidden: prior listener cleans up and only the latest target reveals.
+      await act(async () => {
+        root!.render(<Harness focus={{ entry: "Second change" }} />);
+      });
+      expect(scrolled).toEqual([]);
+
+      await act(async () => {
+        dispatchVisibility(doc, false);
+      });
+      expect(scrolled).toEqual(["second change"]);
+      expect(firstRow.hasAttribute("data-focus")).toBe(false);
+      expect(secondRow.hasAttribute("data-focus")).toBe(true);
+
+      // Repeated visibility cycles do not re-scroll an already handled focus.
+      await act(async () => {
+        dispatchVisibility(doc, true);
+        dispatchVisibility(doc, false);
+      });
+      expect(scrolled).toEqual(["second change"]);
+
+      // Unmounting while hidden cleans up the pending visibility listener cleanly.
+      setHidden(doc, true);
+      await act(async () => {
+        root!.render(<Harness focus={{ entry: "First change", n: 2 }} />);
+      });
+      await act(async () => {
+        root!.unmount();
+      });
+      root = undefined;
+      await act(async () => {
+        dispatchVisibility(doc, false);
+      });
+      expect(scrolled).toEqual(["second change"]);
+    } finally {
+      doc.defaultView!.HTMLElement.prototype.scrollIntoView = origScroll;
+    }
+  });
+
+  test("PaneBody openStatusIslandSession skips error scroll while hidden, scrolls latest when visible, and opens other sessions", () => {
+    const doc = installDom();
+    const first = doc.createElement("div");
+    first.className = "cv-turn-error__cause";
+    const latest = doc.createElement("div");
+    latest.className = "cv-turn-error__cause";
+    doc.body.append(first, latest);
+
+    const scrolled: HTMLElement[] = [];
+    first.scrollIntoView = () => scrolled.push(first);
+    latest.scrollIntoView = () => scrolled.push(latest);
+
+    const opened: string[] = [];
+    const openOther = (id: string) => opened.push(id);
+
+    setHidden(doc, true);
+    openStatusIslandSession("s1", "s1", openOther, doc);
+    expect(scrolled).toEqual([]);
+    expect(opened).toEqual([]);
+
+    setHidden(doc, false);
+    openStatusIslandSession("s1", "s1", openOther, doc);
+    expect(scrolled).toEqual([latest]);
+    expect(opened).toEqual([]);
+
+    setHidden(doc, true);
+    openStatusIslandSession("s2", "s1", openOther, doc);
+    expect(scrolled).toEqual([latest]);
+    expect(opened).toEqual(["s2"]);
   });
 });

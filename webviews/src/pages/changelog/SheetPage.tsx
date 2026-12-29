@@ -488,7 +488,12 @@ export function focusReady(s: ChangelogSnapshot): boolean {
     (where the area is looked for) are drawn, which a long list does a render after it mounts. Smooth
     unless the page's motion gate or the system asks for less motion. Other renders scroll
     nothing. */
-function useFocusScroll(focus: ChangelogFocus | undefined, ready: boolean, listed: boolean, pinned: readonly number[]) {
+export function useFocusScroll(
+  focus: ChangelogFocus | undefined,
+  ready: boolean,
+  listed: boolean,
+  pinned: readonly number[],
+) {
   const main = useRef<HTMLElement>(null);
   const handled = useRef<string>(undefined);
   const mark = useRef<{ el: HTMLElement; timer: ReturnType<typeof setTimeout> }>(undefined);
