@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { act, useRef } from "react";
+import { act, useRef, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AcpmuxRow, AcpmuxSnapshot, PlacedLayout } from "../src/agent-session/acpmux/model";
 import {
@@ -11,7 +11,6 @@ import {
 import { VirtualListAdapter } from "../src/agent-session/acpmux/list/virtualAdapter";
 import { useListFind } from "../src/agent-session/acpmux/list/useListReveal";
 import { SessionInfoPresence } from "../src/agent-session/acpmux/session-info/SessionInfoPresence";
-import type { SessionInfoLists } from "../src/agent-session/acpmux/session-info/useSessionInfoLists";
 import { FIND_ACTIVE_HIGHLIGHT } from "../src/agent-session/acpmux/conversation/chatFind";
 
 describe("Wave 66 hidden-tab guards", () => {
@@ -414,7 +413,7 @@ describe("Wave 66 hidden-tab guards", () => {
         toJSON: () => ({}),
       }) as DOMRect;
 
-    const emptyLists: SessionInfoLists = {
+    const emptyLists: ComponentProps<typeof SessionInfoPresence>["lists"] = {
       summary: null,
       made: [],
       links: [],
@@ -428,7 +427,7 @@ describe("Wave 66 hidden-tab guards", () => {
       toolCalls: [],
       rows: [],
       rowCount: 1,
-    } as unknown as SessionInfoLists;
+    } as unknown as ComponentProps<typeof SessionInfoPresence>["lists"];
     const snapshot = {
       type: "snapshot",
       protocolVersion: 1,
