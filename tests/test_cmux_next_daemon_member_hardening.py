@@ -167,6 +167,46 @@ print("test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered ou
             self.assertEqual(got2["TMPDIR"], str(fallback))
             self.assertEqual(got2["RUST_TEST_THREADS"], "5")
 
+    def test_acpmux_test_shards_indexed_matches_inline_path_inner_and_mod(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "acpmux_test_shards", CI / "acpmux-test-shards.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            (src / "hub").mkdir(parents=True)
+            (src / "cli").mkdir(parents=True)
+            (src / "misc").mkdir(parents=True)
+            # Inline gate
+            (src / "misc" / "inline.rs").write_text(
+                "#[cfg(all(test, acpmux_tests_server))]\nmod tests {\n  fn cmux_next_inline() {}\n}\n",
+                encoding="utf-8",
+            )
+            # #[path = "..."] gate
+            (src / "lib.rs").write_text(
+                '#[cfg(all(test, acpmux_tests_hub))]\n#[path = "misc/path_target.rs"]\nmod pt;\n',
+                encoding="utf-8",
+            )
+            (src / "misc" / "path_target.rs").write_text("fn cmux_next_via_path() {}\n", encoding="utf-8")
+            # Inner #![cfg(...)]
+            (src / "misc" / "inner.rs").write_text(
+                "#![cfg(acpmux_tests_cli)]\nfn cmux_next_inner() {}\n", encoding="utf-8"
+            )
+            # Place fallback under hub/
+            (src / "hub" / "plain.rs").write_text("fn cmux_next_place() {}\n", encoding="utf-8")
+
+            texts = mod.read_tree(src)
+            idx = mod._build_path_index(texts)
+            self.assertEqual(mod.shards_for(src, "cmux_next_inline", texts, _path_index=idx), {"server"})
+            self.assertEqual(mod.shards_for(src, "cmux_next_via_path", texts, _path_index=idx), {"hub"})
+            self.assertEqual(mod.shards_for(src, "cmux_next_inner", texts, _path_index=idx), {"cli"})
+            self.assertEqual(mod.shards_for(src, "cmux_next_place", texts, _path_index=idx), {"hub"})
+            self.assertEqual(mod.shards_for(src, "cmux_next_", texts, _path_index=idx), {"server", "hub", "cli"})
+            self.assertEqual(mod.shards_for(src, "no_such_test", texts, _path_index=idx), set())
+
 
 if __name__ == "__main__":
     unittest.main()
