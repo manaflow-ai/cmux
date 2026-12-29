@@ -24,7 +24,12 @@ export const CLOUD_V2_SIZE_OPTION = "cloud_machine_size";
 export const CLOUD_V2_EFFORT_OPTION = "effort";
 
 /// The agents a Cloud v2 machine runs; any other Cloud pick starts the bridge's default.
-const CLOUD_V2_AGENTS = ["claude", "codex"];
+const isCloudV2Agent = (name: string): boolean => name === "claude" || name === "codex";
+const LOOPBACK_REPO_RE =
+  /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?=$|[^\w./-])/g;
+const TERMINAL_HOME_RE = /^(?:\/home\/[^/]+|\/root|\/Users\/[^/]+|~)$/;
+const TERMINAL_CHATS_RE = /\/chats\/[^/]+$/;
+const HTTP_URL_RE = /^https?:\/\//i;
 /// Every agent id the bridge may put before a model id (cloud-ts/apps/cmux-bridge/src/bridge.ts `AGENTS`): the
 /// chat's own list never shows another's ("Gemini CLI default" in a Claude chat's list, 2026-12-06).
 const CLOUD_V2_LISTED_AGENTS = new Set([
@@ -43,14 +48,23 @@ const CLOUD_V2_LISTED_AGENTS = new Set([
 
 /// Whether Cloud v2 is on: acpmux's catalog lists the bridge harness.
 export function cloudV2On(catalog: readonly { id: string }[] | undefined): boolean {
-  return catalog?.some((entry) => entry.id === CLOUD_V2_HARNESS) ?? false;
+  if (!catalog) return false;
+  for (let i = 0; i < catalog.length; i += 1) {
+    if (catalog[i]!.id === CLOUD_V2_HARNESS) return true;
+  }
+  return false;
 }
 
 /// The bridge's model id for a Cloud pick: `<agent>/<model>`, the agent alone (`<agent>/default`) when the pick
 /// names no model. The bridge reads the agent from it, so the machine runs what the chips show. A pick of an agent
 /// Cloud v2 does not run names nothing: the bridge's default starts.
 export function cloudV2Model(harness: string | undefined, family: string | undefined, model: string | undefined) {
-  const agent = [family, harness].find((name) => name !== undefined && CLOUD_V2_AGENTS.includes(name));
+  const agent =
+    family !== undefined && isCloudV2Agent(family)
+      ? family
+      : harness !== undefined && isCloudV2Agent(harness)
+        ? harness
+        : undefined;
   return agent ? `${agent}/${model || "default"}` : undefined;
 }
 
@@ -180,10 +194,8 @@ const RETRYABLE_REFUSALS: ReadonlySet<string> = new Set([
 /// A Cloud machine clones through its own loopback proxy (`http://127.0.0.1:<port>/<owner>/<name>`), and git's
 /// failure names that remote. The person asked for the GitHub repository: the words name it.
 export function cloudV2RepositoryWords(words: string): string {
-  return words.replace(
-    /https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/?(?=$|[^\w./-])/g,
-    "github.com/$1",
-  );
+  if (!words.includes("://")) return words;
+  return words.replace(LOOPBACK_REPO_RE, "github.com/$1");
 }
 
 /// The refusal as `cloud.startChat` would answer it (cloudRun.ts CloudStartAnswer): the page's card reads the code
@@ -257,10 +269,12 @@ function machineSize(value: unknown): CloudV2Size | undefined {
   const from = value as Record<string, unknown> | null | undefined;
   if (!from || typeof from !== "object" || typeof from.id !== "string" || !from.id) return undefined;
   const size: CloudV2Size = { id: from.id };
-  for (const key of ["vcpu", "memGiB", "diskGiB"] as const) {
-    const n = from[key];
-    if (typeof n === "number" && Number.isInteger(n) && n > 0) size[key] = n;
-  }
+  const vcpu = from.vcpu;
+  if (typeof vcpu === "number" && Number.isInteger(vcpu) && vcpu > 0) size.vcpu = vcpu;
+  const memGiB = from.memGiB;
+  if (typeof memGiB === "number" && Number.isInteger(memGiB) && memGiB > 0) size.memGiB = memGiB;
+  const diskGiB = from.diskGiB;
+  if (typeof diskGiB === "number" && Number.isInteger(diskGiB) && diskGiB > 0) size.diskGiB = diskGiB;
   return size;
 }
 
@@ -290,20 +304,34 @@ export function cloudV2Machine(
   if (!isCloudV2Chat(summary)) return undefined;
   const meta = summary?.cloudV2;
   const size = meta?.size;
-  const record = meta?.machineId ? listed.find((machine) => machine.id === meta.machineId) : undefined;
+  let record: CloudMachine | undefined;
+  const machineId = meta?.machineId;
+  if (machineId) {
+    for (let i = 0; i < listed.length; i += 1) {
+      if (listed[i]!.id === machineId) {
+        record = listed[i];
+        break;
+      }
+    }
+  }
   const key = size ? (CLOUD_V2_SIZE_KEYS as Record<string, StringKey | undefined>)[size.id] : undefined;
-  const specs = {
-    ...(size?.vcpu ? { cpu: size.vcpu } : {}),
-    ...(size?.memGiB ? { memoryMb: size.memGiB * 1024 } : {}),
-    ...(size?.diskGiB ? { diskMb: size.diskGiB * 1024 } : {}),
-  };
-  const recordSize = record?.size && Object.keys(record.size).length > 0 ? record.size : undefined;
-  return {
-    id: meta?.machineId ?? meta?.threadId ?? "",
+  let resolvedSize: CloudMachine["size"] | undefined;
+  if (size && (size.vcpu || size.memGiB || size.diskGiB)) {
+    const specs: NonNullable<CloudMachine["size"]> = {};
+    if (size.vcpu) specs.cpu = size.vcpu;
+    if (size.memGiB) specs.memoryMb = size.memGiB * 1024;
+    if (size.diskGiB) specs.diskMb = size.diskGiB * 1024;
+    resolvedSize = specs;
+  } else if (record?.size && Object.keys(record.size).length > 0) {
+    resolvedSize = record.size;
+  }
+  const out: CloudMachine = {
+    id: machineId ?? meta?.threadId ?? "",
     name: record?.name || (key ? t(key) : (size?.id ?? fallback)),
     stage: cloudV2Stage(meta, record?.stage),
-    ...(Object.keys(specs).length > 0 ? { size: specs } : recordSize ? { size: recordSize } : {}),
   };
+  if (resolvedSize) out.size = resolvedSize;
+  return out;
 }
 
 /// The start stages that come after the machine is up (bridge.ts `stage`, protocol StartStage): a thread in one of
@@ -443,14 +471,16 @@ export function cloudV2Summary<
 >(summary: S | undefined, label: string): S | undefined {
   if (!summary || !isCloudV2Chat(summary)) return summary;
   const agent = cloudV2Agent(summary.model);
-  const family = agent && summary.family !== agent ? { family: agent } : {};
-  if (summary.hostKind === "cloud" && summary.host && !("family" in family)) return summary;
-  return {
+  const needsFamily = agent !== undefined && summary.family !== agent;
+  const alreadyCloudHost = summary.hostKind === "cloud" && Boolean(summary.host);
+  if (alreadyCloudHost && !needsFamily) return summary;
+  const next: S = {
     ...summary,
     hostKind: "cloud",
-    host: summary.hostKind === "cloud" && summary.host ? summary.host : label,
-    ...family,
+    host: alreadyCloudHost ? summary.host : label,
   };
+  if (needsFamily) next.family = agent;
+  return next;
 }
 
 const shownEntries = new WeakMap<object, { label: string; shown: object }>();
@@ -467,15 +497,25 @@ export function cloudV2Sessions<
     family?: string;
   },
 >(entries: readonly E[], label: string): readonly E[] {
-  if (!entries.some(isCloudV2Chat)) return entries;
-  return entries.map((entry) => {
-    if (!isCloudV2Chat(entry)) return entry;
+  const len = entries.length;
+  let out: E[] | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const entry = entries[i]!;
+    if (!isCloudV2Chat(entry)) {
+      if (out) out.push(entry);
+      continue;
+    }
+    if (!out) out = entries.slice(0, i);
     const kept = shownEntries.get(entry);
-    if (kept && kept.label === label) return kept.shown as E;
-    const shown = cloudV2Summary(entry, label) ?? entry;
-    shownEntries.set(entry, { label, shown });
-    return shown;
-  });
+    if (kept && kept.label === label) {
+      out.push(kept.shown as E);
+    } else {
+      const shown = cloudV2Summary(entry, label) ?? entry;
+      shownEntries.set(entry, { label, shown });
+      out.push(shown);
+    }
+  }
+  return out ?? entries;
 }
 
 /// The brand icon a v2 chat should carry in this computer's acpmux (`_acpmux/rename` `newIcon`): its agent's mark,
@@ -491,8 +531,11 @@ export function cloudV2Icon(
 
 /// The agent a v2 chat runs, from its model id (`claude/claude-opus-5-5` is `claude`); none for any other id.
 export function cloudV2Agent(model: string | undefined): string | undefined {
-  const head = model?.split("/")[0];
-  return head && model !== head && CLOUD_V2_AGENTS.includes(head) ? head : undefined;
+  if (!model) return undefined;
+  const slash = model.indexOf("/");
+  if (slash <= 0) return undefined;
+  const head = model.slice(0, slash);
+  return isCloudV2Agent(head) ? head : undefined;
 }
 
 /// A v2 model's name as people say it, from the agent's own model rows (`rows`: the model catalog's rows for that
@@ -594,12 +637,25 @@ export function rememberCloudV2Model(model: string | undefined): void {
 /// in a Claude chat's list, 2026-12-05). The same list while the agent is unknown.
 export function cloudV2OwnModels<M extends { id: string }>(models: readonly M[], agent: string | undefined): M[] {
   if (!agent) return models as M[];
-  const own = models.filter((model) => {
-    const head = model.id.split("/")[0]!;
+  const len = models.length;
+  let own: M[] | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const model = models[i]!;
+    const id = model.id;
+    const slash = id.indexOf("/");
     // A bare id, or one whose head names no agent, is the chat's own (a configured list).
-    return head === model.id || !CLOUD_V2_LISTED_AGENTS.has(head) || head === agent;
-  });
-  return own.length === models.length ? (models as M[]) : own;
+    let keep = slash < 0;
+    if (!keep) {
+      const head = id.slice(0, slash);
+      keep = head === agent || !CLOUD_V2_LISTED_AGENTS.has(head);
+    }
+    if (!keep) {
+      if (!own) own = models.slice(0, i);
+    } else if (own) {
+      own.push(model);
+    }
+  }
+  return own ?? (models as M[]);
 }
 
 /// The model picker's entries while Cloud v2 is on. The bridge is no agent to pick: a new chat's picker never
@@ -614,25 +670,37 @@ export function cloudV2PickerEntries<E extends { id: string; name: string; famil
   agentName: (agent: string) => string | undefined,
   known?: string,
 ): E[] {
-  if (!isCloudV2Chat(chat)) return entries.filter((entry) => entry.id !== CLOUD_V2_HARNESS);
+  if (!isCloudV2Chat(chat)) {
+    const out: E[] = [];
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i]!;
+      if (entry.id !== CLOUD_V2_HARNESS) out.push(entry);
+    }
+    return out;
+  }
   const agent = cloudV2Agent(chat?.model) ?? known;
   const name = agentName(agent ?? "");
   // Its family and mark are the agent's too, so the picker draws the agent's mark on its tab, beside its name and
   // on the account's corner.
-  return entries
-    .filter((entry) => entry.id === CLOUD_V2_HARNESS)
-    .map((entry) => {
-      // No agent known yet: the name the caller gives for none ("Cloud"), never the bridge profile's.
-      if (!agent) return name ? { ...entry, name } : entry;
-      const models = (entry as { models?: readonly { id: string }[] }).models;
-      return {
-        ...entry,
-        ...(name ? { name } : {}),
-        ...("family" in entry ? { family: agent } : {}),
-        mark: agent,
-        ...(models ? { models: cloudV2OwnModels(models, agent) } : {}),
-      };
+  const out: E[] = [];
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i]!;
+    if (entry.id !== CLOUD_V2_HARNESS) continue;
+    // No agent known yet: the name the caller gives for none ("Cloud"), never the bridge profile's.
+    if (!agent) {
+      out.push(name ? { ...entry, name } : entry);
+      continue;
+    }
+    const models = (entry as { models?: readonly { id: string }[] }).models;
+    out.push({
+      ...entry,
+      ...(name ? { name } : {}),
+      ...("family" in entry ? { family: agent } : {}),
+      mark: agent,
+      ...(models ? { models: cloudV2OwnModels(models, agent) } : {}),
     });
+  }
+  return out;
 }
 
 type CatalogModel = {
@@ -662,54 +730,104 @@ export function cloudV2PickerCatalog<M extends CatalogModel, H extends CatalogHa
   agent?: string,
   current?: string,
 ): C {
-  const at = catalog.harnesses.findIndex((entry) => (entry.acpmuxHarness ?? entry.id) === CLOUD_V2_HARNESS);
+  const catalogHarnesses = catalog.harnesses;
+  let at = -1;
+  for (let i = 0; i < catalogHarnesses.length; i += 1) {
+    const entry = catalogHarnesses[i]!;
+    if ((entry.acpmuxHarness ?? entry.id) === CLOUD_V2_HARNESS) {
+      at = i;
+      break;
+    }
+  }
   if (at < 0) return catalog;
-  const listed = catalog.harnesses[at]!;
+  const listed = catalogHarnesses[at]!;
   // A chat that runs an agent lists that agent's models only (`cloudV2OwnModels`).
-  const bridge = { ...listed, models: cloudV2OwnModels(listed.models, agent) };
-  const rowOf = (agent: string | undefined, bare: string) => {
-    if (!agent) return undefined;
-    const kin = catalog.harnesses.find(
-      (entry) => entry !== listed && (entry.id === agent || entry.family === agent || entry.acpmuxHarness === agent),
-    );
-    return kin?.models.find((model) => model.id === bare || model.release === bare);
+  const bridgeModels = cloudV2OwnModels(listed.models, agent);
+  const kinMaps = new Map<string, Map<string, M> | null>();
+  const rowOf = (modelAgent: string | undefined, bare: string): M | undefined => {
+    if (!modelAgent) return undefined;
+    let byKey = kinMaps.get(modelAgent);
+    if (byKey === undefined) {
+      let kin: H | undefined;
+      for (let i = 0; i < catalogHarnesses.length; i += 1) {
+        const entry = catalogHarnesses[i]!;
+        if (
+          entry !== listed &&
+          (entry.id === modelAgent || entry.family === modelAgent || entry.acpmuxHarness === modelAgent)
+        ) {
+          kin = entry;
+          break;
+        }
+      }
+      if (!kin) {
+        kinMaps.set(modelAgent, null);
+        return undefined;
+      }
+      byKey = new Map<string, M>();
+      const kinModels = kin.models;
+      for (let i = 0; i < kinModels.length; i += 1) {
+        const m = kinModels[i]!;
+        if (!byKey.has(m.id)) byKey.set(m.id, m);
+        const rel = m.release;
+        if (typeof rel === "string" && !byKey.has(rel)) byKey.set(rel, m);
+      }
+      kinMaps.set(modelAgent, byKey);
+    }
+    return byKey ? byKey.get(bare) : undefined;
   };
   // Which of the agent's own rows each listed model is, and the listed model that stands for that row.
   const same = new Map<string, string>();
-  const keyOf = (id: string) => {
-    const agent = cloudV2Agent(id);
-    const row = rowOf(agent, cloudV2ModelId(id));
+  const count = bridgeModels.length;
+  const bares: string[] = [];
+  const rows: (M | undefined)[] = [];
+  const keys: (string | undefined)[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const model = bridgeModels[i]!;
+    const id = model.id;
+    const modelAgent = cloudV2Agent(id);
+    const bare = modelAgent ? id.slice(modelAgent.length + 1) : id;
+    const row = rowOf(modelAgent, bare);
     // By the release a short id stands for, so the short id's row and the release's own row are one model.
-    return row ? `${agent}/${typeof row.release === "string" && row.release ? row.release : row.id}` : undefined;
-  };
-  for (const model of bridge.models) {
-    const key = keyOf(model.id);
-    if (key && (!same.has(key) || model.id === current)) same.set(key, model.id);
+    const key = row
+      ? `${modelAgent}/${typeof row.release === "string" && row.release ? row.release : row.id}`
+      : undefined;
+    bares.push(bare);
+    rows.push(row);
+    keys.push(key);
+    if (key && (!same.has(key) || id === current)) same.set(key, id);
   }
-  const once = bridge.models.filter((model) => {
-    const key = keyOf(model.id);
-    return !key || same.get(key) === model.id;
-  });
-  const models = once.map((model) => {
-    const agent = cloudV2Agent(model.id);
-    const bare = cloudV2ModelId(model.id);
-    const row = rowOf(agent, bare);
-    const name = cloudV2ModelName(model.id, model.name, row, named);
-    if (name === model.name && !row) return model;
-    return {
+  const models: M[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const model = bridgeModels[i]!;
+    const key = keys[i];
+    if (key && same.get(key) !== model.id) continue;
+    const row = rows[i];
+    const bare = bares[i]!;
+    const given = model.name;
+    const name = row?.name
+      ? row.name
+      : given && given !== model.id && given !== bare && !given.includes("/")
+        ? given
+        : named(bare);
+    if (name === given && !row) {
+      models.push(model);
+      continue;
+    }
+    const next: CatalogModel = {
       ...model,
       name,
-      shortName: row?.shortName ?? (model.shortName && model.shortName !== model.name ? model.shortName : name),
-      ...(row && model.efforts.length === 0 && row.efforts.length > 0 ? { efforts: row.efforts } : {}),
-      ...(row && model.defaultEffort === undefined && row.defaultEffort !== undefined
-        ? { defaultEffort: row.defaultEffort }
-        : {}),
-      ...(row?.family ? { family: row.family } : {}),
+      shortName: row?.shortName ?? (model.shortName && model.shortName !== given ? model.shortName : name),
       searchText: `${model.searchText} ${name}`.toLowerCase(),
     };
-  });
-  const harnesses = catalog.harnesses.slice();
-  harnesses[at] = { ...bridge, models: models as M[] };
+    if (row) {
+      if (model.efforts.length === 0 && row.efforts.length > 0) next.efforts = row.efforts;
+      if (model.defaultEffort === undefined && row.defaultEffort !== undefined) next.defaultEffort = row.defaultEffort;
+      if (row.family) next.family = row.family;
+    }
+    models.push(next as M);
+  }
+  const harnesses = catalogHarnesses.slice();
+  harnesses[at] = { ...listed, models };
   return { ...catalog, harnesses };
 }
 
@@ -731,9 +849,13 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 /// A Cloud terminal tab's name: the chat's folder's name (`~/manaflow/cmuxterm-hq` is `cmuxterm-hq`), as a local
 /// terminal's; undefined for a chat with no folder of its own (home, or a chat's fresh folder under `chats`).
 export function cloudV2TerminalName(cwd: string | undefined): string | undefined {
-  const path = cwd?.trim().replace(/\/+$/, "");
-  if (!path) return undefined;
-  if (/^(?:\/home\/[^/]+|\/root|\/Users\/[^/]+|~)$/.test(path) || /\/chats\/[^/]+$/.test(path)) return undefined;
+  if (!cwd) return undefined;
+  const trimmed = cwd.trim();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return undefined;
+  const path = end === trimmed.length ? trimmed : trimmed.slice(0, end);
+  if (TERMINAL_HOME_RE.test(path) || TERMINAL_CHATS_RE.test(path)) return undefined;
   return path.slice(path.lastIndexOf("/") + 1) || undefined;
 }
 
@@ -795,7 +917,7 @@ export function cloudV2BrowserOpen(
   return {
     kind: "browser",
     // The page a native open names (Cmd-Shift-L with an address, a New Tab page pick): web addresses only.
-    text: url && /^https?:\/\//i.test(url) ? url : "",
+    text: url && HTTP_URL_RE.test(url) ? url : "",
     beside: true,
     machine: {
       id: route.machine,
@@ -875,9 +997,17 @@ export function cloudV2ToolCommand(
 ): { tool: "terminal" | "browser"; sessionId: string; url?: string; run?: string } | undefined {
   const prefix = "cloudTool:";
   if (!name.startsWith(prefix)) return undefined;
-  const [tool, sessionId, ...rest] = name.slice(prefix.length).split("|");
-  if ((tool !== "terminal" && tool !== "browser") || !sessionId) return undefined;
-  const url = rest.join("|");
-  if (tool === "terminal") return url.trim() ? { tool, sessionId, run: url.trim() } : { tool, sessionId };
-  return /^https?:\/\//i.test(url) ? { tool, sessionId, url } : { tool, sessionId };
+  const firstPipe = name.indexOf("|", prefix.length);
+  if (firstPipe < 0) return undefined;
+  const tool = name.slice(prefix.length, firstPipe);
+  if (tool !== "terminal" && tool !== "browser") return undefined;
+  const secondPipe = name.indexOf("|", firstPipe + 1);
+  const sessionId = secondPipe < 0 ? name.slice(firstPipe + 1) : name.slice(firstPipe + 1, secondPipe);
+  if (!sessionId) return undefined;
+  const url = secondPipe < 0 ? "" : name.slice(secondPipe + 1);
+  if (tool === "terminal") {
+    const run = url.trim();
+    return run ? { tool, sessionId, run } : { tool, sessionId };
+  }
+  return HTTP_URL_RE.test(url) ? { tool, sessionId, url } : { tool, sessionId };
 }
