@@ -102,36 +102,42 @@ function fitPromptBudgetInternal(
       total -= copy.data!.length + copy.mimeType.length + jsonBytes(copy.name) + BLOCK_OVERHEAD;
     }
   }
-  const fitted: ComposerAttachment[] = [];
-  let videos = 0;
-  for (let i = 0; i < attachments.length; i += 1) {
-    const chip = attachments[i]!;
-    const kept = linked.size > 0 ? (linked.get(chip.id) ?? chip) : chip;
-    fitted.push(kept);
-    if (kept.video?.frames.length) videos += 1;
+  let fitted = attachments;
+  if (linked.size > 0) {
+    fitted = [];
+    for (let i = 0; i < attachments.length; i += 1) {
+      const chip = attachments[i]!;
+      fitted.push(linked.get(chip.id) ?? chip);
+    }
   }
   // Still too large: the videos keep fewer frames, an equal share of the room left each, spread over
   // the video (videoFramePick.ts `fitFrames`); with no room, each goes as its link alone
   // (composer/videoPrompt.ts).
-  if (total > budget && videos > 0) {
-    const bare = withoutFrames(fitted);
-    const bareTotal = inlineBytes(promptBlocks(input, bare, options));
-    // Each frame's own label and note lines, besides its base64, take a little of the share.
-    const share = Math.floor((budget - bareTotal) / videos) - FRAME_SLACK;
-    if (share > 0) {
-      const fewer: ComposerAttachment[] = [];
-      for (let i = 0; i < fitted.length; i += 1) {
-        const chip = fitted[i]!;
-        fewer.push(
-          chip.video?.frames.length
-            ? { ...chip, video: { ...chip.video, frames: fitFrames(chip.video.frames, share) } }
-            : chip,
-        );
-      }
-      const fewerTotal = inlineBytes(promptBlocks(input, fewer, options));
-      if (fewerTotal <= budget) return { fitted: fewer, total: fewerTotal, exact: true };
+  if (total > budget) {
+    let videos = 0;
+    for (let i = 0; i < fitted.length; i += 1) {
+      if (fitted[i]!.video?.frames.length) videos += 1;
     }
-    if (bareTotal < total) return { fitted: bare, total: bareTotal, exact: true };
+    if (videos > 0) {
+      const bare = withoutFrames(fitted);
+      const bareTotal = inlineBytes(promptBlocks(input, bare, options));
+      // Each frame's own label and note lines, besides its base64, take a little of the share.
+      const share = Math.floor((budget - bareTotal) / videos) - FRAME_SLACK;
+      if (share > 0) {
+        const fewer: ComposerAttachment[] = [];
+        for (let i = 0; i < fitted.length; i += 1) {
+          const chip = fitted[i]!;
+          fewer.push(
+            chip.video?.frames.length
+              ? { ...chip, video: { ...chip.video, frames: fitFrames(chip.video.frames, share) } }
+              : chip,
+          );
+        }
+        const fewerTotal = inlineBytes(promptBlocks(input, fewer, options));
+        if (fewerTotal <= budget) return { fitted: fewer, total: fewerTotal, exact: true };
+      }
+      if (bareTotal < total) return { fitted: bare, total: bareTotal, exact: true };
+    }
   }
   return { fitted, total, exact: linked.size === 0 };
 }
@@ -213,6 +219,8 @@ export function uploadsToFit(
   let total = res.exact ? res.total : inlineBytes(promptBlocks(input, fitted, options));
   if (total <= budget) return [];
   // A text file's or a large paste's contents go inline as text, so they can be what is too large too.
+  // Precompute each chip's carried bytes once before sorting so multi-MB text/paste chips are not
+  // scanned by jsonBytes() O(N log N) times inside the comparator.
   const inline: { chip: ComposerAttachment; bytes: number }[] = [];
   for (let i = 0; i < fitted.length; i += 1) {
     const chip = fitted[i]!;

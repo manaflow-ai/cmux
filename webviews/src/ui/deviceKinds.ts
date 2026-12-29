@@ -61,8 +61,17 @@ export function noteDeviceKinds(status: unknown): void {
 }
 
 function sameKinds(a: Readonly<Record<string, DeviceKind>>, b: Readonly<Record<string, DeviceKind>>): boolean {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
 }
 
 function subscribe(listener: () => void): () => void {

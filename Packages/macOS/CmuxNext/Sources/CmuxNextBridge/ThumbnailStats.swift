@@ -29,20 +29,29 @@ public struct ThumbnailStats: Equatable, Sendable {
         await Task.detached(priority: .utility) { measured(image) }.value
     }
 
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
+
     public nonisolated static func measured(_ image: CGImage) -> ThumbnailStats? {
         let side = 128
         var pixels = [UInt8](repeating: 0, count: side * side)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+                                          space: deviceGraySpace, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
             context.interpolationQuality = .high  // averages the source area, so thin text is not skipped by sampling
             context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
             return true
         }
         guard drawn else { return nil }
-        let values = pixels.map(Double.init)
-        let mean = values.reduce(0, +) / Double(values.count)
-        let variance = values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)
+        let count = Double(pixels.count)
+        var sum = 0.0
+        for pixel in pixels { sum += Double(pixel) }
+        let mean = sum / count
+        var sumSq = 0.0
+        for pixel in pixels {
+            let delta = Double(pixel) - mean
+            sumSq += delta * delta
+        }
+        let variance = sumSq / count
         let ground = Int(pixels.sorted()[pixels.count / 2])
         let detail = pixels.reduce(0) { $0 + (abs(Int($1) - ground) > detailDelta ? 1 : 0) }
         return ThumbnailStats(width: image.width, height: image.height, mean: mean, variance: variance, detailPixels: detail)

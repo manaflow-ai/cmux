@@ -119,8 +119,13 @@ export interface FilesSnapshot {
   canGoForward: boolean;
 }
 
-const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
-  a.size === b.size && [...a].every((value) => b.has(value));
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+}
 
 export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -424,13 +429,7 @@ export class FilesStore {
     this.activeFile = null;
     this.drafts.clear();
     this.pendingReadSaves = null;
-    if (pushHistory) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== folder || cur.file !== null) {
-        this.history = [...this.history.slice(0, this.historyIndex + 1), { folder, file: null }].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory) this.pushHistoryEntry(folder, null);
     this.prefetchedSearch = false;
     this.gitStatuses = {};
     this.gitVersion++;
@@ -456,20 +455,40 @@ export class FilesStore {
   }
 
   async refresh(): Promise<void> {
-    const unique = new Set<string>(["", ...this.expanded]);
+    const folders: string[] = [];
+    if (!this.expanded.has("")) folders.push("");
+    for (const folder of this.expanded) folders.push(folder);
+    folders.sort();
     void this.fetchGitStatus();
-    await Promise.all([...unique].sort().map((folder) => this.list(folder)));
+    const pending: Array<Promise<void>> = [];
+    for (let i = 0; i < folders.length; i += 1) pending.push(this.list(folders[i]!));
+    await Promise.all(pending);
   }
 
   /** Lazily loads top-level folders once when the user searches, prioritizing visible directories over dotfiles. */
   prefetchForSearch(): void {
     if (this.prefetchedSearch) return;
     this.prefetchedSearch = true;
-    const dirs = (this.folders.get("")?.entries ?? []).filter((e) => e.kind === "directory");
-    const visible = dirs.filter((e) => !e.name.startsWith("."));
-    const hidden = dirs.filter((e) => e.name.startsWith("."));
-    for (const dir of [...visible, ...hidden].slice(0, 24)) {
-      if (!this.folders.get(dir.name)?.entries) void this.list(dir.name);
+    const rootEntries = this.folders.get("")?.entries;
+    if (!rootEntries || rootEntries.length === 0) return;
+    const PREFETCH_LIMIT = 24;
+    let remaining = PREFETCH_LIMIT;
+    const hiddenDirs: string[] = [];
+    for (let i = 0; i < rootEntries.length; i += 1) {
+      const entry = rootEntries[i]!;
+      if (entry.kind !== "directory") continue;
+      if (entry.name.charCodeAt(0) === 46) {
+        if (hiddenDirs.length < PREFETCH_LIMIT) hiddenDirs.push(entry.name);
+        continue;
+      }
+      if (!this.folders.get(entry.name)?.entries) void this.list(entry.name);
+      remaining -= 1;
+      if (remaining === 0) return;
+    }
+    for (let i = 0; i < hiddenDirs.length && remaining > 0; i += 1) {
+      const name = hiddenDirs[i]!;
+      if (!this.folders.get(name)?.entries) void this.list(name);
+      remaining -= 1;
     }
   }
 
@@ -610,16 +629,7 @@ export class FilesStore {
     this.stashActiveDraft();
     this.setSelection(clean);
     this.expandAncestors(clean);
-    if (pushHistory && this.root) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== this.root.folder || cur.file !== clean) {
-        this.history = [
-          ...this.history.slice(0, this.historyIndex + 1),
-          { folder: this.root.folder, file: clean },
-        ].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory && this.root) this.pushHistoryEntry(this.root.folder, clean);
     this.recordRecent(clean);
     this.emit();
     void this.readFile(clean, baseName(clean));
@@ -630,16 +640,7 @@ export class FilesStore {
     this.readSeq++;
     this.pendingReadSaves = null;
     this.activeFile = null;
-    if (pushHistory && this.root) {
-      const cur = this.history[this.historyIndex];
-      if (!cur || cur.folder !== this.root.folder || cur.file !== null) {
-        this.history = [
-          ...this.history.slice(0, this.historyIndex + 1),
-          { folder: this.root.folder, file: null },
-        ].slice(-MAX_HISTORY);
-        this.historyIndex = this.history.length - 1;
-      }
-    }
+    if (pushHistory && this.root) this.pushHistoryEntry(this.root.folder, null);
     this.emit();
   }
 
@@ -916,18 +917,47 @@ export class FilesStore {
     this.emit();
   }
 
+  private pushHistoryEntry(folder: string, file: string | null): void {
+    const cur = this.history[this.historyIndex];
+    if (cur && cur.folder === folder && cur.file === file) return;
+    const end = this.historyIndex + 1;
+    const start = Math.max(0, end + 1 - MAX_HISTORY);
+    const next: Array<{ folder: string; file: string | null }> = [];
+    for (let i = start; i < end; i += 1) next.push(this.history[i]!);
+    next.push({ folder, file });
+    this.history = next;
+    this.historyIndex = next.length - 1;
+  }
+
   private expandAncestors(filePath: string): void {
-    const parts = filePath.split("/").filter(Boolean);
     let cur = "";
-    for (let i = 0; i < parts.length - 1; i++) {
-      cur = cur ? `${cur}/${parts[i]}` : parts[i]!;
-      this.expanded.add(cur);
-      if (!this.folders.get(cur)?.entries) void this.list(cur);
+    let prevSeg: string | undefined;
+    let pos = 0;
+    const len = filePath.length;
+    while (pos < len) {
+      const slash = filePath.indexOf("/", pos);
+      const end = slash < 0 ? len : slash;
+      if (end > pos) {
+        const seg = filePath.slice(pos, end);
+        if (prevSeg !== undefined) {
+          cur = cur ? `${cur}/${prevSeg}` : prevSeg;
+          this.expanded.add(cur);
+          if (!this.folders.get(cur)?.entries) void this.list(cur);
+        }
+        prevSeg = seg;
+      }
+      if (slash < 0) break;
+      pos = slash + 1;
     }
   }
 
   private recordRecent(path: string): void {
-    this.recents = [path, ...this.recents.filter((item) => item !== path)].slice(0, MAX_RECENTS);
+    const next: string[] = [path];
+    for (let i = 0; i < this.recents.length && next.length < MAX_RECENTS; i += 1) {
+      const item = this.recents[i]!;
+      if (item !== path) next.push(item);
+    }
+    this.recents = next;
     if (this.root) writeStoredRecents(this.root.folder, this.recents);
   }
 
@@ -1143,7 +1173,10 @@ export class FilesStore {
   private rows(): Row[] {
     const rows: Row[] = [];
     const walk = (folder: string, depth: number) => {
-      for (const entry of this.folders.get(folder)?.entries ?? []) {
+      const entries = this.folders.get(folder)?.entries;
+      if (!entries || entries.length === 0) return;
+      for (let i = 0; i < entries.length; i += 1) {
+        const entry = entries[i]!;
         const path = joinPath(folder, entry.name);
         const expanded = entry.kind === "directory" && this.expanded.has(path);
         const git = entry.git ?? this.gitBadgeFor(path);

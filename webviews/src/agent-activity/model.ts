@@ -317,6 +317,17 @@ export function frameEvents(events: readonly ActivityEvent[]): ActivityEvent[] {
   return cached;
 }
 
+/** The newest event carrying a displayable screenshot, without allocating a filtered frames array. */
+export function latestFrameEvent(events: readonly ActivityEvent[]): ActivityEvent | undefined {
+  const cached = frameEventsCache.get(events);
+  if (cached) return cached.length > 0 ? cached[cached.length - 1] : undefined;
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (displayFrame(event) !== undefined) return event;
+  }
+  return undefined;
+}
+
 /** Index of the latest frame with `frame.seq <= seq`, or -1 when none exists. */
 function latestFrameAtOrBefore(frames: readonly ActivityEvent[], seq: number): number {
   if (frames.length === 0) return -1;
@@ -511,14 +522,23 @@ export function reduceActivity(state: ActivityState, action: any): ActivityState
       ...state.sessionsByMachine,
       [action.machine]: action.sessions,
     };
-    const selected =
-      state.selectedSessionID && sessionIndex(sessionsByMachine).has(state.selectedSessionID)
-        ? state.selectedSessionID
-        : groups({
-            ...state,
-            sessionsByMachine,
-            selectedSessionID: undefined,
-          }).flatMap((g) => g.sessions)[0]?.id;
+    let selected: string | undefined;
+    if (state.selectedSessionID && sessionIndex(sessionsByMachine).has(state.selectedSessionID)) {
+      selected = state.selectedSessionID;
+    } else {
+      const nextGroups = groups({
+        ...state,
+        sessionsByMachine,
+        selectedSessionID: undefined,
+      });
+      for (let i = 0; i < nextGroups.length; i += 1) {
+        const first = nextGroups[i]!.sessions[0];
+        if (first) {
+          selected = first.id;
+          break;
+        }
+      }
+    }
     next = {
       ...state,
       sessionsByMachine,

@@ -253,3 +253,37 @@ fn failed_or_discontinuous_append_never_leaves_a_resumable_gap() {
     assert!(history.after(3, 5).is_none());
     assert_eq!(decode(history.after(4, 5).unwrap()).unwrap().len(), 1);
 }
+
+#[test]
+fn peer_history_binary_search_matches_sparse_and_wrapped_cursors() {
+    let mut history = PeerHistory::with_capacity(0, 512);
+    let mut expected = Vec::new();
+    for seq in 1..=120u64 {
+        if seq % 3 == 0 {
+            let mut remote = Summary::new(format!("r-{seq}"));
+            remote.origin = "peer".into();
+            history.append(seq, Some(&remote)).unwrap();
+        } else {
+            history.append_gone(seq, "local", &format!("c-{seq}")).unwrap();
+            expected.push(seq);
+        }
+    }
+    let floor = history.floor;
+    let last = history.last_seq();
+    let kept: Vec<u64> = expected.into_iter().filter(|&s| s > floor).collect();
+    for cursor in [floor, floor + 1, floor + 5, last.saturating_sub(2), last] {
+        let span = history.after_frame(cursor, last, usize::MAX).unwrap();
+        assert!(span.is_valid());
+        let want: Vec<u64> = kept.iter().copied().filter(|&s| s > cursor).collect();
+        let got: Vec<u64> = if span.bytes.is_empty() {
+            Vec::new()
+        } else {
+            let parsed: Vec<serde_json::Value> = serde_json::from_slice(
+                format!("[{}]", String::from_utf8(span.bytes).unwrap()).as_bytes(),
+            )
+            .unwrap();
+            parsed.iter().map(|v| v["seq"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(got, want, "cursor {cursor}");
+    }
+}

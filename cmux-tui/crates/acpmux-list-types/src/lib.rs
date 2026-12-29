@@ -3,10 +3,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::{Arc, OnceLock};
 
 pub mod folders;
+mod json_len;
 pub mod residency;
 pub mod resume;
 pub mod text;
@@ -19,17 +20,21 @@ pub struct RowKey {
     pub chat_id: Arc<str>,
 }
 
+fn validate_row_key_parts(origin: &str, chat_id: &str) -> io::Result<()> {
+    if origin.len() > MAX_FIELD_BYTES || chat_id.len() > MAX_FIELD_BYTES {
+        REJECTED_KEYS.fetch_add(1, AtomicOrdering::Relaxed);
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "row key exceeds 256 bytes"));
+    }
+    Ok(())
+}
+
 impl RowKey {
     pub fn new(origin: impl Into<Arc<str>>, chat_id: impl Into<Arc<str>>) -> Self {
         Self { origin: origin.into(), chat_id: chat_id.into() }
     }
 
     pub fn validate(&self) -> io::Result<()> {
-        if self.origin.len() > MAX_FIELD_BYTES || self.chat_id.len() > MAX_FIELD_BYTES {
-            REJECTED_KEYS.fetch_add(1, AtomicOrdering::Relaxed);
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "row key exceeds 256 bytes"));
-        }
-        Ok(())
+        validate_row_key_parts(&self.origin, &self.chat_id)
     }
 }
 
@@ -107,7 +112,11 @@ pub fn kin_depth_stops() -> usize {
 pub const MAX_FIELD_BYTES: usize = 256;
 
 fn empty_object() -> Box<RawValue> {
-    RawValue::from_string("{}".to_owned()).unwrap_or_else(|_| RawValue::NULL.to_owned())
+    static EMPTY_OBJECT: OnceLock<Box<RawValue>> = OnceLock::new();
+    let cached: &RawValue = EMPTY_OBJECT.get_or_init(|| {
+        RawValue::from_string("{}".to_owned()).unwrap_or_else(|_| RawValue::NULL.to_owned())
+    });
+    cached.to_owned()
 }
 
 impl Clone for Summary {
@@ -163,15 +172,20 @@ impl Summary {
     /// archived or non-root parent cannot hide a child after it changes.
     pub fn listed_under(child: &Summary, parent: Option<&Summary>) -> bool {
         let Some(parent) = parent else { return false };
-        if child.key() == parent.key() || parent.parent.is_some() || parent.archived {
+        if parent.parent.is_some()
+            || parent.archived
+            || (child.origin == parent.origin && child.chat_id == parent.chat_id)
+        {
             return false;
         }
-        child.parent.as_ref() == Some(&parent.key())
+        child.parent.as_ref().is_some_and(|p| {
+            p.origin.as_ref() == parent.origin.as_str()
+                && p.chat_id.as_ref() == parent.chat_id.as_str()
+        })
     }
 
-    /// Keys are refused, never shortened. Opaque data stays opaque.
-    pub fn validate(&self) -> io::Result<()> {
-        self.key().validate()?;
+    fn validate_non_text(&self) -> io::Result<()> {
+        validate_row_key_parts(&self.origin, &self.chat_id)?;
         if let Some(parent) = &self.parent {
             parent.validate()?;
         }
@@ -181,6 +195,12 @@ impl Summary {
         if self.folder.as_ref().is_some_and(|folder| folder.len() > 1024) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "folder exceeds 1024 bytes"));
         }
+        Ok(())
+    }
+
+    /// Keys are refused, never shortened. Opaque data stays opaque.
+    pub fn validate(&self) -> io::Result<()> {
+        self.validate_non_text()?;
         if text::text_len(self) > MAX_SUMMARY_BYTES {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "summary texts exceed budget"));
         }
@@ -192,8 +212,11 @@ impl Summary {
             self.folder = None;
             OMITTED_FOLDERS.fetch_add(1, AtomicOrdering::Relaxed);
         }
-        let summary = self.bounded();
-        summary.validate()?;
+        let (summary, text_len) = self.bound_with_len();
+        summary.validate_non_text()?;
+        if text_len > MAX_SUMMARY_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "summary texts exceed budget"));
+        }
         Ok(summary)
     }
 
@@ -224,16 +247,16 @@ impl Summary {
             folder,
             extra,
         } = self;
-        chat_id == &other.chat_id
+        last_activity == &other.last_activity
+            && unread == &other.unread
+            && pinned == &other.pinned
+            && archived == &other.archived
+            && chat_id == &other.chat_id
             && title == &other.title
             && harness == &other.harness
             && state == &other.state
-            && last_activity == &other.last_activity
-            && unread == &other.unread
             && workspace == &other.workspace
             && origin == &other.origin
-            && pinned == &other.pinned
-            && archived == &other.archived
             && peer_form.as_ref().map(|value| value.get())
                 == other.peer_form.as_ref().map(|value| value.get())
             && parent == &other.parent
@@ -243,46 +266,56 @@ impl Summary {
     }
 
     pub fn encoded_len(&self) -> usize {
-        serde_json::to_vec(self).map_or(0, |bytes| bytes.len())
+        json_len::summary_json_len(self)
     }
 
     /// Clamps user supplied text at the index boundary. `extra` stays opaque;
     /// an extension that cannot fit is represented by the empty object rather
     /// than parsed or allowed to expand the list frame.
-    pub fn bounded(mut self) -> Self {
-        self.title = truncate_utf8(&self.title, MAX_TITLE_BYTES);
-        self.harness = truncate_utf8(&self.harness, MAX_FIELD_BYTES);
-        self.state = truncate_utf8(&self.state, MAX_FIELD_BYTES);
-        self.workspace = self.workspace.map(|value| truncate_utf8(&value, MAX_FIELD_BYTES));
-        if text::text_len(&self) > MAX_SUMMARY_BYTES {
-            self.extra = empty_object();
-            EMPTY_EXTRAS.fetch_add(1, AtomicOrdering::Relaxed);
+    pub fn bounded(self) -> Self {
+        self.bound_with_len().0
+    }
+
+    fn bound_with_len(mut self) -> (Self, usize) {
+        truncate_utf8_in_place(&mut self.title, MAX_TITLE_BYTES);
+        truncate_utf8_in_place(&mut self.harness, MAX_FIELD_BYTES);
+        truncate_utf8_in_place(&mut self.state, MAX_FIELD_BYTES);
+        if let Some(value) = self.workspace.as_mut() {
+            truncate_utf8_in_place(value, MAX_FIELD_BYTES);
         }
-        if text::text_len(&self) > MAX_SUMMARY_BYTES {
-            self.title = truncate_utf8(&self.title, MAX_TITLE_BYTES / 2);
+        let mut len = text::text_len(&self);
+        if len <= MAX_SUMMARY_BYTES {
+            return (self, len);
+        }
+        let old_extra_len = self.extra.get().len();
+        self.extra = empty_object();
+        EMPTY_EXTRAS.fetch_add(1, AtomicOrdering::Relaxed);
+        len = len.saturating_sub(old_extra_len).saturating_add(self.extra.get().len());
+        if len > MAX_SUMMARY_BYTES {
+            shrink_field_to(&mut self.title, MAX_TITLE_BYTES >> 1, &mut len);
         }
         // JSON escaping can make a 256-byte UTF-8 field larger than its text
         // length. Keep shrinking textual fields until the serialized record,
         // including opaque bytes, is inside the wire bound.
-        while text::text_len(&self) > MAX_SUMMARY_BYTES {
+        while len > MAX_SUMMARY_BYTES {
             let mut changed = false;
             macro_rules! shrink {
                 ($value:expr) => {
                     if $value.len() > 1 {
-                        let next = $value.len() / 2;
-                        $value = truncate_utf8(&$value, next);
+                        let next = $value.len() >> 1;
+                        shrink_field_to(&mut $value, next, &mut len);
                         changed = true;
                     }
                 };
             }
             shrink!(self.title);
-            if text::text_len(&self) > MAX_SUMMARY_BYTES {
+            if len > MAX_SUMMARY_BYTES {
                 shrink!(self.harness);
             }
-            if text::text_len(&self) > MAX_SUMMARY_BYTES {
+            if len > MAX_SUMMARY_BYTES {
                 shrink!(self.state);
             }
-            if text::text_len(&self) > MAX_SUMMARY_BYTES
+            if len > MAX_SUMMARY_BYTES
                 && let Some(value) = self.workspace.as_mut()
             {
                 shrink!(*value);
@@ -291,20 +324,31 @@ impl Summary {
                 break;
             }
         }
-        self
+        (self, len)
     }
 }
 
-fn truncate_utf8(value: &str, max: usize) -> String {
+fn truncate_utf8_in_place(value: &mut String, max: usize) {
     if value.len() <= max {
-        return value.to_owned();
+        return;
     }
     CUT_FIELDS.fetch_add(1, AtomicOrdering::Relaxed);
-    let mut end = max;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
+    let end = value.floor_char_boundary(max);
+    value.truncate(end);
+    // Release excess capacity if an oversized input allocated far more than the bound.
+    if value.capacity() > max.saturating_mul(2) {
+        value.shrink_to_fit();
     }
-    value.get(..end).unwrap_or_default().to_owned()
+}
+
+fn shrink_field_to(value: &mut String, max: usize, total_len: &mut usize) {
+    if value.len() <= max {
+        return;
+    }
+    let old_len = json_len::json_str_len(value);
+    truncate_utf8_in_place(value, max);
+    let new_len = json_len::json_str_len(value);
+    *total_len = total_len.saturating_sub(old_len).saturating_add(new_len);
 }
 
 /// The durable state of one remote origin. `local` is implicit and never has
@@ -374,13 +418,17 @@ impl ListFilter {
         self.workspace.as_ref().is_none_or(|value| summary.workspace.as_ref() == Some(value))
             && self.origin.as_ref().is_none_or(|value| &summary.origin == value)
             && self.state.as_ref().is_none_or(|value| &summary.state == value)
-            && self
-                .folder
-                .as_ref()
-                .is_none_or(|value| FolderKey::of(summary).as_ref() == Some(value))
+            && self.folder.as_ref().is_none_or(|value| {
+                summary.folder.as_deref() == Some(value.folder.as_ref())
+                    && summary.origin.as_str() == value.origin.as_ref()
+            })
             && self
                 .forks
                 .as_ref()
                 .is_none_or(|value| summary.fork_of.as_ref().is_some_and(|fork| &fork.key == value))
     }
 }
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

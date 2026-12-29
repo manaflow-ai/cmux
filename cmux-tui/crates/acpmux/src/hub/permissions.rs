@@ -408,7 +408,7 @@ impl Hub {
         let rule = session
             .read_meta(|m| m.permission_rules.clone())
             .as_ref()
-            .and_then(|r| super::rules::decide(r, &probe));
+            .and_then(|r| super::rules::decide(&r.to_value(), &probe));
         let mut denied = matches!(rule, Some(super::rules::RuleDecision::Deny))
             || (rule.is_none() && policy == PermissionPolicy::DenyAll);
         if !denied && (outside || matches!(rule, Some(super::rules::RuleDecision::Ask))) {
@@ -634,7 +634,7 @@ impl Hub {
             let rule_decided = meta
                 .permission_rules
                 .as_ref()
-                .and_then(|r| super::rules::decide(r, &request))
+                .and_then(|r| super::rules::decide(&r.to_value(), &request))
                 .is_some();
             let answered = shell_reads || super::approval_review::policy_answers(policy, kind);
             if super::approval_review::eligible(policy, rule_decided, answered, needs_person)
@@ -700,7 +700,7 @@ impl Hub {
                 .meta()
                 .permission_rules
                 .as_ref()
-                .and_then(|r| super::rules::decide(r, &request));
+                .and_then(|r| super::rules::decide(&r.to_value(), &request));
             let auto = match rule {
                 Some(super::rules::RuleDecision::Approve) => pick(&["allow_once", "allow_always"]),
                 Some(super::rules::RuleDecision::Deny) => pick(&["reject_once", "reject_always"]),
@@ -1095,7 +1095,7 @@ impl Hub {
                         .meta()
                         .permission_rules
                         .as_ref()
-                        .and_then(|r| super::rules::decide(r, &p.request))
+                        .and_then(|r| super::rules::decide(&r.to_value(), &p.request))
                         == Some(super::rules::RuleDecision::Deny);
                 if !is_reject && denied {
                     return Err(RpcError::new(-32000, "policy_changed")

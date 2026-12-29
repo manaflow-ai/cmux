@@ -13,6 +13,7 @@ leaves it alone when it is already there. --reply FILE gives the fixture's last 
 (Markdown: the PR references, links or code a change is about), so a change to how a reply draws is shown on a reply
 that has the thing in it; the fixture's other records are kept. Detector: tests/test_slot_chat_seed.py.
 """
+from __future__ import annotations
 import argparse
 import json
 import os

@@ -105,17 +105,21 @@ pub fn held_keys_expiry(
     if gave_up {
         return Some(HeldKeysExpiry::GaveUp);
     }
-    if let Some(offline) = offline_since
-        && typed_at.iter().any(|&typed| {
-            stall_verdict(typed.max(offline), last_progress, hold, now) == Stall::Stalled
-        })
-    {
-        return Some(HeldKeysExpiry::Offline);
+    let mut ceiling_hit = false;
+    for &typed in typed_at {
+        if let Some(offline) = offline_since
+            && stall_verdict(typed.max(offline), last_progress, hold, now) == Stall::Stalled
+        {
+            return Some(HeldKeysExpiry::Offline);
+        }
+        if !ceiling_hit && now.saturating_duration_since(typed) >= ceiling {
+            ceiling_hit = true;
+            if offline_since.is_none() {
+                return Some(HeldKeysExpiry::Ceiling);
+            }
+        }
     }
-    if typed_at.iter().any(|&typed| now.saturating_duration_since(typed) >= ceiling) {
-        return Some(HeldKeysExpiry::Ceiling);
-    }
-    None
+    ceiling_hit.then_some(HeldKeysExpiry::Ceiling)
 }
 
 #[cfg(test)]

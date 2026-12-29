@@ -18,6 +18,7 @@ cmux_adhoc_seal() {
   local app="$1" signed="$2" entitlements="$3"
   rm -f "$app/Contents/embedded.provisionprofile"
   python3 - "$app" "$signed" "$entitlements" <<'PY' || return 1
+from __future__ import annotations
 import concurrent.futures
 import os
 import plistlib
@@ -211,6 +212,7 @@ sys.stdout.buffer.write(plistlib.dumps(kept))'
 cmux_adhoc_seal_tools() {
   local app="$1"
   python3 - "$app" <<'PY'
+from __future__ import annotations
 import concurrent.futures
 import os
 import plistlib

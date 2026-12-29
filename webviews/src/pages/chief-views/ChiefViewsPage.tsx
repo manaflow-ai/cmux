@@ -32,16 +32,43 @@ export function ChiefViewsPage({
   const { layout } = data;
   const main = viewById(layout.main);
   const side = layout.side ? viewById(layout.side.id) : undefined;
-  const needs = useMemo(
-    () => [...new Set([...(main?.needs ?? []), ...(side?.needs ?? [])])] as ViewNeed[],
-    [main, side],
-  );
+  const needs = useMemo(() => {
+    const out: ViewNeed[] = [];
+    const seen = new Set<ViewNeed>();
+    if (main) {
+      for (let i = 0; i < main.needs.length; i += 1) {
+        const need = main.needs[i]!;
+        if (!seen.has(need)) {
+          seen.add(need);
+          out.push(need);
+        }
+      }
+    }
+    if (side) {
+      for (let i = 0; i < side.needs.length; i += 1) {
+        const need = side.needs[i]!;
+        if (!seen.has(need)) {
+          seen.add(need);
+          out.push(need);
+        }
+      }
+    }
+    return out;
+  }, [main, side]);
   const needKey = needs.join(",");
   useEffect(() => {
     store.need(needKey ? (needKey.split(",") as ViewNeed[]) : []);
   }, [store, needKey]);
   const { t } = strings;
-  const enabled = CHIEF_VIEWS.filter((view) => layout.enabled.includes(view.id));
+  const enabled = useMemo(() => {
+    const enabledSet = new Set(layout.enabled);
+    const out: (typeof CHIEF_VIEWS)[number][] = [];
+    for (let i = 0; i < CHIEF_VIEWS.length; i += 1) {
+      const view = CHIEF_VIEWS[i]!;
+      if (enabledSet.has(view.id)) out.push(view);
+    }
+    return out;
+  }, [layout.enabled]);
   // One set of callbacks for the store's life: the rows' memo compares them.
   const actions = useMemo(
     () => ({

@@ -8,6 +8,40 @@ import CmuxNextDesign
 /// Access (Tab, then Space or Return), with the theme's focus ring. A mouse click never takes the
 /// keyboard focus: the card hides after the click, and the focus must not stay on a hidden button.
 final class SidebarCardTextButton: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct MeasureCache {
+        let title: String
+        let font: NSFont
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    private struct LayerKey: Equatable {
+        let background: ColorKey
+        let border: ColorKey
+        let borderWidth: CGFloat
+        let ink: ColorKey
+    }
+
     var onPress: (() -> Void)?
     private let label = ChromeLabel(labelWithString: "")
     private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
@@ -15,6 +49,14 @@ final class SidebarCardTextButton: NSView {
     private var isKeyFocused = false { didSet { if isKeyFocused != oldValue { needsDisplay = true } } }
     private lazy var keyRepaint = KeyWindowRepaint(self)
     private var trackingArea: NSTrackingArea?
+    private var configuredTitle: String?
+    private var configuredHelp: String?
+    private var cachedMeasure: MeasureCache?
+    private var appliedLayerKey: LayerKey?
+    var measureLabel: @MainActor (ChromeLabel) -> (width: CGFloat, height: CGFloat) = {
+        (ceil($0.naturalSize.width), ceil($0.intrinsicContentSize.height))
+    }
+    var onApplyLayer: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -44,7 +86,11 @@ final class SidebarCardTextButton: NSView {
     /// `title` drawn; VoiceOver reads `help` as the label (nil: the title). No tooltip: the button shows its title
     /// (a1315's cut 2).
     func configure(title: String, help: String?) {
+        guard title != configuredTitle || help != configuredHelp || label.stringValue != title else { return }
+        configuredTitle = title
+        configuredHelp = help
         label.stringValue = title
+        cachedMeasure = nil
         setAccessibilityLabel(help ?? title)
         setAccessibilityHelp(nil)
         needsLayout = true
@@ -54,26 +100,53 @@ final class SidebarCardTextButton: NSView {
     /// The drawn text.
     var title: String { label.stringValue }
 
+    private func measuredMetrics() -> (width: CGFloat, height: CGFloat) {
+        let font = Self.font
+        if label.font != font { label.font = font }
+        let title = label.stringValue
+        if let cached = cachedMeasure, cached.title == title, cached.font == font {
+            return (cached.width, cached.height)
+        }
+        let measured = measureLabel(label)
+        cachedMeasure = MeasureCache(title: title, font: font, width: measured.width, height: measured.height)
+        return measured
+    }
+
     /// The width the text needs, with the hover fill's inset on both sides.
     var fittingWidth: CGFloat {
-        label.font = Self.font
-        return ceil(label.naturalSize.width) + 2 * Metrics.space1
+        measuredMetrics().width + 2 * Metrics.space1
     }
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius
-        label.font = Self.font
-        let h = ceil(label.intrinsicContentSize.height)
+        if layer?.cornerRadius != Metrics.buttonCornerRadius { layer?.cornerRadius = Metrics.buttonCornerRadius }
+        let h = measuredMetrics().height
         label.frame = NSRect(x: Metrics.space1, y: (bounds.height - h) / 2, width: max(0, bounds.width - 2 * Metrics.space1), height: h)
     }
 
     override func updateLayer() {
         performWithTheme {
-            layer?.backgroundColor = (isPressed ? Palette.pressedFill : isHovered ? Palette.hoverFill : .clear).cgColor
-            layer?.borderColor = Palette.focusRing.cgColor
-            layer?.borderWidth = KeyWindowRepaint.showsFocus(self, focused: isKeyFocused) ? Metrics.lineWidth(1.5) : 0
-            label.textColor = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
+            let background = isPressed ? Palette.pressedFill : isHovered ? Palette.hoverFill : .clear
+            let border = Palette.focusRing
+            let borderWidth = KeyWindowRepaint.showsFocus(self, focused: isKeyFocused) ? Metrics.lineWidth(1.5) : 0
+            let ink = isHovered || isPressed ? Palette.textPrimary : Palette.textSecondary
+            let key: LayerKey?
+            if let bgKey = ColorKey(background, in: effectiveAppearance),
+               let borderKey = ColorKey(border, in: effectiveAppearance),
+               let inkKey = ColorKey(ink, in: effectiveAppearance) {
+                key = LayerKey(background: bgKey, border: borderKey, borderWidth: borderWidth, ink: inkKey)
+            } else {
+                key = nil
+            }
+            if let key, appliedLayerKey == key { return }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.backgroundColor = background.cgColor
+                layer?.borderColor = border.cgColor
+                layer?.borderWidth = borderWidth
+            }
+            label.textColor = ink
+            appliedLayerKey = key
+            onApplyLayer?()
         }
     }
 
