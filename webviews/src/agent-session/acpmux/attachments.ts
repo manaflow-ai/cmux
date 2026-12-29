@@ -203,7 +203,13 @@ export type InlineReadOptions = { dropped?: InlineKnownIds };
 /// Ids placed in `text`, in order, each once (first place). Read against `known` so a person's U+FFFC before a word and a place stays text, as `placeInline` reads it. With no ids every token-shaped run counts, and `mark a mark b mark` is ambiguous.
 export function inlineTokenIds(text: string, known: InlineKnownIds = () => true): string[] {
   if (!text.includes(INLINE_ATTACHMENT_MARK)) return [];
-  return inlineRuns(text, known).flatMap((run) => (run.type === "token" ? [run.id] : []));
+  const runs = inlineRuns(text, known);
+  const ids: string[] = [];
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i]!;
+    if (run.type === "token") ids.push(run.id);
+  }
+  return ids;
 }
 
 /// A token-shaped run (`inlineTokenSpans`): `known` means an attachment's id; `place` its first token; otherwise its attachment is gone or it is a repeat of one id.
@@ -268,12 +274,24 @@ function inlineRuns(text: string, known: InlineKnownIds, dropped?: InlineKnownId
 }
 
 const idsOf = (attachments: readonly { id: string }[]): InlineKnownIds => {
-  const ids = new Set(attachments.map((attachment) => attachment.id));
+  const ids = new Set<string>();
+  for (let i = 0; i < attachments.length; i += 1) ids.add(attachments[i]!.id);
   return (id) => ids.has(id);
 };
 
-const placesSome = (runs: readonly InlineRun[]) => runs.some((run) => run.type === "token");
-const wordsOf = (runs: readonly InlineRun[]) => runs.map((run) => (run.type === "text" ? run.text : "")).join("");
+const placesSome = (runs: readonly InlineRun[]) => {
+  for (let i = 0; i < runs.length; i += 1) if (runs[i]!.type === "token") return true;
+  return false;
+};
+
+const wordsOf = (runs: readonly InlineRun[]) => {
+  let out = "";
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i]!;
+    if (run.type === "text") out += run.text;
+  }
+  return out;
+};
 
 /// Whether `input` places any of `chips` by id (`inlineToken`).
 const placesById = (input: string, chips: readonly ComposerAttachment[]) =>
@@ -281,9 +299,17 @@ const placesById = (input: string, chips: readonly ComposerAttachment[]) =>
 
 /// Whether an older composer wrote `input`: one bare mark per `inline` attachment, in order.
 const legacyMarks = (input: string, chips: readonly ComposerAttachment[]) => {
-  const inline = chips.filter((attachment) => attachment.inline).length;
-  if (!inline || !input.includes(INLINE_ATTACHMENT_MARK)) return false;
-  return input.split(INLINE_ATTACHMENT_MARK).length - 1 === inline;
+  let inline = 0;
+  for (let i = 0; i < chips.length; i += 1) if (chips[i]!.inline) inline += 1;
+  if (!inline) return false;
+  let marks = 0;
+  let at = input.indexOf(INLINE_ATTACHMENT_MARK);
+  while (at >= 0) {
+    marks += 1;
+    if (marks > inline) return false;
+    at = input.indexOf(INLINE_ATTACHMENT_MARK, at + INLINE_ATTACHMENT_MARK.length);
+  }
+  return marks === inline;
 };
 
 /** Whether `input` places some of `chips`: by id (`inlineToken`) or, older style, one bare mark per `inline` attachment. Otherwise U+FFFC is the person's text, kept as written. */
@@ -297,35 +323,63 @@ export function placeInline(
   attachments: readonly ComposerAttachment[],
   options: InlineReadOptions = {},
 ): { text: string; attachments: ComposerAttachment[] } {
-  const byId = new Map(attachments.map((attachment) => [attachment.id, attachment]));
-  const placed: ComposerAttachment[] = [];
+  const byId = new Map<string, ComposerAttachment>();
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    byId.set(attachment.id, attachment);
+  }
+  const placedSet = new Set<ComposerAttachment>();
+  const ordered: ComposerAttachment[] = [];
   let out = "";
-  for (const run of inlineRuns(text, (id) => byId.has(id), options.dropped)) {
-    if (run.type === "text") out += run.text;
-    else {
-      placed.push(byId.get(run.id)!);
+  const runs = inlineRuns(text, (id) => byId.has(id), options.dropped);
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i]!;
+    if (run.type === "text") {
+      out += run.text;
+    } else {
+      const attachment = byId.get(run.id)!;
+      placedSet.add(attachment);
+      ordered.push({ ...attachment, inline: true });
       out += inlineToken(run.id);
     }
   }
-  const placedSet = new Set(placed);
-  const strip = attachments
-    .filter((attachment) => !placedSet.has(attachment))
-    .map(({ inline: _, ...attachment }) => attachment);
-  return { text: out, attachments: [...placed.map((attachment) => ({ ...attachment, inline: true })), ...strip] };
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (placedSet.has(attachment)) continue;
+    const { inline: _, ...stripped } = attachment;
+    ordered.push(stripped);
+  }
+  return { text: out, attachments: ordered };
 }
 
 /// `attachments` with the placed ones (`ids`, text order, first place) reordered into the slots they held, so the strip matches the prompt. Same array if already so.
 export function orderedByMarks<T extends { id: string }>(attachments: readonly T[], ids: readonly string[]): T[] {
   const rank = new Map<string, number>();
-  for (const id of ids) if (!rank.has(id)) rank.set(id, rank.size);
-  const slots = attachments.flatMap((attachment, index) => (rank.has(attachment.id) ? [index] : []));
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i]!;
+    if (!rank.has(id)) rank.set(id, rank.size);
+  }
+  const slots: number[] = [];
+  const inOrder: T[] = [];
+  for (let index = 0; index < attachments.length; index += 1) {
+    const attachment = attachments[index]!;
+    if (rank.has(attachment.id)) {
+      slots.push(index);
+      inOrder.push(attachment);
+    }
+  }
   if (slots.length < 2) return attachments as T[];
-  const inOrder = slots.map((slot) => attachments[slot]!).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
-  if (inOrder.every((attachment, index) => attachment === attachments[slots[index]!])) return attachments as T[];
-  const next = [...attachments];
-  slots.forEach((slot, index) => {
-    next[slot] = inOrder[index]!;
-  });
+  inOrder.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  let alreadyOrdered = true;
+  for (let i = 0; i < slots.length; i += 1) {
+    if (inOrder[i] !== attachments[slots[i]!]) {
+      alreadyOrdered = false;
+      break;
+    }
+  }
+  if (alreadyOrdered) return attachments as T[];
+  const next = attachments.slice();
+  for (let i = 0; i < slots.length; i += 1) next[slots[i]!] = inOrder[i]!;
   return next;
 }
 
@@ -441,12 +495,14 @@ async function imageChip(file: File, id: string, name: string): Promise<Composer
     // Decoded before the chip draws, so it replaces the loading tile with its picture from the first frame (Leo, 2026-11-11: "this 3 stage attachment thing is still there").
     await decoded(prepared.thumb.url);
   }
+  let padding = 0;
+  for (let i = prepared.data.length - 1; i >= 0 && prepared.data.charCodeAt(i) === 61; i -= 1) padding += 1;
   return {
     id,
     kind: "image",
-    name: name.replace(/(\.[^./]*)?$/, prepared.mimeType === "image/jpeg" ? ".jpg" : ".png"),
+    name: name.replace(IMAGE_EXT_RE, prepared.mimeType === "image/jpeg" ? ".jpg" : ".png"),
     mimeType: prepared.mimeType,
-    size: Math.floor((prepared.data.length * 3) / 4) - (prepared.data.match(/=*$/)?.[0].length ?? 0),
+    size: Math.floor((prepared.data.length * 3) / 4) - padding,
     data: prepared.data,
   };
 }
@@ -496,10 +552,7 @@ export function withoutAttachedFileNotes(text: string): string {
   const lines = text.split("\n");
   const kept = lines.filter((line) => !ATTACHED_FILE_NOTE.test(line));
   if (kept.length === lines.length) return text;
-  return kept
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/^\n+|\n+$/g, "");
+  return kept.join("\n").replace(MULTI_NEWLINE_RE, "\n\n").replace(EDGE_NEWLINES_RE, "");
 }
 
 /// ACP prompt blocks: the text (with text files) first, then each pasted text (pastedText.ts), then
@@ -514,27 +567,36 @@ export function orderedDraftParts(
   chips: readonly ComposerAttachment[],
   options: InlineReadOptions = {},
 ): OrderedDraftPart[] {
-  const byId = new Map(chips.map((attachment) => [attachment.id, attachment]));
+  const byId = new Map<string, ComposerAttachment>();
+  for (let i = 0; i < chips.length; i += 1) {
+    const attachment = chips[i]!;
+    byId.set(attachment.id, attachment);
+  }
   const runs = inlineRuns(input, (id) => byId.has(id), options.dropped);
   if (placesSome(runs)) {
     const placed = new Set<string>();
-    const parts = runs.map((run): OrderedDraftPart => {
-      if (run.type === "text") return { type: "text", text: unescapeTextMarks(run.text) };
-      placed.add(run.id);
-      return { type: "attachment", attachment: byId.get(run.id)! };
-    });
-    for (const attachment of chips)
+    const parts: OrderedDraftPart[] = [];
+    for (let i = 0; i < runs.length; i += 1) {
+      const run = runs[i]!;
+      if (run.type === "text") {
+        parts.push({ type: "text", text: unescapeTextMarks(run.text) });
+      } else {
+        placed.add(run.id);
+        parts.push({ type: "attachment", attachment: byId.get(run.id)! });
+      }
+    }
+    for (let i = 0; i < chips.length; i += 1) {
+      const attachment = chips[i]!;
       if (!placed.has(attachment.id)) parts.push({ type: "attachment", attachment, strip: true });
+    }
     return parts;
   }
   if (!legacyMarks(input, chips)) {
     const words = unescapeTextMarks(wordsOf(runs));
-    return words
-      ? [
-          { type: "text", text: words },
-          ...chips.map((attachment): OrderedDraftPart => ({ type: "attachment", attachment })),
-        ]
-      : chips.map((attachment): OrderedDraftPart => ({ type: "attachment", attachment }));
+    const parts: OrderedDraftPart[] = [];
+    if (words) parts.push({ type: "text", text: words });
+    for (let i = 0; i < chips.length; i += 1) parts.push({ type: "attachment", attachment: chips[i]! });
+    return parts;
   }
   const parts: OrderedDraftPart[] = [];
   const inline = chips.filter((attachment) => attachment.inline);
@@ -631,16 +693,20 @@ export type SourceKind = DroppedKind;
 export function linkItems(value: unknown): LinkItem[] {
   const items = (value as { items?: unknown } | null | undefined)?.items;
   if (!Array.isArray(items)) return [];
-  return items.flatMap((item: unknown) => {
-    const { path, folder } = (item ?? {}) as { path?: unknown; folder?: unknown };
-    return typeof path === "string" && path.startsWith("/") ? [{ path, folder: folder === true }] : [];
-  });
+  const out: LinkItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const { path, folder } = (items[i] ?? {}) as { path?: unknown; folder?: unknown };
+    if (typeof path === "string" && path.startsWith("/")) out.push({ path, folder: folder === true });
+  }
+  return out;
 }
 
 /// A link chip for a file or folder on this computer (chosen in the host's panel, `chat.attach.choose`,
 /// or dropped or pasted): named by its last component, a folder's with a trailing slash.
 export function linkAttachment(path: string, folder: boolean): ComposerAttachment {
-  const trimmed = path.replace(/\/+$/, "") || "/";
+  let end = path.length;
+  while (end > 0 && path.charCodeAt(end - 1) === 47) end -= 1;
+  const trimmed = end === 0 ? "/" : end === path.length ? path : path.slice(0, end);
   const name = trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
   return {
     id: `link:${trimmed}`,
@@ -764,28 +830,54 @@ function pdfPageCount(bytes: Uint8Array): number | undefined {
   }
 }
 
+const IMAGE_EXT_RE = /(\.[^./]*)?$/;
+const MULTI_NEWLINE_RE = /\n{3,}/g;
+const EDGE_NEWLINES_RE = /^\n+|\n+$/g;
+const FENCE_LANG_RE = /^[a-z0-9+#-]{1,12}$/;
+const HTML_IMG_PRESENCE_RE = /<img[\s>]/i;
+const HTML_IMG_TAG_RE = /<img\b[^<>]*>/gi;
+const HTML_IMG_SRC_RE = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const DATA_IMAGE_BASE64_RE = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,([a-z0-9+/=\s]+)$/i;
+const BASE64_WHITESPACE_RE = /\s+/g;
+
 function longestBacktickRun(text: string): number {
   let longest = 0;
-  for (const run of text.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
+  let run = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 96) {
+      run += 1;
+      if (run > longest) longest = run;
+    } else {
+      run = 0;
+    }
+  }
   return longest;
 }
 
 function fenceLanguage(name: string): string {
   const dot = name.lastIndexOf(".");
   const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-  return /^[a-z0-9+#-]{1,12}$/.test(extension) ? extension : "";
+  return FENCE_LANG_RE.test(extension) ? extension : "";
 }
 
 /// The files in a drop or paste.
 export function filesFrom(transfer: DataTransfer | null): File[] {
   if (!transfer) return [];
-  const files = [...transfer.files];
-  if (files.length) return files;
-  return [...(transfer.items ?? [])].flatMap((item) => {
-    if (item.kind !== "file" || typeof item.getAsFile !== "function") return [];
+  if (transfer.files.length > 0) {
+    const files: File[] = [];
+    for (let i = 0; i < transfer.files.length; i += 1) files.push(transfer.files[i]!);
+    return files;
+  }
+  const items = transfer.items;
+  if (!items || items.length === 0) return [];
+  const files: File[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind !== "file" || typeof item.getAsFile !== "function") continue;
     const file = item.getAsFile();
-    return file ? [file] : [];
-  });
+    if (file) files.push(file);
+  }
+  return files;
 }
 
 /// How long a gesture's chips wait for its twins' bytes (filesOnce): one frame.
@@ -863,13 +955,13 @@ const MIN_HTML_IMAGE_BYTES = 256;
 /// The `data:` images of pasted HTML (copied from a page or transcript, no file on the clipboard) as
 /// files to attach, never markup. Only types an agent takes, nothing spacer-sized.
 export function htmlImageFiles(html: string): File[] {
-  if (!html || !/<img[\s>]/i.test(html)) return [];
+  if (!html || !HTML_IMG_PRESENCE_RE.test(html)) return [];
   const files: File[] = [];
-  for (const tag of html.match(/<img\b[^<>]*>/gi) ?? []) {
-    const source = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
-    const uri = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,([a-z0-9+/=\s]+)$/i.exec(
-      (source?.[1] ?? source?.[2] ?? source?.[3] ?? "").trim(),
-    );
+  HTML_IMG_TAG_RE.lastIndex = 0;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = HTML_IMG_TAG_RE.exec(html)) !== null) {
+    const source = HTML_IMG_SRC_RE.exec(tagMatch[0]);
+    const uri = DATA_IMAGE_BASE64_RE.exec((source?.[1] ?? source?.[2] ?? source?.[3] ?? "").trim());
     const file = uri && imageFile(uri[1]!.toLowerCase(), uri[2]!);
     if (file) files.push(file);
   }
@@ -885,7 +977,12 @@ export function textImageFiles(plain: string): { text: string; files: File[] } {
   const lifted = liftInlineImages(plain);
   if (!lifted.attachments.length) return { text: plain, files: [] };
   // An image written into a prompt was meant: no size floor.
-  const files = lifted.attachments.flatMap((chip) => imageFile(chip.mimeType, chip.data ?? "", 1) ?? []);
+  const files: File[] = [];
+  for (let i = 0; i < lifted.attachments.length; i += 1) {
+    const chip = lifted.attachments[i]!;
+    const file = imageFile(chip.mimeType, chip.data ?? "", 1);
+    if (file) files.push(file);
+  }
   return { text: lifted.text, files };
 }
 
@@ -904,9 +1001,10 @@ export function pastedImageFiles(transfer: DataTransfer | null): { text?: string
 function imageFile(mimeType: string, data: string, minimum = MIN_HTML_IMAGE_BYTES): File | undefined {
   if (!IMAGE_TYPES.has(mimeType)) return undefined;
   try {
-    const binary = atob(data.replace(/\s+/g, ""));
+    const binary = atob(data.replace(BASE64_WHITESPACE_RE, ""));
     if (binary.length < minimum) return undefined;
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
     return new File([bytes], `image.${mimeType === "image/jpeg" ? "jpg" : mimeType.slice(6)}`, {
       type: mimeType,
     });
@@ -917,7 +1015,12 @@ function imageFile(mimeType: string, data: string, minimum = MIN_HTML_IMAGE_BYTE
 }
 
 export function dragHasFiles(transfer: DataTransfer | null): boolean {
-  return Boolean(transfer && [...transfer.types].includes("Files"));
+  if (!transfer) return false;
+  const types = transfer.types;
+  for (let i = 0; i < types.length; i += 1) {
+    if (types[i] === "Files") return true;
+  }
+  return false;
 }
 
 /// How often installFileDropLifecycle checks that a drag still sends dragovers.

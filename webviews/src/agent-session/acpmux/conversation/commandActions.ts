@@ -150,8 +150,27 @@ function sedPrintsOnly(args: string[]): boolean {
   }
   if (scripts.length === 0) return false;
   // Split on `;` and newlines; a `;` inside a substitution makes a part unreadable, which keeps the line.
-  return scripts.every((script) => script.split(/[;\n]/).every(sedCommandPrintsOnly));
+  for (let s = 0; s < scripts.length; s += 1) {
+    const script = scripts[s]!;
+    let start = 0;
+    for (let i = 0; i <= script.length; i += 1) {
+      if (i === script.length || script.charCodeAt(i) === 59 || script.charCodeAt(i) === 10) {
+        if (!sedCommandPrintsOnly(script.slice(start, i))) return false;
+        start = i + 1;
+      }
+    }
+  }
+  return true;
 }
+
+const AWK_FV_FLAG_RE = /^-[Fv]./;
+const AWK_UNSAFE_RE = /[>|]|system\s*\(|getline|@include|@load/;
+const WHITESPACE_RUN_RE = /\s+/g;
+const SHELL_META_RE = /[$`(]/;
+const DIGITS_RE = /^\d+$/;
+const GIT_DRY_RUN_FLAG_RE = /^-[a-zA-Z]*n[a-zA-Z]*$/;
+const CURL_CONFIG_ATTACHED_RE = /^-K./;
+const FETCH_URL_RE = /^(?:https?:\/\/|localhost[:/]|[\w-]+(?:\.[\w-]+)+[:/])/;
 
 /// An awk program that only prints to its stream: no `>`/`|` (also rules out comparisons), no
 /// system(), getline, `-f` or gawk `-i inplace`. Only -F and -v flags pass.
@@ -159,9 +178,9 @@ function awkPrintsOnly(args: string[]): boolean {
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
     if (arg === "-F" || arg === "-v") i += 1;
-    else if (/^-[Fv]./.test(arg)) continue;
+    else if (AWK_FV_FLAG_RE.test(arg)) continue;
     else if (arg.startsWith("-")) return false;
-    else if (/[>|]|system\s*\(|getline|@include|@load/.test(arg)) return false;
+    else if (AWK_UNSAFE_RE.test(arg)) return false;
   }
   return true;
 }
@@ -349,7 +368,7 @@ function wholeLine(command: string): string {
   const first = nl < 0 ? trimmed : trimmed.slice(0, nl);
   // A heredoc marker starts non-command text (`python3 - <<'PY'`): the line ends there.
   const marker = first.search(HEREDOC_MARKER_RE);
-  const line = (marker >= 0 ? first.slice(0, marker) : first).replace(/\s+/g, " ").trim();
+  const line = (marker >= 0 ? first.slice(0, marker) : first).replace(WHITESPACE_RUN_RE, " ").trim();
   // `trimmed` has no trailing whitespace, so any newline guarantees non-empty text after it.
   return marker >= 0 || nl >= 0 ? `${line}…` : line;
 }
@@ -451,8 +470,12 @@ function shownWords(stage: Stage, first: boolean): string[] {
 
 /// `./scripts/web-lint.sh` reads `web-lint.sh`; a quoted path its last part.
 function programWord(raw: string): string {
-  if (/[$`(]/.test(raw)) return raw;
-  const bare = raw.replace(/^(["'])(.*)\1$/s, "$2");
+  if (SHELL_META_RE.test(raw)) return raw;
+  const first = raw.charCodeAt(0);
+  const bare =
+    raw.length >= 2 && (first === 34 || first === 39) && raw.charCodeAt(raw.length - 1) === first
+      ? raw.slice(1, -1)
+      : raw;
   return bare.includes("/") ? baseName(bare) : raw;
 }
 
@@ -710,15 +733,15 @@ function parse(words: readonly string[], values: readonly string[] = []) {
 
 /// Quoted words (search, commit message): one line, at most 80 characters so the closing quote
 /// shows. Paths and names are never cut; the row's CSS ellipsis does that.
-const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+const oneLine = (text: string) => text.replace(WHITESPACE_RUN_RE, " ").trim();
 
 function subject(text: string): string {
-  const line = text.replace(/\s+/g, " ").trim();
+  const line = text.replace(WHITESPACE_RUN_RE, " ").trim();
   return line.length > 80 ? `${line.slice(0, 79).trimEnd()}…` : line;
 }
 
-/// `#123` for a number, else as typed (a branch, a URL).
-const numbered = (value: string) => (/^\d+$/.test(value) ? `#${value}` : oneLine(value));
+/// `#42` for a number, else as typed (a branch, a URL).
+const numbered = (value: string) => (DIGITS_RE.test(value) ? `#${value}` : oneLine(value));
 
 const read = (files: readonly string[]): Act | undefined =>
   files.length === 0
@@ -808,13 +831,16 @@ const GIT: Record<string, Rule> = {
     // A push that deletes or rewrites says so (`:ref`, `--delete`, `+ref`, `--force`); one touching
     // several or all refs (`--mirror`, `--all`, `--prune`) reads as its line.
     const { positional, has } = parse(args, ["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
-    const dryRun = has("--dry-run") || args.some((arg) => /^-[a-zA-Z]*n[a-zA-Z]*$/.test(arg));
+    const dryRun = has("--dry-run") || args.some((arg) => GIT_DRY_RUN_FLAG_RE.test(arg));
     if (dryRun || has("--mirror", "--all", "--tags", "--prune") || positional.length > 2) return undefined;
     const ref = positional[1];
-    const branch = ref
-      ?.slice(ref.lastIndexOf(":") + 1)
-      .replace(/^\+/, "")
-      .replace(/^refs\/heads\//, "");
+    let branch: string | undefined;
+    if (ref !== undefined) {
+      let b = ref.slice(ref.lastIndexOf(":") + 1);
+      if (b.charCodeAt(0) === 43) b = b.slice(1);
+      if (b.startsWith("refs/heads/")) b = b.slice(11);
+      branch = b;
+    }
     if (has("-d", "--delete") || ref?.startsWith(":"))
       return branch ? { key: "command.git.deleteRemoteBranch", values: { branch } } : undefined;
     const force = ref?.startsWith("+") || has("-f", "--force", "--force-with-lease", "--force-if-includes");
@@ -1113,16 +1139,18 @@ function fetched(args: string[]): Act | undefined {
     ...SENDS.filter((flag) => flag.startsWith("--")),
     "--method",
   ]);
-  if (has("--config", "-K", "--next") || args.some((arg) => /^-K./.test(arg))) return undefined;
+  if (has("--config", "-K", "--next") || args.some((arg) => CURL_CONFIG_ATTACHED_RE.test(arg))) return undefined;
   const method = value("-X", "--request", "--method") ?? attachedMethod(args);
   // A request that sends something did more than fetch: its line says what.
   if ((method && method.toUpperCase() !== "GET") || has(...SENDS) || args.some(attachedSend)) return undefined;
-  const url = positional.find((arg) => /^(?:https?:\/\/|localhost[:/]|[\w-]+(?:\.[\w-]+)+[:/])/.test(arg));
+  const url = positional.find((arg) => FETCH_URL_RE.test(arg));
   if (!url) return undefined;
-  const page = url
-    .replace(/^https?:\/\//, "")
-    .replace(/[?#].*$/, "")
-    .replace(/\/$/, "");
+  let page = url.startsWith("https://") ? url.slice(8) : url.startsWith("http://") ? url.slice(7) : url;
+  const q = page.indexOf("?");
+  const h = page.indexOf("#");
+  const cut = q >= 0 && h >= 0 ? Math.min(q, h) : q >= 0 ? q : h;
+  if (cut >= 0) page = page.slice(0, cut);
+  if (page.length > 0 && page.charCodeAt(page.length - 1) === 47) page = page.slice(0, -1);
   return { key: "command.fetched", values: { url: oneLine(page) } };
 }
 
@@ -1835,14 +1863,46 @@ export function commandGroupSaid(
     if (!action || action.more) return undefined;
     actions.push(action);
   }
-  if (actions.every((action) => action.files?.length)) {
-    const n = new Set(actions.flatMap((action) => action.files!)).size;
+  let allHaveFiles = true;
+  for (let i = 0; i < actions.length; i += 1) {
+    if (!actions[i]!.files?.length) {
+      allHaveFiles = false;
+      break;
+    }
+  }
+  if (allHaveFiles) {
+    const files = new Set<string>();
+    for (let i = 0; i < actions.length; i += 1) {
+      const list = actions[i]!.files!;
+      for (let j = 0; j < list.length; j += 1) files.add(list[j]!);
+    }
+    const n = files.size;
     return n === 1 ? t("tools.read.one") : t("tools.read.other", { n });
   }
-  const labels = new Set(actions.map((action) => actionText(t, action)));
-  const bare = new Set(actions.map((action) => action.bare));
-  const phrase =
-    labels.size === 1 ? [...labels][0]! : bare.size === 1 && actions[0]!.bare ? t(actions[0]!.bare) : undefined;
+  const firstLabel = actionText(t, actions[0]!);
+  let sameLabel = true;
+  for (let i = 1; i < actions.length; i += 1) {
+    if (actionText(t, actions[i]!) !== firstLabel) {
+      sameLabel = false;
+      break;
+    }
+  }
+  let phrase: string | undefined;
+  if (sameLabel) {
+    phrase = firstLabel;
+  } else {
+    const firstBare = actions[0]!.bare;
+    if (firstBare) {
+      let sameBare = true;
+      for (let i = 1; i < actions.length; i += 1) {
+        if (actions[i]!.bare !== firstBare) {
+          sameBare = false;
+          break;
+        }
+      }
+      if (sameBare) phrase = t(firstBare);
+    }
+  }
   if (!phrase) return undefined;
   return actions.length === 2
     ? t("commandGroup.twice", { action: phrase })

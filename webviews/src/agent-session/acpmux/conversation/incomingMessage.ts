@@ -278,8 +278,11 @@ const FENCE_CLOSE = /^\s{0,3}(`{3,}|~{3,})\s*$/;
 const LINK_DEFINITION = /^\s{0,3}\[([^\]\n]+)\]:\s*\S/;
 /// A thematic break: 3+ of one of `-`, `*`, `_`, spaces allowed between.
 const THEMATIC_BREAK = /^\s{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const COLLAPSE_WS_RE = /\s+/g;
+const ESCAPE_TITLE_RE = /[\\`*_[\]<>]/g;
+
 /// A link label as references match it: case and space runs ignored.
-const linkLabel = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase();
+const linkLabel = (label: string) => label.trim().replace(COLLAPSE_WS_RE, " ").toLowerCase();
 /// A line's leading nested marks: quotes, heading, list item (with task box).
 const LINE_LEAD = /^(?:\s*(?:>\s?|#{1,6}(?:\s+|$)|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,9}[.)]\s+))+/;
 
@@ -560,7 +563,8 @@ function promptOf(
     const chief = chiefOf(provenance);
     // `from` is the sender's raw session id, always a chat here; a sub-session's short name reads
     // better (`claude-sr2/coordinator`).
-    const sessionId = chief ? undefined : provenance.from.replace(/^acp:/, "") || undefined;
+    const strippedFrom = provenance.from.startsWith("acp:") ? provenance.from.slice(4) : provenance.from;
+    const sessionId = chief ? undefined : strippedFrom || undefined;
     const name = trimmed(provenance.fromShortName) ?? trimmed(provenance.fromName) ?? provenance.from;
     const relation =
       typeof provenance.fromRole === "string" && RELATIONS.includes(provenance.fromRole)
@@ -1127,12 +1131,20 @@ function agentSigned(
 /// Whether `name` is a `known` sender name, or one on another machine (`<peer>/<name>`, acpmux
 /// hub/peers.rs), ignoring case and repeated spaces.
 function namesSender(name: string, known: readonly unknown[]): boolean {
-  const said = name.toLowerCase().replace(/\s+/g, " ");
-  return known.some((value) => {
-    if (typeof value !== "string" || !value.trim()) return false;
-    const full = value.trim().toLowerCase().replace(/\s+/g, " ");
-    return said === full || said === full.split("/").at(-1) || full === said.split("/").at(-1);
-  });
+  const said = name.toLowerCase().replace(COLLAPSE_WS_RE, " ");
+  const saidSlash = said.lastIndexOf("/");
+  const saidTail = saidSlash >= 0 ? said.slice(saidSlash + 1) : said;
+  for (let i = 0; i < known.length; i += 1) {
+    const value = known[i];
+    if (typeof value !== "string") continue;
+    const trimmedValue = value.trim();
+    if (!trimmedValue) continue;
+    const full = trimmedValue.toLowerCase().replace(COLLAPSE_WS_RE, " ");
+    if (said === full || full === saidTail) return true;
+    const fullSlash = full.lastIndexOf("/");
+    if (fullSlash >= 0 && said === full.slice(fullSlash + 1)) return true;
+  }
+  return false;
 }
 
 /// A turn of agent messages as acpmux writes it (hub/digest.rs `digest_blocks`): a lead line, then
@@ -1195,11 +1207,21 @@ const SEVERITY_RANK: Record<AgentNotice["severity"], number> = { info: 0, warn: 
 
 /// The first of the most severe notices.
 function mostSevere(notices: readonly AgentNotice[]): AgentNotice {
-  return notices.reduce((best, n) => (SEVERITY_RANK[n.severity] > SEVERITY_RANK[best.severity] ? n : best));
+  let best = notices[0]!;
+  let bestRank = SEVERITY_RANK[best.severity];
+  for (let i = 1; i < notices.length; i += 1) {
+    const n = notices[i]!;
+    const rank = SEVERITY_RANK[n.severity];
+    if (rank > bestRank) {
+      best = n;
+      bestRank = rank;
+    }
+  }
+  return best;
 }
 
 /// A title as bold Markdown's words: its own marks kept as written.
-const escapeTitle = (title: string) => title.replace(/[\\`*_[\]<>]/g, "\\$&");
+const escapeTitle = (title: string) => title.replace(ESCAPE_TITLE_RE, "\\$&");
 
 const DIGEST_LEAD =
   /^\d+ messages? from other agents arrived while you were busy\.(?: Each follows as it was sent, oldest first\.)?\s*/;
@@ -1215,8 +1237,14 @@ function historyInbox(text: string): { notice: AgentNotice; body: string } | und
   const inbox = INBOX_RELAY.exec(text);
   if (!inbox) return undefined;
   const words = inbox[1]!.trim();
-  const first = words.split("\n", 1)[0]!.trim();
-  const title = first.length <= 200 ? first.replace(/\.$/, "") : `${first.slice(0, 199).trimEnd()}…`;
+  const nl = words.indexOf("\n");
+  const first = (nl >= 0 ? words.slice(0, nl) : words).trim();
+  const title =
+    first.length <= 200
+      ? first.length > 0 && first.charCodeAt(first.length - 1) === 46
+        ? first.slice(0, -1)
+        : first
+      : `${first.slice(0, 199).trimEnd()}…`;
   const body = first.length <= 200 ? words.slice(first.length).trim() : words;
   return { notice: { sender: "inbox", severity: "info", title, links: [] }, body };
 }
