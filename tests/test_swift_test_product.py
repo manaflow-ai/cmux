@@ -134,8 +134,10 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             (pkg / "Tests/TargetBTests/BTests.swift").write_text(
                 "struct BSuite { @Test func broken() {} }\n", encoding="utf-8"
             )
+            git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
             for cmd in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "init")):
-                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *cmd], check=True)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t",
+                                "-c", "user.email=t@t", "-C", str(repo), *cmd], env=git_env, check=True)
 
             dev = scratch / "Xcode.app/Contents/Developer"
             tc_bin = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
@@ -150,7 +152,8 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             bin_dir = scratch / "bin"
             bin_dir.mkdir()
             real_git = shutil.which("git") or "/usr/bin/git"
-            (bin_dir / "git").write_text(f"#!/bin/bash\nunset DEVELOPER_DIR\nexec \"{real_git}\" \"$@\"\n")
+            (scratch / "gitconfig").write_text("", encoding="utf-8")
+            (bin_dir / "git").write_text(f"#!/bin/bash\nunset DEVELOPER_DIR\nexport GIT_CONFIG_GLOBAL=\"{scratch / 'gitconfig'}\" GIT_CONFIG_NOSYSTEM=1\nexec \"{real_git}\" \"$@\"\n")
             (bin_dir / "git").chmod(0o755)
             (tc_bin / "swift-test").write_text("#!/bin/bash\nexit 0\n")
             (tc_bin / "xctest").write_text(
@@ -394,8 +397,10 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
             (pkg / "Tests/TargetATests/A.swift").write_text("import Testing\n@Suite struct ASuite { @Test func ok() {} }\n")
             (pkg / "Tests/TargetBTests/B.swift").write_text("import Testing\n@Suite struct BSuite { @Test func ok() {} }\n")
             (pkg / "Tests/TargetCTests/C.swift").write_text("import Testing\n@Suite struct CSuite { @Test func ok() {} }\n")
+            git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
             for cmd in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "init")):
-                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo), *cmd], check=True)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=t",
+                                "-c", "user.email=t@t", "-C", str(repo), *cmd], env=git_env, check=True)
             dev = root / "Xcode.app/Contents/Developer"
             tc_bin = dev / "Toolchains/XcodeDefault.xctoolchain/usr/bin"
             tc_libexec = dev / "Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm"
@@ -406,7 +411,8 @@ class EveryOneSuiteRunNamesItsProduct(unittest.TestCase):
                 d.mkdir(parents=True, exist_ok=True)
             bin_products = pkg / ".build/out/Products/Debug"
             real_git = shutil.which("git") or "/usr/bin/git"
-            (bin_dir / "git").write_text(f'#!/bin/bash\nunset DEVELOPER_DIR\nexec "{real_git}" "$@"\n')
+            (root / "gitconfig").write_text("", encoding="utf-8")
+            (bin_dir / "git").write_text(f'#!/bin/bash\nunset DEVELOPER_DIR\nexport GIT_CONFIG_GLOBAL="{root / "gitconfig"}" GIT_CONFIG_NOSYSTEM=1\nexec "{real_git}" "$@"\n')
             (bin_dir / "git").chmod(0o755)
             (tc_bin / "swift-test").write_text("#!/bin/bash\nexit 0\n")
             (tc_bin / "xctest").write_text("#!/bin/bash\nexit 0\n")

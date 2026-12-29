@@ -302,11 +302,14 @@ class Overlay(unittest.TestCase):
         (pub / "scripts/ci/b.py").write_text("added\n")
         if not no_stamp:
             (pub / ".cmux-infra-sha").write_text("a" * 40 + "\n")
-        git = ["git", "-C", str(pub), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]
-        subprocess.run(["git", "init", "-q", "-b", "ci-infra/stable", str(pub)], check=True)
-        subprocess.run(git + ["add", "-A"], check=True)
-        subprocess.run(git + ["commit", "-qm", "fixture"], check=True)
-        head = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        git = ["git", "-C", str(pub), "-c", "core.hooksPath=/dev/null",
+               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test"]
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "-b", "ci-infra/stable", str(pub)],
+                       check=True, env=git_env)
+        subprocess.run(git + ["add", "-A"], check=True, env=git_env)
+        subprocess.run(git + ["commit", "-qm", "fixture"], check=True, env=git_env)
+        head = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True, env=git_env).strip()
         if poison_job:
             staged = rt / "ci-infra-local-job-1"
             (staged / "tree/scripts/ci").mkdir(parents=True)
@@ -314,6 +317,7 @@ class Overlay(unittest.TestCase):
         (tmp / "env").write_text("")
         (tmp / "sum").write_text("")
         base = {"PATH": path_prefix + os.environ["PATH"], "HOME": str(tmp), "GITHUB_WORKSPACE": str(ws),
+                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                 "RUNNER_TEMP": str(rt), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
                 "GITHUB_JOB": "retry-nightly-next", "CI_INFRA_PIN": head if pin else "", "GIT_CONFIG_COUNT": "2",
                 "GIT_CONFIG_KEY_0": "url.file://" + str(pub if not remote_missing else tmp / "missing") + "/.insteadOf",
