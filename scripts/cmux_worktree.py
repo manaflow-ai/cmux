@@ -880,45 +880,120 @@ def _prism_apfs_tree_cache_try_clone(store: Path, tree_hash: str, stage_dir: Pat
     return True
 
 
+def _prism_apfs_tree_is_valid(cache_root: Path, tree_hash: str) -> bool:
+    cached_dir = cache_root / tree_hash
+    marker = cache_root / f"{tree_hash}.complete"
+    return marker.is_file() and cached_dir.is_dir() and not (cached_dir / ".git").exists()
+
+
+def _prism_apfs_tree_cache_install(cache_root: Path, tree_hash: str, tmp_dir: Path) -> bool:
+    """Atomically install TMP_DIR at cache_root/<tree_hash>, replacing any markerless partial dir."""
+    cached_dir = cache_root / tree_hash
+    marker = cache_root / f"{tree_hash}.complete"
+    shutil.rmtree(tmp_dir / ".git", ignore_errors=True)
+    if _prism_apfs_tree_is_valid(cache_root, tree_hash):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        try:
+            os.utime(marker, None)
+        except OSError:
+            pass
+        return True
+    # Remove any partial/unmarked directory (e.g. interrupted gc) before moving tmp_dir into place.
+    marker.unlink(missing_ok=True)
+    if cached_dir.exists() or cached_dir.is_symlink():
+        stale_dir = cache_root / f".tmp-stale-{tree_hash[:12]}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+        try:
+            os.replace(cached_dir, stale_dir)
+            shutil.rmtree(stale_dir, ignore_errors=True)
+        except OSError:
+            if cached_dir.is_dir() and not cached_dir.is_symlink():
+                shutil.rmtree(cached_dir, ignore_errors=True)
+            else:
+                cached_dir.unlink(missing_ok=True)
+    try:
+        os.replace(tmp_dir, cached_dir)
+    except OSError:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return _prism_apfs_tree_is_valid(cache_root, tree_hash)
+    if not cached_dir.is_dir() or (cached_dir / ".git").exists():
+        return False
+    marker_tmp = cache_root / f".tmp-marker-{tree_hash[:12]}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    try:
+        marker_tmp.write_text(f"{tree_hash}\n", encoding="utf-8")
+        os.replace(marker_tmp, marker)
+    except OSError:
+        marker_tmp.unlink(missing_ok=True)
+        return False
+    max_keep = _prism_apfs_tree_cache_max()
+    others: List[Tuple[int, str]] = []
+    for p in cache_root.iterdir():
+        if p.name.endswith(".complete") and p.is_file():
+            h = p.name[: -len(".complete")]
+            if h == tree_hash:
+                continue
+            try:
+                others.append((p.stat().st_mtime_ns, h))
+            except OSError:
+                continue
+    others.sort(reverse=True)
+    for _, stale_hash in others[max(0, max_keep - 1) :]:
+        (cache_root / f"{stale_hash}.complete").unlink(missing_ok=True)
+        shutil.rmtree(cache_root / stale_hash, ignore_errors=True)
+    return True
+
+
 def _prism_apfs_tree_cache_publish(store: Path, tree_hash: str, stage_dir: Path) -> None:
     if not _prism_apfs_tree_cache_enabled():
         return
     cache_root = store / "apfs-trees"
-    cached_dir = cache_root / tree_hash
-    marker = cache_root / f"{tree_hash}.complete"
-    if marker.is_file() and cached_dir.is_dir():
+    if _prism_apfs_tree_is_valid(cache_root, tree_hash):
+        try:
+            os.utime(cache_root / f"{tree_hash}.complete", None)
+        except OSError:
+            pass
         return
     tmp_dir = cache_root / f".tmp-{tree_hash[:12]}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
         cache_root.mkdir(parents=True, exist_ok=True)
         if not _prism_apfs_clonefile(stage_dir, tmp_dir):
             return
-        shutil.rmtree(tmp_dir / ".git", ignore_errors=True)
-        if not cached_dir.exists():
-            try:
-                os.replace(tmp_dir, cached_dir)
-            except OSError:
-                shutil.rmtree(tmp_dir, ignore_errors=True)
-        else:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        if cached_dir.is_dir():
-            marker.write_text(f"{tree_hash}\n", encoding="utf-8")
-        max_keep = _prism_apfs_tree_cache_max()
-        entries: List[Tuple[float, str]] = []
-        for p in cache_root.iterdir():
-            if p.name.endswith(".complete") and p.is_file():
-                try:
-                    entries.append((p.stat().st_mtime, p.name[: -len(".complete")]))
-                except OSError:
-                    continue
-        entries.sort(reverse=True)
-        for _, stale_hash in entries[max_keep:]:
-            if stale_hash == tree_hash:
-                continue
-            (cache_root / f"{stale_hash}.complete").unlink(missing_ok=True)
-            shutil.rmtree(cache_root / stale_hash, ignore_errors=True)
+        _prism_apfs_tree_cache_install(cache_root, tree_hash, tmp_dir)
     except OSError:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _prism_warm_apfs_tree(store: Path, tree_hash: str, bench: str, *, timeout_s: int = 60) -> str:
+    """Best-effort preemptive APFS CoW tree cache warm-up so even the first worktree hits 0.30s clonefile."""
+    if not _prism_apfs_tree_cache_enabled():
+        return "disabled"
+    if not _prism_is_hex64(tree_hash):
+        return "failed"
+    cache_root = store / "apfs-trees"
+    marker = cache_root / f"{tree_hash}.complete"
+    if _prism_apfs_tree_is_valid(cache_root, tree_hash):
+        try:
+            os.utime(marker, None)
+        except OSError:
+            pass
+        return "cached"
+    tmp_dir = cache_root / f".tmp-warm-{tree_hash[:12]}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    try:
+        cache_root.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [bench, "materialize", str(store), tree_hash, str(tmp_dir), "--clone"],
+            env=_prism_daemon_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        if proc.returncode != 0 or not tmp_dir.is_dir():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return "failed"
+        return "warmed" if _prism_apfs_tree_cache_install(cache_root, tree_hash, tmp_dir) else "failed"
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return "failed"
 
 
 def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_hash: str, bench: str) -> bool:
@@ -1059,15 +1134,17 @@ def _prism_warm_commit(
     max_bytes: int = _PRISM_WARM_MAX_BYTES,
     min_free_bytes: int = _PRISM_WARM_MIN_FREE_BYTES,
     run_gc: bool = True,
+    warm_apfs_tree: bool = True,
     timeout_s: int = 120,
 ) -> dict:
-    """Opportunistically ingest COMMIT into local Prism CAS with non-blocking flock and bounded GC."""
+    """Opportunistically ingest COMMIT into local Prism CAS with non-blocking flock, APFS tree pre-warm, and bounded GC."""
     report: dict = {
         "ok": True,
         "commit": commit,
         "store": str(store),
         "ingested": False,
         "cached": False,
+        "apfs_tree": "skipped",
         "busy": False,
         "gc_ran": False,
         "tree": None,
@@ -1088,9 +1165,20 @@ def _prism_warm_commit(
     already_cached = marker.is_file() and _prism_is_hex64(
         marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
     )
-    if already_cached and not (run_gc and max_bytes > 0 and gc_pending.is_file()):
+    cached_tree_val = marker.read_text(encoding="utf-8", errors="ignore").strip().lower() if already_cached else ""
+    apfs_root = store / "apfs-trees"
+    apfs_ready = bool(cached_tree_val and _prism_apfs_tree_is_valid(apfs_root, cached_tree_val))
+    need_apfs = warm_apfs_tree and _prism_apfs_tree_cache_enabled() and not apfs_ready
+    if already_cached and not need_apfs and not (run_gc and max_bytes > 0 and gc_pending.is_file()):
         report["cached"] = True
-        report["tree"] = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+        report["tree"] = cached_tree_val
+        if apfs_ready:
+            if warm_apfs_tree:
+                try:
+                    os.utime(apfs_root / f"{cached_tree_val}.complete", None)
+                except OSError:
+                    pass
+            report["apfs_tree"] = "cached"
         return report
 
     store.mkdir(parents=True, exist_ok=True)
@@ -1151,6 +1239,9 @@ def _prism_warm_commit(
                 raise
             report["ingested"] = True
             report["tree"] = tree_hash
+
+        if warm_apfs_tree and report.get("tree"):
+            report["apfs_tree"] = _prism_warm_apfs_tree(store, str(report["tree"]), bench, timeout_s=min(timeout_s, 60))
 
         if run_gc and max_bytes > 0 and (report["ingested"] or gc_pending.is_file()):
             gc_proc = subprocess.run(

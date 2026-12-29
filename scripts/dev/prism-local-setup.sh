@@ -653,7 +653,63 @@ elif cmd == "bench":
     }, indent=2, sort_keys=True))
     sys.exit(0 if ok else 1)
 elif cmd == "gc":
-    print(json.dumps(unix_json(sys.argv[2], "POST", "/v1/gc"), indent=2, sort_keys=True))
+    sock = sys.argv[2]
+    store = Path(sys.argv[3]) if len(sys.argv) > 3 else None
+    rep = unix_json(sock, "POST", "/v1/gc")
+    if store is not None:
+        apfs_dir = store / "apfs-trees"
+        apfs_gc = {"kept": [], "evicted": [], "tmp_reaped": 0}
+        if apfs_dir.is_dir():
+            now = time.time()
+            try:
+                max_keep = max(1, min(int(os.environ.get("PRISM_APFS_TREE_CACHE_MAX", "2").strip()), 8))
+            except ValueError:
+                max_keep = 2
+            complete = []
+            complete_set = set()
+            for p in list(apfs_dir.iterdir()):
+                if p.name.startswith(".tmp-"):
+                    try:
+                        if now - p.stat().st_mtime >= 3600:
+                            shutil.rmtree(p, ignore_errors=True)
+                            apfs_gc["tmp_reaped"] += 1
+                    except OSError:
+                        pass
+                elif p.name.endswith(".complete") and p.is_file():
+                    h = p.name[: -len(".complete")]
+                    if len(h) == 64 and (apfs_dir / h).is_dir():
+                        complete_set.add(h)
+                        try:
+                            complete.append((p.stat().st_mtime_ns, p.stat().st_mtime, h))
+                        except OSError:
+                            pass
+                    else:
+                        p.unlink(missing_ok=True)
+            for p in list(apfs_dir.iterdir()):
+                if not p.name.startswith(".") and not p.name.endswith(".complete") and p.is_dir() and p.name not in complete_set:
+                    try:
+                        if now - p.stat().st_mtime >= 3600:
+                            shutil.rmtree(p, ignore_errors=True)
+                            apfs_gc["tmp_reaped"] += 1
+                    except OSError:
+                        pass
+            fresh = []
+            for m_ns, m_s, h in complete:
+                if now - m_s > 7 * 24 * 3600:
+                    (apfs_dir / f"{h}.complete").unlink(missing_ok=True)
+                    shutil.rmtree(apfs_dir / h, ignore_errors=True)
+                    apfs_gc["evicted"].append(h)
+                else:
+                    fresh.append((m_ns, h))
+            fresh.sort(reverse=True)
+            apfs_gc["kept"] = sorted(h for _, h in fresh[:max_keep])
+            for _, h in fresh[max_keep:]:
+                (apfs_dir / f"{h}.complete").unlink(missing_ok=True)
+                shutil.rmtree(apfs_dir / h, ignore_errors=True)
+                apfs_gc["evicted"].append(h)
+            apfs_gc["evicted"].sort()
+        rep["apfs_tree_gc"] = apfs_gc
+    print(json.dumps(rep, indent=2, sort_keys=True))
 elif cmd == "doctor":
     bin_dir, store, sock, dropin, plist = (
         Path(sys.argv[2]),
@@ -714,7 +770,7 @@ case "$ACTION" in
     exit $?
     ;;
   gc)
-    run_py_helper gc "$SOCKET_PATH"
+    run_py_helper gc "$SOCKET_PATH" "$STORE_PATH"
     exit 0
     ;;
   doctor)
