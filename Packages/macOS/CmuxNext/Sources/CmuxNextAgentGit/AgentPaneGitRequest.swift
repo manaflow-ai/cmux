@@ -17,6 +17,8 @@ public nonisolated enum AgentPaneGitRequest: Equatable, Sendable {
     case checkpointDiff(cwd: String, from: String, to: String?, includePatch: Bool, options: AgentPaneGitDiffOptions = .init())
     /// A worktree's setup: its state, port and output from byte `since`.
     case worktreeSetup(cwd: String, since: String?)
+    /// Local and remote branches plus suggested comparison bases (`git.branches`).
+    case branches(cwd: String, limit: Int? = nil)
 
     /// The longest query the session host takes, in characters.
     public static let maximumQueryLength = 256
@@ -32,6 +34,7 @@ public nonisolated enum AgentPaneGitRequest: Equatable, Sendable {
         case .filesSearch: "git.files.search"
         case .checkpointDiff: "git.checkpoint.diff"
         case .worktreeSetup: "git.worktree.setup"
+        case .branches: "git.branches"
         }
     }
 
@@ -40,7 +43,7 @@ public nonisolated enum AgentPaneGitRequest: Equatable, Sendable {
     public var cwd: String {
         switch self {
         case .diff(let cwd, _, _, _), .status(let cwd), .filesSearch(let cwd, _, _), .checkpointDiff(let cwd, _, _, _, _),
-             .worktreeSetup(let cwd, _): cwd
+             .worktreeSetup(let cwd, _), .branches(let cwd, _): cwd
         }
     }
 

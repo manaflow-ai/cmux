@@ -340,7 +340,7 @@ public final class DiffPageProvider: PageProvider {
     private func remoteRequest(_ method: String, params: [String: JSONValue], tab: DiffTabReady) async throws -> JSONValue {
         switch method {
         case "branchList":
-            return ["type": "branches", "value": ["groups": []]]
+            return try await DiffRemoteBranchesEngine.load(git: git, repository: tab.grant.repository, selectedBase: params["selectedBase"]?.stringValue, mapError: remoteError)
         default:
             throw PageError(code: "remoteUnsupported", message: "The remote diff service does not support \(method)")
         }

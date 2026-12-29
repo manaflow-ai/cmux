@@ -10,6 +10,8 @@ public protocol DiffGitRunning: AnyObject {
     var isRemote: Bool { get }
     /// The session host's `git.status` of `repository`.
     func status(_ repository: String) async throws(AgentPaneGitFailure) -> JSONValue
+    /// The session host's `git.branches` of `repository` (local/remote branches and suggested bases).
+    func branches(_ repository: String, limit: Int?) async throws(AgentPaneGitFailure) -> JSONValue
     /// The session host's `git.diff` of `repository` in `scope`, with each file's patch or only its counts.
     func diff(_ repository: String, scope: AgentPaneGitScope, includePatch: Bool) async throws(AgentPaneGitFailure) -> JSONValue
     /// A diff with explicit paths and context, used for bounded remote full-file reads.
@@ -36,6 +38,11 @@ extension DiffGitRunning {
     public func diff(_ repository: String, scope: AgentPaneGitScope, includePatch: Bool,
                      options: AgentPaneGitDiffOptions) async throws(AgentPaneGitFailure) -> JSONValue {
         try await diff(repository, scope: scope, includePatch: includePatch)
+    }
+
+    /// A git without branch listing (tests), as a host older than `git.branches`.
+    public func branches(_ repository: String, limit: Int?) async throws(AgentPaneGitFailure) -> JSONValue {
+        throw AgentPaneGitFailure.unsupported
     }
 
     /// A git without the fingerprint read (tests), as a session host older than it.
@@ -74,7 +81,7 @@ extension DiffPageProvider {
         if op == Self.pullRequestOp { return try await pullRequestCall(context: context) }
         guard Self.gitOps.contains(op) else { return nil }
         guard let git else { throw PageError.unknownOp(op) }
-        if git.isRemote && (op.contains("commit") || op.contains("push") || op.contains("stage") || op.contains("unstage") || op.contains("revert")) {
+        if git.isRemote && (op.contains("stage") || op.contains("unstage") || op.contains("revert")) {
             throw PageError(code: "remoteUnsupported", message: "This remote diff is read-only")
         }
         let repository = try await gitRepository()
@@ -104,7 +111,7 @@ extension DiffPageProvider {
             do {
                 return try await git.write(request, in: repository)
             } catch {
-                throw Self.pageError(error)
+                throw remote ? remoteError(error) : Self.pageError(error)
             }
         }
         fields["cwd"] = repository
@@ -121,7 +128,7 @@ extension DiffPageProvider {
     func withGit(_ config: JSONValue) -> JSONValue {
         guard git != nil, case .object(var members) = config, members["pick"] == nil else { return config }
         var ops = git?.isRemote == true
-            ? Self.gitOps.filter { $0.hasSuffix(".status") || $0.hasSuffix(".diff") || $0.hasSuffix(".fingerprint") }
+            ? Self.gitOps.filter { $0.hasSuffix(".status") || $0.hasSuffix(".diff") || $0.hasSuffix(".fingerprint") || $0.hasSuffix(".commit") || $0.hasSuffix(".push") }
             : Self.gitOps.union(git is any DiffGitReverting ? Self.revertOps : [])
         if git?.isRemote == false, git is any DiffGitPullRequestRunning, onPullRequestOpened != nil {
             ops.insert(Self.pullRequestOp)
@@ -174,6 +181,10 @@ public final class DiffAgentGit: DiffGitRunning {
 
     public func status(_ repository: String) async throws(AgentPaneGitFailure) -> JSONValue {
         try Self.parse(try await link.read(.status(cwd: repository)))
+    }
+
+    public func branches(_ repository: String, limit: Int?) async throws(AgentPaneGitFailure) -> JSONValue {
+        try Self.parse(try await link.read(.branches(cwd: repository, limit: limit)))
     }
 
     public func diff(_ repository: String, scope: AgentPaneGitScope, includePatch: Bool) async throws(AgentPaneGitFailure) -> JSONValue {
