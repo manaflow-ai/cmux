@@ -33,6 +33,10 @@ def publish_steps(start, end):
     return [step(ns.FEED_STEP, start, end), step(ns.READBACK_STEP, end, end + 1)]
 
 
+def _no_git(cmd, **kw):
+    return subprocess.CompletedProcess(cmd, 128, "", "")
+
+
 def record(jobs):
     run = {"id": 12345, "run_attempt": 1, "created_at": at(0), "head_sha": "a" * 40}
     row, why = ns.build_record(run, run, [], jobs, ns.ts(at(0)))
@@ -191,7 +195,7 @@ class SplitNightlySpeed(unittest.TestCase):
         ])
         self.assertEqual(row["stages"]["queue:decide"], 0)
         self.assertEqual(row["merge_to_feed"], 37)
-        result = ns.check([row], ".", pr_data={})
+        result = ns.check([row], ".", run=_no_git, pr_data={})
         self.assertEqual(result["hook_waits"], [("decide", 10), ("decide #2", 3)])
         self.assertIn("Runner setup before feed upload", ns.render_verdict(result))
         self.assertIn("`decide` 10.0 min", ns.render_verdict(result))
@@ -208,7 +212,7 @@ class SplitNightlySpeed(unittest.TestCase):
             job("nightly-next-one", 26, 39, "sign-host", publish_steps(35, 37)),
         ])
         self.assertFalse(any(k.startswith("hook:") for k in row["stages"]))
-        self.assertNotIn("Runner setup before feed upload", ns.render_verdict(ns.check([row], ".", pr_data={})))
+        self.assertNotIn("Runner setup before feed upload", ns.render_verdict(ns.check([row], ".", run=_no_git, pr_data={})))
 
     def test_runner_hook_regression_is_distinct_from_queue_and_job_wall(self):
         history = [record([
@@ -248,7 +252,7 @@ class SplitNightlySpeed(unittest.TestCase):
             dict(job("unknown creation", 10, 11, "linux-a"), created_at=None),
         ])
         history.append(row)
-        result = ns.check(history, ".", pr_data={})
+        result = ns.check(history, ".", run=_no_git, pr_data={})
         self.assertNotIn("queue:resolve-nightly-cmux-tui-client", result["slow"])
         self.assertIn(("resolve-nightly-cmux-tui-client", 15), result["queue_waits"])
         visible = ns.render_verdict(result).split("Longest observed pre-feed job queue waits", 1)[1].splitlines()[0]
@@ -280,7 +284,7 @@ class LegacyCompileHistory(unittest.TestCase):
         history = [self.legacy(n) for n in range(8)]
         history += [self.sample(n, {"c_build": 14, "c1_compile": 5.6, "promote": 2})
                     for n in range(8, 12)]
-        result = ns.check(history, ".", pr_data={})
+        result = ns.check(history, ".", run=_no_git, pr_data={})
         self.assertNotIn("c1_compile", result["slow"])
         self.assertNotIn("c1_compile", result["rows"][0]["stages"])
         self.assertEqual(history[0]["stages"]["c1_compile"], 0)
@@ -293,7 +297,7 @@ class LegacyCompileHistory(unittest.TestCase):
         history = [self.sample(n, {"c_build": 6, "c1_compile": 2}) for n in range(5)]
         history += [self.legacy(5)]
         history += [self.sample(n, {"c_build": 10, "c1_compile": 6}) for n in range(6, 9)]
-        result = ns.check(history, ".", pr_data={})
+        result = ns.check(history, ".", run=_no_git, pr_data={})
         self.assertIn("c1_compile", result["slow"])
         bisect = next(b for b in result["bisect"] if b["stage"] == "c1_compile")
         self.assertEqual(bisect["first_slow"]["build"], "6")
