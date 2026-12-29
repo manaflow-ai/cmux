@@ -57,17 +57,55 @@ export function shownFileSize(file: { size?: number; mimeType?: string }): numbe
 }
 
 const FILE_SIZE_UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"] as const;
+const FILE_SIZE_FORMAT_OPTIONS: readonly Intl.NumberFormatOptions[] = FILE_SIZE_UNITS.map((unit) => ({
+  style: "unit",
+  unit,
+  unitDisplay: "short",
+  maximumFractionDigits: 1,
+}));
 const LOG_1024 = Math.log(1024);
+
+const KEY_FILE_TYPES: ReadonlySet<string> = new Set(["pem", "key", "p12", "pfx", "crt", "cer"]);
+const ARCHIVE_FILE_TYPES: ReadonlySet<string> = new Set(["zip", "gz", "tgz", "tar", "7z"]);
+
+export function fileAttachmentType(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return (dot >= 0 ? name.slice(dot + 1) : name).toLowerCase();
+}
+
+export function isKeyFileType(type: string): boolean {
+  return KEY_FILE_TYPES.has(type);
+}
+
+export function isArchiveFileType(type: string): boolean {
+  return ARCHIVE_FILE_TYPES.has(type);
+}
+
+/// Splits a long filename into head + tail for middle-clipping flex layout without
+/// allocating a code-point array for BMP (ASCII/Latin/CJK) filenames.
+export function splitFileAttachmentName(name: string, typeLength: number): { head: string; tail: string } {
+  const tailLength = Math.max(8, typeLength + 1);
+  if (name.length <= tailLength + 8) return { head: name, tail: "" };
+  let hasSurrogate = false;
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdfff) {
+      hasSurrogate = true;
+      break;
+    }
+  }
+  if (!hasSurrogate) {
+    const splitAt = name.length - tailLength;
+    return { head: name.slice(0, splitAt), tail: name.slice(splitAt) };
+  }
+  const chars = Array.from(name);
+  if (chars.length <= tailLength + 8) return { head: name, tail: "" };
+  const splitAt = chars.length - tailLength;
+  return { head: chars.slice(0, splitAt).join(""), tail: chars.slice(splitAt).join("") };
+}
 
 export function fileSizeLabel(size: number | undefined, language: string): string | undefined {
   if (size === undefined || !Number.isFinite(size) || size < 0) return undefined;
   const exponent = Math.min(FILE_SIZE_UNITS.length - 1, Math.max(0, Math.floor(Math.log(size || 1) / LOG_1024)));
-  return intl
-    .NumberFormat(language, {
-      style: "unit",
-      unit: FILE_SIZE_UNITS[exponent],
-      unitDisplay: "short",
-      maximumFractionDigits: 1,
-    })
-    .format(size / 1024 ** exponent);
+  return intl.NumberFormat(language, FILE_SIZE_FORMAT_OPTIONS[exponent]).format(size / 1024 ** exponent);
 }

@@ -23,6 +23,15 @@ final class TerminalEchoPredictor {
     /// ``close()`` cancels it.
     private let expiry = DemandTimer(owner: "TerminalEchoPredictor.expiry")
     private var isClosed = false
+    private struct ThemeColorCache {
+        let fgRGB: GhosttyThemeColors.RGB
+        let bgRGB: GhosttyThemeColors.RGB
+        let cursorRGB: GhosttyThemeColors.RGB?
+        let foreground: NSColor
+        let background: NSColor
+        let cursor: NSColor
+    }
+    private var cachedColors: ThemeColorCache?
     /// The overlay's colors: the terminal's theme, else the app config's.
     var colors: () -> GhosttyThemeColors? = { GhosttyRuntime.shared.themeColors }
 
@@ -91,10 +100,33 @@ final class TerminalEchoPredictor {
             return
         }
         let was = drawnLayout
-        let colors = colors()
-        let foreground = colors.map { NSColor($0.foreground) } ?? .textColor
-        let background = colors.map { NSColor($0.background) } ?? .textBackgroundColor
-        let cursorColor = colors?.cursor.map { NSColor($0) } ?? foreground
+        let foreground: NSColor
+        let background: NSColor
+        let cursorColor: NSColor
+        if let theme = colors() {
+            if let cached = cachedColors, cached.fgRGB == theme.foreground,
+               cached.bgRGB == theme.background, cached.cursorRGB == theme.cursor {
+                foreground = cached.foreground
+                background = cached.background
+                cursorColor = cached.cursor
+            } else {
+                let fg = NSColor(theme.foreground)
+                let bg = NSColor(theme.background)
+                let cur = theme.cursor.map { NSColor($0) } ?? fg
+                cachedColors = ThemeColorCache(
+                    fgRGB: theme.foreground, bgRGB: theme.background, cursorRGB: theme.cursor,
+                    foreground: fg, background: bg, cursor: cur
+                )
+                foreground = fg
+                background = bg
+                cursorColor = cur
+            }
+        } else {
+            cachedColors = nil
+            foreground = .textColor
+            background = .textBackgroundColor
+            cursorColor = foreground
+        }
         let cursorStyle = engine.cursorStyleOverride ?? GhosttyRuntime.shared.cursorDefaults?.style ?? "block"
         overlay.show(layout, cursorCell: cursor.cell, foreground: foreground, background: background,
                      cursorColor: cursorColor, cursorStyle: cursorStyle)
@@ -122,6 +154,9 @@ final class TerminalPredictionOverlayView: NSView {
     private var background: NSColor = .textBackgroundColor
     private var cursorColor: NSColor = .textColor
     private var cursorStyle: String = "block"
+    private static let asciiStrings: [NSString] = (0x20...0x7E).map { String(UnicodeScalar($0)) as NSString }
+    private(set) var cachedFontMetrics: (cellWidth: CGFloat, cellHeight: CGFloat, font: NSFont, baseline: CGFloat)?
+    private var cachedDrawAttributes: (font: NSFont, foreground: NSColor, plain: [NSAttributedString.Key: Any], speculative: [NSAttributedString.Key: Any])?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -166,14 +201,36 @@ final class TerminalPredictionOverlayView: NSView {
         guard let layout, cellWidth > 0, let context = NSGraphicsContext.current?.cgContext else { return }
         context.setFillColor(background.cgColor)
         context.fill(bounds)
-        let font = Self.font(cellWidth: cellWidth, cellHeight: bounds.height)
-        let baseline = (bounds.height - (font.ascender - font.descender)) / 2
-        let plainAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
-        let speculativeAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        let font: NSFont
+        let baseline: CGFloat
+        if let cached = cachedFontMetrics, cached.cellWidth == cellWidth, cached.cellHeight == bounds.height {
+            font = cached.font
+            baseline = cached.baseline
+        } else {
+            font = Self.font(cellWidth: cellWidth, cellHeight: bounds.height)
+            baseline = (bounds.height - (font.ascender - font.descender)) / 2
+            cachedFontMetrics = (cellWidth, bounds.height, font, baseline)
+        }
+        let plainAttributes: [NSAttributedString.Key: Any]
+        let speculativeAttributes: [NSAttributedString.Key: Any]
+        if let cached = cachedDrawAttributes, cached.font == font, cached.foreground == foreground {
+            plainAttributes = cached.plain
+            speculativeAttributes = cached.speculative
+        } else {
+            let plain: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground]
+            let speculative: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: foreground, .underlineStyle: NSUnderlineStyle.single.rawValue]
+            cachedDrawAttributes = (font, foreground, plain, speculative)
+            plainAttributes = plain
+            speculativeAttributes = speculative
+        }
         for glyph in layout.glyphs where glyph.standing != .erased {
             let x = CGFloat(glyph.offset - layout.leadingOffset) * cellWidth
             let attributes = glyph.standing == .speculative ? speculativeAttributes : plainAttributes
-            (String(UnicodeScalar(glyph.character)) as NSString).draw(at: CGPoint(x: x, y: baseline), withAttributes: attributes)
+            let byte = glyph.character
+            let text: NSString = (byte >= 0x20 && byte <= 0x7E)
+                ? Self.asciiStrings[Int(byte - 0x20)]
+                : (String(UnicodeScalar(byte)) as NSString)
+            text.draw(at: CGPoint(x: x, y: baseline), withAttributes: attributes)
         }
         if let caret = layout.caretOffset {
             let x = CGFloat(caret - layout.leadingOffset) * cellWidth

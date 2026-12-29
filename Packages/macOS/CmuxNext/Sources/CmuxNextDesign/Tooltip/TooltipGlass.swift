@@ -27,6 +27,30 @@ extension Glass {
 /// theme scope it sits in. It never takes a click.
 @MainActor
 final class TooltipLegibilityView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let glass: Bool
+        let tint: ColorKey?
+        let scale: CGFloat
+    }
+
+    private var appliedColorKey: AppliedColorKey?
+    var onUpdateLayer: (@MainActor () -> Void)?
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -41,7 +65,23 @@ final class TooltipLegibilityView: NSView {
 
     override func updateLayer() {
         let glass = enclosingOverlayMaterial.map { $0 != .opaque } ?? true
-        layer?.backgroundColor = glass ? performWithTheme { TooltipStyle.current().tint }.cgColor : NSColor.clear.cgColor
+        let scale = window?.backingScaleFactor ?? 2
+        if glass {
+            performWithTheme {
+                let tint = TooltipStyle.current().tint
+                let key = ColorKey(tint).map { AppliedColorKey(glass: true, tint: $0, scale: scale) }
+                if let key, appliedColorKey == key { return }
+                layer?.backgroundColor = tint.cgColor
+                appliedColorKey = key
+                onUpdateLayer?()
+            }
+        } else {
+            let key = AppliedColorKey(glass: false, tint: nil, scale: scale)
+            if appliedColorKey == key { return }
+            layer?.backgroundColor = NSColor.clear.cgColor
+            appliedColorKey = key
+            onUpdateLayer?()
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {

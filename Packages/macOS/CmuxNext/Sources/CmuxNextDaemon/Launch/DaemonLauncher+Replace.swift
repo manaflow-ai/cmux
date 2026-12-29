@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 import Foundation
 
 /// "Restart cmux-tui" (cx-jniyz.1): `server ensure --replace-unresponsive`

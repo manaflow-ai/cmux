@@ -4617,12 +4617,9 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/link/access_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/agent_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/machine_update/*",
-  "cmux-tui/crates/cmux-tui/src/link/seed/*",
   "cmux-tui/crates/cmux-tui/src/link/seed_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/spare_warm/*",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/*",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/remote/*",
   "cmux-tui/crates/cmux-tui/src/local_owner/*",
   "cmux-tui/crates/cmux-tui/src/localization/*",
   "cmux-tui/crates/cmux-tui/src/localization/app_control/*",
@@ -6220,7 +6217,7 @@ land_gate = true
 timeout = 900
 title = "Swift typecheck (changed targets)"
 about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
-inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh", "scripts/cmux-next/swift_typecheck_prism_cache.py"]
 run = '''
 [ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
 bash scripts/cmux-next/swift-isolation-typecheck.sh

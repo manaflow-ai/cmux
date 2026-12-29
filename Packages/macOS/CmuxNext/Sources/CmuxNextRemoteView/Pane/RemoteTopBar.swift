@@ -109,6 +109,7 @@ public final class RemoteTopBarHandle: NSView {
         didSet { paintCapsule() }
     }
     private var tracking: NSTrackingArea?
+    private(set) var cachedGlyphSize: (scale: CGFloat, size: NSSize)?
 
     public init(accessibilityIdentifier: String = "remote.toolbarHandle") {
         super.init(frame: CGRect(origin: .zero, size: Self.size))
@@ -132,9 +133,21 @@ public final class RemoteTopBarHandle: NSView {
 
     public override var isFlipped: Bool { true }
 
+    public override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     public override func layout() {
         super.layout()
-        let size = glyph.intrinsicContentSize
+        let scale = window?.backingScaleFactor ?? 2
+        let size: NSSize
+        if let cached = cachedGlyphSize, cached.scale == scale {
+            size = cached.size
+        } else {
+            size = glyph.intrinsicContentSize
+            cachedGlyphSize = (scale, size)
+        }
         glyph.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2,
                              width: size.width, height: size.height).integral
     }
