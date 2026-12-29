@@ -4,7 +4,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use cmux_computer_use::cursor::{CursorEvent, CursorSink};
@@ -27,8 +27,17 @@ pub struct CmuxCuBuffer {
 }
 
 impl CmuxCuBuffer {
+    fn from_vec(bytes: Vec<u8>) -> Self {
+        let mut bytes = bytes.into_boxed_slice();
+        let out = CmuxCuBuffer { data: bytes.as_mut_ptr(), len: bytes.len() };
+        std::mem::forget(bytes);
+        out
+    }
     fn from_string(s: String) -> Self {
-        let mut bytes = s.into_bytes().into_boxed_slice();
+        Self::from_vec(s.into_bytes())
+    }
+    fn from_bytes(slice: &[u8]) -> Self {
+        let mut bytes = slice.to_vec().into_boxed_slice();
         let out = CmuxCuBuffer { data: bytes.as_mut_ptr(), len: bytes.len() };
         std::mem::forget(bytes);
         out
@@ -130,14 +139,21 @@ impl TargetWindows {
     fn set(&mut self, session: &str, window_id: Option<&str>) {
         match window_id {
             Some(wid) => {
+                self.seq = self.seq.wrapping_add(1);
+                if let Some((existing_wid, seq)) = self.entries.get_mut(session) {
+                    *seq = self.seq;
+                    if existing_wid != wid {
+                        existing_wid.clear();
+                        existing_wid.push_str(wid);
+                    }
+                    return;
+                }
                 if self.entries.len() >= Self::MAX_SESSIONS
-                    && !self.entries.contains_key(session)
                     && let Some(oldest) =
                         self.entries.iter().min_by_key(|(_, (_, seq))| *seq).map(|(k, _)| k.clone())
                 {
                     self.entries.remove(&oldest);
                 }
-                self.seq = self.seq.wrapping_add(1);
                 self.entries.insert(session.to_string(), (wid.to_string(), self.seq));
             }
             None => {
@@ -174,13 +190,127 @@ impl Host {
     }
 }
 
+/// Appends a JSON-quoted string directly into `out` without building a `serde_json::Value`.
+#[inline]
+fn push_json_str(out: &mut Vec<u8>, s: &str) {
+    let _ = serde_json::to_writer(out, s);
+}
+
+fn format_capture_target_json(target: &CaptureTarget) -> Vec<u8> {
+    match target {
+        CaptureTarget::Window(id) => {
+            let mut out = Vec::with_capacity(id.len().saturating_add(16));
+            out.extend_from_slice(b"{\"window\":");
+            push_json_str(&mut out, id);
+            out.push(b'}');
+            out
+        }
+        CaptureTarget::Display(d) => {
+            let extra = d.as_deref().map_or(4, str::len);
+            let mut out = Vec::with_capacity(extra.saturating_add(18));
+            out.extend_from_slice(b"{\"display\":");
+            match d.as_deref() {
+                Some(s) => push_json_str(&mut out, s),
+                None => out.extend_from_slice(b"null"),
+            }
+            out.push(b'}');
+            out
+        }
+    }
+}
+
+fn format_capture_display_excluding_json(display: Option<&str>, exclude_pids: &[u32]) -> Vec<u8> {
+    let cap = display
+        .map_or(4, str::len)
+        .saturating_add(exclude_pids.len().saturating_mul(8))
+        .saturating_add(36);
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(b"{\"display\":");
+    match display {
+        Some(s) => push_json_str(&mut out, s),
+        None => out.extend_from_slice(b"null"),
+    }
+    out.extend_from_slice(b",\"exclude_pids\":[");
+    for (i, pid) in exclude_pids.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        let _ = std::io::Write::write_fmt(&mut out, format_args!("{pid}"));
+    }
+    out.extend_from_slice(b"]}");
+    out
+}
+
+fn format_cursor_event_json(event: &CursorEvent, window_id: Option<&str>) -> Option<Vec<u8>> {
+    let mut out = serde_json::to_vec(event).ok()?;
+    if let Some(wid) = window_id
+        && out.last() == Some(&b'}')
+    {
+        out.pop();
+        if out.last() != Some(&b'{') {
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\"window_id\":");
+        push_json_str(&mut out, wid);
+        out.push(b'}');
+    }
+    Some(out)
+}
+
+fn format_preview_stream_json(
+    windows: &[String],
+    long_side: u32,
+    fps: u32,
+    generation: u64,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(windows.len().saturating_mul(24).saturating_add(72));
+    out.extend_from_slice(b"{\"windows\":[");
+    for (i, w) in windows.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        push_json_str(&mut out, w);
+    }
+    out.extend_from_slice(b"],\"long_side\":");
+    let _ = std::io::Write::write_fmt(
+        &mut out,
+        format_args!("{long_side},\"fps\":{fps},\"generation\":{generation}}}"),
+    );
+    out
+}
+
+fn format_ask_json(q: &Question) -> Vec<u8> {
+    let mut out = Vec::with_capacity(
+        q.session
+            .len()
+            .saturating_add(q.agent.len())
+            .saturating_add(q.app.id.len())
+            .saturating_add(q.app.name.len())
+            .saturating_add(96),
+    );
+    out.extend_from_slice(b"{\"session\":");
+    push_json_str(&mut out, &q.session);
+    out.extend_from_slice(b",\"agent\":");
+    push_json_str(&mut out, &q.agent);
+    out.extend_from_slice(b",\"app\":{\"id\":");
+    push_json_str(&mut out, &q.app.id);
+    out.extend_from_slice(b",\"name\":");
+    push_json_str(&mut out, &q.app.name);
+    out.extend_from_slice(b"},\"remember\":");
+    out.extend_from_slice(if q.remember { b"true" } else { b"false" });
+    out.extend_from_slice(b",\"from_machine\":");
+    match q.from_machine.as_deref() {
+        Some(m) => push_json_str(&mut out, m),
+        None => out.extend_from_slice(b"null"),
+    }
+    out.push(b'}');
+    out
+}
+
 impl HostServices for Host {
     fn capture(&self, target: &CaptureTarget) -> DResult<RawFrame> {
-        let request = match target {
-            CaptureTarget::Window(id) => json!({"window": id}),
-            CaptureTarget::Display(d) => json!({"display": d}),
-        };
-        self.capture_request(&request.to_string())
+        let request = format_capture_target_json(target);
+        self.capture_request(&request)
     }
 
     fn capture_display_excluding(
@@ -188,7 +318,8 @@ impl HostServices for Host {
         display: Option<&str>,
         exclude_pids: &[u32],
     ) -> DResult<RawFrame> {
-        self.capture_request(&json!({"display": display, "exclude_pids": exclude_pids}).to_string())
+        let request = format_capture_display_excluding_json(display, exclude_pids);
+        self.capture_request(&request)
     }
 
     fn capture_apps(&self) -> DResult<Vec<cmux_computer_use::desktop::App>> {
@@ -207,18 +338,25 @@ impl HostServices for Host {
                     let rows: Vec<Value> = serde_json::from_slice(bytes)
                         .map_err(|e| DesktopError::Failed(format!("capture apps: {e}")))?;
                     return Ok(rows
-                        .iter()
+                        .into_iter()
                         .filter_map(|r| {
-                            let pid = r
+                            let Value::Object(mut obj) = r else { return None };
+                            let pid = obj
                                 .get("pid")?
                                 .as_u64()
-                                .filter(|p| *p > 0 && *p <= u32::MAX as u64)?
-                                as u32;
-                            let id = r.get("id").and_then(Value::as_str).unwrap_or_default();
-                            let name = r.get("name").and_then(Value::as_str).unwrap_or_default();
+                                .filter(|p| *p > 0)
+                                .and_then(|p| u32::try_from(p).ok())?;
+                            let id = match obj.remove("id") {
+                                Some(Value::String(s)) => s,
+                                _ => String::new(),
+                            };
+                            let name = match obj.remove("name") {
+                                Some(Value::String(s)) => s,
+                                _ => String::new(),
+                            };
                             Some(cmux_computer_use::desktop::App {
-                                id: id.to_string(),
-                                name: name.to_string(),
+                                id,
+                                name,
                                 pid,
                                 frontmost: false,
                                 hidden: false,
@@ -243,7 +381,7 @@ impl HostServices for Host {
 }
 
 impl Host {
-    fn capture_request(&self, request: &str) -> DResult<RawFrame> {
+    fn capture_request(&self, request: &[u8]) -> DResult<RawFrame> {
         let Some(capture) = self.raw.capture else {
             return Err(DesktopError::Unsupported("the worker supplies no capture".into()));
         };
@@ -277,7 +415,16 @@ impl Host {
                 DesktopError::Failed(message)
             });
         }
-        let len = (frame.width as usize) * (frame.height as usize) * 4;
+        let Some(len) = (frame.width as usize)
+            .checked_mul(frame.height as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+        else {
+            if let Some(release) = self.raw.release_frame {
+                // SAFETY: token from this capture.
+                unsafe { release(self.raw.context, frame.host_token) };
+            }
+            return Err(DesktopError::Failed("frame dimensions overflow".into()));
+        };
         let rgba = if frame.rgba.is_null() || len == 0 {
             Vec::new()
         } else {
@@ -311,7 +458,6 @@ impl Host {
 
 impl CursorSink for Host {
     fn show(&self, event: CursorEvent) {
-        let session = event.session().to_string();
         let clear_target = matches!(
             event,
             CursorEvent::Hide { .. }
@@ -319,24 +465,20 @@ impl CursorSink for Host {
                 | CursorEvent::Look { at: None, rect: None, .. }
         );
         let window_id = {
+            let session = event.session();
             let mut map = self.target_windows.lock().unwrap_or_else(PoisonError::into_inner);
             if clear_target {
-                map.remove(&session);
+                map.remove(session);
                 None
             } else {
-                map.get(&session)
+                map.get(session)
             }
         };
         if let Some(f) = self.raw.cursor
-            && let Ok(mut value) = serde_json::to_value(&event)
+            && let Some(text) = format_cursor_event_json(&event, window_id.as_deref())
         {
-            if let (Some(wid), Some(obj)) = (window_id, value.as_object_mut()) {
-                obj.insert("window_id".into(), Value::String(wid));
-            }
-            if let Ok(text) = serde_json::to_string(&value) {
-                // SAFETY: valid for the call.
-                unsafe { f(self.raw.context, text.as_ptr(), text.len()) };
-            }
+            // SAFETY: valid for the call.
+            unsafe { f(self.raw.context, text.as_ptr(), text.len()) };
         }
     }
 
@@ -349,9 +491,7 @@ impl CursorSink for Host {
 impl cmux_computer_use::preview::PreviewSource for Host {
     fn stream(&self, windows: &[String], long_side: u32, fps: u32, generation: u64) {
         if let Some(f) = self.raw.preview {
-            let text = json!({"windows": windows, "long_side": long_side, "fps": fps,
-                "generation": generation})
-            .to_string();
+            let text = format_preview_stream_json(windows, long_side, fps, generation);
             // SAFETY: valid for the call; the host returns at once (header contract).
             unsafe { f(self.raw.context, text.as_ptr(), text.len()) };
         }
@@ -361,12 +501,7 @@ impl cmux_computer_use::preview::PreviewSource for Host {
 impl Approver for Host {
     fn ask(&self, q: &Question) -> Answer {
         let Some(f) = self.raw.ask else { return Answer::Unavailable };
-        let text = json!({
-            "session": q.session, "agent": q.agent,
-            "app": {"id": q.app.id, "name": q.app.name},
-            "remember": q.remember, "from_machine": q.from_machine,
-        })
-        .to_string();
+        let text = format_ask_json(q);
         // SAFETY: valid for the call.
         match unsafe { f(self.raw.context, text.as_ptr(), text.len()) } {
             1 => Answer::AllowOnce,
@@ -383,7 +518,9 @@ impl PersonActivity for Host {
     fn wait_idle(&self, limit: Duration) -> bool {
         match self.raw.wait_idle {
             // SAFETY: plain call.
-            Some(f) => unsafe { f(self.raw.context, limit.as_millis() as u64) },
+            Some(f) => unsafe {
+                f(self.raw.context, u64::try_from(limit.as_millis()).unwrap_or(u64::MAX))
+            },
             None => true,
         }
     }
@@ -549,6 +686,43 @@ pub fn parse_request(v: &Value) -> Result<(CallContext, String, Value), String> 
     ))
 }
 
+/// Owned variant of [`parse_request`] used by `cmux_cu_engine_call` to move fields and
+/// `arguments` out of the parsed JSON object without cloning.
+fn parse_request_owned(v: Value) -> Result<(CallContext, String, Value), String> {
+    let Value::Object(mut obj) = v else {
+        return Err("name is required".to_owned());
+    };
+    let name = match obj.remove("name") {
+        Some(Value::String(s)) => s,
+        _ => return Err("name is required".to_owned()),
+    };
+    let session = match obj.remove("session") {
+        Some(Value::String(s)) => s,
+        _ => "default".to_owned(),
+    };
+    let origin = match obj.remove("origin") {
+        Some(o) if !o.is_null() => {
+            serde_json::from_value::<OriginKind>(o).map_err(|e| e.to_string())?
+        }
+        _ => OriginKind::Local,
+    };
+    let label = match obj.remove("label") {
+        Some(Value::String(s)) => s,
+        _ => "Agent".to_owned(),
+    };
+    let call_id = match obj.remove("call_id") {
+        Some(Value::String(s)) => Some(s),
+        _ => None,
+    };
+    let tag = match obj.remove("tag") {
+        Some(Value::String(s)) if !s.is_empty() => Some(s),
+        _ => None,
+    };
+    let arguments =
+        obj.remove("arguments").unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    Ok((CallContext { session, label, call_id, origin, tag, scope: None }, name, arguments))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_cu_engine_call(
     engine: *mut CmuxCuEngine,
@@ -560,7 +734,7 @@ pub unsafe extern "C" fn cmux_cu_engine_call(
     // SAFETY: header contract.
     let out = match serde_json::from_slice::<Value>(unsafe { bytes(request_json, request_len) })
         .map_err(|e| e.to_string())
-        .and_then(|v| parse_request(&v))
+        .and_then(parse_request_owned)
     {
         // A panic must not unwind into Swift (undefined behavior) or abort
         // cmux Remote: the call fails instead.
@@ -701,12 +875,12 @@ pub unsafe extern "C" fn cmux_cu_engine_edit_approvals(
     // SAFETY: from create / header contract.
     let Some(engine) = (unsafe { engine.as_ref() }) else { return 1 };
     let action = unsafe { text(action, action_len) };
-    let app = unsafe { text(app_id, app_id_len) }.to_string();
+    let app = unsafe { text(app_id, app_id_len) };
     let sessions = engine.engine.sessions();
     match action {
-        "forget" => sessions.update_saved(|s| s.forget(&app)),
-        "always" => sessions.update_saved(|s| s.set_always(&app)),
-        "never" => sessions.update_saved(|s| s.set_never(&app)),
+        "forget" => sessions.update_saved(|s| s.forget(app)),
+        "always" => sessions.update_saved(|s| s.set_always(app)),
+        "never" => sessions.update_saved(|s| s.set_never(app)),
         "revoke_sessions" => engine.engine.revoke_sessions(),
         _ => return 1,
     }
@@ -769,11 +943,15 @@ pub unsafe extern "C" fn cmux_cu_serve_stop(server: *mut CmuxCuServer) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_cu_tools_list() -> CmuxCuBuffer {
-    let mut list = tools::mcp_list();
-    if let Some(object) = list.as_object_mut() {
-        object.insert("instructions".to_owned(), json!(tools::INSTRUCTIONS));
-    }
-    CmuxCuBuffer::from_string(list.to_string())
+    static CACHED: OnceLock<String> = OnceLock::new();
+    let json = CACHED.get_or_init(|| {
+        let mut list = tools::mcp_list();
+        if let Some(object) = list.as_object_mut() {
+            object.insert("instructions".to_owned(), json!(tools::INSTRUCTIONS));
+        }
+        list.to_string()
+    });
+    CmuxCuBuffer::from_bytes(json.as_bytes())
 }
 
 #[unsafe(no_mangle)]

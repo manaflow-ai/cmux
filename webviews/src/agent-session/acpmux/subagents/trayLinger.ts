@@ -28,6 +28,7 @@
 // The state is pure (injected clock); App.tsx feeds it the tray's running keys and ended candidates
 // (runningTray.ts `finishedTrayItems`, plus ended background commands).
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { trayItemKey, type TrayItem } from "./runningTray";
 
 /// How long a finished line stays in the hat, counting only seen, unheld time: three minutes (two
@@ -245,9 +246,54 @@ export function useTrayLinger(
     [runStep, chat, live, ended, hold, seen, grace, cooldown, together, clock, tick],
   );
   useEffect(() => {
-    if (step.next === undefined) return undefined;
-    const timer = setTimeout(() => setTick((current) => current + 1), Math.max(0, step.next - clock()));
-    return () => clearTimeout(timer);
+    const dueAt = step.next;
+    if (dueAt === undefined) return undefined;
+    const start = clock();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      setTick((current) => current + 1);
+    };
+    const arm = (at: number, initial: boolean) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - at;
+      if (!initial && left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: expire lingering composer-hat tray row; hibernates while hidden.
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          fire();
+        },
+        Math.max(0, left),
+      );
+    };
+    if (!isPageHidden()) arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(clock(), false);
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [step, clock]);
   return step.shown;
 }
