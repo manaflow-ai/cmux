@@ -72,9 +72,13 @@ export function syncCloudUseMyGitHubLogin(
 /** Active local `gh` account name (e.g. `austinywang`), or null when not signed in locally. */
 export function useLocalGitHubAccountName(): string | null {
   const signInAccounts = useSettingsSelector((state) => state.accounts?.signInAccounts);
-  const githubCliRows = (signInAccounts ?? [])
-    .flatMap((raw) => parseAccountRow(raw) ?? [])
-    .filter((row) => row.family === "github" && row.signedIn);
-  const active = githubCliRows.find((row) => row.default) ?? githubCliRows[0];
-  return active?.name ?? null;
+  if (!signInAccounts || signInAccounts.length === 0) return null;
+  let fallback: string | null = null;
+  for (let i = 0; i < signInAccounts.length; i += 1) {
+    const row = parseAccountRow(signInAccounts[i]);
+    if (!row || row.family !== "github" || !row.signedIn) continue;
+    if (row.default) return row.name;
+    if (fallback === null) fallback = row.name;
+  }
+  return fallback;
 }

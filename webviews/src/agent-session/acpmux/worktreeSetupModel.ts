@@ -56,7 +56,8 @@ export function followWorktreeSetup(
     if (final || stopped) return;
     final = true;
     const run = last ?? { state: "interrupted", output: "", outputStart: "0", outputEnd: "0" };
-    onView({ run: { ...run, state: "interrupted" }, output, read: true, ...(recipe ? { recipe } : {}) });
+    const interrupted = { ...run, state: "interrupted" as const };
+    onView(recipe ? { run: interrupted, output, read: true, recipe } : { run: interrupted, output, read: true });
   };
   const read = () => {
     if (stopped || inFlight || final) return;
@@ -76,7 +77,7 @@ export function followWorktreeSetup(
         last = answer.run;
         recipe = answer.recipe ?? recipe;
         final = isFinalSetupState(answer.run.state);
-        onView({ run: answer.run, output, read: true, ...(recipe ? { recipe } : {}) });
+        onView(recipe ? { run: answer.run, output, read: true, recipe } : { run: answer.run, output, read: true });
       })
       .catch(giveUp)
       .finally(() => {

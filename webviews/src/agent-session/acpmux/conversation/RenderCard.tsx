@@ -100,7 +100,11 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
   const openArtifact = () => {
     if (!open) return;
     if (effectiveHtml) {
-      open({ kind: "html", lang: "html", code: effectiveHtml, ...(card && { render: card }) });
+      open(
+        card
+          ? { kind: "html", lang: "html", code: effectiveHtml, render: card }
+          : { kind: "html", lang: "html", code: effectiveHtml },
+      );
       return;
     }
     if (!endpoint || !call.path || openingRef.current) return;
@@ -111,7 +115,11 @@ export function RenderCard({ call, card, actions }: { call: RenderCall; card?: s
         (html) => {
           if (!mountedRef.current || openSeqRef.current !== seq || !html) return;
           setLoadedHtml(html);
-          open({ kind: "html", lang: "html", code: html, ...(card && { render: card }) });
+          open(
+            card
+              ? { kind: "html", lang: "html", code: html, render: card }
+              : { kind: "html", lang: "html", code: html },
+          );
         },
         () => {},
       )

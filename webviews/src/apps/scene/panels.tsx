@@ -24,17 +24,14 @@ export function useAppPanelSections(
   // A fresh inline context object on a transcript update never restarts a mount.
   const owner = useMemo(
     () =>
-      new AppPanelsClient(
-        client,
-        sessionId
-          ? {
-              session_id: sessionId,
-              ...(cwd !== undefined && { cwd }),
-              ...(branch !== undefined && { branch }),
-              ...(harness !== undefined && { harness }),
-            }
-          : undefined,
-      ),
+      (() => {
+        if (!sessionId) return new AppPanelsClient(client, undefined);
+        const scope: NonNullable<ConstructorParameters<typeof AppPanelsClient>[1]> = { session_id: sessionId };
+        if (cwd !== undefined) scope.cwd = cwd;
+        if (branch !== undefined) scope.branch = branch;
+        if (harness !== undefined) scope.harness = harness;
+        return new AppPanelsClient(client, scope);
+      })(),
     [client, sessionId, cwd, branch, harness],
   );
   const panels = useSyncExternalStore(owner.subscribe, owner.getSnapshot, owner.getSnapshot);

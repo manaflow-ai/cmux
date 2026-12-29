@@ -164,7 +164,7 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
               className="app-update-progress"
               data-app-update-progress=""
               max={100}
-              {...(progress === null ? {} : { value: Math.round(progress * 100) })}
+              value={progress === null ? undefined : Math.round(progress * 100)}
               aria-label={state.status}
             />
           </div>
@@ -209,7 +209,7 @@ export function AppUpdateCard({ embedded = false }: { embedded?: boolean }) {
               className="app-update-progress"
               data-app-update-progress=""
               max={100}
-              {...(progress === null ? {} : { value: Math.round(progress * 100) })}
+              value={progress === null ? undefined : Math.round(progress * 100)}
               aria-label={state.status}
             />
           </div>

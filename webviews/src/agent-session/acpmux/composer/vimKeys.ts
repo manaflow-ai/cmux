@@ -139,11 +139,17 @@ function vertical(text: string, at: number, step: 1 | -1): number {
 }
 
 function toInsert(caret: number, value?: string): VimResult {
-  return { handled: true, state: { mode: "insert", pending: "" }, caret, ...(value === undefined ? {} : { value }) };
+  const nextState: VimState = { mode: "insert", pending: "" };
+  return value === undefined
+    ? { handled: true, state: nextState, caret }
+    : { handled: true, state: nextState, caret, value };
 }
 
 function stay(state: VimState, caret: number, value?: string): VimResult {
-  return { handled: true, state: { ...state, pending: "" }, caret, ...(value === undefined ? {} : { value }) };
+  const nextState: VimState = { ...state, pending: "" };
+  return value === undefined
+    ? { handled: true, state: nextState, caret }
+    : { handled: true, state: nextState, caret, value };
 }
 
 /// What `event` does in the prompt holding `text` with the caret at `caret` (a collapsed caret; a
