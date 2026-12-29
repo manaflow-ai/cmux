@@ -59,6 +59,7 @@ type HookState = {
 };
 
 const listeners = new Set<(event: PageEvent, version: number) => void>();
+let listenersSnapshot: ((event: PageEvent, version: number) => void)[] | null = null;
 /// Picks made on this page (in-memory only): another tab's write to localStorage never advances it,
 /// so `useChipPick` never mistakes another tab's pick for one made here.
 const MAX_PAGE_EVENTS = 64;
@@ -76,7 +77,14 @@ function emit(event: PageEvent): void {
     pageEvents.push({ version: pageEventVersion, event });
     if (pageEvents.length > MAX_PAGE_EVENTS) pageEvents.splice(0, pageEvents.length - MAX_PAGE_EVENTS);
   }
-  for (const listener of listeners) listener(event, pageEventVersion);
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: ((event: PageEvent, version: number) => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!(event, pageEventVersion);
 }
 
 function applyPageEvent(state: HookState, event: PageEvent, version: number): HookState {
@@ -126,6 +134,7 @@ function createPageStore() {
         notify();
       };
       listeners.add(onEvent);
+      listenersSnapshot = null;
       let caughtUp = state;
       for (const entry of pageEvents) {
         if (entry.version > caughtUp.version) caughtUp = applyPageEvent(caughtUp, entry.event, entry.version);
@@ -140,7 +149,7 @@ function createPageStore() {
         notify();
       }
       return () => {
-        listeners.delete(onEvent);
+        if (listeners.delete(onEvent)) listenersSnapshot = null;
       };
     },
     getSnapshot: () => state,
@@ -196,15 +205,37 @@ function write(stored: Stored): void {
 export function seedLastPicks(value: unknown): void {
   if (read().picked || !value || typeof value !== "object") return;
   const { global, folders, harnesses } = value as { global?: unknown; folders?: unknown; harnesses?: unknown };
-  const kept = (Array.isArray(folders) ? folders.filter(isFolderPick) : []).slice(-MAX_FOLDERS);
-  const perHarness = (Array.isArray(harnesses) ? harnesses.filter(isPick) : []).slice(-MAX_HARNESSES);
+  const folderMap: Record<string, LastPick> = {};
+  if (Array.isArray(folders)) {
+    const validFolders: FolderPick[] = [];
+    for (let i = 0; i < folders.length; i += 1) {
+      const entry = folders[i];
+      if (isFolderPick(entry)) validFolders.push(entry);
+    }
+    const start = validFolders.length > MAX_FOLDERS ? validFolders.length - MAX_FOLDERS : 0;
+    for (let i = start; i < validFolders.length; i += 1) {
+      const pick = validFolders[i]!;
+      folderMap[pick.folder] = { harness: pick.harness, model: pick.model };
+    }
+  }
+  const harnessMap: Record<string, string> = {};
+  if (Array.isArray(harnesses)) {
+    const validHarnesses: LastPick[] = [];
+    for (let i = 0; i < harnesses.length; i += 1) {
+      const entry = harnesses[i];
+      if (isPick(entry)) validHarnesses.push(entry);
+    }
+    const start = validHarnesses.length > MAX_HARNESSES ? validHarnesses.length - MAX_HARNESSES : 0;
+    for (let i = start; i < validHarnesses.length; i += 1) {
+      const pick = validHarnesses[i]!;
+      harnessMap[pick.harness] = pick.model;
+    }
+  }
+  const validGlobal = isPick(global) ? global : undefined;
   const seeded: Stored = {
-    ...(isPick(global) ? { global: { harness: global.harness, model: global.model } } : {}),
-    folders: Object.fromEntries(kept.map((pick) => [pick.folder, { harness: pick.harness, model: pick.model }])),
-    harnesses: withLast(
-      Object.fromEntries(perHarness.map((pick) => [pick.harness, pick.model])),
-      isPick(global) ? global : undefined,
-    ),
+    ...(validGlobal ? { global: { harness: validGlobal.harness, model: validGlobal.model } } : {}),
+    folders: folderMap,
+    harnesses: withLast(harnessMap, validGlobal),
   };
   write(seeded);
   emit({ kind: "seed", stored: seeded });
@@ -414,13 +445,25 @@ export function lastModel(harness: string, folder?: string): string | undefined 
 /// Of `harnesses`, the one picked last (``rememberPick``), if any was: the route a family tab with
 /// several (Claude Code and a launch profile of it) opens on when the chat runs none of them.
 export function lastHarnessOf(harnesses: readonly string[]): string | undefined {
-  const stored = read();
-  const order = Object.keys(stored.harnesses ?? {});
+  if (harnesses.length === 0) return undefined;
+  const map = read().harnesses;
+  if (!map) return undefined;
   let best: string | undefined;
-  let at = -1;
-  for (const harness of harnesses) {
-    const index = order.indexOf(harness);
-    if (index > at) [best, at] = [harness, index];
+  if (harnesses.length <= 4) {
+    for (const key in map) {
+      if (!Object.hasOwn(map, key)) continue;
+      for (let i = 0; i < harnesses.length; i += 1) {
+        if (harnesses[i] === key) {
+          best = key;
+          break;
+        }
+      }
+    }
+    return best;
+  }
+  const wanted = new Set(harnesses);
+  for (const key in map) {
+    if (Object.hasOwn(map, key) && wanted.has(key)) best = key;
   }
   return best;
 }

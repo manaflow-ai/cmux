@@ -16,17 +16,28 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 
 let entry: { readonly drawn: Summary; readonly now: Summary } | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 function publish(next: typeof entry): void {
   if (entry === next) return;
   entry = next;
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
 }
 
 export const liveSummary = {
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    return () => void listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      if (listeners.delete(listener)) listenersSnapshot = null;
+    };
   },
   /// The summary moved on from `drawn` (the pane's) to `now` without the pane.
   set(drawn: Summary, now: Summary): void {
@@ -50,9 +61,17 @@ export function usageOnly(drawn: AcpmuxSnapshot, next: AcpmuxSnapshot): boolean 
   if (drawn.rows !== next.rows || !drawn.summary || !next.summary || drawn.summary === next.summary) return false;
   const before = drawn as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  if (keys.length !== Object.keys(before).length) return false;
-  for (const key of keys) if (key !== "summary" && !Object.is(before[key], after[key])) return false;
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.hasOwn(after, key)) continue;
+    afterCount += 1;
+    if (key !== "summary" && (!Object.hasOwn(before, key) || !Object.is(before[key], after[key]))) return false;
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.hasOwn(before, key)) beforeCount += 1;
+  }
+  if (afterCount !== beforeCount) return false;
   return sameButUsage(drawn.summary, next.summary);
 }
 
@@ -62,11 +81,13 @@ function sameButUsage(previous: Summary, next: Summary): boolean {
   const now = next as unknown as Record<string, unknown>;
   let count = 0;
   for (const key in now) {
-    if (USAGE_KEYS.has(key)) continue;
+    if (!Object.hasOwn(now, key) || USAGE_KEYS.has(key)) continue;
     count += 1;
-    if (!Object.is(was[key], now[key])) return false;
+    if (!Object.hasOwn(was, key) || !Object.is(was[key], now[key])) return false;
   }
-  for (const key in was) if (!USAGE_KEYS.has(key)) count -= 1;
+  for (const key in was) {
+    if (Object.hasOwn(was, key) && !USAGE_KEYS.has(key)) count -= 1;
+  }
   return count === 0;
 }
 
