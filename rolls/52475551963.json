@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52475551963",
+  "recorded_at": "2026-12-29T07:56:39Z",
+  "reason": "cmux-tui 8f16859234d2 changes the image's cmux-tui (pinned fe9f9113f023)",
+  "dry_run": false,
+  "cmux_tui": "8f16859234d271924efcf7692afc068591d428d2",
+  "fixes": [
+    {
+      "sha": "8f16859234d271924efcf7692afc068591d428d2",
+      "mergedAt": "2026-12-29T07:10:52Z",
+      "subject": "perf(cmux-flow-trace): stack JSONL/flight formatting, cached tid on traced hops, partial terminal copies, and 15->0 panic-ratchet (#90941)"
+    },
+    {
+      "sha": "9345852aab167521c2428522e535de9f33f01156",
+      "mergedAt": "2026-12-29T06:40:42Z",
+      "subject": "perf(cmux-tailnet-join): streaming JSON status/mint parsers, zero-alloc script builders, and panic-ratchet burn-down (#90907)"
+    },
+    {
+      "sha": "9ac628078a1d7c378cf0ceab8473f85b696fb1bf",
+      "mergedAt": "2026-12-29T06:39:47Z",
+      "subject": "perf(rust): optimize hot paths in cmux-terminal-find, acpmux-team-space, and cmux-daemon-launch-core (Wave 40B) (#90889)"
+    },
+    {
+      "sha": "84ffe9e68fd33c9c327589269ab8cc3430519a1c",
+      "mergedAt": "2026-12-29T06:35:54Z",
+      "subject": "perf(cmux-repro): streaming normalize/seal/script-gen, zero-alloc scans, and panic-ratchet burn-down (#90902)"
+    },
+    {
+      "sha": "30d95216f09aec935fb9abff8ba0e649391c2fe2",
+      "mergedAt": "2026-12-29T06:31:06Z",
+      "subject": "perf(cmux-mobile-host-core): direct serde FFI replies, zero-alloc tag/record helpers, and panic-ratchet burn-down (#90921)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T07:56:39Z",
+    "snapshot_id": "sh-a468cf53b5bc4bfa98d4ee42727da79a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52475551963): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "95dbb7f1e75a96fa7dd2934c6fc6f33b6939a663",
+    "image": "cloud-native-auto-8f168592-52475551963-1",
+    "revision": "ci-52475551963-1",
+    "at": "2026-12-29T07:56:39Z"
+  },
+  "rolled_back": false
+}
