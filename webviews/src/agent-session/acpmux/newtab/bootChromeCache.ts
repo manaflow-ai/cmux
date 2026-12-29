@@ -15,15 +15,42 @@ export type NewTabBootChromeCache = {
   showDictation?: boolean;
 };
 
+const bootChromeCacheByStorage = new WeakMap<Storage, { raw: string | null; value: NewTabBootChromeCache }>();
+
+function cloneBootChrome(value: NewTabBootChromeCache): NewTabBootChromeCache {
+  const out: NewTabBootChromeCache = { ...value };
+  if (value.modelLabels) out.modelLabels = { ...value.modelLabels };
+  if (value.harnessLabels) out.harnessLabels = { ...value.harnessLabels };
+  return out;
+}
+
+function parseBootChromeRaw(storage: Storage, raw: string | null): NewTabBootChromeCache {
+  const cached = bootChromeCacheByStorage.get(storage);
+  if (cached && cached.raw === raw) return cached.value;
+  let value: NewTabBootChromeCache = {};
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        value = parsed as NewTabBootChromeCache;
+      }
+    } catch {
+      value = {};
+    }
+  }
+  bootChromeCacheByStorage.set(storage, { raw, value });
+  return value;
+}
+
 export function readBootChromeCache(
   win: Window | null | undefined = typeof window !== "undefined" ? window : undefined,
 ): NewTabBootChromeCache {
   try {
-    const raw = win?.localStorage?.getItem(NEW_TAB_BOOT_CHROME_KEY);
+    const storage = win?.localStorage;
+    if (!storage) return {};
+    const raw = storage.getItem(NEW_TAB_BOOT_CHROME_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    return parsed as NewTabBootChromeCache;
+    return cloneBootChrome(parseBootChromeRaw(storage, raw));
   } catch {
     return {};
   }
@@ -36,29 +63,27 @@ export function writeBootChromeCache(
   try {
     const storage = win?.localStorage;
     if (!storage) return;
-    const prev = readBootChromeCache(win);
-    const merged: NewTabBootChromeCache = {
-      ...(prev.placeholder ? { placeholder: prev.placeholder } : {}),
-      ...(prev.noFolder ? { noFolder: prev.noFolder } : {}),
-      ...(prev.localMachine ? { localMachine: prev.localMachine } : {}),
-      ...(prev.cloudMachine ? { cloudMachine: prev.cloudMachine } : {}),
-      ...(next.placeholder ? { placeholder: next.placeholder } : {}),
-      ...(next.noFolder ? { noFolder: next.noFolder } : {}),
-      ...(next.localMachine ? { localMachine: next.localMachine } : {}),
-      ...(next.cloudMachine ? { cloudMachine: next.cloudMachine } : {}),
-      ...(prev.modelLabels || next.modelLabels ? { modelLabels: { ...prev.modelLabels, ...next.modelLabels } } : {}),
-      ...(prev.harnessLabels || next.harnessLabels
-        ? { harnessLabels: { ...prev.harnessLabels, ...next.harnessLabels } }
-        : {}),
-      ...(typeof next.showDictation === "boolean"
-        ? { showDictation: next.showDictation }
-        : typeof prev.showDictation === "boolean"
-          ? { showDictation: prev.showDictation }
-          : {}),
-    };
+    const prevRaw = storage.getItem(NEW_TAB_BOOT_CHROME_KEY);
+    const prev = parseBootChromeRaw(storage, prevRaw);
+    const merged: NewTabBootChromeCache = {};
+    const placeholder = next.placeholder || prev.placeholder;
+    if (placeholder) merged.placeholder = placeholder;
+    const noFolder = next.noFolder || prev.noFolder;
+    if (noFolder) merged.noFolder = noFolder;
+    const localMachine = next.localMachine || prev.localMachine;
+    if (localMachine) merged.localMachine = localMachine;
+    const cloudMachine = next.cloudMachine || prev.cloudMachine;
+    if (cloudMachine) merged.cloudMachine = cloudMachine;
+    if (prev.modelLabels || next.modelLabels) merged.modelLabels = { ...prev.modelLabels, ...next.modelLabels };
+    if (prev.harnessLabels || next.harnessLabels) {
+      merged.harnessLabels = { ...prev.harnessLabels, ...next.harnessLabels };
+    }
+    if (typeof next.showDictation === "boolean") merged.showDictation = next.showDictation;
+    else if (typeof prev.showDictation === "boolean") merged.showDictation = prev.showDictation;
     const serialized = JSON.stringify(merged);
-    if (storage.getItem(NEW_TAB_BOOT_CHROME_KEY) === serialized) return;
+    if (prevRaw === serialized) return;
     storage.setItem(NEW_TAB_BOOT_CHROME_KEY, serialized);
+    bootChromeCacheByStorage.set(storage, { raw: serialized, value: merged });
   } catch {
     // Restricted storage is safe to ignore.
   }
