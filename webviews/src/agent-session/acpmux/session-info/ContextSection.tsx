@@ -24,6 +24,9 @@ const LIST_LABEL = {
   memoryFiles: "sessionInfo.context.memoryFiles",
   skills: "sessionInfo.context.skills",
 } as const;
+const COMPACT_TOKEN_OPTS: Intl.NumberFormatOptions = { notation: "compact", maximumFractionDigits: 1 };
+const SHARE_PERCENT_OPTS: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 1 };
+const EMPTY_OPEN_SET: ReadonlySet<string> = new Set();
 
 /// The bar's segments: each used category and the autocompact buffer, in the rows' order, with the
 /// neighbours of one color as one segment, so the greys read as one block as Claude Code desktop's do.
@@ -51,9 +54,9 @@ function groupGap(rows: Breakdown["rows"], index: number): "group" | "deferred" 
 /// The breakdown's bar, its rows and its folds, as Session Info and the ring's details draw them.
 export function ContextBreakdownView({ breakdown }: { breakdown: Breakdown }) {
   const t = useT();
-  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const tokens = intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-  const share = intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+  const [open, setOpen] = useState<ReadonlySet<string>>(EMPTY_OPEN_SET);
+  const tokens = intl.NumberFormat(undefined, COMPACT_TOKEN_OPTS);
+  const share = intl.NumberFormat(undefined, SHARE_PERCENT_OPTS);
   const toggle = (id: string) =>
     setOpen((was) => {
       const next = new Set(was);
@@ -140,8 +143,8 @@ export function ContextSection({
   onCompact?: () => void;
 }) {
   const t = useT();
-  const tokens = intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
-  const share = intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+  const tokens = intl.NumberFormat(undefined, COMPACT_TOKEN_OPTS);
+  const share = intl.NumberFormat(undefined, SHARE_PERCENT_OPTS);
   const parts = contextParts(usage);
   const breakdown = contextBreakdown(reported);
   // Claude Code's free space is what is left before its autocompact buffer: the tokens until it
