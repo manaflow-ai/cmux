@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52507351769",
+  "recorded_at": "2026-12-29T11:17:36Z",
+  "reason": "cmux-tui d1ed879f872f changes the image's cmux-tui (pinned 11e8fa533145)",
+  "dry_run": false,
+  "cmux_tui": "d1ed879f872f37822bea03e2b5147d3b27a5c2b6",
+  "fixes": [
+    {
+      "sha": "13f397c3a5d263c3a5f04f8d2679396ef614e92c",
+      "mergedAt": "2026-12-29T10:37:09Z",
+      "subject": "perf(rust): optimize hot paths in cmux-tier-caps, cmux-wire-lockstep, and cmux-phone-page (Wave 44A) (#91040)"
+    },
+    {
+      "sha": "5cabaac62cdcca522c6cb5275cd8ef4c33d52d80",
+      "mergedAt": "2026-12-29T10:31:11Z",
+      "subject": "perf(cmux-tui-runtime): compiled catalog IR & zero-alloc base64/selectors, lock-free stream_progress, O(1) page_router_table, bulk shell_runs, single-stat/utimensat tool_packs, and 144->0 panic-ratchet (Wave 89) (#91034)"
+    },
+    {
+      "sha": "74d167cdfd7dc555e09f2886374dd5790b280027",
+      "mergedAt": "2026-12-29T10:25:13Z",
+      "subject": "perf(rust): optimize hot paths in cmux-vault-egress, cmux-braid-path, and cmux-tui-machine-protocol (Wave 41B) (#91025)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T11:17:36Z",
+    "snapshot_id": "sh-9ca68aabdc15440882b87efd85b860fa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52507351769): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "9bc3dbd2f7c90b22604d5b58b26397d1d0071ee4",
+    "image": "cloud-native-auto-d1ed879f-52507351769-1",
+    "revision": "ci-52507351769-1",
+    "at": "2026-12-29T11:17:36Z"
+  },
+  "rolled_back": false
+}
