@@ -50,6 +50,7 @@ from typing import Callable, Optional
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import deadline_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 UPLOADER = HERE / "upload-r2-object.py"
 TIMEOUT = 20
@@ -120,15 +121,23 @@ def pick(commits: list[str], digest_of: Callable[[str], Optional[str]], fetch: F
 
     A digest's build is its manifest in a digest store, else a per-commit build of any walked commit with that digest
     (a landing that changed no app input reuses its parent's build)."""
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         digests = {commit: digest_of(commit) for commit in commits}  # CPU in Python: threads would only queue
         # Phase 1: each distinct digest's manifest in the digest stores, all at once.
         distinct = list(dict.fromkeys(d for d in digests.values() if d is not None))
         builds: dict[str, tuple[str, dict] | None] = dict(zip(distinct, pool.map(lambda d: read_manifest(fetch, d), distinct)))
-        # Phase 2: a per-commit build for each commit whose digest has none (oldest first, as before: the first
-        # build of a digest is the one kept).
-        want = [c for c in reversed(commits) if digests[c] is not None and builds[digests[c]] is None]
-        built_by = dict(zip(want, pool.map(lambda c: read_commit_manifest(fetch, c), want)))
+        # Phase 2: only check per-commit builds for digests that appear BEFORE the first Phase-1 hit
+        # (oldest first, so the first build of a digest wins). When HEAD already hits Phase 1, skip all
+        # per-commit fetches altogether.
+        first_hit = next(
+            (i for i, c in enumerate(commits) if digests[c] is not None and builds[digests[c]] is not None),
+            len(commits),
+        )
+        better_digests = {
+            digests[c] for c in commits[:first_hit] if digests[c] is not None and builds[digests[c]] is None
+        }
+        want = [c for c in reversed(commits) if digests[c] in better_digests]
+        built_by = dict(zip(want, pool.map(lambda c: read_commit_manifest(fetch, c), want))) if want else {}
     for commit in want:
         digest = digests[commit]
         if builds[digest] is None and built_by[commit] is not None:
@@ -205,7 +214,7 @@ def append_row(day: list, row: dict) -> list:
 # ---- git, HTTPS and R2 (thin wrappers) ----
 
 def git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=120).stdout
+    return run_bounded(["git", *args], check=True, capture_output=True, text=True, timeout=120).stdout
 
 
 def first_parent(head: str, depth: int) -> list[str]:
@@ -213,7 +222,7 @@ def first_parent(head: str, depth: int) -> list[str]:
 
 
 def is_ancestor(older: str, newer: str) -> bool:
-    return subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True,
+    return run_bounded(["git", "merge-base", "--is-ancestor", older, newer], capture_output=True,
                           timeout=60).returncode == 0
 
 
@@ -313,19 +322,52 @@ def record_day(store: Store, row: dict) -> None:
     raise RuntimeError(f"{key}: {CAS_TRIES} compare-and-swap tries lost")
 
 
+def digests_for_commits(commits: list[str]) -> dict[str, str | None]:
+    """Compute app-input digests for COMMITS, prefetching git ls-tree entries in parallel."""
+    import app_input_digest  # imported here: tests of the pure parts need no repository
+
+    def _safe_entries(commit: str):
+        try:
+            return app_input_digest.tree_entries(commit)
+        except subprocess.CalledProcessError:
+            return None
+
+    if len(commits) > 2:
+        workers = min(8, os.cpu_count() or 4, len(commits))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            trees = dict(zip(commits, pool.map(_safe_entries, commits)))
+    else:
+        trees = {c: _safe_entries(c) for c in commits}
+
+    digests: dict[str, str | None] = {}
+    for commit in commits:
+        entries = trees.get(commit)
+        if entries is None:
+            digests[commit] = None
+            continue
+        try:
+            digests[commit] = app_input_digest.digest_for(commit, entries=entries)
+        except subprocess.CalledProcessError:
+            digests[commit] = None
+    return digests
+
+
 def run(environ, dry_run: bool) -> dict:
     head = git("rev-parse", environ.get("POINTER_HEAD", "HEAD")).strip()
     commits = first_parent(head, int(environ.get("POINTER_DEPTH", "60")))
-    digests = {commit: digest_or_none(commit) for commit in commits}
-    chosen, passed = pick(commits, digests.get, prefetch(store_urls(commits, digests)))
-    real_feed = http_get(REAL_FEED)
-    previous = None
-    latest = http_get(PUBLIC + PREFIX + "latest.json")
-    if latest:
-        previous = json.loads(latest)
+    # Overlap the two independent public feed/latest reads with parallel git ls-tree + digest computation.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        real_feed_fut = pool.submit(http_get, REAL_FEED)
+        latest_fut = pool.submit(http_get, PUBLIC + PREFIX + "latest.json")
+        digests = digests_for_commits(commits)
+        chosen, passed = pick(commits, digests.get, http_get)
+        real_feed = real_feed_fut.result()
+        latest = latest_fut.result()
+    previous = json.loads(latest) if latest else None
     now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    head_digest = digests[head] if head in digests else digest_or_none(head)
     row = {"schema": 1, "at": now, "run_id": environ.get("RUN_ID", "") or "local", "head": head,
-           "head_digest": digest_or_none(head), "pick": chosen, "passed_over": len(passed),
+           "head_digest": head_digest, "pick": chosen, "passed_over": len(passed),
            "passed": passed[:10], "real_build": newest_build(real_feed),
            "moved": moves(previous, chosen, is_ancestor)}
     log(json.dumps(row, sort_keys=True))

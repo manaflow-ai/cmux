@@ -1159,7 +1159,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CCmuxAppFFI",
                 "CmuxNextActions",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextRemote",
@@ -1653,7 +1652,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextBrowserTabs",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
             ],
@@ -1851,7 +1849,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextChiefViews",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextActions",
                 "CmuxNextAgentActivity",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
@@ -3743,7 +3740,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
-                "CmuxNextDesign",
+                "CmuxNextDesignTokens",
                 "CmuxNextKeepAwake",
                 "CmuxNextMobile",
                 "CmuxNextPageContract",

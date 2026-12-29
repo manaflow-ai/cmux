@@ -8,10 +8,12 @@ export type PastTurn = { prompt: string; answer: string };
 /// The handshake's `pastTurns`, malformed turns skipped; undefined when there are none.
 export function readPastTurns(value: unknown): PastTurn[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  const turns = value.flatMap((turn: { prompt?: unknown; answer?: unknown } | null) =>
-    typeof turn?.prompt === "string"
-      ? [{ prompt: turn.prompt, answer: typeof turn.answer === "string" ? turn.answer : "" }]
-      : [],
-  );
-  return turns.length ? turns : undefined;
+  const turns: PastTurn[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const turn = value[i] as { prompt?: unknown; answer?: unknown } | null | undefined;
+    if (typeof turn?.prompt === "string") {
+      turns.push({ prompt: turn.prompt, answer: typeof turn.answer === "string" ? turn.answer : "" });
+    }
+  }
+  return turns.length > 0 ? turns : undefined;
 }

@@ -66,6 +66,7 @@ let flush: (() => void) | undefined;
 /// A call kind whose start and end show only on the line under the closed fold, and that nothing
 /// outside the transcript reads off the pane's rows (no shell tray, no file list, no send).
 const QUIET_KINDS = new Set(["read", "search", "fetch"]);
+const EMPTY_ITEMS: readonly AcpmuxActivity[] = [];
 
 export const liveCallLine = {
   /// The pane draws `next`: shapes made from here on carry the new stamp, the line is told again.
@@ -298,11 +299,11 @@ function sameExcept(previous: object, next: object, except: ReadonlySet<string>)
   const after = next as Record<string, unknown>;
   let count = 0;
   for (const key in after) {
-    if (except.has(key)) continue;
+    if (!Object.hasOwn(after, key) || except.has(key)) continue;
     count += 1;
-    if (!Object.is(before[key], after[key])) return false;
+    if (!Object.hasOwn(before, key) || !Object.is(before[key], after[key])) return false;
   }
-  for (const key in before) if (!except.has(key)) count -= 1;
+  for (const key in before) if (Object.hasOwn(before, key) && !except.has(key)) count -= 1;
   return count === 0;
 }
 
@@ -367,8 +368,8 @@ export function callOnly(
   if (!was || !now || was.id !== now.id || now.kind !== "activity" || was.kind !== "activity") return missed("notact");
   if ((!followed && !hiddenUnderFold(next.rows, index, previous.rows)) || !sameExcept(was, now, ROW_KEYS))
     return missed("hidden/keys");
-  const before = was.items ?? [];
-  const after = now.items ?? [];
+  const before = was.items ?? EMPTY_ITEMS;
+  const after = now.items ?? EMPTY_ITEMS;
   if (after.length < before.length || after.length > before.length + 1) return missed("len");
   let changed = 0;
   for (let at = 0; at < after.length; at += 1) {
@@ -416,8 +417,8 @@ export function callMiss(previous: AcpmuxSnapshot, next: AcpmuxSnapshot): string
   if (!was || !now || now.kind !== "activity") return "notact";
   const hidden = hiddenUnderFold(next.rows, index, previous.rows) ? "hidden" : "shown";
   const keys = Object.keys(now).filter((k) => !ROW_KEYS.has(k) && !Object.is((was as any)[k], (now as any)[k]));
-  const before = was.items ?? [];
-  const after = now.items ?? [];
+  const before = was.items ?? EMPTY_ITEMS;
+  const after = now.items ?? EMPTY_ITEMS;
   const items: string[] = [];
   for (let at = 0; at < after.length; at += 1) {
     const from = before[at];
@@ -453,14 +454,43 @@ export function setLiveLine(line: AcpmuxRow): void {
   }
   entry = { from: drawn.line, to: line, seq: (seq += 1) };
   ahead = true;
-  whenSettled("call-line", () => {
-    let snap = listenersSnapshot;
-    if (snap === null) {
-      snap = Array.from(listeners);
-      listenersSnapshot = snap;
-    }
-    for (let i = 0; i < snap.length; i += 1) snap[i]!();
-  });
+  whenSettled("call-line", notifyCallLine);
+}
+
+function notifyCallLine(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snap = listenersSnapshot;
+  if (snap === null) {
+    snap = [...listeners];
+    listenersSnapshot = snap;
+  }
+  for (let i = 0; i < snap.length; i += 1) {
+    const listener = snap[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
+function notifyOpenRows(): void {
+  const size = openListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    openListeners.values().next().value!();
+    return;
+  }
+  let snap = openListenersSnapshot;
+  if (snap === null) {
+    snap = [...openListeners];
+    openListenersSnapshot = snap;
+  }
+  for (let i = 0; i < snap.length; i += 1) {
+    const listener = snap[i]!;
+    if (openListeners.has(listener)) listener();
+  }
 }
 
 /// Under the open fold: the turn's rows the pane kept its snapshot for draw these (`callOnly`'s
@@ -473,14 +503,7 @@ export function setOpenRows(rows: readonly (readonly [AcpmuxRow, AcpmuxRow])[]):
     openIds.add(from.id);
   }
   ahead = true;
-  whenSettled("open-rows", () => {
-    let snap = openListenersSnapshot;
-    if (snap === null) {
-      snap = Array.from(openListeners);
-      openListenersSnapshot = snap;
-    }
-    for (let i = 0; i < snap.length; i += 1) snap[i]!();
-  });
+  whenSettled("open-rows", notifyOpenRows);
 }
 
 const subscribeOpen = (listener: () => void): (() => void) => {
@@ -509,17 +532,16 @@ function drawsSame(a: AcpmuxRow, b: AcpmuxRow): boolean {
   if (a.id !== b.id) return false;
   const lhs = a as unknown as Record<string, unknown>;
   const rhs = b as unknown as Record<string, unknown>;
-  let countA = 0;
+  let count = 0;
   for (const key in lhs) {
     if (!Object.hasOwn(lhs, key) || key === "version") continue;
-    countA += 1;
+    count += 1;
     if (!Object.hasOwn(rhs, key) || !sameShape(lhs[key], rhs[key], COMPARE_DEPTH - 1)) return false;
   }
-  let countB = 0;
   for (const key in rhs) {
-    if (Object.hasOwn(rhs, key) && key !== "version") countB += 1;
+    if (Object.hasOwn(rhs, key) && key !== "version") count -= 1;
   }
-  return countA === countB;
+  return count === 0;
 }
 
 /// Lines moved by calls without the pane, for the live line's pulse (VirtualTranscript).
@@ -538,7 +560,8 @@ export function lineCalledNow(row: AcpmuxRow): AcpmuxRow {
   return entry && row === entry.from ? entry.to : row;
 }
 
-const noSubscribe = (): (() => void) => () => {};
+const noop = (): void => {};
+const noSubscribe = (): (() => void) => noop;
 const zero = (): number => 0;
 const subscribe = (listener: () => void) => liveCallLineHeard.subscribe(listener);
 

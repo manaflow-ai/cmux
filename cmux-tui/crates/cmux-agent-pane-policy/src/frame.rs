@@ -198,48 +198,6 @@ pub fn refusal_frame(
     refusal_frame_noted(request_id, refusal, method, root_requested, RefusalNote::default())
 }
 
-fn push_json_escaped(out: &mut String, s: &str, escape_slash: bool) {
-    const HEX: [u8; 16] = *b"0123456789abcdef";
-    out.push('"');
-    let bytes = s.as_bytes();
-    let mut start = 0usize;
-    for (idx, &b) in bytes.iter().enumerate() {
-        let special = b < 0x20 || b == b'"' || b == b'\\' || (escape_slash && b == b'/');
-        if !special {
-            continue;
-        }
-        if start < idx
-            && let Some(clean) = s.get(start..idx)
-        {
-            out.push_str(clean);
-        }
-        match b {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'/' => out.push_str("\\/"),
-            0x08 => out.push_str("\\b"),
-            0x0c => out.push_str("\\f"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            ctrl => {
-                out.push_str("\\u00");
-                let hi = HEX.get(usize::from(ctrl >> 4)).copied().unwrap_or(b'0');
-                let lo = HEX.get(usize::from(ctrl & 0x0f)).copied().unwrap_or(b'0');
-                out.push(char::from(hi));
-                out.push(char::from(lo));
-            }
-        }
-        start = idx + 1;
-    }
-    if start < bytes.len()
-        && let Some(tail) = s.get(start..)
-    {
-        out.push_str(tail);
-    }
-    out.push('"');
-}
-
 /// [`refusal_frame`] with the host's `detail` and `reason` in `error.data`.
 pub fn refusal_frame_noted(
     request_id: &str,
@@ -248,31 +206,58 @@ pub fn refusal_frame_noted(
     root_requested: bool,
     note: RefusalNote<'_>,
 ) -> String {
-    let mut out = String::with_capacity(160 + request_id.len());
-    out.push_str(r#"{"jsonrpc":"2.0","id":"#);
-    out.push_str(request_id);
-    out.push_str(r#","error":{"code":-32601,"data":{"code":"#);
-    push_json_escaped(&mut out, refusal.code(), false);
-    if let Some(detail) = note.detail.filter(|detail| !detail.is_empty()) {
-        let end =
-            detail.char_indices().nth(MAXIMUM_REFUSAL_DETAIL).map_or(detail.len(), |(i, _)| i);
-        out.push_str(r#","detail":"#);
-        push_json_escaped(&mut out, detail.get(..end).unwrap_or(detail), false);
+    // Field order matches alphabetical `serde_json::Map` (`BTreeMap`) serialization.
+    #[derive(serde::Serialize)]
+    struct RefusalData<'a> {
+        code: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        detail: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        method: Option<&'a str>,
+        origin: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<&'a str>,
+        #[serde(rename = "rootRequested", skip_serializing_if = "Option::is_none")]
+        root_requested: Option<bool>,
     }
-    if let Some(method) = method {
-        out.push_str(r#","method":"#);
-        push_json_escaped(&mut out, method, false);
+    #[derive(serde::Serialize)]
+    struct RefusalBody<'a> {
+        code: i32,
+        data: RefusalData<'a>,
+        message: &'static str,
     }
-    out.push_str(r#","origin":"native""#);
-    if let Some(reason) = note.reason {
-        out.push_str(r#","reason":"#);
-        push_json_escaped(&mut out, reason, false);
-    }
-    if root_requested {
-        out.push_str(r#","rootRequested":true"#);
-    }
-    out.push_str(r#"},"message":"Refused by the cmux host"}}"#);
-    out
+
+    let detail = note.detail.filter(|detail| !detail.is_empty()).map(|detail| {
+        detail
+            .char_indices()
+            .nth(MAXIMUM_REFUSAL_DETAIL)
+            .and_then(|(idx, _)| detail.get(..idx))
+            .unwrap_or(detail)
+    });
+    let body = RefusalBody {
+        code: -32601,
+        data: RefusalData {
+            code: refusal.code(),
+            detail,
+            method,
+            origin: "native",
+            reason: note.reason,
+            root_requested: root_requested.then_some(true),
+        },
+        message: "Refused by the cmux host",
+    };
+    let cap = 128usize
+        .saturating_add(request_id.len())
+        .saturating_add(method.map_or(0, str::len))
+        .saturating_add(detail.map_or(0, str::len))
+        .saturating_add(note.reason.map_or(0, str::len));
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+    out.extend_from_slice(request_id.as_bytes());
+    out.extend_from_slice(br#","error":"#);
+    let _ = serde_json::to_writer(&mut out, &body);
+    out.push(b'}');
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// A frame's method and raw id, for a refusal. Of two equal top-level keys
@@ -371,26 +356,46 @@ pub fn raw_id(value: &Value) -> Option<String> {
         Value::Number(n) => Some(match (n.as_i64(), n.as_u64(), n.as_f64()) {
             (Some(i), _, _) => i.to_string(),
             (_, Some(u), _) => u.to_string(),
-            (_, _, Some(f)) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+            (_, _, Some(f)) if f.fract() == 0.0 && f.abs() < 1e15 => {
+                crate::canonical::f64_trunc_to_i64(f)
+                    .map_or_else(|| f.to_string(), |i| i.to_string())
+            }
             (_, _, Some(f)) => f.to_string(),
             _ => n.to_string(),
         }),
-        Value::String(s) => {
-            let mut out = String::with_capacity(s.len() + 2);
-            push_json_escaped(&mut out, s, true);
-            Some(out)
-        }
+        Value::String(s) => serde_json::to_string(s).ok().map(|encoded| {
+            if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
+        }),
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::identity;
+    use super::{MAXIMUM_REFUSAL_DETAIL, RefusalNote, identity, refusal_frame_noted};
+    use crate::error::Refusal;
 
     #[test]
     fn identity_keeps_first_key_and_handles_escaped_and_unknown_keys() {
         let frame = r#"{"jsonrpc":"2.0","extra":{"a":1},"\u006dethod":"first","method":"second","id":7,"id":9}"#;
         assert_eq!(identity(frame), (Some("first".into()), Some("7".into())));
+    }
+
+    #[test]
+    fn refusal_frame_noted_preserves_key_order_and_truncates_utf8_detail() {
+        let long_detail = "é".repeat(MAXIMUM_REFUSAL_DETAIL + 5);
+        let frame = refusal_frame_noted(
+            "42",
+            Refusal::MethodRefused,
+            Some("session/new"),
+            true,
+            RefusalNote { detail: Some(&long_detail), reason: Some("policy") },
+        );
+        let expected_detail = "é".repeat(MAXIMUM_REFUSAL_DETAIL);
+        let expected = format!(
+            r#"{{"jsonrpc":"2.0","id":42,"error":{{"code":-32601,"data":{{"code":"{}","detail":"{expected_detail}","method":"session/new","origin":"native","reason":"policy","rootRequested":true}},"message":"Refused by the cmux host"}}}}"#,
+            Refusal::MethodRefused.code()
+        );
+        assert_eq!(frame, expected);
     }
 }

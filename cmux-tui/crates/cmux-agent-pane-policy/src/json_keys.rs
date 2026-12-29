@@ -11,10 +11,12 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
 
-/// Max keys kept inline in the shared flat stack before promoting an object to a `HashSet`.
-const SMALL_OBJECT_LIMIT: usize = 12;
+/// Max keys kept inline in the shared `small_keys` arena per open object
+/// before spilling that object to a `HashSet`. Covers almost all JSON-RPC
+/// envelopes and parameter objects with zero per-object `HashSet` allocations.
+const SMALL_OBJECT_MAX: usize = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -26,16 +28,15 @@ pub enum Verdict {
 /// The verdict on `text`: not one well-formed JSON text, an object with two
 /// keys that are equal strings, or clean.
 pub fn verdict(text: &str) -> Verdict {
-    let bytes = text.as_bytes();
-    if bytes.is_empty() {
+    if text.is_empty() {
         return Verdict::Malformed;
     }
     let mut reader = Reader {
         text,
-        bytes,
+        bytes: text.as_bytes(),
         i: 0,
-        stack: Vec::with_capacity(8),
-        small_keys: Vec::with_capacity(16),
+        stack: Vec::new(),
+        small_keys: Vec::new(),
         duplicate: false,
     };
     let well_formed = reader.well_formed_without_duplicates();
@@ -59,11 +60,7 @@ enum Expect {
 
 enum Container<'a> {
     Array,
-    /// Object keys stored in `Reader::small_keys[start..]`.
-    SmallObject {
-        start: usize,
-    },
-    /// Promoted object with > `SMALL_OBJECT_LIMIT` keys.
+    SmallObject { start: usize },
     LargeObject(HashSet<Cow<'a, str>>),
 }
 
@@ -71,34 +68,11 @@ struct Reader<'a> {
     text: &'a str,
     bytes: &'a [u8],
     i: usize,
+    /// Open containers: arrays or objects (small inline arena slice, or spilled `HashSet`).
     stack: Vec<Container<'a>>,
+    /// Contiguous key storage for all currently open `SmallObject` containers.
     small_keys: Vec<Cow<'a, str>>,
     duplicate: bool,
-}
-
-/// Returns true if any byte in `word` is `< 0x20`, `>= 0x80`, `"` (0x22), or `\` (0x5c).
-#[inline]
-fn swar_has_special_json_byte(word: u64) -> bool {
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    const LO: u64 = 0x0101_0101_0101_0101;
-    let non_ascii = word & HIGH;
-    // Given all bytes < 0x80, wrapping_sub(0x20) sets the high bit iff byte < 0x20.
-    let ctrl = word.wrapping_sub(0x2020_2020_2020_2020) & !word & HIGH;
-    let q = word ^ 0x2222_2222_2222_2222;
-    let has_quote = q.wrapping_sub(LO) & !q & HIGH;
-    let b = word ^ 0x5c5c_5c5c_5c5c_5c5c;
-    let has_backslash = b.wrapping_sub(LO) & !b & HIGH;
-    (non_ascii | ctrl | has_quote | has_backslash) != 0
-}
-
-#[inline]
-fn hex_nibble(b: u8) -> Option<u32> {
-    match b {
-        b'0'..=b'9' => Some(u32::from(b - b'0')),
-        b'a'..=b'f' => Some(u32::from(b - b'a' + 10)),
-        b'A'..=b'F' => Some(u32::from(b - b'A' + 10)),
-        _ => None,
-    }
 }
 
 impl<'a> Reader<'a> {
@@ -108,44 +82,48 @@ impl<'a> Reader<'a> {
     }
 
     #[inline]
+    fn advance(&mut self, n: usize) {
+        self.i = self.i.saturating_add(n);
+    }
+
     fn pop_container(&mut self) {
         if let Some(Container::SmallObject { start }) = self.stack.pop() {
             self.small_keys.truncate(start);
         }
     }
 
-    #[inline]
     fn insert_key(&mut self, key: Cow<'a, str>) -> bool {
-        match self.stack.last_mut() {
-            Some(Container::SmallObject { start }) => {
-                let slice = self.small_keys.get(*start..).unwrap_or_default();
-                if slice.iter().any(|existing| existing.as_ref() == key.as_ref()) {
+        let Some(top) = self.stack.last_mut() else {
+            return false;
+        };
+        match top {
+            Container::Array => false,
+            Container::SmallObject { start } => {
+                let start = *start;
+                let existing = self.small_keys.get(start..).unwrap_or_default();
+                if existing.iter().any(|k| k.as_ref() == key.as_ref()) {
                     self.duplicate = true;
                     return false;
                 }
-                if slice.len() >= SMALL_OBJECT_LIMIT {
-                    let start_idx = *start;
-                    let mut set = HashSet::with_capacity(slice.len() + 4);
-                    for existing in self.small_keys.drain(start_idx..) {
-                        set.insert(existing);
+                if existing.len() < SMALL_OBJECT_MAX {
+                    self.small_keys.push(key);
+                } else {
+                    let mut set = HashSet::with_capacity(SMALL_OBJECT_MAX.saturating_add(4));
+                    for prev in self.small_keys.drain(start..) {
+                        set.insert(prev);
                     }
                     set.insert(key);
-                    if let Some(top) = self.stack.last_mut() {
-                        *top = Container::LargeObject(set);
-                    }
-                } else {
-                    self.small_keys.push(key);
+                    *top = Container::LargeObject(set);
                 }
                 true
             }
-            Some(Container::LargeObject(keys)) => {
+            Container::LargeObject(keys) => {
                 if !keys.insert(key) {
                     self.duplicate = true;
                     return false;
                 }
                 true
             }
-            _ => false,
         }
     }
 
@@ -156,20 +134,20 @@ impl<'a> Reader<'a> {
             match expect {
                 Expect::Value | Expect::ValueOrEnd => {
                     if expect == Expect::ValueOrEnd && byte == b']' {
-                        self.i += 1;
+                        self.advance(1);
                         self.pop_container();
                         expect = Expect::CommaOrEnd;
                     } else {
                         match byte {
                             b'{' => {
-                                let start = self.small_keys.len();
-                                self.stack.push(Container::SmallObject { start });
-                                self.i += 1;
+                                self.stack
+                                    .push(Container::SmallObject { start: self.small_keys.len() });
+                                self.advance(1);
                                 expect = Expect::KeyOrEnd;
                             }
                             b'[' => {
                                 self.stack.push(Container::Array);
-                                self.i += 1;
+                                self.advance(1);
                                 expect = Expect::ValueOrEnd;
                             }
                             b'"' => {
@@ -196,14 +174,16 @@ impl<'a> Reader<'a> {
                 }
                 Expect::Key | Expect::KeyOrEnd => {
                     if expect == Expect::KeyOrEnd && byte == b'}' {
-                        self.i += 1;
+                        self.advance(1);
                         self.pop_container();
                         expect = Expect::CommaOrEnd;
                     } else {
                         if byte != b'"' {
                             return false;
                         }
-                        let Some(key) = self.decode_key() else { return false };
+                        let Some(key) = self.decode_key() else {
+                            return false;
+                        };
                         if !self.insert_key(key) {
                             return false;
                         }
@@ -211,12 +191,14 @@ impl<'a> Reader<'a> {
                         if self.peek() != Some(b':') {
                             return false;
                         }
-                        self.i += 1;
+                        self.advance(1);
                         expect = Expect::Value;
                     }
                 }
                 Expect::CommaOrEnd => {
-                    let Some(top) = self.stack.last() else { return false };
+                    let Some(top) = self.stack.last() else {
+                        return false;
+                    };
                     let array = matches!(top, Container::Array);
                     match (byte, array) {
                         (b',', false) => expect = Expect::Key,
@@ -227,7 +209,7 @@ impl<'a> Reader<'a> {
                         }
                         _ => return false,
                     }
-                    self.i += 1;
+                    self.advance(1);
                 }
             }
             self.space();
@@ -235,11 +217,10 @@ impl<'a> Reader<'a> {
         expect == Expect::CommaOrEnd && self.stack.is_empty()
     }
 
-    #[inline]
     fn space(&mut self) {
-        while let Some(&b) = self.bytes.get(self.i) {
+        while let Some(b) = self.peek() {
             if matches!(b, b' ' | b'\n' | b'\r' | b'\t') {
-                self.i += 1;
+                self.advance(1);
             } else {
                 break;
             }
@@ -247,46 +228,47 @@ impl<'a> Reader<'a> {
     }
 
     fn literal(&mut self) -> bool {
-        let rest = self.bytes.get(self.i..).unwrap_or_default();
+        let Some(rest) = self.bytes.get(self.i..) else {
+            return false;
+        };
         for word in [&b"true"[..], b"false", b"null"] {
             if rest.starts_with(word) {
-                self.i += word.len();
+                self.advance(word.len());
                 return true;
             }
         }
         false
     }
 
-    #[inline]
     fn digits(&mut self) -> bool {
         let start = self.i;
-        while self.bytes.get(self.i).is_some_and(u8::is_ascii_digit) {
-            self.i += 1;
+        while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+            self.advance(1);
         }
         self.i > start
     }
 
     fn number(&mut self) -> bool {
         if self.peek() == Some(b'-') {
-            self.i += 1;
+            self.advance(1);
         }
         match self.peek() {
-            Some(b'0') => self.i += 1,
+            Some(b'0') => self.advance(1),
             Some(b'1'..=b'9') => {
                 self.digits();
             }
             _ => return false,
         }
         if self.peek() == Some(b'.') {
-            self.i += 1;
+            self.advance(1);
             if !self.digits() {
                 return false;
             }
         }
         if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.i += 1;
+            self.advance(1);
             if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.i += 1;
+                self.advance(1);
             }
             if !self.digits() {
                 return false;
@@ -295,44 +277,25 @@ impl<'a> Reader<'a> {
         true
     }
 
-    #[inline]
     fn hex4(&self, at: usize) -> Option<u32> {
-        let digits = self.bytes.get(at..at + 4)?;
-        let [d0, d1, d2, d3] = *digits else { return None };
-        Some(
-            (hex_nibble(d0)? << 12)
-                | (hex_nibble(d1)? << 8)
-                | (hex_nibble(d2)? << 4)
-                | hex_nibble(d3)?,
-        )
+        let end = at.checked_add(4)?;
+        let digits = self.bytes.get(at..end)?;
+        let mut value = 0u32;
+        for &b in digits {
+            value = value << 4 | (b as char).to_digit(16)?;
+        }
+        Some(value)
     }
 
-    /// Advance `self.i` over a run of unescaped printable ASCII bytes (`0x20..=0x7f` excluding `"` and `\`).
-    #[inline]
-    fn skip_plain_ascii(&mut self) {
-        let bytes = self.bytes;
-        let len = bytes.len();
-        while self.i + 8 <= len {
-            let Some(chunk) = bytes.get(self.i..self.i + 8) else { break };
-            let Ok(arr) = <[u8; 8]>::try_from(chunk) else { break };
-            if swar_has_special_json_byte(u64::from_ne_bytes(arr)) {
-                break;
-            }
-            self.i += 8;
-        }
-        while let Some(&b) = bytes.get(self.i) {
-            if (0x20..0x80).contains(&b) && b != b'"' && b != b'\\' {
-                self.i += 1;
-            } else {
-                break;
-            }
-        }
-    }
-
-    /// Advance over an escape sequence starting at `self.i` (which points at `\`).
+    /// Consumes a JSON escape sequence starting at `self.i` (pointing at `b'\\'`).
     /// When `out` is `Some`, appends the decoded UTF-8 bytes.
-    fn consume_escape(&mut self, out: Option<&mut Vec<u8>>) -> bool {
-        let Some(&escape) = self.bytes.get(self.i + 1) else { return false };
+    fn consume_escape(&mut self, mut out: Option<&mut Vec<u8>>) -> bool {
+        let Some(escape_idx) = self.i.checked_add(1) else {
+            return false;
+        };
+        let Some(&escape) = self.bytes.get(escape_idx) else {
+            return false;
+        };
         let escaped = match escape {
             b'"' | b'\\' | b'/' => escape,
             b'b' => 0x08,
@@ -341,139 +304,204 @@ impl<'a> Reader<'a> {
             b'r' => b'\r',
             b't' => b'\t',
             b'u' => {
-                let Some(mut scalar) = self.hex4(self.i + 2) else { return false };
-                self.i += 6;
+                let Some(hex_at) = self.i.checked_add(2) else {
+                    return false;
+                };
+                let Some(mut scalar) = self.hex4(hex_at) else {
+                    return false;
+                };
+                self.advance(6);
                 if (0xD800..=0xDBFF).contains(&scalar) {
+                    let Some(u_idx) = self.i.checked_add(1) else {
+                        return false;
+                    };
                     if self.bytes.get(self.i) != Some(&b'\\')
-                        || self.bytes.get(self.i + 1) != Some(&b'u')
+                        || self.bytes.get(u_idx) != Some(&b'u')
                     {
                         return false;
                     }
-                    let Some(low) = self.hex4(self.i + 2) else { return false };
+                    let Some(low_at) = self.i.checked_add(2) else {
+                        return false;
+                    };
+                    let Some(low) = self.hex4(low_at) else {
+                        return false;
+                    };
                     if !(0xDC00..=0xDFFF).contains(&low) {
                         return false;
                     }
-                    self.i += 6;
-                    scalar = 0x10000 + ((scalar - 0xD800) << 10) + (low - 0xDC00);
+                    self.advance(6);
+                    scalar = 0x10000u32
+                        .saturating_add(scalar.saturating_sub(0xD800) << 10)
+                        .saturating_add(low.saturating_sub(0xDC00));
                 } else if (0xDC00..=0xDFFF).contains(&scalar) {
                     return false;
                 }
-                let Some(c) = char::from_u32(scalar) else { return false };
-                if let Some(buf) = out {
-                    let mut tmp = [0u8; 4];
-                    buf.extend_from_slice(c.encode_utf8(&mut tmp).as_bytes());
+                let Some(c) = char::from_u32(scalar) else {
+                    return false;
+                };
+                if let Some(buf_out) = out.as_deref_mut() {
+                    let mut buf = [0u8; 4];
+                    buf_out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
                 }
                 return true;
             }
             _ => return false,
         };
-        if let Some(buf) = out {
-            buf.push(escaped);
+        if let Some(buf_out) = out {
+            buf_out.push(escaped);
         }
-        self.i += 2;
+        self.advance(2);
         true
     }
 
-    /// Skip a JSON string value starting at `"` without allocating.
+    /// Validates and skips a JSON string value starting at `self.i` (`b'"'`),
+    /// with zero allocations and without re-validating `&str` UTF-8.
     fn skip_string(&mut self) -> bool {
-        self.i += 1;
-        while self.i < self.bytes.len() {
-            self.skip_plain_ascii();
-            let Some(&byte) = self.bytes.get(self.i) else { return false };
-            if byte == b'"' {
-                self.i += 1;
-                return true;
-            }
-            if byte < 0x20 {
-                return false;
-            }
-            if byte == b'\\' {
-                if !self.consume_escape(None) {
+        self.advance(1);
+        while let Some(rest) = self.bytes.get(self.i..) {
+            let mut offset = 0usize;
+            for &b in rest {
+                if b == b'"' {
+                    self.advance(offset.saturating_add(1));
+                    return true;
+                }
+                if b < 0x20 {
                     return false;
                 }
-                continue;
+                if b == b'\\' {
+                    self.advance(offset);
+                    if !self.consume_escape(None) {
+                        return false;
+                    }
+                    break;
+                }
+                offset = offset.saturating_add(1);
             }
-            // Input is `&str`, so any non-ASCII byte starts a valid UTF-8 scalar.
-            let Some(ch) = self.text.get(self.i..).and_then(|s| s.chars().next()) else {
+            if offset == rest.len() {
                 return false;
-            };
-            self.i += ch.len_utf8();
+            }
         }
         false
     }
 
-    /// Decode and NFC-normalize a JSON object key starting at `"`.
-    /// Borrows directly from `self.text` for unescaped ASCII keys (zero allocations).
+    /// Decodes and NFC-normalizes a JSON object key starting at `self.i` (`b'"'`).
+    /// Borrows directly from `self.text` whenever the key has no escapes and is
+    /// already ASCII or NFC (zero heap allocation on the common path).
     fn decode_key(&mut self) -> Option<Cow<'a, str>> {
-        self.i += 1;
+        self.advance(1);
         let start = self.i;
-        self.skip_plain_ascii();
-        if self.bytes.get(self.i) == Some(&b'"') {
-            // Fast path: unescaped ASCII key (already in NFC form).
-            let key = self.text.get(start..self.i)?;
-            self.i += 1;
-            return Some(Cow::Borrowed(key));
-        }
-        // Slow path: non-ASCII or escaped key.
-        let mut out: Option<Vec<u8>> = None;
-        let mut run_start = start;
-        while self.i < self.bytes.len() {
-            let byte = *self.bytes.get(self.i)?;
-            if byte == b'"' {
-                let end = self.i;
-                self.i += 1;
-                return match out {
-                    None => {
-                        let raw = self.text.get(start..end)?;
-                        if raw.is_ascii() {
-                            Some(Cow::Borrowed(raw))
-                        } else {
-                            Some(Cow::Owned(raw.nfc().collect()))
-                        }
-                    }
-                    Some(mut buf) => {
-                        if let Some(tail) = self.bytes.get(run_start..end) {
-                            buf.extend_from_slice(tail);
-                        }
-                        let decoded = String::from_utf8(buf).ok()?;
-                        if decoded.is_ascii() {
-                            Some(Cow::Owned(decoded))
-                        } else {
-                            Some(Cow::Owned(decoded.nfc().collect()))
-                        }
-                    }
-                };
+        let rest = self.bytes.get(start..)?;
+        let mut offset = 0usize;
+        let mut has_non_ascii = false;
+        let mut hit_escape = false;
+        for &b in rest {
+            if b == b'"' {
+                let end = start.checked_add(offset)?;
+                self.i = end.checked_add(1)?;
+                let raw = self.text.get(start..end)?;
+                if !has_non_ascii || is_nfc_quick(raw.chars()) == IsNormalized::Yes {
+                    return Some(Cow::Borrowed(raw));
+                }
+                return Some(Cow::Owned(raw.nfc().collect()));
             }
-            if byte < 0x20 {
+            if b < 0x20 {
                 return None;
             }
-            if byte == b'\\' {
-                let buf = out.get_or_insert_with(|| {
-                    let mut v = Vec::with_capacity(self.i.saturating_sub(start) + 16);
-                    if let Some(prefix) = self.bytes.get(start..self.i) {
-                        v.extend_from_slice(prefix);
+            if b == b'\\' {
+                hit_escape = true;
+                break;
+            }
+            if b >= 0x80 {
+                has_non_ascii = true;
+            }
+            offset = offset.saturating_add(1);
+        }
+        if !hit_escape {
+            return None;
+        }
+        let esc_at = start.checked_add(offset)?;
+        let mut out = Vec::with_capacity(offset.saturating_add(16));
+        out.extend_from_slice(self.bytes.get(start..esc_at)?);
+        self.i = esc_at;
+        if !self.consume_escape(Some(&mut out)) {
+            return None;
+        }
+        while let Some(tail) = self.bytes.get(self.i..) {
+            let chunk_start = self.i;
+            let mut chunk_len = 0usize;
+            for &b in tail {
+                if b == b'"' {
+                    let end = chunk_start.checked_add(chunk_len)?;
+                    out.extend_from_slice(self.bytes.get(chunk_start..end)?);
+                    self.i = end.checked_add(1)?;
+                    let decoded = String::from_utf8(out).ok()?;
+                    if decoded.is_ascii() || is_nfc_quick(decoded.chars()) == IsNormalized::Yes {
+                        return Some(Cow::Owned(decoded));
                     }
-                    v
-                });
-                if run_start < self.i
-                    && run_start != start
-                    && let Some(chunk) = self.bytes.get(run_start..self.i)
-                {
-                    buf.extend_from_slice(chunk);
+                    return Some(Cow::Owned(decoded.nfc().collect()));
                 }
-                if !self.consume_escape(Some(buf)) {
+                if b < 0x20 {
                     return None;
                 }
-                run_start = self.i;
-                continue;
+                if b == b'\\' {
+                    let end = chunk_start.checked_add(chunk_len)?;
+                    out.extend_from_slice(self.bytes.get(chunk_start..end)?);
+                    self.i = end;
+                    if !self.consume_escape(Some(&mut out)) {
+                        return None;
+                    }
+                    break;
+                }
+                chunk_len = chunk_len.saturating_add(1);
             }
-            if byte < 0x80 {
-                self.skip_plain_ascii();
-            } else {
-                let ch = self.text.get(self.i..)?.chars().next()?;
-                self.i += ch.len_utf8();
+            if chunk_len == tail.len() {
+                return None;
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SMALL_OBJECT_MAX, Verdict, verdict};
+    use std::fmt::Write;
+
+    #[test]
+    fn verdict_handles_escapes_surrogates_and_nfc_duplicates() {
+        assert_eq!(
+            verdict(r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{}}"#),
+            Verdict::Clean
+        );
+        assert_eq!(verdict(r#"{"a":1,"\u0061":2}"#), Verdict::Duplicate);
+        // Composed U+00E9 vs decomposed e + U+0301 (raw UTF-8 and \u-escaped).
+        assert_eq!(verdict("{\"caf\u{00e9}\":1,\"cafe\u{0301}\":2}"), Verdict::Duplicate);
+        assert_eq!(verdict(r#"{"caf\u00e9":1,"cafe\u0301":2}"#), Verdict::Duplicate);
+        // Surrogate pair U+1F600 == raw UTF-8 emoji.
+        assert_eq!(verdict("{\"\\uD83D\\uDE00\":1,\"\u{1F600}\":2}"), Verdict::Duplicate);
+        assert_eq!(verdict(r#"{"k":"\uD83D\uDE00","ok":"😀"}"#), Verdict::Clean);
+        // Lone surrogates and unescaped control characters are malformed.
+        assert_eq!(verdict(r#"{"k":"\uD800"}"#), Verdict::Malformed);
+        assert_eq!(verdict(r#"{"k":"\uDC00"}"#), Verdict::Malformed);
+        assert_eq!(verdict("{\"k\":\"a\nb\"}"), Verdict::Malformed);
+        assert_eq!(verdict(""), Verdict::Malformed);
+        assert_eq!(verdict(r#"{"a":1} trailing"#), Verdict::Malformed);
+    }
+
+    #[test]
+    fn verdict_spills_small_object_to_hashset_and_detects_late_duplicates() {
+        let mut clean = String::from("{");
+        let total = SMALL_OBJECT_MAX + 8;
+        for i in 0..total {
+            if i > 0 {
+                clean.push(',');
+            }
+            let _ = write!(clean, "\"k{i}\":{i}");
+        }
+        let mut dup = clean.clone();
+        clean.push('}');
+        let _ = write!(dup, ",\"k0\":999}}");
+        assert_eq!(verdict(&clean), Verdict::Clean);
+        assert_eq!(verdict(&dup), Verdict::Duplicate);
     }
 }

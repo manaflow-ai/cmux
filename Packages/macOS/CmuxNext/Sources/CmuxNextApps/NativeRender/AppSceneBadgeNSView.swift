@@ -21,6 +21,7 @@ final class AppSceneBadgeNSView: AppSceneNodeNSView {
     override func contentHeight(width: CGFloat) -> CGFloat { badge.isHidden ? 0 : badge.fittingSize.height }
     override func layoutContent(in rect: CGRect) {
         let size = badge.fittingSize
-        badge.frame = CGRect(x: rect.minX, y: rect.midY - size.height / 2, width: min(size.width, rect.width), height: size.height).integral
+        let nextFrame = CGRect(x: rect.minX, y: rect.midY - size.height / 2, width: min(size.width, rect.width), height: size.height).integral
+        if badge.frame != nextFrame { badge.frame = nextFrame }
     }
 }

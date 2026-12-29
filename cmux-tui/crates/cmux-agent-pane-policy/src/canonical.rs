@@ -9,171 +9,147 @@
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::fmt::Write as _;
+use std::fmt::Write;
 
-const HEX_LOWER: [u8; 16] = *b"0123456789abcdef";
+const HEX: [u8; 16] = *b"0123456789abcdef";
 
-#[inline]
-fn hex_nibble(nibble: u8) -> u8 {
-    HEX_LOWER.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0')
-}
-
-/// Branchless lower-case hex encoding of a 32-byte SHA-256 digest.
-#[inline]
-fn hex_lower_32(digest: &[u8; 32]) -> String {
-    let mut out = [0u8; 64];
-    for (dst, &byte) in out.chunks_exact_mut(2).zip(digest.iter()) {
-        if let [hi, lo] = dst {
-            *hi = hex_nibble(byte >> 4);
-            *lo = hex_nibble(byte);
-        }
+/// Exact truncation of a finite `f64` toward zero into `i64` without `as`
+/// truncation casts. Returns `None` for NaN, infinities, or out-of-range values.
+pub(crate) fn f64_trunc_to_i64(f: f64) -> Option<i64> {
+    if !f.is_finite() {
+        return None;
     }
-    String::from_utf8(out.to_vec()).unwrap_or_default()
+    let bits = f.to_bits();
+    let neg = (bits >> 63) != 0;
+    let exp_bits = (bits >> 52) & 0x7ff;
+    if exp_bits < 1023 {
+        return Some(0);
+    }
+    let exp = exp_bits.checked_sub(1023)?;
+    let mantissa = bits & 0x000f_ffff_ffff_ffff;
+    if exp == 63 {
+        return (neg && mantissa == 0).then_some(i64::MIN);
+    }
+    if exp > 63 {
+        return None;
+    }
+    let sig = mantissa | 0x0010_0000_0000_0000;
+    let mag: u64 = if exp >= 52 {
+        let shift = u32::try_from(exp.checked_sub(52)?).ok()?;
+        sig.checked_shl(shift)?
+    } else {
+        sig >> 52u64.checked_sub(exp)?
+    };
+    let val = i64::try_from(mag).ok()?;
+    if neg { val.checked_neg() } else { Some(val) }
 }
 
-trait ByteSink {
+trait JsonSink {
+    fn push_str(&mut self, s: &str);
     fn push_byte(&mut self, b: u8);
-    fn push_bytes(&mut self, bytes: &[u8]);
-    fn push_str(&mut self, s: &str) {
-        self.push_bytes(s.as_bytes());
-    }
-    fn push_i64(&mut self, n: i64);
-    fn push_number(&mut self, n: &serde_json::Number);
 }
 
-impl ByteSink for String {
+impl JsonSink for String {
+    #[inline]
+    fn push_str(&mut self, s: &str) {
+        String::push_str(self, s);
+    }
+
     #[inline]
     fn push_byte(&mut self, b: u8) {
+        // Callers only push ASCII bytes through `push_byte`.
         self.push(char::from(b));
-    }
-    #[inline]
-    fn push_bytes(&mut self, bytes: &[u8]) {
-        if let Ok(s) = std::str::from_utf8(bytes) {
-            self.push_str(s);
-        }
-    }
-    #[inline]
-    fn push_str(&mut self, s: &str) {
-        self.push_str(s);
-    }
-    #[inline]
-    fn push_i64(&mut self, n: i64) {
-        let _ = write!(self, "{n}");
-    }
-    #[inline]
-    fn push_number(&mut self, n: &serde_json::Number) {
-        let _ = write!(self, "{n}");
     }
 }
 
-struct StackSha256 {
-    hasher: Sha256,
-    buf: [u8; 512],
+impl JsonSink for Sha256 {
+    #[inline]
+    fn push_str(&mut self, s: &str) {
+        self.update(s.as_bytes());
+    }
+
+    #[inline]
+    fn push_byte(&mut self, b: u8) {
+        self.update([b]);
+    }
+}
+
+/// Small stack buffer for formatting numbers directly into a [`JsonSink`]
+/// without heap allocations.
+struct StackText {
+    buf: [u8; 48],
     len: usize,
 }
 
-impl StackSha256 {
-    #[inline]
+impl StackText {
     fn new() -> Self {
-        Self { hasher: Sha256::new(), buf: [0u8; 512], len: 0 }
+        Self { buf: [0; 48], len: 0 }
     }
 
-    #[inline]
-    fn flush(&mut self) {
-        if self.len > 0 {
-            if let Some(slice) = self.buf.get(..self.len) {
-                self.hasher.update(slice);
-            }
-            self.len = 0;
-        }
-    }
-
-    #[inline]
-    fn finalize(mut self) -> [u8; 32] {
-        self.flush();
-        self.hasher.finalize().into()
+    fn as_str(&self) -> &str {
+        self.buf
+            .get(..self.len)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .unwrap_or_default()
     }
 }
 
-impl std::fmt::Write for StackSha256 {
-    #[inline]
+impl Write for StackText {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        self.push_bytes(s.as_bytes());
+        let bytes = s.as_bytes();
+        let end = self.len.checked_add(bytes.len()).ok_or(std::fmt::Error)?;
+        let dst = self.buf.get_mut(self.len..end).ok_or(std::fmt::Error)?;
+        dst.copy_from_slice(bytes);
+        self.len = end;
         Ok(())
-    }
-}
-
-impl ByteSink for StackSha256 {
-    #[inline]
-    fn push_byte(&mut self, b: u8) {
-        if self.len == self.buf.len() {
-            self.flush();
-        }
-        if let Some(slot) = self.buf.get_mut(self.len) {
-            *slot = b;
-            self.len += 1;
-        }
-    }
-
-    #[inline]
-    fn push_bytes(&mut self, bytes: &[u8]) {
-        if bytes.len() <= self.buf.len() - self.len {
-            if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
-                dst.copy_from_slice(bytes);
-                self.len += bytes.len();
-            }
-        } else {
-            self.flush();
-            if bytes.len() >= self.buf.len() {
-                self.hasher.update(bytes);
-            } else if let Some(dst) = self.buf.get_mut(..bytes.len()) {
-                dst.copy_from_slice(bytes);
-                self.len = bytes.len();
-            }
-        }
-    }
-
-    #[inline]
-    fn push_i64(&mut self, n: i64) {
-        let _ = write!(self, "{n}");
-    }
-
-    #[inline]
-    fn push_number(&mut self, n: &serde_json::Number) {
-        let _ = write!(self, "{n}");
     }
 }
 
 /// The canonical JSON of `value`, or None (a number with no canonical form).
 pub fn canonical_json(value: &Value) -> Option<String> {
-    let mut out = String::with_capacity(64);
+    let mut out = String::new();
     write_json(value, &mut out).then_some(out)
 }
 
-/// The lower-case hex sha256 of [`canonical_json`].
+/// The lower-case hex sha256 of [`canonical_json`], streamed directly into
+/// `Sha256` without allocating the intermediate JSON text.
 pub fn canonical_digest(value: &Value) -> Option<String> {
-    let mut hasher = StackSha256::new();
+    let mut hasher = Sha256::new();
     if !write_json(value, &mut hasher) {
         return None;
     }
     let digest = hasher.finalize();
-    Some(hex_lower_32(&digest))
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        if let Some(&hi) = HEX.get(usize::from(byte >> 4)) {
+            hex.push(char::from(hi));
+        }
+        if let Some(&lo) = HEX.get(usize::from(byte & 0x0f)) {
+            hex.push(char::from(lo));
+        }
+    }
+    Some(hex)
 }
 
-fn write_json<S: ByteSink>(value: &Value, out: &mut S) -> bool {
+fn write_json(value: &Value, out: &mut impl JsonSink) -> bool {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) => {
+            let mut text = StackText::new();
             if n.is_f64() {
                 // Swift: an integral Double below 1e15 is written as Int64.
                 let Some(f) = n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e15) else {
                     return false;
                 };
-                out.push_i64(f as i64);
+                let Some(int) = f64_trunc_to_i64(f) else {
+                    return false;
+                };
+                let _ = write!(text, "{int}");
             } else {
-                out.push_number(n);
+                let _ = write!(text, "{n}");
             }
+            out.push_str(text.as_str());
         }
         Value::String(s) => write_string(s, out),
         Value::Array(items) => {
@@ -190,21 +166,8 @@ fn write_json<S: ByteSink>(value: &Value, out: &mut S) -> bool {
         }
         Value::Object(object) => {
             out.push_byte(b'{');
-            let already_sorted = {
-                let mut prev: Option<&[u8]> = None;
-                let mut sorted = true;
-                for k in object.keys() {
-                    let kb = k.as_bytes();
-                    if let Some(p) = prev
-                        && p > kb
-                    {
-                        sorted = false;
-                        break;
-                    }
-                    prev = Some(kb);
-                }
-                sorted
-            };
+            let already_sorted =
+                object.keys().zip(object.keys().skip(1)).all(|(a, b)| a.as_bytes() <= b.as_bytes());
             if already_sorted {
                 for (i, (key, item)) in object.iter().enumerate() {
                     if i > 0 {
@@ -236,38 +199,80 @@ fn write_json<S: ByteSink>(value: &Value, out: &mut S) -> bool {
     true
 }
 
-fn write_string<S: ByteSink>(s: &str, out: &mut S) {
+fn write_string(s: &str, out: &mut impl JsonSink) {
     out.push_byte(b'"');
     let bytes = s.as_bytes();
     let mut start = 0usize;
-    for (idx, &b) in bytes.iter().enumerate() {
+    for (i, &b) in bytes.iter().enumerate() {
         if b >= 0x20 && b != b'"' && b != b'\\' {
             continue;
         }
-        if start < idx
-            && let Some(clean) = bytes.get(start..idx)
-        {
-            out.push_bytes(clean);
+        if let Some(chunk) = s.get(start..i).filter(|c| !c.is_empty()) {
+            out.push_str(chunk);
         }
         match b {
-            b'"' => out.push_bytes(b"\\\""),
-            b'\\' => out.push_bytes(b"\\\\"),
-            0x08 => out.push_bytes(b"\\b"),
-            0x0c => out.push_bytes(b"\\f"),
-            b'\n' => out.push_bytes(b"\\n"),
-            b'\r' => out.push_bytes(b"\\r"),
-            b'\t' => out.push_bytes(b"\\t"),
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
             ctrl => {
-                let esc = [b'\\', b'u', b'0', b'0', hex_nibble(ctrl >> 4), hex_nibble(ctrl)];
-                out.push_bytes(&esc);
+                let hi = HEX.get(usize::from(ctrl >> 4)).copied().unwrap_or(b'0');
+                let lo = HEX.get(usize::from(ctrl & 0x0f)).copied().unwrap_or(b'0');
+                let escaped = [b'\\', b'u', b'0', b'0', hi, lo];
+                if let Ok(text) = std::str::from_utf8(&escaped) {
+                    out.push_str(text);
+                }
             }
         }
-        start = idx + 1;
+        start = i.saturating_add(1);
     }
-    if start < bytes.len()
-        && let Some(tail) = bytes.get(start..)
-    {
-        out.push_bytes(tail);
+    if let Some(tail) = s.get(start..).filter(|c| !c.is_empty()) {
+        out.push_str(tail);
     }
     out.push_byte(b'"');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_digest, canonical_json, f64_trunc_to_i64};
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    #[test]
+    fn f64_trunc_to_i64_matches_exact_boundaries() {
+        assert_eq!(f64_trunc_to_i64(0.0), Some(0));
+        assert_eq!(f64_trunc_to_i64(-0.0), Some(0));
+        assert_eq!(f64_trunc_to_i64(0.999), Some(0));
+        assert_eq!(f64_trunc_to_i64(-0.999), Some(0));
+        assert_eq!(f64_trunc_to_i64(1.9), Some(1));
+        assert_eq!(f64_trunc_to_i64(-1.9), Some(-1));
+        assert_eq!(f64_trunc_to_i64(65_535.0), Some(65_535));
+        assert_eq!(f64_trunc_to_i64(1_000_000.0), Some(1_000_000));
+        assert_eq!(f64_trunc_to_i64(999_999_999_999_999.0), Some(999_999_999_999_999));
+        assert_eq!(f64_trunc_to_i64(-999_999_999_999_999.0), Some(-999_999_999_999_999));
+        assert_eq!(f64_trunc_to_i64(i64::MIN as f64), Some(i64::MIN));
+        assert_eq!(f64_trunc_to_i64(f64::NAN), None);
+        assert_eq!(f64_trunc_to_i64(f64::INFINITY), None);
+        assert_eq!(f64_trunc_to_i64(1e30), None);
+    }
+
+    #[test]
+    fn streaming_digest_matches_canonical_json_sha256() {
+        let value = json!({
+            "z": "hello \"world\" \\ \u{0001}\u{0008}\u{000c}\n\r\t café 😀",
+            "a": [-0.0, 0.0, 42.0, -999_999_999_999_999.0, true, false, null],
+            "m": {"b": 2, "a": 1}
+        });
+        let text = canonical_json(&value).expect("canonical json");
+        assert!(text.contains(r#""a":[0,0,42,-999999999999999,true,false,null]"#));
+        assert!(text.contains(r#"\u0001\b\f\n\r\t café 😀"#));
+        let expected: String =
+            Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(canonical_digest(&value).as_deref(), Some(expected.as_str()));
+        assert_eq!(canonical_json(&json!({"x": 1.5})), None);
+        assert_eq!(canonical_digest(&json!({"x": 1e15})), None);
+    }
 }

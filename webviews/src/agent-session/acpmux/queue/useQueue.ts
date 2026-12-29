@@ -96,11 +96,10 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
     const key = keyRef.current;
     const generation = cache?.generation();
     cache?.readAt(undefined);
-    setState((previous) =>
-      previous.phase === "ready"
-        ? previous
-        : { phase: "loading", ...("reply" in previous && previous.reply ? { reply: previous.reply } : {}) },
-    );
+    setState((previous) => {
+      if (previous.phase === "ready") return previous;
+      return "reply" in previous && previous.reply ? { phase: "loading", reply: previous.reply } : { phase: "loading" };
+    });
     loadRef.current().then(
       (value) => {
         if (!alive.current || id !== request.current) return;
@@ -115,10 +114,9 @@ export function useQueue(load: () => Promise<unknown>, refreshKey: string, cache
         if (!alive.current || id !== request.current) return;
         if (isOlderDaemon(error)) setState({ phase: "older" });
         else
-          setState((previous) => ({
-            phase: "failed",
-            ...("reply" in previous && previous.reply ? { reply: previous.reply } : {}),
-          }));
+          setState((previous) =>
+            "reply" in previous && previous.reply ? { phase: "failed", reply: previous.reply } : { phase: "failed" },
+          );
       },
     );
   }, [cache]);

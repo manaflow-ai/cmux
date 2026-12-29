@@ -199,7 +199,7 @@ fn components(path: &str) -> Vec<&str> {
             if let Some(part) = path.get(start..at).filter(|p| !p.is_empty()) {
                 parts.push(part);
             }
-            start = at + grapheme.len();
+            start = at.saturating_add(grapheme.len());
         }
     }
     if let Some(part) = path.get(start..).filter(|p| !p.is_empty()) {
