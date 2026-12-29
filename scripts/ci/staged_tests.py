@@ -79,6 +79,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -195,13 +196,62 @@ def staged_files(staged_root: Path) -> dict[str, set[str]]:
 
 def tree_reader(tree: Path):
     tree = tree.resolve()
+    verified_parents: dict[Path, bool] = {}
 
     def read(rel: str) -> bytes | None:
         p = tree / rel
-        if p.parent.resolve() != p.parent or p.is_symlink() or not p.is_file():
+        parent = p.parent
+        ok = verified_parents.get(parent)
+        if ok is None:
+            ok = parent.resolve() == parent
+            verified_parents[parent] = ok
+        if not ok or p.is_symlink() or not p.is_file():
             return None
         return p.read_bytes()
     return read
+
+
+def tree_read_many(tree: Path):
+    """Read staged worktree files in parallel while verifying each unique parent directory once."""
+    tree = tree.resolve()
+    verified_parents: dict[Path, bool] = {}
+
+    def _read_one(rel: str) -> tuple[str, bytes | None]:
+        p = tree / rel
+        if p.is_symlink() or not p.is_file():
+            return rel, None
+        try:
+            return rel, p.read_bytes()
+        except OSError:
+            return rel, None
+
+    def read_many(rels: list[str]):
+        allowed: list[str] = []
+        blocked: set[str] = set()
+        for rel in rels:
+            parent = (tree / rel).parent
+            ok = verified_parents.get(parent)
+            if ok is None:
+                ok = parent.resolve() == parent
+                verified_parents[parent] = ok
+            if ok:
+                allowed.append(rel)
+            else:
+                blocked.add(rel)
+        results: dict[str, bytes | None] = {rel: None for rel in blocked}
+        workers = min(8, os.cpu_count() or 4, len(allowed))
+        if workers > 1 and len(allowed) >= 16:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for rel, data in pool.map(_read_one, allowed):
+                    results[rel] = data
+        else:
+            for rel in allowed:
+                _, data = _read_one(rel)
+                results[rel] = data
+        for rel in rels:
+            yield rel, results[rel]
+
+    return read_many
 
 
 def git_reader(repo: Path, sha: str):
@@ -383,8 +433,8 @@ def _git_read_spec_batch(repo: Path, specs: list[str]) -> dict[str, bytes | None
     """Batch-read arbitrary `<sha>:<rel>` specs via `git cat-file --batch`, with per-spec fallback."""
     out: dict[str, bytes | None] = {}
     unique = list(dict.fromkeys(specs))
-    for start in range(0, len(unique), 32):
-        chunk = unique[start:start + 32]
+    for start in range(0, len(unique), 256):
+        chunk = unique[start:start + 256]
         queries = [os.fsencode(spec) for spec in chunk]
         try:
             if any(b"\n" in q or b"\r" in q for q in queries):
@@ -420,6 +470,42 @@ def _git_read_spec_batch(repo: Path, specs: list[str]) -> dict[str, bytes | None
         else:
             for spec, blob in zip(chunk, blobs):
                 out[spec] = blob
+    return out
+
+
+_ANCESTOR_WINDOW_MAX_COMMITS = 4000
+
+
+def _resolve_ancestors(tree: Path, base: str, candidates: list[str]) -> dict[str, bool]:
+    """Return {sha: is_ancestor(sha, base)} with one fast rev-list prepass + parallel merge-base fallback."""
+    unique = list(dict.fromkeys(candidates))
+    if not unique:
+        return {}
+    out: dict[str, bool] = {}
+    remaining = unique
+    if len(unique) >= 2:
+        raw = git_ok(tree, "rev-list", f"--max-count={_ANCESTOR_WINDOW_MAX_COMMITS}", base)
+        if raw is not None:
+            recent = set(raw.splitlines())
+            remaining = []
+            for sha in unique:
+                if sha in recent:
+                    out[sha] = True
+                else:
+                    remaining.append(sha)
+    if remaining:
+        def _check_one(sha: str) -> tuple[str, bool]:
+            return sha, git_ok(tree, "merge-base", "--is-ancestor", sha, base) is not None
+
+        workers = min(8, os.cpu_count() or 4, len(remaining))
+        if workers > 1 and len(remaining) >= 2:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for sha, ok in pool.map(_check_one, remaining):
+                    out[sha] = ok
+        else:
+            for sha in remaining:
+                _, ok = _check_one(sha)
+                out[sha] = ok
     return out
 
 
@@ -466,6 +552,12 @@ def _rebased_match(
             continue
         if sha256(staged_bytes) != digest:
             continue
+        # When base did not change this file since the staged copy's recorded base (current == old),
+        # `git merge-file current old staged` is mathematically identical to `staged_bytes` with exit 0.
+        if current == old:
+            if staged_bytes == data:
+                return staged
+            continue
         if old == staged_bytes:
             if current == data:
                 return staged
@@ -489,26 +581,51 @@ def _staged_matches(inventory, read, tree=None, base=None, *, read_many=None):
             pending_rebase.append((rel, data, digest, copies))
     if not pending_rebase:
         return
-    ancestor_cache: dict[str, bool] = {}
-    needed_specs: list[str] = []
-    for rel, _data, _digest, copies in pending_rebase:
-        has_valid = False
+    recorded_by_entry: list[list[str]] = []
+    all_recorded: list[str] = []
+    for _rel, _data, _digest, copies in pending_rebase:
+        recs: list[str] = []
         for staged in copies:
             recorded = staged_base(staged)
-            if recorded is None:
-                continue
-            if recorded not in ancestor_cache:
-                ancestor_cache[recorded] = git_ok(tree, "merge-base", "--is-ancestor", recorded, base) is not None
-            if ancestor_cache[recorded]:
+            if recorded is not None:
+                recs.append(recorded)
+                all_recorded.append(recorded)
+        recorded_by_entry.append(recs)
+    ancestor_cache = _resolve_ancestors(tree, base, all_recorded)
+    needed_specs: list[str] = []
+    active_rebase: list[tuple[str, bytes, str, dict[Path, str]]] = []
+    for item, recs in zip(pending_rebase, recorded_by_entry):
+        rel = item[0]
+        has_valid = False
+        for recorded in recs:
+            if ancestor_cache.get(recorded):
                 has_valid = True
                 needed_specs.append(f"{recorded}:{rel}")
         if has_valid:
             needed_specs.append(f"{base}:{rel}")
+            active_rebase.append(item)
+    if not active_rebase:
+        return
     blob_cache = _git_read_spec_batch(tree, needed_specs) if needed_specs else {}
-    for rel, data, digest, copies in pending_rebase:
+
+    def _eval_one(item: tuple[str, bytes, str, dict[Path, str]]) -> tuple[str, str] | None:
+        rel, data, digest, copies = item
         if _rebased_match(copies, rel, data, tree, base,
                           ancestor_cache=ancestor_cache, blob_cache=blob_cache) is not None:
-            yield rel, digest
+            return rel, digest
+        return None
+
+    workers = min(8, os.cpu_count() or 4, len(active_rebase))
+    if workers > 1 and len(active_rebase) >= 4:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for matched in pool.map(_eval_one, active_rebase):
+                if matched is not None:
+                    yield matched
+    else:
+        for item in active_rebase:
+            matched = _eval_one(item)
+            if matched is not None:
+                yield matched
 
 
 def kept(staged_root: Path, read, tree: Path | None = None, base: str | None = None) -> list[str]:
@@ -562,6 +679,18 @@ def _lay_overlay(root: Path, tree: Path, excluded: set[str], matches: set[str]) 
     if copy_jobs:
         def _copy_one(pair: tuple[Path, Path]) -> None:
             src, dest = pair
+            try:
+                dst_st = os.lstat(dest)
+                if stat.S_ISREG(dst_st.st_mode) and dst_st.st_nlink == 1:
+                    src_st = os.stat(src)
+                    if (
+                        stat.S_IMODE(dst_st.st_mode) == stat.S_IMODE(src_st.st_mode)
+                        and dst_st.st_size == src_st.st_size
+                        and src.read_bytes() == dest.read_bytes()
+                    ):
+                        return
+            except OSError:
+                pass
             dest.unlink(missing_ok=True)
             shutil.copy2(src, dest)
 
@@ -583,7 +712,10 @@ def overlay(root: Path, tree: Path, base: str | None = None) -> None:
         raise SystemExit(f"staged_tests: expected an absolute ci-stable root with scripts/ci and tests: {root}")
     tree = tree.resolve(strict=True)
     excluded = _excluded_paths(root)
-    matches = set(kept(root / STAGED, tree_reader(tree), tree, resolve_base(tree, base)))
+    inventory = staged_copies(root / STAGED)
+    resolved_base = resolve_base(tree, base)
+    matches = {rel for rel, _ in _staged_matches(inventory, tree_reader(tree), tree, resolved_base,
+                                                 read_many=tree_read_many(tree))}
     _lay_overlay(root, tree, excluded, matches)
 
 
@@ -598,7 +730,8 @@ def check_and_overlay(root: Path, tree: Path, changed: list[str], pr: str = "PR"
     read = tree_reader(tree)
     inventory = staged_copies(root / STAGED)
     resolved_base = resolve_base(tree, base)
-    matches = {rel for rel, _ in _staged_matches(inventory, read, tree, resolved_base)}
+    matches = {rel for rel, _ in _staged_matches(inventory, read, tree, resolved_base,
+                                                 read_many=tree_read_many(tree))}
     relevant = [rel for rel in sorted(set(changed))
                 if (rel.startswith("tests/") or rel.startswith("scripts/ci/")) and rel not in excluded]
     findings = replaced(root, read, relevant, matches, copies=inventory) if relevant else []

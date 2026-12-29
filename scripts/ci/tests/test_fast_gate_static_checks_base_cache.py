@@ -833,6 +833,160 @@ class StaticChecksHeadPrismCacheTests(unittest.TestCase):
             (root / "scripts/ci/link.py").symlink_to("overlaid.py")
             self.assertEqual(mod._overlay_digest(root), "")
 
+    def test_sparse_checkout_caches_unaffected_tier_a_and_fails_closed_on_omitted_and_whole_tree(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="sc-sp-") as td:
+            root = Path(td) / "repo"
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "tests").mkdir()
+            (root / "x").mkdir()
+            (root / "y").mkdir()
+            (root / "heavy").mkdir()
+            git(root, "init", "-q")
+            (root / "x/a.txt").write_text("alpha\n", encoding="utf-8")
+            (root / "y/b.txt").write_text("beta\n", encoding="utf-8")
+            (root / "heavy/omit.txt").write_text("big\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            git(root, "commit", "-q", "--allow-empty", "-m", "head")
+
+            # Mark y/b.txt and heavy/omit.txt as sparse-omitted (skip-worktree + off disk).
+            git(root, "update-index", "--skip-worktree", "y/b.txt", "heavy/omit.txt")
+            (root / "y/b.txt").unlink()
+            (root / "heavy/omit.txt").unlink()
+
+            counter = Path(td) / "runs.log"
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/a.txt\ny/b.txt\n", encoding="utf-8")
+            srv = _FakePrismdStaticChecksServer(os.path.join(td, "p.sock"))
+            self.addCleanup(srv.close)
+
+            def _py_guard(tag: str) -> list[str]:
+                return [sys.executable, "-c", f"open({str(counter)!r}, 'a').write('{tag}\\n'); print('ok-{tag}')"]
+
+            guards = [
+                ("alpha guard", _py_guard("alpha"), ("x/",)),
+                ("beta guard", _py_guard("beta"), ("y/",)),
+                (mod.FLEET_RULE_GUARD, _py_guard("fleet"), ("",)),
+            ]
+            env_patch = {
+                "PRISM_DAEMON_SOCKET": srv.sock_path,
+                "CMUX_PRISMD_DISABLE": "",
+                "CMUX_PRISM_DAEMON": "",
+                "CMUX_STATIC_CHECKS_NO_PRISM_CACHE": "",
+                "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_CI_SHARED_CACHE_DIR": "",
+            }
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rc1 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc1, 0)
+                self.assertEqual(sorted(counter.read_text().splitlines()), ["alpha", "beta", "fleet"])
+
+                # Warm run on sparse checkout: ONLY alpha (unaffected Tier A) hits prismd; beta (overlaps y/)
+                # and fleet (Tier B whole-tree) fail closed and re-run.
+                counter.write_text("")
+                out2 = io.StringIO()
+                with contextlib.redirect_stdout(out2):
+                    rc2 = mod.main(["--repo", str(root), "--base", "HEAD^1", "--head", "HEAD", "--changed", str(changed)])
+                self.assertEqual(rc2, 0, out2.getvalue())
+                self.assertEqual(sorted(counter.read_text().splitlines()), ["beta", "fleet"])
+                self.assertIn("static checks: 1/3 merge guard(s) cached (prismd)", out2.getvalue())
+
+    def test_collapse_archive_pathspecs_and_fast_export_with_sparse_dir(self) -> None:
+        # Pure unit check of directory collapsing.
+        need = ["omit/a/1.txt", "omit/a/2.txt", "omit/b/3.txt", "mixed/changed.txt", "root.txt"]
+        preserved = ["keep/x.txt", "mixed/unchanged.txt"]
+        self.assertEqual(
+            mod._collapse_archive_pathspecs(need, preserved),
+            ["mixed/changed.txt", "omit", "root.txt"],
+        )
+
+        # End-to-end sparse fast export: hardlinks present files and streams collapsed omitted dir.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            (root / "keep").mkdir(parents=True)
+            (root / "omit/sub").mkdir(parents=True)
+            git(root, "init", "-q")
+            (root / "keep/a.txt").write_text("present\n", encoding="utf-8")
+            (root / "keep/b.txt").write_text("present-b\n", encoding="utf-8")
+            (root / "omit/sub/one.txt").write_text("omitted-1\n", encoding="utf-8")
+            (root / "omit/sub/two.txt").write_text("omitted-2\n", encoding="utf-8")
+            git(root, "add", "-A")
+            git(root, "commit", "-q", "-m", "base")
+            base_sha = git(root, "rev-parse", "HEAD").strip()
+            git(root, "update-index", "--skip-worktree", "omit/sub/one.txt", "omit/sub/two.txt")
+            (root / "omit/sub/one.txt").unlink()
+            (root / "omit/sub/two.txt").unlink()
+
+            seen_paths: list[list[str] | None] = []
+            real_stream = mod._stream_archive
+
+            def spy_stream(repo, rev, into, paths=None, abort_event=None):
+                seen_paths.append(list(paths) if paths is not None else None)
+                return real_stream(repo, rev, into, paths, abort_event)
+
+            into = Path(td) / "out"
+            into.mkdir()
+            with mock.patch.object(mod, "_stream_archive", side_effect=spy_stream):
+                mod.export(root, base_sha, into)
+            self.assertEqual(seen_paths, [["omit"]])
+            self.assertEqual(os.stat(into / "keep/a.txt").st_ino, os.stat(root / "keep/a.txt").st_ino)
+            self.assertEqual((into / "omit/sub/one.txt").read_text(), "omitted-1\n")
+            self.assertEqual((into / "omit/sub/two.txt").read_text(), "omitted-2\n")
+
+    def test_cached_red_aborts_speculative_export_without_blocking(self) -> None:
+        """When a cold base_sha still hits tree_guard_keys for every merge red, abort speculative export."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "repo"
+            cache_dir = Path(td) / "cache"
+            self._make_two_dir_repo(root)
+            base1 = git(root, "rev-parse", "HEAD^1").strip()
+            # Advance base touching unrelated dir y/; debt guard watches x/ only, while whole-tree guard passes.
+            (root / "y/b.txt").write_text("beta-v2\n", encoding="utf-8")
+            git(root, "commit", "-q", "-am", "base2")
+            base2 = git(root, "rev-parse", "HEAD").strip()
+            (root / "x/a.txt").write_text("alpha-v1\n", encoding="utf-8")
+            git(root, "commit", "-q", "--allow-empty", "-m", "head2")
+            changed = Path(td) / "changed.txt"
+            changed.write_text("x/a.txt\n", encoding="utf-8")
+            guards = [
+                ("debt guard", [sys.executable, "-c", "import sys; print('{root}/x/a.txt:1: debt'); sys.exit(1)"], ("x/",)),
+                (mod.FLEET_RULE_GUARD, [sys.executable, "-c", "print('ok')"], ("",)),
+            ]
+            env_patch = {
+                "CMUX_STATIC_CHECKS_BASE_CACHE": "1",
+                "CMUX_STATIC_CHECKS_BASE_CACHE_DIR": str(cache_dir),
+                "PRISM_DAEMON_SOCKET": "",
+                "CMUX_PRISMD_SOCKET": "",
+            }
+            # 1. Seed tree cache for debt guard on base1.
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.dict(os.environ, env_patch, clear=False), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(mod.main(["--repo", str(root), "--base", base1, "--head", "HEAD", "--changed", str(changed)]), 0)
+
+            # 2. On base2 (new base_sha, FLEET_RULE_GUARD has no tree key so base_seen is False,
+            #    but debt guard IS in cached_base and FLEET_RULE_GUARD passes on merge):
+            #    speculative export must receive abort_event immediately!
+            saw_abort = threading.Event()
+
+            def blocking_export(repo, rev, into):
+                ev = getattr(mod._EXPORT_TLS, "abort_event", None)
+                if ev is not None and ev.wait(timeout=5.0):
+                    saw_abort.set()
+
+            with mock.patch.object(mod, "GUARDS", guards), \
+                    mock.patch.object(mod, "export", side_effect=blocking_export), \
+                    mock.patch.dict(os.environ, env_patch, clear=False):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mod.main(["--repo", str(root), "--base", base2, "--head", "HEAD", "--changed", str(changed)])
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertTrue(saw_abort.is_set(), "all-cached reds must abort speculative export")
+            self.assertIn("fail (base debt)", out.getvalue())
+
 
 if __name__ == "__main__":
     _run_parallel_main()
