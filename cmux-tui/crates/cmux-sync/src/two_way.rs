@@ -494,4 +494,73 @@ mod decimal_len_tests {
             }
         }
     }
+
+    #[test]
+    fn revision_id_matches_sha256_of_encode_across_buffer_boundaries() {
+        let check = |label: &str, tree: Tree| {
+            let rev = Revision { tree };
+            let encoded = rev.encode();
+            let digest = Sha256::digest(&encoded);
+            let mut expected = String::with_capacity(64);
+            for byte in digest {
+                use std::fmt::Write as _;
+                let _ = write!(&mut expected, "{byte:02x}");
+            }
+            assert_eq!(
+                rev.id(),
+                expected,
+                "Revision::id() mismatch for {label} (encoded len {})",
+                encoded.len()
+            );
+        };
+
+        // 1. Empty tree
+        check("empty", BTreeMap::new());
+
+        // 2. Exact 1024-byte buffer fill (and +/- 1 byte boundaries)
+        for target_len in [1023usize, 1024, 1025] {
+            let mut hash_len = None;
+            for digits in [3usize, 4] {
+                let candidate = target_len
+                    .saturating_sub(REVISION_MAGIC.len())
+                    .saturating_sub(3) // "1:a"
+                    .saturating_sub(digits + 1); // "<digits>:"
+                if usize_decimal_len(candidate) == digits {
+                    hash_len = Some(candidate);
+                    break;
+                }
+            }
+            let hlen = hash_len.expect("solvable target encoded length");
+            let mut tree = BTreeMap::new();
+            tree.insert("a".to_owned(), "z".repeat(hlen));
+            let rev = Revision { tree: tree.clone() };
+            assert_eq!(rev.encode().len(), target_len);
+            check(&format!("exact_{target_len}"), tree);
+        }
+
+        // 3. Multiple buffer flushes across many entries
+        let mut multi = BTreeMap::new();
+        for i in 0..64 {
+            multi.insert(
+                format!("dir/sub/file_{i:03}.txt"),
+                format!("hash-{i:03}-{}", "a".repeat(48)),
+            );
+        }
+        check("multi_flush", multi);
+
+        // 4. Single fields larger than 1024 bytes (both path and hash)
+        let mut large_hash = BTreeMap::new();
+        large_hash.insert("big.bin".to_owned(), "h".repeat(2500));
+        check("large_hash", large_hash);
+
+        let mut large_path = BTreeMap::new();
+        large_path.insert("p".repeat(1500), "short".to_owned());
+        check("large_path", large_path);
+
+        let mut large_both = BTreeMap::new();
+        large_both.insert("a".repeat(20), "prefix".to_owned());
+        large_both.insert("q".repeat(1400), "x".repeat(2300));
+        large_both.insert("z".repeat(10), "suffix".to_owned());
+        check("large_both", large_both);
+    }
 }
