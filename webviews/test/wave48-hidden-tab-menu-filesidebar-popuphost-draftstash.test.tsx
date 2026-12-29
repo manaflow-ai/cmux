@@ -380,7 +380,7 @@ describe("Wave 48: hidden-tab guards in FileSidebar, popupHost, useDraftStash, a
       root.render(
         <Menu open>
           <MenuPopup itemAligned scroll>
-            <MenuRadioGroup value="a">
+            <MenuRadioGroup value="a" onValueChange={() => {}}>
               <MenuRadioItem value="a">Alpha</MenuRadioItem>
               <MenuRadioItem value="b">Beta</MenuRadioItem>
             </MenuRadioGroup>
