@@ -822,7 +822,10 @@ async fn fetch_blob(
             last = ("blob.store_unreachable", error);
             continue;
         }
-        if bytes.len() as u64 != size || hex(&Sha256::digest(&bytes)) != sha256 {
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        if bytes.len() as u64 != size
+            || crate::hex_lower_32(&digest).as_slice() != sha256.as_bytes()
+        {
             return Err(("blob.digest_mismatch", format!("blob {sha256} did not match its hash")));
         }
         return Ok(bytes);
@@ -831,7 +834,7 @@ async fn fetch_blob(
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    crate::hex_lower(bytes)
 }
 
 #[cfg(test)]
