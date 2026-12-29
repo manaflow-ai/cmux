@@ -158,7 +158,7 @@ struct TerminalAccessibilityTextTests {
     func pasteKeyLayout(keyCode: CGKeyCode) throws {
         let event = try pasteKey(sourcePID: 1, keyCode: keyCode)
         let text = model(vending: [screen])
-        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
+        text.insert("words", on: surface, for: NSView(), now: testNow, send: { $0?.accept("words") })
         _ = text.value(now: testNow) { screen }
         let retry = try #require(text.takePasteRetry(for: event, now: testNow))
         #expect(retry.delivery?.matches("words", on: surface) == true)
@@ -170,7 +170,7 @@ struct TerminalAccessibilityTextTests {
         let text = model(vending: [screen])
         let view = NSView()
         var completions = 0
-        text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) {
+        text.insert("words", on: surface, for: view, now: testNow, send: { $0?.accept("words") }) {
             completions += 1
         }
         let readback = text.value(now: testNow) { screen }
@@ -194,7 +194,7 @@ struct TerminalAccessibilityTextTests {
         let view = NSView()
         func attempt(accepted: String?, readback: String?, event: NSEvent?) -> TerminalAccessibilityText.Delivery? {
             let text = model(vending: [screen])
-            text.insert("words", on: surface, for: view, send: { write in
+            text.insert("words", on: surface, for: view, now: testNow, send: { write in
                 if let accepted { write?.accept(accepted) }
             })
             if let readback { _ = text.value(now: testNow) { readback } }
@@ -217,7 +217,7 @@ struct TerminalAccessibilityTextTests {
         let retry = try pasteKey(sourcePID: 1)
         let text = model(vending: [screen])
         var deferred: TerminalAccessibilityText.Insertion?
-        text.insert("one\ntwo\n", on: surface, for: NSView(), send: { deferred = $0 })
+        text.insert("one\ntwo\n", on: surface, for: NSView(), now: testNow, send: { deferred = $0 })
         let insertion = try #require(deferred)
         _ = text.value(now: testNow) { screen }
         let queued = try #require(text.takePasteRetry(for: retry, now: testNow))
@@ -233,7 +233,7 @@ struct TerminalAccessibilityTextTests {
         let text = model(vending: [screen])
         let view = NSView()
         await withCheckedContinuation { done in
-            text.insert("words", on: surface, for: view, send: { $0?.accept("words") }) { done.resume() }
+            text.insert("words", on: surface, for: view, now: testNow, send: { $0?.accept("words") }) { done.resume() }
             _ = text.value(now: testNow) { screen }
         }
         let write = try #require(text.takePasteRetry(for: retry, now: testNow + 0.3))
@@ -245,7 +245,7 @@ struct TerminalAccessibilityTextTests {
     func pasteDispatchOwnsDelivery() throws {
         let text = model(vending: [screen])
         let key = try pasteKey(sourcePID: 1)
-        text.insert("é", on: surface, for: NSView(), send: { $0?.accept("é") })
+        text.insert("é", on: surface, for: NSView(), now: testNow, send: { $0?.accept("é") })
         _ = text.value(now: testNow) { screen }
         let retry = try #require(text.takePasteRetry(for: key, now: testNow))
         #expect(text.claimDelivery() == nil)
@@ -261,24 +261,23 @@ struct TerminalAccessibilityTextTests {
         #expect(!delivery.matches("é", on: .init(surfaceAddress: 2, generation: 2)))
     }
 
-    @Test("Repeated reads cannot extend the first stale snapshot's lifetime")
+    @Test("Repeated reads cannot extend the original write's lifetime")
     func staleReadCannotSuppressLaterInput() throws {
         let text = model(vending: [screen])
         let key = try pasteKey(sourcePID: 1)
-        text.insert("words", on: surface, for: NSView(), send: { $0?.accept("words") })
-        _ = text.value(now: testNow) { screen }
+        text.insert("words", on: surface, for: NSView(), now: testNow, send: { $0?.accept("words") })
+        _ = text.value(now: testNow + 0.1) { screen }
+        _ = text.value(now: testNow + 0.2) { screen }
         let later = testNow + TerminalAccessibilityText.snapshotLifetime
-        _ = text.value(now: later) { screen }
         #expect(text.takePasteRetry(for: key, now: later) == nil)
     }
 
     @Test("A later client's first read cannot turn an old write into a paste retry")
     func lateFirstReadCannotArmRetry() throws {
-        let text = TerminalAccessibilityText()
+        let text = model(vending: [screen])
         let key = try pasteKey(sourcePID: 1)
-        _ = text.value { screen }
-        text.insert("yes", on: surface, for: NSView(), send: { $0?.accept("yes") })
-        let later = ProcessInfo.processInfo.systemUptime + TerminalAccessibilityText.snapshotLifetime
+        text.insert("yes", on: surface, for: NSView(), now: testNow, send: { $0?.accept("yes") })
+        let later = testNow + TerminalAccessibilityText.snapshotLifetime
         _ = text.value(now: later) { screen }
         #expect(text.takePasteRetry(for: key, now: later) == nil)
     }

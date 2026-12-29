@@ -58,19 +58,32 @@ final class TerminalAccessibilityText {
     @MainActor
     final class Insertion {
         private let requested: Delivery
+        private let startedAt: TimeInterval
         private var deliveredBytes = 0
         private var contents = SHA256()
         private(set) var delivery: Delivery?
 
-        fileprivate init(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity) {
-            requested = Delivery(surface: surface, byteCount: text.utf8.count, digest: SHA256.hash(data: Data(text.utf8)))
+        fileprivate init(_ text: String, on surface: TerminalClipboardRequestSurfaceIdentity, now: TimeInterval) {
+            startedAt = now
+            requested = Delivery(
+                surface: surface,
+                byteCount: text.utf8.count,
+                digest: SHA256.hash(data: Data(text.utf8))
+            )
+        }
+
+        // Bound stale evidence from the original write. A late first read or
+        // repeated reads cannot make an old write eligible for another paste.
+        fileprivate func isFresh(at now: TimeInterval) -> Bool {
+            (0..<TerminalAccessibilityText.snapshotLifetime).contains(now - startedAt)
         }
 
         func accept(_ text: String) {
             deliveredBytes += text.utf8.count
             contents.update(data: Data(text.utf8))
             guard deliveredBytes >= requested.byteCount else { return }
-            delivery = deliveredBytes == requested.byteCount && contents.finalize() == requested.digest ? requested : nil
+            let complete = deliveredBytes == requested.byteCount && contents.finalize() == requested.digest
+            delivery = complete ? requested : nil
             contents = SHA256()
         }
     }
@@ -78,7 +91,7 @@ final class TerminalAccessibilityText {
     private enum Pending {
         case writing(Insertion)
         case awaitingReadback(Insertion, baseline: String)
-        case unchanged(Insertion, baseline: String, readAt: TimeInterval)
+        case unchanged(Insertion, baseline: String)
     }
     private var pending: Pending?
 
@@ -108,10 +121,8 @@ final class TerminalAccessibilityText {
         // Clients verify through AXValue or AXNumberOfCharacters and
         // AXStringForRange. All three read this same screen snapshot.
         switch pending {
-        case let .awaitingReadback(write, baseline):
-            pending = value == baseline ? .unchanged(write, baseline: baseline, readAt: now) : nil
-        case let .unchanged(_, baseline, _) where value != baseline:
-            pending = nil
+        case let .awaitingReadback(write, baseline), let .unchanged(write, baseline):
+            pending = write.isFresh(at: now) && value == baseline ? .unchanged(write, baseline: baseline) : nil
         default:
             break
         }
@@ -128,11 +139,12 @@ final class TerminalAccessibilityText {
         _ text: String,
         on surface: TerminalClipboardRequestSurfaceIdentity?,
         for element: NSView,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
         send: (Insertion?) -> Void,
         onComplete: (() -> Void)? = nil
     ) {
         let baseline = snapshot
-        let write = baseline == nil ? nil : surface.map { Insertion(text, on: $0) }
+        let write = baseline == nil ? nil : surface.map { Insertion(text, on: $0, now: now) }
         pending = write.map(Pending.writing)
         send(write)
         if case let .writing(current) = pending, current === write, let baseline {
@@ -169,8 +181,7 @@ final class TerminalAccessibilityText {
         now: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) -> Insertion? {
         defer { cancelPasteRetry() }
-        guard case let .unchanged(write, _, readAt) = pending,
-              now - readAt < Self.snapshotLifetime else { return nil }
+        guard case let .unchanged(write, _) = pending, write.isFresh(at: now) else { return nil }
         let key: NSEvent?
         if case .keyEquivalent(let equivalent) = dispatch { key = equivalent } else { key = event }
         guard let key, key.type == .keyDown, !key.isARepeat,
