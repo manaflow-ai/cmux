@@ -2,22 +2,39 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { inlineParts } from "../src/agent-session/acpmux/conversation/inlineThoughts";
-import { sentPageMatches } from "../src/agent-session/acpmux/conversation/sentPageMatches";
-import { PaneLoadingMark } from "../src/agent-session/acpmux/PaneLoadingMark";
-import { samePanelProps } from "../src/agent-session/acpmux/session-info/samePanelProps";
-import { Stabilizer } from "../src/agent-session/acpmux/stableProps";
-import {
-  draftMessage,
-  keepSubagentDraft,
-  resetSubagentDraftsForTests,
-  wakeIntoSubagentDrafts,
-  wakeSubagentDrafts,
-} from "../src/agent-session/acpmux/subagents/subagentDrafts";
-import { playTrayExit, sameWords, settleTrayExit } from "../src/agent-session/acpmux/subagents/trayMotionModel";
-import { boundedRankRequest, PALETTE_RANK_V2, rankPalette } from "../src/pages/home-channels/paletteRank";
-import { distinctSwatches } from "../src/pages/settings/accentChoices";
-import { CONFIG_ROW, pickerRows } from "../src/pages/settings/themePickerModel";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const [
+  { inlineParts },
+  { sentPageMatches },
+  { PaneLoadingMark },
+  { samePanelProps },
+  { Stabilizer },
+  { draftMessage, keepSubagentDraft, resetSubagentDraftsForTests, wakeIntoSubagentDrafts, wakeSubagentDrafts },
+  { playTrayExit, sameWords, settleTrayExit },
+  { boundedRankRequest, PALETTE_RANK_V2, rankPalette },
+  { distinctSwatches },
+  { CONFIG_ROW, pickerRows },
+] = await importWithDom(() =>
+  Promise.all([
+    import("../src/agent-session/acpmux/conversation/inlineThoughts"),
+    import("../src/agent-session/acpmux/conversation/sentPageMatches"),
+    import("../src/agent-session/acpmux/PaneLoadingMark"),
+    import("../src/agent-session/acpmux/session-info/samePanelProps"),
+    import("../src/agent-session/acpmux/stableProps"),
+    import("../src/agent-session/acpmux/subagents/subagentDrafts"),
+    import("../src/agent-session/acpmux/subagents/trayMotionModel"),
+    import("../src/pages/home-channels/paletteRank"),
+    import("../src/pages/settings/accentChoices"),
+    import("../src/pages/settings/themePickerModel"),
+  ]),
+);
+
+function saveGlobals(keys: readonly string[]): Array<readonly [string, boolean, unknown]> {
+  const scope = globalThis as Record<string, unknown>;
+  return keys.map((key) => [key, Object.prototype.hasOwnProperty.call(scope, key), scope[key]] as const);
+}
 
 const hex = (digits: string) => `#${digits}`;
 
@@ -78,7 +95,7 @@ describe("stableProps and samePanelProps zero-allocation structural equality", (
 });
 
 describe("trayMotionModel rAF cancellation and PaneLoadingMark parked-tab deferral", () => {
-  test("playTrayExit cancels queued startOnFirstFrames rAF when settled early", () => {
+  test("playTrayExit cancels queued startOnFirstFrames rAF when settled early", async () => {
     const dom = makeDom();
     const doc = dom.window.document;
     const win = dom.window as unknown as Window & typeof globalThis;
@@ -131,7 +148,7 @@ describe("trayMotionModel rAF cancellation and PaneLoadingMark parked-tab deferr
     (card as unknown as { animate: () => unknown }).animate = () => ({});
     (dom.window.HTMLElement.prototype as unknown as { getAnimations?: () => unknown[] }).getAnimations = () => [];
 
-    const prevHtmlEl = globalThis.HTMLElement;
+    const saved = saveGlobals(["HTMLElement"]);
     (globalThis as Record<string, unknown>).HTMLElement = dom.window.HTMLElement;
     try {
       playTrayExit(card);
@@ -142,19 +159,18 @@ describe("trayMotionModel rAF cancellation and PaneLoadingMark parked-tab deferr
       expect(sameWords("9 subagents · 13 commands", "10 subagents · 14 commands")).toBe(true);
       expect(sameWords("9 subagents", "9 commands")).toBe(false);
     } finally {
-      (globalThis as Record<string, unknown>).HTMLElement = prevHtmlEl;
+      activeDom = null;
+      await teardownDom(saved, { window: dom.window });
     }
   });
 
   test("PaneLoadingMark defers loading timer while page is hidden and arms on reveal", async () => {
     const dom = makeDom();
-    const prevDoc = globalThis.document;
-    const prevWin = globalThis.window;
-    const prevSetTimeout = globalThis.setTimeout;
-    const prevClearTimeout = globalThis.clearTimeout;
+    const saved = saveGlobals(["document", "window", "setTimeout", "clearTimeout", "IS_REACT_ACT_ENVIRONMENT"]);
 
     (globalThis as Record<string, unknown>).document = dom.window.document;
     (globalThis as Record<string, unknown>).window = dom.window;
+    (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
     let hidden = true;
     Object.defineProperty(dom.window.document, "visibilityState", {
@@ -204,10 +220,8 @@ describe("trayMotionModel rAF cancellation and PaneLoadingMark parked-tab deferr
         root.unmount();
       });
     } finally {
-      (globalThis as Record<string, unknown>).document = prevDoc;
-      (globalThis as Record<string, unknown>).window = prevWin;
-      (globalThis as Record<string, unknown>).setTimeout = prevSetTimeout;
-      (globalThis as Record<string, unknown>).clearTimeout = prevClearTimeout;
+      activeDom = null;
+      await teardownDom(saved, { window: dom.window });
     }
   });
 });
