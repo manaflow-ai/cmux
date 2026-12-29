@@ -10,7 +10,8 @@ import Testing
         swatch.isSelected = true
         #expect(!swatch.ring.isHidden)
         for key in ["bounds", "position", "path", "strokeColor", "hidden"] {
-            #expect(swatch.ring.action(forKey: key) is NSNull, "expected NSNull action for \(key)")
+            #expect(swatch.ring.actions?[key] is NSNull, "expected NSNull action entry for \(key)")
+            #expect(swatch.ring.action(forKey: key) == nil, "expected nil resolved action for \(key)")
         }
     }
 }
