@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextDesign
 import CmuxNextCompat
+import QuartzCore
 
 /// Strip on the sidebar's edge facing the content that resizes it. Invisible until
 /// the pointer is over it; then a hairline fades in (and stays while
@@ -26,6 +27,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
     private var pointerHover: PointerHover?
     private var startX: CGFloat = 0
     private let line = CALayer()
+    var lineLayer: CALayer { line }
     /// The wallpaper's rim light along the edge (`appearance.wallpaperLighting`, ``WallpaperRimLayer``).
     private lazy var wallpaperRim = WallpaperRimLayer(host: self)
     /// The accent band on the edge while hovered or dragged (`DividerGlowBand`).
@@ -86,6 +88,7 @@ final class SidebarResizeHandle: NSView, KeyNeutralPressTarget {
         self.onboardingLocked = isLocked
         super.init(frame: frame)
         wantsLayer = true
+        line.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
         line.opacity = 0
         layer?.addSublayer(line)
         layer?.addSublayer(wallpaperRim)

@@ -32,6 +32,7 @@ final class StripScrollbarView: NSView {
     var onPage: ((CGFloat) -> Void)?
 
     private let thumb = CALayer()
+    var thumbLayer: CALayer { thumb }
     private(set) var thumbRect: CGRect?
     private var input: Input?
     /// Set only by the hover owner (`PointerHover`, cx-3wu5): the pointer
@@ -53,6 +54,7 @@ final class StripScrollbarView: NSView {
         hideTimer = DemandTimer(owner: "Layout.stripScrollbar.hide", clock: hideClock)
         super.init(frame: .zero)
         wantsLayer = true
+        thumb.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull()]
         layer?.addSublayer(thumb)
         thumb.opacity = 0
         setAccessibilityElement(true)

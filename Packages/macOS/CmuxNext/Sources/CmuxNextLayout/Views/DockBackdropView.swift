@@ -13,6 +13,8 @@ final class DockBackdropView: NSView {
     private let surface = OverlaySurfaceView()
     private let fill = CALayer()
     private let rimMask = CAShapeLayer()
+    var fillLayer: CALayer { fill }
+    var rimMaskLayer: CAShapeLayer { rimMask }
     private var column: CGRect = .zero
     private var lastPlaced: (cover: CGRect, column: CGRect, radius: CGFloat)?
 
@@ -22,6 +24,8 @@ final class DockBackdropView: NSView {
         shadowView.wantsLayer = true
         addSubview(shadowView)
         addSubview(surface)
+        rimMask.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull()]
+        fill.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(), "backgroundColor": NSNull()]
         surface.layer?.mask = rimMask
         rimMask.fillRule = .evenOdd
         layer?.addSublayer(fill)

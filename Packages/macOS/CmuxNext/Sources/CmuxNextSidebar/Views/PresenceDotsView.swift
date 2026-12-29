@@ -7,8 +7,13 @@ import QuartzCore
 /// The tooltip lists each agent and what it touches.
 final class PresenceDotsView: NSView {
     static let maxDots = 3
+    private static let disabledActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(),
+        "backgroundColor": NSNull(), "hidden": NSNull(),
+    ]
     private(set) var presence: [SidebarPresence] = []
     private var dots: [CALayer] = []
+    var dotLayers: [CALayer] { dots }
     private let overflow = SidebarRowView.label(font: SidebarStyle.subtitleFont)
 
     override init(frame: NSRect) {
@@ -31,6 +36,7 @@ final class PresenceDotsView: NSView {
         let shown = min(presence.count, Self.maxDots)
         while dots.count < shown {
             let dot = CALayer()
+            dot.actions = Self.disabledActions
             layer?.addSublayer(dot)
             dots.append(dot)
         }

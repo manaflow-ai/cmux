@@ -19,6 +19,10 @@ import QuartzCore
 final class RowBadgeView: NSView {
     enum Look: Equatable { case corner, plain, pair, stack }
 
+    private static let disabledActions: [String: any CAAction] = [
+        "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(),
+        "backgroundColor": NSNull(), "hidden": NSNull(), "zPosition": NSNull(),
+    ]
     private var glyphs: [StatusIndicatorView] = []
     private var rings: [CALayer] = []
     private var chips: [CALayer] = []
@@ -131,6 +135,8 @@ final class RowBadgeView: NSView {
         (self.states, self.look, self.unreadOverlay) = (states, look, unreadOverlay)
         while glyphs.count < states.count {
             let ring = CALayer(), chip = CALayer()
+            ring.actions = Self.disabledActions
+            chip.actions = Self.disabledActions
             ring.backgroundColor = ringColor
             chip.backgroundColor = chipColor
             layer?.addSublayer(ring)
