@@ -6,9 +6,35 @@ import CmuxNextDesign
 /// mouse reaches it over both); its menu moves DevTools like the dock
 /// side items of the DevTools menu.
 final class CEFDevToolsDivider: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let separator: ColorKey
+        let accent: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct GlowPlacementKey: Equatable {
+        let line: CGRect
+        let vertical: Bool
+    }
+
     weak var devTools: CEFDevToolsController?
-    private(set) var dragging = false { didSet { updateGlow() } }
-    private var hovered = false { didSet { updateGlow() } }
+    private(set) var dragging = false { didSet { if dragging != oldValue { updateGlow() } } }
+    private var hovered = false { didSet { if hovered != oldValue { updateGlow() } } }
     private var dragStartLayout: CEFDevToolsLayout?
     private var dragKeyMonitor: Any?
     private var dragFocusObservers: [NSObjectProtocol] = []
@@ -16,6 +42,10 @@ final class CEFDevToolsDivider: NSView {
     /// inside this view, which the page and DevTools windows leave uncovered.
     let glow = DividerGlowBand()
     private var trackingArea: NSTrackingArea?
+    private var appliedThemeKey: ThemeKey?
+    private var appliedGlowPlacementKey: GlowPlacementKey?
+    var onApplyTheme: (@MainActor () -> Void)?
+    var onPlaceGlow: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -54,18 +84,48 @@ final class CEFDevToolsDivider: NSView {
         let line = side
             ? NSRect(x: bounds.midX - t / 2, y: 0, width: t, height: bounds.height)
             : NSRect(x: 0, y: bounds.midY - t / 2, width: bounds.width, height: t)
+        let key = GlowPlacementKey(line: line, vertical: side)
+        if appliedGlowPlacementKey == key { return }
         glow.place(along: line, vertical: side)
+        appliedGlowPlacementKey = key
+        onPlaceGlow?()
+    }
+
+    private func applyTheme() {
+        let scale = window?.backingScaleFactor ?? 2
+        var changed = false
+        performWithTheme {
+            let separator = Borders.color(Palette.separator)
+            let accent = Palette.accent
+            let key: ThemeKey?
+            if let sepKey = ColorKey(separator), let accentKey = ColorKey(accent) {
+                key = ThemeKey(separator: sepKey, accent: accentKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
+            appliedThemeKey = key
+            changed = true
+        }
+        guard changed else { return }
+        glow.applyTheme(self)
+        onApplyTheme?()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        glow.applyTheme(self)
+        applyTheme()
         placeGlow()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        glow.applyTheme(self)
+        applyTheme()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyTheme()
     }
 
     /// Its own tracking area and cursor rect only where no layout screen serves it (``PanePointerFollowing``): in a pane

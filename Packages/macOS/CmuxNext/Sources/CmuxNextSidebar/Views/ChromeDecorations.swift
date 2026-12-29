@@ -8,7 +8,30 @@ import QuartzCore
 /// here: each selected row and item paints its own fill in place
 /// (SIDEBAR-SELECTION-NO-TRAVEL-ANIMATION).
 final class SidebarDecorationView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let hoverFill: ColorKey
+        let cornerRadius: CGFloat
+        let scale: CGFloat
+    }
+
     private let gap = CALayer()
+    private var appliedThemeKey: ThemeKey?
+    var onUpdateColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -26,7 +49,7 @@ final class SidebarDecorationView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     nonisolated override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -41,14 +64,26 @@ final class SidebarDecorationView: NSView {
         updateColors()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        updateColors()
+    }
+
     private func updateColors() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        let scale = window?.backingScaleFactor ?? 2
+        let cornerRadius = SidebarStyle.rowCornerRadius
         performWithTheme {
-            gap.backgroundColor = Palette.hoverFill.cgColor
+            let hoverFill = Palette.hoverFill
+            let key = ColorKey(hoverFill).map { ThemeKey(hoverFill: $0, cornerRadius: cornerRadius, scale: scale) }
+            if let key, appliedThemeKey == key { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            gap.backgroundColor = hoverFill.cgColor
+            if gap.cornerRadius != cornerRadius { gap.cornerRadius = cornerRadius }
+            CATransaction.commit()
+            appliedThemeKey = key
+            onUpdateColors?()
         }
-        gap.cornerRadius = SidebarStyle.rowCornerRadius
-        CATransaction.commit()
     }
 
     /// Moves the gap by `dy` at once, from where it shows now, with the rows

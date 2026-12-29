@@ -7,6 +7,13 @@ import CmuxNextDesign
 /// screen). The buttons are the content's siblings, so a conversation or the New Message page the
 /// page adds to `content` never covers them.
 final class HomeChatColumnView: NSView, WindowControlsAvoiding {
+    private struct PlacementKey: Equatable {
+        let height: CGFloat
+        let row: CGRect?
+        let over: CGRect?
+        let scale: CGFloat
+    }
+
     let content: NSView
     let compose: HomeChatComposeButton
     let chats: HomeChatListButton
@@ -21,6 +28,8 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     /// The buttons' centre's distance from the top with no traffic lights (full screen): the
     /// middle of the list header's row (`HomeSidebarHeaderLayout.band`).
     static let composeCenterY: CGFloat = HomeSidebarHeaderLayout.band / 2
+    private var appliedPlacementKey: PlacementKey?
+    var onPlaceButtons: (@MainActor () -> Void)?
 
     init(content: NSView, compose: HomeChatComposeButton, chats: HomeChatListButton = HomeChatListButton()) {
         self.content = content
@@ -56,8 +65,10 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     }
 
     private func updateButtonVisibility() {
-        chats.isHidden = !showsTopLeftButtons
-        compose.isHidden = !showsTopLeftButtons || !showsCompose
+        let chatsHidden = !showsTopLeftButtons
+        if chats.isHidden != chatsHidden { chats.isHidden = chatsHidden }
+        let composeHidden = !showsTopLeftButtons || !showsCompose
+        if compose.isHidden != composeHidden { compose.isHidden = composeHidden }
         needsLayout = true
     }
 
@@ -94,6 +105,11 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         updateWindowControlsAvoidance()
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        placeButtons(currentWindowControls)
+    }
+
     /// A hidden workspace skipped window updates; re-read its position when shown.
     override func viewDidUnhide() {
         super.viewDidUnhide()
@@ -108,10 +124,14 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     /// Chats and compose for `controls` (``currentWindowControls``), kept as the column's last.
     private func placeButtons(_ controls: (row: CGRect?, over: CGRect?)) {
         windowControls = controls
-        let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over,
-                                       scale: window?.backingScaleFactor ?? 2)
-        chats.frame = frames.chats
-        compose.frame = frames.compose
+        let scale = window?.backingScaleFactor ?? 2
+        let key = PlacementKey(height: bounds.height, row: controls.row, over: controls.over, scale: scale)
+        if appliedPlacementKey == key { return }
+        let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over, scale: scale)
+        if chats.frame != frames.chats { chats.frame = frames.chats }
+        if compose.frame != frames.compose { compose.frame = frames.compose }
+        appliedPlacementKey = key
+        onPlaceButtons?()
     }
 
     /// Chats and compose in a column `height` tall (unflipped): one size, ``buttonGap`` apart, centred

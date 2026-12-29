@@ -7,6 +7,33 @@ import CmuxNextDesign
 /// itself (`RemoteDesktopPane.apply`), so its card has only Close. Liquid Glass with the opaque
 /// fallback under Reduce Transparency (`Glass.makeOverlayPanel`).
 final class RemoteStateCard: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ConfigKey: Equatable {
+        let overlay: RemotePaneOverlay
+        let host: String
+        let viaCloudTunnel: Bool
+        let reconnecting: Bool
+        let textPrimary: ColorKey
+        let textSecondary: ColorKey
+        let attention: ColorKey
+        let selectionFill: ColorKey
+        let hoverFill: ColorKey
+    }
+
     var onReconnect: (() -> Void)?
     var onCancel: (() -> Void)?
     var onClose: (() -> Void)?
@@ -14,6 +41,8 @@ final class RemoteStateCard: NSView {
     let surface = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, tone: .neutralGlass(.transient))
     private let column = NSStackView()
     private var content: [NSView] = []
+    private var appliedConfigKey: ConfigKey?
+    var onConfigureRebuild: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -41,11 +70,32 @@ final class RemoteStateCard: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        if surface.frame != bounds { surface.frame = bounds }
     }
 
     func configure(overlay: RemotePaneOverlay, host: String, viaCloudTunnel: Bool = false, reconnecting: Bool = false,
                    colors: RemotePaneColors) {
+        let key: ConfigKey?
+        if let primaryKey = ColorKey(colors.textPrimary),
+           let secondaryKey = ColorKey(colors.textSecondary),
+           let attentionKey = ColorKey(colors.attention),
+           let selectionKey = ColorKey(colors.selectionFill),
+           let hoverKey = ColorKey(colors.hoverFill) {
+            key = ConfigKey(
+                overlay: overlay,
+                host: host,
+                viaCloudTunnel: viaCloudTunnel,
+                reconnecting: reconnecting,
+                textPrimary: primaryKey,
+                textSecondary: secondaryKey,
+                attention: attentionKey,
+                selectionFill: selectionKey,
+                hoverFill: hoverKey
+            )
+        } else {
+            key = nil
+        }
+        if let key, appliedConfigKey == key { return }
         for view in content { column.removeArrangedSubview(view); view.removeFromSuperview() }
         let spec = Self.spec(for: overlay, host: host, viaCloudTunnel: viaCloudTunnel, reconnecting: reconnecting)
         let icon: NSView = spec.spinner ? Self.spinner() : {
@@ -85,6 +135,8 @@ final class RemoteStateCard: NSView {
         column.setCustomSpacing(16, after: views[views.count - (buttons.isEmpty ? 1 : 2)])
         content = views
         setAccessibilityLabel(spec.title)
+        appliedConfigKey = key
+        onConfigureRebuild?()
     }
 
     private func press(_ kind: ButtonKind) {
