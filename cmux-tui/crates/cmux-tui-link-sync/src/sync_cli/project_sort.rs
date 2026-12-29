@@ -254,6 +254,11 @@ impl RunSorter {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn spill_now(&mut self) -> anyhow::Result<()> {
+        self.spill()
+    }
+
     fn spill(&mut self) -> anyhow::Result<()> {
         if self.chunk.is_empty() {
             return Ok(());
@@ -421,6 +426,11 @@ fn coalesce_runs(mut runs: Vec<File>) -> anyhow::Result<Vec<File>> {
         runs = next_level;
     }
     Ok(runs)
+}
+
+#[cfg(test)]
+pub(super) fn merge_batch_for_test(batch: &mut [File]) -> anyhow::Result<File> {
+    merge_batch(batch)
 }
 
 fn merge_batch(batch: &mut [File]) -> anyhow::Result<File> {
