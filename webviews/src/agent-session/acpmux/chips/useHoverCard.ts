@@ -15,6 +15,7 @@ import {
   type PointerPlace,
 } from "../../../ui/scrollHover";
 import { focusRingShown } from "../../../ui/focusModality";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 export type HoverCard = ReturnType<typeof useHoverCard>;
 
@@ -28,6 +29,7 @@ function watchPointerBridge(listener: PointerBridgeListener): () => void {
   activePointerBridges.add(listener);
   if (!removePointerBridgeListener && typeof document !== "undefined") {
     const onMove = (event: globalThis.PointerEvent) => {
+      if (isPageHidden(document)) return;
       const point = { x: event.clientX, y: event.clientY };
       for (const active of activePointerBridges) active(point);
     };
@@ -47,7 +49,7 @@ function watchPointerBridge(listener: PointerBridgeListener): () => void {
 /// leaves the page (onto the window's native sidebar or tab row) or a window that loses focus sends
 /// no leave at all (Lucas, 2026-11-11: an image's card stayed on screen with the pointer no longer on
 /// it). A scroll puts it away through `onWheel` (ui/scrollHover.ts).
-function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => void {
+function watchCardEnd(card: () => HTMLElement | null, end: () => void, onHide: () => void = end): () => void {
   if (typeof document === "undefined") return () => {};
   const view = document.defaultView;
   // A card the keyboard is in stays when the pointer leaves: its focused control is still the
@@ -56,9 +58,16 @@ function watchCardEnd(card: () => HTMLElement | null, end: () => void): () => vo
     if (event.relatedTarget !== null || card()?.contains(document.activeElement)) return;
     end();
   };
+  const stopVisibility =
+    typeof document.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (hidden) onHide();
+        }, document)
+      : undefined;
   document.addEventListener("pointerout", onOut, true);
   view?.addEventListener("blur", end);
   return () => {
+    stopVisibility?.();
     document.removeEventListener("pointerout", onOut, true);
     view?.removeEventListener("blur", end);
   };
@@ -112,10 +121,20 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
   const refresh = () => bridge.current?.update({ trigger: rect(trigger.current), card: rect(cardElement()) });
   const watch = () => {
     if (unwatch.current) return;
-    unwatch.current = watchPointerBridge((point) => {
+    const stopBridge = watchPointerBridge((point) => {
       refresh();
       bridge.current?.move(point);
     });
+    const stopVis =
+      typeof document !== "undefined" && typeof document.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) dismissNow();
+          }, document)
+        : undefined;
+    unwatch.current = () => {
+      stopVis?.();
+      stopBridge();
+    };
   };
   const stopWatching = () => {
     unwatch.current?.();
@@ -140,6 +159,9 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
   };
   /// Closes the card now, however it opened; the next hover or focus opens it again.
   function dismissNow() {
+    menuOpen.current = false;
+    onTrigger.current = false;
+    parked.current = null;
     stopWatching();
     stopEndWatch();
     stopWheelWatch();
@@ -157,9 +179,13 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
           watchWheel();
           // A card whose Open in menu is open stays, as it does for the pointer.
           if (!unwatchEnd.current) {
-            unwatchEnd.current = watchCardEnd(cardElement, () => {
-              if (!menuOpen.current) dismissNow();
-            });
+            unwatchEnd.current = watchCardEnd(
+              cardElement,
+              () => {
+                if (!menuOpen.current) dismissNow();
+              },
+              dismissNow,
+            );
           }
         },
         close: () => {
@@ -175,6 +201,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     return bridge.current;
   };
   const move = (event: PointerEvent<HTMLElement>) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const still = parked.current;
     if (still) {
       if (!movedFrom(still, event)) return;
@@ -189,6 +216,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     bridge.current?.move(point(event));
   };
   const enter = (region: "trigger" | "card", event: PointerEvent<HTMLElement>, immediate = false) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     if (region === "trigger") {
       trigger.current = event.currentTarget;
       onTrigger.current = true;
@@ -201,6 +229,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
   };
   /// Hover intent on `region`, past the slide check: the trigger's data starts, and the dwell.
   const start = (region: "trigger" | "card", event: PointerEvent<HTMLElement>, immediate = false) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     if (region === "trigger") {
       trigger.current = event.currentTarget;
       onTrigger.current = true;
@@ -219,6 +248,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     );
   };
   const startHover = (element: HTMLElement, at: Point) => {
+    if (isPageHidden(element.ownerDocument)) return;
     trigger.current = element;
     onTrigger.current = true;
     parked.current = null;
@@ -230,6 +260,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
     active.enter("trigger", rect(element), at, false);
   };
   const startFocus = (element: HTMLElement) => {
+    if (isPageHidden(element.ownerDocument)) return;
     trigger.current = element;
     const active = ensureBridge();
     watchWheel();
@@ -286,6 +317,7 @@ export function useHoverCard(dwell: number = HOVER_INTENT.cardDwell, initialOpen
       onPointerMove: move,
       onPointerLeave: (event: PointerEvent<HTMLElement>) => leave("card", event),
       onFocusCapture: (event: FocusEvent<HTMLElement>) => {
+        if (isPageHidden(event.currentTarget.ownerDocument)) return;
         // Keyboard focus keeps the card. A pointer pick in Open in puts focus back on its trigger
         // with no ring (Menu's focusAfterClose); that alone doesn't pin the card once the pointer
         // has left it.

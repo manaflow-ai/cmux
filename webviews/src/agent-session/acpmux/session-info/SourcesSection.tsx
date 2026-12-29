@@ -114,12 +114,7 @@ function useAutoClearFailure(failure: string | undefined, setFailure: (value: st
       // timeout: clear transient source action failure (hibernates while hidden)
       timer = setTimeout(() => {
         timer = undefined;
-        if (done) return;
-        const at = Date.now();
-        if (at < dueAt) {
-          arm(at);
-          return;
-        }
+        if (done || isPageHidden()) return;
         finish();
       }, remaining);
     };

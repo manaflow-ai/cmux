@@ -1,5 +1,7 @@
+#if canImport(CryptoKit) && canImport(Darwin)
 import CryptoKit
 import Darwin
+#endif
 public import Foundation
 
 /// Why a text document cannot be read.
@@ -24,6 +26,7 @@ public nonisolated enum FileSaveFailure: Error, Sendable, Equatable {
     case failed(String)
 }
 
+#if canImport(CryptoKit) && canImport(Darwin)
 /// The file pages' disk rules (diff-host S6, S7), shared by the markdown and the code editor
 /// page: read and decode, hash, and the save that writes exactly what the page sent, only on its
 /// base hash, through a temporary file and a rename.
@@ -203,3 +206,4 @@ public nonisolated struct FileDocument {
         }
     }
 }
+#endif

@@ -142,6 +142,24 @@ import Testing
         }
         #expect(without.bundleID == nil)
     }
-}
 
+    @Test func phoneTagFastPathParityAcrossEdgeInputs() {
+        func req(_ bundleID: String?) -> MobileHostPairRequest {
+            MobileHostPairRequest(phoneDeviceID: "p", name: "Phone", identityKey: "04", approvalKey: "04",
+                                  kind: "phone", bundleID: bundleID)
+        }
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("DEV.CMUX.MOBILE.My-Tag")) == "my-tag")
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.mobile.")) == nil)
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.tmy_feature_2")) == "my-feature-2")
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.t")) == nil)
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.t_leading")) == nil)
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.ttrailing_")) == nil)
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.ta__b")) == nil)
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.tUpper")) == nil)
+        #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.t" + String(repeating: "a", count: 65))) == nil)
+        for reserved in ["default", "dev", "demo", "prod", "android_parity"] {
+            #expect(IPhoneDevAutoApprove.phoneTag(of: req("dev.cmux.android.t" + reserved)) == nil)
+        }
+    }
+}
 private final class BundleMarker {}

@@ -86,6 +86,23 @@ extension WhichKeyOverlay: ThemeResponsive {
 /// hint on top, then one row per key (monospace keycap, action title) in
 /// as many columns as fit. Theme tokens only, read inside `performWithTheme`.
 final class WhichKeyView: NSView {
+    private struct UpdateKey: Equatable {
+        let prefix: [String]
+        let rows: [WhichKeyRow]
+        let shortcutFont: NSFont
+        let bodyFont: NSFont
+        let space1: CGFloat
+        let space2: CGFloat
+    }
+
+    private struct CapPathKey: Hashable {
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+        let radius: CGFloat
+    }
+
     private var prefixCaps: [String] = []
     private var rows: [WhichKeyRow] = []
     private var columns = 1
@@ -94,11 +111,16 @@ final class WhichKeyView: NSView {
     /// Longest a title draws before it truncates.
     private static let maxTitleWidth: CGFloat = 280
     private static let maxCachedTextSizes = 256
+    private static let maxCachedCapPaths = 128
     private struct TextMeasureKey: Hashable {
         let text: String
         let font: NSFont
     }
     private var cachedTextSizes: [TextMeasureKey: NSSize] = [:]
+    private var cachedCapPaths: [CapPathKey: CGPath] = [:]
+    private var appliedUpdateKey: UpdateKey?
+    var updateApplyCount = 0
+    var capPathBuildCount = 0
     var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
         (text as NSString).size(withAttributes: [.font: font])
     }
@@ -106,6 +128,18 @@ final class WhichKeyView: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func update(prefix: [String], rows newRows: [WhichKeyRow]) {
+        let key = UpdateKey(
+            prefix: prefix,
+            rows: newRows,
+            shortcutFont: Typography.shortcut,
+            bodyFont: Typography.body,
+            space1: Metrics.space1,
+            space2: Metrics.space2
+        )
+        guard appliedUpdateKey != key else { return }
+        appliedUpdateKey = key
+        updateApplyCount += 1
+
         prefixCaps = prefix
         rows = newRows
         keyColumnWidth = rows.map { capWidth($0.key) }.max() ?? capHeight
@@ -142,6 +176,17 @@ final class WhichKeyView: NSView {
 
     private func capWidth(_ cap: String) -> CGFloat {
         max(capHeight, width(cap, Typography.shortcut) + Metrics.space2 * 2)
+    }
+
+    func capPath(for rect: NSRect, radius: CGFloat) -> CGPath {
+        let clamped = max(0, min(radius, min(rect.width, rect.height) / 2))
+        let key = CapPathKey(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height, radius: clamped)
+        if let cached = cachedCapPaths[key] { return cached }
+        let path = CGPath(roundedRect: rect, cornerWidth: clamped, cornerHeight: clamped, transform: nil)
+        if cachedCapPaths.count >= Self.maxCachedCapPaths { cachedCapPaths.removeAll(keepingCapacity: true) }
+        cachedCapPaths[key] = path
+        capPathBuildCount += 1
+        return path
     }
 
     private var rowsPerColumn: Int { max(1, (rows.count + columns - 1) / columns) }
@@ -206,7 +251,7 @@ final class WhichKeyView: NSView {
             ctx.setFillColor(fill)
             let clamped = max(0, min(cornerRadius, min(rect.width, rect.height) / 2))
             if clamped > 0 {
-                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: clamped, cornerHeight: clamped, transform: nil))
+                ctx.addPath(capPath(for: rect, radius: clamped))
                 ctx.fillPath()
             } else {
                 ctx.fill(rect)

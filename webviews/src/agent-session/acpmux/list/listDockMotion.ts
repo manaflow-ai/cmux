@@ -40,6 +40,7 @@ import { pageLanes } from "../schedule";
 import { TRAY_GHOST } from "../subagents/trayMotionModel";
 import { TRANSCRIPT_ROW } from "../transcriptSelectors";
 import { playRoomGiven } from "./useListTailRoom";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// Each list's own key for its room's idle task.
 let roomKeys = 0;
@@ -184,11 +185,45 @@ export function watchDockMotion(
   };
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
   let waited = 0;
+  let stopped = false;
+  let stopVisibleResize: (() => void) | null = null;
+  const clearVisibleResize = () => {
+    if (!stopVisibleResize) return;
+    stopVisibleResize();
+    stopVisibleResize = null;
+  };
+  const deferVisibleResize = () => {
+    if (stopped || stopVisibleResize) return;
+    stopVisibleResize = onPageVisibilityChange((hidden) => {
+      if (hidden || stopped) return;
+      const cancel = stopVisibleResize;
+      stopVisibleResize = null;
+      cancel?.();
+      if (!dock.isConnected || isPageHidden(dock.ownerDocument)) return;
+      resized();
+    }, dock.ownerDocument);
+  };
   /// Growth events heard, so a wait for one knows whether it came.
   let growths = 0;
   /// A growth whose field still moves; a landed one (its room still deferred) claims no new edit.
   const growthMoving = () => !!growth && growth.field.isConnected && growth.field.getAnimations().length > 0;
   const resized = () => {
+    if (stopped) return;
+    if (isPageHidden(dock.ownerDocument)) {
+      if (waited) {
+        cancelAnimationFrame(waited);
+        waited = 0;
+      }
+      if (rise) {
+        rise.cancel();
+        rise = undefined;
+      }
+      deferred = undefined;
+      growth = undefined;
+      deferVisibleResize();
+      return;
+    }
+    clearVisibleResize();
     // An edit's growth is still to start: its event takes this change, on the field's curve. One no
     // growth claims by the next frame is taken then. A growth that already landed (its room waiting
     // for the idle lane) is not this edit's: taken here, the room read the field at its new line's
@@ -348,17 +383,28 @@ export function watchDockMotion(
     return stack.height > 0 && stack.top - rise >= box.top && stack.top < box.bottom;
   };
   const grew = (event: Event) => {
+    if (stopped) return;
     const { detail, target } = event as FieldGrowthEvent;
     if (!(target instanceof HTMLElement)) return;
     // A send cleared the prompt: nothing here claims its shrink, so the field lands at once, and the
     // lines it gives back stay under the rows for the prompt's row (listStackRoom.ts `cleared`).
     if (detail.outside) return;
+    if (isPageHidden(dock.ownerDocument)) {
+      deferVisibleResize();
+      return;
+    }
     growths++;
     growth = { field: target, to: detail.to };
     // After the edit's own task (the editor's update, the composer's render), before the frame.
     queueMicrotask(() => {
       const rows = thread();
-      if (!rows || growth?.field !== target) return;
+      if (stopped || !rows || growth?.field !== target) return;
+      if (isPageHidden(dock.ownerDocument)) {
+        deferred = undefined;
+        growth = undefined;
+        deferVisibleResize();
+        return;
+      }
       // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
       release(false);
       const top = drawnAt(rows);
@@ -401,6 +447,8 @@ export function watchDockMotion(
     settle: () => takeRoom(),
     freeze,
     stop: () => {
+      stopped = true;
+      clearVisibleResize();
       deferred = undefined;
       dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
       view.removeEventListener("wheel", wheeled, { capture: true });

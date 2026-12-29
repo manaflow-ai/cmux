@@ -46,6 +46,7 @@ type Drawn = {
 const openEntries = new Map<AcpmuxRow, { readonly to: AcpmuxRow; readonly seq: number }>();
 const openIds = new Set<string>();
 const openListeners = new Set<() => void>();
+let openListenersSnapshot: readonly (() => void)[] | null = null;
 
 /// The pane draws: each `redraw` moves it on, and a shape from before it is stale.
 let stamp = 0;
@@ -59,6 +60,7 @@ let entry: Entry | undefined;
 let ahead = false;
 let seq = 0;
 const listeners = new Set<() => void>();
+let listenersSnapshot: readonly (() => void)[] | null = null;
 let flush: (() => void) | undefined;
 
 /// A call kind whose start and end show only on the line under the closed fold, and that nothing
@@ -452,7 +454,12 @@ export function setLiveLine(line: AcpmuxRow): void {
   entry = { from: drawn.line, to: line, seq: (seq += 1) };
   ahead = true;
   whenSettled("call-line", () => {
-    for (const listener of listeners) listener();
+    let snap = listenersSnapshot;
+    if (snap === null) {
+      snap = Array.from(listeners);
+      listenersSnapshot = snap;
+    }
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   });
 }
 
@@ -460,19 +467,28 @@ export function setLiveLine(line: AcpmuxRow): void {
 /// `rows`, from the row the transcript drew to the row the turn shapes now).
 export function setOpenRows(rows: readonly (readonly [AcpmuxRow, AcpmuxRow])[]): void {
   if (rows.length === 0) return;
-  for (const [from, to] of rows) {
+  for (let i = 0; i < rows.length; i += 1) {
+    const [from, to] = rows[i]!;
     openEntries.set(from, { to, seq: (seq += 1) });
     openIds.add(from.id);
   }
   ahead = true;
   whenSettled("open-rows", () => {
-    for (const listener of openListeners) listener();
+    let snap = openListenersSnapshot;
+    if (snap === null) {
+      snap = Array.from(openListeners);
+      openListenersSnapshot = snap;
+    }
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   });
 }
 
 const subscribeOpen = (listener: () => void): (() => void) => {
   openListeners.add(listener);
-  return () => void openListeners.delete(listener);
+  openListenersSnapshot = null;
+  return () => {
+    if (openListeners.delete(listener)) openListenersSnapshot = null;
+  };
 };
 
 /// The open turn's row as the calls since the pane drew have it. Only the pane's live transcript
@@ -489,14 +505,31 @@ export function useLiveOpenRow(row: AcpmuxRow, active: boolean): AcpmuxRow {
 
 /// Whether `a` and `b` draw the same line: the same in every value but the row's version.
 function drawsSame(a: AcpmuxRow, b: AcpmuxRow): boolean {
-  return a.id === b.id && sameShape({ ...a, version: 0 }, { ...b, version: 0 }, COMPARE_DEPTH);
+  if (a === b) return true;
+  if (a.id !== b.id) return false;
+  const lhs = a as unknown as Record<string, unknown>;
+  const rhs = b as unknown as Record<string, unknown>;
+  let countA = 0;
+  for (const key in lhs) {
+    if (!Object.hasOwn(lhs, key) || key === "version") continue;
+    countA += 1;
+    if (!Object.hasOwn(rhs, key) || !sameShape(lhs[key], rhs[key], COMPARE_DEPTH - 1)) return false;
+  }
+  let countB = 0;
+  for (const key in rhs) {
+    if (Object.hasOwn(rhs, key) && key !== "version") countB += 1;
+  }
+  return countA === countB;
 }
 
 /// Lines moved by calls without the pane, for the live line's pulse (VirtualTranscript).
 export const liveCallLineHeard = {
   subscribe(listener: () => void): () => void {
     listeners.add(listener);
-    return () => void listeners.delete(listener);
+    listenersSnapshot = null;
+    return () => {
+      if (listeners.delete(listener)) listenersSnapshot = null;
+    };
   },
 };
 
