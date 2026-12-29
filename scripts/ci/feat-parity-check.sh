@@ -234,6 +234,138 @@ cargo_mem_cap() {
   # shellcheck source=scripts/ci/cargo-mem-env.sh
   source "$root/scripts/ci/cargo-mem-env.sh"
 }
+# Surgically remove poisoned kache preserved build-script cache entries inside TARGET_DIR.
+# When a warm Cargo slot (or a restored seed/delta) keeps a kache-wrapped build-script binary whose
+# preserved real binary beside it is missing or invalid, kache exits 101 with:
+#   kache: the preserved build script beside <TARGET>/<profile>/build/<crate>-<hash>/build-script-* is missing or invalid; run 'cargo clean'
+# Deleting only each referenced <profile>/build/<crate>-<hash> directory and its matching
+# <profile>/.fingerprint/<crate>-<hex> entries forces Cargo to recompile and re-run only those build
+# scripts while keeping the rest of the warm target intact. Strictly confined to TARGET_DIR.
+# Returns 0 iff at least one entry inside TARGET_DIR was removed.
+heal_kache_preserved_build_scripts() { # LOG TARGET_DIR
+  local log="$1" target_dir="${2:-${CARGO_TARGET_DIR:-}}"
+  [[ -n "$target_dir" && -d "$target_dir" && -f "$log" ]] || return 1
+  grep -Fq "kache: the preserved build script beside " "$log" || return 1
+  python3 -I - "$log" "$target_dir" <<'PY'
+import re
+import shutil
+import sys
+from pathlib import Path
+
+log_path, target_arg = Path(sys.argv[1]), Path(sys.argv[2])
+try:
+    target_root = target_arg.resolve(strict=True)
+except OSError:
+    sys.exit(1)
+if not target_root.is_dir():
+    sys.exit(1)
+
+text = log_path.read_text(encoding="utf-8", errors="replace")
+pattern = re.compile(r"kache:\s+the preserved build script beside\s+(.+?)\s+is missing or invalid")
+script_re = re.compile(r"^build-script-[A-Za-z0-9_.-]+$")
+entry_re = re.compile(r"^(?P<crate>[A-Za-z0-9_.-]+)-(?P<hash>[0-9a-f]{8,})$")
+
+seen_paths: set[str] = set()
+removed: list[str] = []
+
+for match in pattern.finditer(text):
+    raw = match.group(1).strip().strip("\"'`")
+    if not raw or raw in seen_paths:
+        continue
+    seen_paths.add(raw)
+
+    script_path = Path(raw)
+    if not script_path.is_absolute() or not script_re.fullmatch(script_path.name):
+        continue
+
+    build_dir = script_path.parent
+    build_entry = build_dir.name
+    entry_match = entry_re.fullmatch(build_entry)
+    if not entry_match:
+        continue
+    crate_name = entry_match.group("crate")
+
+    build_parent = build_dir.parent
+    profile_raw = build_parent.parent
+    if build_dir.is_symlink() or build_parent.is_symlink() or profile_raw.is_symlink():
+        continue
+    try:
+        build_parent_real = build_parent.resolve(strict=True)
+        rel_parent = build_parent_real.relative_to(target_root)
+    except (OSError, ValueError):
+        continue
+    # Cargo layout: <profile>/build or <triple>/<profile>/build inside TARGET_DIR.
+    if len(rel_parent.parts) not in (2, 3) or rel_parent.parts[-1] != "build":
+        continue
+
+    profile_dir = build_parent_real.parent
+    try:
+        rel_profile = profile_dir.relative_to(target_root)
+    except ValueError:
+        continue
+    if not rel_profile.parts:
+        continue
+
+    # Ensure no path component between target_root and build_parent is a symlink escaping target_root.
+    cur = target_root
+    escaped = False
+    for part in rel_parent.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            escaped = True
+            break
+    if escaped:
+        continue
+
+    candidate_build = build_parent_real / build_entry
+    if candidate_build.is_symlink():
+        continue
+    if candidate_build.is_dir():
+        shutil.rmtree(candidate_build)
+        removed.append(candidate_build.relative_to(target_root).as_posix())
+    elif candidate_build.exists():
+        candidate_build.unlink(missing_ok=True)
+        removed.append(candidate_build.relative_to(target_root).as_posix())
+
+    fp_root = profile_dir / ".fingerprint"
+    if fp_root.is_dir() and not fp_root.is_symlink():
+        fp_re = re.compile(rf"^{re.escape(crate_name)}-[0-9a-f]{{8,}}$")
+        for fp_entry in sorted(fp_root.iterdir(), key=lambda p: p.name):
+            if fp_entry.name != build_entry and not fp_re.fullmatch(fp_entry.name):
+                continue
+            rel_fp = fp_entry.relative_to(target_root).as_posix()
+            if fp_entry.is_symlink() or not fp_entry.is_dir():
+                fp_entry.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(fp_entry)
+            removed.append(rel_fp)
+
+if not removed:
+    sys.exit(1)
+
+print(
+    f"kache self-heal: removed poisoned build-script cache entries in {target_root}: {', '.join(removed)}",
+    file=sys.stderr,
+)
+sys.exit(0)
+PY
+}
+
+# Run a Cargo command; on a poisoned kache preserved build script inside CARGO_TARGET_DIR,
+# surgically heal the affected crate build-script + fingerprint entries and retry once.
+cargo_kache_heal_run() {
+  local log rc=0
+  log="$(mktemp "${TMPDIR:-/tmp}/feat-parity-cargo.XXXXXX")"
+  "$@" 2>&1 | tee "$log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 ]] && heal_kache_preserved_build_scripts "$log" "${CARGO_TARGET_DIR:-}"; then
+    echo "::notice title=kache build-script self-heal::removed poisoned kache build-script cache entries under $CARGO_TARGET_DIR; retrying once"
+    rc=0
+    "$@" || rc=$?
+  fi
+  rm -f -- "$log"
+  return "$rc"
+}
+
 # clippy_changed_run ARGS...: cmux-tui-clippy-changed.py ARGS.
 # Keeps .cmux-clippy-workspace-seed / .cmux-clippy-workspace-scope alive across a -jN -> -j1 retry
 # (CMUX_CLIPPY_SEED_MARKER_KEEP=1), then removes it on exit or signal. Matches kills only via exit 137 or the
@@ -282,6 +414,12 @@ clippy_changed_run() {
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
   export CMUX_CLIPPY_SEED_MARKER_KEEP=1
   python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  if [[ "$rc" -ne 0 ]] && heal_kache_preserved_build_scripts "$_clippy_run_log" "${CARGO_TARGET_DIR:-}"; then
+    echo "::notice title=cmux-tui clippy::removed poisoned kache build-script cache entries under $CARGO_TARGET_DIR; retrying once"
+    if [[ "$is_ratchet" -eq 0 && -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
+    rc=0
+    python3 "$tools/cmux-tui-clippy-changed.py" "$@" 2>&1 | tee "$_clippy_run_log" || rc=${PIPESTATUS[0]}
+  fi
   if [[ "$rc" -ne 0 && "${CARGO_BUILD_JOBS:-0}" != 1 ]] && { [[ "$rc" -eq 137 ]] || grep -Fq "$kill_prefix" "$_clippy_run_log"; }; then
     echo "::notice title=cmux-tui clippy::a clippy-driver was killed at -j${CARGO_BUILD_JOBS:-cores} (memory); running the rest at -j1"
     if [[ "$is_ratchet" -eq 0 && -n "${CMUX_CLIPPY_BASE_RED_FILE:-}" ]]; then rm -f -- "$CMUX_CLIPPY_BASE_RED_FILE"; fi
@@ -350,7 +488,7 @@ print(("1" if j.get("ghostty") else "0") + "\t" + (j.get("apt") or ""))
   # RUSTUP_TOOLCHAIN for an unpinned root, from the root's folder.
   step "toolchain cargo" use_root_cargo "$workspace"
   cargo_mem_cap
-  step "clippy and tests" python3 .github/scripts/rust-workspaces.py run "$workspace"
+  step "clippy and tests" cargo_kache_heal_run python3 .github/scripts/rust-workspaces.py run "$workspace"
   finish
 fi
 
@@ -892,7 +1030,7 @@ if [[ "$mode" == head-check ]]; then
   hc_check_t0=$SECONDS
   hc_check_rc=0
   echo "=== step cargo check --workspace --all-targets --locked (cmux-tui): bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short'"
-  bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short' || hc_check_rc=$?
+  cargo_kache_heal_run bash -c 'cd cmux-tui && cargo check --workspace --exclude cmux-holder-v3 --all-targets --locked --keep-going --message-format=short' || hc_check_rc=$?
   hc_check_sec=$((SECONDS - hc_check_t0))
   wait "$hc_locks_pid" || true
   hc_locks_rc="$(cat "$hc_locks_dir/locks.rc" 2>/dev/null || echo 1)"

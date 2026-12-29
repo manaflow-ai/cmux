@@ -722,13 +722,176 @@ RDGATE
 ) >"$BASE_TMP/g5.log" 2>&1 &
 pid_g5=$!
 
+(
+  set -euo pipefail
+  init_stub_bin "$BASE_TMP/g6"
+  # kache preserved build-script self-heal in head-check and clippy-changed:
+  # Surgically deletes only the referenced build/<crate>-<hash> and matching .fingerprint/<crate>-<hex>
+  # inside CARGO_TARGET_DIR, retries once, refuses paths outside/escaping CARGO_TARGET_DIR, and does
+  # not trigger on normal compile errors.
+  K="$TMP/kache"
+  mkdir -p "$K/.github/scripts" "$K/ghostty-next" "$K/cmux-tui/crates/cmux-tailnet" "$K/scripts/ci" "$K/scripts/cmux-next" "$TMP/kache-bin"
+  for f in cargo-mem-env.sh cargo-mem-jobs.sh cargo-giant-lock.sh; do cp "$ROOT/scripts/ci/$f" "$K/scripts/ci/"; done
+  printf 'import sys\nsys.exit(0)\n' >"$K/.github/scripts/test_cmux_tui_clippy_changed.py"
+  : >"$K/.github/scripts/cmux-tui-fmt-changed.py"
+  printf 'import sys\nsys.exit(1)\n' >"$K/scripts/ci/cargo_test_verdict.py"
+  printf 'import sys\nsys.exit(0)\n' >"$K/scripts/cmux-next/cargo-locks.py"
+  cat >"$K/scripts/ci/clippy-base-seed.sh" <<SEEDSTUB
+#!/bin/bash
+if [[ "\$1" == cargo-home-prepare ]]; then
+  want="\$PWD/.build/clippy-seed-cargo-home"
+  mkdir -p "\$want"
+  echo "\$want"
+  exit 0
+fi
+[[ "\$1" != restore ]] || { mkdir -p "\$2"; echo inputs > "\$2/.cmux-clippy-workspace-seed"; }
+SEEDSTUB
+  chmod +x "$K/scripts/ci/clippy-base-seed.sh"
+  : >"$K/ghostty-next/build.zig"
+  echo 1.24.0 >"$K/cmux-tui/crates/cmux-tailnet/go-version"
+  cat >"$K/.github/scripts/cmux-tui-clippy-changed.py" <<PY
+import os, sys
+from pathlib import Path
+target = Path(os.environ["CARGO_TARGET_DIR"])
+seed = target / ".cmux-clippy-workspace-seed"
+poison = target / "debug" / "build" / "aws-lc-rs-9b8604254911bbee" / "build-script-build"
+open("$TMP/calls", "a").write(f"clippy-kache seed={int(seed.is_file())} poison={int(poison.exists())} " + " ".join(a for a in sys.argv[1:] if a.startswith("--")) + "\\n")
+if "--panic-ratchet" not in sys.argv and poison.exists():
+    sys.stderr.write(f"kache: the preserved build script beside {poison} is missing or invalid; run 'cargo clean'\\n")
+    sys.exit(101)
+sys.exit(0)
+PY
+  git_fixture_init "$K" && git -C "$K" add -A && git -C "$K" -c user.email=t@t -c user.name=t commit -qm base
+  kbase=$(git -C "$K" rev-parse HEAD)
+  echo '// changed' >"$K/cmux-tui/crates/cmux-tailnet/lib.rs"
+  git -C "$K" add -A && git -C "$K" -c user.email=t@t -c user.name=t commit -qm head
+  printf '#!/bin/bash\necho "go version go1.24.0 linux/amd64"\n' >"$TMP/bin/go"
+  printf '#!/bin/bash\n' >"$TMP/bin/zig"
+  cat >"$TMP/kache-bin/cargo" <<'STUB'
+#!/bin/bash
+echo "kache-cargo $*" >> "${KACHE_CALLS:?}"
+case "${KACHE_MODE:-}" in
+  heal-once)
+    p1="$CARGO_TARGET_DIR/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+    p2="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/debug/build/ring-deadbeefcafebabe/build-script-main"
+    if [[ -e "$p1" || -e "$p2" ]]; then
+      echo "kache: the preserved build script beside $p1 is missing or invalid; run 'cargo clean'" >&2
+      echo "kache: the preserved build script beside $p2 is missing or invalid; run 'cargo clean'" >&2
+      exit 101
+    fi
+    echo "cargo healed ok"
+    exit 0
+    ;;
+  outside)
+    echo "kache: the preserved build script beside $OUTSIDE_BS is missing or invalid; run 'cargo clean'" >&2
+    echo "kache: the preserved build script beside $CARGO_TARGET_DIR/debug/build/../../../outside/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build is missing or invalid; run 'cargo clean'" >&2
+    echo "kache: the preserved build script beside $CARGO_TARGET_DIR/debug/build/evil-0123456789abcdef/build-script-build is missing or invalid; run 'cargo clean'" >&2
+    exit 101
+    ;;
+  compile-err)
+    echo "error[E0308]: mismatched types" >&2
+    exit 101
+    ;;
+  always-kache)
+    p1="$CARGO_TARGET_DIR/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+    echo "kache: the preserved build script beside $p1 is missing or invalid; run 'cargo clean'" >&2
+    exit 101
+    ;;
+esac
+exit 0
+STUB
+  chmod +x "$TMP/bin/go" "$TMP/bin/zig" "$TMP/kache-bin/cargo"
+  hc_target="$K/.build/cmux-tui-clippy-target"
+  hc_run() {
+    (cd "$K" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CMUX_CI_STEP_KEY=k \
+      RUSTUP_WHICH_CARGO="$TMP/kache-bin/cargo" KACHE_CALLS="$TMP/kache-calls" \
+      "$@" /bin/bash "$SCRIPT" head-check "$kbase") 2>&1
+  }
+
+  # 1. Poisoned aws-lc-rs (host) + ring (cross-target) are surgically removed and retried once to green.
+  rm -rf "$hc_target" "$TMP/kache-calls"
+  mkdir -p \
+    "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee" \
+    "$hc_target/debug/build/serde-abcdef0123456789" \
+    "$hc_target/debug/.fingerprint/aws-lc-rs-9b8604254911bbee" \
+    "$hc_target/debug/.fingerprint/aws-lc-rs-1122334455667788" \
+    "$hc_target/debug/.fingerprint/aws-lc-rs-extra-aabbccddeeff0011" \
+    "$hc_target/debug/.fingerprint/aws-lc-sys-aabbccddeeff0011" \
+    "$hc_target/x86_64-unknown-linux-gnu/debug/build/ring-deadbeefcafebabe" \
+    "$hc_target/x86_64-unknown-linux-gnu/debug/.fingerprint/ring-deadbeefcafebabe" \
+    "$hc_target/x86_64-unknown-linux-gnu/debug/.fingerprint/ring-0011223344556677"
+  : >"$hc_target/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+  : >"$hc_target/debug/build/serde-abcdef0123456789/build-script-build"
+  : >"$hc_target/x86_64-unknown-linux-gnu/debug/build/ring-deadbeefcafebabe/build-script-main"
+  out=$(hc_run KACHE_MODE=heal-once) || fail "head-check did not self-heal poisoned kache build scripts: $out"
+  [[ "$(grep -c '^kache-cargo ' "$TMP/kache-calls")" == 2 ]] || fail "want 2 cargo runs (fail + healed retry), got: $(cat "$TMP/kache-calls")"
+  grep -q 'feat-parity-check: green' < <(printf '%s\n' "$out") || fail "healed head-check not green: $out"
+  grep -q 'kache self-heal: removed poisoned build-script cache entries' < <(printf '%s\n' "$out") || fail "missing self-heal diagnostic: $out"
+  [[ ! -e "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee" ]] || fail "aws-lc-rs build dir not removed"
+  [[ ! -e "$hc_target/debug/.fingerprint/aws-lc-rs-9b8604254911bbee" ]] || fail "aws-lc-rs compile fingerprint not removed"
+  [[ ! -e "$hc_target/debug/.fingerprint/aws-lc-rs-1122334455667788" ]] || fail "aws-lc-rs run fingerprint not removed"
+  [[ ! -e "$hc_target/x86_64-unknown-linux-gnu/debug/build/ring-deadbeefcafebabe" ]] || fail "cross-target ring build dir not removed"
+  [[ ! -e "$hc_target/x86_64-unknown-linux-gnu/debug/.fingerprint/ring-deadbeefcafebabe" ]] || fail "cross-target ring fingerprint not removed"
+  [[ ! -e "$hc_target/x86_64-unknown-linux-gnu/debug/.fingerprint/ring-0011223344556677" ]] || fail "cross-target ring sibling fingerprint not removed"
+  [[ -f "$hc_target/debug/build/serde-abcdef0123456789/build-script-build" ]] || fail "unrelated serde build dir was removed"
+  [[ -d "$hc_target/debug/.fingerprint/aws-lc-rs-extra-aabbccddeeff0011" ]] || fail "prefix-sharing crate aws-lc-rs-extra fingerprint was removed"
+  [[ -d "$hc_target/debug/.fingerprint/aws-lc-sys-aabbccddeeff0011" ]] || fail "unrelated aws-lc-sys fingerprint was removed"
+
+  # 2. Path safety: outside paths, .. traversal, and escaping symlinks are refused with no retry.
+  rm -rf "$hc_target" "$TMP/outside" "$TMP/kache-calls"
+  mkdir -p \
+    "$TMP/outside/debug/build/aws-lc-rs-9b8604254911bbee" \
+    "$TMP/outside/evil-target" \
+    "$hc_target/debug/build"
+  : >"$TMP/outside/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+  : >"$TMP/outside/evil-target/keep"
+  ln -s "$TMP/outside/evil-target" "$hc_target/debug/build/evil-0123456789abcdef"
+  status=0
+  out=$(hc_run KACHE_MODE=outside OUTSIDE_BS="$TMP/outside/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build") || status=$?
+  [[ "$status" == 1 ]] || fail "outside kache path must exit 1, got $status: $out"
+  [[ "$(grep -c '^kache-cargo ' "$TMP/kache-calls")" == 1 ]] || fail "outside kache path must not retry: $(cat "$TMP/kache-calls")"
+  [[ -f "$TMP/outside/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build" ]] || fail "deleted file outside CARGO_TARGET_DIR"
+  [[ -f "$TMP/outside/evil-target/keep" ]] || fail "deleted symlink target outside CARGO_TARGET_DIR"
+
+  # 3. Normal compile error does not trigger kache self-heal or retry.
+  rm -rf "$hc_target" "$TMP/kache-calls"
+  mkdir -p "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee"
+  : >"$hc_target/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+  status=0
+  out=$(hc_run KACHE_MODE=compile-err) || status=$?
+  [[ "$status" == 1 ]] || fail "compile error must exit 1, got $status: $out"
+  [[ "$(grep -c '^kache-cargo ' "$TMP/kache-calls")" == 1 ]] || fail "compile error must not retry: $(cat "$TMP/kache-calls")"
+  [[ -f "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build" ]] || fail "compile error touched target dir"
+
+  # 4. Persistent kache error retries at most once (never loops).
+  rm -rf "$hc_target" "$TMP/kache-calls"
+  mkdir -p "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee"
+  : >"$hc_target/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+  status=0
+  out=$(hc_run KACHE_MODE=always-kache) || status=$?
+  [[ "$status" == 1 ]] || fail "persistent kache error must exit 1, got $status: $out"
+  [[ "$(grep -c '^kache-cargo ' "$TMP/kache-calls")" == 2 ]] || fail "persistent kache error must retry once only: $(cat "$TMP/kache-calls")"
+
+  # 5. clippy-changed also self-heals poisoned kache build scripts while keeping the seed marker across retry.
+  rm -rf "$hc_target" "$TMP/calls"
+  mkdir -p "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee" "$hc_target/debug/.fingerprint/aws-lc-rs-9b8604254911bbee"
+  : >"$hc_target/debug/build/aws-lc-rs-9b8604254911bbee/build-script-build"
+  out=$( (cd "$K" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" clippy-changed "$kbase") 2>&1) || fail "clippy-changed kache self-heal failed: $out"
+  grep -q '^clippy-kache seed=1 poison=1 --repo --base$' "$TMP/calls" || fail "first clippy pass did not see poison+seed: $(calls)"
+  grep -q '^clippy-kache seed=1 poison=0 --repo --base$' "$TMP/calls" || fail "healed clippy retry did not keep seed with poison removed: $(calls)"
+  grep -q '^clippy-kache seed=0 poison=0 --repo --base --panic-ratchet --compare-base$' "$TMP/calls" || fail "ratchet did not run after healed clippy: $(calls)"
+  [[ ! -e "$hc_target/debug/build/aws-lc-rs-9b8604254911bbee" && ! -e "$hc_target/debug/.fingerprint/aws-lc-rs-9b8604254911bbee" ]] || fail "clippy-changed did not remove poisoned dirs"
+) >"$BASE_TMP/g6.log" 2>&1 &
+pid_g6=$!
+
 bg_fail=0
 for spec in \
   "work:$pid_g1:$BASE_TMP/g1.log" \
   "origin-land-gates:$pid_g2:$BASE_TMP/g2.log" \
   "clippy-compile:$pid_g3:$BASE_TMP/g3.log" \
   "preseed-noop:$pid_g4:$BASE_TMP/g4.log" \
-  "tools-cache:$pid_g5:$BASE_TMP/g5.log"
+  "tools-cache:$pid_g5:$BASE_TMP/g5.log" \
+  "kache-self-heal:$pid_g6:$BASE_TMP/g6.log"
 do
   label="${spec%%:*}"
   rest="${spec#*:}"
