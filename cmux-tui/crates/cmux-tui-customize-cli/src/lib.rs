@@ -14,4 +14,7 @@ pub mod theme_file;
 pub mod theme_scheme;
 pub mod wallpaper;
 
+#[cfg(test)]
+pub(crate) mod test_exec;
+
 pub use host::{GlobalArgs, HostHooks, OutputMode, install_host};
