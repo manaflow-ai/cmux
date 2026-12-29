@@ -96,6 +96,52 @@ afterEach(async () => {
 });
 
 describe("Wave 4H: parked-tab idle preload & retry hibernation", () => {
+  test("preloadSheets detaches visibility listener on hidden unmount and re-arms cleanly on a new document", async () => {
+    activeSaved = saveGlobals();
+    activeDom = createDom();
+    const doc = activeDom.window.document;
+    setDocumentHidden(doc, true);
+
+    let visAdds = 0;
+    let visRemoves = 0;
+    const origAdd = doc.addEventListener.bind(doc);
+    const origRemove = doc.removeEventListener.bind(doc);
+    doc.addEventListener = ((
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      opts?: boolean | AddEventListenerOptions,
+    ) => {
+      if (type === "visibilitychange") visAdds += 1;
+      return origAdd(type, listener, opts);
+    }) as typeof doc.addEventListener;
+    doc.removeEventListener = ((
+      type: string,
+      listener: EventListenerOrEventListenerObject,
+      opts?: boolean | AddEventListenerOptions,
+    ) => {
+      if (type === "visibilitychange") visRemoves += 1;
+      return origRemove(type, listener, opts);
+    }) as typeof doc.removeEventListener;
+
+    const freshPath = "../src/pages/home-channels/lazySheets.tsx?w4h-unmount-cleanup";
+    const mod = await importWithDom(
+      () => import(freshPath) as Promise<typeof import("../src/pages/home-channels/lazySheets")>,
+    );
+
+    const stop = mod.preloadSheets();
+    expect(typeof stop).toBe("function");
+    expect(visAdds).toBeGreaterThan(0);
+    stop?.();
+    expect(visRemoves).toBe(visAdds);
+
+    // Calling again after hidden unmount re-arms cleanly (not locked out).
+    const stop2 = mod.preloadSheets();
+    expect(typeof stop2).toBe("function");
+    expect(visAdds).toBeGreaterThan(visRemoves);
+    stop2?.();
+    expect(visRemoves).toBe(visAdds);
+  });
+
   test("sessionRefs.whenIdle pauses while hidden, cancels on hide, and resumes on reveal", async () => {
     activeSaved = saveGlobals();
     activeDom = createDom();

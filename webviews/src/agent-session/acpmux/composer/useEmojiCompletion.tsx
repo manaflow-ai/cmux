@@ -81,8 +81,11 @@ export function useEmojiCompletion({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      cancelRequest.current?.();
-      cancelRequest.current = undefined;
+      if (cancelRequest.current) {
+        cancelRequest.current();
+        cancelRequest.current = undefined;
+        requested.current = false;
+      }
     };
   }, []);
   const [active, setActive] = useState<string | undefined>();

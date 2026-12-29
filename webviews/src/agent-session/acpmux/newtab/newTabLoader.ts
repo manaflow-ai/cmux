@@ -19,11 +19,13 @@ let importNewTab = importChunk;
 let loaded: NewTabModules | undefined;
 let pending: Promise<NewTabModules> | undefined;
 let cancelDeferredPreload: (() => void) | undefined;
+let deferredPreloadDoc: Document | undefined;
 const listeners = new Set<() => void>();
 
 function clearDeferredPreload(): void {
   cancelDeferredPreload?.();
   cancelDeferredPreload = undefined;
+  deferredPreloadDoc = undefined;
 }
 
 /// Starts (or joins) the New Tab chunk's load.
@@ -60,7 +62,13 @@ if (shouldEagerLoadNewTab()) {
 
 /// Loads the chunk at the first idle moment after the page has drawn (deferred while parked/hidden).
 export function preloadNewTabWhenIdle(): void {
-  if (loaded || pending || cancelDeferredPreload || typeof window === "undefined") return;
+  if (loaded || pending || typeof window === "undefined") return;
+  const doc = typeof document === "undefined" ? undefined : document;
+  if (cancelDeferredPreload) {
+    if (deferredPreloadDoc === doc) return;
+    clearDeferredPreload();
+  }
+  deferredPreloadDoc = doc;
   let idleHandle: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const clearPending = () => {
