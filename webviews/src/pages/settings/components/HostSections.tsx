@@ -180,9 +180,9 @@ export function MachinesSection({ title, reveal = false }: { title: string; reve
     onPick: (key: string, color: string | null) => {
       const next: Record<string, string> = {};
       for (const name in picks) {
-        if (Object.hasOwn(picks, name) && name.trim().toLowerCase() !== key) next[name] = picks[name]!;
+        if (Object.hasOwn(picks, name) && name.trim().toLowerCase() !== key) setOwnString(next, name, picks[name]!);
       }
-      if (color !== null) next[key] = color;
+      if (color !== null) setOwnString(next, key, color);
       void store.set(MACHINE_COLORS_KEY, next);
     },
   });
@@ -534,12 +534,20 @@ function hourText(h: number): string {
 
 export { MACHINE_COLORS_KEY, SPACE_ROWS, useSeveralSpaces };
 
+function setOwnString(target: Record<string, string>, key: string, value: string): void {
+  if (key === "__proto__") {
+    Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+  } else {
+    target[key] = value;
+  }
+}
+
 function stringMap(value: unknown): Record<string, string> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
   const record = value as Record<string, unknown>;
   const out: Record<string, string> = {};
   for (const key in record) {
-    if (Object.hasOwn(record, key) && typeof record[key] === "string") out[key] = record[key];
+    if (Object.hasOwn(record, key) && typeof record[key] === "string") setOwnString(out, key, record[key]);
   }
   return out;
 }
