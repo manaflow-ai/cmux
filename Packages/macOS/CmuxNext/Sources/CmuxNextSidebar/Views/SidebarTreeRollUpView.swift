@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import QuartzCore
 
 /// A row's roll-up on its title line: what under it may need the person. A folded tree parent's hidden
 /// sessions (`sidebar.sessionTree`, lineage nesting) and a chat's failed subagents it lists no line for
@@ -44,7 +45,7 @@ final class SidebarTreeRollUpView: NSView {
         let visibleChips: [VisibleChipKey]
     }
 
-    private struct Chip {
+    struct Chip {
         let state: SidebarAgentState
         let dot = CALayer()
         let count = SidebarRowView.label(font: SidebarStyle.badgeFont)
@@ -52,7 +53,7 @@ final class SidebarTreeRollUpView: NSView {
 
     /// The states a person may need to act on; the others (idle, running, finished unread) draw nothing.
     static let drawnStates: [SidebarAgentState] = [.blocked, .failed]
-    private let chips = SidebarTreeRollUpView.drawnStates.map { Chip(state: $0) }
+    let chips = SidebarTreeRollUpView.drawnStates.map { Chip(state: $0) }
     private var cachedChipSizes: [(text: String, font: NSFont?, size: NSSize)?] = Array(
         repeating: nil,
         count: SidebarTreeRollUpView.drawnStates.count
@@ -69,7 +70,12 @@ final class SidebarTreeRollUpView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        let disabledActions: [String: any CAAction] = [
+            "bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull(),
+            "backgroundColor": NSNull(), "hidden": NSNull(),
+        ]
         for chip in chips {
+            chip.dot.actions = disabledActions
             layer?.addSublayer(chip.dot)
             addSubview(chip.count)
         }

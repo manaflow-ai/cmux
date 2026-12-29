@@ -1,4 +1,5 @@
 public import AppKit
+import QuartzCore
 
 public extension CALayer {
     /// The rounded content card below the top tab row, also read by Chromium's child-window clip.
@@ -21,16 +22,22 @@ public nonisolated final class StripClipMaskLayer: CALayer {
     public private(set) var cutouts: [CGRect] = []
     /// The mask with holes: the frame less the cutouts. Nil without cutouts, when the plain opaque
     /// background is the mask.
-    private var holes: CAShapeLayer?
+    private(set) var holes: CAShapeLayer?
 
-    public override init() { super.init() }
+    public override init() {
+        super.init()
+        actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    }
 
     public override init(layer: Any) {
         super.init(layer: layer)
         cutouts = (layer as? StripClipMaskLayer)?.cutouts ?? []
     }
 
-    public required init?(coder: NSCoder) { super.init(coder: coder) }
+    public required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    }
 
     /// Shows the masked layer inside `frame` less `cutouts` (both in the masked layer's
     /// coordinates), as a Chromium page's clip shape does (`CEFClipShape.path`: the union of the
@@ -48,6 +55,7 @@ public nonisolated final class StripClipMaskLayer: CALayer {
         }
         let shape = self.holes ?? {
             let shape = CAShapeLayer()
+            shape.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "contentsScale": NSNull()]
             shape.fillColor = CGColor(gray: 0, alpha: 1)
             addSublayer(shape)
             self.holes = shape

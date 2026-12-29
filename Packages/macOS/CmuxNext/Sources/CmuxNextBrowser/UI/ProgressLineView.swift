@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import QuartzCore
 
 /// Thin gray load progress line under the toolbar.
 final class ProgressLineView: NSView {
@@ -23,7 +24,7 @@ final class ProgressLineView: NSView {
         let scale: CGFloat
     }
 
-    private let bar = CALayer()
+    let bar = CALayer()
     private var progress: Double = 0
     private var visible = false
     private var observation: ObservationLoop?
@@ -34,6 +35,7 @@ final class ProgressLineView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        bar.actions = ["backgroundColor": NSNull()]
         layer?.addSublayer(bar)
         bar.anchorPoint = .zero
         bar.opacity = 0
