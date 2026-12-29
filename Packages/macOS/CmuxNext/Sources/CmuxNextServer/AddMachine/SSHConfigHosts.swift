@@ -23,7 +23,91 @@ public nonisolated struct SSHConfigHosts: Equatable, Sendable {
         var aliases: [String] = []
         var seen: Set<String> = []
         var includes: [String] = []
-        for rawLine in text.split(whereSeparator: \.isNewline) {
+        let utf8 = text.utf8
+        let end = utf8.endIndex
+        var cursor = utf8.startIndex
+        while cursor < end {
+            while cursor < end, utf8[cursor] == 0x0A || utf8[cursor] == 0x0D { cursor = utf8.index(after: cursor) }
+            guard cursor < end else { break }
+            var lineEnd = cursor
+            var hasNonASCII = false
+            while lineEnd < end, utf8[lineEnd] != 0x0A && utf8[lineEnd] != 0x0D {
+                if utf8[lineEnd] >= 0x80 { hasNonASCII = true }
+                lineEnd = utf8.index(after: lineEnd)
+            }
+            let lineStart = cursor
+            cursor = lineEnd
+            if hasNonASCII {
+                Self.parseUnicodeLine(String(decoding: utf8[lineStart..<lineEnd], as: UTF8.self),
+                                      aliases: &aliases, seen: &seen, includes: &includes)
+                continue
+            }
+            var s = lineStart
+            while s < lineEnd, utf8[s] == 0x20 || utf8[s] == 0x09 { s = utf8.index(after: s) }
+            guard s < lineEnd, utf8[s] != 0x23 else { continue }
+            var kwEnd = s
+            while kwEnd < lineEnd {
+                let b = utf8[kwEnd]
+                if b == 0x20 || b == 0x09 || b == 0x3D { break }
+                kwEnd = utf8.index(after: kwEnd)
+            }
+            let kwLen = utf8.distance(from: s, to: kwEnd)
+            let isHost = kwLen == 4 && Self.asciiEqualsLower(utf8[s..<kwEnd], Self.hostKeyword)
+            let isInclude = !isHost && kwLen == 7 && Self.asciiEqualsLower(utf8[s..<kwEnd], Self.includeKeyword)
+            guard isHost || isInclude else { continue }
+            var argIdx = kwEnd
+            while argIdx < lineEnd, utf8[argIdx] == 0x20 || utf8[argIdx] == 0x09 { argIdx = utf8.index(after: argIdx) }
+            if argIdx < lineEnd, utf8[argIdx] == 0x3D { argIdx = utf8.index(after: argIdx) }
+            while argIdx < lineEnd {
+                while argIdx < lineEnd, utf8[argIdx] == 0x20 || utf8[argIdx] == 0x09 { argIdx = utf8.index(after: argIdx) }
+                guard argIdx < lineEnd else { break }
+                let tokStart = argIdx
+                var hasWildcard = false
+                var hasUpper = false
+                while argIdx < lineEnd {
+                    let b = utf8[argIdx]
+                    if b == 0x20 || b == 0x09 { break }
+                    if b == 0x2A || b == 0x3F || b == 0x21 { hasWildcard = true }
+                    else if b >= 0x41 && b <= 0x5A { hasUpper = true }
+                    argIdx = utf8.index(after: argIdx)
+                }
+                if isHost {
+                    guard !hasWildcard else { continue }
+                    let tok = utf8[tokStart..<argIdx]
+                    let word = String(decoding: tok, as: UTF8.self)
+                    let key = hasUpper ? Self.asciiLowercase(tok) : word
+                    if seen.insert(key).inserted { aliases.append(word) }
+                } else {
+                    includes.append(String(decoding: utf8[tokStart..<argIdx], as: UTF8.self))
+                }
+            }
+        }
+        self.aliases = aliases
+        self.includes = includes
+    }
+
+    private static let hostKeyword: [UInt8] = Array("host".utf8)
+    private static let includeKeyword: [UInt8] = Array("include".utf8)
+
+    private static func asciiEqualsLower(_ slice: Substring.UTF8View, _ lower: [UInt8]) -> Bool {
+        var idx = slice.startIndex
+        for target in lower {
+            let b = slice[idx]
+            if ((b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b) != target { return false }
+            idx = slice.index(after: idx)
+        }
+        return true
+    }
+
+    private static func asciiLowercase(_ slice: Substring.UTF8View) -> String {
+        var out = [UInt8](repeating: 0, count: slice.count)
+        var i = 0
+        for b in slice { out[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b; i += 1 }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func parseUnicodeLine(_ rawChunk: String, aliases: inout [String], seen: inout Set<String>, includes: inout [String]) {
+        for rawLine in rawChunk.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
             let (keyword, rest) = keywordAndArguments(line)
@@ -39,8 +123,6 @@ public nonisolated struct SSHConfigHosts: Equatable, Sendable {
                 continue
             }
         }
-        self.aliases = aliases
-        self.includes = includes
     }
 }
 

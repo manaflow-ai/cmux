@@ -11,7 +11,7 @@ public nonisolated struct BookmarkChange: Sendable, Equatable {
     }
 }
 
-extension BookmarkTree {
+nonisolated extension BookmarkTree {
     /// Applies `operation` or throws without changing the tree. Every rule (validation, limits,
     /// cycles, imports) is cmux-bookmarks-core's, the daemon's own, asked over the app FFI
     /// (`bookmarks_apply`): this only maps the operation onto the wire and the answer back.

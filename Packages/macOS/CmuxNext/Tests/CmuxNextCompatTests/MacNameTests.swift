@@ -65,4 +65,48 @@ struct MacNameCaptureTests {
         #expect(MacName.linkDeviceName(host: "") == "cmux-mac")
     }
 }
+
+import Foundation
+
+struct MacNameRuntimeParityTests {
+    @Test func isDefaultNameMatchesReferenceRegexAcrossEdgeCases() throws {
+        let regexes = try [
+            #"\b(?:MacBook|Mac[ -]?mini|Mac[ -]?Studio|Mac[ -]?Pro|iMac)\b"#,
+            #"['’]s Mac(?: \(\d+\))?$"#,
+        ].map { try NSRegularExpression(pattern: $0, options: .caseInsensitive) }
+        func ref(_ s: String) -> Bool {
+            let full = NSRange(s.startIndex..., in: s)
+            return regexes.contains { $0.firstMatch(in: s, range: full) != nil }
+        }
+        let samples = [
+            "", "Mac", "iMac", "IMAC", "imac1", "1iMac", "my-iMac", "my_iMac",
+            "MacBook", "macbook", "MacBook Pro", "Leo's MacBook Air (2)", "my_MacBook", "my-MacBook",
+            "Mac mini", "Mac-mini", "Macmini", "MAC MINI", "Leos-Mac-mini-2", "build-mini",
+            "Mac Studio", "Mac-Studio", "MacStudio", "studio-gray",
+            "Mac Pro", "Mac-Pro", "MacPro", "macproxy", "Primacy",
+            "Leo's Mac", "Leo’s Mac", "Leo's Mac (3)", "Leo’s Mac (42)", "Leo's Mac (0)",
+            "Leo's Mac\n", "Leo's Mac\n\n", "Leo's Mac (12)\n", "Leo's Mac ()", "Leo's Mac (a)",
+            "üMacBook", "MacBookü", "café's Mac", "café’s Mac (9)", "a's mac", "'s Mac",
+            "x's Mac (١)", "foo Mac  Pro", "foo Mac--mini",
+        ]
+        for s in samples {
+            #expect(MacName.isDefaultName(s) == ref(s), "mismatch for \(s.debugDescription)")
+        }
+    }
+
+    @Test func linkDeviceNameAndHostNameParity() {
+        let hosts = ["", "Studio Mac", "My_Host.local", String(repeating: "Ab1!", count: 20), "café-MAC", "a/b:c@d"]
+        for h in hosts {
+            let base = h.isEmpty ? "mac" : h
+            let expected = "cmux-" + String(String(base.lowercased().map { $0.isLetter || $0.isNumber ? $0 : "-" }).prefix(40))
+            #expect(MacName.linkDeviceName(host: h) == expected, "linkDeviceName mismatch for \(h)")
+        }
+        for local in [nil, "", "  \t\n ", "  test-host-1 \r\n", "\u{00A0}studio\u{00A0}"] as [String?] {
+            let trimmed = local?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let expected = trimmed.isEmpty ? "fallback" : trimmed
+            #expect(MacName.hostName(localHost: local, kernel: "fallback") == expected)
+        }
+    }
+}
+
 #endif

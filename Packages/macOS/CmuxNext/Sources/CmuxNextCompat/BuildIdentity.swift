@@ -48,6 +48,11 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
         ("com.cmuxterm.app.nightly", .nightly), ("com.cmuxterm.app.staging", .staging),
         ("com.cmuxterm.app.debug", .dev), ("com.cmuxterm.app.rc", .rc), ("com.cmuxterm.app", .release),
     ]
+    private static let kindBytes: [([UInt8], Kind)] = kinds.map { (Array($0.0.utf8), $0.1) }
+    private static let nightlyBytes: [UInt8] = Array(nightlyBundleID.utf8)
+    private static let debugBytes: [UInt8] = Array("com.cmuxterm.app.debug".utf8)
+    private static let stagingBytes: [UInt8] = Array("com.cmuxterm.app.staging".utf8)
+    private static let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
 
     /// Classic's shipping channels, stable first: the saves the classic import restores (cmux-classic-import
     /// `source::CHANNELS`); a classic debug build's save is never restored.
@@ -59,9 +64,15 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
     /// Whether `bundleID` names a classic cmux channel (stable, nightly, rc, staging, debug, or a dotted suffix of
     /// a non-stable channel), matching `cmux-classic-import/src/decode.rs`.
     public static func isClassicSessionBundleID(_ bundleID: String) -> Bool {
-        Self.kinds.contains { prefix, kind in
-            bundleID == prefix || (kind != .release && bundleID.hasPrefix("\(prefix)."))
+        let utf8 = bundleID.utf8
+        for (head, kind) in Self.kindBytes {
+            if utf8.elementsEqual(head) { return true }
+            if kind != .release, utf8.count > head.count, utf8.starts(with: head),
+               utf8[utf8.index(utf8.startIndex, offsetBy: head.count)] == 0x2E {
+                return true
+            }
         }
+        return false
     }
 
     public let bundleID: String?
@@ -83,29 +94,32 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
     /// prefix (`com.cmuxterm.app.debug.<tag>`) is the tag. Blank values
     /// count as absent.
     public init(bundleID rawBundleID: String?, bundledTag: String?) {
-        guard let bundleID = rawBundleID?.trimmingCharacters(in: .whitespacesAndNewlines), !bundleID.isEmpty else {
-            self.bundleID = nil
-            tag = nil
-            kind = .unbundled
-            key = Self.unbundledKey
-            kept = nil
+        guard let rawBundleID else {
+            self.bundleID = nil; tag = nil; kind = .unbundled; key = Self.unbundledKey; kept = nil
+            return
+        }
+        let bundleID = Self.trimWhitespaceAndNewlines(rawBundleID)
+        guard !bundleID.isEmpty else {
+            self.bundleID = nil; tag = nil; kind = .unbundled; key = Self.unbundledKey; kept = nil
             return
         }
         // Byte comparisons, as in Rust: `hasPrefix` and `==` on String
         // compare canonical equivalents.
-        let bytes = Array(bundleID.utf8)
+        let utf8 = bundleID.utf8
         var kind = Kind.dev
         var suffix: String?
-        for (prefix, candidate) in Self.kinds {
-            let head = Array(prefix.utf8)
-            if bytes == head {
+        for (head, candidate) in Self.kindBytes {
+            if utf8.elementsEqual(head) {
                 kind = candidate
                 break
             }
-            if bytes.count > head.count, bytes.starts(with: head), bytes[head.count] == UInt8(ascii: ".") {
-                kind = candidate
-                suffix = String(decoding: bytes[(head.count + 1)...], as: UTF8.self)
-                break
+            if utf8.count > head.count, utf8.starts(with: head) {
+                let dotIdx = utf8.index(utf8.startIndex, offsetBy: head.count)
+                if utf8[dotIdx] == 0x2E {
+                    kind = candidate
+                    suffix = String(decoding: utf8[utf8.index(after: dotIdx)...], as: UTF8.self)
+                    break
+                }
             }
         }
         // `com.cmuxterm.app.<other>` is no known kind: isolated as DEV.
@@ -118,9 +132,9 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
         // never share roots.
         var key: String
         switch Self.component(of: bundleID) {
-        case let name? where Array(name.utf8) == bytes: key = name
-        case let name?: key = "\(name)--\(Self.fnv1a32(bytes))"
-        case nil: key = "\(Self.unbundledKey)--\(Self.fnv1a32(bytes))"
+        case let name? where name.utf8.elementsEqual(utf8): key = name
+        case let name?: key = "\(name)--\(Self.fnv1a32(utf8))"
+        case nil: key = "\(Self.unbundledKey)--\(Self.fnv1a32(utf8))"
         }
         // A shipped tag the id does not end in (two builds of one bundle id
         // with different tags) keeps the builds apart.
@@ -167,31 +181,35 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
     /// such a build refuses cloud calls instead of sharing nightly's data (`CMUXBuildSpaceState`).
     public var needsBuildSpace: Bool {
         guard let bundleID else { return false }
-        let bytes = Array(bundleID.utf8)
-        func within(_ prefix: String, bare: Bool) -> Bool {
-            let head = Array(prefix.utf8)
-            if bytes == head { return bare }
-            return bytes.count > head.count && bytes.starts(with: head) && bytes[head.count] == UInt8(ascii: ".")
+        let utf8 = bundleID.utf8
+        @inline(__always) func within(_ head: [UInt8], bare: Bool) -> Bool {
+            if utf8.elementsEqual(head) { return bare }
+            return utf8.count > head.count && utf8.starts(with: head)
+                && utf8[utf8.index(utf8.startIndex, offsetBy: head.count)] == 0x2E
         }
-        return within("com.cmuxterm.app.debug", bare: true) || within("com.cmuxterm.app.staging", bare: false)
+        return within(Self.debugBytes, bare: true) || within(Self.stagingBytes, bare: false)
     }
 
     /// FNV-1a 32 of the key, 8 hex digits: for names that must stay short
     /// (socket paths, session names).
-    public var keyHash: String { Self.fnv1a32(Array(key.utf8)) }
+    public var keyHash: String { Self.fnv1a32(key.utf8) }
 
-    private static func fnv1a32(_ bytes: [UInt8]) -> String {
+    private static func fnv1a32<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
         var hash: UInt32 = 0x811c_9dc5
         for byte in bytes {
             hash ^= UInt32(byte)
             hash = hash &* 0x0100_0193
         }
-        return String(format: "%08x", hash)
+        var out = [UInt8](repeating: 0, count: 8)
+        for i in 0..<8 {
+            out[7 - i] = Self.hexDigits[Int((hash >> (i * 4)) & 0x0F)]
+        }
+        return String(decoding: out, as: UTF8.self)
     }
 
     /// Whether this build keeps the shared roots of older builds in place:
     /// NIGHTLY (`com.cmuxterm.app.nightly`) only.
-    public var keepsSharedRoots: Bool { bundleID.map { Array($0.utf8) == Array(Self.nightlyBundleID.utf8) } ?? false }
+    public var keepsSharedRoots: Bool { bundleID.map { $0.utf8.elementsEqual(Self.nightlyBytes) } ?? false }
 
     /// The Stable lane's bundles: the release bundle and cmux NEXT Stable
     /// (`scripts/ci/stable-next-identity.sh`), which ships the nightly's bits under its own id.
@@ -252,34 +270,77 @@ public nonisolated struct BuildIdentity: Sendable, Equatable {
         ownsRoots ? appSupport.appendingPathComponent("builds/\(key)", isDirectory: true) : appSupport
     }
 
+    private static func trimWhitespaceAndNewlines(_ text: String) -> String {
+        let utf8 = text.utf8
+        var start = utf8.startIndex, end = utf8.endIndex
+        @inline(__always) func isASCIIWS(_ b: UInt8) -> Bool { b == 0x20 || (b >= 0x09 && b <= 0x0D) }
+        while start < end, isASCIIWS(utf8[start]) { start = utf8.index(after: start) }
+        while end > start {
+            let p = utf8.index(before: end)
+            if isASCIIWS(utf8[p]) { end = p } else { break }
+        }
+        if start < end, utf8[start] >= 0x80 || utf8[utf8.index(before: end)] >= 0x80 {
+            return text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if start == utf8.startIndex && end == utf8.endIndex { return text }
+        return String(decoding: utf8[start..<end], as: UTF8.self)
+    }
+
     /// A path component: runs outside `[A-Za-z0-9._]` become one `-`; no
     /// leading or trailing `-` or `.`; nil when nothing is left.
     public static func component(of raw: String) -> String? {
-        var out = ""
-        for scalar in raw.unicodeScalars {
-            if scalar.isASCII, scalar.properties.isAlphabetic || ("0"..."9").contains(scalar) || scalar == "." || scalar == "_" {
-                out.unicodeScalars.append(scalar)
-            } else if !out.hasSuffix("-") {
-                out.append("-")
+        var out: [UInt8] = []
+        out.reserveCapacity(raw.utf8.count)
+        var lastWasDash = false
+        for b in raw.utf8 {
+            if (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || b == 0x2E || b == 0x5F {
+                out.append(b)
+                lastWasDash = false
+            } else if !lastWasDash {
+                out.append(0x2D)
+                lastWasDash = true
             }
         }
-        let trimmed = out.trimmingCharacters(in: CharacterSet(charactersIn: "-."))
-        return trimmed.isEmpty ? nil : trimmed
+        var start = 0, end = out.count
+        while start < end && (out[start] == 0x2D || out[start] == 0x2E) { start += 1 }
+        while end > start && (out[end - 1] == 0x2D || out[end - 1] == 0x2E) { end -= 1 }
+        guard start < end else { return nil }
+        return String(decoding: out[start..<end], as: UTF8.self)
     }
 
     /// A tag as the app sanitizes it (`ControlSocketPath.sanitize`):
     /// lowercase, runs outside `[a-z0-9]` become one `-`, no leading or
     /// trailing `-`. Unicode scalars, as Rust's `char`s.
     public static func tagSlug(of raw: String) -> String? {
-        var slug = ""
-        for scalar in raw.lowercased().unicodeScalars {
-            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
-                slug.unicodeScalars.append(scalar)
-            } else if !slug.hasSuffix("-") {
-                slug.append("-")
+        var isASCII = true
+        for b in raw.utf8 where b >= 0x80 { isASCII = false; break }
+        var out: [UInt8] = []
+        out.reserveCapacity(raw.utf8.count)
+        var lastWasDash = false
+        if isASCII {
+            for b in raw.utf8 {
+                if (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) {
+                    out.append(b); lastWasDash = false
+                } else if b >= 0x41 && b <= 0x5A {
+                    out.append(b | 0x20); lastWasDash = false
+                } else if !lastWasDash {
+                    out.append(0x2D); lastWasDash = true
+                }
+            }
+        } else {
+            for scalar in raw.lowercased().unicodeScalars {
+                let v = scalar.value
+                if (v >= 0x61 && v <= 0x7A) || (v >= 0x30 && v <= 0x39) {
+                    out.append(UInt8(v)); lastWasDash = false
+                } else if !lastWasDash {
+                    out.append(0x2D); lastWasDash = true
+                }
             }
         }
-        let trimmed = slug.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return trimmed.isEmpty ? nil : trimmed
+        var start = 0, end = out.count
+        while start < end && out[start] == 0x2D { start += 1 }
+        while end > start && out[end - 1] == 0x2D { end -= 1 }
+        guard start < end else { return nil }
+        return String(decoding: out[start..<end], as: UTF8.self)
     }
 }

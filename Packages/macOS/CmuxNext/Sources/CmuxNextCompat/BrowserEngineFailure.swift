@@ -81,8 +81,7 @@ public nonisolated struct BrowserEngineFailure: Hashable, Sendable {
         self.site = site
         self.interstitial = interstitial
         self.processKind = processKind
-        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.reason = trimmed.isEmpty ? nil : String(trimmed.prefix(Self.maxReasonLength))
+        self.reason = Self.normalizedReason(reason)
         self.versions = versions
     }
 
@@ -113,17 +112,45 @@ public nonisolated struct BrowserEngineFailure: Hashable, Sendable {
 
     /// The host part of ``site``, `example.com`; nil when there is none.
     public var host: String? {
-        guard let site, let range = site.range(of: "://") else { return nil }
-        let host = site[range.upperBound...]
-        return host.isEmpty ? nil : String(host)
+        guard let site else { return nil }
+        let utf8 = site.utf8
+        let end = utf8.endIndex
+        var idx = utf8.startIndex
+        while idx < end {
+            if utf8[idx] == 0x3A {
+                let i1 = utf8.index(after: idx)
+                if i1 < end && utf8[i1] == 0x2F {
+                    let i2 = utf8.index(after: i1)
+                    if i2 < end && utf8[i2] == 0x2F {
+                        let hostStart = utf8.index(after: i2)
+                        return hostStart < end ? String(decoding: utf8[hostStart..<end], as: UTF8.self) : nil
+                    }
+                }
+            }
+            idx = utf8.index(after: idx)
+        }
+        return nil
     }
 
     /// The same failure on the same site: what a crash loop repeats. Kind,
     /// termination, code and host; for a helper end, the helper kind.
     public var dedupeKey: String {
-        var parts = [kind.rawValue, termination ?? "-", String(code), host ?? "-"]
-        if kind == .helperEnded { parts.append(processKind ?? "-") }
-        return parts.joined(separator: "|")
+        let term = termination ?? "-"
+        let h = host ?? "-"
+        var out = ""
+        out.reserveCapacity(kind.rawValue.utf8.count + term.utf8.count + h.utf8.count + 24)
+        out.append(kind.rawValue)
+        out.append("|")
+        out.append(term)
+        out.append("|")
+        out.append(String(code))
+        out.append("|")
+        out.append(h)
+        if kind == .helperEnded {
+            out.append("|")
+            out.append(processKind ?? "-")
+        }
+        return out
     }
 
     /// `url` as its scheme and host only: `https://example.com` for
@@ -132,8 +159,54 @@ public nonisolated struct BrowserEngineFailure: Hashable, Sendable {
     /// - Parameter url: The page's address.
     /// - Returns: The scheme and host, lowercased.
     public static func site(of url: URL?) -> String? {
-        guard let url, let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return nil }
-        guard let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return "\(scheme):" }
-        return "\(scheme)://\(host)"
+        guard let url, let rawScheme = url.scheme, !rawScheme.isEmpty else { return nil }
+        let scheme = lowercaseFast(rawScheme)
+        guard let rawHost = url.host(percentEncoded: false), !rawHost.isEmpty else { return "\(scheme):" }
+        let host = lowercaseFast(rawHost)
+        var out = ""
+        out.reserveCapacity(scheme.utf8.count + 3 + host.utf8.count)
+        out.append(scheme)
+        out.append("://")
+        out.append(host)
+        return out
+    }
+
+    private static func lowercaseFast(_ text: String) -> String {
+        var needsLower = false
+        for b in text.utf8 {
+            if b >= 0x80 { return text.lowercased() }
+            if b >= 0x41 && b <= 0x5A { needsLower = true }
+        }
+        guard needsLower else { return text }
+        var out = [UInt8](repeating: 0, count: text.utf8.count)
+        var i = 0
+        for b in text.utf8 { out[i] = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b; i += 1 }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private static func normalizedReason(_ reason: String?) -> String? {
+        guard let reason, !reason.isEmpty else { return nil }
+        let utf8 = reason.utf8
+        var isASCII = true
+        for b in utf8 where b >= 0x80 { isASCII = false; break }
+        if !isASCII {
+            let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : String(trimmed.prefix(Self.maxReasonLength))
+        }
+        var start = utf8.startIndex, end = utf8.endIndex
+        @inline(__always) func isWS(_ b: UInt8) -> Bool { b == 0x20 || (b >= 0x09 && b <= 0x0D) }
+        while start < end, isWS(utf8[start]) { start = utf8.index(after: start) }
+        while end > start {
+            let p = utf8.index(before: end)
+            if isWS(utf8[p]) { end = p } else { break }
+        }
+        guard start < end else { return nil }
+        let len = utf8.distance(from: start, to: end)
+        if len <= Self.maxReasonLength {
+            if start == utf8.startIndex && end == utf8.endIndex { return reason }
+            return String(decoding: utf8[start..<end], as: UTF8.self)
+        }
+        let cappedEnd = utf8.index(start, offsetBy: Self.maxReasonLength)
+        return String(decoding: utf8[start..<cappedEnd], as: UTF8.self)
     }
 }
