@@ -779,7 +779,10 @@ export function UpdateReadyHighlights({
   const readable = withSpan(readableUpdate(data), span, strings.language);
   const items = readable.items;
   const rest = readable.rest ?? null;
-  useEffect(() => (scroller.current ? installScrollEdges(scroller.current) : undefined), [items.length, rest?.length]);
+  useLayoutEffect(
+    () => (scroller.current ? installScrollEdges(scroller.current) : undefined),
+    [items.length, rest?.length],
+  );
   // Keys pressed while nothing in the page has the focus scroll the list (the hover card's page
   // gets the keys once a click made its window key, before any Tab).
   useEffect(() => {

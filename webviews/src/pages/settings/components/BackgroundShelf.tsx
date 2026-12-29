@@ -4,6 +4,8 @@
 // `Show less` and `[Upload | Link | Folder]` 0.0 px over the closed shelf footer and aligns
 // flush with the card's left and right edges.
 import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
+import { observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../ui/Button";
@@ -459,10 +461,20 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const less = showLessRef.current;
     if (!wrap || !trig || !pop || !less) return;
 
+    if (isPageHidden(wrap.ownerDocument)) return;
     const card = (wrap.closest(".rows") as HTMLElement | null) ?? wrap;
     const scroller = wrap.closest(".content") as HTMLElement | null;
     const trigRect = trig.getBoundingClientRect();
     const cardRect = card.getBoundingClientRect();
+    if (
+      resolveDir === "track" &&
+      cardRect.width <= 0 &&
+      cardRect.height <= 0 &&
+      trigRect.width <= 0 &&
+      trigRect.height <= 0
+    ) {
+      return;
+    }
     const bounds = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight || 900 };
 
     let nextDir = directionRef.current;
@@ -543,22 +555,123 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     measureAndLock(false);
   }, [open, direction, tab, collection, query, scrollMaxH, measureAndLock]);
 
-  // Keep the popover locked and dynamically flip down/up as scroll or resize changes available space.
+  // Keep the popover locked and dynamically flip down/up as scroll, split resize, or popover resize changes bounds.
   useEffect(() => {
     if (!open) return;
-    const scroller = wrapRef.current?.closest(".content") as HTMLElement | null;
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const doc = wrap.ownerDocument;
+    const card = (wrap.closest(".rows") as HTMLElement | null) ?? wrap;
+    const pop = popoverRef.current;
+    const scroller = wrap.closest(".content") as HTMLElement | null;
     let frame = 0;
+    let pending = isPageHidden(doc);
     const onTrack = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
+        if (isPageHidden(doc)) {
+          pending = true;
+          return;
+        }
         measureAndLock("track");
       });
     };
+    const targets: Element[] = pop ? [card, pop] : [card];
+    const stopResize = observeElementsResize(targets, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const trig = viewMoreRef.current;
+      const currentPop = popoverRef.current;
+      const less = showLessRef.current;
+      if (!trig || !currentPop || !less) return;
+      const trigRect = trig.getBoundingClientRect();
+      const cardRect = card.getBoundingClientRect();
+      if (cardRect.width <= 0 && cardRect.height <= 0 && trigRect.width <= 0 && trigRect.height <= 0) {
+        return;
+      }
+      const nextWidth = cardRect.width > 0 ? `${cardRect.width}px` : "";
+      if (nextWidth && currentPop.style.width !== nextWidth) {
+        return () => {
+          if (wrap.isConnected && currentPop.isConnected) measureAndLock("track");
+        };
+      }
+      const bounds = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight || 900 };
+      const spaceBelow = bounds.bottom - trigRect.top - 16;
+      const spaceAbove = trigRect.bottom - bounds.top - 16;
+      const nextDir: PopoverDirection =
+        directionRef.current === "up"
+          ? spaceBelow >= MIN_DOWN_SPACE || spaceBelow > spaceAbove + 24
+            ? "down"
+            : "up"
+          : spaceBelow < MIN_DOWN_SPACE - 24 && spaceAbove > spaceBelow + 24
+            ? "up"
+            : "down";
+      if (nextDir !== directionRef.current) {
+        return () => {
+          if (!wrap.isConnected) return;
+          directionRef.current = nextDir;
+          setDirection(nextDir);
+        };
+      }
+      const available = nextDir === "down" ? bounds.bottom - trigRect.top - 14 : trigRect.bottom - bounds.top - 14;
+      const nextMaxH = Math.max(146, Math.min(252, Math.floor(available - POPOVER_CHROME_HEIGHT)));
+      const lessTop = offsetTopWithin(less, currentPop);
+      const lessHeight = less.offsetHeight || trigRect.height;
+      const popHeight = currentPop.offsetHeight;
+      const nextBox =
+        nextDir === "down"
+          ? {
+              left: cardRect.left,
+              width: cardRect.width,
+              top: trigRect.top - lessTop,
+              bottom: undefined,
+            }
+          : {
+              left: cardRect.left,
+              width: cardRect.width,
+              top: undefined,
+              bottom: (window.innerHeight || 900) - (trigRect.bottom + Math.max(0, popHeight - (lessTop + lessHeight))),
+            };
+      return () => {
+        if (!wrap.isConnected) return;
+        setScrollMaxH((prev) => (prev === nextMaxH ? prev : nextMaxH));
+        setPopoverBox((prev) => {
+          if (
+            prev &&
+            Math.abs(prev.left - nextBox.left) < 0.05 &&
+            Math.abs(prev.width - nextBox.width) < 0.05 &&
+            (prev.top === undefined) === (nextBox.top === undefined) &&
+            (prev.bottom === undefined) === (nextBox.bottom === undefined) &&
+            (prev.top === undefined || Math.abs(prev.top - (nextBox.top ?? 0)) < 0.05) &&
+            (prev.bottom === undefined || Math.abs(prev.bottom - (nextBox.bottom ?? 0)) < 0.05)
+          ) {
+            return prev;
+          }
+          return nextBox;
+        });
+      };
+    });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        measureAndLock("track");
+      }
+    }, doc);
     scroller?.addEventListener("scroll", onTrack, { passive: true });
     window.addEventListener("resize", onTrack, { passive: true });
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
+      stopResize();
+      stopVisibility();
       scroller?.removeEventListener("scroll", onTrack);
       window.removeEventListener("resize", onTrack);
     };
