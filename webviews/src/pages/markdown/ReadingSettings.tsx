@@ -9,6 +9,7 @@ import { Popover, type UiAnchor } from "../../ui/Popover";
 import { Tooltip } from "../../ui/Tooltip";
 import { intl } from "../../ui/intl";
 import { watchPress } from "../../ui/pressRelease";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { rangeDrag } from "../../ui/rangeRelease";
 import type { Strings } from "../shared/i18n";
 import {
@@ -82,6 +83,17 @@ export function ReadingSettings({
     null,
   );
   const stopSizeScrub = useRef<() => void>(undefined);
+  const printFrame = useRef<{ view: Window; id: number } | null>(null);
+  const stopPrintVisibility = useRef<(() => void) | undefined>(undefined);
+
+  const cancelPendingPrint = () => {
+    if (printFrame.current) {
+      printFrame.current.view.cancelAnimationFrame?.(printFrame.current.id);
+      printFrame.current = null;
+    }
+    stopPrintVisibility.current?.();
+    stopPrintVisibility.current = undefined;
+  };
 
   const endSizeScrub = () => {
     stopSizeScrub.current?.();
@@ -92,7 +104,13 @@ export function ReadingSettings({
     if (active.target.hasPointerCapture?.(active.pointerId)) active.target.releasePointerCapture(active.pointerId);
   };
 
-  useEffect(() => endSizeScrub, []);
+  useEffect(
+    () => () => {
+      endSizeScrub();
+      cancelPendingPrint();
+    },
+    [],
+  );
 
   const stepFontSize = (delta: number) => {
     const next = Math.min(r.fontSize.max, Math.max(r.fontSize.min, values.fontSize + delta));
@@ -100,7 +118,7 @@ export function ReadingSettings({
   };
 
   const onSizeScrubStart = (event: PointerEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isPageHidden(event.currentTarget.ownerDocument)) return;
     event.preventDefault();
     endSizeScrub();
     const target = event.currentTarget;
@@ -114,6 +132,7 @@ export function ReadingSettings({
   };
 
   const onSizeScrubMove = (event: PointerEvent<HTMLElement>) => {
+    if (isPageHidden(event.currentTarget.ownerDocument)) return;
     const state = sizeScrub.current;
     if (!state || event.pointerId !== state.pointerId) return;
     const steps = Math.trunc((event.clientX - state.x) / FONT_SIZE_SCRUB_PX);
@@ -289,9 +308,22 @@ export function ReadingSettings({
               <Button
                 bare
                 className="md-reading-foot-btn md-print-button"
-                onClick={() => {
+                onClick={(event) => {
                   onOpenChange(false);
-                  requestAnimationFrame(() => onPrint());
+                  const doc = event.currentTarget.ownerDocument;
+                  if (isPageHidden(doc)) return;
+                  cancelPendingPrint();
+                  const view = doc.defaultView ?? window;
+                  stopPrintVisibility.current = onPageVisibilityChange((hidden) => {
+                    if (hidden) cancelPendingPrint();
+                  }, doc);
+                  const id = view.requestAnimationFrame(() => {
+                    printFrame.current = null;
+                    stopPrintVisibility.current?.();
+                    stopPrintVisibility.current = undefined;
+                    if (!isPageHidden(doc)) onPrint();
+                  });
+                  printFrame.current = { view, id };
                 }}
               >
                 <PrintIcon />
