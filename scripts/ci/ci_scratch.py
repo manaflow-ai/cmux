@@ -19,6 +19,9 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCRATCH_ENV = "CMUX_CI_SCRATCH"
 SCRATCH_DIRNAME = "cmux-ci-scratch"
@@ -35,7 +38,7 @@ def scratch_root(repo: Path | str | None = None) -> Path:
         return Path(tempfile.gettempdir())
     else:
         try:
-            out = subprocess.run(["git", "-C", str(repo or Path.cwd()), "rev-parse", "--path-format=absolute",
+            out = run_bounded(["git", "-C", str(repo or Path.cwd()), "rev-parse", "--path-format=absolute",
                                   "--git-common-dir"], capture_output=True, text=True, check=False, timeout=30)
         except (OSError, subprocess.SubprocessError):
             return Path(tempfile.gettempdir())
