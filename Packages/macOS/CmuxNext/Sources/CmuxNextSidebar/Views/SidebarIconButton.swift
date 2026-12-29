@@ -6,7 +6,29 @@ import QuartzCore
 /// Small borderless icon button with the shared chrome hover and pressed
 /// fills (`ChromeHover`, no blue).
 final class SidebarIconButton: ClickableButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     private(set) lazy var hover = ChromeHover(self, behindContent: true)
+    private var appliedTintKey: ColorKey?
+    var onApplyTint: (@MainActor () -> Void)?
     var onPress: (() -> Void)?
     /// A fixed glyph color for a button on a colored surface (the group
     /// header's ink); nil uses the secondary text color, primary on hover.
@@ -263,10 +285,17 @@ final class SidebarIconButton: ClickableButton {
         // isRound: a light round x on a card (Lawrence 2026-11-07, "the X sits in a heavy box").
         // Else the tab's ratio on its own side, one shape at every density (Lucas 2026-11-15).
         let half = min(bounds.width, bounds.height) / 2
-        layer?.cornerRadius = concentricRadius.map { min($0, half) } // radius-allow: isRound
+        let radius = concentricRadius.map { min($0, half) } // radius-allow: isRound
             ?? (isRound ? half : Metrics.buttonCornerRadius(proportionalTo: 2 * half))
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
         performWithTheme {
-            contentTintColor = tintOverride ?? (hover.state.hovering || hover.state.pressed ? Palette.textPrimary : Palette.textSecondary)
+            let tint = tintOverride ?? (hover.state.hovering || hover.state.pressed ? Palette.textPrimary : Palette.textSecondary)
+            let key = ColorKey(tint, in: effectiveAppearance)
+            if key == nil || appliedTintKey != key {
+                contentTintColor = tint
+                appliedTintKey = key
+                onApplyTint?()
+            }
         }
         // The theme's focus ring through the shared chrome (ChromeHover), only in the key window.
         let ring = takesKeyFocus && KeyWindowRepaint.showsFocus(self, focused: isKeyFocused)
@@ -276,8 +305,9 @@ final class SidebarIconButton: ClickableButton {
     }
 
     private func changeHover(_ change: (inout ChromeHover.State) -> Void) {
+        let previous = hover.state
         change(&hover.state)
-        needsDisplay = true
+        if hover.state != previous { needsDisplay = true }
     }
 
     /// A middle press is the row's, never the button's: it goes up the responder chain to the sidebar list, so a

@@ -9,6 +9,16 @@ import QuartzCore
 /// the elapsed clock crisp only while the card is playing and visible in a window. A drag or in-flight
 /// seek never snaps back on stale heartbeats; track changes reset immediately.
 final class SidebarNowPlayingScrubber: NSView {
+    private struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        @MainActor init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+    private struct ThemeKey: Equatable { let track, accent, text: ColorKey; let scale: CGFloat }
     private static let trackHitHeight: CGFloat = 12
     private static let barHeight: CGFloat = 3
     private static let thumbSide: CGFloat = 7
@@ -40,6 +50,8 @@ final class SidebarNowPlayingScrubber: NSView {
     private var hoverArea: NSTrackingArea?
     /// Pins Reduce Motion for this scrubber only (tests), instead of the process-wide override.
     var reduceMotionOverride: Bool?
+    private var appliedThemeKey: ThemeKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -116,18 +128,32 @@ final class SidebarNowPlayingScrubber: NSView {
                 seekWait.cancel()
             }
         }
-        isHidden = nowPlaying?.canSeek != true
+        let hidden = nowPlaying?.canSeek != true
+        if isHidden != hidden { isHidden = hidden }
         update()
         syncClock()
     }
 
     func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            track.backgroundColor = Palette.hoverFill.cgColor
-            fill.backgroundColor = Palette.accentFill.cgColor
-            thumb.backgroundColor = Palette.accentFill.cgColor
-            elapsedLabel.textColor = Palette.textSecondary
-            durationLabel.textColor = Palette.textSecondary
+            let trackColor = Palette.hoverFill, accentColor = Palette.accentFill, textColor = Palette.textSecondary
+            let key: ThemeKey? = if let tk = ColorKey(trackColor, in: effectiveAppearance),
+                                    let ak = ColorKey(accentColor, in: effectiveAppearance),
+                                    let tx = ColorKey(textColor, in: effectiveAppearance) {
+                ThemeKey(track: tk, accent: ak, text: tx, scale: scale)
+            } else { nil }
+            if let key, appliedThemeKey == key { return }
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let trackCG = trackColor.cgColor, accentCG = accentColor.cgColor
+                if track.backgroundColor != trackCG { track.backgroundColor = trackCG }
+                if fill.backgroundColor != accentCG { fill.backgroundColor = accentCG }
+                if thumb.backgroundColor != accentCG { thumb.backgroundColor = accentCG }
+            }
+            elapsedLabel.textColor = textColor
+            durationLabel.textColor = textColor
+            appliedThemeKey = key
+            onApplyColors?()
         }
     }
 
@@ -175,21 +201,31 @@ final class SidebarNowPlayingScrubber: NSView {
         syncClock()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); applyColors() }
+
     private func updateThumbVisibility() {
+        let hidden = !(isHovered || isDragging) || nowPlaying?.canSeek != true
+        guard thumb.isHidden != hidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        thumb.isHidden = !(isHovered || isDragging) || nowPlaying?.canSeek != true
+        thumb.isHidden = hidden
         CATransaction.commit()
     }
 
     private func refreshTimeLabels(at date: Date = Date()) {
         guard let nowPlaying, let duration = nowPlaying.duration, duration > 0 else {
-            elapsedLabel.stringValue = ""
-            durationLabel.stringValue = ""
+            if !elapsedLabel.stringValue.isEmpty { elapsedLabel.stringValue = "" }
+            if !durationLabel.stringValue.isEmpty { durationLabel.stringValue = "" }
             return
         }
-        elapsedLabel.stringValue = Self.formatTime(displayedPosition(at: date))
-        durationLabel.stringValue = Self.formatTime(duration)
+        let elapsed = Self.formatTime(displayedPosition(at: date))
+        let total = Self.formatTime(duration)
+        if elapsedLabel.stringValue != elapsed { elapsedLabel.stringValue = elapsed }
+        if durationLabel.stringValue != total { durationLabel.stringValue = total }
     }
 
     /// Runs a 1-second clock only while actively playing and visible in a window.
@@ -224,46 +260,51 @@ final class SidebarNowPlayingScrubber: NSView {
     }
 
     private func positionThumb(at fillWidth: CGFloat, trackWidth: CGFloat) {
-        let side = Self.thumbSide
-        let half = side / 2
+        let side = Self.thumbSide, half = side / 2
         let centerX = min(max(half, fillWidth), max(half, trackWidth - half))
-        let centerY = Self.trackHitHeight / 2
-        thumb.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-        thumb.cornerRadius = half // radius-allow: a circular scrubber thumb, not a button
-        thumb.position = CGPoint(x: centerX, y: centerY)
+        let boundsRect = CGRect(x: 0, y: 0, width: side, height: side)
+        if thumb.bounds != boundsRect { thumb.bounds = boundsRect }
+        if thumb.cornerRadius != half { thumb.cornerRadius = half } // radius-allow: a circular scrubber thumb, not a button
+        let pos = CGPoint(x: centerX, y: Self.trackHitHeight / 2)
+        if thumb.position != pos { thumb.position = pos }
     }
 
     /// Draws the played part for now and, when motion is allowed and it plays, lets it run to the end.
     private func update() {
         let now = Date()
-        elapsedLabel.font = Typography.cardBodyDigits
-        durationLabel.font = Typography.cardBodyDigits
-        let labelHeight = ceil(Typography.cardBodyDigits.boundingRectForFont.height)
-        let labelY = Self.trackHitHeight
+        let font = Typography.cardBodyDigits
+        if elapsedLabel.font != font { elapsedLabel.font = font }
+        if durationLabel.font != font { durationLabel.font = font }
+        let labelHeight = ceil(font.boundingRectForFont.height), labelY = Self.trackHitHeight
         let halfWidth = max(0, bounds.width / 2)
-        elapsedLabel.frame = NSRect(x: 0, y: labelY, width: halfWidth, height: labelHeight)
-        durationLabel.frame = NSRect(x: halfWidth, y: labelY, width: max(0, bounds.width - halfWidth), height: labelHeight)
+        let elapsedFrame = NSRect(x: 0, y: labelY, width: halfWidth, height: labelHeight)
+        let durationFrame = NSRect(x: halfWidth, y: labelY, width: max(0, bounds.width - halfWidth), height: labelHeight)
+        if elapsedLabel.frame != elapsedFrame { elapsedLabel.frame = elapsedFrame }
+        if durationLabel.frame != durationFrame { durationLabel.frame = durationFrame }
         refreshTimeLabels(at: now)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        fill.removeAnimation(forKey: Self.progressKey)
-        let bar = Self.barHeight, width = bounds.width
-        track.frame = NSRect(x: 0, y: (Self.trackHitHeight - bar) / 2, width: width, height: bar)
-        track.cornerRadius = bar / 2
-        fill.cornerRadius = bar / 2
+        if fill.animation(forKey: Self.progressKey) != nil { fill.removeAnimation(forKey: Self.progressKey) }
+        let bar = Self.barHeight, width = bounds.width, halfBar = bar / 2
+        let trackFrame = NSRect(x: 0, y: (Self.trackHitHeight - bar) / 2, width: width, height: bar)
+        if track.frame != trackFrame { track.frame = trackFrame }
+        if track.cornerRadius != halfBar { track.cornerRadius = halfBar }
+        if fill.cornerRadius != halfBar { fill.cornerRadius = halfBar }
         guard let nowPlaying, let duration = nowPlaying.duration, duration > 0 else {
-            fill.bounds = .zero
-            thumb.isHidden = true
+            if fill.bounds != .zero { fill.bounds = .zero }
+            if !thumb.isHidden { thumb.isHidden = true }
             return
         }
         let position = displayedPosition(at: now)
         let fillWidth = width * position / duration
-        fill.position = .zero
-        fill.bounds = CGRect(x: 0, y: 0, width: fillWidth, height: bar)
+        if fill.position != .zero { fill.position = .zero }
+        let fillBounds = CGRect(x: 0, y: 0, width: fillWidth, height: bar)
+        if fill.bounds != fillBounds { fill.bounds = fillBounds }
         positionThumb(at: fillWidth, trackWidth: width)
-        thumb.isHidden = !(isHovered || isDragging)
+        let hideThumb = !(isHovered || isDragging)
+        if thumb.isHidden != hideThumb { thumb.isHidden = hideThumb }
         guard !isDragging, nowPlaying.isPlaying, nowPlaying.rate > 0, window != nil, !isHiddenOrHasHiddenAncestor,
               width > 0, position < duration else { return }
         let remaining = (duration - position) / nowPlaying.rate

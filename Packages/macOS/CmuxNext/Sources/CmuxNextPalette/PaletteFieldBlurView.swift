@@ -12,6 +12,11 @@ import QuartzCore
 /// thread backdrop does): system materials and Liquid Glass lay their own tint over the card and blur far more (clear
 /// glass read as sigma 10 pt). Without those classes the rows only fade.
 final class PaletteFieldBlurView: NSView {
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let rendersTopDown: Bool
+    }
+
     /// The list's top mask, points down from the card's top to the rows' alpha there (Raycast, fitted per 4 pt band):
     /// 3 to 13 % under the field, then a straight ramp from 14 % at 48 pt to whole at 97 pt.
     static let rowFade: [CGPoint] = [
@@ -32,6 +37,9 @@ final class PaletteFieldBlurView: NSView {
     /// The blur's strength down the view (``blurStops``), on this view's layer: the blurred backdrop crossfades into
     /// the sharp rows, which reads as a blur that narrows.
     private let mask = CAGradientLayer()
+    private var appliedLayoutKey: LayoutKey?
+    var onApplyLayout: (@MainActor () -> Void)?
+    var onComputeLocations: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -52,15 +60,27 @@ final class PaletteFieldBlurView: NSView {
     override func layout() {
         super.layout()
         guard let layer else { return }
+        let rendersTopDown = ScrollEdgeFadeView.rendersTopDown(layer)
+        let key = LayoutKey(bounds: layer.bounds, rendersTopDown: rendersTopDown)
+        guard appliedLayoutKey != key else { return }
+        let heightChanged = appliedLayoutKey?.bounds.height != layer.bounds.height
         Motion.overlays.transaction(nil) {
-            backdrop?.frame = layer.bounds
-            mask.frame = layer.bounds
-            mask.locations = Self.blurStops.map { NSNumber(value: Double($0.x / max(layer.bounds.height, 1))) }
+            if let backdrop, backdrop.frame != layer.bounds { backdrop.frame = layer.bounds }
+            if mask.frame != layer.bounds { mask.frame = layer.bounds }
+            if heightChanged {
+                let denominator = max(layer.bounds.height, 1)
+                mask.locations = Self.blurStops.map { NSNumber(value: Double($0.x / denominator)) }
+                onComputeLocations?()
+            }
             // Gradient location 0 is the field's top on screen.
-            let top: CGFloat = ScrollEdgeFadeView.rendersTopDown(layer) ? 0 : 1
-            mask.startPoint = CGPoint(x: 0.5, y: top)
-            mask.endPoint = CGPoint(x: 0.5, y: 1 - top)
+            let top: CGFloat = rendersTopDown ? 0 : 1
+            let start = CGPoint(x: 0.5, y: top)
+            let end = CGPoint(x: 0.5, y: 1 - top)
+            if mask.startPoint != start { mask.startPoint = start }
+            if mask.endPoint != end { mask.endPoint = end }
         }
+        appliedLayoutKey = key
+        onApplyLayout?()
     }
 
     /// Shows while rows are under the field, hides at rest, on the same crossfade as the list's top fade.
