@@ -69,9 +69,18 @@ pub unsafe extern "C" fn tv_message(ptr: *mut u8, len: usize, cap: usize) -> u32
 pub unsafe extern "C" fn tv_advance(ptr: *mut u8, count: usize, cap: usize, other: f32) {
     // SAFETY: forwarded contract.
     let bytes = unsafe { take(ptr, count * 4, cap) };
-    let ascii: Vec<f32> =
-        bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-    STATE.with_borrow_mut(|state| state.advance = Advance::new(&ascii, other));
+    let mut ascii = [other; 95];
+    let mut n = 0usize;
+    for chunk in bytes.chunks_exact(4).take(95) {
+        if let [b0, b1, b2, b3] = *chunk
+            && let Some(slot) = ascii.get_mut(n)
+        {
+            *slot = f32::from_le_bytes([b0, b1, b2, b3]);
+            n = n.saturating_add(1);
+        }
+    }
+    let slice = ascii.get(..n).unwrap_or(&[]);
+    STATE.with_borrow_mut(|state| state.advance = Advance::new(slice, other));
 }
 
 /// The viewport, in CSS px.
