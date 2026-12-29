@@ -366,7 +366,7 @@ cmux_prism_git_sync() {
       if (
         cmux_prism_export_daemon_socket
         PRISM_STORE="$store" python3 -I - "$dest" "$common_git_dir" "$commit" "$store" "${preserves[@]}" <<'PY'
-import os, shutil, subprocess, sys, uuid
+import os, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 
 dest = Path(sys.argv[1]).resolve()
@@ -401,6 +401,35 @@ if len(cur_tree) != 64 and cur_head_sha:
         cur_tree = tbc.read_text(encoding="utf-8", errors="ignore").strip()
 if len(cur_tree) != 64:
     sys.exit(1)
+
+# Seed single tree-listing blob into prism-bench workspace's PRISM_CACHE/blobs if missing.
+_src_blob = store / cur_tree[:2] / cur_tree[2:]
+if _src_blob.is_file():
+    _pc = os.environ.get("PRISM_CACHE", "").strip()
+    if _pc:
+        _cdir = Path(_pc).expanduser()
+    elif os.environ.get("XDG_CACHE_HOME", "").strip():
+        _cdir = Path(os.environ["XDG_CACHE_HOME"].strip()).expanduser() / "prism"
+    else:
+        _cdir = Path(os.environ.get("HOME", str(Path.home()))).expanduser() / ".cache" / "prism"
+    _dst_dir = _cdir / "blobs" / cur_tree[:2]
+    _dst_blob = _dst_dir / cur_tree[2:]
+    if not _dst_blob.is_file():
+        try:
+            _dst_dir.mkdir(parents=True, exist_ok=True)
+            _fd, _tmp = tempfile.mkstemp(prefix=f".tmp-seed-{cur_tree[:12]}-", dir=str(_dst_dir))
+            os.close(_fd)
+            try:
+                shutil.copyfile(_src_blob, _tmp)
+                os.replace(_tmp, _dst_blob)
+            except BaseException:
+                try:
+                    os.unlink(_tmp)
+                except OSError:
+                    pass
+                raise
+        except OSError:
+            pass
 
 cmd = ["prism-bench", "workspace", str(common_gitdir), commit, str(dest), "--sync", "--preserve", ".git"]
 for p in preserves:
@@ -488,14 +517,18 @@ PY
 # Never activates in CI, on dirty working trees, or when stdin is piped/redirected.
 #
 # Usage:
-#   cmux_prism_ac_run --scope SCOPE [--repo REPO] [--extra KEY=VAL]... -- CMD [ARGS...]
+#   cmux_prism_ac_run --scope SCOPE [--repo REPO] [--input-path PATH]... [--extra KEY=VAL]... -- CMD [ARGS...]
+# When one or more --input-path values are given, the cache key hashes ONLY those
+# declared files/directories so unrelated dirty edits or commits still hit L1 AC.
 cmux_prism_ac_run() {
   local scope="" repo="."
   local -a extras=()
+  local -a input_paths=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --scope) scope="${2:?missing --scope}"; shift 2 ;;
       --repo) repo="${2:?missing --repo}"; shift 2 ;;
+      --input-path) input_paths+=("${2:?missing --input-path}"); shift 2 ;;
       --extra) extras+=("${2:?missing --extra}"); shift 2 ;;
       --) shift; break ;;
       *) echo "cmux_prism_ac_run: unknown option: $1" >&2; return 2 ;;
@@ -526,6 +559,10 @@ cmux_prism_ac_run() {
   if [[ ${#extras[@]} -gt 0 ]]; then
     extra_joined="$(printf '%s\n' "${extras[@]}")"
   fi
+  local input_paths_joined=""
+  if [[ ${#input_paths[@]} -gt 0 ]]; then
+    input_paths_joined="$(printf '%s\n' "${input_paths[@]}")"
+  fi
 
   # Pass script via -c (never a heredoc) so caller stdin is preserved untouched.
   local _py_ac
@@ -533,15 +570,19 @@ cmux_prism_ac_run() {
 import hashlib, http.client, json, os, platform, socket, stat, subprocess, sys, time
 from pathlib import Path
 
-sock, scope, repo_str, extra_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
-cmd = sys.argv[5:]
+sock, scope, repo_str, extra_raw, input_paths_raw = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+cmd = sys.argv[6:]
 repo = Path(repo_str).resolve()
 cwd = Path.cwd().resolve()
 
-# Bypass caching when stdin is a pipe/FIFO or non-empty regular file (stdin is not keyed).
+# Bypass caching when stdin is a pipe/FIFO/socket or non-empty regular file (stdin is not keyed).
 try:
     st0 = os.fstat(0)
-    has_piped_stdin = stat.S_ISFIFO(st0.st_mode) or (stat.S_ISREG(st0.st_mode) and st0.st_size > 0)
+    has_piped_stdin = (
+        stat.S_ISFIFO(st0.st_mode)
+        or stat.S_ISSOCK(st0.st_mode)
+        or (stat.S_ISREG(st0.st_mode) and st0.st_size > 0)
+    )
 except OSError:
     has_piped_stdin = False
 if has_piped_stdin:
@@ -551,28 +592,101 @@ def git(*args):
     p = subprocess.run(["git", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10, check=False)
     return p.stdout.strip() if p.returncode == 0 else None
 
-clean = git("status", "--porcelain", "--untracked-files=normal") == ""
-head = git("rev-parse", "HEAD") if clean else None
-tree = git("rev-parse", "HEAD^{tree}") if clean else None
-if not (clean and head and tree):
-    sys.exit(subprocess.run(cmd).returncode)
+def hash_scoped_inputs(raw_paths):
+    h = hashlib.sha256()
+    seen_files = 0
+    for spec in sorted(raw_paths):
+        p = Path(spec)
+        target = p if p.is_absolute() else (cwd / p)
+        h.update(f"spec:{spec}\0".encode("utf-8"))
+        if target.is_symlink():
+            try:
+                h.update(f"symlink:{os.readlink(target)}\0".encode("utf-8"))
+            except OSError:
+                return None
+        elif target.is_file():
+            try:
+                st = target.stat()
+                fh = hashlib.sha256()
+                with target.open("rb") as f:
+                    for chunk in iter(lambda: f.read(65536), b""):
+                        fh.update(chunk)
+                h.update(f"file:{st.st_mode & 0o777:o}:{fh.hexdigest()}\0".encode("utf-8"))
+                seen_files += 1
+            except OSError:
+                return None
+        elif target.is_dir():
+            for dirpath, dirnames, filenames in os.walk(target):
+                dirnames[:] = sorted(d for d in dirnames if d not in (".git", "__pycache__"))
+                for fname in sorted(filenames):
+                    if fname == ".DS_Store":
+                        continue
+                    fp = Path(dirpath) / fname
+                    rel = fp.relative_to(target).as_posix()
+                    seen_files += 1
+                    if seen_files > 4096:
+                        return None
+                    try:
+                        if fp.is_symlink():
+                            h.update(f"dlink:{rel}:{os.readlink(fp)}\0".encode("utf-8"))
+                        else:
+                            st = fp.stat()
+                            fh = hashlib.sha256()
+                            with fp.open("rb") as f:
+                                for chunk in iter(lambda: f.read(65536), b""):
+                                    fh.update(chunk)
+                            h.update(f"dfile:{rel}:{st.st_mode & 0o777:o}:{fh.hexdigest()}\0".encode("utf-8"))
+                    except OSError:
+                        return None
+        elif not target.exists():
+            h.update(b"absent\0")
+        else:
+            return None
+    return h.hexdigest()
 
 try:
     cwd_key = str(cwd.relative_to(repo))
 except ValueError:
     cwd_key = str(cwd)
 
-key_obj = {
-    "schema": "cmux-prism-ac-run/v1",
-    "scope": scope,
-    "head": head,
-    "tree": tree,
-    "cwd": cwd_key,
-    "cmd": cmd,
-    "extras": [x for x in extra_raw.splitlines() if x],
-    "system": platform.system(),
-    "machine": platform.machine(),
-}
+input_paths = [x for x in input_paths_raw.splitlines() if x]
+scoped_inputs_sha = None
+head = None
+tree = None
+if input_paths:
+    scoped_inputs_sha = hash_scoped_inputs(input_paths)
+    if not scoped_inputs_sha:
+        sys.exit(subprocess.run(cmd).returncode)
+    schema = "cmux-prism-ac-run/v2-scoped"
+    key_obj = {
+        "schema": schema,
+        "scope": scope,
+        "inputs_sha256": scoped_inputs_sha,
+        "cwd": cwd_key,
+        "cmd": cmd,
+        "extras": [x for x in extra_raw.splitlines() if x],
+        "system": platform.system(),
+        "machine": platform.machine(),
+    }
+else:
+    clean = git("status", "--porcelain", "--untracked-files=normal") == ""
+    head = git("rev-parse", "HEAD") if clean else None
+    tree = git("rev-parse", "HEAD^{tree}") if clean else None
+    if not (clean and head and tree):
+        sys.exit(subprocess.run(cmd).returncode)
+    schema = "cmux-prism-ac-run/v1"
+    key_obj = {
+        "schema": schema,
+        "scope": scope,
+        "head": head,
+        "tree": tree,
+        "cwd": cwd_key,
+        "cmd": cmd,
+        "extras": [x for x in extra_raw.splitlines() if x],
+        "system": platform.system(),
+        "machine": platform.machine(),
+    }
+
 digest = hashlib.sha256(json.dumps(key_obj, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 ac_path = f"/v1/ac/{scope}/{digest}"
 
@@ -596,13 +710,16 @@ try:
         c.close()
     if r.status == 200:
         data = json.loads(raw.decode("utf-8"))
-        if (
+        matched = (
             isinstance(data, dict)
-            and data.get("schema") == "cmux-prism-ac-run/v1"
+            and data.get("schema") == schema
             and data.get("status") == "passed"
-            and data.get("head") == head
-            and data.get("tree") == tree
-        ):
+            and (
+                (scoped_inputs_sha is not None and data.get("inputs_sha256") == scoped_inputs_sha)
+                or (scoped_inputs_sha is None and data.get("head") == head and data.get("tree") == tree)
+            )
+        )
+        if matched:
             out = data.get("stdout") or ""
             if out:
                 sys.stdout.write(out)
@@ -621,19 +738,28 @@ if proc.stderr:
     sys.stderr.write(proc.stderr)
 
 if proc.returncode == 0:
-    if (
-        git("status", "--porcelain", "--untracked-files=normal") == ""
-        and git("rev-parse", "HEAD") == head
-        and git("rev-parse", "HEAD^{tree}") == tree
-    ):
-        payload = json.dumps({
-            "schema": "cmux-prism-ac-run/v1",
+    stable = (
+        (scoped_inputs_sha is not None and hash_scoped_inputs(input_paths) == scoped_inputs_sha)
+        or (
+            scoped_inputs_sha is None
+            and git("status", "--porcelain", "--untracked-files=normal") == ""
+            and git("rev-parse", "HEAD") == head
+            and git("rev-parse", "HEAD^{tree}") == tree
+        )
+    )
+    if stable:
+        entry = {
+            "schema": schema,
             "status": "passed",
-            "head": head,
-            "tree": tree,
             "elapsed_s": elapsed,
             "stdout": proc.stdout[:262144],
-        }, separators=(",", ":")).encode("utf-8")
+        }
+        if scoped_inputs_sha is not None:
+            entry["inputs_sha256"] = scoped_inputs_sha
+        else:
+            entry["head"] = head
+            entry["tree"] = tree
+        payload = json.dumps(entry, separators=(",", ":")).encode("utf-8")
         try:
             c = _UnixConn(sock)
             try:
@@ -649,5 +775,5 @@ if proc.returncode == 0:
 
 sys.exit(proc.returncode)
 '
-  python3 -I -c "$_py_ac" "$sock" "$scope" "$repo" "$extra_joined" "$@"
+  python3 -I -c "$_py_ac" "$sock" "$scope" "$repo" "$extra_joined" "$input_paths_joined" "$@"
 }
