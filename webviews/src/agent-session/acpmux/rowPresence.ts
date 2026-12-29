@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import { isAgentMotionOff } from "../shared/motion";
 import { MOTION_MS } from "../../motion/scale.generated";
 import { motionToken } from "../../ui/motion/motionTokens";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long a leaving row stays in the list: the menu row motion's length (`--agent-motion-move`,
 /// cmux-motion standard), read from the page when it can be.
@@ -184,22 +185,58 @@ export function useRowPresence(
   const moving = current.entering.size > 0 || current.leaving.size > 0 || current.swapped.size > 0;
   useEffect(() => {
     if (!moving) return;
-    const timer = setTimeout(
-      () =>
-        setState((previous) =>
-          previous.key === key
-            ? {
-                ...previous,
-                rows: previous.rows.filter((value) => !previous.leaving.has(value)),
-                entering: EMPTY_SET,
-                leaving: EMPTY_SET,
-                swapped: EMPTY_SET,
-              }
-            : previous,
-        ),
-      leaveMs(),
-    );
-    return () => clearTimeout(timer);
+    const startNow = Date.now();
+    const dueAt = startNow + leaveMs();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const clearTimer = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+    };
+    let unsubscribe: () => void = () => {};
+    const cleanup = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimer();
+      unsubscribe();
+    };
+    const settle = () => {
+      cleanup();
+      setState((previous) =>
+        previous.key === key
+          ? {
+              ...previous,
+              rows: previous.rows.filter((value) => !previous.leaving.has(value)),
+              entering: EMPTY_SET,
+              leaving: EMPTY_SET,
+              swapped: EMPTY_SET,
+            }
+          : previous,
+      );
+    };
+    const arm = (now: number) => {
+      if (stopped || isPageHidden()) return;
+      clearTimer();
+      const remaining = Math.max(0, dueAt - now);
+      // timeout: finish menu row enter/leave/swap presence motion
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (stopped) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        settle();
+      }, remaining);
+    };
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (stopped) return;
+      if (hidden) clearTimer();
+      else arm(Date.now());
+    });
+    arm(startNow);
+    return cleanup;
   }, [moving, key]);
   return {
     rows: current.rows,

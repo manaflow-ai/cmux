@@ -32,8 +32,21 @@ export function tailnetView(state: TailnetState): TailnetView {
     case "needs_machine_auth":
       return { kind: "approval" };
     case "running": {
-      const ip = state.ips?.find((address) => !address.includes(":")) ?? state.ips?.[0];
-      return { kind: "signedIn", address: [state.dns_name, ip].filter(Boolean).join(" · ") };
+      const ips = state.ips;
+      let ip: string | undefined;
+      if (ips && ips.length > 0) {
+        for (let i = 0; i < ips.length; i += 1) {
+          const candidate = ips[i]!;
+          if (!candidate.includes(":")) {
+            ip = candidate;
+            break;
+          }
+        }
+        if (ip === undefined) ip = ips[0];
+      }
+      const dns = state.dns_name;
+      const address = dns && ip ? `${dns} · ${ip}` : dns || ip || "";
+      return { kind: "signedIn", address };
     }
     case "error":
       return { kind: "error", message: state.error ?? "" };
