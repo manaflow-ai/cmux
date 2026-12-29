@@ -102,7 +102,7 @@ impl PlacementWatch {
 
     /// Wait until the scope is populated, at most `timeout`.
     pub fn wait(mut self, timeout: Duration) -> Result<(), PlacementMiss> {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout).unwrap_or_else(Instant::now);
         let mut buffer = [0u8; 4096];
         loop {
             // Re-read the state after every wake; event order is not trusted.

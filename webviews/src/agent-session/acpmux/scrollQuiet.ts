@@ -11,6 +11,8 @@
 // (a BroadcastChannel); a page that hears it draws another chat's change once no wheel has moved
 // for `SCROLL_QUIET_MS`, in one snapshot. The page's own chat still draws at once.
 
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 /// How long after the last wheel a scroll counts as resting.
 export const SCROLL_QUIET_MS = 250;
 /// The longest a held change waits, however long the scroll goes on: the lists are never staler.
@@ -41,23 +43,63 @@ type Channel = Pick<BroadcastChannel, "postMessage" | "close"> & {
   onmessage: ((event: MessageEvent) => void) | null;
 };
 
-export function createScrollQuiet(clock: Clock = realClock, channel: Channel | undefined = openChannel()): ScrollQuiet {
+export function createScrollQuiet(
+  clock: Clock = realClock,
+  channel: Channel | undefined = openChannel(),
+  doc: Document | null | undefined = clock === realClock && typeof document !== "undefined" ? document : undefined,
+): ScrollQuiet {
   let restAt = -Infinity;
   let announcedAt = -Infinity;
   const waits = new Set<{ run: () => void; since: number }>();
   let timer: unknown;
   let armedFor = Number.POSITIVE_INFINITY;
-  const arm = () => {
-    if (waits.size === 0) {
-      if (timer !== undefined) clock.clear(timer);
+  let disposed = false;
+  let unsubscribeVisibility: (() => void) | undefined;
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clock.clear(timer);
       timer = undefined;
-      armedFor = Number.POSITIVE_INFINITY;
+    }
+    armedFor = Number.POSITIVE_INFINITY;
+  };
+  const detachVisibility = () => {
+    if (unsubscribeVisibility) {
+      unsubscribeVisibility();
+      unsubscribeVisibility = undefined;
+    }
+  };
+  const ensureVisibility = () => {
+    if (!doc || disposed || unsubscribeVisibility) return;
+    unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+      if (disposed) return;
+      if (hidden) {
+        clearTimer();
+      } else if (waits.size > 0) {
+        if (clock.now() >= earliestDue()) fire();
+        else arm();
+      } else {
+        detachVisibility();
+      }
+    }, doc);
+  };
+  const earliestDue = (): number => {
+    let due = restAt;
+    for (const wait of waits) due = Math.min(due, wait.since + SCROLL_HOLD_MAX_MS);
+    return due;
+  };
+  const arm = () => {
+    if (disposed || waits.size === 0) {
+      clearTimer();
+      detachVisibility();
+      return;
+    }
+    ensureVisibility();
+    if (doc && isPageHidden(doc)) {
+      clearTimer();
       return;
     }
     const now = clock.now();
-    let due = restAt;
-    for (const wait of waits) due = Math.min(due, wait.since + SCROLL_HOLD_MAX_MS);
-    const target = Math.max(now, due);
+    const target = Math.max(now, earliestDue());
     // Trailing deadline: keep an already-armed timer when the deadline only moved later;
     // when it wakes early, `fire()` re-arms once for the remainder instead of churning per wheel tick.
     if (timer !== undefined && armedFor <= target) return;
@@ -68,11 +110,25 @@ export function createScrollQuiet(clock: Clock = realClock, channel: Channel | u
   function fire(): void {
     timer = undefined;
     armedFor = Number.POSITIVE_INFINITY;
+    if (disposed || waits.size === 0) {
+      detachVisibility();
+      return;
+    }
     const now = clock.now();
-    const due = [...waits].filter((wait) => now >= restAt || now >= wait.since + SCROLL_HOLD_MAX_MS);
-    for (const wait of due) waits.delete(wait);
+    let due: { run: () => void; since: number }[] | undefined;
+    for (const wait of waits) {
+      if (now >= restAt || now >= wait.since + SCROLL_HOLD_MAX_MS) {
+        if (!due) due = [];
+        due.push(wait);
+      }
+    }
+    if (due) {
+      for (let i = 0; i < due.length; i += 1) waits.delete(due[i]!);
+    }
     arm();
-    for (const wait of due) wait.run();
+    if (due) {
+      for (let i = 0; i < due.length; i += 1) due[i]!.run();
+    }
   }
   const heard = () => {
     restAt = Math.max(restAt, clock.now() + SCROLL_QUIET_MS);
@@ -101,8 +157,11 @@ export function createScrollQuiet(clock: Clock = realClock, channel: Channel | u
       };
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      detachVisibility();
       waits.clear();
-      arm();
+      clearTimer();
       if (channel) {
         channel.onmessage = null;
         channel.close();

@@ -156,9 +156,9 @@ const MESSAGE_MAX: usize = 1024;
 pub fn clip(text: &str, max: usize) -> String {
     let mut end = text.len().min(max);
     while !text.is_char_boundary(end) {
-        end -= 1;
+        end = end.saturating_sub(1);
     }
-    text[..end].to_owned()
+    text.get(..end).unwrap_or_default().to_owned()
 }
 
 /// Apply the unsend to every delivery of `message_id` (or `recipient`'s)

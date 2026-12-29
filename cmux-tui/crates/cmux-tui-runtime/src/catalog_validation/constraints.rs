@@ -1,5 +1,5 @@
 use super::mouse::{validate_browser_mouse, validate_terminal_mouse};
-use super::{invalid_value, operation_name, parse_name_update_fields, validation_error};
+use super::{invalid_value, parse_name_update_fields, validation_error};
 use crate::resource::{ResourceError, ResourceOperation};
 use serde_json::{Map, Value, json};
 
@@ -59,7 +59,7 @@ pub fn validate_operation_constraints(
         && fields.contains_key("shell")
     {
         return Err(invalid_value(
-            &format!("{}.shell", operation_name(operation)),
+            &format!("{}.shell", operation.wire_name()),
             "argv and shell are exclusive",
         ));
     }
@@ -76,7 +76,7 @@ pub fn validate_operation_constraints(
         && argv.first().and_then(Value::as_str).is_none_or(str::is_empty)
     {
         return Err(invalid_value(
-            &format!("{}.argv[0]", operation_name(operation)),
+            &format!("{}.argv[0]", operation.wire_name()),
             "argv[0] must be non-empty",
         ));
     }
@@ -103,7 +103,7 @@ pub fn validate_operation_constraints(
         if fields.contains_key(first) != fields.contains_key(second) {
             return Err(validation_error(
                 "paired size parameters must be sent together",
-                json!({"operation":operation_name(operation),"parameters":[first,second]}),
+                json!({"operation":operation.wire_name(),"parameters":[first,second]}),
             ));
         }
     }
@@ -133,7 +133,7 @@ pub fn validate_operation_constraints(
         {
             return Err(validation_error(
                 "journal cursor and start are mutually exclusive",
-                json!({"operation":operation_name(operation),"parameters":["cursor","start"]}),
+                json!({"operation":operation.wire_name(),"parameters":["cursor","start"]}),
             ));
         }
         ResourceOperation::PaneSplitRatioSet | ResourceOperation::PaneSplit => {
@@ -141,7 +141,7 @@ pub fn validate_operation_constraints(
                 && !(0.0 < ratio && ratio < 1.0)
             {
                 return Err(invalid_value(
-                    &format!("{}.ratio", operation_name(operation)),
+                    &format!("{}.ratio", operation.wire_name()),
                     "ratio must be greater than zero and less than one",
                 ));
             }
@@ -163,7 +163,7 @@ pub fn require_any(
     } else {
         Err(validation_error(
             "at least one update parameter is required",
-            json!({"operation":operation_name(operation),"parameters":names}),
+            json!({"operation":operation.wire_name(),"parameters":names}),
         ))
     }
 }

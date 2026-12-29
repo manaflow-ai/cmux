@@ -5,6 +5,7 @@
 import { Plugin, PluginKey, type EditorState } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 const pointerKey = new PluginKey<boolean>("cmuxMarkdownPointerSelect");
 
@@ -41,14 +42,32 @@ export const pointerSelectPlugin = $prose(
         },
       },
       view(view) {
-        const window = view.dom.ownerDocument.defaultView;
+        const doc = view.dom.ownerDocument;
+        const win = doc.defaultView;
         const release = () => set(view, false);
-        window?.addEventListener("mouseup", release, true);
-        window?.addEventListener("blur", release);
+        let attached = false;
+        const attach = () => {
+          if (!win || attached) return;
+          attached = true;
+          win.addEventListener("mouseup", release, true);
+          win.addEventListener("blur", release);
+        };
+        const detach = () => {
+          release();
+          if (!win || !attached) return;
+          attached = false;
+          win.removeEventListener("mouseup", release, true);
+          win.removeEventListener("blur", release);
+        };
+        if (!isPageHidden(doc)) attach();
+        const unsubscribe = onPageVisibilityChange((hidden) => {
+          if (hidden) detach();
+          else attach();
+        }, doc);
         return {
           destroy() {
-            window?.removeEventListener("mouseup", release, true);
-            window?.removeEventListener("blur", release);
+            unsubscribe();
+            detach();
           },
         };
       },

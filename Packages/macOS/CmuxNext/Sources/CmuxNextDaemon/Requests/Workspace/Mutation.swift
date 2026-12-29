@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import Foundation
 
 /// Exactly-once envelope. Reuse the same `mutationID` for every retry of one
@@ -37,11 +38,7 @@ struct MutationFields: Encodable {
 
 /// Absent / `null` / value, for fields where the daemon treats an absent
 /// field as unchanged and `null` as clear.
-public enum FieldUpdate<Value: Encodable & Sendable & Hashable>: Sendable, Hashable {
-    case unchanged
-    case clear
-    case set(Value)
-}
+public typealias FieldUpdate = CmuxNextCompat.FieldUpdate
 
 extension KeyedEncodingContainer {
     mutating func encode<V>(_ update: FieldUpdate<V>, forKey key: Key) throws {

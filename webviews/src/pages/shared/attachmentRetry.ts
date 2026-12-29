@@ -3,6 +3,7 @@
 // screenshots, or whatever, or any sort of attachment when it fails, like you can't simply just do
 // nothing about it"). Most failures are a moment's: the socket reconnecting, a session switch, the
 // daemon busy. The tries stop after the last wait; what fails then shows Retry, never nothing.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// The waits before each try again, in ms: three more tries, about nine seconds in all. Tests set
 /// shorter ones.
@@ -37,14 +38,59 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
       reject(new DOMException("cancelled", "AbortError"));
       return;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const nowAt = Date.now();
+    const dueAt = nowAt + ms;
+
+    const cleanup = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      stopVisibility();
+      signal?.removeEventListener("abort", aborted);
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
     const aborted = () => {
-      clearTimeout(timer);
+      if (settled) return;
+      settled = true;
+      cleanup();
       reject(new DOMException("cancelled", "AbortError"));
     };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", aborted);
-      resolve();
-    }, ms);
+    const arm = (delay: number) => {
+      if (settled || timer !== undefined) return;
+      // timeout: backoff delay before retrying failed attachment read/upload while page is visible
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (settled || isPageHidden()) return;
+        const remaining = dueAt - Date.now();
+        if (remaining > 0) {
+          arm(remaining);
+          return;
+        }
+        finish();
+      }, delay);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (settled) return;
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      const remaining = dueAt - Date.now();
+      if (remaining > 0) arm(remaining);
+      else finish();
+    });
     signal?.addEventListener("abort", aborted, { once: true });
+    if (!isPageHidden()) arm(ms);
   });
 }

@@ -3,7 +3,7 @@ use super::{
     MAX_ORIGINS_BYTES, PAGE_BYTES, SEEK_BYTES, SnapshotMeta, TRAILER_BYTES,
     kin_table::{self, Builder as KinTableBuilder},
 };
-use crate::index::{IndexRecord, SortKey, Summary, SummaryIndex, codec, is_corrupt_snapshot_row};
+use crate::index::{SortKey, Summary, SummaryIndex, codec, is_corrupt_snapshot_row};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -126,17 +126,18 @@ impl SortedSnapshot {
         }
         let mut origin_ids = std::collections::HashSet::new();
         for origin in &origins {
-            if origin.id == "local" || origin.seq > seq || !origin_ids.insert(origin.id.clone()) {
+            if origin.id == "local" || origin.seq > seq || !origin_ids.insert(origin.id.as_str()) {
                 return Err(codec::invalid("snapshot origin record"));
             }
         }
         let mut origin_bytes = Vec::new();
         for origin in &origins {
-            let encoded = codec::encode_origin(origin.seq, origin)?;
-            if encoded.len() > 1024 || origin_bytes.len() + encoded.len() > 256 * 1024 {
+            let before = origin_bytes.len();
+            codec::encode_origin_into(origin.seq, origin, &mut origin_bytes)?;
+            let encoded_len = origin_bytes.len().saturating_sub(before);
+            if encoded_len > 1024 || origin_bytes.len() > 256 * 1024 {
                 return Err(codec::invalid("snapshot origins too large"));
             }
-            origin_bytes.extend_from_slice(&encoded);
         }
         let mut marked = std::collections::HashSet::new();
         for mark in &marks {
@@ -147,7 +148,7 @@ impl SortedSnapshot {
             {
                 return Err(codec::invalid("snapshot mark record"));
             }
-            origin_bytes.extend(codec::encode_mark(mark)?);
+            codec::encode_mark_into(mark, &mut origin_bytes)?;
         }
         if origin_bytes.len() as u64 > MAX_ORIGINS_BYTES {
             return Err(codec::invalid("snapshot origins too large"));
@@ -162,8 +163,8 @@ impl SortedSnapshot {
         let mut directory = BufWriter::new(File::create(&directory_path)?);
         writer.write_all(&[0; HEADER_BYTES])?;
         let mut offset = HEADER_BYTES as u64;
-        let mut count = 0;
-        let mut directory_bytes = 0;
+        let mut count: u64 = 0;
+        let mut directory_bytes: usize = 0;
         let mut last_checkpoint: Option<(u64, u64)> = None;
         let mut last_len = 0;
         let mut previous = None;
@@ -185,6 +186,7 @@ impl SortedSnapshot {
                     }
                 }
             });
+        let mut record_buf = Vec::with_capacity(512);
         for row in rows {
             let row = match row {
                 Ok(row) => row,
@@ -195,15 +197,15 @@ impl SortedSnapshot {
             if previous.as_ref().is_some_and(|previous| previous >= &key) {
                 return Err(codec::invalid("unsorted snapshot input"));
             }
-            let record = IndexRecord {
+            record_buf.clear();
+            codec::encode_row_into(
                 seq,
-                origin: row.origin.clone(),
-                chat_id: row.chat_id.clone(),
-                summary: row.as_ref().clone(),
-                gone: false,
-            };
-            let bytes = codec::encode(&record)?;
-            let len = bytes.len() + TRAILER_BYTES;
+                &row.origin,
+                &row.chat_id,
+                Some(row.as_ref()),
+                &mut record_buf,
+            )?;
+            let len = record_buf.len().saturating_add(TRAILER_BYTES);
             if let Some(builder) = table.as_mut()
                 && let Err(error) = builder.push(&row, offset, len)
             {
@@ -212,36 +214,37 @@ impl SortedSnapshot {
             }
             last_len = len;
             if last_checkpoint.is_none_or(|(start, ordinal)| {
-                count - ordinal == 256 || offset + len as u64 - start > SEEK_BYTES as u64
+                count.saturating_sub(ordinal) == 256
+                    || offset.saturating_add(len as u64).saturating_sub(start) > SEEK_BYTES as u64
             }) {
-                let checkpoint =
-                    Checkpoint { key: key.clone(), offset, ordinal: count, first_len: len };
-                directory.write_all(&checkpoint.encode()?)?;
-                directory_bytes += CHECKPOINT_BYTES;
+                let encoded = Checkpoint::encode_parts(&key, offset, count, len)?;
+                directory.write_all(&encoded)?;
+                directory_bytes = directory_bytes.saturating_add(CHECKPOINT_BYTES);
                 last_checkpoint = Some((offset, count));
             }
             if first_lengths.len() < FIRST_ROWS {
                 first_lengths.push(u16::try_from(len).map_err(io::Error::other)?);
             }
-            writer.write_all(&bytes)?;
-            writer.write_all(&(bytes.len() as u32).to_le_bytes())?;
-            offset += len as u64;
-            count += 1;
+            let record_len_u32 = u32::try_from(record_buf.len()).map_err(io::Error::other)?;
+            writer.write_all(&record_buf)?;
+            writer.write_all(&record_len_u32.to_le_bytes())?;
+            offset = offset.saturating_add(len as u64);
+            count = count.saturating_add(1);
             previous = Some(key);
         }
         // One terminal entry makes a seek at/beyond the final key constant
         // work even when the last regular sparse block is nearly full.
         if let Some(key) = previous
-            && last_checkpoint.is_some_and(|(_, ordinal)| ordinal + 1 < count)
+            && last_checkpoint.is_some_and(|(_, ordinal)| ordinal.saturating_add(1) < count)
         {
-            let terminal = Checkpoint {
-                key,
-                offset: offset - last_len as u64,
-                ordinal: count - 1,
-                first_len: last_len,
-            };
-            directory.write_all(&terminal.encode()?)?;
-            directory_bytes += CHECKPOINT_BYTES;
+            let encoded = Checkpoint::encode_parts(
+                &key,
+                offset.saturating_sub(last_len as u64),
+                count.saturating_sub(1),
+                last_len,
+            )?;
+            directory.write_all(&encoded)?;
+            directory_bytes = directory_bytes.saturating_add(CHECKPOINT_BYTES);
         }
         let origins_offset = offset;
         if !origin_bytes.is_empty() {

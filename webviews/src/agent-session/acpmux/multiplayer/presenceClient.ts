@@ -25,6 +25,7 @@ export const STOP_RETRIES = 3;
 type Send = (method: "_acpmux/typing", params: { sessionId: string; on: boolean }) => Promise<unknown> | void;
 
 const rateLimited = (error: unknown) => (error as { reason?: unknown } | null)?.reason === "typing.rate_limited";
+const NON_WHITESPACE_RE = /\S/;
 const EMPTY_PRESENCE: ChatPresence = Object.freeze({
   viewing: Object.freeze([]) as unknown as ChatPresence["viewing"],
   typing: Object.freeze([]) as unknown as ChatPresence["typing"],
@@ -59,6 +60,8 @@ export class PresenceClient {
   private typingOn = false;
   private sentAt = 0;
   private idle: ReturnType<typeof setTimeout> | undefined;
+  private idleDueAt = 0;
+  private idleArmedFor = Number.POSITIVE_INFINITY;
   private stopRetry: ReturnType<typeof setTimeout> | undefined;
   /// Bumped when the pane leaves a chat: a stop still out for it is not sent again after.
   private attachment = 0;
@@ -117,10 +120,30 @@ export class PresenceClient {
   /// The composer's text changed: typing while it holds text, stopped when it is empty. `shown` is
   /// the chat whose composer it is: a keystroke in the chat still on screen while the next one's
   /// attach lands says nothing to the next one.
+  private readonly onIdle = (): void => {
+    this.idle = undefined;
+    this.idleArmedFor = Number.POSITIVE_INFINITY;
+    if (!this.typingOn) return;
+    const wallNow = Date.now();
+    const left = this.idleDueAt - wallNow;
+    if (left > 0) {
+      this.armIdle(left, wallNow);
+      return;
+    }
+    this.stopTyping();
+  };
+
+  private armIdle(delayMs: number, wallNow: number): void {
+    const wait = Math.max(0, delayMs);
+    this.idleArmedFor = wallNow + wait;
+    // timeout: multiplayer typing idle cutoff; coalesced with trailing deadline per keystroke.
+    this.idle = setTimeout(this.onIdle, wait);
+  }
+
   typed(text: string, shown?: string): void {
     if (!this.supported || !this.sessionId) return;
     if (shown !== undefined && shown !== this.sessionId) return;
-    if (!text.trim()) return this.stopTyping();
+    if (!NON_WHITESPACE_RE.test(text)) return this.stopTyping();
     const now = this.now();
     if (!this.typingOn || now - this.sentAt >= TYPING_REFRESH_MS) {
       this.typingOn = true;
@@ -132,14 +155,20 @@ export class PresenceClient {
         if (rateLimited(error) && this.sessionId === sessionId && this.sentAt === now) this.sentAt = -Infinity;
       });
     }
-    if (this.idle) clearTimeout(this.idle);
-    this.idle = setTimeout(() => this.stopTyping(), TYPING_IDLE_MS);
+    // Trailing deadline: avoid clearTimeout+setTimeout+closure churn on every keystroke.
+    const wallNow = Date.now();
+    this.idleDueAt = wallNow + TYPING_IDLE_MS;
+    if (this.idle !== undefined && this.idleArmedFor <= this.idleDueAt) return;
+    if (this.idle !== undefined) clearTimeout(this.idle);
+    this.armIdle(TYPING_IDLE_MS, wallNow);
   }
 
   /// A prompt went, or the chat closes: this pane is no longer typing.
   stopTyping(): void {
-    if (this.idle) clearTimeout(this.idle);
+    if (this.idle !== undefined) clearTimeout(this.idle);
     this.idle = undefined;
+    this.idleDueAt = 0;
+    this.idleArmedFor = Number.POSITIVE_INFINITY;
     if (!this.typingOn) return;
     this.typingOn = false;
     if (this.sessionId) this.sendStop(this.sessionId, 0);

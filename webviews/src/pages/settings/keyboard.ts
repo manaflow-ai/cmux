@@ -17,6 +17,7 @@ import {
 } from "../../ui/keyStyle";
 import { LIST_KEYS_PENDING_MS, MODIFIER_KEYS } from "../../ui/useListKeys";
 import { focusRoute } from "../../ui/focusRoute";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 export type KeyboardActions = {
   back(): void;
   forward(): void;
@@ -32,6 +33,7 @@ const rowSelector = "[data-row-key]:not([data-filtered]), [data-action-row]";
 // A hidden form mirror (aria-hidden) or an inert Reset is never a focus target.
 const controlSelector =
   ":is(button, input, select, textarea):not(:disabled):not([aria-hidden='true']):not([inert]):not([inert] *)";
+const NON_TEXT_INPUT_TYPES = new Set(["checkbox", "radio", "range", "color", "button"]);
 
 export function focusSearch(doc: Document): void {
   focusSearchField(doc, "[data-settings-search]");
@@ -57,7 +59,7 @@ export function revealRow(row: HTMLElement | null): void {
 function isTextField(element: Element): boolean {
   if (element instanceof element.ownerDocument.defaultView!.HTMLTextAreaElement) return true;
   if (!(element instanceof element.ownerDocument.defaultView!.HTMLInputElement)) return false;
-  return !["checkbox", "radio", "range", "color", "button"].includes(element.type);
+  return !NON_TEXT_INPUT_TYPES.has(element.type);
 }
 
 /// The rows Up and Down step through, in order. Rows a narrower query filtered out, and rows of a
@@ -82,34 +84,85 @@ export function focusFirstRow(doc: Document): boolean {
 /// The rows' `app.keyStyle` keys (the page's rows, through configureKeyStyle in SettingsApp):
 /// Vim's j/k, gg/G and l and Emacs' alike step, reach the ends and open a row as Up, Down and
 /// Return do; / and Ctrl-S go to the search field. The search field's own keys are SearchField's.
-function rowStyleKeys(): (event: KeyboardEvent) => ListOutcome {
+function rowStyleKeys(doc: Document): {
+  feed(event: KeyboardEvent): ListOutcome;
+  pause(): void;
+  resume(): void;
+  dispose(): void;
+} {
   let settings: KeyStyleSettings | undefined;
   let keys: ListKeys | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return (event) => {
-    const current = keyStyleSnapshot();
-    if (current !== settings || !keys) {
-      settings = current;
-      keys = createListKeys(current.keyStyle, current.shortcutLayout);
+  let dueAt: number | undefined;
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
     }
-    if (event.defaultPrevented || event.isComposing || MODIFIER_KEYS.has(event.key)) return "pass";
-    clearTimeout(timer);
-    const outcome = keys.feed(keyEventFromDom(event), false);
-    if (outcome === "pending") timer = setTimeout(() => keys?.reset(), LIST_KEYS_PENDING_MS);
-    return outcome;
+  };
+  const arm = (now: number) => {
+    if (dueAt === undefined || timer !== undefined || isPageHidden(doc)) return;
+    const left = dueAt - now;
+    if (left <= 0) {
+      dueAt = undefined;
+      keys?.reset();
+      return;
+    }
+    // timeout: reset pending Vim/Emacs row key chord after grace; hibernates while hidden.
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (dueAt === undefined) return;
+      const nowAt = Date.now();
+      if (dueAt - nowAt > 0) {
+        arm(nowAt);
+        return;
+      }
+      dueAt = undefined;
+      keys?.reset();
+    }, left);
+  };
+  return {
+    feed(event) {
+      const current = keyStyleSnapshot();
+      if (current !== settings || !keys) {
+        settings = current;
+        keys = createListKeys(current.keyStyle, current.shortcutLayout);
+      }
+      if (event.defaultPrevented || event.isComposing || MODIFIER_KEYS.has(event.key)) return "pass";
+      clearTimer();
+      dueAt = undefined;
+      const outcome = keys.feed(keyEventFromDom(event), false);
+      if (outcome === "pending") {
+        const start = Date.now();
+        dueAt = start + LIST_KEYS_PENDING_MS;
+        arm(start);
+      }
+      return outcome;
+    },
+    pause() {
+      clearTimer();
+    },
+    resume() {
+      if (dueAt !== undefined) arm(Date.now());
+    },
+    dispose() {
+      clearTimer();
+      dueAt = undefined;
+      keys?.reset();
+    },
   };
 }
 
 export function installKeyboard(root: HTMLElement, actions: KeyboardActions): () => void {
   const doc = root.ownerDocument;
-  const styleKeys = rowStyleKeys();
+  const styleKeys = rowStyleKeys(doc);
   const onKeyDown = (event: KeyboardEvent) => {
     const target = event.target instanceof doc.defaultView!.Element ? event.target : doc.body;
     const rows = () => stopRows(root);
     const onSearch = target.matches("[data-settings-search]");
     const onRow = target.matches(rowSelector);
     if (onRow) {
-      const outcome = styleKeys(event);
+      const outcome = styleKeys.feed(event);
       if (outcome === "pending") return event.preventDefault();
       if (outcome !== "pass" && runRowCommand(outcome, target as HTMLElement, rows(), actions)) {
         event.preventDefault();
@@ -132,8 +185,32 @@ export function installKeyboard(root: HTMLElement, actions: KeyboardActions): ()
     } else return;
     event.preventDefault();
   };
-  doc.addEventListener("keydown", onKeyDown);
-  return () => doc.removeEventListener("keydown", onKeyDown);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    doc.addEventListener("keydown", onKeyDown);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    doc.removeEventListener("keydown", onKeyDown);
+  };
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      styleKeys.pause();
+      detach();
+    } else {
+      attach();
+      styleKeys.resume();
+    }
+  }, doc);
+  if (!isPageHidden(doc)) attach();
+  return () => {
+    stopVisibility();
+    detach();
+    styleKeys.dispose();
+  };
 }
 
 /** Performs a dispatcher command; `reset` applies to the row that holds focus. */

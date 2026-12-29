@@ -1572,6 +1572,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -4616,12 +4617,9 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/link/access_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/agent_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/machine_update/*",
-  "cmux-tui/crates/cmux-tui/src/link/seed/*",
   "cmux-tui/crates/cmux-tui/src/link/seed_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/spare_warm/*",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/*",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/remote/*",
   "cmux-tui/crates/cmux-tui/src/local_owner/*",
   "cmux-tui/crates/cmux-tui/src/localization/*",
   "cmux-tui/crates/cmux-tui/src/localization/app_control/*",
@@ -5099,6 +5097,9 @@ job = "linux"
 tier = "push"
 timeout = 900
 alone = true
+# reads_diff = false: pure-tree rustfmt, clippy, cargo test, and musl build of cmux-cloud-cli and cmux-cloud-wire;
+# never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux cloud CLI"
 about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
 needs = ["rust"]
@@ -5110,6 +5111,7 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/action.yml",
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
@@ -5168,6 +5170,7 @@ rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC=""
 unset CMUX_ZIG ZIG
+export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}" CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}" CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
 bash scripts/ci/app-store-shelf-check.sh
 '''
 
@@ -5235,6 +5238,9 @@ job = "linux"
 tier = "push"
 timeout = 1800
 alone = true
+# reads_diff = false: pure-tree toolchain parity, provider grep, clippy, cargo test, and openapi regenerate check
+# over the standalone workers/cmux-vm/cli workspace; never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux VM Rust clients"
 about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
 needs = ["rust"]
@@ -5243,6 +5249,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -6210,7 +6217,7 @@ land_gate = true
 timeout = 900
 title = "Swift typecheck (changed targets)"
 about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
-inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh", "scripts/cmux-next/swift_typecheck_prism_cache.py"]
 run = '''
 [ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
 bash scripts/cmux-next/swift-isolation-typecheck.sh

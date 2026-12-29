@@ -33,7 +33,7 @@ pub unsafe extern "C" fn cmux_wg_tun_start(
     let fail = |reason: &str| {
         if !error.is_null() && error_len > 0 {
             let bytes = reason.as_bytes();
-            let count = bytes.len().min(error_len - 1);
+            let count = bytes.len().min(error_len.saturating_sub(1));
             // SAFETY: the caller gave `error_len` writable bytes; we write
             // `count + 1 <= error_len`.
             unsafe {
