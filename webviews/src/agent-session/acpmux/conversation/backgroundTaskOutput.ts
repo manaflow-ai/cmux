@@ -8,6 +8,7 @@
 import { utf8Decoder } from "../../../ui/utf8";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { visibleInterval } from "../../../ui/pageClock";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { stripAnsi } from "./toolOutputModel";
 import { useKept } from "../session-info/keptValue";
 
@@ -248,17 +249,54 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
   useKept(retries, (last) => (last.key !== key ? { key, count: 0 } : last));
   useEffect(() => {
     if (!wanted) return;
-    if (missing) {
-      const timer = setTimeout(request, BACKGROUND_PREFETCH_DELAY_MS);
-      return () => clearTimeout(timer);
-    }
-    if (!unsettled || retries.current.count >= BACKGROUND_REREAD_LIMIT) return;
-    const delay = BACKGROUND_REREAD_MS * 2 ** retries.current.count;
-    const timer = setTimeout(() => {
-      retries.current.count += 1;
+    const isPrefetch = missing;
+    if (!isPrefetch && (!unsettled || retries.current.count >= BACKGROUND_REREAD_LIMIT)) return;
+    const delay = isPrefetch ? BACKGROUND_PREFETCH_DELAY_MS : BACKGROUND_REREAD_MS * 2 ** retries.current.count;
+    const start = Date.now();
+    const dueAt = start + delay;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (!isPrefetch) retries.current.count += 1;
       void request();
-    }, delay);
-    return () => clearTimeout(timer);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: prefetch or reread unsettled background task output; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [wanted, missing, unsettled, output, request]);
   // A read that failed, or found the process still running (the harness said it ended before the
   // registry wrote its exit), is not final: a click reads again rather than opening what it has.
