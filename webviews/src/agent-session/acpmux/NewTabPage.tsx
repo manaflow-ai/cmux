@@ -459,7 +459,7 @@ export function NewTabPage({
     [open, query, kind, omnibar, recent],
   );
   useEffect(() => setSelected(defaultRow(rows, kind, query)), [rows, kind, query]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Rows past the window's edge draw in the host; the invisible list never scrolls the page.
     if (list.current?.hasAttribute("data-escaped")) return;
     list.current?.querySelector<HTMLElement>(`#acpmux-omni-${selected}`)?.scrollIntoView?.({ block: "nearest" });

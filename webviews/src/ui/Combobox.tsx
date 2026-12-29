@@ -19,6 +19,7 @@ import {
   type RefObject,
   memo,
 } from "react";
+import { flushSync } from "react-dom";
 import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useVirtualizer, type Virtualizer, defaultRangeExtractor, type Range } from "@tanstack/react-virtual";
 import { insertSortedUnique } from "./virtualRange";
@@ -26,6 +27,8 @@ import { usePopupHost, usePortalContainer } from "./UiProvider";
 import { useEscapingPopup } from "./popupHost";
 import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
+import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import { ScrollArea } from "./ScrollArea";
 import { virtualRowStyle } from "./VirtualList";
 import { useNativePopup, type NativePopupDescription } from "./nativePopup";
@@ -263,6 +266,7 @@ export function Combobox({
   const completionRef = useRef<{ text: string; key: string } | undefined>(undefined);
   const pressActivatedRef = useRef<string | undefined>(undefined);
   const listRef = useRef<HTMLDivElement>(null);
+  const [listNode, setListNode] = useState<HTMLDivElement | null>(null);
   const pressingList = useRef(false);
   useEffect(() => {
     // Native scrollbar presses may blur the input with no relatedTarget; treat them as inside the list,
@@ -294,13 +298,59 @@ export function Combobox({
     const height = listRef.current?.getBoundingClientRect().height ?? 0;
     if (height > tallest + 0.5) setTallest(height);
   }, [keep, suggestions, tallest]);
-  // A resized window may cap the list lower (max-height from the room left): measure again.
+  // A resized window or split pane may wrap rows differently or cap the list lower: measure again.
   useLayoutEffect(() => {
     if (!keep) return;
-    const reset = () => setTallest(0);
+    const list = listNode ?? listRef.current;
+    const doc = list?.ownerDocument ?? document;
+    let active = true;
+    let pending = false;
+    let lastWidth = list?.clientWidth ?? 0;
+    const reset = () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      setTallest(0);
+    };
+    let observing = false;
+    const stopResize = list
+      ? observeElementResize(list, () => {
+          if (isPageHidden(doc)) {
+            pending = true;
+            return;
+          }
+          const nextWidth = list.clientWidth;
+          if (nextWidth <= 0) return;
+          if (lastWidth <= 0) {
+            lastWidth = nextWidth;
+            return;
+          }
+          if (Math.abs(nextWidth - lastWidth) < 0.5) return;
+          lastWidth = nextWidth;
+          const apply = () => {
+            if (active) setTallest(0);
+          };
+          return observing ? () => flushSync(apply) : apply;
+        })
+      : () => {};
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        if (active) setTallest(0);
+      }
+    }, doc);
     window.addEventListener("resize", reset, { passive: true });
-    return () => window.removeEventListener("resize", reset);
-  }, [keep]);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+      window.removeEventListener("resize", reset);
+    };
+  }, [keep, listNode]);
   const held = keep && tallest > 0;
   const hasPinned = Boolean(pinnedSuggestions?.length);
   const edges = useScrollEdges();
@@ -367,6 +417,7 @@ export function Combobox({
   const attachList = useCallback(
     (node: HTMLDivElement | null) => {
       listRef.current = node;
+      setListNode(node);
       edges(hasScroller ? null : node);
     },
     [edges, hasScroller],
