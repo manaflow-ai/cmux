@@ -111,20 +111,48 @@ pub fn random<const N: usize>() -> Result<[u8; N]> {
     Ok(bytes)
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+const HEX_DECODE: [u8; 256] = {
+    let mut table = [0xffu8; 256];
+    let mut i = 0usize;
+    while i < 10 {
+        table[(b'0' as usize) + i] = i as u8;
+        i += 1;
+    }
+    let mut j = 0usize;
+    while j < 6 {
+        table[(b'a' as usize) + j] = (10 + j) as u8;
+        table[(b'A' as usize) + j] = (10 + j) as u8;
+        j += 1;
+    }
+    table
+};
+
 /// Lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut buf = Vec::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        buf.push(HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0'));
+        buf.push(HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0'));
+    }
+    String::from_utf8(buf).unwrap_or_default()
 }
 
-/// Parses 64 lowercase hex characters into 32 bytes.
+/// Parses 64 hex characters into 32 bytes.
 pub fn unhex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
+    let bytes = s.as_bytes();
+    if bytes.len() != 64 {
         return None;
     }
     let mut out = [0u8; 32];
-    for (i, chunk) in s.as_bytes().chunks(2).enumerate() {
-        let text = std::str::from_utf8(chunk).ok()?;
-        out[i] = u8::from_str_radix(text, 16).ok()?;
+    for (slot, chunk) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let hi = HEX_DECODE.get(usize::from(chunk.first().copied()?)).copied().unwrap_or(0xff);
+        let lo = HEX_DECODE.get(usize::from(chunk.get(1).copied()?)).copied().unwrap_or(0xff);
+        if (hi | lo) >= 16 {
+            return None;
+        }
+        *slot = (hi << 4) | lo;
     }
     Some(out)
 }
@@ -132,4 +160,25 @@ pub fn unhex32(s: &str) -> Option<[u8; 32]> {
 /// The installing user's name (`$USER` is not trusted for this).
 pub fn current_user() -> Result<String> {
     sys::user_name(sys::uid()).map_err(|e| Error::internal(format!("user name: {e}")))
+}
+
+#[cfg(test)]
+mod hex_tests {
+    use super::*;
+
+    #[test]
+    fn hex_and_unhex32_roundtrip_and_reject_invalid() {
+        let mut bytes = [0u8; 32];
+        for (i, slot) in bytes.iter_mut().enumerate() {
+            *slot = (i as u8).wrapping_mul(8).wrapping_add(i as u8);
+        }
+        let encoded = hex(&bytes);
+        let expected: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(encoded, expected);
+        assert_eq!(unhex32(&encoded), Some(bytes));
+        assert_eq!(unhex32(&encoded.to_ascii_uppercase()), Some(bytes));
+        assert_eq!(unhex32(&encoded[..62]), None);
+        assert_eq!(unhex32(&format!("+a{}", &encoded[2..])), None);
+        assert_eq!(unhex32(&format!("zz{}", &encoded[2..])), None);
+    }
 }
