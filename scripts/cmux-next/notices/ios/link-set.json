@@ -1,4 +1,55 @@
 {
+  "app_link": {
+    "absent_owners": {},
+    "absent_zig_packages": {
+      "iterm2_themes": "only src/build/GhosttyResources.zig names it (an installed resource directory, not code); the app holds no themes file",
+      "zig_js": "src/build/SharedDeps.zig adds it only under `cpu.arch == .wasm32`; the iOS slice is arm64"
+    },
+    "evidence": {
+      "app": "cmux-ios.xcarchive/Products/Applications/cmux.app",
+      "artifact_sha256": "b7f5beb10ff371e46e35106870f353bee086c6b92af36197e26bb1ec1daf3a2f",
+      "binaries": {
+        "PlugIns/NotificationService.appex/NotificationService": "999a52208f94672bb9c98151d6abb9b3a0523be19d3bff6114c4f54690e859f5",
+        "cmux": "c408bf04a2f1710afe34b40c0b31709094293b4a744c2b2315837946d4868770"
+      },
+      "cmux_ci_job": "73663c4123812908a3b17310",
+      "source_commit": "95f66d96d4ffcc1e4a519cd0f7b8b21ee1b55ce9"
+    },
+    "pin_sha256": "ff264ddf1f10026e5c19c25af3ac9dbc099a0b46feb2b72e051a385a93ffbf72",
+    "present_owners": {
+      "vendored:pkg/dcimgui": 2,
+      "vendored:pkg/highway": 7,
+      "vendored:pkg/macos": 1,
+      "vendored:pkg/simdutf": 97,
+      "zig-lib:include": 13780,
+      "zig-lib:libcxx": 11107,
+      "zig-lib:std": 2,
+      "zig-package:bindings": 1524,
+      "zig-package:freetype": 1561,
+      "zig-package:glslang": 2976,
+      "zig-package:highway": 5,
+      "zig-package:imgui": 3591,
+      "zig-package:libpng": 449,
+      "zig-package:oniguruma": 1047,
+      "zig-package:spirv_cross": 4484,
+      "zig-package:zlib": 99
+    },
+    "witness_symbols": [
+      "_BDF_Face_Done",
+      "_CC_ESC_WARN",
+      "_GImGui",
+      "_ImBitVector_Clear",
+      "_ImFontConfig_ImFontConfig",
+      "_Resources",
+      "__ZGVZN11spirv_cross11CompilerMSL22get_illegal_func_namesEvE18illegal_func_names",
+      "__ZN3hwy15GetChosenTargetEv",
+      "__ZN7simdutf12_GLOBAL__N_16tables13utf16_to_utf819pack_1_2_utf8_bytesE",
+      "___anon_1148",
+      "__dist_code",
+      "_decode_gamma",
+      "_zig_os_log_with_type"
+    ]
+  },
   "dwarf_owners": [
     "vendored:pkg/dcimgui",
     "vendored:pkg/highway",
@@ -214,9 +265,9 @@
     "zutil.o"
   ],
   "pin": {
-    "ghostty_revision": "5c01c7171dc2c00d486f231adda7fb5bf6e55c97",
-    "sha256": "ead90aeb4d72cc0ac19226ff8ebaf6b0c70862b274d063d4f263ab10f99c686c",
-    "url": "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-5c01c7171dc2c00d486f231adda7fb5bf6e55c97-apple-v6/GhosttyNextKit.xcframework.zip"
+    "ghostty_revision": "ccec94a0c5e22d7c10802e7c83c386271a5b649d",
+    "sha256": "ff264ddf1f10026e5c19c25af3ac9dbc099a0b46feb2b72e051a385a93ffbf72",
+    "url": "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-ccec94a0c5e22d7c10802e7c83c386271a5b649d-apple-v6/GhosttyNextKit.xcframework.zip"
   },
   "schema": 1,
   "slice": "ios-arm64",

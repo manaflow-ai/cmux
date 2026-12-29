@@ -103,9 +103,16 @@ class CmuxScriptsFinaleWave5Tests(unittest.TestCase):
 
     def test_stress_cli_app_pids_and_mock_safety(self):
         sc = _load("test_w5_sc", "scripts/stress-cli-socket-api.py")
-        diag = sc.Diagnostics(Path("/tmp"), "demo", "/tmp/s.sock", "nonexistent-stress-xyz-w5")
+        name = f"stress-w5-{os.getpid()}"
+        diag = sc.Diagnostics(Path("/tmp"), "demo", "/tmp/s.sock", name)
         if sys.platform == "linux":
-            self.assertEqual(diag.app_pids(), [])
+            # The runner is shared: a neighbour may run something named "cmux DEV", so an empty list proves nothing.
+            # A process of the test's own under this name must be found, and the test itself never.
+            with subprocess.Popen(["sh", "-c", "read _", name], stdin=subprocess.PIPE) as own:
+                try:
+                    self.assertEqual(diag.app_pids(), [own.pid])
+                finally:
+                    own.stdin.close()
         fake = subprocess.CompletedProcess(["pgrep"], 0, stdout="54321\n", stderr="")
         with mock.patch.object(sc.subprocess, "run", return_value=fake) as mrun:
             self.assertEqual(diag.app_pids(), [54321])

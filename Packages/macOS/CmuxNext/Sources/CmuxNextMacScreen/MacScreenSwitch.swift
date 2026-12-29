@@ -105,7 +105,7 @@ final class MacScreenSwitch: NSControl, MacScreenInked {
         track.backgroundColor = (isOn ? colors.focus : colors.primary.withAlphaComponent(0.1)).cgColor
         track.borderWidth = isOn ? 0 : 0.5
         track.borderColor = colors.separator.cgColor
-        knob.backgroundColor = (colors.isDark && !isOn ? NSColor(white: 0.886, alpha: 1) : NSColor.white).cgColor
+        knob.backgroundColor = (colors.isDark && !isOn ? NSColor(white: 0.886, alpha: 1) : NSColor.white).cgColor // colour-allow: the system switch's own knob, the same in every theme
         alphaValue = isEnabled ? 1 : 0.45
     }
 }

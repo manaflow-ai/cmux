@@ -53,21 +53,25 @@ def _run_linger_scenario(name: str):
     bench_startup.APPS[tag] = app
     procs = []
 
+    def shown(p, argv0):
+        # Right after its start a process has no command line yet, and the probe's first look then misses it.
+        deadline = time.monotonic() + 10
+        while p.pid not in bench_startup.pgrep(re.escape(argv0)):
+            if p.poll() is not None or time.monotonic() >= deadline:
+                raise AssertionError(f"pid {p.pid} never showed as {argv0!r} in pgrep -f")
+            time.sleep(0.05)
+        return p
+
     def start(seconds):
         p = subprocess.Popen([helper, str(seconds)])
         procs.append(p)
-        return p
+        return shown(p, helper)
 
     def start_helper(hname, seconds, *flags):
         argv0 = " ".join([os.path.join(bin_dir, hname), *flags])
         p = subprocess.Popen(["bash", "-c", 'exec -a "$0" sleep "$1"', argv0, str(seconds)])
         procs.append(p)
-        deadline = time.monotonic() + 10
-        while p.pid not in bench_startup.pgrep(re.escape(argv0)):
-            if p.poll() is not None or time.monotonic() >= deadline:
-                raise AssertionError(f"helper {hname} (pid {p.pid}) never showed as {argv0!r} in pgrep -f")
-            time.sleep(0.05)
-        return p
+        return shown(p, argv0)
 
     def watch():
         out = io.StringIO()
