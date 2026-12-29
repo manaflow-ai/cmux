@@ -142,21 +142,22 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
         ? format("home.setup.classic.open", app, saved)
         : format("home.setup.classic.detail", intl.NumberFormat(strings.language).format(workspaces), app, saved);
     }
-    steps.push({
+    const classicStep: SetupStep = {
       id: "classic",
       // Imported only once the import brought them: it reads Importing while it runs.
       done: answered !== undefined && answered !== "importing",
       title: t("home.setup.classic"),
       busy: answered === "importing",
       detail: classicDetail,
-      // Skip is a No the migration keeps (later launches don't ask; Settings › Import still brings them), so
-      // the row says what Import also does before the person presses it, as the classic import dialog did.
-      ...(answered === undefined && {
-        ...(resumes && { note: t("home.setup.classic.resumes") }),
-        action: { label: t("home.setup.import"), run: { kind: "importClassic" } as const },
-        secondary: { label: t("home.setup.skip"), run: { kind: "declineClassic" } as const },
-      }),
-    });
+    };
+    // Skip is a No the migration keeps (later launches don't ask; Settings › Import still brings them), so
+    // the row says what Import also does before the person presses it, as the classic import dialog did.
+    if (answered === undefined) {
+      if (resumes) classicStep.note = t("home.setup.classic.resumes");
+      classicStep.action = { label: t("home.setup.import"), run: { kind: "importClassic" } };
+      classicStep.secondary = { label: t("home.setup.skip"), run: { kind: "declineClassic" } };
+    }
+    steps.push(classicStep);
   }
   const agents = state.agents;
   const lead = leadAgent(agents);
@@ -196,38 +197,43 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
       agentDetail += agents[i]!.name;
     }
   }
-  steps.push({
+  const agentsStep: SetupStep = {
     id: "agents",
     done: ready !== undefined,
     title: t("home.setup.agents"),
     detail: agentDetail,
     busy: lead?.state === "installing",
-    ...(ready === undefined &&
-      lead !== undefined &&
-      lead.state !== "installing" &&
-      !unverified && { action: agentAction(lead, strings) }),
-    ...(unverified
-      ? {
-          action: { label: t("home.setup.confirmSignedIn"), run: { kind: "confirmAgent", id: unverified.id } as const },
-          secondary: { label: t("home.setup.signInAgain"), run: { kind: "signInAgent", id: unverified.id } as const },
-          // The other agent stays one click away while this one waits (every agent keeps a button).
-          ...(other !== undefined && { tertiary: agentAction(other, strings) }),
-        }
-      : other !== undefined && { secondary: { ...agentAction(other, strings), ...(waits && { disabled: true }) } }),
-  });
+  };
+  if (unverified) {
+    agentsStep.action = { label: t("home.setup.confirmSignedIn"), run: { kind: "confirmAgent", id: unverified.id } };
+    agentsStep.secondary = { label: t("home.setup.signInAgain"), run: { kind: "signInAgent", id: unverified.id } };
+    // The other agent stays one click away while this one waits (every agent keeps a button).
+    if (other !== undefined) agentsStep.tertiary = agentAction(other, strings);
+  } else {
+    if (ready === undefined && lead !== undefined && lead.state !== "installing") {
+      agentsStep.action = agentAction(lead, strings);
+    }
+    if (other !== undefined) {
+      const secondary: NonNullable<SetupStep["secondary"]> = agentAction(other, strings);
+      if (waits) secondary.disabled = true;
+      agentsStep.secondary = secondary;
+    }
+  }
+  steps.push(agentsStep);
   // Chief's form: the agents row is the whole card.
   if (state.forChief) return steps;
-  steps.push({
+  const accountStep: SetupStep = {
     id: "account",
     done: state.account.signedIn,
     title: t("home.setup.account"),
     detail: state.account.signedIn ? (state.account.email ?? t("home.setup.signedIn")) : t("home.setup.account.detail"),
-    ...(!state.account.signedIn && {
-      action: { label: t("home.setup.signIn"), run: { kind: "signInAccount" } as const },
-      ...(state.account.signInBackend ? { note: state.account.signInBackend } : {}),
-    }),
-  });
-  steps.push({
+  };
+  if (!state.account.signedIn) {
+    accountStep.action = { label: t("home.setup.signIn"), run: { kind: "signInAccount" } };
+    if (state.account.signInBackend) accountStep.note = state.account.signInBackend;
+  }
+  steps.push(accountStep);
+  const cliStep: SetupStep = {
     id: "cli",
     done: state.cli === "installed",
     title: t("home.setup.cli"),
@@ -240,13 +246,14 @@ export function setupSteps(state: SetupState, strings: Strings): SetupStep[] {
             ? t("home.setup.cli.fromImage")
             : t("home.setup.cli.detail"),
     busy: state.cli === "installing",
-    ...((state.cli === "missing" || state.cli === "other") && {
-      action: {
-        label: t(state.cli === "other" ? "home.setup.replace" : "home.setup.install"),
-        run: { kind: "installCLI" } as const,
-      },
-    }),
-  });
+  };
+  if (state.cli === "missing" || state.cli === "other") {
+    cliStep.action = {
+      label: t(state.cli === "other" ? "home.setup.replace" : "home.setup.install"),
+      run: { kind: "installCLI" },
+    };
+  }
+  steps.push(cliStep);
   // Text Size and Density: a choice offered at the first run, never a to-do (its controls are the row's own).
   if (state.look)
     steps.push({

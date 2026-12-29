@@ -11,6 +11,7 @@ import { useEffect, useEffectEvent, useMemo, useState, useSyncExternalStore } fr
 import { isTypingTarget } from "../../../ui/focusRoute";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuSeparator } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { activePreset, APPEARANCE_PRESETS } from "../appearancePresets";
 import { appearanceAreas } from "../appearanceUndo";
 import { deepEqual, useSettingsSelector, useStore } from "../context";
@@ -58,13 +59,9 @@ export function AppearanceBar({ section }: { section: string }) {
   const canRestore = store.appearanceChangedSinceOpened();
   const canReset = store.appearanceCustomized();
   const canResetArea = areas.map((area) => store.appearanceAreaCustomized(area));
-  const run = async (work: () => Promise<unknown>) => {
+  const run = (work: () => Promise<unknown>) => {
     setBusy(true);
-    try {
-      await work();
-    } finally {
-      setBusy(false);
-    }
+    return work().finally(() => setBusy(false));
   };
   // The page's own Cmd-Z: a text field keeps its own undo; a step running finishes first.
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -76,9 +73,28 @@ export function AppearanceBar({ section }: { section: string }) {
     void run(() => (chord === "undo" ? store.undoAppearance() : store.redoAppearance()));
   });
   useEffect(() => {
+    const doc = document;
     const listener = (event: KeyboardEvent) => onKeyDown(event);
-    document.addEventListener("keydown", listener);
-    return () => document.removeEventListener("keydown", listener);
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      doc.addEventListener("keydown", listener);
+      attached = true;
+    };
+    const detach = () => {
+      if (!attached) return;
+      doc.removeEventListener("keydown", listener);
+      attached = false;
+    };
+    if (!isPageHidden(doc)) attach();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) detach();
+      else attach();
+    }, doc);
+    return () => {
+      stopVisibility();
+      detach();
+    };
   }, []);
   return (
     <div

@@ -123,7 +123,10 @@ function creditsOf(value: unknown): CloudLimitCredits | undefined {
   if (c.kind !== undefined && !kind) return undefined;
   const balance = amount(c.balance);
   // Only the server's own `true` offers a purchase: a missing or odd value means credits cannot be bought here.
-  return { ...(kind ? { kind } : {}), canBuy: c.can_buy === true, ...(balance !== undefined ? { balance } : {}) };
+  const out: CloudLimitCredits = { canBuy: c.can_buy === true };
+  if (kind) out.kind = kind;
+  if (balance !== undefined) out.balance = balance;
+  return out;
 }
 
 /// The limit a refusal names, or none when the code is not a limit. `plan`: the account's plan as the page knows it,
@@ -151,28 +154,26 @@ export function cloudLimit(code: string, details?: unknown, plan?: string | null
   const credits = kind === "inference_retained" ? undefined : creditsOf(said.credits);
   const windowHours = amount(said.window_hours) ?? amount(d.window_hours);
   const multiple = amount(said.retained_multiplier);
-  return {
-    kind,
-    unit,
-    ...(planSaid ? { plan: planSaid } : {}),
-    ...(used !== undefined ? { used } : {}),
-    // A limit of nothing is not a limit to draw a bar for.
-    ...(limit !== undefined && limit > 0 ? { limit } : {}),
-    ...(resetsAt ? { resetsAt } : {}),
-    ...(upgradeTo && upgradeTo !== planSaid ? { upgradeTo } : {}),
-    ...(credits ? { credits } : {}),
-    ...(windowHours ? { windowHours } : {}),
-    ...(said.scope === "person" || said.scope === "team" || said.scope === "team_wallet" ? { scope: said.scope } : {}),
-    ...(kind === "inference_retained" && said.switch_to === "zdr" ? { switchTo: "zdr" as const } : {}),
-    ...(kind === "inference_zdr" && said.switch_to === "retained" ? { switchTo: "retained" as const } : {}),
+  const out: CloudLimit = { kind, unit };
+  if (planSaid) out.plan = planSaid;
+  if (used !== undefined) out.used = used;
+  // A limit of nothing is not a limit to draw a bar for.
+  if (limit !== undefined && limit > 0) out.limit = limit;
+  if (resetsAt) out.resetsAt = resetsAt;
+  if (upgradeTo && upgradeTo !== planSaid) out.upgradeTo = upgradeTo;
+  if (credits) out.credits = credits;
+  if (windowHours) out.windowHours = windowHours;
+  if (said.scope === "person" || said.scope === "team" || said.scope === "team_wallet") out.scope = said.scope;
+  if (kind === "inference_retained" && said.switch_to === "zdr") out.switchTo = "zdr";
+  else if (kind === "inference_zdr" && said.switch_to === "retained") {
+    out.switchTo = "retained";
     // "5x more" is the server's number or it is not said.
-    ...(kind === "inference_zdr" && said.switch_to === "retained" && multiple && multiple > 1
-      ? { retainedMultiplier: multiple }
-      : {}),
-    ...(said.upgrade_to === CLOUD_TEAM_PLAN && kind !== "spend_cap"
-      ? { teamPlan: said.plan === CLOUD_TEAM_PLAN ? ("seat" as const) : ("move" as const) }
-      : {}),
-  };
+    if (multiple && multiple > 1) out.retainedMultiplier = multiple;
+  }
+  if (said.upgrade_to === CLOUD_TEAM_PLAN && kind !== "spend_cap") {
+    out.teamPlan = said.plan === CLOUD_TEAM_PLAN ? "seat" : "move";
+  }
+  return out;
 }
 
 /// A model quota says which stretch of time is used, in plain words: "for now" (a window of hours), "this week",
@@ -275,22 +276,27 @@ export function cloudLimitWords(
           credits: intl.NumberFormat(language, { maximumFractionDigits: 0 }).format(limit.credits.balance),
         })
       : undefined;
-  return {
+  const out: {
+    headline: string;
+    used?: string;
+    resets?: string;
+    window?: string;
+    scope?: string;
+    credits?: string;
+    hint?: string;
+  } = {
     headline: t(limit.kind === "inference_zdr" ? inferenceHeadline(limit) : HEADLINE[limit.kind]),
-    ...(used ? { used } : {}),
-    ...(resets ? { resets } : {}),
-    ...(window ? { window } : {}),
-    ...(scope ? { scope } : {}),
-    ...(credits ? { credits } : {}),
-    // The ways to pay past it, in one sentence; none said when neither is there.
-    ...(limit.upgradeTo && limit.credits
-      ? { hint: t("cloudLimit.payHint") }
-      : limit.upgradeTo
-        ? { hint: t("cloudLimit.payHintUpgrade") }
-        : limit.credits
-          ? { hint: t("cloudLimit.payHintCredits") }
-          : {}),
   };
+  if (used) out.used = used;
+  if (resets) out.resets = resets;
+  if (window) out.window = window;
+  if (scope) out.scope = scope;
+  if (credits) out.credits = credits;
+  // The ways to pay past it, in one sentence; none said when neither is there.
+  if (limit.upgradeTo && limit.credits) out.hint = t("cloudLimit.payHint");
+  else if (limit.upgradeTo) out.hint = t("cloudLimit.payHintUpgrade");
+  else if (limit.credits) out.hint = t("cloudLimit.payHintCredits");
+  return out;
 }
 
 /// "5x": the multiple as the switch button says it.
