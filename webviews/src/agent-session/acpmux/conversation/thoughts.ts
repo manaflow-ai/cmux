@@ -199,7 +199,8 @@ export function withTurnEndKept(rows: AcpmuxRow[], keep: ReadonlySet<string> | u
       copy = { ...row, turnEndKept: true };
       turnEndKeptCopies.set(row, copy);
     }
-    (out ??= rows.slice())[index] = copy;
+    if (out === undefined) out = rows.slice();
+    out[index] = copy;
   }
   return out ?? rows;
 }

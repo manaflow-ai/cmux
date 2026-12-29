@@ -54,6 +54,35 @@ export type WhoAmI = { signedIn: false } | { signedIn: true; name: string; avata
 export type WhoAmIFetch = (shareId: string) => Promise<WhoAmI>;
 
 const ANONYMOUS: WhoAmI = { signedIn: false };
+const SHARE_PATH_RE = /^\/([gi])\/([^/]+)\/?$/;
+const WS_RUN_RE = /\s+/g;
+const LINE_BREAK_RE = /[\r\n]/;
+const HEX = "0123456789abcdef";
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i]!;
+    out += HEX[b >> 4]! + HEX[b & 0x0f]!;
+  }
+  return out;
+}
+
+function codePointsExceed(value: string, max: number): boolean {
+  if (value.length <= max) return false;
+  let count = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+    if (count > max) return true;
+  }
+  return false;
+}
+
 const FAST_HTTPS_URL_RE =
   /^https:\/\/(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*(?:[/?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
@@ -94,7 +123,7 @@ const role = (value: unknown, invite: boolean): GuestRole | undefined => {
  * Undefined for a path that names no share.
  */
 export function takeGuestLink(location: Location, history: History, storage: Storage): GuestLink | undefined {
-  const match = /^\/([gi])\/([^/]+)\/?$/.exec(location.pathname);
+  const match = SHARE_PATH_RE.exec(location.pathname);
   const shareId = match?.[2];
   if (!shareId || !ID.test(shareId)) return undefined;
   const fragment = location.hash.replace(/^#/, "");
@@ -115,7 +144,7 @@ export function attemptId(
   const kept = storage.getItem(key(shareId, "attempt"));
   if (kept) return kept;
   const bytes = random(new Uint8Array(16));
-  const made = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const made = bytesToHex(bytes);
   storage.setItem(key(shareId, "attempt"), made);
   return made;
 }
@@ -185,8 +214,8 @@ export function rememberJoined(
 
 /** A typed name as the guest may join with it: one line, 1 to 64 visible characters; else undefined. */
 export function joinName(typed: string): string | undefined {
-  const plain = typed.replace(/\s+/g, " ").trim();
-  if (/[\r\n]/.test(typed) || Array.from(plain).length > 64) return undefined;
+  const plain = typed.replace(WS_RUN_RE, " ").trim();
+  if (LINE_BREAK_RE.test(typed) || codePointsExceed(plain, 64)) return undefined;
   // A control, bidi or zero-width character is refused, not quietly dropped (the daemon's rule).
   const name = displayName(typed);
   return name === plain ? name : undefined;

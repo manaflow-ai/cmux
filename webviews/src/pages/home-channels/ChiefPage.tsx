@@ -113,9 +113,7 @@ export function ChiefPage({
   const startProfile = profileOf(chief);
   const startGrant = grantOf(chief);
   // Only the fields the person changed are sent.
-  const grantChange: HomeChiefGrantChange = {
-    ...(same(grant.tools, startGrant.tools) ? {} : { tools: grant.tools }),
-  };
+  const grantChange: HomeChiefGrantChange = same(grant.tools, startGrant.tools) ? {} : { tools: grant.tools };
   const engineChanged = engineChange(chief, engine);
   const profileChanged =
     profile.name !== startProfile.name ||
@@ -234,7 +232,7 @@ export function ChiefPage({
     if (embedded && chief && grants) {
       if (!commit) return;
       const patch = engineChange(chief, next);
-      if (Object.keys(patch).length === 0) return;
+      if (!hasOwnKeys(patch)) return;
       const seq = ++engineSeq.current;
       pendingEngine.current += 1;
       setError(undefined);
@@ -288,8 +286,8 @@ export function ChiefPage({
       ? { profile, picture: sent }
       : {
           profile,
-          ...(grants && Object.keys(grantChange).length > 0 ? { grant: grantChange } : {}),
-          ...(grants && Object.keys(engineChanged).length > 0 ? { engine: engineChanged } : {}),
+          ...(grants && hasOwnKeys(grantChange) ? { grant: grantChange } : {}),
+          ...(grants && hasOwnKeys(engineChanged) ? { engine: engineChanged } : {}),
           picture: sent,
         };
     const done = chief ? service.update(chief, save) : service.create(save);
@@ -696,4 +694,11 @@ function ResizableTextarea({ disabled, ...props }: TextareaHTMLAttributes<HTMLTe
       )}
     </div>
   );
+}
+
+function hasOwnKeys(obj: object): boolean {
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key)) return true;
+  }
+  return false;
 }

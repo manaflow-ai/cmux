@@ -1,4 +1,3 @@
-import CmuxNextCompat
 
 /// One value, delivered once to one waiter: the first `resolve` wins; later ones are dropped.
 /// Race an event, a one-shot DemandTimer limit and cancellation with it instead of a task group

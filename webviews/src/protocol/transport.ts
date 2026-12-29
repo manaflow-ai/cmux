@@ -40,8 +40,11 @@ export class TransportClosedError extends Error {
  * and close-once semantics. Adapters call `deliver` and `finish`, and implement `sendRaw`
  * and `closeRaw`.
  */
+const NOOP_UNSUBSCRIBE = () => {};
+
 export abstract class BaseTransport implements Transport {
   private readonly messageListeners = new Set<(msg: TransportMessage) => void>();
+  private messageListenersSnapshot: ((msg: TransportMessage) => void)[] | null = null;
   private readonly closeListeners = new Set<(info: TransportCloseInfo) => void>();
   private readonly pending: TransportMessage[] = [];
   private closeInfo: TransportCloseInfo | null = null;
@@ -57,21 +60,27 @@ export abstract class BaseTransport implements Transport {
 
   onMessage(cb: (msg: TransportMessage) => void): () => void {
     this.messageListeners.add(cb);
+    this.messageListenersSnapshot = null;
     if (this.pending.length > 0) {
       const queued = this.pending.splice(0);
-      for (const msg of queued) cb(msg);
+      for (let i = 0; i < queued.length; i += 1) cb(queued[i]!);
     }
-    return () => this.messageListeners.delete(cb);
+    return () => {
+      this.messageListeners.delete(cb);
+      this.messageListenersSnapshot = null;
+    };
   }
 
   onClose(cb: (info: TransportCloseInfo) => void): () => void {
     const info = this.closeInfo;
     if (info) {
       queueMicrotask(() => cb(info));
-      return () => {};
+      return NOOP_UNSUBSCRIBE;
     }
     this.closeListeners.add(cb);
-    return () => this.closeListeners.delete(cb);
+    return () => {
+      this.closeListeners.delete(cb);
+    };
   }
 
   close(): void {
@@ -89,17 +98,24 @@ export abstract class BaseTransport implements Transport {
       this.pending.push(msg);
       return;
     }
-    for (const cb of Array.from(this.messageListeners)) cb(msg);
+    if (this.messageListenersSnapshot === null) {
+      this.messageListenersSnapshot = Array.from(this.messageListeners);
+    }
+    const snapshot = this.messageListenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!(msg);
   }
 
   protected finish(info: TransportCloseInfo): void {
     if (this.closeInfo) return;
     this.closeInfo = info;
     this.pending.length = 0;
-    const listeners = [...this.closeListeners];
+    const listeners = this.closeListeners.size > 0 ? Array.from(this.closeListeners) : null;
     this.closeListeners.clear();
     this.messageListeners.clear();
-    for (const cb of listeners) cb(info);
+    this.messageListenersSnapshot = null;
+    if (listeners) {
+      for (let i = 0; i < listeners.length; i += 1) listeners[i]!(info);
+    }
   }
 
   protected abstract sendRaw(msg: TransportMessage): void;

@@ -63,21 +63,10 @@ const failures = new Map<string, { variant: string; error: unknown }>();
 let themeSlots: SlotMap | undefined;
 let version = 0;
 const listeners = new Set<() => void>();
-let listenersSnapshot: (() => void)[] | null = null;
-let themeWindow: Window | undefined;
-
-function notifyListeners(): void {
-  if (listeners.size === 0) return;
-  if (listenersSnapshot === null) {
-    listenersSnapshot = Array.from(listeners);
-  }
-  const snapshot = listenersSnapshot;
-  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
-}
 
 function changed(): void {
   version += 1;
-  notifyListeners();
+  for (const listener of listeners) listener();
 }
 
 /** Adds (or replaces) `variantId` of `slot`. A theme pack registers its own the same way cmux does. */
@@ -97,8 +86,8 @@ export function registerSlotVariant<Props>(
 
 /** The variant ids registered for `slotId`, in registration order. */
 export function slotVariantIds(slotId: string): string[] {
-  const byId = variants.get(slotId);
-  return byId ? Array.from(byId.keys()) : [];
+  const registered = variants.get(slotId);
+  return registered ? Array.from(registered.keys()) : [];
 }
 
 function slotMap(value: unknown): SlotMap | undefined {
@@ -118,12 +107,12 @@ function sameSlotMap(a: SlotMap | undefined, b: SlotMap | undefined): boolean {
   if (!a || !b) return false;
   let count = 0;
   for (const key in a) {
-    if (!Object.hasOwn(a, key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
     count += 1;
-    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+    if (!Object.prototype.hasOwnProperty.call(b, key) || a[key] !== b[key]) return false;
   }
   for (const key in b) {
-    if (Object.hasOwn(b, key)) count -= 1;
+    if (Object.prototype.hasOwnProperty.call(b, key)) count -= 1;
   }
   return count === 0;
 }
@@ -153,35 +142,24 @@ function readStoredSlots(): SlotMap {
   }
 }
 
-const EMPTY_SOURCES: SlotSources = {};
-
-function ownSlot(map: SlotMap | undefined, slotId: string): string | undefined {
-  return map && Object.hasOwn(map, slotId) ? map[slotId] : undefined;
-}
-
 function hostThemeSlot(slotId: string): string | undefined {
   const raw = (globalThis as { cmuxTheme?: { current?: { slots?: unknown } | null } }).cmuxTheme?.current?.slots;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const record = raw as Record<string, unknown>;
-  const variant = Object.hasOwn(record, slotId) ? record[slotId] : undefined;
+  const variant = (raw as Record<string, unknown>)[slotId];
   return typeof variant === "string" ? variant : undefined;
 }
 
 export type SlotSources = { overrides?: SlotMap; stored?: SlotMap; theme?: SlotMap };
 
 /** The variant id `slot` draws: the first source naming a registered variant, else the default. */
-export function selectedSlotVariant(slot: SlotDefinition<unknown>, sources: SlotSources = EMPTY_SOURCES): string {
+export function selectedSlotVariant(slot: SlotDefinition<unknown>, sources: SlotSources = {}): string {
   const registered = variants.get(slot.id);
   if (!registered) return slot.defaultVariant;
-  const overrideId = ownSlot(sources.overrides ?? globalThis.cmuxSlots, slot.id);
+  const overrideId = (sources.overrides ?? globalThis.cmuxSlots)?.[slot.id];
   if (overrideId !== undefined && registered.has(overrideId)) return overrideId;
-  const storedId = ownSlot(sources.stored ?? storedSlots(), slot.id);
+  const storedId = (sources.stored ?? storedSlots())[slot.id];
   if (storedId !== undefined && registered.has(storedId)) return storedId;
-  const themeId = sources.theme
-    ? ownSlot(sources.theme, slot.id)
-    : themeSlots
-      ? ownSlot(themeSlots, slot.id)
-      : hostThemeSlot(slot.id);
+  const themeId = sources.theme ? sources.theme[slot.id] : themeSlots ? themeSlots[slot.id] : hostThemeSlot(slot.id);
   if (themeId !== undefined && registered.has(themeId)) return themeId;
   return slot.defaultVariant;
 }
@@ -205,26 +183,14 @@ export function slotFailure(slotId: string): { variant: string; error: unknown }
   return failures.get(slotId);
 }
 
-const onThemeEvent = () => {
-  notifyListeners();
-};
-
 function subscribe(listener: () => void): () => void {
-  // One shared `cmux-theme` window listener across all mounted slots (WebTheme.swift `cmuxTheme.apply`).
-  const win = globalThis.window;
-  if (!themeWindow && win?.addEventListener) {
-    themeWindow = win;
-    win.addEventListener("cmux-theme", onThemeEvent);
-  }
   listeners.add(listener);
-  listenersSnapshot = null;
+  // The shared web theme's pushes (WebTheme.swift `cmuxTheme.apply`) dispatch `cmux-theme`.
+  const win = globalThis.window;
+  win?.addEventListener?.("cmux-theme", listener);
   return () => {
     listeners.delete(listener);
-    listenersSnapshot = null;
-    if (listeners.size === 0 && themeWindow) {
-      themeWindow.removeEventListener?.("cmux-theme", onThemeEvent);
-      themeWindow = undefined;
-    }
+    win?.removeEventListener?.("cmux-theme", listener);
   };
 }
 

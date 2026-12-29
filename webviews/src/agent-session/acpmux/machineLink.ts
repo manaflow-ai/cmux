@@ -14,6 +14,16 @@ export type MachineLink = {
 
 let current: MachineLink | null = null;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 export function setMachineLink(value: unknown): void {
   const next = readMachineLink(value);
@@ -27,24 +37,22 @@ export function setMachineLink(value: unknown): void {
   )
     return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 export function readMachineLink(value: unknown): MachineLink | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.machine !== "string" || typeof raw.link !== "string" || typeof raw.words !== "string") return null;
-  const status = typeof raw.status === "string" && raw.status ? raw.status : undefined;
-  const detail = typeof raw.detail === "string" && raw.detail ? raw.detail : undefined;
-  const retryAt = typeof raw.retryAt === "number" && Number.isFinite(raw.retryAt) ? raw.retryAt : undefined;
-  return {
+  const parsed: MachineLink = {
     machine: raw.machine,
     link: raw.link,
     words: raw.words,
-    ...(status ? { status } : {}),
-    ...(detail ? { detail } : {}),
-    ...(retryAt !== undefined ? { retryAt } : {}),
   };
+  if (typeof raw.status === "string" && raw.status) parsed.status = raw.status;
+  if (typeof raw.detail === "string" && raw.detail) parsed.detail = raw.detail;
+  if (typeof raw.retryAt === "number" && Number.isFinite(raw.retryAt)) parsed.retryAt = raw.retryAt;
+  return parsed;
 }
 
 export function machineLink(): MachineLink | null {
@@ -53,7 +61,11 @@ export function machineLink(): MachineLink | null {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
 
 /// The app's link word for this pane's machine, live: the pane rests on a paused Cloud machine (cloudSleep.ts).

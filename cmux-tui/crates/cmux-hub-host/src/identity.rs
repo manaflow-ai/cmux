@@ -329,14 +329,24 @@ impl Signer {
     }
 }
 
-#[allow(clippy::string_slice, reason = "the hex of 16 bytes is 32 ASCII characters")]
 fn uuid_v4(rng: &SystemRandom) -> Res<String> {
     let mut b = [0u8; 16];
     rng.fill(&mut b).map_err(|_| "no randomness")?;
     b[6] = (b[6] & 0x0f) | 0x40;
     b[8] = (b[8] & 0x3f) | 0x80;
-    let h = crate::hex(&b);
-    Ok(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
+    let mut out = String::with_capacity(36);
+    for (idx, &byte) in b.iter().enumerate() {
+        if matches!(idx, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        if let Some(&hi) = crate::HEX_LOWER.get(usize::from(byte >> 4)) {
+            out.push(char::from(hi));
+        }
+        if let Some(&lo) = crate::HEX_LOWER.get(usize::from(byte & 0x0f)) {
+            out.push(char::from(lo));
+        }
+    }
+    Ok(out)
 }
 
 /// This machine's name for a new device (the kernel host name).
