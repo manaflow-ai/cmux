@@ -1355,6 +1355,47 @@ def sync_all_worktrees(
     }
 
 
+def _prism_git_no_lazy_fetch_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    return env
+
+
+def _prism_looks_like_missing_promisor_blob(stderr_text: str) -> bool:
+    low = (stderr_text or "").lower()
+    if not low:
+        return False
+    if "unexpected header:" in low and "missing" in low:
+        return True
+    if any(tok in low for tok in ("promisor", "partial clone", "missing blob", "missing object")):
+        return True
+    if "missing" in low and any(tok in low for tok in ("unable to read", "could not read", "bad object")):
+        return True
+    return False
+
+
+def _prism_is_partial_clone_repo(repo_path: Path, env: dict[str, str]) -> bool:
+    for cfg_args in (
+        ["config", "--get-regexp", r"^remote\..*\.(promisor|partialclonefilter)$"],
+        ["config", "--get", "extensions.partialclone"],
+    ):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(repo_path), *cfg_args],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0 and proc.stdout.strip():
+            return True
+    return False
+
+
 def _prism_warm_commit(
     repo: Path,
     commit: str,
@@ -1365,7 +1406,7 @@ def _prism_warm_commit(
     min_free_bytes: int = _PRISM_WARM_MIN_FREE_BYTES,
     run_gc: bool = True,
     warm_apfs_tree: bool = True,
-    timeout_s: int = 120,
+    timeout_s: int = 300,
 ) -> dict:
     """Opportunistically ingest COMMIT into local Prism CAS with non-blocking flock, APFS tree pre-warm, and bounded GC."""
     report: dict = {
@@ -1429,14 +1470,31 @@ def _prism_warm_commit(
             report["cached"] = True
             report["tree"] = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
         else:
-            proc = subprocess.run(
-                [bench, "ingest-commit", str(common_git_dir), sha, str(store)],
-                capture_output=True,
-                text=True,
-                timeout=timeout_s,
-                check=False,
-            )
+            no_lazy_env = _prism_git_no_lazy_fetch_env()
+            try:
+                proc = subprocess.run(
+                    [bench, "ingest-commit", str(common_git_dir), sha, str(store)],
+                    env=no_lazy_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout_s,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                report["ok"] = False
+                report["error"] = f"ingest-commit {sha[:12]} timed out after {timeout_s}s"
+                return report
+            except OSError as exc:
+                report["ok"] = False
+                report["error"] = f"ingest-commit {sha[:12]} exec error: {exc}"
+                return report
             if proc.returncode != 0:
+                if _prism_looks_like_missing_promisor_blob(proc.stderr) and _prism_is_partial_clone_repo(repo, no_lazy_env):
+                    report["ok"] = True
+                    report["skipped"] = True
+                    report["reason"] = "partial_clone_missing_blobs"
+                    report["detail"] = proc.stderr.strip()[:200]
+                    return report
                 report["ok"] = False
                 report["error"] = f"ingest-commit failed ({proc.returncode}): {proc.stderr.strip()[:200]}"
                 return report
@@ -1474,32 +1532,40 @@ def _prism_warm_commit(
             report["apfs_tree"] = _prism_warm_apfs_tree(store, str(report["tree"]), bench, timeout_s=min(timeout_s, 60))
 
         if run_gc and max_bytes > 0 and (report["ingested"] or gc_pending.is_file()):
-            gc_proc = subprocess.run(
-                [
-                    bench,
-                    "gc",
-                    str(store),
-                    "--max-bytes",
-                    str(max_bytes),
-                    "--min-free-bytes",
-                    str(max(0, min_free_bytes)),
-                    "--json",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=60,
-                check=False,
-            )
-            if gc_proc.returncode == 0:
-                report["gc_ran"] = True
-                try:
-                    gc_pending.unlink()
-                except FileNotFoundError:
-                    pass
-            else:
+            try:
+                gc_proc = subprocess.run(
+                    [
+                        bench,
+                        "gc",
+                        str(store),
+                        "--max-bytes",
+                        str(max_bytes),
+                        "--min-free-bytes",
+                        str(max(0, min_free_bytes)),
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
                 report["ok"] = False
-                detail = (gc_proc.stderr or gc_proc.stdout).strip()[:200]
-                report["error"] = f"gc failed ({gc_proc.returncode}): {detail}"
+                report["error"] = "gc timed out after 60s"
+            except OSError as exc:
+                report["ok"] = False
+                report["error"] = f"gc exec error: {exc}"
+            else:
+                if gc_proc.returncode == 0:
+                    report["gc_ran"] = True
+                    try:
+                        gc_pending.unlink()
+                    except FileNotFoundError:
+                        pass
+                else:
+                    report["ok"] = False
+                    detail = (gc_proc.stderr or gc_proc.stdout).strip()[:200]
+                    report["error"] = f"gc failed ({gc_proc.returncode}): {detail}"
     finally:
         try:
             fcntl.flock(lock_fd, fcntl.LOCK_UN)
@@ -2195,6 +2261,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_warm.add_argument("--prism-bench", default=None)
     p_warm.add_argument("--max-bytes", type=int, default=_PRISM_WARM_MAX_BYTES)
     p_warm.add_argument("--min-free-bytes", type=int, default=_PRISM_WARM_MIN_FREE_BYTES)
+    p_warm.add_argument("--timeout-s", type=int, default=300)
     p_warm.add_argument("--no-gc", action="store_true")
     p_warm.add_argument("--json", action="store_true")
 
@@ -2339,6 +2406,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             max_bytes=args.max_bytes,
             min_free_bytes=args.min_free_bytes,
             run_gc=not args.no_gc,
+            timeout_s=max(10, min(int(args.timeout_s), 3600)),
         )
         if args.json:
             print(json.dumps(rep, indent=2))

@@ -23,6 +23,10 @@
 # result.json and every answer. Exit 0 when every move passed, 1 on a product failure, 3 when the rig could
 # not run it (no session, no download, no daemon). The copy and its sign-in are removed at the end.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/chat-move-nightly-readback"
@@ -70,7 +74,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "CMV FAIL rig: download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" cmux-chat-move-nightly/1 "CMV" || { echo "CMV FAIL rig: download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "CMV FAIL rig: download failed"; exit 3; }
+fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"

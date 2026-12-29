@@ -11,6 +11,10 @@
 # reload.sh, scripts/measure/app-at-commit.sh), --native-arch, --derived-data=PATH, --config=NAME; the rest go
 # to the bench (--burn=N: N busy loops at default priority, the duress run).
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh" ]]; then
+  # shellcheck source=scripts/measure/build-cache-env.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/build-cache-env.sh"
+fi
 cd "$(git rev-parse --show-toplevel)"
 . scripts/measure/app-at-commit.sh
 tag="actiontrace"
@@ -34,6 +38,7 @@ if [[ -z "$app" ]]; then
   if [[ -n "$build_at" ]]; then
     app="$(measure_app_at_commit "$build_at" "$tag" "$out/at" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"})"
   else
+    if declare -F measure_configure_build_caches >/dev/null 2>&1; then measure_configure_build_caches action-trace; fi
     CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"} 2>&1 | tee "$out/reload.log"
     app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
     if [[ -z "$app" || ! -d "$app" ]]; then
