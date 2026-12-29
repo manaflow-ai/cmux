@@ -268,6 +268,11 @@ describe("Wave 61 hidden-tab guards", () => {
       frame: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
     };
     const { host, root } = createHost();
+    // Mount with null preview first so transitioning null -> active verifies stable hook order.
+    await act(async () => {
+      root.render(<ComputerUsePreviewCard preview={null} onClose={() => {}} onMove={onMove} />);
+    });
+    expect(host.firstElementChild).toBeNull();
     await act(async () => {
       root.render(<ComputerUsePreviewCard preview={preview} onClose={() => {}} onMove={onMove} />);
     });
@@ -343,5 +348,14 @@ describe("Wave 61 hidden-tab guards", () => {
       );
     });
     expect(onMove).not.toHaveBeenCalled();
+
+    // Toggling preview between null and active keeps hook order stable across early returns.
+    await act(async () => {
+      root.render(<ComputerUsePreviewCard preview={null} onClose={() => {}} onMove={onMove} />);
+    });
+    await act(async () => {
+      root.render(<ComputerUsePreviewCard preview={preview} onClose={() => {}} onMove={onMove} />);
+    });
+    expect(host.firstElementChild).not.toBeNull();
   });
 });

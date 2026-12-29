@@ -108,6 +108,35 @@ function ComputerUsePreviewCardView({
   const movable = useComputerUsePreviewControls();
   const frame = useLoadedFrame(shown?.frame);
   useUnderSessionInfoRoom(card);
+  const stopInteractionVisibility = useRef<(() => void) | null>(null);
+  const stopInteractionWatch = () => {
+    stopInteractionVisibility.current?.();
+    stopInteractionVisibility.current = null;
+  };
+  const cancelInteraction = () => {
+    stopInteractionWatch();
+    press.current = null;
+    draggingRef.current = null;
+    setDragging(null);
+    resizePress.current = null;
+    resizingRef.current = null;
+    setResizing(null);
+  };
+  const hasShown = shown !== null;
+  useEffect(() => {
+    if (!hasShown) {
+      stopInteractionVisibility.current?.();
+      stopInteractionVisibility.current = null;
+      press.current = null;
+      draggingRef.current = null;
+      resizePress.current = null;
+      resizingRef.current = null;
+    }
+    return () => {
+      stopInteractionVisibility.current?.();
+      stopInteractionVisibility.current = null;
+    };
+  }, [hasShown]);
   if (!shown) return null;
   const session = shown.session;
   const place = computerUsePreviewPlace(shown);
@@ -154,27 +183,6 @@ function ComputerUsePreviewCardView({
   const placeStyle = Object.keys(cardStyle).length > 0 ? (cardStyle as CSSProperties) : undefined;
   const restingWidth = computerUsePreviewWidth(typeof window === "undefined" ? 900 : window.innerWidth);
   const toggleEnlarged = large || (customWidth !== undefined && customWidth > restingWidth + 8);
-  const stopInteractionVisibility = useRef<(() => void) | null>(null);
-  const stopInteractionWatch = () => {
-    stopInteractionVisibility.current?.();
-    stopInteractionVisibility.current = null;
-  };
-  const cancelInteraction = () => {
-    stopInteractionWatch();
-    press.current = null;
-    draggingRef.current = null;
-    setDragging(null);
-    resizePress.current = null;
-    resizingRef.current = null;
-    setResizing(null);
-  };
-  useEffect(
-    () => () => {
-      stopInteractionVisibility.current?.();
-      stopInteractionVisibility.current = null;
-    },
-    [],
-  );
   // A press on the card body moves it; moving or clicking the body never resizes it when controls are on.
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
     if (!movable || event.button !== 0 || !card || isPageHidden(card.ownerDocument)) return;
