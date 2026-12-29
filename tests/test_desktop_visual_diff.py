@@ -13,7 +13,9 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
+from unittest import mock
 import zipfile
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -183,6 +185,93 @@ class DesktopVisualDiffTest(unittest.TestCase):
         dest = MOD._extract_stills(archive, self.root / "x")
         self.assertEqual(sorted(MOD.load_states(dest)), ["evil/dark", "home/light"])
         self.assertFalse((self.root / "evil").exists())
+
+    def test_compare_runs_diff_images_in_parallel_and_preserves_order(self):
+        # 6 common stills in setUp: home/{light,dark}, settings/{light,dark}, chat/{light,dark}
+        barrier = threading.Barrier(4, timeout=5.0)
+        real_diff = MOD.diff_images
+        arrived = 0
+        lock = threading.Lock()
+
+        def gated_diff(before: bytes, after: bytes):
+            nonlocal arrived
+            with lock:
+                arrived += 1
+                join = arrived <= 4
+            if join:
+                barrier.wait()
+            return real_diff(before, after)
+
+        with mock.patch.object(MOD, "diff_images", side_effect=gated_diff):
+            rows, unchanged, largest_same = MOD.compare(self.root / "head", self.base, [])
+        self.assertEqual(unchanged, 3)
+        self.assertEqual(largest_same, 0.0)
+        self.assertEqual([r.key for r in rows], [
+            "brand-new/dark", "brand-new/light",
+            "chat/dark", "chat/light",
+            "gone/dark", "gone/light",
+            "settings/light",
+        ])
+
+    def test_fetch_messages_fetches_pr_bodies_in_parallel_and_dedups_in_order(self):
+        barrier = threading.Barrier(4, timeout=5.0)
+        commits = [{"sha": f"{i:040x}", "commit": {"message": f"commit {i}"}} for i in range(4)]
+
+        def fake_api(url: str, token: str, deadline) -> bytes:
+            if "/compare/" in url:
+                return json.dumps({"total_commits": 4, "commits": commits}).encode()
+            barrier.wait()
+            idx = int(url.split("/commits/")[1].split("/")[0], 16)
+            # Commits 1 and 2 share PR #10 to verify deterministic dedup order.
+            pr_num = 10 if idx in (1, 2) else 100 + idx
+            return json.dumps([{"number": pr_num, "body": f"body-{pr_num}"}]).encode()
+
+        with mock.patch.object(MOD, "_api", side_effect=fake_api):
+            texts, note = MOD.fetch_messages("o/r", "base", "head", "tok")
+        self.assertEqual(note, "")
+        self.assertEqual(texts, [
+            "commit 0", "commit 1", "commit 2", "commit 3",
+            "body-100", "body-10", "body-103",
+        ])
+
+    def test_fetch_baseline_scans_runs_in_parallel_waves_picking_newest_match(self):
+        barrier = threading.Barrier(4, timeout=5.0)
+        archive_path = self.root / "baseline-src.zip"
+        with zipfile.ZipFile(archive_path, "w") as z:
+            z.writestr("home/light.png", still())
+
+        def fake_api(url: str, token: str, deadline) -> bytes:
+            if "/workflows/" in url:
+                return json.dumps({"workflow_runs": [
+                    {"id": 999, "html_url": "https://example/999"},
+                    {"id": 104, "html_url": "https://example/104"},
+                    {"id": 103, "html_url": "https://example/103"},
+                    {"id": 102, "html_url": "https://example/102"},
+                    {"id": 101, "html_url": "https://example/101"},
+                ]}).encode()
+            barrier.wait()
+            if "/runs/103/" in url:
+                return json.dumps({"artifacts": [
+                    {"id": 503, "name": f"{MOD.ARTIFACT_PREFIX}aaaa1111", "expired": False},
+                ]}).encode()
+            if "/runs/101/" in url:
+                return json.dumps({"artifacts": [
+                    {"id": 501, "name": f"{MOD.ARTIFACT_PREFIX}bbbb2222", "expired": False},
+                ]}).encode()
+            return json.dumps({"artifacts": []}).encode()
+
+        def fake_download(url: str, token: str, deadline, dest: Path) -> Path:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(archive_path.read_bytes())
+            return dest
+
+        with mock.patch.object(MOD, "_api", side_effect=fake_api), \
+                mock.patch.object(MOD, "_download", side_effect=fake_download):
+            baseline = MOD.fetch_baseline("o/r", self.root / "work", "tok", "999")
+        self.assertEqual(baseline.run_id, 103)
+        self.assertEqual(baseline.sha, "aaaa1111")
+        self.assertEqual(baseline.problem, "")
+        self.assertIsNotNone(baseline.directory)
 
 
 if __name__ == "__main__":

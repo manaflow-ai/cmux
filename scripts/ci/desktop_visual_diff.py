@@ -23,10 +23,12 @@ Tests pass --baseline-root and --messages instead (tests/test_desktop_visual_dif
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shutil
 import sys
+import threading
 import time
 import urllib.parse
 import zipfile
@@ -102,29 +104,55 @@ class Row:
 def compare(head_root: Path | None, base_root: Path | None, lines: list[tuple[str, str]],
             deadline: float = float("inf")) -> tuple[list[Row], int, float]:
     """Rows for the stills that differ, how many matched unchanged, and the largest unchanged ratio."""
-    head = load_states(head_root)
-    base = load_states(base_root)
+    if head_root is not None and base_root is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            head_fut = pool.submit(load_states, head_root)
+            base_fut = pool.submit(load_states, base_root)
+            head = head_fut.result()
+            base = base_fut.result()
+    else:
+        head = load_states(head_root)
+        base = load_states(base_root)
+    all_keys = sorted(set(head) | set(base))
+    common_keys = [key for key in all_keys if key in head and key in base]
+
+    def _compare_one(key: str) -> tuple[Row | None, float | None]:
+        base_bytes, head_bytes = base[key].read_bytes(), head[key].read_bytes()
+        if time.monotonic() > deadline and base_bytes != head_bytes:
+            return (Row(key, "changed", None, None, "files differ; not measured (time budget)",
+                        why_for(key, lines)), None)
+        result = diff_images(base_bytes, head_bytes)
+        if result.ratio > CHANGED_RATIO:
+            return Row(key, "changed", result.ratio, result.box, result.note, why_for(key, lines)), None
+        return None, result.ratio
+
+    compared: dict[str, tuple[Row | None, float | None]] = {}
+    if len(common_keys) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(common_keys))) as pool:
+            futs = {key: pool.submit(_compare_one, key) for key in common_keys}
+            for key in common_keys:
+                compared[key] = futs[key].result()
+    else:
+        for key in common_keys:
+            compared[key] = _compare_one(key)
+
     rows: list[Row] = []
     unchanged = 0
     largest_same = 0.0
-    for key in sorted(set(head) | set(base)):
+    for key in all_keys:
         if key not in base:
             rows.append(Row(key, "new", None, None, "", why_for(key, lines)))
             continue
         if key not in head:
             rows.append(Row(key, "removed", None, None, "", why_for(key, lines)))
             continue
-        base_bytes, head_bytes = base[key].read_bytes(), head[key].read_bytes()
-        if time.monotonic() > deadline and base_bytes != head_bytes:
-            rows.append(Row(key, "changed", None, None, "files differ; not measured (time budget)",
-                            why_for(key, lines)))
-            continue
-        result = diff_images(base_bytes, head_bytes)
-        if result.ratio > CHANGED_RATIO:
-            rows.append(Row(key, "changed", result.ratio, result.box, result.note, why_for(key, lines)))
+        row, same_ratio = compared[key]
+        if row is not None:
+            rows.append(row)
         else:
             unchanged += 1
-            largest_same = max(largest_same, result.ratio)
+            if same_ratio is not None:
+                largest_same = max(largest_same, same_ratio)
     return rows, unchanged, largest_same
 
 
@@ -168,29 +196,50 @@ def fetch_baseline(repo: str, dest: Path, token: str, this_run: str,
     except Exception as error:  # noqa: BLE001 - warn only
         return Baseline(None, problem=f"listing {WORKFLOW_FILE} runs failed: {error}")
     current = int(this_run) if str(this_run).isdigit() else None
-    found: tuple[dict, dict] | None = None
-    for run in runs.get("workflow_runs") or []:
+    candidates = [
+        run for run in (runs.get("workflow_runs") or [])
+        if not (current is not None and isinstance(run.get("id"), int) and run.get("id") >= current)
+    ]
+
+    def _scan_run(run: dict) -> tuple[dict | None, deadline_http.RequestTimeout | None]:
         run_id = run.get("id")
-        if current is not None and isinstance(run_id, int) and run_id >= current:
-            continue
         for page in range(1, ARTIFACT_PAGES + 1):
             try:
                 url = f"{api}/repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}"
                 listing = json.loads(_api(url, token, listings))
             except deadline_http.RequestTimeout as error:
-                return Baseline(None, problem=f"listing nightly artifacts ran out of time: {error}")
+                return None, error
             except Exception:  # noqa: BLE001 - skip that run
-                break
+                return None, None
             artifacts = listing.get("artifacts") or []
             match = next((a for a in artifacts if str(a.get("name", "")).startswith(ARTIFACT_PREFIX)
                           and not a.get("expired")), None)
             if match:
+                return match, None
+            if len(artifacts) < 100:
+                return None, None
+        return None, None
+
+    found: tuple[dict, dict] | None = None
+    wave_size = 4
+    for start in range(0, len(candidates), wave_size):
+        batch = candidates[start:start + wave_size]
+        if len(batch) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                results = [fut.result() for fut in [pool.submit(_scan_run, run) for run in batch]]
+        else:
+            results = [_scan_run(batch[0])]
+        first_timeout: deadline_http.RequestTimeout | None = None
+        for run, (match, timeout_err) in zip(batch, results):
+            if match is not None:
                 found = (run, match)
                 break
-            if len(artifacts) < 100:
-                break
+            if timeout_err is not None and first_timeout is None:
+                first_timeout = timeout_err
         if found:
             break
+        if first_timeout is not None:
+            return Baseline(None, problem=f"listing nightly artifacts ran out of time: {first_timeout}")
     if not found:
         return Baseline(None, problem=(f"no earlier {WORKFLOW_FILE} run among the newest {RUNS_TO_SCAN} kept "
                                        f"{ARTIFACT_PREFIX}* (it keeps 3 days)"))
@@ -230,22 +279,43 @@ def fetch_messages(repo: str, base: str, head: str, token: str,
     for commit in commits:
         texts.append(str((commit.get("commit") or {}).get("message") or ""))
     seen: set[int] = set()
-    read = 0
-    for commit in commits[-PR_BODY_CAP:]:
+    tail = commits[-PR_BODY_CAP:]
+    timed_out = threading.Event()
+
+    def _fetch_pulls(commit: dict) -> tuple[bool, list | None]:
+        if timed_out.is_set():
+            return False, None
         try:
             pulls = json.loads(_api(f"{api}/repos/{repo}/commits/{commit.get('sha')}/pulls", token, deadline))
         except deadline_http.RequestTimeout:
-            notes.append(f"pull request bodies read for {read} of {min(len(commits), PR_BODY_CAP)} commits "
-                         "(time budget)")
-            break
+            timed_out.set()
+            return True, None
         except Exception:  # noqa: BLE001 - that commit counts on its message alone
+            return False, None
+        return False, pulls if isinstance(pulls, list) else []
+
+    if len(tail) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(tail))) as pool:
+            pull_results = [fut.result() for fut in [pool.submit(_fetch_pulls, commit) for commit in tail]]
+    else:
+        pull_results = [_fetch_pulls(commit) for commit in tail]
+
+    read = 0
+    any_timeout = False
+    for hit_timeout, pulls in pull_results:
+        if hit_timeout:
+            any_timeout = True
+            continue
+        if pulls is None:
             continue
         read += 1
-        for pull in pulls if isinstance(pulls, list) else []:
+        for pull in pulls:
             number = pull.get("number")
             if isinstance(number, int) and number not in seen:
                 seen.add(number)
                 texts.append(str(pull.get("body") or ""))
+    if any_timeout:
+        notes.append(f"pull request bodies read for {read} of {len(tail)} commits (time budget)")
     if len(commits) > PR_BODY_CAP:
         notes.append(f"pull request bodies of the newest {PR_BODY_CAP} of {len(commits)} commits were read")
     return texts, "; ".join(notes)
@@ -343,8 +413,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 baseline = fetch_baseline(args.repo, args.work, token, os.environ.get("GITHUB_RUN_ID", ""))
         else:
-            baseline = Baseline(args.baseline_root if load_states(args.baseline_root) else None,
-                                sha=args.baseline_sha, problem="" if load_states(args.baseline_root)
+            has_base = bool(load_states(args.baseline_root))
+            baseline = Baseline(args.baseline_root if has_base else None,
+                                sha=args.baseline_sha, problem="" if has_base
                                 else "the baseline has no <state>/light.png or dark.png")
         unchanged, largest_same, note = 0, 0.0, ""
         if head_found and baseline.directory is not None:
