@@ -720,7 +720,11 @@ impl Translator {
         // records or waits until the stale index has been cleared.
         let mut steers = self.steers.lock().await;
         let mut held = Self::end_batches(&mut batches, message);
-        let mut ids: Vec<String> = self.pending.lock().await.drain().map(|(id, _)| id).collect();
+        let mut ids: Vec<String> = {
+            let mut pending = self.pending.lock().await;
+            self.has_background_asks.store(false, Ordering::Release);
+            pending.drain().map(|(id, _)| id).collect()
+        };
         ids.extend(steers.drain(..).map(|(_, id)| id));
         self.steer_lines.lock().await.clear();
         drop(steers);
