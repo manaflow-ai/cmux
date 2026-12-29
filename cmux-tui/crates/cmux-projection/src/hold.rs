@@ -123,10 +123,10 @@ impl Probe for Disk {
         if !meta.is_dir() {
             return Some(meta.len());
         }
-        let (mut bytes, mut seen, mut stack) = (0, 0, vec![path.to_path_buf()]);
+        let (mut bytes, mut seen, mut stack) = (0u64, 0usize, vec![path.to_path_buf()]);
         while let Some(dir) = stack.pop() {
             for entry in fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
-                seen += 1;
+                seen = seen.saturating_add(1);
                 if seen > self.max_entries {
                     return Some(bytes);
                 }
@@ -134,7 +134,7 @@ impl Probe for Disk {
                 if meta.is_dir() {
                     stack.push(entry.path());
                 } else {
-                    bytes += meta.len();
+                    bytes = bytes.saturating_add(meta.len());
                 }
             }
         }
@@ -177,9 +177,9 @@ pub const MARKERS: &[&str] = &[
 ];
 
 fn decay(weight: f32, at: SystemTime, now: SystemTime, half_life: Duration) -> f32 {
-    let age = now.duration_since(at).unwrap_or_default().as_secs_f64();
-    let halves = age / half_life.as_secs_f64().max(1.0);
-    (f64::from(weight) * 0.5f64.powf(halves)) as f32
+    let age = now.duration_since(at).unwrap_or_default().as_secs_f32();
+    let halves = age / half_life.as_secs_f32().max(1.0);
+    weight * 0.5f32.powf(halves)
 }
 
 /// The candidate set, most likely first (then smallest): one row per path, at its highest
@@ -267,12 +267,12 @@ impl Held {
     #[must_use]
     pub fn merge(self, other: Self) -> Self {
         Self {
-            logical_bytes: self.logical_bytes + other.logical_bytes,
-            stored_bytes: self.stored_bytes + other.stored_bytes,
-            duplicate_bytes: self.duplicate_bytes + other.duplicate_bytes,
-            blobs: self.blobs + other.blobs,
-            cold_blobs: self.cold_blobs + other.cold_blobs,
-            projections: self.projections + other.projections,
+            logical_bytes: self.logical_bytes.saturating_add(other.logical_bytes),
+            stored_bytes: self.stored_bytes.saturating_add(other.stored_bytes),
+            duplicate_bytes: self.duplicate_bytes.saturating_add(other.duplicate_bytes),
+            blobs: self.blobs.saturating_add(other.blobs),
+            cold_blobs: self.cold_blobs.saturating_add(other.cold_blobs),
+            projections: self.projections.saturating_add(other.projections),
         }
     }
 }
@@ -288,7 +288,7 @@ pub fn held(projections: &Path) -> Held {
         if !content.is_dir() {
             continue;
         }
-        out.projections += 1;
+        out.projections = out.projections.saturating_add(1);
         for (tier, cold) in [("blobs", false), ("cold", true)] {
             for entry in
                 fs::read_dir(content.join(tier)).into_iter().flatten().filter_map(Result::ok)
@@ -300,13 +300,13 @@ pub fn held(projections: &Path) -> Held {
                 let Some((hash, bytes)) = parsed else { continue };
                 let Ok(meta) = entry.metadata() else { continue };
                 let bytes = if cold { bytes } else { meta.len() };
-                out.stored_bytes += meta.len();
-                out.blobs += 1;
-                out.cold_blobs += u64::from(cold);
+                out.stored_bytes = out.stored_bytes.saturating_add(meta.len());
+                out.blobs = out.blobs.saturating_add(1);
+                out.cold_blobs = out.cold_blobs.saturating_add(u64::from(cold));
                 if seen.insert(hash) {
-                    out.logical_bytes += bytes;
+                    out.logical_bytes = out.logical_bytes.saturating_add(bytes);
                 } else {
-                    out.duplicate_bytes += bytes;
+                    out.duplicate_bytes = out.duplicate_bytes.saturating_add(bytes);
                 }
             }
         }

@@ -88,9 +88,33 @@ export function useSessionHover(
     });
   }, [dismiss]);
   useEffect(() => {
-    shown.current = intent.shown !== null;
-    if (intent.shown) setPlaced({ anchor: intent.shown, side: hoverCardSide(intent.shown) });
-    else setSwapped(null);
+    const anchor = intent.shown;
+    shown.current = anchor !== null;
+    if (!anchor) {
+      setSwapped(null);
+      return;
+    }
+    const doc = anchor.ownerDocument;
+    if (!isPageHidden(doc)) {
+      setPlaced({ anchor, side: hoverCardSide(anchor) });
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const placeWhenVisible = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (anchor.isConnected) setPlaced({ anchor, side: hoverCardSide(anchor) });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) placeWhenVisible();
+    }, doc);
+    if (!isPageHidden(doc)) placeWhenVisible();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [intent.shown]);
   useEffect(
     () => () => {

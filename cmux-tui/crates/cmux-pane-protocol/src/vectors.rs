@@ -47,7 +47,7 @@ fn set(target: &mut Value, at: &str, key: &str, value: Value) {
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 
 fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for &byte in bytes {
         if let (Some(&hi), Some(&lo)) =
             (HEX_LOWER.get(usize::from(byte >> 4)), HEX_LOWER.get(usize::from(byte & 0x0f)))

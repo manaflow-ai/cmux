@@ -405,7 +405,7 @@ pub fn strip_derived(ir: &Value) -> Value {
 /// segments below its longest declared namespace.
 fn short_name(name: &str, namespaces: &BTreeMap<String, Value>) -> Option<String> {
     let namespace = namespaces.keys().filter(|ns| within(name, ns)).max_by_key(|ns| ns.len())?;
-    let rest = name.get(namespace.len() + 1..).unwrap_or_default();
+    let rest = name.get(namespace.len().saturating_add(1)..).unwrap_or_default();
     (rest.split('.').count() < 2 || rest.is_empty())
         .then(|| format!("op {name} must be <namespace>.<family>.<verb> below {namespace}"))
 }
@@ -717,9 +717,13 @@ pub fn merge(
     let base_events = array(base, "events");
     let frag_events = array(fragment, "events");
     let mut taken: HashSet<&str> = HashSet::with_capacity(
-        base_ops.len() + frag_ops.len() + base_events.len() + frag_events.len(),
+        base_ops
+            .len()
+            .saturating_add(frag_ops.len())
+            .saturating_add(base_events.len())
+            .saturating_add(frag_events.len()),
     );
-    let mut ops = Vec::with_capacity(base_ops.len() + frag_ops.len());
+    let mut ops = Vec::with_capacity(base_ops.len().saturating_add(frag_ops.len()));
     for op in base_ops.iter().chain(frag_ops) {
         let name = name_str(op);
         if !taken.insert(name) {
@@ -745,7 +749,7 @@ pub fn merge(
         }
         ops.push(op.clone());
     }
-    let mut events = Vec::with_capacity(base_events.len() + frag_events.len());
+    let mut events = Vec::with_capacity(base_events.len().saturating_add(frag_events.len()));
     for event in base_events.iter().chain(frag_events) {
         let name = name_str(event);
         if !taken.insert(name) {

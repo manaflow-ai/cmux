@@ -158,7 +158,7 @@ fn bounded_body(mut response: reqwest::blocking::Response, limit: usize) -> Answ
     let mut bytes = Vec::new();
     let mut chunk = [0_u8; 8192];
     loop {
-        let remaining = limit - bytes.len();
+        let remaining = limit.saturating_sub(bytes.len());
         let read_limit = chunk.len().min(remaining.saturating_add(1));
         let Some(window) = chunk.get_mut(..read_limit) else { return Answer::Failed };
         let read = match response.read(window) {
@@ -166,12 +166,12 @@ fn bounded_body(mut response: reqwest::blocking::Response, limit: usize) -> Answ
             Ok(read) if read <= remaining => read,
             _ => return Answer::Failed,
         };
-        let needed = bytes.len() + read;
+        let needed = bytes.len().saturating_add(read);
         if needed > bytes.capacity() {
             // Grow geometrically without reserving beyond the cap or trusting a remote's
             // length. Allocation pressure is another optional-source failure, not a panic.
             let capacity = needed.max(bytes.capacity().saturating_mul(2)).min(limit);
-            if bytes.try_reserve_exact(capacity - bytes.len()).is_err() {
+            if bytes.try_reserve_exact(capacity.saturating_sub(bytes.len())).is_err() {
                 return Answer::Failed;
             }
         }
@@ -359,9 +359,9 @@ impl PeerBudget {
     }
 
     fn spend(&mut self, busy: bool) {
-        self.asked += 1;
+        self.asked = self.asked.saturating_add(1);
         if !busy {
-            self.answered += 1;
+            self.answered = self.answered.saturating_add(1);
         }
     }
 }
@@ -701,9 +701,9 @@ impl Chain {
                 *slot = true;
             }
             match tier {
-                "peer" => filled.peer += 1,
-                "ssd" => filled.ssd += 1,
-                _ => filled.r2 += 1,
+                "peer" => filled.peer = filled.peer.saturating_add(1),
+                "ssd" => filled.ssd = filled.ssd.saturating_add(1),
+                _ => filled.r2 = filled.r2.saturating_add(1),
             }
         }
         let rest =
@@ -1274,11 +1274,11 @@ pub fn post_beat(
     policy: BeatPolicy,
     start: Instant,
 ) -> Result<usize, String> {
-    let deadline = start + policy.period;
+    let deadline = start.checked_add(policy.period).unwrap_or(start);
     let mut backoff = policy.backoff;
-    let mut tries = 0;
+    let mut tries = 0usize;
     loop {
-        tries += 1;
+        tries = tries.saturating_add(1);
         let left = deadline.saturating_duration_since(Instant::now());
         let mut request = client
             .post(url)
@@ -1303,13 +1303,13 @@ pub fn post_beat(
             Err(error) => format!("{error:#}"),
         };
         let wait = backoff.mul_f64(jitter());
-        if Instant::now() + wait >= deadline {
+        if Instant::now().checked_add(wait).is_none_or(|t| t >= deadline) {
             return Err(format!("{error} after {tries} tries"));
         }
         eprintln!("cmux-projection seed: heartbeat {url}: {error}; retry in {wait:?}");
         // The retry's backoff, not a synchronization wait.
         std::thread::sleep(wait);
-        backoff = (backoff * 2).min(policy.period / 4);
+        backoff = backoff.saturating_mul(2).min(policy.period.checked_div(4).unwrap_or_default());
     }
 }
 

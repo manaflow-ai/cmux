@@ -35,7 +35,12 @@ function PlanUsageBar({ limit, name, at }: { limit: LimitWindow; name: string; a
   const ahead = planAheadOfPace(limit, pace);
   const pacePercent = pace === undefined ? undefined : Math.round(pace * 100);
   const paceLabel = pacePercent === undefined ? undefined : t("planUsage.evenPace", { percent: pacePercent });
-  const label = [name, paceLabel, ahead ? t("planUsage.aheadOfPace") : undefined].filter(Boolean).join(", ");
+  let label = name;
+  if (paceLabel) label = label ? `${label}, ${paceLabel}` : paceLabel;
+  if (ahead) {
+    const aheadText = t("planUsage.aheadOfPace");
+    if (aheadText) label = label ? `${label}, ${aheadText}` : aheadText;
+  }
   return (
     <span className="acpmux-plan-usage-meter" data-ahead={ahead || undefined} title={paceLabel}>
       <progress className="acpmux-plan-usage-bar" aria-label={label} value={limit.usedPercent} max={100} />
