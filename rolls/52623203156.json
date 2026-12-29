@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52623203156",
+  "recorded_at": "2026-12-29T22:16:47Z",
+  "reason": "cmux-tui fab761c2f996 changes the image's cmux-tui (pinned 71ccc2d03a00)",
+  "dry_run": false,
+  "cmux_tui": "fab761c2f9961d4ee29fbff53aa2388a75c8fcf2",
+  "fixes": [
+    {
+      "sha": "fab761c2f9961d4ee29fbff53aa2388a75c8fcf2",
+      "mergedAt": "2026-12-29T18:47:27Z",
+      "subject": "perf(acpmux): stack hex LUT, single-alloc hunk prompt/sentence, O(N) prune, and zero-clone write_journal (Wave 152) (#91318)"
+    },
+    {
+      "sha": "e4b1d26eee07c167cabac75c124c7177042e0178",
+      "mergedAt": "2026-12-29T18:45:22Z",
+      "subject": "perf(rust): optimize hot paths in cmux-scope, cmux-extension-sdk, and cmux-build-space (Wave 53B) (#91205)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T22:16:47Z",
+    "snapshot_id": "sh-13870fdf12f74e30baa47dadbb6dc2aa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52623203156): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4a9377b35386327eba4fda11d7485c5c4e77792b",
+    "image": "cloud-native-auto-fab761c2-52623203156-1",
+    "revision": "ci-52623203156-1",
+    "at": "2026-12-29T22:16:47Z"
+  },
+  "rolled_back": false
+}
