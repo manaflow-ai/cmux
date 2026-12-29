@@ -14,6 +14,7 @@ final class PaletteTokenChipsView: NSView {
         let bounds: CGRect
         let tokens: [TokenKey]
         let space2: CGFloat
+        let chipSizes: [CGSize]
     }
 
     /// Takes out token `index` (a click on its chip).
@@ -60,17 +61,19 @@ final class PaletteTokenChipsView: NSView {
     override func layout() {
         super.layout()
         let space2 = Metrics.space2
-        let key = LayoutKey(bounds: bounds, tokens: tokens, space2: space2)
+        let chipSizes = chipViews.map { CGSize(width: $0.fittingWidth, height: $0.preferredHeight) }
+        let key = LayoutKey(bounds: bounds, tokens: tokens, space2: space2, chipSizes: chipSizes)
         if appliedLayoutKey == key { return }
         // Newest last: place from the right edge leftward, hiding what does not fit.
         var right = bounds.width
-        for view in chipViews.reversed() {
-            let width = view.fittingWidth
-            let height = view.preferredHeight
-            let x = right - width
-            let shouldHide = x < 0 && view !== chipViews.last
+        for index in chipViews.indices.reversed() {
+            let view = chipViews[index]
+            let size = chipSizes[index]
+            let x = right - size.width
+            let shouldHide = x < 0 && index != chipViews.count - 1
             if view.isHidden != shouldHide { view.isHidden = shouldHide }
-            let nextFrame = NSRect(x: max(0, x), y: (bounds.height - height) / 2, width: min(width, bounds.width), height: height)
+            let nextFrame = NSRect(x: max(0, x), y: (bounds.height - size.height) / 2,
+                                   width: min(size.width, bounds.width), height: size.height)
             if view.frame != nextFrame { view.frame = nextFrame }
             right = x - space2
         }
