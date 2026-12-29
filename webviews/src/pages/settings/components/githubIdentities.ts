@@ -9,10 +9,19 @@ export function githubIdentities(
   cliRows: readonly AccountRowWire[],
 ): GitHubIdentity[] {
   if (github?.identities) return github.identities;
-  return [
-    ...cliRows.map((cli) => ({ id: cli.id, login: cli.name, default: cli.default && cli.signedIn, cli, app: null })),
-    ...(github?.connections ?? []).map((app) => ({ id: app.id, login: app.account, default: false, cli: null, app })),
-  ];
+  const out: GitHubIdentity[] = [];
+  for (let i = 0; i < cliRows.length; i += 1) {
+    const cli = cliRows[i]!;
+    out.push({ id: cli.id, login: cli.name, default: cli.default && cli.signedIn, cli, app: null });
+  }
+  const connections = github?.connections;
+  if (connections) {
+    for (let i = 0; i < connections.length; i += 1) {
+      const app = connections[i]!;
+      out.push({ id: app.id, login: app.account, default: false, cli: null, app });
+    }
+  }
+  return out;
 }
 
 type GitHubConnectionRow = GitHubConnectionState["connections"][number];
