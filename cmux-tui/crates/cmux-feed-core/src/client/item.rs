@@ -687,7 +687,6 @@ pub(crate) fn whole_ms(value: f64) -> Option<i64> {
 #[cfg(test)]
 mod serialize_len_tests {
     use super::*;
-    use serde::ser::Serialize as _;
 
     #[test]
     fn serialize_map_length_excludes_colliding_known_extra_keys() {
