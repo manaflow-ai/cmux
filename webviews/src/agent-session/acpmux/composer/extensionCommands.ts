@@ -40,8 +40,17 @@ export function withExtensionCommands(
   extension: readonly SlashCommand[],
 ): SlashCommand[] {
   if (!extension.length) return commands as SlashCommand[];
-  const taken = new Set(commands.map((command) => command.name.toLowerCase()));
-  return [...commands, ...extension.filter((command) => !taken.has(command.name.toLowerCase()))];
+  const taken = new Set<string>();
+  for (let i = 0; i < commands.length; i += 1) taken.add(commands[i]!.name.toLowerCase());
+  let out: SlashCommand[] | undefined;
+  for (let i = 0; i < extension.length; i += 1) {
+    const command = extension[i]!;
+    if (!taken.has(command.name.toLowerCase())) {
+      out ??= [...commands];
+      out.push(command);
+    }
+  }
+  return out ?? (commands as SlashCommand[]);
 }
 
 /// `commands` with cmux's built-in tool rows (toolMentions.ts) after them, always: a tool row writes

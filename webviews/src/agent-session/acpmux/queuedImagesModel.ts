@@ -6,6 +6,20 @@ import { attachmentPath } from "./fileAttachmentModel";
 
 /// The most tiles a row draws when not edited: past it, the last place is "+N".
 export const QUEUED_TILES_SHOWN = 6;
+const VIDEO_FRAME_RE = /^(.+) frame at ([\d:.]+)$/;
+
+function parseFrameTimestamp(raw: string): number {
+  let total = 0;
+  let start = 0;
+  while (start <= raw.length) {
+    const colon = raw.indexOf(":", start);
+    const end = colon < 0 ? raw.length : colon;
+    total = total * 60 + Number(raw.slice(start, end));
+    if (colon < 0) break;
+    start = colon + 1;
+  }
+  return total;
+}
 
 /// One tile of a queued prompt: an image (inline bytes or linked local file), or a video with every frame of it the prompt carries.
 export type QueuedTile =
@@ -44,13 +58,13 @@ export function queuedTiles(
   let left: number | undefined;
   let lengthMs: number | undefined;
   for (const image of images) {
-    const frame = isVideoFrameName(image.name) ? image.name!.match(/^(.+) frame at ([\d:.]+)$/) : null;
+    const frame = isVideoFrameName(image.name) ? VIDEO_FRAME_RE.exec(image.name!) : null;
     if (!frame) {
       tiles.push({ kind: "image", image });
       continue;
     }
     const name = frame[1]!;
-    const at = frame[2]!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+    const at = parseFrameTimestamp(frame[2]!);
     const last = tiles.at(-1);
     const goesOn =
       left === undefined ? at > lastAt && (lengthMs === undefined || at * 1000 <= lengthMs + 50) : left > 0;
@@ -76,7 +90,8 @@ export function queuedTiles(
       const id = `file:${path}`;
       const primed = sentImageEntry(id)?.src;
       const mimeType = "mimeType" in part && part.mimeType ? part.mimeType : "image/png";
-      const name = "name" in part && part.name ? part.name : path.split("/").pop() || "image";
+      const slash = path.lastIndexOf("/");
+      const name = "name" in part && part.name ? part.name : (slash < 0 ? path : path.slice(slash + 1)) || "image";
       const source = "source" in part ? part.source : undefined;
       tiles.push({
         kind: "image",
@@ -102,27 +117,33 @@ export function queuedFileAttachments(
   images?: readonly QueuedPromptImage[],
 ): QueuedFileAttachment[] {
   if (!inlineParts?.length) return [];
-  const videoTileNames = new Set(
-    queuedTiles(images ?? [], videos)
-      .filter((tile): tile is Extract<QueuedTile, { kind: "video" }> => tile.kind === "video")
-      .map((tile) => tile.name),
-  );
+  let videoTileNames: Set<string> | undefined;
+  const hasVideoTile = (name: string): boolean => {
+    if (!videoTileNames) {
+      videoTileNames = new Set<string>();
+      const built = queuedTiles(images ?? [], videos);
+      for (let i = 0; i < built.length; i += 1) {
+        const tile = built[i]!;
+        if (tile.kind === "video") videoTileNames.add(tile.name);
+      }
+    }
+    return videoTileNames.has(name);
+  };
   const files: QueuedFileAttachment[] = [];
-  inlineParts.forEach((part, index) => {
-    if (part.kind === "text" || part.kind === "image" || part.kind === "pasted") return;
+  for (let index = 0; index < inlineParts.length; index += 1) {
+    const part = inlineParts[index]!;
+    if (part.kind === "text" || part.kind === "image" || part.kind === "pasted") continue;
     if (part.kind === "file") {
-      if (part.companionOf !== undefined) return;
-      if (linkedImagePath(part)) return;
-      if (!part.uri) return;
-      if (part.video && videoTileNames.has(part.name)) return;
+      if (part.companionOf !== undefined || linkedImagePath(part) || !part.uri) continue;
+      if (part.video && hasVideoTile(part.name)) continue;
       files.push({
         key: `file-${index}-${part.name}`,
         kind: part.mimeType?.startsWith("image/") ? "image" : "file",
         name: part.name,
         ...(part.mimeType ? { mimeType: part.mimeType } : {}),
-        ...(part.uri ? { path: attachmentPath(part.uri) } : {}),
+        path: attachmentPath(part.uri),
       });
-      return;
+      continue;
     }
     files.push({
       key: `${part.kind}-${index}-${part.name}`,
@@ -130,6 +151,6 @@ export function queuedFileAttachments(
       name: part.name,
       ...(part.mimeType ? { mimeType: part.mimeType } : {}),
     });
-  });
+  }
   return files;
 }
