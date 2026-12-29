@@ -1410,20 +1410,29 @@ export function drawPaneComposer({
               if (!connecting && guestsHere && !chips?.length && snapshot.sessionId && directClient.current) {
                 const guest = guestMention(text, composerSnapshot.catalog);
                 if (guest) {
-                  const changedFiles =
-                    cardEdit.changes?.files
-                      .map((file) => file.path)
-                      .filter(Boolean)
-                      .slice(0, 40) ?? [];
-                  const question = [
-                    guest.question || "Review this chat and its current working changes.",
-                    changedFiles.length > 0 ? `Current changed files: ${changedFiles.join(", ")}` : undefined,
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n");
-                  const anchor = [...turnRowsShown]
-                    .reverse()
-                    .find((row) => ![WORKING, THINKING, DATE].includes(row.kind));
+                  let changedList = "";
+                  const changeFiles = cardEdit.changes?.files;
+                  if (changeFiles) {
+                    let count = 0;
+                    for (let i = 0; i < changeFiles.length && count < 40; i += 1) {
+                      const filePath = changeFiles[i]!.path;
+                      if (!filePath) continue;
+                      changedList = count === 0 ? filePath : `${changedList}, ${filePath}`;
+                      count += 1;
+                    }
+                  }
+                  const baseQuestion = guest.question || "Review this chat and its current working changes.";
+                  const question = changedList
+                    ? `${baseQuestion}\n\nCurrent changed files: ${changedList}`
+                    : baseQuestion;
+                  let anchor: (typeof turnRowsShown)[number] | undefined;
+                  for (let i = turnRowsShown.length - 1; i >= 0; i -= 1) {
+                    const row = turnRowsShown[i]!;
+                    if (row.kind !== WORKING && row.kind !== THINKING && row.kind !== DATE) {
+                      anchor = row;
+                      break;
+                    }
+                  }
                   const client = directClient.current;
                   btwNotes.ask(
                     snapshot.sessionId,
@@ -1774,12 +1783,18 @@ export function drawPaneComposer({
                   }
                 }),
               );
-              const pulled = outcomes.filter((outcome) => outcome.removed);
+              const pulled: Extract<(typeof outcomes)[number], { removed: true }>[] = [];
+              const removedFlags: boolean[] = [];
+              for (let i = 0; i < outcomes.length; i += 1) {
+                const outcome = outcomes[i]!;
+                removedFlags.push(outcome.removed);
+                if (outcome.removed) pulled.push(outcome);
+              }
               if (pullSession) queueReturns.put(pullSession, pulled);
               else if (pulled.length && sessionIdRef.current === undefined) {
                 restoreComposerPrompts(composerHandle, heldBack, pulled);
               }
-              return outcomes.map((outcome) => outcome.removed);
+              return removedFlags;
             }}
             onQueueChange={(promptId, edit) => {
               // An edit adding `@computer-use` while Computer Use is not ready is refused like a send: the

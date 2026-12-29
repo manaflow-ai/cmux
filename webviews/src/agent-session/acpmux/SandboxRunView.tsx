@@ -108,7 +108,12 @@ export function SandboxReceiptCard({ receipt }: { receipt: SandboxReceipt }) {
       {receipt.reply && <div className="acpmux-sandbox-reply selectable">{receipt.reply}</div>}
       <dl className="acpmux-sandbox-facts">
         <dt>{t("sandbox.status")}</dt>
-        <dd>{[t(succeeded ? "sandbox.succeeded" : "sandbox.failed"), exit].filter(Boolean).join(" · ")}</dd>
+        <dd>
+          {(() => {
+            const statusLabel = t(succeeded ? "sandbox.succeeded" : "sandbox.failed");
+            return exit ? (statusLabel ? `${statusLabel} · ${exit}` : exit) : statusLabel;
+          })()}
+        </dd>
         {total && (
           <>
             <dt>{t("sandbox.time")}</dt>
@@ -120,7 +125,16 @@ export function SandboxReceiptCard({ receipt }: { receipt: SandboxReceipt }) {
         {receipt.artifacts && receipt.artifacts.length > 0 && (
           <>
             <dt>{t("sandbox.artifacts")}</dt>
-            <dd>{receipt.artifacts.map((artifact) => artifact.name ?? "?").join(", ")}</dd>
+            <dd>
+              {(() => {
+                let out = "";
+                for (let i = 0; i < receipt.artifacts!.length; i += 1) {
+                  const name = receipt.artifacts![i]!.name ?? "?";
+                  out = i === 0 ? name : `${out}, ${name}`;
+                }
+                return out;
+              })()}
+            </dd>
           </>
         )}
         <dt>{t("sandbox.vm")}</dt>
