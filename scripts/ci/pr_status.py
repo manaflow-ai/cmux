@@ -217,6 +217,11 @@ def http_api(method: str, path: str, payload: dict | None = None, *,
                                                   "Accept": "application/vnd.github+json",
                                                   "X-GitHub-Api-Version": "2022-11-28"})
         try:
+            pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+            if pool is not None:
+                _, raw, headers = pool.request(request, 30, follow_redirects=True, raise_errors=True)
+                note_call(headers, method, path)
+                return json.loads(raw or b"null")
             with opener(request, timeout=30) as response:
                 note_call(getattr(response, "headers", None), method, path)
                 return json.loads(response.read() or b"null")
@@ -271,8 +276,13 @@ def graphql(query: str, variables: dict, *, opener=urllib.request.urlopen) -> di
     request = urllib.request.Request(url, method="POST", data=json.dumps({"query": query, "variables": variables}).encode(),
                                      headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
-        with opener(request, timeout=30) as response:
-            reply = json.loads(response.read() or b"null") or {}
+        pool = _http_pool() if opener is _STDLIB_URLOPEN else None
+        if pool is not None:
+            _, raw, _ = pool.request(request, 30, follow_redirects=True, raise_errors=True)
+            reply = json.loads(raw or b"null") or {}
+        else:
+            with opener(request, timeout=30) as response:
+                reply = json.loads(response.read() or b"null") or {}
     except (urllib.error.URLError, OSError, ValueError) as error:
         raise RuntimeError(f"GraphQL: {type(error).__name__}: {str(error)[:200]}") from error
     if reply.get("errors") or not isinstance(reply.get("data"), dict):
