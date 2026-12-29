@@ -91,74 +91,84 @@ pub struct ProviderDescriptor {
     pub capabilities: Capabilities,
 }
 
+const CATALOG: [ProviderDescriptor; 6] = [
+    ProviderDescriptor {
+        id: ProviderId::OnDevice,
+        label: "On This Mac",
+        kind: ProviderKind::Local,
+        wire: Wire::BuiltIn,
+        key: KeyRequirement::None,
+        default_url: None,
+        default_model: None,
+        capabilities: Capabilities::NONE,
+    },
+    ProviderDescriptor {
+        id: ProviderId::OpenAi,
+        label: "OpenAI",
+        kind: ProviderKind::Cloud,
+        wire: Wire::OpenAiStyleTranscriptions,
+        key: KeyRequirement::Required,
+        default_url: Some("https://api.openai.com/v1"),
+        default_model: Some("gpt-4o-mini-transcribe"),
+        capabilities: Capabilities::BATCH,
+    },
+    ProviderDescriptor {
+        id: ProviderId::Groq,
+        label: "Groq",
+        kind: ProviderKind::Cloud,
+        wire: Wire::OpenAiStyleTranscriptions,
+        key: KeyRequirement::Required,
+        default_url: Some("https://api.groq.com/openai/v1"),
+        default_model: Some("whisper-large-v3-turbo"),
+        capabilities: Capabilities::BATCH,
+    },
+    ProviderDescriptor {
+        id: ProviderId::LocalServer,
+        label: "Local server",
+        kind: ProviderKind::Local,
+        wire: Wire::OpenAiStyleTranscriptions,
+        key: KeyRequirement::Optional,
+        default_url: Some("http://127.0.0.1:8000/v1"),
+        default_model: None,
+        capabilities: Capabilities::BATCH,
+    },
+    ProviderDescriptor {
+        id: ProviderId::WhisperCpp,
+        label: "whisper.cpp",
+        kind: ProviderKind::Local,
+        wire: Wire::WhisperCpp,
+        key: KeyRequirement::None,
+        default_url: Some("http://127.0.0.1:8080"),
+        default_model: None,
+        capabilities: Capabilities::BATCH,
+    },
+    ProviderDescriptor {
+        id: ProviderId::Custom,
+        label: "Custom server",
+        kind: ProviderKind::Cloud,
+        wire: Wire::OpenAiStyleTranscriptions,
+        key: KeyRequirement::Optional,
+        default_url: None,
+        default_model: None,
+        capabilities: Capabilities::BATCH,
+    },
+];
+
 /// All providers exposed by slice 1. The order is the settings order.
 pub const fn catalog() -> &'static [ProviderDescriptor] {
-    &[
-        ProviderDescriptor {
-            id: ProviderId::OnDevice,
-            label: "On This Mac",
-            kind: ProviderKind::Local,
-            wire: Wire::BuiltIn,
-            key: KeyRequirement::None,
-            default_url: None,
-            default_model: None,
-            capabilities: Capabilities::NONE,
-        },
-        ProviderDescriptor {
-            id: ProviderId::OpenAi,
-            label: "OpenAI",
-            kind: ProviderKind::Cloud,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Required,
-            default_url: Some("https://api.openai.com/v1"),
-            default_model: Some("gpt-4o-mini-transcribe"),
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::Groq,
-            label: "Groq",
-            kind: ProviderKind::Cloud,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Required,
-            default_url: Some("https://api.groq.com/openai/v1"),
-            default_model: Some("whisper-large-v3-turbo"),
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::LocalServer,
-            label: "Local server",
-            kind: ProviderKind::Local,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Optional,
-            default_url: Some("http://127.0.0.1:8000/v1"),
-            default_model: None,
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::WhisperCpp,
-            label: "whisper.cpp",
-            kind: ProviderKind::Local,
-            wire: Wire::WhisperCpp,
-            key: KeyRequirement::None,
-            default_url: Some("http://127.0.0.1:8080"),
-            default_model: None,
-            capabilities: Capabilities::BATCH,
-        },
-        ProviderDescriptor {
-            id: ProviderId::Custom,
-            label: "Custom server",
-            kind: ProviderKind::Cloud,
-            wire: Wire::OpenAiStyleTranscriptions,
-            key: KeyRequirement::Optional,
-            default_url: None,
-            default_model: None,
-            capabilities: Capabilities::BATCH,
-        },
-    ]
+    &CATALOG
 }
 
-fn descriptor(id: ProviderId) -> Option<&'static ProviderDescriptor> {
-    catalog().iter().find(|candidate| candidate.id == id)
+const fn descriptor(id: ProviderId) -> ProviderDescriptor {
+    let [on_device, openai, groq, local_server, whisper_cpp, custom] = CATALOG;
+    match id {
+        ProviderId::OnDevice => on_device,
+        ProviderId::OpenAi => openai,
+        ProviderId::Groq => groq,
+        ProviderId::LocalServer => local_server,
+        ProviderId::WhisperCpp => whisper_cpp,
+        ProviderId::Custom => custom,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,7 +190,42 @@ pub struct ResolvedProvider {
 /// origin. The path is excluded, so changing a URL cannot reuse a key saved
 /// for another server.
 pub fn keychain_account(provider: ProviderId, endpoint: &Url) -> String {
-    format!("{}@{}", provider.as_str(), endpoint.origin().ascii_serialization())
+    use std::fmt::Write as _;
+    let name = provider.as_str();
+    match endpoint.origin() {
+        url::Origin::Tuple(scheme, host, port) => {
+            let default_port = match scheme.as_str() {
+                "http" | "ws" => Some(80),
+                "https" | "wss" => Some(443),
+                "ftp" => Some(21),
+                _ => None,
+            };
+            let include_port = default_port != Some(port);
+            let mut out = String::with_capacity(
+                name.len()
+                    .saturating_add(1)
+                    .saturating_add(scheme.len())
+                    .saturating_add(3)
+                    .saturating_add(48),
+            );
+            out.push_str(name);
+            out.push('@');
+            out.push_str(&scheme);
+            out.push_str("://");
+            let _ = write!(out, "{host}");
+            if include_port {
+                out.push(':');
+                let _ = write!(out, "{port}");
+            }
+            out
+        }
+        url::Origin::Opaque(_) => {
+            let mut out = String::with_capacity(name.len().saturating_add(5));
+            out.push_str(name);
+            out.push_str("@null");
+            out
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -199,9 +244,7 @@ pub enum ResolveError {
 
 impl ProviderConfig {
     pub fn resolve(&self) -> Result<ResolvedProvider, ResolveError> {
-        let Some(provider) = descriptor(self.id).copied() else {
-            return Err(ResolveError::InvalidUrl);
-        };
+        let provider = descriptor(self.id);
         if provider.wire == Wire::BuiltIn {
             return Ok(ResolvedProvider { descriptor: provider, endpoint: None, model: None });
         }
@@ -260,7 +303,7 @@ fn is_private_network(url: &Url) -> bool {
                 || (first == 192 && second == 168)
         }
         Some(Host::Ipv6(address)) => {
-            let first = address.segments()[0];
+            let [first, ..] = address.segments();
             address.is_loopback() || first & 0xfe00 == 0xfc00
         }
         Some(Host::Domain(_)) | None => false,
@@ -325,11 +368,11 @@ pub fn build_request(
     if audio.len() > MAX_AUDIO_BYTES {
         return Err(TranscriptionError::TooLarge);
     }
-    let Some(mut url) = resolved.endpoint.clone() else {
+    let Some(endpoint) = resolved.endpoint.as_ref() else {
         return Err(TranscriptionError::BadResponse);
     };
     let has_key = bearer_token.is_some_and(|token| !token.is_empty());
-    validate_endpoint(&url, has_key)?;
+    validate_endpoint(endpoint, has_key)?;
     if resolved.descriptor.key == KeyRequirement::Required && !has_key {
         return Err(ResolveError::MissingKey.into());
     }
@@ -338,8 +381,13 @@ pub fn build_request(
         Wire::WhisperCpp => "inference",
         Wire::BuiltIn => return Err(TranscriptionError::BadResponse),
     };
+    let mut url = endpoint.clone();
     let base = url.path().trim_end_matches('/');
-    url.set_path(&format!("{base}/{path}"));
+    let mut joined = String::with_capacity(base.len().saturating_add(1).saturating_add(path.len()));
+    joined.push_str(base);
+    joined.push('/');
+    joined.push_str(path);
+    url.set_path(&joined);
     Ok(TranscriptionRequest {
         url,
         bearer_token: bearer_token.filter(|token| !token.is_empty()).map(str::to_owned),
@@ -550,5 +598,22 @@ mod tests {
             classify_status(405),
             Err(TranscriptionError::Provider(ProviderStatus::BadEndpoint))
         );
+    }
+
+    #[test]
+    fn keychain_account_matches_origin_ascii_serialization_across_schemes_ports_and_hosts() {
+        for raw in [
+            "https://api.openai.com/v1",
+            "https://api.openai.com:443/v1",
+            "https://api.openai.com:8443/v1",
+            "http://127.0.0.1:8000/v1",
+            "http://127.0.0.1:80/v1",
+            "http://[::1]:8080/inference",
+            "data:text/plain,opaque",
+        ] {
+            let url = Url::parse(raw).expect("valid test url");
+            let expected = format!("openai@{}", url.origin().ascii_serialization());
+            assert_eq!(keychain_account(ProviderId::OpenAi, &url), expected, "{raw}");
+        }
     }
 }
