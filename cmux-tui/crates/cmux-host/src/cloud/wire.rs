@@ -174,7 +174,12 @@ impl Env {
     /// The `iss` of a carrier grant for a machine bound here: the Worker
     /// signs grants as `cmux:cloud:<ENVIRONMENT>`, never the short tag.
     pub fn grant_issuer(self) -> String {
-        format!("cmux:cloud:{}", self.auth_environment())
+        match self {
+            Env::Dev => "cmux:cloud:development",
+            Env::Stg => "cmux:cloud:staging",
+            Env::Prod => "cmux:cloud:production",
+        }
+        .to_owned()
     }
 
     fn parse(raw: &str) -> Option<Env> {
@@ -227,23 +232,26 @@ fn bind_token_ok(raw: &str) -> bool {
 /// one the environment allows ([`Env::allows_api_origin`]).
 pub fn parse_bind_file(text: &str) -> Result<BindFile, String> {
     let raw: Value = serde_json::from_str(text).map_err(|_| "bind.json is not JSON".to_owned())?;
-    let field = |key: &str| raw.get(key).and_then(Value::as_str).unwrap_or("").to_owned();
-    let (team, machine, bind_token) = (field("team"), field("machine"), field("bind_token"));
-    if !prefixed_id(&team, "team_") {
+    let field = |key: &str| raw.get(key).and_then(Value::as_str).unwrap_or("");
+    let team = field("team");
+    if !prefixed_id(team, "team_") {
         return Err("bind.json: bad team".to_owned());
     }
-    if !prefixed_id(&machine, "vm_") {
+    let machine = field("machine");
+    if !prefixed_id(machine, "vm_") {
         return Err("bind.json: bad machine".to_owned());
     }
-    if !bind_token_ok(&bind_token) {
+    let bind_token = field("bind_token");
+    if !bind_token_ok(bind_token) {
         return Err("bind.json: bad bind_token".to_owned());
     }
-    let Some(env) = Env::parse(&field("env")) else {
+    let env_raw = field("env");
+    let Some(env) = Env::parse(env_raw) else {
         return Err("bind.json: unknown env".to_owned());
     };
     let api_origin = field("api_origin");
-    if !env.allows_api_origin(&api_origin) {
-        return Err(format!("bind.json: api_origin is not a {} origin", field("env")));
+    if !env.allows_api_origin(api_origin) {
+        return Err(format!("bind.json: api_origin is not a {env_raw} origin"));
     }
     let carrier = match raw.get("carrier") {
         None => None,
@@ -263,7 +271,15 @@ pub fn parse_bind_file(text: &str) -> Result<BindFile, String> {
             Err(why) => SccacheSection::Refused(why),
         },
     };
-    Ok(BindFile { team, machine, bind_token, api_origin, env, carrier, sccache })
+    Ok(BindFile {
+        team: team.to_owned(),
+        machine: machine.to_owned(),
+        bind_token: bind_token.to_owned(),
+        api_origin: api_origin.to_owned(),
+        env,
+        carrier,
+        sccache,
+    })
 }
 
 /// `bound.json`: what the machine needs to report after a restart.
@@ -294,8 +310,15 @@ impl DaemonInfo {
     /// while acpmux's count is known (`turns`), and `activity-phases` with that while acpmux's
     /// phases are known too (`phases`).
     pub fn with_activity(&self, on: bool, turns: bool, phases: bool) -> DaemonInfo {
-        let mut capabilities: Vec<String> =
-            self.capabilities.iter().filter(|c| !is_activity_capability(c)).cloned().collect();
+        let extra = usize::from(on)
+            .saturating_add(usize::from(on && turns))
+            .saturating_add(usize::from(on && turns && phases));
+        let mut capabilities = Vec::with_capacity(self.capabilities.len().saturating_add(extra));
+        for c in &self.capabilities {
+            if !is_activity_capability(c) {
+                capabilities.push(c.clone());
+            }
+        }
         if on {
             capabilities.push(ACTIVITY_CAPABILITY.to_owned());
             if turns {
@@ -311,13 +334,18 @@ impl DaemonInfo {
     /// The same block with `activity-turn-end` on (every acpmux daemon promised it and
     /// `activity-turns` is on) or off. [`Self::with_activity`] drops it: apply this after.
     pub fn with_turn_end(&self, on: bool) -> DaemonInfo {
-        let mut capabilities: Vec<String> = self
-            .capabilities
-            .iter()
-            .filter(|c| *c != ACTIVITY_TURN_END_CAPABILITY)
-            .cloned()
-            .collect();
-        if on && capabilities.iter().any(|c| c == ACTIVITY_TURNS_CAPABILITY) {
+        let mut capabilities =
+            Vec::with_capacity(self.capabilities.len().saturating_add(usize::from(on)));
+        let mut has_turns = false;
+        for c in &self.capabilities {
+            if c != ACTIVITY_TURN_END_CAPABILITY {
+                if c == ACTIVITY_TURNS_CAPABILITY {
+                    has_turns = true;
+                }
+                capabilities.push(c.clone());
+            }
+        }
+        if on && has_turns {
             capabilities.push(ACTIVITY_TURN_END_CAPABILITY.to_owned());
         }
         DaemonInfo { version: self.version.clone(), capabilities }
@@ -326,13 +354,18 @@ impl DaemonInfo {
     /// The same block with `activity-workload` on (the workload is known and `activity` is on)
     /// or off. [`Self::with_activity`] drops it: apply this after.
     pub fn with_workload(&self, on: bool) -> DaemonInfo {
-        let mut capabilities: Vec<String> = self
-            .capabilities
-            .iter()
-            .filter(|c| *c != ACTIVITY_WORKLOAD_CAPABILITY)
-            .cloned()
-            .collect();
-        if on && capabilities.iter().any(|c| c == ACTIVITY_CAPABILITY) {
+        let mut capabilities =
+            Vec::with_capacity(self.capabilities.len().saturating_add(usize::from(on)));
+        let mut has_activity = false;
+        for c in &self.capabilities {
+            if c != ACTIVITY_WORKLOAD_CAPABILITY {
+                if c == ACTIVITY_CAPABILITY {
+                    has_activity = true;
+                }
+                capabilities.push(c.clone());
+            }
+        }
+        if on && has_activity {
             capabilities.push(ACTIVITY_WORKLOAD_CAPABILITY.to_owned());
         }
         DaemonInfo { version: self.version.clone(), capabilities }
@@ -341,8 +374,13 @@ impl DaemonInfo {
     /// The same block with `acpmux-ready` on (an acpmux daemon's report holds) or off. Apply it
     /// after [`Self::with_activity`]: it does not depend on the activity stream.
     pub fn with_acpmux_ready(&self, on: bool) -> DaemonInfo {
-        let mut capabilities: Vec<String> =
-            self.capabilities.iter().filter(|c| *c != ACPMUX_READY_CAPABILITY).cloned().collect();
+        let mut capabilities =
+            Vec::with_capacity(self.capabilities.len().saturating_add(usize::from(on)));
+        for c in &self.capabilities {
+            if c != ACPMUX_READY_CAPABILITY {
+                capabilities.push(c.clone());
+            }
+        }
         if on {
             capabilities.push(ACPMUX_READY_CAPABILITY.to_owned());
         }
@@ -366,28 +404,46 @@ fn is_activity_capability(c: &str) -> bool {
 /// first 12 characters of the build commit, the Cloud-gated capabilities the
 /// daemon advertises, then the agent's own.
 pub fn daemon_info_from_identify(identify: &Value, activity_sender: bool) -> DaemonInfo {
-    let advertised: Vec<&str> = identify
-        .field("capabilities")
-        .as_array()
-        .map(|caps| caps.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let mut capabilities: Vec<String> = CLOUD_GATED_DAEMON_CAPABILITIES
-        .iter()
-        .filter(|c| advertised.contains(c))
-        .map(|c| (*c).to_owned())
-        .collect();
+    let cap_max = CLOUD_GATED_DAEMON_CAPABILITIES
+        .len()
+        .saturating_add(1)
+        .saturating_add(usize::from(activity_sender));
+    let mut capabilities = Vec::with_capacity(cap_max);
+    if let Some(caps) = identify.field("capabilities").as_array() {
+        for &gated in &CLOUD_GATED_DAEMON_CAPABILITIES {
+            if caps.iter().any(|v| v.as_str() == Some(gated)) {
+                capabilities.push(gated.to_owned());
+            }
+        }
+    }
     capabilities.push(AGENT_CAPABILITY.to_owned());
     if activity_sender {
         capabilities.push(ACTIVITY_CAPABILITY.to_owned());
     }
-    let version = identify.field("version").as_str().filter(|v| !v.is_empty()).unwrap_or("unknown");
-    let build = identify
-        .field("build_commit")
-        .as_str()
-        .filter(|b| !b.is_empty())
-        .map(|b| format!("+{}", b.chars().take(12).collect::<String>()))
-        .unwrap_or_default();
-    let version: String = format!("{version}{build}").chars().take(64).collect();
+    let ver_str = identify.field("version").as_str().filter(|v| !v.is_empty()).unwrap_or("unknown");
+    let commit = identify.field("build_commit").as_str().filter(|b| !b.is_empty());
+    let cap_hint = ver_str
+        .len()
+        .saturating_add(commit.map_or(0, |b| b.len().min(48).saturating_add(1)))
+        .min(256);
+    let mut version = String::with_capacity(cap_hint);
+    let mut chars_left = 64usize;
+    for ch in ver_str.chars() {
+        if chars_left == 0 {
+            break;
+        }
+        version.push(ch);
+        chars_left = chars_left.saturating_sub(1);
+    }
+    if let Some(b) = commit
+        && chars_left > 0
+    {
+        version.push('+');
+        chars_left = chars_left.saturating_sub(1);
+        for ch in b.chars().take(chars_left.min(12)) {
+            version.push(ch);
+        }
+    }
     DaemonInfo { version, capabilities }
 }
 
@@ -523,11 +579,12 @@ impl ActivityChange {
 /// sessions = attached clients + live agents, with the attached clients also counted on their
 /// own ([`Activity::attached_clients`]); only positive times count.
 pub fn activity_from_daemon(a: &Value) -> ActivityChange {
-    let count = |key: &str| a[key].as_u64().unwrap_or(0);
-    let time = |key: &str| a[key].as_u64().filter(|ms| *ms > 0);
+    let attached = a.get("attached_clients").and_then(Value::as_u64).unwrap_or(0);
+    let live = a.get("live_agents").and_then(Value::as_u64).unwrap_or(0);
+    let time = |key: &str| a.get(key).and_then(Value::as_u64).filter(|ms| *ms > 0);
     ActivityChange {
-        active_sessions: Some(count("attached_clients") + count("live_agents")),
-        attached_clients: Some(count("attached_clients")),
+        active_sessions: Some(attached.saturating_add(live)),
+        attached_clients: Some(attached),
         last_user_input_at: time("last_user_input_at_ms"),
         last_agent_action_at: time("last_agent_action_at_ms"),
     }
@@ -542,12 +599,32 @@ pub fn heartbeat_ms_for(env: Env, raw: Option<&str>) -> u64 {
     }
 }
 
+struct LimitCounter {
+    count: usize,
+    limit: usize,
+}
+
+impl std::io::Write for LimitCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.count = self.count.saturating_add(buf.len());
+        if self.count > self.limit {
+            return Err(std::io::Error::other("limit exceeded"));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// A v1 event kind with at most 4 KB of data.
 pub fn check_event(kind: &str, data: &Value) -> Result<(), String> {
     if !VM_EVENT_KINDS.contains(&kind) {
         return Err(format!("unknown event kind {kind}"));
     }
-    if data.to_string().len() > VM_EVENT_DATA_MAX_BYTES {
+    let mut counter = LimitCounter { count: 0, limit: VM_EVENT_DATA_MAX_BYTES };
+    if serde_json::to_writer(&mut counter, data).is_err() {
         return Err("event data over 4 KB".to_owned());
     }
     Ok(())
