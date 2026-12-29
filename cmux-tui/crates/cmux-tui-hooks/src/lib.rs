@@ -1103,7 +1103,9 @@ fn read_hermes_output(mut pipe: impl Read + AsRawFd, deadline: Instant) -> io::R
         match pipe.read(&mut chunk) {
             Ok(0) => return Ok(bytes),
             Ok(count) => {
-                bytes.extend_from_slice(&chunk[..count]);
+                if let Some(slice) = chunk.get(..count) {
+                    bytes.extend_from_slice(slice);
+                }
                 if bytes.len() as u64 > HERMES_COMMAND_OUTPUT_BYTES {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -1121,7 +1123,7 @@ fn read_hermes_output(mut pipe: impl Read + AsRawFd, deadline: Instant) -> io::R
                     ));
                 }
                 let timeout_ms =
-                    remaining.as_millis().max(1).min(libc::c_int::MAX as u128) as libc::c_int;
+                    libc::c_int::try_from(remaining.as_millis().max(1)).unwrap_or(libc::c_int::MAX);
                 let mut descriptor =
                     libc::pollfd { fd, events: libc::POLLIN | libc::POLLHUP, revents: 0 };
                 let ready = unsafe { libc::poll(&mut descriptor, 1, timeout_ms) };
@@ -1181,11 +1183,11 @@ impl HermesReapState {
     fn reap(&self) {
         #[cfg(unix)]
         if let Some(child_exit) =
-            self.child_exit.lock().expect("Hermes exit observer mutex poisoned").take()
+            self.child_exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
         {
             child_exit.finish();
         }
-        let child = self.child.lock().expect("Hermes reaper mutex poisoned").take();
+        let child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
         if let Some(mut child) = child {
             let _ = child.wait();
         }
@@ -1194,8 +1196,8 @@ impl HermesReapState {
     fn handoff_reap(&self) {
         #[cfg(unix)]
         let child_exit =
-            self.child_exit.lock().expect("Hermes exit observer mutex poisoned").take();
-        let child = self.child.lock().expect("Hermes reaper mutex poisoned").take();
+            self.child_exit.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        let child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
 
         #[cfg(unix)]
         if let Some(child_exit) = child_exit {
@@ -1269,7 +1271,8 @@ fn run_hermes_command_with_timeout(
     args: &[&str],
     timeout: Duration,
 ) -> anyhow::Result<Output> {
-    let deadline = Instant::now() + timeout;
+    let now = Instant::now();
+    let deadline = now.checked_add(timeout).unwrap_or(now);
     #[cfg(unix)]
     let mut tree = UnixProcessScope::prepare().context("prepare Hermes process scope")?;
     #[cfg(unix)]
@@ -1359,24 +1362,30 @@ fn run_hermes_command_with_timeout(
         }
     };
     #[cfg(unix)]
-    let status = match child_exit.as_ref().expect("Unix child exit observer").wait_until(deadline) {
-        Ok(true) => {
-            tree.terminate_until(deadline);
-            child_exit.take().expect("Unix child exit observer").finish();
-            Some(child.wait()?)
-        }
-        Ok(false) => {
-            tree.terminate_until(deadline);
-            None
-        }
-        Err(error) => {
-            tree.terminate_until(deadline);
-            let _ = child.kill();
-            child_exit.take().expect("Unix child exit observer").finish();
-            let _ = child.wait();
-            return Err(error).context("wait for Hermes process exit");
-        }
-    };
+    let status =
+        match child_exit.as_ref().context("Unix child exit observer missing")?.wait_until(deadline)
+        {
+            Ok(true) => {
+                tree.terminate_until(deadline);
+                if let Some(observer) = child_exit.take() {
+                    observer.finish();
+                }
+                Some(child.wait()?)
+            }
+            Ok(false) => {
+                tree.terminate_until(deadline);
+                None
+            }
+            Err(error) => {
+                tree.terminate_until(deadline);
+                let _ = child.kill();
+                if let Some(observer) = child_exit.take() {
+                    observer.finish();
+                }
+                let _ = child.wait();
+                return Err(error).context("wait for Hermes process exit");
+            }
+        };
     #[cfg(not(unix))]
     let status = {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -1404,10 +1413,9 @@ fn run_hermes_command_with_timeout(
     }
     let stdout = stdout.join().map_err(|_| anyhow::anyhow!("Hermes stdout reader panicked"))?;
     let stderr = stderr.join().map_err(|_| anyhow::anyhow!("Hermes stderr reader panicked"))?;
-    if timed_out {
+    let Some(status) = status else {
         anyhow::bail!("Hermes command timed out after {} ms", timeout.as_millis());
-    }
-    let status = status.expect("timed-out Hermes command returned above");
+    };
     let stdout = stdout?;
     let stderr = stderr?;
     anyhow::ensure!(Instant::now() <= deadline, "Hermes command output timed out");
@@ -1639,30 +1647,7 @@ fn install_provider(
         }
         Format::RovoYaml => {
             let existing = fs::read_to_string(path).unwrap_or_default();
-            let marker_start = "# cmux hooks rovodev begin";
-            let marker_end = "# cmux hooks rovodev end";
-            let mut lines: Vec<&str> = existing.lines().collect();
-            if let Some(start) = lines.iter().position(|line| line.trim() == marker_start)
-                && let Some(end_rel) =
-                    lines[start..].iter().position(|line| line.trim() == marker_end)
-            {
-                lines.drain(start..=start + end_rel);
-            }
-            if !lines.is_empty() {
-                lines.push("");
-            }
-            lines.push(marker_start);
-            lines.push("eventHooks:");
-            lines.push("  events:");
-            let mut owned = lines.iter().map(|line| (*line).to_string()).collect::<Vec<_>>();
-            for event in provider.events {
-                let command = hook_command(provider.id, event);
-                owned.push(format!("    - name: {event}"));
-                owned.push("      commands:".into());
-                owned.push(format!("        - command: {command:?}"));
-            }
-            owned.push(marker_end.into());
-            let output = owned.join("\n") + "\n";
+            let output = owned_scan::render_rovo_yaml(&existing, provider.id, provider.events);
             let changed = output.as_bytes() != existing.as_bytes();
             if changed {
                 atomic_write(path, output.as_bytes(), Some(0o600))?;
@@ -1671,30 +1656,7 @@ fn install_provider(
         }
         Format::KimiToml => {
             let existing = fs::read_to_string(path).unwrap_or_default();
-            let start = "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f begin";
-            let end = "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f end";
-            let mut lines = existing.lines().map(str::to_owned).collect::<Vec<_>>();
-            if let Some(index) = lines.iter().position(|line| line.trim() == start)
-                && let Some(end_rel) = lines[index..].iter().position(|line| line.trim() == end)
-            {
-                lines.drain(index..=index + end_rel);
-            }
-            if !lines.is_empty() && lines.last().is_some_and(|line| !line.is_empty()) {
-                lines.push(String::new());
-            }
-            lines.push(start.into());
-            for event in provider.events {
-                lines.push("[[hooks]]".into());
-                lines.push(format!("event = \"{event}\""));
-                lines.push(format!(
-                    "command = \"{}\"",
-                    hook_command(provider.id, event).replace('\\', "\\\\").replace('"', "\\\"")
-                ));
-                lines.push("timeout = 5".into());
-                lines.push(String::new());
-            }
-            lines.push(end.into());
-            let output = lines.join("\n") + "\n";
+            let output = owned_scan::render_kimi_toml(&existing, provider.id, provider.events);
             let changed = output.as_bytes() != existing.as_bytes();
             if changed {
                 atomic_write(path, output.as_bytes(), Some(0o600))?;
@@ -1827,19 +1789,11 @@ fn uninstall_provider(
                     "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f end",
                 )
             };
-            let mut lines = existing.lines().map(str::to_owned).collect::<Vec<_>>();
-            let mut changed = false;
-            if let Some(index) = lines.iter().position(|line| line.trim() == start)
-                && let Some(end_rel) = lines[index..].iter().position(|line| line.trim() == end)
-            {
-                lines.drain(index..=index + end_rel);
-                changed = true;
-            }
-            if changed {
-                let output = if lines.is_empty() { String::new() } else { lines.join("\n") + "\n" };
+            if let Some(output) = owned_scan::strip_marked_block(&existing, start, end) {
                 atomic_write(path, output.as_bytes(), Some(0o600))?;
+                return Ok(("absent", true));
             }
-            Ok(("absent", changed))
+            Ok(("absent", false))
         }
         Format::AntigravityJson => {
             let mut root = read_json_object(path)?;
@@ -2567,7 +2521,7 @@ mod durable_syncs {
     }
 
     pub(super) fn sync(file: &File) -> io::Result<()> {
-        SYNCS.with(|syncs| syncs.set(syncs.get() + 1));
+        SYNCS.with(|syncs| syncs.set(syncs.get().saturating_add(1)));
         file.sync_all()
     }
 }

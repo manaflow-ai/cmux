@@ -23,15 +23,16 @@ const readingType = {
   "agentPane.display.font.size": 15,
   "agentPane.display.font.lineHeight": 1.5,
 };
+const readingLayout = {
+  ...readingType,
+  "agentPane.display.width": 720,
+  "agentPane.display.fullWidth": false,
+};
 
 export function readingLookValues(
   saved: Record<string, unknown>,
   arm: keyof typeof readingLook.arms,
 ): Record<string, unknown> {
   if (arm === "off") return saved;
-  return {
-    ...saved,
-    ...readingType,
-    ...(arm === "reading" ? { "agentPane.display.width": 720, "agentPane.display.fullWidth": false } : {}),
-  };
+  return arm === "reading" ? { ...saved, ...readingLayout } : { ...saved, ...readingType };
 }

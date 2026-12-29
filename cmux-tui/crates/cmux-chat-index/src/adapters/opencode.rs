@@ -623,9 +623,9 @@ fn legacy_storage_dirs(root: &Path) -> Vec<PathBuf> {
                 .collect()
         })
         .unwrap_or_default();
-    let mut visited = 0;
+    let mut visited = 0usize;
     while let Some((dir, depth)) = stack.pop() {
-        visited += 1;
+        visited = visited.saturating_add(1);
         if visited > LEGACY_WALK_MAX {
             break;
         }
@@ -643,7 +643,7 @@ fn legacy_storage_dirs(root: &Path) -> Vec<PathBuf> {
                 name.starts_with('.') || name == "node_modules" || name == "storage"
             });
             if !skip && child.file_type().is_ok_and(|kind| kind.is_dir()) {
-                stack.push((child.path(), depth + 1));
+                stack.push((child.path(), depth.saturating_add(1)));
             }
         }
     }

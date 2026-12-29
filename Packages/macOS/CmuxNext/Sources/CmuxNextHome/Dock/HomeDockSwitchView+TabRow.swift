@@ -32,11 +32,13 @@ extension HomeDockSwitchView: PaneTabRowSharing {
         setTabRowCover(cover)
         for (mode, tools) in rowTools {
             if tools.superview !== self { addSubview(tools) }
-            tools.isHidden = mode != self.mode || cover <= 0
-            guard !tools.isHidden else { continue }
+            let hidden = mode != self.mode || cover <= 0
+            if tools.isHidden != hidden { tools.isHidden = hidden }
+            guard !hidden else { continue }
             let toolsWidth = width - Metrics.space2
-            tools.frame = NSRect(x: bounds.width - tabRow.trailingInset - toolsWidth, y: isFlipped ? 0 : bounds.height - cover,
-                                 width: toolsWidth, height: cover)
+            let frame = NSRect(x: bounds.width - tabRow.trailingInset - toolsWidth, y: isFlipped ? 0 : bounds.height - cover,
+                               width: toolsWidth, height: cover)
+            if tools.frame != frame { tools.frame = frame }
         }
         return cover
     }

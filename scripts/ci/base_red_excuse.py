@@ -115,6 +115,19 @@ from typing import Callable, NamedTuple
 _http_spec = importlib.util.spec_from_file_location("deadline_http", Path(__file__).with_name("deadline_http.py"))
 deadline_http = importlib.util.module_from_spec(_http_spec)
 _http_spec.loader.exec_module(deadline_http)
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_STDLIB_URLOPEN = urllib.request.urlopen
+_RECEIPT_POOL = None
+_RECEIPT_POOL_LOCK = threading.Lock()
+
+
+def _receipt_http_pool():
+    global _RECEIPT_POOL
+    if _RECEIPT_POOL is None:
+        with _RECEIPT_POOL_LOCK:
+            if _RECEIPT_POOL is None:
+                _RECEIPT_POOL = deadline_http.ConnectionPool(max_per_host=8)
+    return _RECEIPT_POOL
 
 try:  # a failed job's log as this host's glaeda-gh kept it (no API call); absent, every log is read from GitHub
     _glaeda_spec = importlib.util.spec_from_file_location("glaeda_log", Path(__file__).with_name("glaeda_log.py"))
@@ -1866,6 +1879,8 @@ HOME_REPO = "manaflow-ai/cmux"
 # refused on every HQ PR as "no failing test or error line to match" (2026-11-04: hq#7038, hq#7039).
 OTHER_REPO_ROLLUPS = {
     "manaflow-ai/cmuxterm-hq": {"run": (("skills-tests.yml", "tests"),), "routed": ()},
+    # ci.yml's lints only reports its legs 'lints K of 4' (lints-shard): see MATRIX_INFIX_NAME (cmux-infra#7607).
+    "manaflow-ai/cmux-infra": {"run": (("ci.yml", "lints"),), "routed": ()},
 }
 # The repo whose base runs are another repo's base verdict of record (2026-11-21). A repo whose base pushes run no job
 # has no verdict of its own to compare a red with: teamleaderleo/glaeda's ci.yml gates every job of its Verify
@@ -1929,6 +1944,17 @@ BASE_CHECK_FOR = {
 # PipelineLinuxBaseVerdict.test_a_red_in_any_split_leg_of_base_linux_is_the_bases.
 LEG_SHARD = re.compile(r" \((\d+)/(\d+)\)")
 SPLIT_BASE_CHECKS = frozenset(check for _, check in BASE_CHECK_FOR.values())
+# The legs each split base check runs as (cmux-next-base-linux.yml's matrix: 'base linux (I/4)'), for the check-suite
+# read that passes over a base run with no leg verdict before its job list is read (split_may_hold). A check not
+# here is asked under its own name alone. tests/test_base_red_excuse.py checks the counts against the workflow.
+SPLIT_LEGS = {"base linux": 4}
+
+
+def split_check_names(name: str) -> tuple[str, ...]:
+    """(pure) The check names a run of split base check NAME can carry its verdict under: NAME itself (a run from
+    before the split, or an unsplit check) and its legs 'NAME (I/N)' (SPLIT_LEGS)."""
+    count = SPLIT_LEGS.get(name, 0)
+    return (name, *(f"{name} ({leg}/{count})" for leg in range(1, count + 1)))
 
 
 def leg_of(job_name, name: str) -> bool:
@@ -1993,7 +2019,8 @@ ROUTE_IF = re.compile(r"\$\{\{ *inputs\.(\w+) *== *'true' *\}\}")
 STEP_TABLE_SKIP_IF = "${{ github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' }}"
 # A route report the Guard status prints: always read, even for a job the contract does not name (refused as unknown).
 ROUTE_REPORT = r"workflow-guard-[\w-]+|linux_guard_\w+"
-HOOK_REFUSAL = "glaeda-cmux-runner-hook: refused"
+HOOK_REFUSAL = "cmux-runner-hook: refused"
+HOOK_REFUSALS = (HOOK_REFUSAL, "glaeda-cmux-runner-hook: refused")
 # A step that finds its machine unfit says so in a live annotation tagged `[cmux-ci machine: KIND]` (select-ci-xcode.sh's
 # xcode-pin-missing, apt-ensure.sh's apt-provision): the host lacks what the job pins, so the red is the machine's,
 # never the PR's. cmux#62929's 'cmux-next Release compile (Xcode 26)' (run 46070277122, 2026-11-27) went to
@@ -2284,6 +2311,16 @@ COMPILE_STEPS = frozenset({"Release compile", "Reuse that pass"})
 
 # A matrix job named '<name> (${{ matrix.<key> }})' (ci-web.yml's Web tests): its jobs are '<name> (<value>)'.
 MATRIX_NAME = re.compile(r"([^$]*[^$ ]) \(\$\{\{ *matrix\.(\w+) *\}\}\)")
+# A matrix job whose name holds its one key between fixed words, '<name> ${{ matrix.<key> }} <rest>' (cmux-infra
+# ci.yml's lints-shard, 'lints ${{ matrix.shard }} of 4'): its jobs are '<name> <value> <rest>', over fixed values only.
+# 2026-12-14 03:41Z cmux-infra#7607 at ea4b1eaf (run 49204540386): leg 'lints 1 of 4' failed
+# test_reach_loopback_banner.py, a red main's leg 1 never had (main run 49206108121 at 112a9bab1e was red on leg 4 for
+# test_review_bar.py and test_machines_path_class.py). cmux-infra named no rollups, so the 'lints' job that only reports
+# the legs (`needs.lints-shard.result`) was judged as itself and excused by main's 'lints' red, which read the same
+# ("a lints leg ended failure") for other legs' other reds; only land-judge's every-name rule refused the land. The
+# 'lints' job is now a run rollup (OTHER_REPO_ROLLUPS), judged by its red legs, each against main's same leg, and this
+# name shape is how its legs are matched. Detector: tests/test_ci_base_red_sharded_rollup.py.
+MATRIX_INFIX_NAME = re.compile(r"([^$]*[^$ ]) \$\{\{ *matrix\.(\w+) *\}\}( [^$]*[^$ ])")
 
 
 def _check_matcher(job_id: str, job: dict, where: str) -> dict:
@@ -2318,6 +2355,21 @@ def _check_matcher(job_id: str, job: dict, where: str) -> dict:
                 or not all(isinstance(v, (str, int)) and not isinstance(v, bool) and str(v) for v in values)):
             raise Refused(f"{where}: job {job_id}'s name {name!r} is not one matrix key over fixed values")
         return {"exact": [f"{one.group(1)} ({v})" for v in values], "prefixes": []}
+    if "${{" in name and (infix := MATRIX_INFIX_NAME.fullmatch(name)):
+        # 'lints ${{ matrix.shard }} of 4': one name per fixed value of that one matrix key, never a computed one (a
+        # prefix 'lints ' would match every other 'lints ...' job too).
+        matrix = (job.get("strategy") or {}).get("matrix")
+        key = infix.group(2)
+        values = None
+        if isinstance(matrix, dict) and set(matrix) == {key} and isinstance(matrix[key], list):
+            values = matrix[key]
+        elif (isinstance(matrix, dict) and set(matrix) == {"include"} and isinstance(matrix["include"], list)
+              and all(isinstance(row, dict) and key in row for row in matrix["include"])):
+            values = [row[key] for row in matrix["include"]]
+        if (not values or "uses" in job
+                or not all(isinstance(v, (str, int)) and not isinstance(v, bool) and str(v) for v in values)):
+            raise Refused(f"{where}: job {job_id}'s name {name!r} is not one matrix key over fixed values")
+        return {"exact": [f"{infix.group(1)} {v}{infix.group(3)}" for v in values], "prefixes": []}
     if "${{" in name:
         static, sep, expr = name.partition(" / ${{")
         if not sep or "${{" in static or not expr.endswith("}}") or "${{" in expr or "uses" in job:
@@ -2454,7 +2506,7 @@ def _workflow(yaml, read, file: str) -> tuple[dict, dict]:
     """Workflow FILE (READ gives its text) and its `jobs:`; refused when unreadable or of another shape."""
     where = f".github/workflows/{file}"
     try:
-        doc = yaml.safe_load(read(file))
+        doc = yaml.load(read(file), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except (OSError, Refused, yaml.YAMLError) as error:
         raise Refused(f"{where}: unreadable ({error})") from None
     jobs = doc.get("jobs") if isinstance(doc, dict) else None
@@ -4571,6 +4623,26 @@ def workflow_edit_base_verdict(repo: str, name: str, sha: str, changed, text: st
                   f"fails at the merge-base {merge_base[:12]} on cmux-ci too ({why})")
 
 
+def prefetch_run_jobs(repo: str, runs: list[dict], github) -> dict:
+    """{run id: a call answering base_run_jobs(REPO, run, GITHUB) or raising its error} for RUNS, read side by side.
+    Each read is the judgement's own (its memo and job_budget: contextvars copied into each thread), and the side by
+    side reads never take more of the budget than is left (the rest are read by their caller, one at a time, as
+    before). other_pr_peer_verdict read its peers' job lists one after another, each a second or more through a loaded
+    gh chain: cmux#71931 (2026-12-13) spent most of its classifier's time there and its land missed the merge deadline
+    round after round (Leo: "if it's slow, it's not good enough.")."""
+    budget = job_budget()
+    room = len(runs) if budget is None else (0 if budget["spent"] else CALL_JOB_READS - len(budget["read"]))
+    runs = runs[:max(0, room)]
+    if len(runs) < 2:
+        return {}
+    from concurrent.futures import ThreadPoolExecutor
+    pool = ThreadPoolExecutor(max_workers=len(runs), thread_name_prefix="peer-jobs")
+    futures = {run["id"]: pool.submit(contextvars.copy_context().run, base_run_jobs, repo, run, github)
+               for run in runs}
+    pool.shutdown(wait=False)
+    return {run_id: future.result for run_id, future in futures.items()}
+
+
 def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_info: dict, workflow: int,
                           github, seen: dict | None = None, *, text: str | None = None,
                           evidence: "Evidence | None" = None, read=None) -> tuple[bool, str]:
@@ -4610,10 +4682,8 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
     pending: list[tuple[str, str]] = []  # (PR number, head) matched on its job list, its compares not read yet
     aside: Counter = Counter()  # why a matching head was no witness
     seen: set[str] = set()
-    reads = 0
+    peers: list[tuple[dict, str, str]] = []  # (run, its PR's number, its head): the runs read below, in order
     for run in runs[:PR_ONLY_PEER_RUNS]:
-        if len(matched) >= PR_ONLY_PEERS or reads >= PR_ONLY_PEER_READS:
-            break
         if str(run.get("conclusion") or "").lower() in PR_ONLY_NO_VERDICT_RUN:
             continue  # no verdict: no read spent, and the PR's newest run with one still stands for it
         theirs = [str(pull.get("number")) for pull in run.get("pull_requests") or [] if isinstance(pull, dict)
@@ -4624,13 +4694,26 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
                 or theirs[0] in seen or not re.fullmatch(r"[0-9a-f]{40}", tested)):
             continue  # this PR's own run, one into another base or naming no PR, or a PR already read
         seen.add(theirs[0])  # each PR's newest run alone
+        peers.append((run, theirs[0], tested))
+    reads = 0
+    ahead: dict = {}
+    for at, (run, number, tested) in enumerate(peers):
+        if len(matched) >= PR_ONLY_PEERS or reads >= PR_ONLY_PEER_READS:
+            break
         reads += 1
-        found = [other for other in base_run_jobs(repo, run, github) if other.get("name") == name]
+        if run["id"] not in ahead:
+            # The witnesses still missing are read side by side (prefetch_run_jobs): the loop reads at least that many
+            # more job lists before it can stop, so no read is added and the same ones are read.
+            need = min(PR_ONLY_PEERS - len(matched) - len(pending), PR_ONLY_PEER_READS - reads + 1)
+            ahead = prefetch_run_jobs(repo, [peer for peer, _n, _t in peers[at:at + max(1, need)]], github)
+        take = ahead.pop(run["id"], None)
+        found = [other for other in (take() if take is not None else base_run_jobs(repo, run, github))
+                 if other.get("name") == name]
         if (len(found) != 1 or str(found[0].get("conclusion") or "").lower() not in PR_ONLY_RED
                 or first_red_step(found[0]) != step or (when := completed(found[0])) is None
                 or now - when > window):
             continue
-        pending.append((theirs[0], tested))
+        pending.append((number, tested))
         while pending and len(matched) < PR_ONLY_PEERS <= len(matched) + len(pending):
             number, other = pending.pop(0)
             try:
@@ -5117,8 +5200,14 @@ def compile_receipt(repo: str, sha: str) -> dict | None:
     url = f"{COMPILE_RECEIPTS}/{sha}?repo={urllib.parse.quote(repo, safe='')}&wait=0"
     try:
         request = urllib.request.Request(url, headers={"User-Agent": COMPILE_RECEIPT_USER_AGENT})
-        with urllib.request.urlopen(request, timeout=COMPILE_RECEIPT_SECONDS) as answer:
-            receipt = json.loads(answer.read(1 << 16))
+        opener = urllib.request.urlopen
+        if opener is _STDLIB_URLOPEN:
+            _, raw, _ = _receipt_http_pool().request(
+                request, COMPILE_RECEIPT_SECONDS, max_bytes=1 << 16, raise_errors=True)
+            receipt = json.loads(raw)
+        else:
+            with opener(request, timeout=COMPILE_RECEIPT_SECONDS) as answer:
+                receipt = json.loads(answer.read(1 << 16))
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return None
@@ -5402,7 +5491,7 @@ def refused_at_setup(job: dict, log: str | None = None) -> bool:
     if any(step.get("name") in SETUP_STEPS  # step-name: classify
            and step.get("conclusion") == "failure" for step in steps):
         return True
-    if log is not None and HOOK_REFUSAL in log:
+    if log is not None and any(marker in log for marker in HOOK_REFUSALS):
         return True
     return not steps and not (log is not None and RAN_STEP.search(log))
 
@@ -5676,6 +5765,11 @@ FAST_GATES_STATUS = "cmux-next/fast-gates"
 # the fleet's look queue was full"), never a CI job's red the base can share. A red one is refused as the head's own,
 # naming the act that clears it, before any run lookup (the run behind it is a dispatch: DISPATCH_TARGET).
 UI_PROOF_STATUS = "cmux/ui-proof"
+# tools/tip_compile_watch.py's advisory, never-required warm compile of a PR head merged onto feat-cmux-next. Its
+# "error" with this description is no verdict at all: the warm lane could not build. cmux#82598 (base main, no Swift,
+# 2026-12-13) carried one and was refused red_not_excused because no main commit has the status to compare with.
+WARM_COMPILE_STATUS = "cmux-next/warm-compile"
+WARM_COMPILE_NO_VERDICT = re.compile(r"no verdict \(the warm lane could not build")
 # The cmux-next-fast-gates.yml jobs behind that status: `fast gates` runs the checks on the merge with the base and
 # compares every red with the base itself (fast_gate_webviews_checks.py: a red the base has too passes), and `post`
 # posts FAST_GATES_STATUS. When `post` could not post (a rate limit), no status exists, so the status rule above never
@@ -6064,7 +6158,10 @@ def controller_status(repo: str, sha: str) -> dict | None:
     url = f"{base}/v1/github/commits/{sha}/rollup?repo={urllib.parse.quote(repo, safe='')}"
     try:
         request = urllib.request.Request(url, headers={"User-Agent": "base-red-excuse", "Accept": "application/json"})
-        code, body, _ = deadline_http.request(request, STATUS_CONTROLLER_S, follow_redirects=False)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            code, body, _ = _receipt_http_pool().request(request, STATUS_CONTROLLER_S, follow_redirects=False)
+        else:
+            code, body, _ = deadline_http.request(request, STATUS_CONTROLLER_S, follow_redirects=False)
         if code != 200:
             return None
         doc = json.loads(body)
@@ -6117,6 +6214,29 @@ def pool_base_seen(repo: str, base: str, name: str, github, evidence: "Evidence 
 # its name, so every comparison path refused it, and cmux#52253 at 5f1fbbacaa51 (2026-11-24) was unlandable for a red
 # whose writer had already covered it. It is excused only on the proof of the cover: the fallback built the targets
 # in that run. A fallback that failed is its own red at the head and refuses on its own.
+# cmux-next/warm-compile: tip-compile-watch's advisory compile of a PR head merged onto feat-cmux-next (cmux-infra
+# tools/tip_compile_watch.py; Leo, 12-05: "i just dont necessarily want to gate"). Its `error` is "no verdict (the
+# warm lane could not build; not a compile error)": the warm lane's own trouble, which the watcher retries by itself.
+# On a PR into another branch, its merge onto feat-cmux-next says nothing about the change at all. Before: cmux#82598
+# at 249d1e57 (2026-12-13, into main) stopped red_not_excused on an `error` the watcher posted while the same head was
+# #82596 into feat-cmux-next ("does not merge onto feat-cmux-next ... conflict in .github/FUNDING.yml ..."). After:
+# both are ignored, named; a `failure` (a compile error) on a PR into feat-cmux-next is still the PR's own.
+WARM_COMPILE_STATUS = "cmux-next/warm-compile"
+WARM_COMPILE_BRANCH = "feat-cmux-next"
+
+
+def warm_compile_ignored(sha: str, name: str, base: str, status: dict) -> str | None:
+    """The `ignored` line for a warm-compile status that is no verdict on the change at SHA, else None."""
+    state, description = status.get("state"), status.get("description") or "no description"
+    if base != WARM_COMPILE_BRANCH:
+        return (f"ignored '{name}': {state} ({description[:120]}) compiles the head merged onto {WARM_COMPILE_BRANCH}, "
+                f"and this pull request is into {base}: no verdict on its change at {sha[:12]}")
+    if state == "error":
+        return (f"ignored '{name}': {state} ({description[:120]}) at {sha[:12]} is the warm lane's, not the change's: "
+                "an advisory compile with no verdict, which tip-compile-watch retries by itself")
+    return None
+
+
 LINUX_CROSS_STATUS = "cmux-tui/linux-cross"
 LINUX_CROSS_COVERED = re.compile(r"^linux-cross: failed at .+, covered by macOS fallback$")
 LINUX_CROSS_FALLBACK = "build-darwin-fallback / build "
@@ -6204,6 +6324,8 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
     if (pool := pool_status_refusal(sha, name, status)) is not None:
         raise pool_status_refusal(sha, name, status, pool_base_seen(repo, base, name, github, evidence)) if base else pool
     state, job_name = status.get("state"), name.removesuffix(SAME_TREE_SUFFIX)
+    if name == WARM_COMPILE_STATUS and base and (line := warm_compile_ignored(sha, name, base, status)) is not None:
+        return line
     if state == "pending":
         raise Refused(f"'{name}': its status is still pending on {sha}")
     if name == FAST_GATES_STATUS and state == "success" and base:
@@ -6239,6 +6361,11 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         return (f"excused '{name}': its newest status on {sha} is success "
                 f"({status.get('description') or 'no description'}, {status.get('target_url') or 'no link'}), "
                 "posted by the pool with no Actions job behind it")
+    if name == WARM_COMPILE_STATUS and state == "error" and WARM_COMPILE_NO_VERDICT.match(
+            str(status.get("description") or "")):
+        # A failure is a real compile verdict and is judged below; this error never compiled anything.
+        return (f"ignored '{name}': error at {sha[:12]} is no verdict (the warm lane could not build), an advisory "
+                "status that is never required, so no red to excuse")
     if name == UI_PROOF_STATUS and state in ("failure", "error"):
         description = str(status.get("description") or "no description")
         raise Refused(f"'{name}': {state} at {sha[:12]} ({description[:200]}) is a look's verdict or no look, never a "
@@ -6716,7 +6843,20 @@ def last_real_jobs(repo: str, run: int, github) -> list[dict]:
     newest: dict[str, int] = {}
     for job in jobs:
         newest[job.get("name", "")] = max(newest.get(job.get("name", ""), 0), job.get("run_attempt") or 1)
-    return [job for job in jobs if (job.get("run_attempt") or 1) == newest[job.get("name", "")]]
+    kept = [job for job in jobs if (job.get("run_attempt") or 1) == newest[job.get("name", "")]]
+    top = max((job.get("run_attempt") or 1) for job in jobs) if jobs else 0
+
+    # A matrix job cancelled before it expanded keeps its template name ('ios-simulator'); the rerun runs it expanded
+    # ('ios-simulator (iphone)'), so the template name never recurs in a newer attempt (cmux#85468, 2026-12-16). Such
+    # a cancelled job of an older attempt is superseded once its expansion in the newest attempt has all passed.
+    def superseded(job: dict) -> bool:
+        name = job.get("name", "")
+        if job.get("conclusion") != "cancelled" or (job.get("run_attempt") or 1) >= top:
+            return False
+        sibs = [other for other in kept if (other.get("run_attempt") or 1) == top
+                and other.get("name", "").startswith(name + " (")]
+        return bool(sibs) and all(other.get("conclusion") in ("success", "skipped", "neutral") for other in sibs)
+    return [job for job in kept if not superseded(job)]
 
 
 # The sweep limit (2026-11-06, cmux#36958). glaeda-gh refuses a caller that reads the jobs of more than 30 different
@@ -6890,6 +7030,25 @@ def may_hold(suites: SuiteChecks, runs: list[dict], index: int, name: str, verdi
     suite was read and has no such check run in any attempt."""
     found = suites.conclusions(runs, index, name)
     return found is None or bool(found & VERDICTS if verdict else found)
+
+
+# A coalesced base window starves the base search (2026-12-16, cmux#85520 at cc367499, cmux#85647, #85538, #85536,
+# #85588). cmux-next-base-linux.yml runs one base-linux run per 20-minute window (base-coalesce.yml): every later push
+# of the window still starts a run, whose gate job passes and whose legs skip in seconds, and a push that waits is
+# replaced (cancelled) before any leg starts. feat-cmux-next took a push a minute, so of its 40 newest runs about 34
+# ran no leg (24 coalesced, 10 pending or replaced) and the 3 that did were still running. base_verdicts asked the check
+# suite about a split check's runs under no name (its legs carry 'NAME (I/N)', not the name the suite is asked for), so
+# it read every one of those job lists, spent the judgement's CALL_JOB_READS on them, and every 'pr pipeline / linux'
+# red, the base's own included, stopped as "base-run search stopped at its read cap with runs unread", retried every
+# 10 min and never judged: no PR that fixed one base red could land past the others. Now a split check's suites are
+# asked under each name it can carry (split_check_names), and a run none of whose names has a verdict costs no job
+# read, as an unsplit check's already did. A suite that cannot be read is read over REST as before; nothing is excused
+# by this, it only finds the base verdict the per-test comparison needs.
+# Detector: tests/test_base_red_excuse.py PipelineLinuxBaseVerdict.test_coalesced_base_runs_cost_no_job_read.
+def split_may_hold(suites: SuiteChecks, runs: list[dict], index: int, name: str) -> bool:
+    """Whether RUNS[INDEX] can hold a verdict for split base check NAME under any name it carries (split_check_names):
+    False only when its check suite was read under every one of them and none has a verdict."""
+    return any(may_hold(suites, runs, index, check, verdict=True) for check in split_check_names(name))
 
 
 def cancelled_tier_without_verdict(suites: SuiteChecks, runs: list[dict], index: int, name: str) -> bool:
@@ -7715,7 +7874,7 @@ def tip_suite_verdicts(repo: str, workflow, name: str, github, base_jobs: dict[i
                 return  # runs left unread (search_cut)
             base_jobs[run["id"]] = listed
         found = next((found for found in base_jobs[run["id"]] if found.get("name") == name), None)
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if base_verdict(found):
             yield run, found
 
 
@@ -7899,6 +8058,19 @@ def runner_lost(job: dict) -> bool:
             and not any(step.get("conclusion") in ("failure", "cancelled", "timed_out") for step in steps))
 
 
+# Every path that picks a base verdict asks this one predicate (2026-12-14, hq#54736 at 825d3551): base_verdicts and
+# merge_base_commit_verdict passed a lost runner's job over, but fixed_after_tested_base's verdict did not. main's
+# push run 48949148038 at the PR's tested base 43d312d3 (attempt 1, its only one) has job 150551955706 failed with no
+# step failed and no stored log (HTTP 404); it was taken as the red at the tested base, its log read 404'd, and the
+# judgement exited 3 on every retry, so the land queue retried from 02:45Z and paged at 03:08Z. A lost runner's job is
+# no verdict on any path, so its log is never read; a 404 on the head's own red job's log still fails loud.
+# Detector: tests/test_base_red_excuse.py LostRunnerAtTestedBaseIsNoVerdict.
+def base_verdict(job: dict | None) -> bool:
+    """Whether base JOB is a verdict: it concluded (VERDICTS), was not refused at setup and its runner was not lost."""
+    return (job is not None and job.get("conclusion") in VERDICTS and not refused_at_setup(job)
+            and not runner_lost(job))
+
+
 # A base verdict at the merge-base commit itself (2026-12-09). The window (BASE_RUNS_PAGE newest base runs) misses a
 # workflow the base runs rarely or path-filtered: its run at the PR's merge-base can be older than the window. Before
 # refusing with "no BASE run of its workflow has a verdict", the base's own runs of the workflow at the merge-base
@@ -7933,8 +8105,7 @@ def merge_base_commit_verdict(sha: str, name: str, workflow, github, evidence: "
                 break  # the judgement's job-list budget is spent: the refusal below says so (search_cut)
             base_jobs[run["id"]] = listed
         found = joined_legs(base_jobs[run["id"]], name)
-        if (found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found)
-                and not runner_lost(found)):
+        if base_verdict(found):
             return run, found
     return None, None
 
@@ -7962,7 +8133,8 @@ def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", 
                                                                                               name)):
             continue
         if base_jobs.get(candidate_run["id"]) is None:
-            if not split and not may_hold(suites, runs, index, name, verdict=True):
+            if not (split_may_hold(suites, runs, index, name) if split
+                    else may_hold(suites, runs, index, name, verdict=True)):
                 continue  # its suite has no verdict for NAME: no job read, so none counted (the sweep limit's note)
             listed = budgeted_run_jobs(repo, candidate_run, github, workflow, name, job_reads,
                                        reserve=CALL_JOB_READS - search_reads(name))
@@ -7973,8 +8145,7 @@ def base_verdicts(repo: str, workflow, name: str, github, evidence: "Evidence", 
         if found is not None and replaced_while_waiting(repo, base_jobs[candidate_run["id"]], found, github,
                                                         REPLACED_READS):
             continue
-        if (found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found)
-                and not runner_lost(found)):
+        if base_verdict(found):
             seen.add(candidate_run["id"])
             yield candidate_run, found
     if name in SUITE_JOBS:
@@ -8148,10 +8319,19 @@ GUARD_JOB_IDS = (("cmux-next.yml", "checks"), ("cmux-next-guards.yml", "own-chan
                  ("cmux-next-guards.yml", "static-checks"), ("cmux-next-guards.yml", "tooling-tests"))
 _PRODUCT = "builds, tests or generates from product code (Swift, Rust, web), so its red is never a guard's"
 _PLACE = "places, routes or waits for runners and runs: no verdict of its own on the tree"
+
+
+def _overlay(file: str) -> tuple:
+    """The retired ci-infra-overlay job, while the workflow still carries it (RFD 0284: cmux#81601 lays ci-stable inside each reading job and drops it)."""
+    path = WORKFLOWS / file
+    return ("ci-infra-overlay",) if path.is_file() and "\n  ci-infra-overlay:\n" in path.read_text() else ()
+
+
 _PUBLISH = "requests, publishes, attributes or comments: no test verdict of its own"
 _FAIL_FAST = ("head fail-fast (head-fail-fast.yml, #54837): cancels the head's other heavy runs once the job it "
               "needs is red; it reads no tree and gives no verdict of its own")
 # Every job of these workflows is declared (GUARD_JOB_IDS) or excluded here with its reason.
+_DEV_LANDING_SPLIT = (WORKFLOWS / "cmux-next-dev-landing.yml").is_file()
 GUARD_WORKFLOWS = {
     "cmux-next-guards.yml": {
         "coalesce": "the window gate (base-coalesce.yml): decides whether a push runs the guards, reads no tree",
@@ -8202,18 +8382,25 @@ GUARD_WORKFLOWS = {
         "workflow-guard-source-lints": "lints product source",
         "guard-status": "a routed rollup (ROUTED_ROLLUPS), judged by the jobs under it",
     },
+    # cmux split the DEV landing jobs out of cmux-next.yml into cmux-next-dev-landing.yml (size cap): they are
+    # classified under whichever file holds them, so this copy fits the product tree before and after the split.
+    **({"cmux-next-dev-landing.yml": {
+        **dict.fromkeys(("dev-landing-place", *_overlay("cmux-next-dev-landing.yml")), _PLACE),
+        "dev-landing-compile": _PRODUCT,
+    }} if _DEV_LANDING_SPLIT else {}),
     "cmux-next.yml": {
+        **({} if _DEV_LANDING_SPLIT else {"dev-landing-place": _PLACE, "dev-landing-compile": _PRODUCT}),
         **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait", "same-tree-refill",
                          "macos-placement", "app-compile-placement",
                          "dev-daily-place",
-                         "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff",
-                         "ci-infra-overlay"), _PLACE),
+                         "release-compile-fast-admission", "compile-status-handoff",
+                         *_overlay("cmux-next.yml")), _PLACE),
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-mac-fleet",
                          "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
                          "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
-                         "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
+                         "crash-ends-app", "dev-release-fleet", "release-compile-revert",
                          "compile-status",
                          "generated-files-linux"), _PRODUCT),
         **dict.fromkeys(("app-compile-fleet-fail-fast", "fast-tier-fail-fast", "fast-tier-cargo-fail-fast",
@@ -8230,7 +8417,8 @@ GUARD_WORKFLOWS = {
     },
     # The shared copy is tested in cmux-infra's reduced cmux mirror, which does not carry every product workflow.
     # Activate this entry when the workflow exists so the copied classifier stays in sync in the product checkout.
-    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE, "ci-infra-overlay": _PLACE}}
+    **({"cmux-next-swift-typecheck.yml": {"swift-typecheck-fleet": _PLACE,
+                                          **dict.fromkeys(_overlay("cmux-next-swift-typecheck.yml"), _PLACE)}}
        if (WORKFLOWS / "cmux-next-swift-typecheck.yml").is_file() else {}),
 }
 GUARD_JOBS_FILE = Path(__file__).with_name("base_red_guard_jobs.json")
@@ -8303,7 +8491,13 @@ PACKAGE_JOBS = {
     "CmuxMobileKit tests (macOS swift test, iOS simulator)": {
         "steps": ("swift test (macOS)", "xcodebuild test (iOS simulator)"),
         "swift": ("cmux-next-ios/CmuxMobileKit",),
-        "cargo_lock": "cmux-next-ios/rust/Cargo.lock",
+        # The phone's crates are members of cmux-tui's workspace and share its one lock (RFD 0240); the walk starts
+        # at them, not at all ~250 members, so a desktop-only crate is not one of this job's reads.
+        "cargo_lock": "cmux-tui/Cargo.lock",
+        "cargo_roots": ("cmux-next-ios/rust", "cmux-next-ios/rust/crates/cmux-mobile-api",
+                        "cmux-next-ios/rust/crates/cmux-mobile-auto", "cmux-next-ios/rust/crates/cmux-mobile-host",
+                        "cmux-next-ios/rust/crates/cmux-mobile-link", "cmux-next-ios/rust/crates/cmux-mobile-link-ffi",
+                        "cmux-next-ios/rust/crates/cmux-mobile-tailnet", "cmux-next-ios/rust/crates/cmux-region-pick"),
         "reads": ("cmux-next-ios/CmuxMobileKit/", "cmux-next-ios/rust/", "cmux-next-ios/.cargo/", ".cargo/",
                   "Packages/Shared/", "Packages/iOS/", "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock",
                   "cmux-tui/rust-toolchain.toml", "cmux-tui/rust-toolchain", "cmux-tui/.cargo/",
@@ -8388,6 +8582,8 @@ PACKAGE_JOBS = {
                   # window rules' tab layout tests and cmux-region-pick's tests include_str! these two (2026-11-27)
                   "cmux-tui/crates/cmux-local-url/", "cmux-tui/crates/cmux-phone-page/",
                   "schemas/tab-layout-rules/vectors.json", "cmux-next-ios/backend/src/placement.ts",
+                  "cmux-tui/crates/acpmux/tests/fixtures/phone-chat-presence.json",
+                  "cmux-next-ios/contract/telemetry/timeline_event.json",
                   # cmux-mobile-link reaches cmux-hop-relay (#54363); cmux-mobile-link-ffi reaches cmux-vault-e2e
                   # (#56920)
                   "cmux-tui/crates/cmux-hop-relay/", "cmux-tui/crates/cmux-vault-e2e/",
@@ -8410,7 +8606,10 @@ PACKAGE_JOBS = {
                   # a crate the kit's manifests now reach, and the vectors its tests include_str! (2026-12-06:
                   # test_the_declared_reads_cover_the_tree failed on these at feat-cmux-next)
                   "cmux-tui/crates/cmux-focus-core/", "schemas/agent-cursor-visibility/vectors.json",
-                  "schemas/focus-state-rules/vectors.json")
+                  "schemas/focus-state-rules/vectors.json",
+                  # cmux-mobile-host's and cmux-mobile-link's tests include_str! the timeline_event catalog (#80359;
+                  # 2026-12-14: test_the_declared_reads_cover_the_tree failed on it at feat-cmux-next)
+                  "cmux-next-ios/contract/telemetry/timeline_event.json")
     },
 }
 SWIFT_PATH_PACKAGE = re.compile(r'\.package\s*\(\s*(?:name:\s*"[^"]*"\s*,\s*)?path:\s*"([^"]+)"')
@@ -8459,11 +8658,16 @@ CARGO_DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependenci
 CARGO_MANIFESTS = 200  # a bound on the manifests one resolution reads
 
 
-def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
+def cargo_crates(repo: str, sha: str, lock: str, github, roots: tuple[str, ...] = ()) -> dict[str, str]:
     """{directory: its crate's name} of every path crate the Cargo workspace beside LOCK builds at SHA: its members,
     then each path dependency (a `path`, or `workspace = true` resolved in the crate's own workspace root, the nearest
     ancestor manifest with a [workspace]), read from the manifests at SHA, never from a declaration. Raises Refused
-    when a manifest cannot be read or parsed, a member is a glob, or a path crate in LOCK resolves to no directory."""
+    when a manifest cannot be read or parsed, a member is a glob, or a path crate in LOCK resolves to no directory.
+
+    ROOTS, when given, are the crate directories one job builds inside a larger workspace (the phone's crates in
+    cmux-tui's since RFD 0240): the walk starts at them instead of every member, follows their path dependencies the
+    same way, and adds a [patch] entry of the workspace root only for a crate they name. LOCK then covers the whole
+    workspace, so its path crates are not all expected to be reached, and that check is skipped."""
     import posixpath
     import tomllib
     manifests: dict[str, dict | None] = {}
@@ -8486,6 +8690,14 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
         return manifests[where]
 
     def workspace_of(where: str) -> tuple[str, dict]:
+        # A crate's `package.workspace` names its root outright (the phone's crates: "../../cmux-tui", RFD 0240).
+        package = (manifest(where, True) or {}).get("package")
+        if isinstance(package, dict) and isinstance(package.get("workspace"), str):
+            at = posixpath.normpath(posixpath.join(where, package["workspace"]))
+            found = manifest(at, True)
+            if found is not None and isinstance(found.get("workspace"), dict):
+                return at, found["workspace"]
+            raise Refused(f"{where}/Cargo.toml names {package['workspace']} as its workspace, which has no [workspace]")
         at = where
         while True:
             found = manifest(at, at == where)
@@ -8502,7 +8714,11 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
     members = top.get("members") or []
     if any(not isinstance(member, str) or any(c in member for c in "*?[") for member in members):
         raise Refused(f"{root}/Cargo.toml names its members by a glob")
-    queue = [posixpath.normpath(posixpath.join(root, member)) for member in members] + [root]
+    if roots:
+        queue = [posixpath.normpath(where) for where in roots]
+    else:
+        queue = [posixpath.normpath(posixpath.join(root, member)) for member in members] + [root]
+    named: set[str] = set()  # every dependency name the walk meets (ROOTS: which root [patch] entries apply)
     crates: dict[str, str] = {}  # by directory: two path crates may share a name (an aliased dependency)
     seen: set[str] = set()
     while queue:
@@ -8526,6 +8742,7 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
         tables += [shared] if where == home else []
         for table in tables:
             for name, spec in (table or {}).items() if isinstance(table, dict) else ():
+                named.add(name)
                 if not isinstance(spec, dict):
                     continue
                 if isinstance(spec.get("path"), str):
@@ -8534,6 +8751,17 @@ def cargo_crates(repo: str, sha: str, lock: str, github) -> dict[str, str]:
                 elif spec.get("workspace") and isinstance(shared.get(name), dict) \
                         and isinstance(shared[name].get("path"), str):
                     queue.append(posixpath.normpath(posixpath.join(home, shared[name]["path"])))
+        if not queue and roots:
+            # A [patch] of the workspace root replaces a crate the roots reach (cmux-tui's vendored smoltcp under
+            # cmux-wg): walk it too, once its name has been met.
+            for patch in ((manifest(root, True) or {}).get("patch") or {}).values():
+                for name, spec in patch.items() if isinstance(patch, dict) else ():
+                    if name in named and isinstance(spec, dict) and isinstance(spec.get("path"), str):
+                        path = posixpath.normpath(posixpath.join(root, spec["path"]))
+                        if path not in seen:
+                            queue.append(path)
+    if roots:
+        return crates
     try:
         locked = tomllib.loads(source_text(repo, sha, lock, github)).get("package", [])
     except (Refused, tomllib.TOMLDecodeError) as why:
@@ -8579,7 +8807,7 @@ def package_reads(repo: str, sha: str, package: dict, github) -> tuple[str, ...]
             if path.startswith("..") or path.startswith("/"):
                 raise Refused(f"{where}/Package.swift reaches {found.group(1)}, outside the repository")
             queue.append(path)
-    crates = cargo_crates(repo, sha, package["cargo_lock"], github)
+    crates = cargo_crates(repo, sha, package["cargo_lock"], github, package.get("cargo_roots", ()))
     for where, crate in sorted(crates.items()):
         if not any(touches(where + "/Cargo.toml", read) for read in reads + GUARD_READS_DEFAULT):
             raise Refused(f"its Rust crate {crate} at {where} is outside its declared reads (PACKAGE_JOBS)")
@@ -9078,7 +9306,7 @@ def first_base_verdict(repo: str, runs: list[dict], name: str, github, base_jobs
             reads[0] += 1
             base_jobs[run["id"]] = base_run_jobs(repo, run, github)
         found = next((found for found in base_jobs[run["id"]] if found.get("name") == name), None)
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if base_verdict(found):
             return run, found
     return None
 
@@ -10232,7 +10460,7 @@ def called_push_check(repo: str, base: str, file: str, name: str, github) -> tup
             if (WORKFLOWS / callee).is_file():
                 yaml = yaml_module()
                 try:
-                    doc = yaml.safe_load((WORKFLOWS / callee).read_text())
+                    doc = yaml.load((WORKFLOWS / callee).read_text(encoding="utf-8"), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
                 except yaml.YAMLError:
                     doc = None
             elif github is not None and hasattr(github, "blob"):
@@ -10382,8 +10610,12 @@ def artifact_blob_url(repo: str, artifact: int, deadline) -> str:
     request.add_unredirected_header("Authorization", f"Bearer {token}")
     request.add_unredirected_header("Accept", "application/vnd.github+json")
     try:
-        status, _, headers = deadline_http.request(request, deadline=deadline, follow_redirects=False,
-                                                   max_bytes=1 << 16)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            status, _, headers = _receipt_http_pool().request(request, deadline=deadline, follow_redirects=False,
+                                                              max_bytes=1 << 16)
+        else:
+            status, _, headers = deadline_http.request(request, deadline=deadline, follow_redirects=False,
+                                                       max_bytes=1 << 16)
     except (OSError, ValueError, deadline_http.RequestTimeout) as error:
         raise RangeUnavailable(f"artifact redirect: {error}") from None
     location = headers.get("Location") or ""
@@ -10414,8 +10646,12 @@ class RangeFile(io.RawIOBase):
     def _fetch(self, spec: str) -> tuple[int, bytes]:
         request = urllib.request.Request(self.url, headers={"Range": spec})
         try:
-            status, body, headers = deadline_http.request(request, deadline=self.deadline,
-                                                          max_bytes=RANGE_BLOCK + ZIP_TAIL_BYTES)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                status, body, headers = _receipt_http_pool().request(request, deadline=self.deadline,
+                                                                     max_bytes=RANGE_BLOCK + ZIP_TAIL_BYTES)
+            else:
+                status, body, headers = deadline_http.request(request, deadline=self.deadline,
+                                                              max_bytes=RANGE_BLOCK + ZIP_TAIL_BYTES)
         except deadline_http.AnswerTooLarge:
             raise RangeUnavailable(f"artifact {self.artifact}: the blob answered a range whole") from None
         except deadline_http.RequestTimeout:
@@ -10755,6 +10991,81 @@ def web_test_verdict(repo: str, base: str, name: str, job: dict, head_log: str, 
     return f"excused '{name}': each failing webview test is red the same way on {base}: " + "; ".join(verdict.shared)[:600]
 
 
+# A pull request's own Swift suites run in cmux-next.yml's fleet job (cmux#76118), and that job never has a base verdict:
+# base runs give the whole suite to the tip Swift suite's Mac job, under another name, whose steps have other names too.
+# So compared by job, every red would be the PR's, on a base where about 77 tests were red at once (2026-12-24). Its
+# failing tests are compared with the tip suite's instead (test_reds.classify_any), over the same window as any job's:
+# up to BASE_WINDOW red verdicts back to the first green (no test failed there; a suite that needs a display may not have
+# run, so it is never said to pass). A tip run that died before its tests names none; it says nothing
+# about a test, so it is passed over (three of the five newest that day). Only the test step may be red, with the
+# exit code of failed tests: a build, a missing suite, a crash or a run cut short stays the head's.
+# When the newest tip result tested an older commit than the PR's merge-base, it still decides, and the answer says
+# so: a test red there is the base's, and one the base broke since then is refused until the next tip suite has it.
+FLEET_SWIFT_JOB = "cmux-next swift test (build fleet)"
+FLEET_SWIFT_BASE_JOB = "cmux-next swift test"
+FLEET_SWIFT_TEST_STEP = "Run the changed Swift suites"
+FLEET_SWIFT_RESULTS = "cmux-next swift test (fleet step):"  # swift-test-fleet-step.sh's closing list of its steps
+FLEET_SWIFT_RESULT = re.compile(r"^- (.+): exit (\d+) \(\d+s\)$")
+
+
+def fleet_swift_red_steps(head_log: str) -> dict[str, int]:
+    """{step: exit code} of each red step in the fleet step's closing list; empty when the log holds no such list."""
+    lines = test_reds.lines_of(head_log)
+    if FLEET_SWIFT_RESULTS not in lines:
+        return {}
+    closing = lines[len(lines) - lines[::-1].index(FLEET_SWIFT_RESULTS):]
+    found = (FLEET_SWIFT_RESULT.match(line) for line in closing)
+    return {match[1]: int(match[2]) for match in found if match and int(match[2])}
+
+
+def fleet_swift_verdict(repo: str, base: str, sha: str, name: str, head_log: str, workflow_info: dict, github,
+                        evidence: "Evidence") -> str | None:
+    """The audit line for a red FLEET_SWIFT_JOB whose every failing test the base's tip Swift suite fails too (the rule
+    above); None for any other job, or one red outside its test step (judged by its name as before). Raises Refused
+    when a test is not red on the base, or nothing could be judged."""
+    if repo != HOME_REPO or name != FLEET_SWIFT_JOB:
+        return None
+    red = fleet_swift_red_steps(head_log)
+    if set(red) != {FLEET_SWIFT_TEST_STEP}:
+        return None
+    if red[FLEET_SWIFT_TEST_STEP] != 1:
+        raise Refused(f"'{name}': {FLEET_SWIFT_TEST_STEP} ended with exit {red[FLEET_SWIFT_TEST_STEP]}, not with "
+                      "failed tests: it was cut short, which is never a base red")
+    window: list[tuple[str, str]] = []
+    green = newest = None
+    verdict = None
+    for run, found in base_verdicts(repo, workflow_info["workflow_id"], FLEET_SWIFT_BASE_JOB, github, evidence, {}, {}):
+        when = created(run)
+        newest = newest or run
+        if created(newest) and when and created(newest) - when > timedelta(hours=BASE_WINDOW_HOURS):
+            break
+        if found.get("conclusion") != "failure":
+            green = run
+            break
+        text = github.log(evidence.verdict_repo, found)
+        if not test_reds.read(text).failed:
+            continue
+        window.append((f"{base} run {run['id']}", text))
+        verdict = test_reds.classify_any(head_log, window, name)
+        if verdict is None:
+            return None  # no failing test is named: its red is not a test's
+        head = test_reds.read(head_log)
+        if not verdict.own or head.crashes or head.truncated or len(window) >= BASE_WINDOW:
+            break
+    stale = before_merge_base(repo, base, sha, newest, github, evidence) if newest is not None else None
+    age = (f" (the newest tip Swift suite result, run {newest['id']}, {stale}: a test {base} broke since then is "
+           "refused until the next tip suite ends)" if stale else "")
+    if verdict is None:
+        raise Refused(f"'{name}': no {base} tip Swift suite result to compare its failing tests with"
+                      + (f"; no test failed on {base} run {green['id']}" if green else "") + age)
+    if verdict.own:
+        raise Refused(f"'{name}' judged per test against {base}'s tip Swift suite: {'; '.join(verdict.reasons)[:800]}"
+                      + (f" (no test failed on {base} run {green['id']}, which ends the window)" if green else "")
+                      + age)
+    return (f"excused '{name}': each failing test is red in {base}'s tip Swift suite too: "
+            f"{'; '.join(verdict.shared)[:600]}{age}")
+
+
 # A head shard GitHub cancelled or timed out mid-run is judged per file (test_reds.classify_web_cut_short): cmux#39676's
 # `web / react-apps-check (1)` was cancelled after 31 min (jobs 129249378930 and 129359593602) while every file it
 # failed fails on feat-cmux-next too, and every merge was refused as "no verdict" (the coordinator, 2026-11-09: "a
@@ -10953,7 +11264,7 @@ def fixed_after_tested_base(repo: str, vrepo: str, base: str, name: str, head: t
             reads[0] += 1
             base_jobs[run["id"]] = base_run_jobs(vrepo, run, github)
         found = next((found for found in base_jobs[run["id"]] or [] if found.get("name") == name), None)
-        if found is not None and found.get("conclusion") in VERDICTS and not refused_at_setup(found):
+        if base_verdict(found):
             return found
         return None
 
@@ -11260,6 +11571,72 @@ def trusted_policy_verdict(repo: str, base: str, sha: str, name: str, policy: st
             "nothing under web/, so no complexity verdict was skipped")
 
 
+# --- A macOS leg handed to the warm route: its run's fallback build is its verdict -----------------------------------
+# cmux-tui-build-package.yml stops an owned aarch64 macOS leg that is cold ("Hand a cold owned macOS leg to the warm
+# route") or on a crowded host ("Hand a crowded owned macOS leg to the warm route", before or after its restores) with
+# exit 1 and one error line ending "darwin-fallback-plan rebuilds TARGET on the warm route in this run", and
+# cmux-tui-artifacts.yml's build-darwin-fallback then builds TARGET in the same run. The red says the host was busy, not
+# that the change is bad, and the base, built on another host, has no such red to compare: cmux#77993 at f823adcc
+# (2026-12-13) stopped red_not_excused six times on job 151265153902 ("crowded: load 145.6 on 96 cores ..."), while
+# 'build-darwin-fallback / build aarch64-apple-darwin' (job 151268087345) built it green in run 49171985375. Such a
+# red is judged by that fallback job, not excused: green settles it, red, skipped, running or missing refuses it.
+# Only a job whose failed steps are all hand-off steps and whose every error line is the hand-off or its exit code is
+# judged so; an echoed script line naming the fallback is no error line. Detector:
+# cmux/tests/test_base_red_excuse_warm_handoff.py.
+WARM_HANDOFF_STEPS = frozenset({"Hand a cold owned macOS leg to the warm route",
+                                "Hand a crowded owned macOS leg to the warm route"})
+WARM_HANDOFF_LINE = re.compile(r"^##\[error\].*\bdarwin-fallback-plan rebuilds (?P<target>[\w.-]+) on the warm route "
+                               r"in this run\b")
+WARM_HANDOFF_EXIT = re.compile(r"^##\[error\]Process completed with exit code \d+\.?$")
+WARM_HANDOFF_FALLBACK = "build-darwin-fallback / build "
+
+
+def warm_handoff_target(job: dict, log: str) -> str | None:
+    """The target JOB handed to the warm route when its one red is that hand-off (WARM_HANDOFF_STEPS failed, nothing
+    else; every error line of LOG is the hand-off naming the job's own target or its exit code), else None."""
+    failed = [str(step.get("name") or "") for step in job.get("steps") or []  # step-name: classify
+              if step.get("conclusion") in ("failure", "timed_out", "cancelled")]
+    if not failed or any(step not in WARM_HANDOFF_STEPS for step in failed):
+        return None
+    targets, other = set(), False
+    for line in lines_of(log):
+        if not line.startswith("##[error]"):
+            continue
+        if found := WARM_HANDOFF_LINE.match(line):
+            targets.add(found["target"])
+        elif not WARM_HANDOFF_EXIT.match(line):
+            other = True
+    if other or len(targets) != 1:
+        return None
+    target = targets.pop()
+    return target if str(job.get("name") or "").endswith(f"build {target}") else None
+
+
+def warm_handoff_verdict(repo: str, name: str, job: dict, target: str, github) -> str:
+    """The audit line for red job NAME that handed TARGET to the warm route, when the newest attempt of its run's
+    'build-darwin-fallback / build TARGET' succeeded; else Refused, naming that job's state."""
+    run = job.get("run_id")
+    want = WARM_HANDOFF_FALLBACK + target
+    if run is None:
+        raise Refused(f"'{name}' handed {target} to the warm route, and its run is unnamed: nothing shows the "
+                      f"fallback '{want}' built it")
+    jobs = [found for found in last_real_jobs(repo, int(run), github) if found.get("name") == want]
+    if not jobs:
+        raise Refused(f"'{name}' handed {target} to the warm route, and run {run} has no '{want}' job: the fallback "
+                      "never ran, so nothing built it; re-run the run")
+    unfinished = [found for found in jobs if found.get("status") != "completed"]
+    if unfinished:
+        raise Refused(f"'{name}' handed {target} to the warm route, and '{want}' has not finished in run {run}: no "
+                      "verdict yet")
+    red = [found for found in jobs if found.get("conclusion") != "success"]
+    if red:
+        raise Refused(f"'{name}' handed {target} to the warm route, and the fallback did not build it in run {run}: "
+                      + ", ".join(f"'{want}' (job {found.get('id')}) is {found.get('conclusion')}" for found in red))
+    return (f"excused '{name}': its one red is the hand-off of {target} to the warm route (job {job.get('id')}), and "
+            f"the same run {run} built it there: " + ", ".join(f"'{want}' (job {found.get('id')}) succeeded"
+                                                              for found in jobs))
+
+
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
               evidence: "Evidence") -> Head:
     """The one reader of red head JOB's raw log for judge(), which reads only its failed_view. Raw, it is read only
@@ -11307,6 +11684,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
         return Head(f"ignored '{name}': it gave no compile verdict, but {proof} compiled {sha} and passed")
     if name == WEB_COMPLEXITY_JOB and (policy := trusted_policy_refusal(head_log)) is not None:
         return Head(trusted_policy_verdict(repo, base, sha, name, policy, github, run_reads))
+    if (target := warm_handoff_target(job, head_log)) is not None:
+        return Head(warm_handoff_verdict(repo, name, job, target, github))
     if name == FLEET_COMPILE_JOB and any(FLEET_COMPILE_FAIL.match(text) for text in lines_of(head_log)):
         # A pull-request-only job: the fleet's receipts at the merge-base are its base verdict. When they do not
         # excuse it, the job is compared with base runs, as before.
@@ -11357,7 +11736,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
 
     def per_test(workflow_info: dict) -> str | None:
         return (gallery_crash_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)
-                or web_test_verdict(repo, base, name, job, head_log, workflow_info, github, evidence))
+                or web_test_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)
+                or fleet_swift_verdict(repo, base, sha, name, head_log, workflow_info, github, evidence))
     # A placed head whose failed sections name no failing test, error line or crash (hq#9191's `FAIL: plist content`)
     # is compared whole too, never refused for want of a key: the whole-log identity is the fallback either way.
     bare = (early is not UNPLACED and not early[1] and not early[2] and not crash_signals(view)
@@ -11753,7 +12133,7 @@ def workflow_doc(repo: str, ref: str, path: str, github) -> object:
     except Refused:
         return None
     try:
-        return yaml.safe_load(text)
+        return yaml.load(text, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except yaml.YAMLError:
         return None
 
