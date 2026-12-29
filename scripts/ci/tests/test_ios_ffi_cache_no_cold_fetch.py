@@ -31,11 +31,14 @@ def write_file(path: pathlib.Path, content: str) -> None:
 
 
 def init_git_repo(repo: pathlib.Path) -> None:
-    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(repo), "config", "user.email", "ci@example.com"], check=True)
-    subprocess.run(["git", "-C", str(repo), "config", "user.name", "CI"], check=True)
-    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", "init", "-q"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "ci@example.com"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "CI"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", os.devnull], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "config", "commit.gpgsign", "false"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=env)
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True, env=env)
 
 
 def has_cargo() -> bool:
@@ -485,5 +488,83 @@ version = "0.1.0"
         self.assertFalse(log_file.exists())
 
 
+
+def _run_pool_case(case_id: str):
+    t = unittest.defaultTestLoader.loadTestsFromName(case_id, sys.modules[__name__])
+    res = unittest.TestResult()
+    t.run(res)
+    return (
+        res.testsRun,
+        len(res.skipped),
+        len(res.expectedFailures),
+        [(c.id(), tb) for c, tb in res.failures],
+        [(c.id(), tb) for c, tb in res.errors],
+    )
+
+
+def _run_parallel_main() -> None:
+    if (
+        os.environ.get("IOS_FFI_CACHE_TEST_SERIAL") == "1"
+        or len(sys.argv) > 1
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+    import multiprocessing as mp
+    import time as _time
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    cases: list[str] = []
+
+    def _collect(s: unittest.TestSuite) -> None:
+        for item in s:
+            if isinstance(item, unittest.TestSuite):
+                _collect(item)
+            else:
+                cases.append(item.id().split(".", 1)[1])
+
+    _collect(suite)
+    workers = min(len(cases), max(1, min(os.cpu_count() or 1, 8)))
+    if workers <= 1:
+        unittest.main()
+        return
+    ctx = mp.get_context("fork")
+    t0 = _time.monotonic()
+    total_run = total_skip = total_xfail = 0
+    failures: list[tuple[str, str]] = []
+    errors: list[tuple[str, str]] = []
+    with ctx.Pool(processes=workers) as pool:
+        for nrun, nskip, nxfail, fails, errs in pool.imap_unordered(_run_pool_case, cases):
+            total_run += nrun
+            total_skip += nskip
+            total_xfail += nxfail
+            failures.extend(fails)
+            errors.extend(errs)
+    elapsed = _time.monotonic() - t0
+    for kind, items in (("FAIL", failures), ("ERROR", errors)):
+        for cid, tb in items:
+            sys.stderr.write("\n======================================================================\n")
+            sys.stderr.write(f"{kind}: {cid}\n")
+            sys.stderr.write("----------------------------------------------------------------------\n")
+            sys.stderr.write(tb)
+    sys.stderr.write("\n----------------------------------------------------------------------\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if failures or errors:
+        parts = []
+        if failures:
+            parts.append(f"failures={len(failures)}")
+        if errors:
+            parts.append(f"errors={len(errors)}")
+        if total_skip:
+            parts.append(f"skipped={total_skip}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    notes = []
+    if total_skip:
+        notes.append(f"skipped={total_skip}")
+    if total_xfail:
+        notes.append(f"expected failures={total_xfail}")
+    sys.stderr.write("OK" + (f" ({', '.join(notes)})" if notes else "") + "\n")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_main()

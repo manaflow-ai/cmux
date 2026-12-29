@@ -12,6 +12,7 @@ workflow's trust split (a PR's code never runs; only `report` can write).
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -572,6 +573,282 @@ class StepSelection(unittest.TestCase):
         selected = run_ci_guards.select_steps([run_ci_guards.Unit("j", "release-notary", steps)], {"red"})
         self.assertEqual([s.name for s in selected[0].steps], ["init", "red"])
 
+
+
+class _FakePrismdGuardsServer:
+    def __init__(self, sock_path: str) -> None:
+        import socket as _socket
+        import threading as _threading
+
+        self._sock_path = sock_path
+        self._stop = _threading.Event()
+        self.ac_store: dict[str, bytes] = {}
+        self.put_headers: list[dict[str, str]] = []
+        self.requests: list[tuple[str, str]] = []
+        self._sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        self._sock.bind(sock_path)
+        self._sock.listen(16)
+        self._sock.settimeout(0.2)
+        self._thread = _threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _read_request(self, conn) -> tuple[str, str, dict[str, str], bytes] | None:
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                return None
+            buf += chunk
+        head, rest = buf.split(b"\r\n\r\n", 1)
+        lines = head.decode("utf-8", errors="replace").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) < 2:
+            return None
+        method, raw_path = parts[0], parts[1]
+        headers: dict[str, str] = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        content_len = int(headers.get("content-length", "0") or "0")
+        while len(rest) < content_len:
+            chunk = conn.recv(min(65536, content_len - len(rest)))
+            if not chunk:
+                break
+            rest += chunk
+        return method, raw_path, headers, rest[:content_len]
+
+    def _serve(self) -> None:
+        import socket as _socket
+
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except _socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(2.0)
+                try:
+                    parsed = self._read_request(conn)
+                except OSError:
+                    continue
+                if parsed is None:
+                    continue
+                method, raw_path, headers, req_body = parsed
+                path = raw_path.split("?", 1)[0]
+                self.requests.append((method, path))
+                if (method, path) == ("POST", "/v1/ac/has"):
+                    req_json = json.loads(req_body.decode("utf-8"))
+                    keys = req_json.get("keys") or []
+                    present = [k for k in keys if f"/v1/ac/{k}" in self.ac_store]
+                    missing = [k for k in keys if f"/v1/ac/{k}" not in self.ac_store]
+                    body = json.dumps({"present": present, "missing": missing}).encode("utf-8")
+                    status = "200 OK"
+                elif path.startswith("/v1/ac/"):
+                    if method == "PUT":
+                        self.ac_store[path] = req_body
+                        self.put_headers.append(headers)
+                        body = b'{"ok":true}'
+                        status = "201 Created"
+                    elif method == "GET":
+                        if path in self.ac_store:
+                            body = self.ac_store[path]
+                            status = "200 OK"
+                        else:
+                            body = b'{"error":"miss"}'
+                            status = "404 Not Found"
+                    else:
+                        body = b'{"error":"method not allowed"}'
+                        status = "405 Method Not Allowed"
+                else:
+                    body = b'{"error":"not found"}'
+                    status = "404 Not Found"
+                resp = (
+                    f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+                ).encode("utf-8") + body
+                try:
+                    conn.sendall(resp)
+                except OSError:
+                    pass
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=2.0)
+        try:
+            os.unlink(self._sock_path)
+        except OSError:
+            pass
+
+
+class PrismActionCache(unittest.TestCase):
+    def test_diff_and_history_steps_fail_closed_uncached(self) -> None:
+        base_kw = dict(
+            head_sha="1" * 40,
+            head_tree="2" * 40,
+            base_sha="3" * 40,
+            base_tree="4" * 40,
+            parent_tree="5" * 40,
+            today_key={"cmux_now_epoch": "1767225600"},
+        )
+        plain_unit = run_ci_guards.Unit("workflow-guard-tests", "ci", [])
+        hist_unit = run_ci_guards.Unit("workflow-guard-history", None, [])
+        submod_unit = run_ci_guards.Unit("workflow-guard-submodule-forward-only", None, [])
+
+        plain_step = run_ci_guards.Step("Plain guard", "python3 scripts/g1.py", {}, None)
+        self.assertIsNotNone(run_ci_guards._prism_guard_step_cache_key(plain_unit, plain_step, **base_kw))
+        # History & submodule forward-only jobs fail closed
+        self.assertIsNone(run_ci_guards._prism_guard_step_cache_key(hist_unit, plain_step, **base_kw))
+        self.assertIsNone(run_ci_guards._prism_guard_step_cache_key(submod_unit, plain_step, **base_kw))
+        # Diff/history-reading commands or env fail closed
+        for bad_step in (
+            run_ci_guards.Step("Diff", "git diff origin/main..HEAD", {}, None),
+            run_ci_guards.Step("Log", "git log -n 5", {}, None),
+            run_ci_guards.Step("Parent", "python3 check.py HEAD^1", {}, None),
+            run_ci_guards.Step("EnvBase", "python3 check.py", {"BASE_SHA": "abc"}, None),
+            run_ci_guards.Step("EnvEvent", "python3 check.py", {"GITHUB_EVENT_PATH": "/tmp/e.json"}, None),
+        ):
+            self.assertIsNone(
+                run_ci_guards._prism_guard_step_cache_key(plain_unit, bad_step, **base_kw),
+                f"expected fail-closed None for {bad_step.name}",
+            )
+        # Missing head_tree fails closed
+        self.assertIsNone(
+            run_ci_guards._prism_guard_step_cache_key(plain_unit, plain_step, **{**base_kw, "head_tree": ""})
+        )
+
+    def test_end_to_end_prismd_ac_hit_invalidation_and_opt_out(self) -> None:
+        run_guards_py = Path(run_ci_guards.__file__).resolve()
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            (repo / ".github" / "workflows").mkdir(parents=True)
+            (repo / "scripts").mkdir(parents=True)
+
+            s1_count = root / "s1.count"
+            s2_count = root / "s2.count"
+            (repo / "scripts/g1.py").write_text(
+                f"import os\nwith open({str(s1_count)!r}, 'a') as f: f.write('x\\n')\n"
+                "p = os.environ.get('CMUX_GUARD_CHECK_RESULTS')\n"
+                "if p:\n    with open(p, 'w') as cf: cf.write('1\tsubcheck-a\\n')\n"
+                "print('g1 ok')\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts/g2.py").write_text(
+                f"with open({str(s2_count)!r}, 'a') as f: f.write('x\\n')\nprint('g2 ok')\n",
+                encoding="utf-8",
+            )
+            wf_yaml = (
+                "name: CI Guards\n"
+                "jobs:\n"
+                "  workflow-guard-tests:\n"
+                "    strategy:\n"
+                "      matrix:\n"
+                "        group: [ci]\n"
+                "    steps:\n"
+                "      - name: Guard One\n"
+                "        run: python3 scripts/g1.py\n"
+                "      - name: Guard Two\n"
+                "        run: python3 scripts/g2.py\n"
+            )
+            (repo / ".github/workflows/ci-guards.yml").write_text(wf_yaml, encoding="utf-8")
+
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True,
+                timeout=10,
+            )
+
+            sock = os.path.join(tmp, "prismd.sock")
+            srv = _FakePrismdGuardsServer(sock)
+            try:
+                env = {
+                    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                    "HOME": str(root),
+                    "PRISM_DAEMON_SOCKET": sock,
+                    "CMUX_NOW_EPOCH": "1767225600",
+                }
+                res1 = root / "res1.json"
+                j1 = root / "j1.json"
+                p1 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--results", str(res1), "--json", str(j1), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+                self.assertEqual(len(s1_count.read_text().splitlines()), 1)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 1)
+                self.assertEqual(len(srv.ac_store), 2)
+                self.assertTrue(all(k.startswith("/v1/ac/ci-guards/") for k in srv.ac_store), list(srv.ac_store))
+                self.assertTrue(all(h.get("x-prism-ttl-seconds") == "604800" for h in srv.put_headers))
+                self.assertIn(("POST", "/v1/ac/has"), srv.requests)
+
+                # Warm hit preserves subchecks & JSON cache tag without re-running scripts
+                res2 = root / "res2.json"
+                j2 = root / "j2.json"
+                p2 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--results", str(res2), "--json", str(j2), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+                self.assertIn("2 cached (prismd)", p2.stdout)
+                self.assertEqual(len(s1_count.read_text().splitlines()), 1)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 1)
+                r2 = json.loads(res2.read_text(encoding="utf-8"))
+                self.assertTrue(r2.get("Guard One :: subcheck-a"))
+                j2_data = json.loads(j2.read_text(encoding="utf-8"))
+                self.assertTrue(all(st.get("cache") == "prismd" for st in j2_data["steps"]))
+
+                # Opt-outs: --no-prism-cache, CMUX_PRISMD_DISABLE=1, PRISM_DAEMON_SOCKET=""
+                for extra_args, env_override in (
+                    (["--no-prism-cache"], {}),
+                    ([], {"CMUX_PRISMD_DISABLE": "1"}),
+                    ([], {"PRISM_DAEMON_SOCKET": ""}),
+                ):
+                    p_opt = subprocess.run(
+                        [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp", *extra_args],
+                        env={**env, **env_override}, capture_output=True, text=True, timeout=20, check=False,
+                    )
+                    self.assertEqual(p_opt.returncode, 0, p_opt.stdout + p_opt.stderr)
+                    self.assertNotIn("cached (prismd)", p_opt.stdout)
+                self.assertEqual(len(s1_count.read_text().splitlines()), 4)
+
+                # Dirty tree fails closed (no cached hit)
+                (repo / "scripts/g2.py").write_text(
+                    f"with open({str(s2_count)!r}, 'a') as f: f.write('x\\n')\nprint('g2 dirty')\n",
+                    encoding="utf-8",
+                )
+                p_dirty = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p_dirty.returncode, 0, p_dirty.stdout + p_dirty.stderr)
+                self.assertNotIn("cached (prismd)", p_dirty.stdout)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 5)
+
+                # New commit invalidates cache key
+                subprocess.run(["git", "-C", str(repo), "add", "scripts/g2.py"], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2"],
+                    check=True,
+                    timeout=10,
+                )
+                p_c2 = subprocess.run(
+                    [sys.executable, str(run_guards_py), "--root", str(repo), "--no-stamp"],
+                    env=env, capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p_c2.returncode, 0, p_c2.stdout + p_c2.stderr)
+                self.assertNotIn("cached (prismd)", p_c2.stdout)
+                self.assertEqual(len(s2_count.read_text().splitlines()), 6)
+            finally:
+                srv.close()
 
 if __name__ == "__main__":
     unittest.main()

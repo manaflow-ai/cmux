@@ -147,10 +147,11 @@ class CargoEndToEnd(unittest.TestCase):
         (root / "src").mkdir()
         (root / "Cargo.toml").write_text('[package]\nname = "fx"\nversion = "0.1.0"\nedition = "2021"\n')
         (root / "src" / "main.rs").write_text(body)
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
-        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
-        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"],
-                       check=True)
+        git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, env=git_env)
+        subprocess.run(["git", "-C", str(root), "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                        "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "i"], check=True, env=git_env)
         return root
 
     def run_wrapper(self, root):
@@ -184,7 +185,8 @@ class TscHelperFailures(unittest.TestCase):
     def run_tsc(self, runner_body):
         root = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, root)
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True,
+                       env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
         runner = root / "runner.sh"
         runner.write_text("#!/bin/sh\n" + runner_body)
         runner.chmod(0o755)
@@ -207,7 +209,8 @@ class TscHelperFailures(unittest.TestCase):
         fc.tsc_plan = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
         root = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, root)
-        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(root)], check=True,
+                       env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
         cwd = os.getcwd()
         self.addCleanup(os.chdir, cwd)
         os.chdir(root)
@@ -216,5 +219,83 @@ class TscHelperFailures(unittest.TestCase):
         self.assertEqual(status, 3)
 
 
+
+def _run_pool_case(case_id: str):
+    t = unittest.defaultTestLoader.loadTestsFromName(case_id, sys.modules[__name__])
+    res = unittest.TestResult()
+    t.run(res)
+    return (
+        res.testsRun,
+        len(res.skipped),
+        len(res.expectedFailures),
+        [(c.id(), tb) for c, tb in res.failures],
+        [(c.id(), tb) for c, tb in res.errors],
+    )
+
+
+def _run_parallel_main() -> None:
+    if (
+        os.environ.get("FIXIT_COMPILE_TEST_SERIAL") == "1"
+        or len(sys.argv) > 1
+        or not hasattr(os, "fork")
+    ):
+        unittest.main()
+        return
+    import multiprocessing as mp
+    import time as _time
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    cases: list[str] = []
+
+    def _collect(s: unittest.TestSuite) -> None:
+        for item in s:
+            if isinstance(item, unittest.TestSuite):
+                _collect(item)
+            else:
+                cases.append(item.id().split(".", 1)[1])
+
+    _collect(suite)
+    workers = min(len(cases), max(1, min(os.cpu_count() or 1, 8)))
+    if workers <= 1:
+        unittest.main()
+        return
+    ctx = mp.get_context("fork")
+    t0 = _time.monotonic()
+    total_run = total_skip = total_xfail = 0
+    failures: list[tuple[str, str]] = []
+    errors: list[tuple[str, str]] = []
+    with ctx.Pool(processes=workers) as pool:
+        for nrun, nskip, nxfail, fails, errs in pool.imap_unordered(_run_pool_case, cases):
+            total_run += nrun
+            total_skip += nskip
+            total_xfail += nxfail
+            failures.extend(fails)
+            errors.extend(errs)
+    elapsed = _time.monotonic() - t0
+    for kind, items in (("FAIL", failures), ("ERROR", errors)):
+        for cid, tb in items:
+            sys.stderr.write("\n======================================================================\n")
+            sys.stderr.write(f"{kind}: {cid}\n")
+            sys.stderr.write("----------------------------------------------------------------------\n")
+            sys.stderr.write(tb)
+    sys.stderr.write("\n----------------------------------------------------------------------\n")
+    sys.stderr.write(f"Ran {total_run} tests in {elapsed:.3f}s\n\n")
+    if failures or errors:
+        parts = []
+        if failures:
+            parts.append(f"failures={len(failures)}")
+        if errors:
+            parts.append(f"errors={len(errors)}")
+        if total_skip:
+            parts.append(f"skipped={total_skip}")
+        sys.stderr.write(f"FAILED ({', '.join(parts)})\n")
+        sys.exit(1)
+    notes = []
+    if total_skip:
+        notes.append(f"skipped={total_skip}")
+    if total_xfail:
+        notes.append(f"expected failures={total_xfail}")
+    sys.stderr.write("OK" + (f" ({', '.join(notes)})" if notes else "") + "\n")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    _run_parallel_main()
