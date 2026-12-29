@@ -45,7 +45,7 @@ final class PaletteKeycapsView: NSView {
     private static let glyphMetricsCacheLimit = 64
     private(set) var glyphMetricsCache: [GlyphMetricsKey: GlyphMetrics] = [:]
 
-    private struct PlateKey: Equatable {
+    struct PlateKey: Equatable {
         let y: CGFloat
         let size: CGFloat
         let gap: CGFloat
@@ -56,7 +56,7 @@ final class PaletteKeycapsView: NSView {
     }
 
     private var layoutCache: LayoutCache?
-    private var cachedPlatePath: (key: PlateKey, path: NSBezierPath)?
+    private(set) var cachedPlatePath: (key: PlateKey, path: NSBezierPath)?
     var measureGlyphInk: @MainActor (String, NSFont) -> CGRect = PaletteKeycapsView.defaultGlyphInk
 
     private func invalidateLayoutCache() {
@@ -108,7 +108,7 @@ final class PaletteKeycapsView: NSView {
     }
 
     /// What draws, left to right: each stroke's plates, a "then" between strokes.
-    private enum Piece: Equatable {
+    enum Piece: Equatable {
         case cap(String)
         case then
     }
@@ -231,12 +231,6 @@ final class PaletteKeycapsView: NSView {
         let toDevice = context.userSpaceToDeviceSpaceTransform
         let device = point.applying(toDevice)
         return CGPoint(x: device.x.rounded(), y: device.y.rounded()).applying(toDevice.inverted())
-    }
-
-    func platePathForCurrentBounds() -> NSBezierPath? {
-        let layout = resolvedLayout()
-        guard !layout.pieces.isEmpty else { return nil }
-        return platePath(for: layout, y: (bounds.height - layout.keycapSize) / 2, radius: PaletteLayout.keycapCornerRadius)
     }
 
     private func platePath(for layout: LayoutCache, y: CGFloat, radius: CGFloat) -> NSBezierPath {
