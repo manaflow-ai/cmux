@@ -192,6 +192,19 @@ def window_frames(stdout: str) -> list:
             for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
+# Defense-in-depth alongside CMUX_DISABLE_AUTO_UPDATE=1 for older NIGHTLY builds passed via build=N:
+# NSUserDefaults argument domain turns Sparkle checks off for this launch alone without writing host defaults.
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+    command = ["/usr/bin/open", "-W", "-g", "-n"]
+    for key, value in values.items():
+        command += ["--env", f"{key}={value}"]
+    return command + [str(app), "--args", *SELF_UPDATE_OFF_ARGS]
+
+
 def launch_values(socket: str, state: Path, config: Path) -> dict[str, str]:
     """Private-instance launch env; CMUX_DISABLE_AUTO_UPDATE keeps Sparkle from updating/quitting mid-replay."""
     return {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
@@ -250,10 +263,7 @@ def main() -> int:
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
         values = launch_values(socket, state, config)
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in values.items():
-            command += ["--env", f"{key}={value}"]
-        launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        launcher = subprocess.Popen(launch_command(app, values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cli = str(app / "Contents/Resources/bin/cmux")
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
         deadline = time.monotonic() + 90
