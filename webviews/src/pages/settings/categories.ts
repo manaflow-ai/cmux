@@ -201,9 +201,21 @@ export function categoryHidden(id: string, anyRelease = false): boolean {
   return HIDDEN_CATEGORIES.has(id) || (!anyRelease && CLOUD_CATEGORIES.has(id) && !releaseFlagOn("cloudRelease"));
 }
 
+const shownCategoriesCache = new Map<number, readonly Category[]>();
+
 /** The categories this build shows: DEV-only ones (Development) only when `devBuild`, never hidden ones. */
 export function shownCategories(devBuild: boolean, anyRelease = false): readonly Category[] {
-  return categories.filter((category) => !categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly));
+  const cloudVisible = anyRelease || releaseFlagOn("cloudRelease");
+  const key = (devBuild ? 1 : 0) | (cloudVisible ? 2 : 0);
+  const cached = shownCategoriesCache.get(key);
+  if (cached) return cached;
+  const out: Category[] = [];
+  for (let i = 0; i < categories.length; i += 1) {
+    const category = categories[i]!;
+    if (!categoryHidden(category.id, anyRelease) && (devBuild || !category.devOnly)) out.push(category);
+  }
+  shownCategoriesCache.set(key, out);
+  return out;
 }
 
 /** The category a route shows in this build: a DEV-only or hidden one (a deep link, `app settings
