@@ -42,11 +42,13 @@ export function restoreComposerPrompts(
     handle.restoreAll(items);
     return;
   }
-  const text = items
-    .map((item) => item.text)
-    .filter((entry) => entry.trim())
-    .join("\n\n");
-  const attachments = items.flatMap((item) => item.attachments);
+  let text = "";
+  const attachments: ComposerAttachment[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.text.trim()) text = text ? `${text}\n\n${item.text}` : item.text;
+    for (let j = 0; j < item.attachments.length; j += 1) attachments.push(item.attachments[j]!);
+  }
   if (handle) {
     handle.restore(text, attachments);
     return;

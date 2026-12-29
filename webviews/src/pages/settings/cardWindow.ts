@@ -15,6 +15,7 @@ import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import {
   createElement,
   useCallback,
@@ -34,38 +35,12 @@ const NO_KEYS: ReadonlySet<string> = new Set();
 const OVERSCAN = 12;
 
 function mergeKeptIndexes(base: number[], kept: readonly number[], count: number): number[] {
-  if (count <= 0) return base;
-  const baseLen = base.length;
-  if (baseLen > 0) {
-    const lo = base[0]!;
-    const hi = base[baseLen - 1]!;
-    if (hi - lo + 1 === baseLen) {
-      let before: number[] | undefined;
-      let after: number[] | undefined;
-      for (let i = 0; i < kept.length; i += 1) {
-        const index = kept[i]!;
-        if (index < 0 || index >= count || (index >= lo && index <= hi)) continue;
-        if (index < lo) {
-          before ??= [];
-          if (!before.includes(index)) before.push(index);
-        } else {
-          after ??= [];
-          if (!after.includes(index)) after.push(index);
-        }
-      }
-      if (!before && !after) return base;
-      if (before && before.length > 1) before.sort((a, b) => a - b);
-      if (after && after.length > 1) after.sort((a, b) => a - b);
-      if (before && after) return [...before, ...base, ...after];
-      return before ? [...before, ...base] : [...base, ...after!];
-    }
-  }
-  const indexes = new Set(base);
+  if (count <= 0 || kept.length === 0) return base;
+  const max = count - 1;
   for (let i = 0; i < kept.length; i += 1) {
-    const index = kept[i]!;
-    if (index >= 0 && index < count) indexes.add(index);
+    insertSortedUnique(base, kept[i]!, max);
   }
-  return [...indexes].sort((a, b) => a - b);
+  return base;
 }
 
 /** The page's scroller: Settings' `main.content`, else the nearest ancestor that scrolls. */

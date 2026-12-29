@@ -29,4 +29,11 @@ if [[ -n "$CARGO_BUILD_JOBS" ]]; then
 else
   unset CARGO_BUILD_JOBS
 fi
+if [[ -f "$__cargo_mem_dir/lib/rust-cache-env.sh" ]]; then
+  # shellcheck source=scripts/ci/lib/rust-cache-env.sh
+  source "$__cargo_mem_dir/lib/rust-cache-env.sh"
+  if cmux_next_rust_cache_is_cache_wrapper "${RUSTC_WRAPPER:-${CARGO_BUILD_RUSTC_WRAPPER:-}}"; then
+    cmux_next_rust_cache_disable_incremental
+  fi
+fi
 unset __cargo_mem_dir __cargo_mem_caller

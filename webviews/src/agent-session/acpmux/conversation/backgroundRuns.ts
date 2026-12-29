@@ -132,8 +132,8 @@ function subagentEnd(row: AcpmuxRow): SubagentEnd {
 
 /// A row of a member line the reader opened (`lines` holds the members' background turn ids): it
 /// goes with the run, also after its last member, so closing the run hides it with its line.
-const ownedBy = (row: AcpmuxRow, lines: ReadonlySet<string>) =>
-  row.inBackground !== undefined && lines.has(row.inBackground);
+const ownedBy = (row: AcpmuxRow, lines: ReadonlySet<string> | undefined) =>
+  lines !== undefined && row.inBackground !== undefined && lines.has(row.inBackground);
 
 /// A reply between members that draws nothing goes with the run without counting.
 const bareReply = (row: AcpmuxRow) => row.kind === "assistant" && !row.streaming && isVisiblyEmptyMessage(row);
@@ -159,16 +159,21 @@ function hatSaysEnd(row: AcpmuxRow): boolean {
 
 /// `rows` less the ends the hat says (`hatSaysEnd`), or `rows` itself when there are none.
 function withoutHatEnds(rows: AcpmuxRow[]): AcpmuxRow[] {
-  let hasHatEnd = false;
+  let firstHatEnd = -1;
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!;
     if ((row.kind === SUBAGENT_DONE || row.kind === "backgroundTask") && hatSaysEnd(row)) {
-      hasHatEnd = true;
+      firstHatEnd = i;
       break;
     }
   }
-  if (!hasHatEnd || experimentArm(trayFoldHeadLook) !== "line") return rows;
-  return rows.filter((row) => !hatSaysEnd(row));
+  if (firstHatEnd < 0 || experimentArm(trayFoldHeadLook) !== "line") return rows;
+  const filtered = rows.slice(0, firstHatEnd);
+  for (let i = firstHatEnd + 1; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    if (!hatSaysEnd(row)) filtered.push(row);
+  }
+  return filtered;
 }
 
 /// `rows` with each run of two or more background-task notifications folded under one line: the
@@ -183,6 +188,7 @@ export function foldBackgroundRuns(all: AcpmuxRow[], expanded: Folds, live = fal
   let out: AcpmuxRow[] | undefined;
   let index = 0;
   let outerOpen = false;
+  const hasExpanded = expanded.size > 0;
   while (index < rows.length) {
     const first = rows[index]!;
     const kind = first.kind;
@@ -197,90 +203,123 @@ export function foldBackgroundRuns(all: AcpmuxRow[], expanded: Folds, live = fal
       index += 1;
       continue;
     }
-    if (!memberKind(first, inline) && (live || !harnessWork(first))) {
+    const firstMemberKind = memberKind(first, inline);
+    const firstWritten = firstMemberKind || live ? undefined : harnessWork(first);
+    if (!firstMemberKind && !firstWritten) {
       out?.push(first);
       index += 1;
       continue;
     }
-    const counts = { finished: 0, stopped: 0, failed: 0, scheduled: 0, other: 0 };
-    const harnessCounts = { notifications: 0, messages: 0, reports: 0 };
+    let finished = 0;
+    let stopped = 0;
+    let failed = 0;
+    let scheduled = 0;
+    let other = 0;
+    let notifications = 0;
+    let messages = 0;
+    let reports = 0;
     let messageRows = 0;
     let commands = 0;
     let subagents = 0;
-    const endKinds = new Set<SubagentEnd>();
-    const lines = new Set<string>();
+    let onlyEndKind: SubagentEnd | undefined;
+    let mixedEndKinds = false;
+    let lines: Set<string> | undefined;
     let end = index;
     let last = index;
     for (; end < rows.length; end += 1) {
       const row = rows[end]!;
-      const kind = memberKind(row, inline);
-      const written = kind || live ? undefined : harnessWork(row);
+      const rowMemberKind = end === index ? firstMemberKind : memberKind(row, inline);
+      const rowWritten = end === index ? firstWritten : rowMemberKind || live ? undefined : harnessWork(row);
       // A failed subagent end waits on Retry in sight (lane/failed-subagents-group): harness rows never
       // join a run with it, so a burst around it does not take it away.
-      if (
-        (written && counts.failed > 0) ||
-        (kind === "failed" && harnessCounts.notifications + harnessCounts.reports + messageRows > 0)
-      )
+      if ((rowWritten && failed > 0) || (rowMemberKind === "failed" && notifications + reports + messageRows > 0))
         break;
-      if (written) {
-        if (written === "notification") harnessCounts.notifications += 1;
-        else if (written === "report") harnessCounts.reports += 1;
+      if (rowWritten) {
+        if (rowWritten === "notification") notifications += 1;
+        else if (rowWritten === "report") reports += 1;
         else {
-          harnessCounts.messages += messagesIn(row);
+          messages += messagesIn(row);
           messageRows += 1;
         }
         last = end;
-      } else if (kind) {
-        counts[kind] += 1;
+      } else if (rowMemberKind) {
+        if (rowMemberKind === "finished") finished += 1;
+        else if (rowMemberKind === "stopped") stopped += 1;
+        else if (rowMemberKind === "failed") failed += 1;
+        else if (rowMemberKind === "scheduled") scheduled += 1;
+        else other += 1;
         if (row.kind === "backgroundTask") commands += 1;
-        if (row.kind === SUBAGENT_DONE) {
+        else if (row.kind === SUBAGENT_DONE) {
           subagents += 1;
-          endKinds.add(subagentEnd(row));
+          if (!mixedEndKinds) {
+            const endKind = subagentEnd(row);
+            if (onlyEndKind === undefined) onlyEndKind = endKind;
+            else if (onlyEndKind !== endKind) mixedEndKinds = true;
+          }
         }
-        if (row.background) lines.add(row.background.id);
+        if (row.background) (lines ??= new Set()).add(row.background.id);
         last = end;
       } else if (ownedBy(row, lines)) last = end;
       else if (!bareReply(row)) break;
     }
     // Bare replies after the run's last member are not the run's: they draw (nothing) as before.
     end = last + 1;
-    const ends = counts.finished + counts.stopped + counts.failed + counts.scheduled + counts.other;
-    const written = harnessCounts.notifications + harnessCounts.reports + messageRows;
+    const ends = finished + stopped + failed + scheduled + other;
+    const written = notifications + reports + messageRows;
     const members = ends + written;
     // Other agents' messages alone stay the turn's "Received N messages" row (laneNoticeBatches.ts).
     if (members < 2 || members === messageRows) {
-      out?.push(...rows.slice(index, end));
+      if (out) {
+        for (let k = index; k < end; k += 1) out.push(rows[k]!);
+      }
       index = end;
       continue;
     }
     out ??= rows.slice(0, index);
-    const folded = rows.slice(index, end);
+    const foldLen = end - index;
+    const rowIds: string[] = [];
+    let opened: AcpmuxRow | undefined;
+    let versionHash = foldLen;
     // Open under any member's key, as a message run is (messageRuns.ts): two runs a reply that draws
     // nothing joins, or a run whose first member changed, keep the open the reader gave one of them.
     // Its id is that key, so a click closes it by the same key. Keyed lookups, one per member.
-    const opened = folded.find((row) => expanded.has(backgroundRunRowId(row.id)));
+    for (let k = index; k < end; k += 1) {
+      const row = rows[k]!;
+      rowIds.push(row.id);
+      versionHash = (versionHash * 31 + row.version) % 1_000_003;
+      if (hasExpanded && opened === undefined && expanded.has(backgroundRunRowId(row.id))) opened = row;
+    }
     const id = backgroundRunRowId((opened ?? first).id);
     const open = opened !== undefined || outerOpen;
     const run: AcpmuxBackgroundRun = {
-      ...counts,
+      finished,
+      stopped,
+      failed,
+      scheduled,
+      other,
       commands,
-      ...(subagents > 0 && { subagents, ...(endKinds.size === 1 && { subagentEnd: [...endKinds][0] }) }),
-      ...(harnessCounts.notifications > 0 && { notifications: harnessCounts.notifications }),
-      ...(harnessCounts.messages > 0 && { messages: harnessCounts.messages }),
-      ...(harnessCounts.reports > 0 && { reports: harnessCounts.reports }),
-      rows: folded.map((row) => row.id),
+      ...(subagents > 0 && {
+        subagents,
+        ...(onlyEndKind !== undefined && !mixedEndKinds && { subagentEnd: onlyEndKind }),
+      }),
+      ...(notifications > 0 && { notifications }),
+      ...(messages > 0 && { messages }),
+      ...(reports > 0 && { reports }),
+      rows: rowIds,
     };
     out.push({
       id,
       // Moves with every member's version and the open state: the memoized line and the height
       // cache compare versions only.
-      version: folded.reduce((sum, row) => (sum * 31 + row.version) % 1_000_003, folded.length) * 2 + (open ? 1 : 0),
+      version: versionHash * 2 + (open ? 1 : 0),
       at: first.at,
       kind: BACKGROUND_TURN,
       foldOpen: open,
       backgroundRun: run,
     });
-    if (open) out.push(...folded);
+    if (open) {
+      for (let k = index; k < end; k += 1) out.push(rows[k]!);
+    }
     index = end;
   }
   return out ?? rows;
@@ -348,22 +387,24 @@ const PARTS = {
   updates: ["backgroundRun.part.updates.one", "backgroundRun.part.updates.other"],
 } as const;
 
+function partLabel(t: Translate, key: keyof typeof PARTS, n: number): string {
+  return n === 1 ? t(PARTS[key][0]) : t(PARTS[key][1], { n });
+}
+
 /// The line of a run that holds rows the harness wrote (`harnessWork`): each kind's count in the
 /// order a turn's work reads, "5 task notifications" alone, "3 task notifications, 2 messages from
 /// agents, 1 background command" mixed, with the failed count after it when one failed.
 function harnessRunLabel(t: Translate, run: AcpmuxBackgroundRun): string {
-  const part = (key: keyof typeof PARTS, n: number) => (n === 1 ? t(PARTS[key][0]) : t(PARTS[key][1], { n }));
   const subagents = run.subagents ?? 0;
   const ends = run.finished + run.stopped + run.failed + run.scheduled + run.other;
   const updates = ends - subagents - run.commands;
-  const parts = [
-    ...(run.notifications ? [part("notifications", run.notifications)] : []),
-    ...(run.reports ? [part("reports", run.reports)] : []),
-    ...(run.messages ? [part("messages", run.messages)] : []),
-    ...(subagents ? [part("subagents", subagents)] : []),
-    ...(run.commands ? [part("commands", run.commands)] : []),
-    ...(updates > 0 ? [part("updates", updates)] : []),
-  ];
+  const parts: string[] = [];
+  if (run.notifications) parts.push(partLabel(t, "notifications", run.notifications));
+  if (run.reports) parts.push(partLabel(t, "reports", run.reports));
+  if (run.messages) parts.push(partLabel(t, "messages", run.messages));
+  if (subagents) parts.push(partLabel(t, "subagents", subagents));
+  if (run.commands) parts.push(partLabel(t, "commands", run.commands));
+  if (updates > 0) parts.push(partLabel(t, "updates", updates));
   const words = parts.join(", ");
   return run.failed ? `${words}, ${t("backgroundRun.failedCount", { n: run.failed })}` : words;
 }

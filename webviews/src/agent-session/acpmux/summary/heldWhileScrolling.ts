@@ -13,6 +13,7 @@
 // never per event, so a scroll renders nothing more than before. The timer stops when the scroll
 // settles (`HOLD_SETTLE_MS` without a reader scroll) or when the page clears it (`releaseReaderScroll`).
 import { useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { ScrollPacing } from "../pacing";
 
 /// How long after the reader's last scroll the card takes what changed: the pane's own measure of a
@@ -33,6 +34,7 @@ const browserClock: Clock = {
 export class ReaderScroll {
   private scrolling = false;
   private settle: unknown;
+  private stopVisibility: (() => void) | undefined;
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -49,8 +51,15 @@ export class ReaderScroll {
 
   /// A scroll the reader made (wheel, trackpad, keys, scrollbar drag).
   scrolled(): void {
+    if (isPageHidden()) {
+      this.release();
+      return;
+    }
     if (this.settle !== undefined) this.clock.clearTimer(this.settle);
     this.settle = this.clock.setTimer(this.release, this.settleMs);
+    this.stopVisibility ??= onPageVisibilityChange((hidden) => {
+      if (hidden) this.release();
+    });
     if (this.scrolling) return;
     this.scrolling = true;
     this.notify();
@@ -60,6 +69,8 @@ export class ReaderScroll {
   readonly release = () => {
     if (this.settle !== undefined) this.clock.clearTimer(this.settle);
     this.settle = undefined;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     if (!this.scrolling) return;
     this.scrolling = false;
     this.notify();

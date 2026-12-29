@@ -37,7 +37,11 @@ export type PermissionClientState = {
 };
 
 export function supportsPermissionGroups(initialized: unknown): boolean {
-  return Object.values(PERMISSION_GROUP_OPS).every((operation) => servesOperation(initialized, operation));
+  return (
+    servesOperation(initialized, PERMISSION_GROUP_OPS.groups) &&
+    servesOperation(initialized, PERMISSION_GROUP_OPS.respond) &&
+    servesOperation(initialized, PERMISSION_GROUP_OPS.revoke)
+  );
 }
 
 function record(value: unknown, message: StringKey = "error.invalid.permissionResponse"): Record<string, unknown> {
@@ -64,35 +68,47 @@ function decision(value: unknown): PermissionDecision {
 
 function uniqueDecisions(value: unknown): PermissionDecision[] {
   if (!Array.isArray(value)) throw invalidReply("error.invalid.permissionDecisions");
-  const choices = value.map(decision);
-  if (new Set(choices).size !== choices.length) throw invalidReply("error.invalid.permissionDecisions");
+  const len = value.length;
+  const choices: PermissionDecision[] = [];
+  let seen = 0;
+  let duplicate = false;
+  for (let i = 0; i < len; i += 1) {
+    const choice = decision(value[i]);
+    const bit = choice === "allow_once" ? 1 : choice === "allow_chat" ? 2 : 4;
+    if ((seen & bit) !== 0) duplicate = true;
+    seen |= bit;
+    choices.push(choice);
+  }
+  if (duplicate) throw invalidReply("error.invalid.permissionDecisions");
   return choices;
 }
 
 function group(value: unknown): PermissionGroup {
   const raw = record(value);
   const state = raw.state;
-  if (!(["collecting", "pending", "resolved", "cancelled"] as const).includes(state as PermissionGroupState))
+  if (state !== "collecting" && state !== "pending" && state !== "resolved" && state !== "cancelled")
     throw invalidReply("error.invalid.permissionGroupState");
-  if (!Array.isArray(raw.items)) throw invalidReply("error.invalid.permissionGroupItems");
-  const items = raw.items.map((entry) => {
-    const item = record(entry, "error.invalid.permissionItem");
+  const rawItems = raw.items;
+  if (!Array.isArray(rawItems)) throw invalidReply("error.invalid.permissionGroupItems");
+  const items: PermissionGroupItem[] = [];
+  for (let i = 0; i < rawItems.length; i += 1) {
+    const item = record(rawItems[i], "error.invalid.permissionItem");
     const itemState = item.state;
-    if (!(["pending", "resolved", "cancelled"] as const).includes(itemState as PermissionItemState))
+    if (itemState !== "pending" && itemState !== "resolved" && itemState !== "cancelled")
       throw invalidReply("error.invalid.permissionItemState");
-    return {
+    items.push({
       permissionId: nonemptyText(item.permissionId, "permission id"),
       request: record(item.request, "error.invalid.permissionRequest"),
-      state: itemState as PermissionItemState,
-    };
-  });
+      state: itemState,
+    });
+  }
   const selected = raw.decision === null ? null : decision(raw.decision);
   return {
     groupId: nonemptyText(raw.groupId, "group id"),
     sessionId: nonemptyText(raw.sessionId, "session id"),
     turnId: raw.turnId === null ? null : nonemptyText(raw.turnId, "turn id"),
     revision: integer(raw.revision, "revision"),
-    state: state as PermissionGroupState,
+    state,
     items,
     decisions: uniqueDecisions(raw.decisions),
     decision: selected,
@@ -105,7 +121,8 @@ export function permissionGroup(value: unknown): PermissionGroup {
 
 export function permissionGroups(value: unknown): PermissionGroupList {
   const raw = record(value);
-  if (!Array.isArray(raw.groups)) throw invalidReply("error.invalid.permissionGroups");
+  const rawGroups = raw.groups;
+  if (!Array.isArray(rawGroups)) throw invalidReply("error.invalid.permissionGroups");
   const allowance = record(raw.chatAllowance, "error.invalid.permissionAllowance");
   if (typeof allowance.active !== "boolean" || allowance.expires !== "session_stop_or_daemon_restart")
     throw invalidReply("error.invalid.permissionAllowance");
@@ -121,9 +138,11 @@ export function permissionGroups(value: unknown): PermissionGroupList {
   if (typeof raw.allowRefused === "string") allowRefused = raw.allowRefused;
   else if (raw.allowRefused !== undefined && raw.allowRefused !== null)
     throw invalidReply("error.invalid.permissionGroups");
+  const groups: PermissionGroup[] = [];
+  for (let i = 0; i < rawGroups.length; i += 1) groups.push(group(rawGroups[i]));
   return {
     ...(allowRefused === undefined ? {} : { allowRefused }),
-    groups: raw.groups.map(group),
+    groups,
     chatAllowance: { active: allowance.active, expires: allowance.expires },
     coverage: { label: coverage.label, isolation: coverage.isolation, detail: coverage.detail },
     batching: {

@@ -225,26 +225,29 @@ final class NativePopupRailTab: NSView {
         super.layout()
         let pad = Metrics.space2
         let side = Self.markSize
+        func setFrameIfNeeded(_ view: NSView?, _ target: NSRect) {
+            if let view, view.frame != target { view.frame = target }
+        }
         switch placement {
         case .symbols:
-            markView?.frame = NSRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+            setFrameIfNeeded(markView, NSRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side))
         case .top, .left:
             var x = pad
             if let markView {
-                markView.frame = NSRect(x: x, y: (bounds.height - side) / 2, width: side, height: side)
+                setFrameIfNeeded(markView, NSRect(x: x, y: (bounds.height - side) / 2, width: side, height: side))
                 x += side + pad
             }
             let width = max(0, bounds.width - x - pad)
             let height = min(bounds.height, placement == .top ? ceil(nameNaturalSize().height) : textHeight(width: width))
-            nameLabel?.frame = NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height)
+            setFrameIfNeeded(nameLabel, NSRect(x: x, y: (bounds.height - height) / 2, width: width, height: height))
         case .compact:
             var y = Metrics.space1
             if let markView {
-                markView.frame = NSRect(x: (bounds.width - side) / 2, y: y, width: side, height: side)
+                setFrameIfNeeded(markView, NSRect(x: (bounds.width - side) / 2, y: y, width: side, height: side))
                 y += side
             }
             let width = max(0, bounds.width - Metrics.space1 * 2)
-            nameLabel?.frame = NSRect(x: Metrics.space1, y: y, width: width, height: textHeight(width: width))
+            setFrameIfNeeded(nameLabel, NSRect(x: Metrics.space1, y: y, width: width, height: textHeight(width: width)))
         }
     }
 
@@ -342,12 +345,19 @@ final class NativePopupMonogram: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let width = Metrics.lineWidth(0.5)
-        guard width > 0 else { return }
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: width / 2, dy: width / 2), xRadius: Metrics.controlCornerRadius, yRadius: Metrics.controlCornerRadius)
-        path.lineWidth = width
+        let rect = bounds.insetBy(dx: width / 2, dy: width / 2)
+        guard width > 0, rect.width > 0, rect.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(Metrics.controlCornerRadius, min(rect.width, rect.height) / 2))
         performWithTheme {
-            (ink == .primary ? Palette.textPrimary : ink == .secondary ? Palette.textSecondary : Palette.textTertiary).setStroke()
-            path.stroke()
+            let color = ink == .primary ? Palette.textPrimary : ink == .secondary ? Palette.textSecondary : Palette.textTertiary
+            ctx.setStrokeColor(color.cgColor)
+            ctx.setLineWidth(width)
+            if radius > 0 {
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                ctx.strokePath()
+            } else {
+                ctx.stroke(rect)
+            }
         }
     }
 }

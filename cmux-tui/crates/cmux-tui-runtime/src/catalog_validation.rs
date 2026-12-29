@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 pub mod mouse;
@@ -83,8 +82,14 @@ fn parse_name_update_fields(fields: &Map<String, Value>) -> Result<(), ResourceE
 pub fn operation_catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
-            .expect("the checked-in resource operation catalog")
+        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2).unwrap_or_else(
+            |error| {
+                eprintln!(
+                    "cmux-tui: embedded resource-operations-v2.json failed to parse: {error}"
+                );
+                Value::Null
+            },
+        )
     })
 }
 
@@ -114,108 +119,12 @@ pub fn validate_catalog_params(
     operation: ResourceOperation,
     params: &mut Value,
 ) -> Result<(ResourceSelectors, Map<String, Value>), ResourceError> {
-    let (operation_name, descriptor) = operation_descriptor(operation)?;
-    let params_descriptor = descriptor["params"].as_object().ok_or_else(|| {
-        ResourceError::operation_failed(
-            operation_name.clone(),
-            "operation catalog params are malformed",
-            json!({}),
-        )
-    })?;
-    let selector_descriptors = params_descriptor["selectors"]
-        .as_object()
-        .ok_or_else(|| malformed_catalog(&operation_name, "selectors"))?;
-    let field_descriptors = params_descriptor["fields"]
-        .as_object()
-        .ok_or_else(|| malformed_catalog(&operation_name, "fields"))?;
-
-    let input = params.as_object_mut().expect("request envelope validates params");
-    if params_descriptor["extra"] == Value::Bool(false) {
-        let declared = |key: &str| {
-            selector_descriptors.contains_key(key) || field_descriptors.contains_key(key)
-        };
-        if input.keys().any(|key| !declared(key)) {
-            let mut unknown =
-                input.keys().filter(|key| !declared(key)).cloned().collect::<Vec<_>>();
-            unknown.sort();
-            if params_descriptor.get("unknown_params").and_then(Value::as_str) == Some("refuse") {
-                return Err(validation_error(
-                    "request contains unknown parameters",
-                    json!({"operation":operation_name,"parameters":unknown}),
-                ));
-            }
-            for key in &unknown {
-                input.remove(key);
-                note_ignored_param(&operation_name, key);
-            }
-        }
-    }
-    let input = &*input;
-
-    let mut selector_values = Map::new();
-    for (name, requiredness) in selector_descriptors {
-        match input.get(name) {
-            Some(value) => {
-                let raw = value.as_str().ok_or_else(|| {
-                    validation_error(
-                        "selector must be a string",
-                        json!({"operation":operation_name,"parameter":name}),
-                    )
-                })?;
-                Selector::parse(raw)?;
-                selector_values.insert(name.clone(), value.clone());
-            }
-            None if requiredness == "required" => {
-                return Err(validation_error(
-                    "required selector is missing",
-                    json!({"operation":operation_name,"parameter":name}),
-                ));
-            }
-            None => {}
-        }
-    }
-
-    let mut fields = Map::new();
-    for (name, field) in field_descriptors {
-        let field = field.as_object().ok_or_else(|| malformed_catalog(&operation_name, name))?;
-        match input.get(name) {
-            Some(value) => {
-                validate_catalog_value(
-                    value,
-                    &field["type"],
-                    ValuePath::root(&operation_name).field(name),
-                    &HashMap::new(),
-                )?;
-                fields.insert(name.clone(), value.clone());
-            }
-            None if field["required"] == Value::Bool(true) => {
-                return Err(validation_error(
-                    "required parameter is missing",
-                    json!({"operation":operation_name,"parameter":name}),
-                ));
-            }
-            None => {
-                if let Some(default) = field.get("default") {
-                    fields.insert(name.clone(), default.clone());
-                }
-            }
-        }
-    }
-
-    validate_param_alternatives(&operation_name, params_descriptor, input)?;
-    validate_operation_constraints(operation, &fields, input)?;
-    let selectors = serde_json::from_value(Value::Object(selector_values)).map_err(|error| {
-        validation_error(
-            "selectors could not be decoded",
-            json!({"operation":operation_name,"error":error.to_string()}),
-        )
-    })?;
-    Ok((selectors, fields))
+    compiled_eval::validate_params_compiled(operation, params)
 }
 
 /// Logs an ignored parameter once per (operation, name) per process: its name only, never
 /// its value (a value may be a secret).
-fn note_ignored_param(operation: &str, key: &str) {
+pub(super) fn note_ignored_param(operation: &str, key: &str) {
     static SEEN: OnceLock<std::sync::Mutex<HashSet<(String, String)>>> = OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
     let mut seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -245,58 +154,14 @@ pub fn validate_operation_result(
     operation: ResourceOperation,
     result: &Value,
 ) -> Result<(), ResourceError> {
-    let (operation_name, descriptor) = operation_descriptor(operation)?;
-    let root = ValuePath::root(&operation_name);
-    validate_catalog_value(result, &descriptor["result"], root.field("result"), &HashMap::new())
-        .map_err(|violation| contract_failure(&operation_name, "result", &violation))
+    compiled_eval::validate_result_compiled(operation, result)
 }
 
 pub fn validate_operation_error(
     operation: ResourceOperation,
     error: ResourceError,
 ) -> ResourceError {
-    let (operation_name, descriptor) = match operation_descriptor(operation) {
-        Ok(descriptor) => descriptor,
-        Err(violation) => return contract_failure("catalog.validate", "error", &violation),
-    };
-    let declared = descriptor["errors"]
-        .as_array()
-        .is_some_and(|errors| errors.iter().any(|code| code.as_str() == Some(&error.code)));
-    if !declared {
-        return ResourceError::operation_failed(
-            operation_name,
-            "operation emitted an error code absent from its catalog contract",
-            json!({"contract":"error","emitted_code":error.code}),
-        );
-    }
-    let Some(error_descriptor) = operation_catalog()["errors"].get(&error.code) else {
-        return ResourceError::operation_failed(
-            operation_name,
-            "operation emitted an error absent from the catalog",
-            json!({"contract":"error","emitted_code":error.code}),
-        );
-    };
-    let retryable_matches = error_descriptor["retryable"].as_bool() == Some(error.retryable);
-    let root = ValuePath::root(&operation_name);
-    let of_error = root.field("error");
-    let of_code = of_error.field(&error.code);
-    let details = validate_catalog_value(
-        &error.details,
-        &error_descriptor["details"],
-        of_code.field("details"),
-        &HashMap::new(),
-    );
-    if retryable_matches && details.is_ok() {
-        error
-    } else {
-        let violation = details.err().unwrap_or_else(|| {
-            ResourceError::validation_invalid(
-                Some("retryable"),
-                "error retryability differs from the catalog",
-            )
-        });
-        contract_failure(&operation_name, "error", &violation)
-    }
+    compiled_eval::validate_error_compiled(operation, error)
 }
 
 pub fn validate_operation_outcome(
@@ -497,10 +362,19 @@ enum PathStep<'a> {
 }
 
 /// A value that fails its catalog type.
-enum Fault {
+pub(super) enum Fault {
     Told(ResourceError),
     /// From a quiet path: the caller reads only that the value failed.
     Quiet,
+}
+
+impl Fault {
+    pub(super) fn into_error(self, path: ValuePath<'_>) -> ResourceError {
+        match self {
+            Self::Told(error) => error,
+            Self::Quiet => invalid_value(&path.text(), "value does not match its catalog type"),
+        }
+    }
 }
 
 impl From<ResourceError> for Fault {
@@ -520,12 +394,12 @@ impl<'a> ValuePath<'a> {
     }
 
     /// The path of the item `index` of the array at this path.
-    fn index(&self, index: usize) -> ValuePath<'_> {
+    pub(super) fn index(&self, index: usize) -> ValuePath<'_> {
         ValuePath { parent: Some(self), step: PathStep::Index(index), quiet: self.quiet }
     }
 
     /// This path for a trial whose failure nobody reads.
-    fn quiet(self) -> Self {
+    pub(super) fn quiet(self) -> Self {
         Self { quiet: true, ..self }
     }
 
@@ -547,24 +421,23 @@ impl<'a> ValuePath<'a> {
                 text.push_str(name);
             }
             PathStep::Index(index) => {
-                text.push('[');
-                text.push_str(&index.to_string());
-                text.push(']');
+                use std::fmt::Write as _;
+                let _ = write!(text, "[{index}]");
             }
         }
     }
 
     /// The fault of the value at this path: `error` makes its error from the path's text, and
     /// does not run on a quiet path.
-    fn fault(&self, error: impl FnOnce(&str) -> ResourceError) -> Fault {
+    pub(super) fn fault(&self, error: impl FnOnce(&str) -> ResourceError) -> Fault {
         if self.quiet { Fault::Quiet } else { Fault::Told(error(&self.text())) }
     }
 
-    fn invalid(&self, message: &str) -> Fault {
+    pub(super) fn invalid(&self, message: &str) -> Fault {
         self.fault(|path| invalid_value(path, message))
     }
 
-    fn malformed(&self, field: &str) -> Fault {
+    pub(super) fn malformed(&self, field: &str) -> Fault {
         self.fault(|path| malformed_catalog(path, field))
     }
 }
@@ -662,7 +535,7 @@ fn check_value(
         }
         "selector" => {
             let raw = value.as_str().ok_or_else(|| path.invalid("selector must be a string"))?;
-            Selector::parse(raw)?;
+            Selector::validate(raw)?;
             Ok(())
         }
         "resource_id" => check_resource_id(value, descriptor, path),
@@ -697,10 +570,11 @@ fn check_primitive(value: &Value, descriptor: &Value, path: ValuePath<'_>) -> Re
         "base64" => {
             let raw =
                 value.as_str().ok_or_else(|| path.invalid("value must be a base64 string"))?;
-            base64::engine::general_purpose::STANDARD
-                .decode(raw)
-                .map(|_| ())
-                .map_err(|_| path.invalid("value must use canonical base64"))
+            if compiled_eval::is_valid_standard_base64(raw) {
+                Ok(())
+            } else {
+                Err(path.invalid("value must use canonical base64"))
+            }
         }
         "boolean" => {
             value.is_boolean().then_some(()).ok_or_else(|| path.invalid("value must be a boolean"))
@@ -819,14 +693,14 @@ fn check_length(
     if descriptor["min_length"]
         .as_u64()
         .or_else(|| descriptor["min_items"].as_u64())
-        .is_some_and(|minimum| length < minimum as usize)
+        .is_some_and(|minimum| u64::try_from(length).is_ok_and(|len| len < minimum))
     {
         return Err(path.fault(|path| invalid_value(path, &format!("value has too few {unit}"))));
     }
     if descriptor["max_length"]
         .as_u64()
         .or_else(|| descriptor["max_items"].as_u64())
-        .is_some_and(|maximum| length > maximum as usize)
+        .is_some_and(|maximum| u64::try_from(length).map_or(true, |len| len > maximum))
     {
         return Err(path.fault(|path| invalid_value(path, &format!("value has too many {unit}"))));
     }
@@ -842,6 +716,8 @@ fn check_number(number: f64, descriptor: &Value, path: ValuePath<'_>) -> Result<
     Ok(())
 }
 
+mod compiled;
+mod compiled_eval;
 mod constraints;
 pub use constraints::{require_any, validate_operation_constraints, validate_param_alternatives};
 

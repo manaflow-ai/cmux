@@ -92,6 +92,7 @@ public struct TerminalLoadingMark: View {
     var animates = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.cmuxMobileDrawsStill) private var still
+    private static let holdsStill = ProcessInfo.processInfo.arguments.contains("-cmux-stills")
 
     public init(color: UIColor, animates: Bool = false) {
         self.color = color
@@ -104,7 +105,7 @@ public struct TerminalLoadingMark: View {
         ZStack {
             Path(TerminalLoadingGlyph.path(TerminalLoadingGlyph.unlit)).fill(tint.opacity(TerminalLoadingGlyph.faint))
             Path(TerminalLoadingGlyph.path(TerminalLoadingGlyph.prompt + TerminalLoadingGlyph.cursor)).fill(tint.opacity(TerminalLoadingGlyph.rest))
-            if animates, !reduceMotion, !still {
+            if animates, !reduceMotion, !still, !Self.holdsStill {
                 TerminalLoadingGlow(color: color)
             }
         }
@@ -208,7 +209,12 @@ final class TerminalLoadingGlowView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { start() }
+        if window != nil {
+            start()
+        } else {
+            band.removeAnimation(forKey: "glint")
+            cursor.removeAnimation(forKey: "pulse")
+        }
     }
 
     override func layoutSubviews() {
