@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../../ui/visibleInterval";
 // An attachment placed in the prompt's text (Leo, 2026-10-25: "the actual input, as a default, I
 // don't think it's gonna be worse to put the things inline, like how iMessage on Mac does it"): one
 // ProseMirror atom per attachment, tied to it by id, never by position. The draft writes it as the
@@ -205,6 +206,7 @@ const onControl = (target: EventTarget | null, dom: HTMLElement) => {
 /// drop before it and a chip never moved onto its right neighbour. False for other drops, which
 /// ProseMirror places.
 export function dropOnChip(view: EditorView, event: DragEvent, moved: boolean): boolean {
+  if (isPageHidden(view.dom.ownerDocument)) return false;
   // ProseMirror keeps the dragged node's selection on `dragging` (its Dragging class); its types omit it.
   const dragging = (view.dragging as { node?: NodeSelection } | null)?.node;
   if (!moved || !(dragging instanceof NodeSelection) || dragging.node.type.name !== INLINE_NODE) return false;
