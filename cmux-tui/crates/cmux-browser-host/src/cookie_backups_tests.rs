@@ -117,3 +117,38 @@ fn a_full_backup_store_refuses_a_new_backup_and_keeps_every_old_one() {
     assert_eq!(backups.ids().len(), 2);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn list_keeps_expired_backup_visible_when_remove_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = temp_dir("undeletable");
+    let backups = CookieBackups::open(&dir).unwrap();
+    let id = backups.save(&record(1_000.0)).unwrap();
+    let backup_path = backups.path(stem(&id).unwrap());
+    let backup_dir = backup_path.parent().unwrap().to_path_buf();
+
+    struct RestoreMode(PathBuf);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+    }
+
+    fs::set_permissions(&backup_dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let _guard = RestoreMode(backup_dir);
+
+    let listed = backups.list(2_000.0);
+    if backup_path.exists() {
+        // Non-root: unlink fails on the 0o500 directory, so the expired backup stays listed.
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].get("restoreId").and_then(Value::as_str), Some(id.as_str()));
+    } else {
+        // Running as root (e.g. CAP_DAC_OVERRIDE): unlink succeeded, so list omits it.
+        assert!(listed.is_empty());
+    }
+
+    drop(_guard);
+    let _ = fs::remove_dir_all(&dir);
+}
