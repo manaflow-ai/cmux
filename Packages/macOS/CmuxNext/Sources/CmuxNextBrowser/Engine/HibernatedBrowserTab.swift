@@ -40,6 +40,8 @@ public final class HibernatedBrowserTab: BrowserTab {
     @ObservationIgnored public var onWake: ((Wake) -> Void)?
     @ObservationIgnored private let snapshotView: HibernatedSnapshotView
     @ObservationIgnored public var contentView: NSView { snapshotView }
+    @ObservationIgnored var snapshotImageWrapCount: Int { snapshotView.imageWrapCount }
+    @ObservationIgnored var snapshotLayoutApplyCount: Int { snapshotView.layoutApplyCount }
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, state: BrowserTabState,
                 favicon: NSImage?, restoreState: BrowserRestoreState, snapshotPointSize: CGSize? = nil,
@@ -101,6 +103,10 @@ private final class HibernatedSnapshotView: NSView {
     private let capturePointSize: CGSize?
     private let source: @MainActor () -> CGImage?
     private var attachedToWindow = false
+    private var displayedCGImage: CGImage?
+    private var appliedImageFrame: NSRect?
+    var imageWrapCount = 0
+    var layoutApplyCount = 0
 
     init(capturePointSize: CGSize?, source: @escaping @MainActor () -> CGImage?) {
         self.capturePointSize = capturePointSize.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }
@@ -147,16 +153,19 @@ private final class HibernatedSnapshotView: NSView {
     }
 
     private func layoutImageView() {
+        let nextFrame: NSRect
         if let pointSize = capturePointSize {
             // Pin the captured logical viewport size to top-left and clip overflow via `self.clipsToBounds`
             // so downscaled `leavePicture` thumbnails fill the viewport while pane resizes never stretch them.
             let y = isFlipped ? 0 : bounds.height - pointSize.height
-            imageView.frame = NSRect(x: 0, y: y, width: pointSize.width, height: pointSize.height)
-            imageView.imageScaling = .scaleProportionallyUpOrDown
+            nextFrame = NSRect(x: 0, y: y, width: pointSize.width, height: pointSize.height)
         } else {
-            imageView.frame = bounds
-            imageView.imageScaling = .scaleProportionallyUpOrDown
+            nextFrame = bounds
         }
+        guard appliedImageFrame != nextFrame else { return }
+        appliedImageFrame = nextFrame
+        layoutApplyCount += 1
+        if imageView.frame != nextFrame { imageView.frame = nextFrame }
     }
 
     func refresh() {
@@ -165,13 +174,19 @@ private final class HibernatedSnapshotView: NSView {
             return
         }
         layoutImageView()
-        imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-        imageView.isHidden = false
+        if displayedCGImage !== image || imageView.image == nil {
+            displayedCGImage = image
+            imageWrapCount += 1
+            imageView.image = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        }
+        if imageView.isHidden { imageView.isHidden = false }
     }
 
     func clear() {
-        imageView.image = nil
-        imageView.isHidden = true
+        guard displayedCGImage != nil || imageView.image != nil || !imageView.isHidden else { return }
+        displayedCGImage = nil
+        if imageView.image != nil { imageView.image = nil }
+        if !imageView.isHidden { imageView.isHidden = true }
     }
 }
 

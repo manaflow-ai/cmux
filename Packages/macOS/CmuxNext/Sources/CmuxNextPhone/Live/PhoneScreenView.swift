@@ -9,13 +9,21 @@ import IOSurface
 /// can be seen, so the tab stops frames while hidden.
 @MainActor
 public final class PhoneScreenView: NSView {
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let contentSize: CGSize
+        let hasVideo: Bool
+    }
+
     private let content = CALayer()
     private static let contentsChanged = privateSelector("setContentsChanged")
     /// Hardware-decoded H.264 frames (Android live screens), shown over `content` while streaming.
     private var video: AVSampleBufferDisplayLayer?
     private var contentSize: CGSize = .zero
+    private var appliedLayoutKey: LayoutKey?
     private var occlusion: Task<Void, Never>?
     private var lastVisible: Bool?
+    var layoutApplyCount = 0
 
     /// A touch at a 0...1 screen point (top-left origin).
     var onTouch: (@MainActor (PhoneTouch.Phase, CGPoint) -> Void)?
@@ -68,6 +76,7 @@ public final class PhoneScreenView: NSView {
             made.masksToBounds = true
             self.layer?.addSublayer(made)
             video = made
+            appliedLayoutKey = nil
             needsLayout = true
             return made
         }()
@@ -85,9 +94,11 @@ public final class PhoneScreenView: NSView {
 
     /// Ends the video layer (the stream stopped); the still frame shows again.
     func endVideo() {
-        video?.flushAndRemoveImage()
-        video?.removeFromSuperlayer()
-        video = nil
+        guard let video else { return }
+        video.flushAndRemoveImage()
+        video.removeFromSuperlayer()
+        self.video = nil
+        appliedLayoutKey = nil
     }
 
     /// Shows a still frame (the `simctl` / `screencap` fallback).
@@ -96,8 +107,11 @@ public final class PhoneScreenView: NSView {
         CATransaction.setDisableActions(true)
         content.contents = image?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         CATransaction.commit()
-        contentSize = image?.size ?? .zero
-        needsLayout = true
+        let nextSize = image?.size ?? .zero
+        if nextSize != contentSize {
+            contentSize = nextSize
+            needsLayout = true
+        }
     }
 
     /// The screen as drawn now (aspect fit), for mapping clicks.
@@ -105,10 +119,17 @@ public final class PhoneScreenView: NSView {
 
     override public func layout() {
         super.layout()
+        let key = LayoutKey(bounds: bounds, contentSize: contentSize, hasVideo: video != nil)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
+        let drawn = mapping.drawnRect
+        let frame = drawn == .zero ? bounds : drawn
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        content.frame = mapping.drawnRect == .zero ? bounds : mapping.drawnRect
-        video?.frame = content.frame
+        if content.frame != frame { content.frame = frame }
+        if let video, video.frame != frame { video.frame = frame }
         CATransaction.commit()
     }
 

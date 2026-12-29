@@ -136,6 +136,8 @@ final class HomeChiefPictureCropCanvas: NSView {
     /// The zoom changed from the canvas (a scroll or a pinch): the slider follows.
     var onZoom: (CGFloat) -> Void = { _ in }
     private var cachedOverlayPaths: (bounds: NSRect, circle: NSRect, outside: NSBezierPath, ring: NSBezierPath)?
+    var zoomInvalidateCount = 0
+    var panInvalidateCount = 0
 
     init(image: CGImage) {
         self.image = image
@@ -155,7 +157,10 @@ final class HomeChiefPictureCropCanvas: NSView {
     override var isFlipped: Bool { false }
 
     func setZoom(_ zoom: CGFloat) {
+        let previous = crop
         crop.zoom = zoom
+        guard crop != previous else { return }
+        zoomInvalidateCount += 1
         needsDisplay = true
     }
 
@@ -206,7 +211,10 @@ final class HomeChiefPictureCropCanvas: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        let previous = crop
         crop.pan(by: CGSize(width: event.deltaX, height: -event.deltaY), diameter: Self.diameter)
+        guard crop != previous else { return }
+        panInvalidateCount += 1
         needsDisplay = true
     }
 
@@ -220,9 +228,12 @@ final class HomeChiefPictureCropCanvas: NSView {
         zoom(by: event.magnification * crop.zoom)
     }
 
-    private func zoom(by delta: CGFloat) {
+    func zoom(by delta: CGFloat) {
         guard delta != 0 else { return }
+        let previous = crop
         crop.zoom += delta
+        guard crop != previous else { return }
+        zoomInvalidateCount += 1
         needsDisplay = true
         onZoom(crop.zoom)
     }

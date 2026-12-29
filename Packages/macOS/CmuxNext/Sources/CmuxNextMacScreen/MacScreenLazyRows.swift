@@ -27,6 +27,12 @@ final class MacScreenLazyRows: NSView {
         }
     }
 
+    private struct FilledBand: Equatable {
+        let width: CGFloat
+        let minY: CGFloat
+        let maxY: CGFloat
+    }
+
     /// Up to this many rows build at once, in one stack.
     static let eagerLimit = 40
     /// The rows of each kind until one of them is measured (Settings Phase 1 58 pt row height).
@@ -57,7 +63,11 @@ final class MacScreenLazyRows: NSView {
     private var heights: [Int: CGFloat] = [:]
     private var kindHeights: [String: CGFloat] = [:]
     private var measuredWidth: CGFloat = 0
+    private var cachedTotalHeight: CGFloat?
+    private var filledBand: FilledBand?
     private var filling = false
+    var fillPassCount = 0
+    var totalHeightComputeCount = 0
 
     private init(_ items: [Item], separator: (() -> NSView)?, paint: @escaping (NSView) -> Void, resized: @escaping () -> Void) {
         self.items = items
@@ -75,7 +85,13 @@ final class MacScreenLazyRows: NSView {
     override var isFlipped: Bool { true }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: items.indices.reduce(0) { $0 + height($1) })
+        if let cachedTotalHeight {
+            return NSSize(width: NSView.noIntrinsicMetric, height: cachedTotalHeight)
+        }
+        totalHeightComputeCount += 1
+        let total = items.indices.reduce(0) { $0 + height($1) }
+        cachedTotalHeight = total
+        return NSSize(width: NSView.noIntrinsicMetric, height: total)
     }
 
     private func height(_ index: Int) -> CGFloat {
@@ -116,21 +132,30 @@ final class MacScreenLazyRows: NSView {
     private func fill() {
         let width = bounds.width
         guard width > 0, !filling else { return }
+        let widthChanged = abs(width - measuredWidth) > 0.5
+        let visible = visibleRect
+        let margin = max(240, visible.height / 2)
+        let wanted = visible.insetBy(dx: 0, dy: -margin)
+        if !widthChanged, let band = filledBand, band.width == width,
+           wanted.minY >= band.minY, wanted.maxY <= band.maxY {
+            return
+        }
+
         filling = true
         defer { filling = false }
+        fillPassCount += 1
         var grew = false
-        if abs(width - measuredWidth) > 0.5 {
+        if widthChanged {
             measuredWidth = width
             kindHeights = [:]
+            cachedTotalHeight = nil
+            filledBand = nil
             for (index, view) in built {
                 view.removeFromSuperview()
                 grew = remeasure(index, view) || grew
                 addSubview(view)
             }
         }
-        let visible = visibleRect
-        let margin = max(240, visible.height / 2)
-        let wanted = visible.insetBy(dx: 0, dy: -margin)
         var shift: CGFloat = 0
         var y: CGFloat = 0
         for index in items.indices {
@@ -145,15 +170,27 @@ final class MacScreenLazyRows: NSView {
                     if y + before <= visible.minY { shift += after - before }
                 }
             }
-            if let view = built[index] { view.frame = NSRect(x: 0, y: y, width: width, height: height(index)) }
-            y += height(index)
+            let currentHeight = height(index)
+            if let view = built[index] {
+                let nextFrame = NSRect(x: 0, y: y, width: width, height: currentHeight)
+                if view.frame != nextFrame { view.frame = nextFrame }
+            }
+            y += currentHeight
         }
-        guard grew else { return }
-        invalidateIntrinsicContentSize()
-        resized()
-        if shift != 0, let clip = enclosingScrollView?.contentView {
-            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + shift))
-            enclosingScrollView?.reflectScrolledClipView(clip)
+        if grew {
+            cachedTotalHeight = nil
+            filledBand = nil
+            invalidateIntrinsicContentSize()
+            resized()
+            if shift != 0, let clip = enclosingScrollView?.contentView {
+                clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: clip.bounds.origin.y + shift))
+                enclosingScrollView?.reflectScrolledClipView(clip)
+            }
+        } else if let band = filledBand, band.width == width,
+                  wanted.minY <= band.maxY, wanted.maxY >= band.minY {
+            filledBand = FilledBand(width: width, minY: min(band.minY, wanted.minY), maxY: max(band.maxY, wanted.maxY))
+        } else {
+            filledBand = FilledBand(width: width, minY: wanted.minY, maxY: wanted.maxY)
         }
     }
 
@@ -183,6 +220,7 @@ final class MacScreenLazyRows: NSView {
         view.translatesAutoresizingMaskIntoConstraints = true
         heights[index] = measured
         kindHeights[items[index].kind] = kindHeights[items[index].kind] ?? measured
+        if measured != old { cachedTotalHeight = nil }
         return measured != old
     }
 }

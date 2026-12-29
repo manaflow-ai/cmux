@@ -194,12 +194,7 @@ pub(super) async fn connect_client(
     .await
     .map_err(|error| format!("Noise enrollment: {error}"))?;
     let snapshot = connection.snapshot().await;
-    let path = snapshot
-        .transport
-        .selected_path
-        .as_ref()
-        .map(|path| format!("{:?}", path.kind).to_lowercase())
-        .unwrap_or_else(|| snapshot.transport.route.clone());
+    let path = transport_path_label(&snapshot.transport);
     let state = Arc::new(Mutex::new(
         ClientState::new(
             snapshot.transport.provider,
@@ -220,7 +215,7 @@ pub(super) fn set_client_status(
     updates: &ClientUpdates,
     status: String,
 ) {
-    state.lock().unwrap().status = status;
+    lock_unpoisoned(state).status = status;
     updates.notify();
 }
 
@@ -257,7 +252,7 @@ pub(super) async fn receive_frames(
                     Ok(frames) => {
                         let mut outcome = None;
                         for frame in frames {
-                            let applied = state.lock().unwrap().apply(frame);
+                            let applied = lock_unpoisoned(&state).apply(frame);
                             // The state lock is released before the embedding
                             // renderer runs, so a callback may call back into
                             // this API without deadlocking.
@@ -351,7 +346,7 @@ impl TerminalStreamSupervisor {
             if closed.load(Ordering::Acquire) {
                 return;
             }
-            if let Err(error) = state.lock().unwrap().prepare_handshake(terminal_id.clone()) {
+            if let Err(error) = lock_unpoisoned(&state).prepare_handshake(terminal_id.clone()) {
                 set_client_status(&state, &updates, format!("resync: {error}"));
                 return;
             }
@@ -526,7 +521,7 @@ pub(super) fn start_terminal_tasks(
     let resize_streams = streams.subscribe();
     let resize_delivery = Arc::new(ResizeDelivery::default());
     {
-        let mut state = state.lock().unwrap();
+        let mut state = lock_unpoisoned(&state);
         state.resize_delivery = Some(resize_delivery.clone());
         state.resize_acknowledgement = None;
     }
