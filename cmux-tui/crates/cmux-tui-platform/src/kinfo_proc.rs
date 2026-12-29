@@ -61,8 +61,11 @@ impl KinfoProc {
     }
 
     fn int(&self, offset: usize) -> i32 {
-        let bytes = &self.0[offset..offset + 4];
-        i32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+        let Some(end) = offset.checked_add(4) else { return 0 };
+        let Some(bytes) = self.0.get(offset..end).and_then(|b| <[u8; 4]>::try_from(b).ok()) else {
+            return 0;
+        };
+        i32::from_ne_bytes(bytes)
     }
 
     pub(crate) fn parent(&self) -> u32 {
@@ -71,8 +74,12 @@ impl KinfoProc {
 
     /// The process's name: its executable's base name, at most 16 bytes.
     pub(crate) fn command(&self) -> &[u8] {
-        let comm = &self.0[Self::P_COMM..Self::P_COMM + Self::P_COMM_LEN];
-        &comm[..comm.iter().position(|byte| *byte == 0).unwrap_or(comm.len())]
+        let Some(comm) = self.0.get(Self::P_COMM..Self::P_COMM.saturating_add(Self::P_COMM_LEN))
+        else {
+            return &[];
+        };
+        let end = comm.iter().position(|byte| *byte == 0).unwrap_or(comm.len());
+        comm.get(..end).unwrap_or(comm)
     }
 
     /// The process group that owns the process's controlling terminal.

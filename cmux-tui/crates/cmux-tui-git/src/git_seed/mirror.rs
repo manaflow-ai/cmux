@@ -84,7 +84,8 @@ pub(crate) fn root_for(switch: Option<&str>, home: Option<std::ffi::OsString>) -
 
 /// The mirror's file name for `remote`: the same as AutoCloud's.
 pub(crate) fn key(remote: &str) -> String {
-    Sha256::digest(remote.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+    let digest: [u8; 32] = Sha256::digest(remote.as_bytes()).into();
+    crate::hex_lower(digest.get(..8).unwrap_or_default())
 }
 
 /// What the attempt to borrow came to.

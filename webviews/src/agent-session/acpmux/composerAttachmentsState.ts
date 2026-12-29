@@ -22,18 +22,26 @@ export type ComposerAttachmentState = {
 const TILES = '.acpmux-attachment, .acpmux-md-inline-chip:not([data-chip="strip"])';
 
 export function composerAttachmentsState(root: ParentNode = document): ComposerAttachmentState[] {
-  return [...root.querySelectorAll<HTMLElement>(TILES)].map((tile) => {
+  const tiles = root.querySelectorAll<HTMLElement>(TILES);
+  const out: ComposerAttachmentState[] = [];
+  for (let i = 0; i < tiles.length; i += 1) {
+    const tile = tiles[i]!;
     const failed = tile.classList.contains("acpmux-attachment-failed") || tile.dataset.state === "failed";
     const loading = !failed && tile.getAttribute("aria-busy") === "true";
     const state = failed ? "failed" : loading ? "loading" : "staged";
     const progress = loading ? tile.querySelector<HTMLProgressElement>("progress") : null;
     const stillTrying = loading && tile.hasAttribute("data-still-trying");
-    return {
+    const entry: ComposerAttachmentState = {
       name: tile.getAttribute("aria-label") ?? tile.getAttribute("title") ?? "",
       state,
-      ...(failed ? { reason: tile.getAttribute("title") ?? "" } : {}),
-      ...(stillTrying ? { reason: tile.getAttribute("title") ?? "", stillTrying: true } : {}),
-      ...(progress ? { percent: Number(progress.value) } : {}),
     };
-  });
+    if (failed) entry.reason = tile.getAttribute("title") ?? "";
+    if (stillTrying) {
+      entry.reason = tile.getAttribute("title") ?? "";
+      entry.stillTrying = true;
+    }
+    if (progress) entry.percent = Number(progress.value);
+    out.push(entry);
+  }
+  return out;
 }

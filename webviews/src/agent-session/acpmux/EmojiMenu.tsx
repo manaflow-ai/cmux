@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useEscapingList } from "../../ui/popupHost";
 import { PickerOption, PickerOptionList } from "../../ui/PickerPrimitives";
 import { useComposerListBox } from "./backdropLayerModel";
@@ -51,15 +52,47 @@ export function EmojiMenu({
   useLayoutEffect(() => {
     const node = list.current;
     if (!node || look === "wide") return;
-    const frame = (box ?? node.offsetParent ?? node.parentElement)?.getBoundingClientRect();
-    if (!frame) return;
-    const anchor = tokenStartRect(node.ownerDocument, startBack);
-    const width = node.offsetWidth || CARET_MENU_PX;
-    const left = anchor ? anchor.left - frame.left - 14 : 0;
-    node.style.left = `${Math.round(Math.max(0, Math.min(left, frame.width - width)))}px`;
+    const doc = node.ownerDocument;
+    const position = () => {
+      const frame = (box ?? node.offsetParent ?? node.parentElement)?.getBoundingClientRect();
+      if (!frame) return;
+      const anchor = tokenStartRect(doc, startBack);
+      const width = node.offsetWidth || CARET_MENU_PX;
+      const left = anchor ? anchor.left - frame.left - 14 : 0;
+      node.style.left = `${Math.round(Math.max(0, Math.min(left, frame.width - width)))}px`;
+    };
+    if (!isPageHidden(doc)) {
+      position();
+      return;
+    }
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      stop = () => {};
+      position();
+    }, doc);
+    return () => stop();
   }, [box, look, startBack]);
   useEffect(() => {
-    list.current?.querySelector(`#acpmux-emoji-${active}`)?.scrollIntoView?.({ block: "nearest" });
+    const node = list.current;
+    if (!node) return;
+    const doc = node.ownerDocument;
+    const scrollActive = () => {
+      node.querySelector(`#acpmux-emoji-${active}`)?.scrollIntoView?.({ block: "nearest" });
+    };
+    if (!isPageHidden(doc)) {
+      scrollActive();
+      return;
+    }
+    let stop = () => {};
+    stop = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stop();
+      stop = () => {};
+      scrollActive();
+    }, doc);
+    return () => stop();
   }, [active]);
   const chosen = active >= 0 ? matches[active] : undefined;
   return (

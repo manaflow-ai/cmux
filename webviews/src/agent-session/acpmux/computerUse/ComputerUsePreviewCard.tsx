@@ -26,7 +26,8 @@
 // same window shows as a second telepointer (PersonPointerArt): a neutral arrow labelled "You",
 // hidden while it is outside the window and dimmed once it stays still. Both are metadata from the
 // host, drawn over the frame; neither is in the frame's pixels.
-import { memo, useState, type CSSProperties, useRef, type PointerEvent } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { Check, Close, Expand } from "../conversation/icons";
 import { useUnderSessionInfoRoom } from "../session-info/underSessionInfo";
@@ -107,6 +108,35 @@ function ComputerUsePreviewCardView({
   const movable = useComputerUsePreviewControls();
   const frame = useLoadedFrame(shown?.frame);
   useUnderSessionInfoRoom(card);
+  const stopInteractionVisibility = useRef<(() => void) | null>(null);
+  const stopInteractionWatch = () => {
+    stopInteractionVisibility.current?.();
+    stopInteractionVisibility.current = null;
+  };
+  const cancelInteraction = () => {
+    stopInteractionWatch();
+    press.current = null;
+    draggingRef.current = null;
+    setDragging(null);
+    resizePress.current = null;
+    resizingRef.current = null;
+    setResizing(null);
+  };
+  const hasShown = shown !== null;
+  useEffect(() => {
+    if (!hasShown) {
+      stopInteractionVisibility.current?.();
+      stopInteractionVisibility.current = null;
+      press.current = null;
+      draggingRef.current = null;
+      resizePress.current = null;
+      resizingRef.current = null;
+    }
+    return () => {
+      stopInteractionVisibility.current?.();
+      stopInteractionVisibility.current = null;
+    };
+  }, [hasShown]);
   if (!shown) return null;
   const session = shown.session;
   const place = computerUsePreviewPlace(shown);
@@ -155,7 +185,7 @@ function ComputerUsePreviewCardView({
   const toggleEnlarged = large || (customWidth !== undefined && customWidth > restingWidth + 8);
   // A press on the card body moves it; moving or clicking the body never resizes it when controls are on.
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (!movable || event.button !== 0 || !card) return;
+    if (!movable || event.button !== 0 || !card || isPageHidden(card.ownerDocument)) return;
     const pane = card.offsetParent?.getBoundingClientRect();
     const box = card.getBoundingClientRect();
     if (!pane) return;
@@ -172,11 +202,19 @@ function ComputerUsePreviewCardView({
       moved: false,
     };
     draggingRef.current = null;
+    stopInteractionWatch();
+    stopInteractionVisibility.current = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelInteraction();
+    }, card.ownerDocument);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
     const start = press.current;
     if (!start || start.id !== event.pointerId) return;
+    if (isPageHidden(card?.ownerDocument)) {
+      cancelInteraction();
+      return;
+    }
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (!start.moved && Math.hypot(dx, dy) < COMPUTER_USE_PREVIEW_DRAG_SLOP) return;
@@ -188,6 +226,7 @@ function ComputerUsePreviewCardView({
   const onPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
     const start = press.current;
     if (!start || start.id !== event.pointerId) return;
+    stopInteractionWatch();
     press.current = null;
     dragged.current = start.moved;
     const next = draggingRef.current;
@@ -198,7 +237,7 @@ function ComputerUsePreviewCardView({
   };
   // Edge and corner handles let the person freely resize the card while keeping the opposite edge anchored.
   const onResizeDown = (edge: ComputerUsePreviewResizeEdge) => (event: PointerEvent<HTMLDivElement>) => {
-    if (!movable || event.button !== 0 || !card) return;
+    if (!movable || event.button !== 0 || !card || isPageHidden(card.ownerDocument)) return;
     event.stopPropagation();
     const pane = card.offsetParent?.getBoundingClientRect();
     const box = card.getBoundingClientRect();
@@ -222,12 +261,20 @@ function ComputerUsePreviewCardView({
       },
     };
     resizingRef.current = null;
+    stopInteractionWatch();
+    stopInteractionVisibility.current = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelInteraction();
+    }, card.ownerDocument);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const onResizeMove = (event: PointerEvent<HTMLDivElement>) => {
     const start = resizePress.current;
     if (!start || start.id !== event.pointerId) return;
     event.stopPropagation();
+    if (isPageHidden(card?.ownerDocument)) {
+      cancelInteraction();
+      return;
+    }
     const next = resizePreviewBox({
       edge: start.edge,
       dx: event.clientX - start.x,
@@ -243,6 +290,7 @@ function ComputerUsePreviewCardView({
     const start = resizePress.current;
     if (!start || start.id !== event.pointerId) return;
     event.stopPropagation();
+    stopInteractionWatch();
     resizePress.current = null;
     const next = resizingRef.current;
     resizingRef.current = null;
@@ -251,6 +299,7 @@ function ComputerUsePreviewCardView({
     move({ x: next.x, y: next.y, width: next.width });
   };
   const onResizeCancel = () => {
+    stopInteractionWatch();
     resizePress.current = null;
     resizingRef.current = null;
     setResizing(null);
@@ -279,6 +328,7 @@ function ComputerUsePreviewCardView({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={() => {
+          stopInteractionWatch();
           press.current = null;
           draggingRef.current = null;
           setDragging(null);

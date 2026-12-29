@@ -37,16 +37,29 @@ type TransferLike = { types: readonly string[] | DOMStringList; items?: ArrayLik
 export function summarizeDrag(transfer: TransferLike | null, allowImages: boolean): DragSummary | undefined {
   if (!dragHasFiles(transfer as DataTransfer | null)) return undefined;
   const list = transfer?.items;
-  const items = list ? Array.from(list).filter((item) => item.kind === "file") : [];
-  const types = items.map((item) => item.type.toLowerCase());
-  const known = types.length > 0 && types.every(Boolean);
-  const kind: DragKind =
-    known && types.every((type) => type.startsWith("image/"))
-      ? "photos"
-      : known && types.every((type) => type === "application/pdf")
-        ? "pdfs"
-        : "files";
-  return { count: items.length, kind, refused: !allowImages && kind === "photos" };
+  let count = 0;
+  let allKnown = true;
+  let allPhotos = true;
+  let allPdfs = true;
+  if (list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i]!;
+      if (item.kind !== "file") continue;
+      count += 1;
+      const rawType = item.type;
+      if (!rawType) {
+        allKnown = false;
+        allPhotos = false;
+        allPdfs = false;
+      } else if (allKnown) {
+        const lower = rawType.toLowerCase();
+        if (allPhotos && !lower.startsWith("image/")) allPhotos = false;
+        if (allPdfs && lower !== "application/pdf") allPdfs = false;
+      }
+    }
+  }
+  const kind: DragKind = count > 0 && allKnown ? (allPhotos ? "photos" : allPdfs ? "pdfs" : "files") : "files";
+  return { count, kind, refused: !allowImages && kind === "photos" };
 }
 
 /// The overlay's state for a drag at a point: `summary` of what it holds, `inside` whether the

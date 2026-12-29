@@ -274,7 +274,10 @@ export function sectionOrder(
     let validApps: SessionInfoSectionId[] | undefined;
     for (let i = 0; i < apps.length; i += 1) {
       const app = apps[i]!;
-      if (isAppId(app)) (validApps ??= []).push(app);
+      if (isAppId(app)) {
+        if (validApps === undefined) validApps = [];
+        validApps.push(app);
+      }
     }
     if (validApps) {
       // Keep the built-in order unchanged. With Show more closed, installed app sections follow

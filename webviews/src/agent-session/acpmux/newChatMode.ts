@@ -69,16 +69,19 @@ function readRaw(): string | null {
 let cachedParse: { raw: string; stored: Stored } | undefined;
 
 function cloneStored(stored: Stored): Stored {
-  return {
-    ...(stored.cloud ? { cloud: { ...stored.cloud } } : {}),
-    ...(stored.local ? { local: { ...stored.local } } : {}),
-  };
+  const out: Stored = {};
+  if (stored.cloud) out.cloud = { ...stored.cloud };
+  if (stored.local) out.local = { ...stored.local };
+  return out;
 }
 
 function normalizeStored(value: Record<string, unknown> | null | undefined): Stored {
   const cloud = bucketOf(value?.cloud);
   const local = bucketOf(value?.local);
-  return { ...(cloud ? { cloud } : {}), ...(local ? { local } : {}) };
+  const out: Stored = {};
+  if (cloud) out.cloud = cloud;
+  if (local) out.local = local;
+  return out;
 }
 
 function parse(raw: string | null): Stored {
@@ -181,7 +184,7 @@ export function newChatModeFor(bucket: NewChatModeBucket, harness: string | unde
 
 /// Tells the app about a pick (or a forget), so it outlives the page's storage.
 function postToApp(bucket: NewChatModeBucket, harness: string, mode: string, forget = false): void {
-  const params = { newChatMode: { bucket, harness, mode, ...(forget ? { forget: true } : {}) } };
+  const params = { newChatMode: forget ? { bucket, harness, mode, forget: true } : { bucket, harness, mode } };
   try {
     const direct = globalThis.window?.cmuxAcpmuxActions?.["newTab.remember"];
     void Promise.resolve(direct ? direct(params) : postNative("newTab.remember", params)).catch(() => undefined);
