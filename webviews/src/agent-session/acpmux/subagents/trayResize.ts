@@ -56,12 +56,20 @@ function top(frame: HatDragFrame): number {
 
 /// The list's height while the pointer is `grown` px above where it pressed (negative: below): 1:1,
 /// settled on a line's edge within `HAT_DETENT`, and past the last line a short give that holds.
+const DEFAULT_EDGES: readonly number[] = [HAT_MIN_HEIGHT];
+const REST_RESULT = { kind: "rest" } as const;
+const FOLD_RESULT = { kind: "fold" } as const;
+
 export function hatDragHeight(frame: HatDragFrame, grown: number): number {
   const raw = frame.start + grown;
   if (raw <= 0) return 0;
   const most = top(frame);
   if (raw > most) return Math.round(most + HAT_STRETCH * (1 - Math.exp(-(raw - most) / (HAT_STRETCH * 3))));
-  for (const edge of frame.edges) if (edge <= most && Math.abs(raw - edge) <= HAT_DETENT) return edge;
+  const edges = frame.edges;
+  for (let i = 0; i < edges.length; i += 1) {
+    const edge = edges[i]!;
+    if (edge <= most && Math.abs(raw - edge) <= HAT_DETENT) return edge;
+  }
   return Math.round(raw);
 }
 
@@ -72,19 +80,20 @@ export function hatDragEnd(
   frame: HatDragFrame,
   grown: number,
 ): { kind: "fold" } | { kind: "rest" } | { kind: "size"; height: number } {
-  if (Math.abs(grown) < HAT_OPEN_SLOP) return { kind: "rest" };
+  if (Math.abs(grown) < HAT_OPEN_SLOP) return REST_RESULT;
   const raw = frame.start + grown;
-  const edges = frame.edges.length > 0 ? frame.edges : [HAT_MIN_HEIGHT];
+  const edges = frame.edges.length > 0 ? frame.edges : DEFAULT_EDGES;
   const most = top(frame);
   if (raw > most) return { kind: "size", height: clampHatHeight(Math.max(raw, most), frame.viewport) };
   let landed = 0;
   let previous = 0;
-  for (const edge of edges) {
+  for (let i = 0; i < edges.length; i += 1) {
+    const edge = edges[i]!;
     if (edge > most) break;
     if (raw > previous + (edge - previous) / 2) landed = edge;
     previous = edge;
   }
-  if (landed === 0) return { kind: "fold" };
+  if (landed === 0) return FOLD_RESULT;
   return { kind: "size", height: clampHatHeight(landed, frame.viewport) };
 }
 
@@ -96,30 +105,48 @@ const storage = (): Storage | undefined => {
   }
 };
 
+let storedRaw: string | null | undefined;
+
 function read(): number | undefined {
-  const value = Number(storage()?.getItem(STORAGE_KEY));
+  const raw = storage()?.getItem(STORAGE_KEY) ?? null;
+  storedRaw = raw;
+  const value = Number(raw);
   return Number.isFinite(value) && value >= HAT_MIN_HEIGHT ? value : undefined;
 }
 
 let height: number | undefined = read();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// Sets the hat's list height for every hat on the page (undefined: the default), and keeps it
 /// across a reload when `keep` (a drag's end, a reset).
 export function setHatHeight(next: number | undefined, keep: boolean): void {
   if (next !== height) {
     height = next;
-    for (const listener of listeners) listener();
+    notifyListeners();
   }
   if (!keep) return;
   try {
     const store = storage();
     if (!store) return;
     if (next === undefined) {
-      if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
+      if (storedRaw !== null) {
+        if (store.getItem(STORAGE_KEY) !== null) store.removeItem(STORAGE_KEY);
+        storedRaw = null;
+      }
     } else {
       const raw = String(next);
-      if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
+      if (storedRaw !== raw) {
+        if (store.getItem(STORAGE_KEY) !== raw) store.setItem(STORAGE_KEY, raw);
+        storedRaw = raw;
+      }
     }
   } catch {
     // A full or refused store keeps the height for this page only.
@@ -128,7 +155,10 @@ export function setHatHeight(next: number | undefined, keep: boolean): void {
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => height;
 
