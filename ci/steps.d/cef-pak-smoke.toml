@@ -1,0 +1,29 @@
+# Real-CEF page-matrix smoke gate on a display macOS fleet worker (cmux#90404 / #90653).
+# Builds (or mounts via CMUX_CEF_PAK_SMOKE_APP / CMUX_CEF_PAK_SMOKE_DMG) cmux-next.app,
+# loads local 127.0.0.1 <article> and Product JSON-LD fixtures plus kept chrome:// pages,
+# waits >= 5 seconds past Chromium's 1-3s debounce timers, and asserts zero crash signals
+# (SIGTRAP/SIGSEGV/SIGABRT) and zero FATAL lines in cef.log.
+# Invoke on a display worker:
+#   cmux-ci run --step cef-pak-smoke --display --ref <SHA>
+[step.cef-pak-smoke]
+job = "mac"
+class = "named"
+timeout = 1800
+alone = true
+reuse = false
+title = "Real-CEF pak-drop page-matrix smoke gate (macOS)"
+about = "scripts/cmux-next/cef-pak-smoke-step.sh: deterministic 127.0.0.1 article/Product-JSON-LD/chrome:// CEF smoke (>=5s dwell, 0 crash signals, 0 FATAL cef.log lines)"
+inputs = [
+  "ci/steps.d/cef-pak-smoke.toml",
+  "scripts/cmux-next/cef-pak-drop.py",
+  "scripts/cmux-next/embed-cef.sh",
+  "scripts/cmux-next/cef-pak-smoke.py",
+  "scripts/cmux-next/cef-pak-smoke-step.sh",
+  "scripts/cmux-next/cef-manifest.json",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFSwitches.swift",
+  "Packages/macOS/CmuxNext/CEFShim/**",
+]
+run = '''
+[ "${CI_STEP_NAMED:-}" = cef-pak-smoke ] || { echo "runs only by name: cmux-ci run --step cef-pak-smoke --display"; exit 0; }
+bash scripts/cmux-next/cef-pak-smoke-step.sh
+'''

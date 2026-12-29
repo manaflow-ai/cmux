@@ -1,0 +1,34 @@
+# Static KEEP_NATIVE_RESOURCES ratchet and real-CEF pak-drop smoke harness unit tests.
+# PR #90404 dropped IDR_WEB_DISTILLER_TRIGGERING_JS and IDR_QUERY_SHOPPING_META_JS from
+# resources.pak, causing Chromium 159 Nightly SIGTRAP crash-loops (#90653). Any change to
+# CEF pak trimming, embedding, Chromium switches, the CEF shim, or the CEF manifest runs
+# both test_cef_pak_drop.py (KEEP_NATIVE_RESOURCES + smoke coverage registry ratchet) and
+# test_cef_pak_smoke.py (deterministic 127.0.0.1 fixture server, FATAL log, crash-signal,
+# and routing assertions) on PRs and at land_gate.
+[step.cef-pak-drop-ratchet]
+job = "linux"
+# reads_diff = false: pure-tree Python unit tests for cef-pak-drop.py and cef-pak-smoke.py; never reads git diff or HEAD^1.
+reads_diff = false
+land_gate = true
+pr_scope = false
+timeout = 180
+title = "CEF pak-drop KEEP_NATIVE_RESOURCES ratchet and smoke harness tests"
+about = "Verify KEEP_NATIVE_RESOURCES denylist, NAMED_RESOURCE_DROPS smoke coverage registry, and cef-pak-smoke.py assertions on CEF pak/flag/shim changes"
+inputs = [
+  "ci/steps.d/cef-pak-drop-ratchet.toml",
+  "ci/steps.d/cef-pak-smoke.toml",
+  "scripts/cmux-next/cef-pak-drop.py",
+  "scripts/cmux-next/embed-cef.sh",
+  "scripts/cmux-next/cef-pak-smoke.py",
+  "scripts/cmux-next/cef-pak-smoke-step.sh",
+  "scripts/cmux-next/cef-manifest.json",
+  "scripts/cmux-next/tests/test_cef_pak_drop.py",
+  "scripts/cmux-next/tests/test_cef_pak_smoke.py",
+  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFSwitches.swift",
+  "Packages/macOS/CmuxNext/CEFShim/**",
+]
+ignore = ["**/*.md"]
+run = '''
+python3 -I scripts/cmux-next/tests/test_cef_pak_drop.py
+python3 -I scripts/cmux-next/tests/test_cef_pak_smoke.py
+'''
