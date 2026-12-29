@@ -24,9 +24,9 @@ public nonisolated extension CGContext {
         translateBy(x: -box.minX, y: -box.minY)
         let fitted = IconPixelGrid.fit(layers, toDevice: userSpaceToDeviceSpaceTransform)
         guard !fitted.isEmpty else { return }
-        if fitted.count == 1, !fitted[0].layer.op.clears {
+        if fitted.count == 1, !fitted[0].layer.op.clears, fitted[0].layer.alpha >= 1 {
             let only = fitted[0]
-            drawIconLayer(only, color: only.layer.accent ? (accent ?? ink) : ink)
+            drawIconLayer(only, color: only.layer.accent ? (accent ?? ink) : ink, preserveContextAlpha: true)
             return
         }
         beginTransparencyLayer(auxiliaryInfo: nil)
@@ -36,13 +36,13 @@ public nonisolated extension CGContext {
         endTransparencyLayer()
     }
 
-    private func drawIconLayer(_ fitted: FittedIconLayer, color: CGColor) {
+    private func drawIconLayer(_ fitted: FittedIconLayer, color: CGColor, preserveContextAlpha: Bool = false) {
         let layer = fitted.layer
         saveGState()
         defer { restoreGState() }
         if layer.op.clears {
             setBlendMode(.destinationOut)
-        } else {
+        } else if !preserveContextAlpha {
             setAlpha(layer.alpha)
         }
         let paint = layer.op.clears ? CGColor.black : color

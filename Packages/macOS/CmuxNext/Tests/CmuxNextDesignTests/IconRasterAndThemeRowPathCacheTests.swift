@@ -51,6 +51,46 @@ import Testing
         #expect(maxDiff <= 1)
     }
 
+    @Test func singleLayerDrawIconPreservesCallerContextAlpha() throws {
+        let rectPath = CGPath(rect: CGRect(x: 4, y: 4, width: 16, height: 16), transform: nil)
+        let rectData = "M 4 4 L 20 4 L 20 20 L 4 20 Z"
+        let opaqueLayer = IconLayer(d: rectData, op: .fill, alpha: 1)
+        let fadedLayer = IconLayer(d: rectData, op: .fill, alpha: 0.5)
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        func render(_ layers: [IconLayer], contextAlpha: CGFloat, viaTransparencyLayer: Bool) throws -> [UInt8] {
+            let ctx = try #require(CGContext(
+                data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.translateBy(x: 0, y: 24)
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.setAlpha(contextAlpha)
+            if viaTransparencyLayer {
+                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                ctx.setAlpha(layers[0].alpha)
+                ctx.setFillColor(CGColor.black)
+                ctx.addPath(rectPath)
+                ctx.fillPath()
+                ctx.endTransparencyLayer()
+            } else {
+                ctx.drawIcon(layers, in: CGRect(x: 0, y: 0, width: 24, height: 24), grid: 24, ink: CGColor.black)
+            }
+            return Self.rgbaBytes(of: try #require(ctx.makeImage()))
+        }
+
+        let opaqueDrawn = try render([opaqueLayer], contextAlpha: 0.5, viaTransparencyLayer: false)
+        let opaqueRef = try render([opaqueLayer], contextAlpha: 0.5, viaTransparencyLayer: true)
+        #expect(opaqueDrawn == opaqueRef)
+        let centerAlpha = opaqueDrawn[(12 * 24 + 12) * 4 + 3]
+        #expect(centerAlpha > 110 && centerAlpha < 145)
+
+        let fadedDrawn = try render([fadedLayer], contextAlpha: 0.5, viaTransparencyLayer: false)
+        let fadedRef = try render([fadedLayer], contextAlpha: 0.5, viaTransparencyLayer: true)
+        #expect(fadedDrawn == fadedRef)
+        let fadedCenterAlpha = fadedDrawn[(12 * 24 + 12) * 4 + 3]
+        #expect(fadedCenterAlpha > 50 && fadedCenterAlpha < 80)
+    }
+
     @Test func allThemesPlaygroundRowReusesGroundAndChipPathsAcrossRedraws() throws {
         let row = AllThemesPlaygroundRow(identifier: AllThemesPlaygroundRow.reuseIdentifier)
         row.frame = NSRect(x: 0, y: 0, width: 420, height: 64)
