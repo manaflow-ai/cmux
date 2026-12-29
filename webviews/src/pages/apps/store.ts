@@ -315,9 +315,19 @@ export class AppsStore {
         installedIds.add(row.id);
       }
       const acceptUpdates = updatesGeneration === this.updatesGeneration;
-      const rawUpdates = acceptUpdates
-        ? (updateResponse.result?.updates ?? installedRows.flatMap(updateFromInstalled))
-        : this.snapshot.updates;
+      let rawUpdates: readonly AppUpdate[];
+      if (!acceptUpdates) {
+        rawUpdates = this.snapshot.updates;
+      } else if (updateResponse.result?.updates) {
+        rawUpdates = updateResponse.result.updates;
+      } else {
+        const derived: AppUpdate[] = [];
+        for (let i = 0; i < installedRows.length; i += 1) {
+          const items = updateFromInstalled(installedRows[i]!);
+          for (let j = 0; j < items.length; j += 1) derived.push(items[j]!);
+        }
+        rawUpdates = derived;
+      }
       const updates: AppUpdate[] = [];
       const updatesByApp = new Map<string, AppUpdate>();
       for (let i = 0; i < rawUpdates.length; i += 1) {

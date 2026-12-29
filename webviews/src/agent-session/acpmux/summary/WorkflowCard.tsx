@@ -80,7 +80,11 @@ export function WorkflowCard({
   const progress = total > 0 ? Math.min(1, done / total) : 0;
   // Every phase that runs now: two can run at once.
   const phases = runningPhases(workflow);
-  const phaseNames = phases.map((phase) => phase.name).filter(Boolean);
+  const phaseNames: string[] = [];
+  for (let i = 0; i < phases.length; i += 1) {
+    const name = phases[i]!.name;
+    if (name) phaseNames.push(name);
+  }
   const latest = cardLine(workflow);
   const noteLine = latest ? undefined : workflowNoteLine(workflow);
   const showProgress = total > 0 || workflow.phases.length > 0;

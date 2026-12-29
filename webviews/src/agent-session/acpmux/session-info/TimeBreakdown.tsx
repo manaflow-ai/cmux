@@ -85,6 +85,26 @@ export const TimeBreakdown = memo(function TimeBreakdown({
       />
     );
   };
+  let spansByCategory: Map<string, (typeof spans)[number][]> | undefined;
+  let firstTurnByCategory: Map<string, string | undefined> | undefined;
+  if (look === "lanes") {
+    spansByCategory = new Map();
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]!;
+      let bucket = spansByCategory.get(span.category);
+      if (!bucket) {
+        bucket = [];
+        spansByCategory.set(span.category, bucket);
+      }
+      bucket.push(span);
+    }
+  } else if (look === "totals") {
+    firstTurnByCategory = new Map();
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]!;
+      if (!firstTurnByCategory.has(span.category)) firstTurnByCategory.set(span.category, span.turnId);
+    }
+  }
   return (
     <section className="acpmux-time-breakdown" data-look={look} aria-label={t("timeBreakdown.title")}>
       <div className="acpmux-time-breakdown__heading">
@@ -103,7 +123,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
             <div className="acpmux-time-breakdown__lane" key={category.id}>
               <span>{label(category.id)}</span>
               <div className="acpmux-time-breakdown__lane-bars">
-                {spans.filter((span) => span.category === category.id).map(spanButton)}
+                {(spansByCategory?.get(category.id) ?? []).map(spanButton)}
               </div>
             </div>
           ))}
@@ -112,7 +132,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
       {look === "totals" && (
         <div className="acpmux-time-breakdown__totals">
           {categories.map((category) => {
-            const turnId = spans.find((span) => span.category === category.id)?.turnId;
+            const turnId = firstTurnByCategory?.get(category.id);
             return (
               <button
                 className="acpmux-time-breakdown__total-row"

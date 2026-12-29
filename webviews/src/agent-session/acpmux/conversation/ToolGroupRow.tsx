@@ -30,7 +30,6 @@ import {
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
 import { useAnchoredCollapse } from "./useAnchoredCollapse";
-import { scrollListTo } from "./motionOwner";
 import { WriteLabel } from "./WriteLabel";
 import { writeCall } from "./writeLabelModel";
 import { ToolLabel } from "./ToolVerb";
@@ -41,6 +40,8 @@ import { failureWord, InStep } from "./toolFailureCauseModel";
 import { stepProbe, sameList } from "./toolGroupRowModel";
 import { DisclosureChevron } from "./DisclosureChevron";
 import { useRevealPins, useStepWindow, windowedSteps } from "./stepWindow";
+
+const EMPTY_THOUGHT_IDS: string[] = [];
 
 function groupIcon(kind: ToolGroupKind): ReactNode {
   switch (kind) {
@@ -331,12 +332,18 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   // its run finishes; a choice inside the group pins it (`pin`).
   const members = useMemo(() => callDisclosureKeys(items), [items]);
   // Its thoughts' ids, as `entryNodes` numbers them: closing the group forgets their open choices.
-  const thoughts = items.filter((item) => !item.tool).map((_, n) => thoughtId(n));
+  let thoughts: string[] | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    if (!items[i]!.tool) {
+      if (!thoughts) thoughts = [];
+      thoughts.push(thoughtId(thoughts.length));
+    }
+  }
   const [open, setOpen] = useTranscriptDisclosure(disclosureKey, (kind !== "edits" && !folded) || holdsThought, true, {
     inherits,
     members,
     closedBy,
-    thoughts,
+    thoughts: thoughts ?? EMPTY_THOUGHT_IDS,
   });
   const pin = useFoldPin(disclosureKey);
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });

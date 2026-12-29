@@ -879,9 +879,17 @@ export class DaemonHomeClient implements PageClient {
       case HomeOps.inbox: {
         const list = await this.local.request<{ conversations: Json[] }>("conversation-list");
         const summaries = list.conversations ?? [];
-        const mine = summaries
-          .flatMap((entry) => (entry.participants as Json[]) ?? [])
-          .find((entry) => entry.id === LOCAL_USER);
+        let mine: Json | undefined;
+        for (let i = 0; i < summaries.length && !mine; i += 1) {
+          const participants = summaries[i]!.participants as Json[] | undefined;
+          if (!participants) continue;
+          for (let j = 0; j < participants.length; j += 1) {
+            if (participants[j]!.id === LOCAL_USER) {
+              mine = participants[j];
+              break;
+            }
+          }
+        }
         const me = mine ? participant(mine) : { id: LOCAL_USER, kind: "human" as const, name: "You", chief: false };
         this.me = me.id;
         // The owner's rows for the local conversations (an older daemon: the page projects them).
@@ -1479,11 +1487,21 @@ export class DaemonHomeClient implements PageClient {
           .catch(() => ({ runs: [] as HomeRun[], hasMore: false })),
       ),
     );
-    const merged = lists.flatMap((list) => list.runs).sort((a, b) => b.startedAt - a.startedAt);
+    const merged: HomeRun[] = [];
+    for (let i = 0; i < lists.length; i += 1) {
+      const runs = lists[i]!.runs;
+      for (let j = 0; j < runs.length; j += 1) merged.push(runs[j]!);
+    }
+    if (merged.length > 1) merged.sort((a, b) => b.startedAt - a.startedAt);
     // Keep every run tied at the page boundary. The cursor is timestamp-only and strict, so
     // dropping one of those ties would make it unreachable on the next request.
-    const boundary = merged[limit - 1]?.startedAt;
-    const page = boundary === undefined ? merged : merged.filter((entry) => entry.startedAt >= boundary);
+    let page = merged;
+    if (limit > 0 && limit < merged.length) {
+      const boundary = merged[limit - 1]!.startedAt;
+      let end = limit;
+      while (end < merged.length && merged[end]!.startedAt >= boundary) end += 1;
+      if (end < merged.length) page = merged.slice(0, end);
+    }
     // Each agent is paged independently. Merge one global page for Home client and preserve
     // either upstream cursor as `hasMore`; the next `before_started_at` request advances every
     // agent together, so no owner is treated as complete early.
