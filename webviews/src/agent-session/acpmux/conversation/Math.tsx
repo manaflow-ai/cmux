@@ -8,7 +8,7 @@
 // stylesheet into a chunk that adds it with the fonts inlined as data URLs (katexStylePlugin.mjs),
 // so the page's CSP needs no font source and nothing loads from the network. A selection copies
 // each equation as the TeX it was written in (mathCopy.ts).
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { installMathCopy } from "./mathCopy";
 import { type KaTeX, typesetTeX } from "./mathModel";
 import { useUnsettledHeight } from "./unsettledHeights";
@@ -29,7 +29,7 @@ function notifyListeners(): void {
 }
 
 function load() {
-  if (!loading) {
+  if (katex === null && !loading) {
     loading = Promise.all([import("katex"), import("./katexStyle")])
       .then(([module]) => {
         katex = module.default;
@@ -61,6 +61,10 @@ const readKaTeX = (): KaTeX | null => katex;
  *  (unsettledHeights.ts). */
 function useKaTeX(): KaTeX | null {
   const loaded = useSyncExternalStore(subscribeKaTeX, readKaTeX);
+  // Retry chunk load on re-render of an existing equation if an earlier load failed and cleared `loading`.
+  useEffect(() => {
+    if (loaded === null) load();
+  });
   useUnsettledHeight(loaded === null);
   return loaded;
 }
