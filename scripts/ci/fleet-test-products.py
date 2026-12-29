@@ -25,6 +25,7 @@ Needs CMUX_CI_CONTROLLER (a fleet step's worker sets it) or CMUX_FLEET_CONTROLLE
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -50,7 +51,7 @@ MANIFEST = ".cmux-test-products.json"
 POLL_SECONDS = float(os.environ.get("CMUX_TEST_PRODUCTS_POLL_SECONDS") or 20)
 TRIPLE = "arm64-apple-macosx"
 MACHO_MAGIC = {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"}
-_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=6)
 
 
 # Built with one Xcode, run under another: pairs a live suite run has proven. The same Xcode is always accepted.
@@ -137,15 +138,29 @@ def fetch_client(controller: str, root: Path) -> Path:
         f"{controller}/v1/client/manifest", 30.0, follow_redirects=True, raise_errors=True
     )
     files = json.loads(manifest_body)["files"]
-    for name, digest in files.items():
+    items = list(files.items())
+    for name, _ in items:
         if "/" in name or name.startswith("."):
             raise SystemExit(f"fleet-test-products: bad client file name {name!r}")
+
+    def _fetch_one(item: tuple[str, str]) -> str | None:
+        name, digest = item
         _, data, _ = _HTTP_POOL.request(
             f"{controller}/v1/client/files/{name}", 30.0, follow_redirects=True, raise_errors=True
         )
         if hashlib.sha256(data).hexdigest() != digest:
-            raise SystemExit(f"fleet-test-products: client {name}: sha256 mismatch")
+            return f"fleet-test-products: client {name}: sha256 mismatch"
         (root / name).write_bytes(data)
+        return None
+
+    if len(items) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(items))) as pool:
+            errors = list(pool.map(_fetch_one, items))
+    else:
+        errors = [_fetch_one(item) for item in items]
+    for err in errors:
+        if err is not None:
+            raise SystemExit(err)
     return root / "ci-client.py"
 
 
@@ -181,7 +196,7 @@ def alias_for(src_root: str, checkout: Path) -> str:
 
 def relocate(root: Path, old: bytes, new: bytes) -> tuple[int, list[Path]]:
     """Replace old by new in every regular file under root; return the count and the Mach-O files edited."""
-    edited, machos = 0, []
+    files: list[tuple[str, int]] = []
     stack = [os.fspath(root)]
     while stack:
         current = stack.pop()
@@ -193,24 +208,42 @@ def relocate(root: Path, old: bytes, new: bytes) -> tuple[int, list[Path]]:
                         continue
                     if not entry.is_file(follow_symlinks=False):
                         continue
-                    path_str = entry.path
-                    with open(path_str, "rb") as fh:
-                        data = fh.read()
-                    if old not in data:
-                        continue
-                    mode = entry.stat(follow_symlinks=False).st_mode
-                    needs_chmod = not (mode & 0o200)
-                    if needs_chmod:
-                        os.chmod(path_str, mode | 0o200)
-                    with open(path_str, "wb") as fh:
-                        fh.write(data.replace(old, new))
-                    if needs_chmod:
-                        os.chmod(path_str, mode)
-                    edited += 1
-                    if data[:4] in MACHO_MAGIC:
-                        machos.append(Path(path_str))
+                    files.append((entry.path, entry.stat(follow_symlinks=False).st_mode))
         except OSError:
             continue
+    files.sort(key=lambda item: item[0])
+
+    def _patch_one(item: tuple[str, int]) -> tuple[bool, Path | None]:
+        path_str, mode = item
+        try:
+            with open(path_str, "rb") as fh:
+                data = fh.read()
+            if old not in data:
+                return False, None
+            needs_chmod = not (mode & 0o200)
+            if needs_chmod:
+                os.chmod(path_str, mode | 0o200)
+            with open(path_str, "wb") as fh:
+                fh.write(data.replace(old, new))
+            if needs_chmod:
+                os.chmod(path_str, mode)
+            return True, (Path(path_str) if data[:4] in MACHO_MAGIC else None)
+        except OSError:
+            return False, None
+
+    if len(files) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(files))) as pool:
+            rows = list(pool.map(_patch_one, files))
+    else:
+        rows = [_patch_one(item) for item in files]
+
+    edited = 0
+    machos: list[Path] = []
+    for did_edit, macho_path in rows:
+        if did_edit:
+            edited += 1
+        if macho_path is not None:
+            machos.append(macho_path)
     return edited, machos
 
 
@@ -278,14 +311,18 @@ def main(argv: list[str]) -> int:
         src_root = manifest["src_root"]
         alias = alias_for(src_root, checkout)
         edited, machos = relocate(stage, src_root.encode(), alias.encode())
-        signed = set()
-        for p in machos:
-            target = bundle_of(p, stage)
-            if target in signed:
-                continue
+        targets = list(dict.fromkeys(bundle_of(p, stage) for p in machos))
+
+        def _sign_one(target: Path) -> None:
             subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", str(target)], check=True,
                            stdout=subprocess.DEVNULL)
-            signed.add(target)
+
+        if len(targets) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+                list(pool.map(_sign_one, targets))
+        elif targets:
+            _sign_one(targets[0])
+        signed = set(targets)
         build = pkg_dir / ".build" / TRIPLE / "debug"
         build.mkdir(parents=True, exist_ok=True)
         for name in manifest["entries"]:

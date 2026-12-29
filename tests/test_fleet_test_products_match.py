@@ -128,6 +128,41 @@ class WaitsOnLinux(unittest.TestCase):
         self.assertEqual(asked, [])
         self.assertNotIn("CMUX_SWIFT_TEST_PRODUCTS", called)
 
+    def test_fetch_client_and_relocate_run_concurrently(self):
+        import hashlib  # noqa: PLC0415
+        import json  # noqa: PLC0415
+        from unittest import mock  # noqa: PLC0415
+
+        files = {"ci-client.py": b"a = 1\n", "helper.py": b"b = 2\n"}
+        manifest = json.dumps({"files": {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}}).encode()
+        barrier = threading.Barrier(len(files), timeout=5)
+
+        def _fake_request(url, timeout, **kw):
+            if url.endswith("/v1/client/manifest"):
+                return 200, manifest, {}
+            barrier.wait()
+            return 200, files[url.rsplit("/", 1)[1]], {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch.object(ftp._HTTP_POOL, "request", side_effect=_fake_request):
+                client = ftp.fetch_client("http://controller", root / "client")
+            self.assertEqual(client, root / "client" / "ci-client.py")
+            self.assertEqual((root / "client" / "helper.py").read_bytes(), b"b = 2\n")
+
+            stage = root / "stage"
+            stage.mkdir()
+            old = b"/Users/build/src"
+            new = b"/tmp/cmux-ftp-01"
+            (stage / "plain.txt").write_bytes(b"hello " + old)
+            (stage / "bin").write_bytes(b"\xcf\xfa\xed\xfe" + old)
+            (stage / "untouched.txt").write_bytes(b"nope")
+            edited, machos = ftp.relocate(stage, old, new)
+            self.assertEqual(edited, 2)
+            self.assertEqual(machos, [stage / "bin"])
+            self.assertEqual((stage / "plain.txt").read_bytes(), b"hello " + new)
+            self.assertEqual((stage / "bin").read_bytes(), b"\xcf\xfa\xed\xfe" + new)
+
 
 
 

@@ -27,6 +27,7 @@ NEXT bucket's.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -95,7 +96,7 @@ def _http_pool():
         if here not in sys.path:
             sys.path.insert(0, here)
         import deadline_http  # noqa: PLC0415
-        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=12)
     return _HTTP_POOL
 
 
@@ -186,23 +187,49 @@ def main(argv: list[str]) -> int:
     public_url = os.environ.get("CI_CACHE_R2_PUBLIC_URL", PUBLIC_URL)
     namespace = os.environ.get("CI_CACHE_R2_NAMESPACE", NAMESPACE)
     entries = pinned_files(json.loads(args.lock.read_text()))
-    present, uploaded, missing, failed = [], [], [], []
-    for entry in entries:
-        sha = entry["sha256"]
-        if edge_has(edge_url(public_url, namespace, sha), entry["size"]):
-            present.append(sha)
-            continue
-        if args.dry_run:
-            missing.append(sha)
-            continue
-        with tempfile.TemporaryDirectory(prefix="pinned-") as tmp:
-            path = Path(tmp) / sha
-            try:
-                download(entry, path)
-                upload(path, sha)
+
+    def _check_one(entry: dict) -> bool:
+        return edge_has(edge_url(public_url, namespace, entry["sha256"]), entry["size"])
+
+    if len(entries) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(entries))) as pool:
+            has_flags = list(pool.map(_check_one, entries))
+    else:
+        has_flags = [_check_one(entry) for entry in entries]
+
+    present, to_mirror = [], []
+    for entry, is_present in zip(entries, has_flags):
+        if is_present:
+            present.append(entry["sha256"])
+        else:
+            to_mirror.append(entry)
+
+    uploaded, missing, failed = [], [], []
+    if args.dry_run:
+        missing = [entry["sha256"] for entry in to_mirror]
+    elif to_mirror:
+        def _mirror_one(entry: dict) -> tuple[str, str | None]:
+            sha = entry["sha256"]
+            with tempfile.TemporaryDirectory(prefix="pinned-") as tmp:
+                path = Path(tmp) / sha
+                try:
+                    download(entry, path)
+                    upload(path, sha)
+                    return sha, None
+                except (subprocess.CalledProcessError, ValueError, RuntimeError) as error:
+                    return sha, f"pinned-files-mirror: {entry['url']}: {error}"
+
+        if len(to_mirror) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_mirror))) as pool:
+                results = list(pool.map(_mirror_one, to_mirror))
+        else:
+            results = [_mirror_one(to_mirror[0])]
+
+        for sha, err in results:
+            if err is None:
                 uploaded.append(sha)
-            except (subprocess.CalledProcessError, ValueError, RuntimeError) as error:
-                print(f"pinned-files-mirror: {entry['url']}: {error}", file=sys.stderr)
+            else:
+                print(err, file=sys.stderr)
                 failed.append(sha)
     print(json.dumps({"files": len(entries), "present": len(present), "uploaded": len(uploaded),
                       "missing": len(missing), "failed": failed}))

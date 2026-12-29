@@ -49,6 +49,46 @@ class EdgeHasRetries(unittest.TestCase):
             with self.assertRaises(urllib.error.URLError):
                 mirror.edge_has("https://edge.invalid/x", 3, sleep=lambda _s: None)
 
+    def test_main_checks_edge_and_mirrors_missing_concurrently(self) -> None:
+        import json  # noqa: PLC0415
+        import tempfile  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+
+        shas = [f"{i:064x}" for i in range(4)]
+        lock_doc = {
+            "tools": [
+                {"url": f"https://example.invalid/file-{i}.bin", "sha256": sha, "size": 10 + i}
+                for i, sha in enumerate(shas)
+            ]
+        }
+        head_barrier = threading.Barrier(4, timeout=5)
+        dl_barrier = threading.Barrier(2, timeout=5)
+
+        def _fake_edge_has(url: str, size: int | None) -> bool:
+            head_barrier.wait()
+            return url.endswith(shas[0]) or url.endswith(shas[1])
+
+        def _fake_download(entry: dict, dest: Path) -> None:
+            dl_barrier.wait()
+            dest.write_bytes(b"ok")
+
+        uploaded_shas: list[str] = []
+        upload_lock = threading.Lock()
+
+        def _fake_upload(path: Path, sha: str) -> None:
+            with upload_lock:
+                uploaded_shas.append(sha)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lock_path = Path(tmp) / "inputs.lock.json"
+            lock_path.write_text(json.dumps(lock_doc), encoding="utf-8")
+            with mock.patch.object(mirror, "edge_has", side_effect=_fake_edge_has), \
+                 mock.patch.object(mirror, "download", side_effect=_fake_download), \
+                 mock.patch.object(mirror, "upload", side_effect=_fake_upload):
+                rc = mirror.main(["--lock", str(lock_path)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(sorted(uploaded_shas), sorted(shas[2:]))
+
 
 if __name__ == "__main__":
     unittest.main()

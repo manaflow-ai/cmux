@@ -247,6 +247,31 @@ class Fetch(unittest.TestCase):
             srv.shutdown()
         self.assertEqual(run("probe", f"http://127.0.0.1:{closed_port()}", "--sleep", "0", "--quiet").returncode, 7)
 
+    def test_fetch_once_downloads_multiple_files_concurrently(self):
+        sys.path.insert(0, str(HELPER.parent))
+        try:
+            import fleet_client_fetch as f
+        finally:
+            sys.path.pop(0)
+        files = {
+            "ci-client.py": b"print(1)\n",
+            "fleet_client.py": b"X = 2\n",
+            "helper.py": b"Y = 3\n",
+        }
+        manifest = json.dumps({"files": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}).encode()
+        barrier = threading.Barrier(len(files), timeout=5)
+
+        def _get(path: str) -> bytes:
+            if path == "/v1/client/manifest":
+                return manifest
+            barrier.wait()
+            return files[path.rsplit("/", 1)[1]]
+
+        dest = self.tmp / "parallel"
+        dest.mkdir()
+        f.fetch_once(dest, "http://controller", 10.0, get=_get)
+        self.assertEqual({n: (dest / n).read_bytes() for n in files}, files)
+
 
 class PublicRoute(unittest.TestCase):
     """2026-12-12: the Swift packages Mac fallback failed on this fetch five runs in a row, "runner

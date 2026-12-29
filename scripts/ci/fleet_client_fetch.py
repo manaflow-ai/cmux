@@ -24,6 +24,7 @@ error, bad manifest, sha256 mismatch). The controller's address stays out of the
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import ipaddress
 import json
@@ -91,9 +92,19 @@ def runner_on_tailnet(controller: str) -> bool:
         return False
 
 
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=6)
+
+
+def _request_bytes(request: urllib.request.Request, timeout: float) -> bytes:
+    fn = deadline_http.request
+    if getattr(fn, "__module__", "") == deadline_http.__name__ and getattr(fn, "__name__", "") == "request":
+        return _HTTP_POOL.request(request, timeout, raise_errors=True)[1]
+    return fn(request, timeout, raise_errors=True)[1]
+
+
 def _get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-fleet-client-fetch/1"})
-    return deadline_http.request(request, timeout, raise_errors=True)[1]
+    return _request_bytes(request, timeout)
 
 
 def fetch_once(root: Path, controller: str, timeout: float, get=None) -> None:
@@ -101,16 +112,30 @@ def fetch_once(root: Path, controller: str, timeout: float, get=None) -> None:
     manifest = get("/v1/client/manifest")
     files = json.loads(manifest)["files"]
     (root / "manifest.json").write_bytes(manifest)
+    to_fetch: list[tuple[str, str]] = []
     for name, digest in files.items():
         if "/" in name or name.startswith("."):
             raise ValueError(f"bad client file name {name!r}")
         have = root / name
         if have.is_file() and hashlib.sha256(have.read_bytes()).hexdigest() == digest:
             continue  # an earlier try's: on a slow link each try gets further
+        to_fetch.append((name, digest))
+
+    def _fetch_one(item: tuple[str, str]) -> None:
+        name, digest = item
         data = get(f"/v1/client/files/{name}")
         if hashlib.sha256(data).hexdigest() != digest:
             raise Mismatch(f"{name}: sha256 mismatch")
         (root / name).write_bytes(data)
+
+    if len(to_fetch) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(to_fetch))) as pool:
+            futs = [pool.submit(_fetch_one, item) for item in to_fetch]
+            concurrent.futures.wait(futs)
+        for fut in futs:
+            fut.result()
+    elif to_fetch:
+        _fetch_one(to_fetch[0])
     if "ci-client.py" not in files:
         raise ValueError("the manifest lists no ci-client.py")
 
@@ -135,7 +160,7 @@ def public_get(public: str, token: str, timeout: float):
         request = urllib.request.Request(public, data=body, method="POST", headers={
             "Content-Type": "application/json", "User-Agent": "cmux-fleet-client-fetch/1",
             "Authorization": "Bearer " + token})
-        return deadline_http.request(request, timeout, raise_errors=True)[1]
+        return _request_bytes(request, timeout)
     return get
 
 
