@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52416502878",
+  "recorded_at": "2026-12-29T00:43:33Z",
+  "reason": "cmux-tui 8ad48e7cff29 changes the image's cmux-tui (pinned fd7ddb84ccf9)",
+  "dry_run": false,
+  "cmux_tui": "8ad48e7cff292be66f5f0d4325228aca1a62216e",
+  "fixes": [
+    {
+      "sha": "cd4f378cf1a36e2080d60c466729e0a1a60e110c",
+      "mergedAt": "2026-12-28T23:38:54Z",
+      "subject": "perf(cmux-tui-git): ASCII fast-path fuzzy scorer, precompiled worktree include segments, SWAR newline count, and zero-alloc fingerprinting (Wave 76) (#90746)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T00:43:33Z",
+    "snapshot_id": "sh-ee5fd705041a4f26a1dcb0dda751c0b0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52416502878): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "a987b46fed9b350956e7ae74bebef206fc96992e",
+    "image": "cloud-native-auto-8ad48e7c-52416502878-1",
+    "revision": "ci-52416502878-1",
+    "at": "2026-12-29T00:43:33Z"
+  },
+  "rolled_back": false
+}
