@@ -284,7 +284,7 @@ impl Attachments {
                     map.get(hash).ok_or_else(|| refused(Reject::UnknownAttachment.code()))?;
                 let start = usize::try_from(offset).unwrap_or(usize::MAX).min(bytes.len());
                 let end = start.saturating_add(length).min(bytes.len());
-                Ok(bytes[start..end].to_vec())
+                Ok(bytes.get(start..end).unwrap_or_default().to_vec())
             }
         }
     }

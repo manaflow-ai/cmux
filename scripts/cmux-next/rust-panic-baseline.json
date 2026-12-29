@@ -2664,13 +2664,13 @@
     },
     "cmux-tui-stores": {
       "unwrap_used": 0,
-      "expect_used": 1,
+      "expect_used": 0,
       "panic": 0,
       "unreachable": 0,
       "todo": 0,
       "unimplemented": 0,
-      "indexing_slicing": 35,
-      "string_slice": 9,
+      "indexing_slicing": 0,
+      "string_slice": 0,
       "panic_in_result_fn": 0,
       "arithmetic_side_effects": 99,
       "cast_possible_truncation": 10

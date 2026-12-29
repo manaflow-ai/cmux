@@ -11,6 +11,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tooltip } from "../../../ui/Tooltip";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useWindowColorScheme } from "../colorScheme";
 import { deepEqual, shallowEqual, useSettingsSelector, useStore } from "../context";
 import { Icon } from "../icons";
@@ -425,13 +426,30 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
               .at(-1) ??
             current);
 
+  const focusFrameRef = useRef(0);
+  const pendingResolveRef = useRef<"initial" | "track" | false | null>(null);
+  useEffect(
+    () => () => {
+      if (focusFrameRef.current) {
+        cancelAnimationFrame(focusFrameRef.current);
+        focusFrameRef.current = 0;
+      }
+    },
+    [],
+  );
+
   const closePopover = useCallback((restoreFocus = false) => {
     setOpen(false);
     setVisibleCount(INITIAL_GALLERY_COUNT);
+    if (focusFrameRef.current) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = 0;
+    }
     if (restoreFocus) {
-      requestAnimationFrame(() =>
-        focusRoute(viewMoreRef.current, "person", "background popover closed", { preventScroll: true }),
-      );
+      focusFrameRef.current = requestAnimationFrame(() => {
+        focusFrameRef.current = 0;
+        focusRoute(viewMoreRef.current, "person", "background popover closed", { preventScroll: true });
+      });
     }
   }, []);
 
@@ -439,7 +457,12 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     setTab(nextTab);
     setVisibleCount(INITIAL_GALLERY_COUNT);
     setOpen(true);
-    requestAnimationFrame(() => {
+    if (focusFrameRef.current) {
+      cancelAnimationFrame(focusFrameRef.current);
+      focusFrameRef.current = 0;
+    }
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = 0;
       const target =
         nextTab === "gallery" || nextTab === "live"
           ? (searchInputRef.current ?? showLessRef.current)
@@ -458,6 +481,14 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const pop = popoverRef.current;
     const less = showLessRef.current;
     if (!wrap || !trig || !pop || !less) return;
+    if (isPageHidden(wrap.ownerDocument)) {
+      const currentPending = pendingResolveRef.current;
+      if (resolveDir === "initial" || currentPending === null || (resolveDir === "track" && currentPending === false)) {
+        pendingResolveRef.current = resolveDir;
+      }
+      return;
+    }
+    pendingResolveRef.current = null;
 
     const card = (wrap.closest(".rows") as HTMLElement | null) ?? wrap;
     const scroller = wrap.closest(".content") as HTMLElement | null;
@@ -545,19 +576,50 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
 
   // Keep the popover locked and dynamically flip down/up as scroll or resize changes available space.
   useEffect(() => {
-    if (!open) return;
-    const scroller = wrapRef.current?.closest(".content") as HTMLElement | null;
+    if (!open) {
+      pendingResolveRef.current = null;
+      return;
+    }
+    const wrap = wrapRef.current;
+    const doc = wrap?.ownerDocument ?? document;
+    const scroller = wrap?.closest(".content") as HTMLElement | null;
     let frame = 0;
+    const markPendingTrack = () => {
+      if (pendingResolveRef.current !== "initial") pendingResolveRef.current = "track";
+    };
+    const flushDeferred = () => {
+      const deferred = pendingResolveRef.current;
+      if (deferred === null || isPageHidden(doc)) return;
+      pendingResolveRef.current = null;
+      measureAndLock(deferred);
+    };
     const onTrack = () => {
+      if (isPageHidden(doc)) {
+        markPendingTrack();
+        return;
+      }
       if (frame) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
         measureAndLock("track");
       });
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          window.cancelAnimationFrame(frame);
+          frame = 0;
+          markPendingTrack();
+        }
+        return;
+      }
+      flushDeferred();
+    }, doc);
+    flushDeferred();
     scroller?.addEventListener("scroll", onTrack, { passive: true });
     window.addEventListener("resize", onTrack, { passive: true });
     return () => {
+      stopVisibility();
       if (frame) window.cancelAnimationFrame(frame);
       scroller?.removeEventListener("scroll", onTrack);
       window.removeEventListener("resize", onTrack);
