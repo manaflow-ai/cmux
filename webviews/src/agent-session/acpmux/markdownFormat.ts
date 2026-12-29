@@ -40,6 +40,14 @@ const MARKS: Partial<Record<MarkdownFormat, string>> = {
   link: "link",
 };
 
+const MARK_ENTRIES: readonly (readonly [MarkdownFormat, string])[] = [
+  ["bold", "strong"],
+  ["italic", "emphasis"],
+  ["strike", "strike_through"],
+  ["code", "inlineCode"],
+  ["link", "link"],
+];
+
 const NODES: Partial<Record<MarkdownFormat, string>> = {
   orderedList: "ordered_list",
   bulletList: "bullet_list",
@@ -47,30 +55,70 @@ const NODES: Partial<Record<MarkdownFormat, string>> = {
   codeBlock: "code_block",
 };
 
+const NODE_FORMAT_BY_NAME = new Map<string, MarkdownFormat>([
+  ["ordered_list", "orderedList"],
+  ["bullet_list", "bulletList"],
+  ["blockquote", "quote"],
+  ["code_block", "codeBlock"],
+]);
+
 /** The formats active at the selection (marks over the whole selection, blocks around its start). */
 export function activeFormats(state: EditorState): Set<MarkdownFormat> {
   const active = new Set<MarkdownFormat>();
   const { from, to, empty, $from } = state.selection;
-  for (const [format, name] of Object.entries(MARKS) as [MarkdownFormat, string][]) {
-    const type = state.schema.marks[name];
-    if (!type) continue;
-    const on = empty
-      ? (state.storedMarks ?? $from.marks()).some((mark) => mark.type === type)
-      : state.doc.rangeHasMark(from, to, type);
-    if (on) active.add(format);
+  const schemaMarks = state.schema.marks;
+  if (empty) {
+    const marks = state.storedMarks ?? $from.marks();
+    const markCount = marks.length;
+    if (markCount > 0) {
+      for (let i = 0; i < MARK_ENTRIES.length; i += 1) {
+        const entry = MARK_ENTRIES[i]!;
+        const type = schemaMarks[entry[1]];
+        if (!type) continue;
+        for (let j = 0; j < markCount; j += 1) {
+          if (marks[j]!.type === type) {
+            active.add(entry[0]);
+            break;
+          }
+        }
+      }
+    }
+  } else {
+    const doc = state.doc;
+    for (let i = 0; i < MARK_ENTRIES.length; i += 1) {
+      const entry = MARK_ENTRIES[i]!;
+      const type = schemaMarks[entry[1]];
+      if (type && doc.rangeHasMark(from, to, type)) active.add(entry[0]);
+    }
   }
   for (let depth = $from.depth; depth > 0; depth -= 1) {
-    const name = $from.node(depth).type.name;
-    for (const [format, node] of Object.entries(NODES) as [MarkdownFormat, string][])
-      if (node === name) active.add(format);
+    const format = NODE_FORMAT_BY_NAME.get($from.node(depth).type.name);
+    if (format !== undefined) active.add(format);
   }
   return active;
+}
+
+function isFormatActive(state: EditorState, format: MarkdownFormat): boolean {
+  const markName = MARKS[format];
+  if (markName !== undefined) {
+    const type = state.schema.marks[markName];
+    if (!type) return false;
+    const { from, to, empty, $from } = state.selection;
+    if (!empty) return state.doc.rangeHasMark(from, to, type);
+    const marks = state.storedMarks ?? $from.marks();
+    for (let i = 0; i < marks.length; i += 1) {
+      if (marks[i]!.type === type) return true;
+    }
+    return false;
+  }
+  const nodeName = NODES[format];
+  return nodeName !== undefined && depthOf(state, nodeName) !== undefined;
 }
 
 /** Applies or removes one format at the selection. A link takes `href`; with no selection the
  * link's address becomes its text. */
 export function applyFormat(editor: Editor, view: EditorView, format: MarkdownFormat, href?: string): void {
-  const on = activeFormats(view.state).has(format);
+  const on = isFormatActive(view.state, format);
   switch (format) {
     case "bold":
       editor.action(callCommand(toggleStrongCommand.key));
