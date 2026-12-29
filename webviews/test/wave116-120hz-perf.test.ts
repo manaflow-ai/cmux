@@ -24,6 +24,10 @@ import {
 } from "../src/agent-session/acpmux/conversation/agentSignatureModel";
 import { queueingOn, setQueueing } from "../src/agent-session/acpmux/queueing";
 
+async function flushMicrotasks(turns = 8): Promise<void> {
+  for (let i = 0; i < turns; i += 1) await Promise.resolve();
+}
+
 afterEach(() => {
   resetAgentSignatures();
   setModelPickerOrder([]);
@@ -182,7 +186,7 @@ describe("Wave 116: 120Hz hot-path optimizations", () => {
     });
 
     widgetsClient.start();
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
     expect(hitsA).toBeGreaterThanOrEqual(1);
     expect(hitsB).toBe(0);
 
