@@ -11,7 +11,7 @@
 // (pullRequestStore.ts, AgentReplyPullRequests); when its answer is not fresh the card prints how
 // old it is instead of an error.
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
-import { useState, type CSSProperties, type ReactNode, useEffect, useRef } from "react";
+import { useState, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { FILE_KINDS, kindTotals, type FileKind } from "../../../fileKinds";
 import { usePaneLanguage, useT, type PaneLanguage, type StringKey, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -347,6 +347,11 @@ function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Transla
   const latest = useRef(0);
   const alive = useRef(true);
   const headRef = read?.headRef;
+  const [prevHeadRef, setPrevHeadRef] = useState(headRef);
+  if (prevHeadRef !== headRef) {
+    setPrevHeadRef(headRef);
+    setCopied(false);
+  }
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -356,11 +361,10 @@ function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Transla
       timer.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current += 1;
     clearTimeout(timer.current);
     timer.current = undefined;
-    setCopied(false);
   }, [headRef]);
   if (!headRef) return null;
   return (

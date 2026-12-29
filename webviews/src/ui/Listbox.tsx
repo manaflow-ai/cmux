@@ -17,7 +17,6 @@ import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
   useCallback,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -143,24 +142,42 @@ export function Listbox<T>({
   const id = useId();
   const current = items.length > 0 ? Math.min(currentHighlight, items.length - 1) : -1;
   const activeId = current >= 0 ? (getItemId?.(items[current], current) ?? `${id}-${current}`) : undefined;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (fromHover.current) {
       fromHover.current = false;
       return;
     }
     if (!activeId) return;
-    const element = document.getElementById(activeId);
-    if (!element) return;
-    const prev = element.previousElementSibling;
-    if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header")) {
-      const box = scroller.current;
-      if (current === 0 && box && box.scrollHeight > box.clientHeight) {
-        box.scrollTop = 0;
-      } else {
-        prev.scrollIntoView?.({ block: "nearest" });
+    const doc = scroller.current?.ownerDocument ?? document;
+    const reveal = () => {
+      if (isPageHidden(doc)) return;
+      const element = doc.getElementById(activeId);
+      if (!element) return;
+      const prev = element.previousElementSibling;
+      if (prev instanceof HTMLElement && prev.hasAttribute("data-listbox-header")) {
+        const box = scroller.current;
+        if (current === 0 && box && box.scrollHeight > box.clientHeight) {
+          box.scrollTop = 0;
+        } else {
+          prev.scrollIntoView?.({ block: "nearest" });
+        }
       }
+      element.scrollIntoView?.({ block: "nearest" });
+    };
+    if (!isPageHidden(doc)) {
+      reveal();
+      return undefined;
     }
-    element.scrollIntoView?.({ block: "nearest" });
+    let stopVisible: (() => void) | undefined;
+    stopVisible = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopVisible?.();
+      stopVisible = undefined;
+      reveal();
+    }, doc);
+    return () => {
+      stopVisible?.();
+    };
   }, [activeId, current]);
 
   const last = items.length - 1;

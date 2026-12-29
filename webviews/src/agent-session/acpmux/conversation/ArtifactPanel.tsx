@@ -8,7 +8,7 @@
 // Run. Markdown draws as the transcript draws it. The gallery, which has no native frame, draws
 // passive markup in srcdoc with the nonce'd frame script that refuses link clicks, and a frame that
 // leaves its document anyway shows the source. Other dev pages show their source only.
-import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
 import {
@@ -140,6 +140,12 @@ export function ArtifactPanel({
   const [tab, setTab] = useState<"preview" | "code">(previews ? "preview" : "code");
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [prevArtifactCode, setPrevArtifactCode] = useState(artifact.code);
+  if (prevArtifactCode !== artifact.code) {
+    setPrevArtifactCode(artifact.code);
+    setCopied(false);
+    setSaved(false);
+  }
   const mounted = useRef(true);
   const copyGeneration = useRef(0);
   const saveGeneration = useRef(0);
@@ -171,7 +177,7 @@ export function ArtifactPanel({
       saveTimer.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     copyGeneration.current += 1;
     saveGeneration.current += 1;
     savingRef.current = false;
@@ -179,8 +185,6 @@ export function ArtifactPanel({
     copyTimer.current = undefined;
     clearTimeout(saveTimer.current);
     saveTimer.current = undefined;
-    setCopied(false);
-    setSaved(false);
   }, [artifact.code]);
   // "Copied" and "Saved" are a moment's confirmation, then the buttons return to Copy / Save.
   const startCopy = (code: string) => {

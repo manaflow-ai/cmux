@@ -109,6 +109,12 @@ export function BackgroundTaskOutputView({
 
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedOut, setCopiedOut] = useState(false);
+  const [prevTaskIdState, setPrevTaskIdState] = useState(task.id);
+  if (prevTaskIdState !== task.id) {
+    setPrevTaskIdState(task.id);
+    setCopiedCmd(false);
+    setCopiedOut(false);
+  }
   const cmdCleanup = useRef<(() => void) | undefined>(undefined);
   const outCleanup = useRef<(() => void) | undefined>(undefined);
   const mounted = useRef(true);
@@ -136,7 +142,7 @@ export function BackgroundTaskOutputView({
       pendingScrollCleanup.current = undefined;
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (prevTaskId.current === task.id) return;
     prevTaskId.current = task.id;
     cmdRequest.current += 1;
@@ -148,8 +154,6 @@ export function BackgroundTaskOutputView({
     stickBottom.current = true;
     pendingScrollCleanup.current?.();
     pendingScrollCleanup.current = undefined;
-    setCopiedCmd(false);
-    setCopiedOut(false);
   }, [task.id]);
 
   useLayoutEffect(() => {
@@ -171,7 +175,7 @@ export function BackgroundTaskOutputView({
     }
     clearPendingScroll();
     el.scrollTop = el.scrollHeight;
-  }, [plainOutput, running]);
+  }, [plainOutput, running, task.id]);
 
   const onScroll = () => {
     const el = scroller.current;
