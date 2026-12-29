@@ -15,7 +15,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["media", "music", "now playing", "play", "pause", "resume", "song"],
         category: "window",
         symbol: "playpause",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("nowPlayingCard", "navigate", 0).label(t("MusicActions", "menu.nowPlaying.playPause", "Play/Pause"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("nowPlayingCard", "navigate", 0).label(&t("MusicActions", "menu.nowPlaying.playPause", "Play/Pause"))], ..SurfacePlan::DEFAULT },
         cli_name: "media play-pause",
         ..Action::DEFAULT
     },
@@ -39,7 +39,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["media", "music", "now playing", "player", "card", "hide", "dismiss", "close", "sidebar"],
         category: "window",
         symbol: "xmark",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("nowPlayingCard", "close", 0).label(t("MusicActions", "menu.nowPlaying.hide", "Hide"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("nowPlayingCard", "close", 0).label(&t("MusicActions", "menu.nowPlaying.hide", "Hide"))], ..SurfacePlan::DEFAULT },
         cli_name: "media hide-card",
         ..Action::DEFAULT
     },
@@ -50,7 +50,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["media", "music", "now playing", "player", "card", "hide", "dismiss", "relaunch", "sidebar"],
         category: "window",
         symbol: "eye.slash",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("nowPlayingCard", "close", 10).label(t("MusicActions", "menu.nowPlaying.hideUntilRelaunch", "Hide Until Relaunch"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("nowPlayingCard", "close", 10).label(&t("MusicActions", "menu.nowPlaying.hideUntilRelaunch", "Hide Until Relaunch"))], ..SurfacePlan::DEFAULT },
         cli_name: "media hide-card-until-relaunch",
         ..Action::DEFAULT
     },

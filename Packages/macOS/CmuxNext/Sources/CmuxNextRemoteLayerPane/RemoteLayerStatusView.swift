@@ -17,6 +17,8 @@ final class RemoteLayerStatusView: NSView {
 
     private let card = NSStackView()
     private let symbol = NSImageView()
+    private var cachedSymbols: [String: NSImage] = [:]
+    var resolveSymbol: @MainActor (String) -> NSImage? = { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
     private let spinner = StatusIndicatorView.spinner()
     private let title = NSTextField(labelWithString: "")
     let detail = SpokenLabel(wrappingLabelWithString: "")
@@ -248,7 +250,8 @@ final class RemoteLayerStatusView: NSView {
                          action: (() -> Void)?) {
         card.isHidden = false
         if let name {
-            symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+            let image = cachedSymbol(named: name)
+            if symbol.image !== image { symbol.image = image }
             symbol.contentTintColor = name == "exclamationmark.triangle" ? .systemOrange : .secondaryLabelColor
         } else {
             symbol.isHidden = true
@@ -264,6 +267,13 @@ final class RemoteLayerStatusView: NSView {
         primary.setAccessibilityLabel(label)
         primary.setAccessibilityHelp(label == nil ? nil : text)
         primaryAction = action
+    }
+
+    private func cachedSymbol(named name: String) -> NSImage? {
+        if let cached = cachedSymbols[name] { return cached }
+        guard let image = resolveSymbol(name) else { return nil }
+        cachedSymbols[name] = image
+        return image
     }
 
     @objc private func primaryPressed() { primaryAction?() }

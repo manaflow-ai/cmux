@@ -95,34 +95,55 @@ export function helpRows(
       command,
     });
   }
-  const keys: HelpRow[] = COMPOSER_KEYS.map((key) => ({
-    kind: "key",
-    id: `key:${key.id}`,
-    section: "keys",
-    title: t(key.label),
-    keys: key.keys,
-  }));
+  for (const row of skills) ran.push(row);
+  for (const key of COMPOSER_KEYS) {
+    ran.push({
+      kind: "key",
+      id: `key:${key.id}`,
+      section: "keys",
+      title: t(key.label),
+      keys: key.keys,
+    });
+  }
   for (const bound of BOUND) {
     const keycap = shortcuts[bound.action];
     if (keycap)
-      keys.push({ kind: "key", id: `key:${bound.action}`, section: "keys", title: t(bound.label), keys: keycap });
+      ran.push({ kind: "key", id: `key:${bound.action}`, section: "keys", title: t(bound.label), keys: keycap });
   }
-  return [...ran, ...skills, ...keys];
+  return ran;
 }
+
+const WS_SPLIT_RE = /\s+/;
 
 /// The rows a search keeps: every word of `query` in the row's name, argument, description, tag or
 /// keys, case-insensitive. An empty query keeps all.
 export function searchHelp(rows: readonly HelpRow[], query: string): HelpRow[] {
-  const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return [...rows];
-  return rows.filter((row) => {
+  const trimmed = query.trim();
+  if (!trimmed) return rows.slice();
+  const rawWords = trimmed.toLocaleLowerCase().split(WS_SPLIT_RE);
+  const words: string[] = [];
+  for (const raw of rawWords) {
+    if (!raw) continue;
+    words.push(raw.startsWith("/") ? raw.slice(1) : raw);
+  }
+  if (!words.length) return rows.slice();
+  const matched: HelpRow[] = [];
+  for (const row of rows) {
     const text = (
       row.kind === "command"
         ? `${row.title} ${row.hint ?? ""} ${row.detail} ${row.tag ?? ""}`
         : `${row.title} ${row.keys}`
     ).toLocaleLowerCase();
-    return words.every((word) => text.includes(word.replace(/^\//, "")));
-  });
+    let ok = true;
+    for (const word of words) {
+      if (!text.includes(word)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) matched.push(row);
+  }
+  return matched;
 }
 
 /// The section labels, in order.

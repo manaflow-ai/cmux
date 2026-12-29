@@ -28,7 +28,11 @@ mod raw_events_live;
 fn every_test_file_in_tests_is_registered() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let tests_dir = manifest_dir.join("tests");
-    let main_src = fs::read_to_string(tests_dir.join("it/main.rs")).unwrap_or_default();
+    let main_src = format!(
+        "{}\n{}",
+        fs::read_to_string(tests_dir.join("it/main.rs")).unwrap_or_default(),
+        fs::read_to_string(tests_dir.join("it_live/main.rs")).unwrap_or_default()
+    );
     let cargo_toml = fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap_or_default();
     let mut missing = Vec::new();
     for entry in fs::read_dir(&tests_dir).unwrap() {

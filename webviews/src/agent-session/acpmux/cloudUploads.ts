@@ -114,12 +114,13 @@ function object(value: unknown): Record<string, unknown> {
 function uploadedPaths(value: unknown): string[] {
   const reply = object(value);
   if (typeof reply.path === "string" && reply.path.startsWith("/")) return [reply.path];
-  return Array.isArray(reply.uploads)
-    ? reply.uploads.flatMap((upload: unknown) => {
-        const path = object(upload).path;
-        return typeof path === "string" && path.startsWith("/") ? [path] : [];
-      })
-    : [];
+  if (!Array.isArray(reply.uploads)) return [];
+  const out: string[] = [];
+  for (const upload of reply.uploads) {
+    const path = object(upload).path;
+    if (typeof path === "string" && path.startsWith("/")) out.push(path);
+  }
+  return out;
 }
 
 /// `cancelled(index)`: the person took file `index` away (its tile's x). Checked before each chunk:
@@ -237,7 +238,10 @@ async function legacyUpload(
   cancelled: UploadCancelled = () => false,
 ): Promise<UploadResult> {
   try {
-    const sending = files.flatMap((file, index) => (cancelled(index) ? [] : [{ file, index }]));
+    const sending: Array<{ file: File; index: number }> = [];
+    for (let index = 0; index < files.length; index++) {
+      if (!cancelled(index)) sending.push({ file: files[index]!, index });
+    }
     if (!sending.length) return { paths: files.map(() => "") };
     const payload = await Promise.all(
       sending.map(async ({ file }) => ({ name: file.name, data: base64(new Uint8Array(await file.arrayBuffer())) })),

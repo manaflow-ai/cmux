@@ -47,20 +47,20 @@ struct DebugNativeRowToolsFixtureTests {
         #expect(pending["enabled"]?.boolValue == false)
     }
 
-    @Test func refusedPayloadRemovesOnlyTheFixtureOverlay() {
+    @Test func refusedPayloadRemovesOnlyTheFixtureOverlay() async {
         let (window, content) = window()
         defer { window.close() }
         let original = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         content.addSubview(original)
-        _ = fixture.run([:], in: window)
+        _ = await fixture.run([:], in: window)
         #expect(content.subviews.contains { $0 is DebugNativeRowToolsFixtureView })
-        let result = fixture.run(["tools": .array([.object(["id": .string("invalid")])])], in: window)
+        let result = await fixture.run(["tools": .array([.object(["id": .string("invalid")])])], in: window)
         #expect(result.objectValue?["error"]?.stringValue == "unsupported pane.tabRowTools.set: invalid tools")
         #expect(content.subviews.contains(original))
         #expect(!content.subviews.contains { $0 is DebugNativeRowToolsFixtureView })
     }
 
-    @Test func successfulFixtureIsTransientAndDismissRestoresPresentation() {
+    @Test func successfulFixtureIsTransientAndDismissRestoresPresentation() async {
         let (window, content) = window()
         defer { window.close() }
         let original = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
@@ -69,14 +69,14 @@ struct DebugNativeRowToolsFixtureTests {
         let responder = window.firstResponder
         let tunable = ChromeTunables.nativeRowTools.value
         let override = TunableStore.shared.override(ChromeTunables.nativeRowTools.key)
-        let result = fixture.run([:], in: window)
+        let result = await fixture.run([:], in: window)
         #expect(result.objectValue?["ok"]?.boolValue == true)
         #expect(content.subviews.contains(original))
         #expect(content.subviews.contains { $0 is DebugNativeRowToolsFixtureView })
-        let updated = fixture.run(["width": .number(140)], in: window)
+        let updated = await fixture.run(["width": .number(140)], in: window)
         #expect(updated.objectValue?["ok"]?.boolValue == true)
         #expect(content.subviews.filter { $0 is DebugNativeRowToolsFixtureView }.count == 1)
-        let dismissed = fixture.run(["dismiss": .bool(true)], in: window)
+        let dismissed = await fixture.run(["dismiss": .bool(true)], in: window)
         #expect(dismissed.objectValue?["ok"]?.boolValue == true)
         #expect(content.subviews.count == before.count)
         #expect(zip(content.subviews, before).allSatisfy { pair in pair.0 === pair.1 })

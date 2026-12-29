@@ -90,11 +90,20 @@ cmux_prism_detect_socket() {
   return 1
 }
 
-# Export PRISM_DAEMON_SOCKET iff unset and a live local prismd socket responds.
+# Export PRISM_DAEMON_SOCKET (and PRISM_ARTIFACT_BIN) iff unset and available.
 # Always returns 0 so sourcing/calling never fails a dev script.
 cmux_prism_export_daemon_socket() {
   if cmux_prism__is_disabled; then
     return 0
+  fi
+  if [[ -z "${PRISM_ARTIFACT_BIN+set}" ]]; then
+    local real_home
+    real_home="$(cmux_prism__real_home)"
+    if [[ -n "$real_home" && -x "$real_home/.local/bin/prism-artifact" ]]; then
+      export PRISM_ARTIFACT_BIN="$real_home/.local/bin/prism-artifact"
+    elif [[ -n "${HOME:-}" && -x "$HOME/.local/bin/prism-artifact" ]]; then
+      export PRISM_ARTIFACT_BIN="$HOME/.local/bin/prism-artifact"
+    fi
   fi
   if [[ -n "${PRISM_DAEMON_SOCKET+set}" ]]; then
     return 0
@@ -195,6 +204,50 @@ cmux_prism_git_checkout() {
                 cmd+=(--include "$inc")
               done
               "${cmd[@]}" >/dev/null 2>&1 || exit 1
+              local indexed="0"
+              if [[ ${#includes[@]} -eq 0 ]]; then
+                if python3 -I - "$dest" "$stage_dir" "$common_git_dir" "$commit" <<'PY'
+import errno, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+dest, stage, common, sha = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+dot_git = dest / ".git"
+if not dot_git.is_file() or not (common / "objects").is_dir():
+    sys.exit(1)
+raw = dot_git.read_text(encoding="utf-8").strip()
+if not raw.startswith("gitdir: "):
+    sys.exit(1)
+wt_gitdir = Path(raw[len("gitdir: "):])
+if not wt_gitdir.is_absolute():
+    wt_gitdir = (dest / wt_gitdir).resolve()
+shim = stage / ".git"
+try:
+    shim.mkdir()
+    os.symlink(common / "objects", shim / "objects")
+    for extra in ("refs", "packed-refs"):
+        if (common / extra).exists():
+            os.symlink(common / extra, shim / extra)
+    (shim / "HEAD").write_text(f"{sha}\n", encoding="utf-8")
+    p = subprocess.run(["prism-bench", "git-index", str(stage), sha], capture_output=True, timeout=30, check=False)
+    idx = shim / "index"
+    if p.returncode != 0 or not idx.is_file():
+        sys.exit(1)
+    dst_idx = wt_gitdir / "index"
+    try:
+        os.replace(idx, dst_idx)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        fd, tmp_name = tempfile.mkstemp(prefix=".cmux-prism-index-", dir=str(wt_gitdir))
+        os.close(fd)
+        shutil.copyfile(idx, tmp_name)
+        os.replace(tmp_name, dst_idx)
+finally:
+    shutil.rmtree(shim, ignore_errors=True)
+PY
+                then
+                  indexed="1"
+                fi
+              fi
               python3 -I - "$dest" "$stage_dir" <<'PY'
 import os, sys
 from pathlib import Path
@@ -205,8 +258,10 @@ for name in os.listdir(stage):
         continue
     os.replace(stage / name, dest / name)
 PY
-              git -C "$dest" read-tree HEAD >/dev/null 2>&1 || exit 1
-              git -C "$dest" update-index --refresh -q >/dev/null 2>&1 || true
+              if [[ "$indexed" != "1" ]]; then
+                git -C "$dest" read-tree HEAD >/dev/null 2>&1 || exit 1
+                git -C "$dest" update-index --refresh -q >/dev/null 2>&1 || true
+              fi
             ); then
               rm -rf "$stage_parent"
               git -C "$dest" hook run --ignore-missing post-checkout -- "0000000000000000000000000000000000000000" "$commit" 1 >/dev/null 2>&1 || true
@@ -255,4 +310,72 @@ PY
   else
     git -C "$repo" worktree add --detach "$dest" "$commit" >/dev/null
   fi
+}
+
+# Incrementally sync an existing checkout at DEST to COMMIT using
+# `prism-bench workspace --git --sync`, refusing dirty tracked edits unless
+# --force is passed and transparently falling back to `git checkout --detach`.
+#
+# Usage:
+#   cmux_prism_git_sync --repo REPO --dest DEST --commit SHA \
+#     [--preserve PATH]... [--force] [--store STORE] [--no-prism]
+cmux_prism_git_sync() {
+  local repo="" dest="" commit="" store="" force="0" no_prism="0"
+  local -a preserves=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --repo) repo="${2:?missing --repo}"; shift 2 ;;
+      --dest) dest="${2:?missing --dest}"; shift 2 ;;
+      --commit) commit="${2:?missing --commit}"; shift 2 ;;
+      --preserve) preserves+=("${2:?missing --preserve}"); shift 2 ;;
+      --force) force="1"; shift ;;
+      --store) store="${2:?missing --store}"; shift 2 ;;
+      --no-prism) no_prism="1"; shift ;;
+      *) echo "cmux_prism_git_sync: unknown option: $1" >&2; return 2 ;;
+    esac
+  done
+
+  if [[ -z "$repo" || -z "$dest" || -z "$commit" ]]; then
+    echo "cmux_prism_git_sync: --repo, --dest, and --commit are required" >&2
+    return 2
+  fi
+  if [[ ! -d "$dest" ]]; then
+    echo "cmux_prism_git_sync: destination does not exist: $dest" >&2
+    return 1
+  fi
+  if [[ "$force" != "1" && -e "$dest/.git" ]]; then
+    if [[ -n "$(git -C "$dest" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
+      echo "cmux_prism_git_sync: refusing to sync dirty checkout $dest without --force" >&2
+      return 1
+    fi
+  fi
+
+  local prism_flag
+  prism_flag="$(printf '%s' "${CMUX_PRISM_CHECKOUT:-1}" | tr '[:upper:]' '[:lower:]')"
+  case "$prism_flag" in
+    0|off|false|no) no_prism="1" ;;
+  esac
+
+  if [[ "$no_prism" != "1" ]] && command -v prism-bench >/dev/null 2>&1; then
+    [[ -n "$store" ]] || store="$(cmux_prism__default_store)"
+    local common_git_dir
+    common_git_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s' "$repo")"
+    if (
+      cmux_prism_export_daemon_socket
+      export PRISM_STORE="$store"
+      local -a cmd=(prism-bench workspace "$common_git_dir" "$commit" "$dest" --git --sync)
+      local p
+      for p in "${preserves[@]}"; do
+        cmd+=(--preserve "$p")
+      done
+      "${cmd[@]}" >/dev/null 2>&1
+    ); then
+      return 0
+    fi
+  fi
+
+  local -a fb=(git -C "$dest" checkout -q --detach)
+  [[ "$force" == "1" ]] && fb+=(--force)
+  fb+=("$commit")
+  "${fb[@]}"
 }

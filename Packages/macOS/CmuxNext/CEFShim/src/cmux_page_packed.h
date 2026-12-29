@@ -33,8 +33,14 @@ inline constexpr char kPackedPageXzSuffix[] = ".xz";
 // Consolidated indexed raw-DEFLATE/XZ archive (pack-webviews-chunks.py ARCHIVE_NAME, PagePackedFile.archiveName).
 inline constexpr char kPackedArchiveName[] = "chunks.pack";
 inline constexpr char kPackedArchiveMagic[8] = {'C', 'M', 'U', 'X', 'P', 'K', '0', '1'};
+inline constexpr char kPackedArchiveV2Magic[8] = {'C', 'M', 'U', 'X', 'P', 'K', '0', '2'};
 inline constexpr size_t kPackedArchiveHeaderBytes = 12;
 inline constexpr size_t kPackedArchiveEntryBytes = 16;
+inline constexpr size_t kPackedArchiveV2HeaderBytes = 16;
+inline constexpr size_t kPackedArchiveV2EntryBytes = 20;
+inline constexpr size_t kPackedArchiveV2BlockBytes = 8;
+inline constexpr uint32_t kPackedArchiveV2StandaloneDeflate = 0xFFFFFFFFu;
+inline constexpr uint32_t kPackedArchiveV2StandaloneXz = 0xFFFFFFFEu;
 inline constexpr size_t kPackedArchiveMaxNameBytes = 1024;
 // The largest file a packed copy may inflate to (the largest chunk is about 3.6 MB): a broken or
 // hostile copy ends as a 404, never as an allocation without bound.
@@ -355,7 +361,85 @@ inline bool ReadPackedPage(const std::string& path, std::string* out) {
   return InflateRawPage(stored, out);
 }
 
-// Stateless O(log N) binary search over a CMUXPK01 `chunks.pack` archive and XZ/raw-DEFLATE decode.
+// Stateless O(log N) binary search over a CMUXPK02 solid-block/standalone `chunks.pack` archive.
+inline bool ReadPackedArchivePageV2(FILE* file, uint64_t file_len, const uint8_t header[kPackedArchiveV2HeaderBytes],
+                                    const std::string& entry_name, std::string* out) {
+  const uint64_t count = packed_detail::ReadLE32(header + 8);
+  const uint64_t block_count = packed_detail::ReadLE32(header + 12);
+  if (count == 0 || count > (file_len - kPackedArchiveV2HeaderBytes) / kPackedArchiveV2EntryBytes) return false;
+  const uint64_t entries_end = kPackedArchiveV2HeaderBytes + count * kPackedArchiveV2EntryBytes;
+  if (block_count > (file_len - entries_end) / kPackedArchiveV2BlockBytes) return false;
+  const uint64_t tables_end = entries_end + block_count * kPackedArchiveV2BlockBytes;
+
+  uint64_t lo = 0;
+  uint64_t hi = count;
+  std::string name_buf;
+  while (lo < hi) {
+    const uint64_t mid = lo + (hi - lo) / 2;
+    const uint64_t rec_off = kPackedArchiveV2HeaderBytes + mid * kPackedArchiveV2EntryBytes;
+    if (fseeko(file, static_cast<off_t>(rec_off), SEEK_SET) != 0) return false;
+    uint8_t rec[kPackedArchiveV2EntryBytes];
+    if (fread(rec, 1, sizeof(rec), file) != sizeof(rec)) return false;
+
+    const uint64_t name_off = packed_detail::ReadLE32(rec);
+    const uint64_t name_len = packed_detail::ReadLE32(rec + 4);
+    if (name_off < tables_end || name_len > kPackedArchiveMaxNameBytes || name_len > file_len - name_off) {
+      return false;
+    }
+    name_buf.resize(static_cast<size_t>(name_len));
+    if (name_len > 0) {
+      if (fseeko(file, static_cast<off_t>(name_off), SEEK_SET) != 0) return false;
+      if (fread(&name_buf[0], 1, static_cast<size_t>(name_len), file) != static_cast<size_t>(name_len)) return false;
+    }
+    const int cmp = name_buf.compare(entry_name);
+    if (cmp == 0) {
+      const uint32_t block_idx = packed_detail::ReadLE32(rec + 8);
+      const uint64_t data_off = packed_detail::ReadLE32(rec + 12);
+      const uint64_t data_len = packed_detail::ReadLE32(rec + 16);
+      if (block_idx == kPackedArchiveV2StandaloneDeflate || block_idx == kPackedArchiveV2StandaloneXz) {
+        if (data_off < tables_end || data_len > kPackedPageMaxStoredBytes || data_len > file_len - data_off) {
+          return false;
+        }
+        std::string stored;
+        stored.resize(static_cast<size_t>(data_len));
+        if (data_len > 0) {
+          if (fseeko(file, static_cast<off_t>(data_off), SEEK_SET) != 0) return false;
+          if (fread(&stored[0], 1, static_cast<size_t>(data_len), file) != static_cast<size_t>(data_len)) return false;
+        }
+        return block_idx == kPackedArchiveV2StandaloneXz ? DecompressXZPage(stored, out)
+                                                         : InflateRawPage(stored, out);
+      }
+      if (static_cast<uint64_t>(block_idx) >= block_count) return false;
+      const uint64_t blk_rec_off = entries_end + static_cast<uint64_t>(block_idx) * kPackedArchiveV2BlockBytes;
+      if (fseeko(file, static_cast<off_t>(blk_rec_off), SEEK_SET) != 0) return false;
+      uint8_t brec[kPackedArchiveV2BlockBytes];
+      if (fread(brec, 1, sizeof(brec), file) != sizeof(brec)) return false;
+      const uint64_t block_off = packed_detail::ReadLE32(brec);
+      const uint64_t block_len = packed_detail::ReadLE32(brec + 4);
+      if (block_off < tables_end || block_len == 0 || block_len > kPackedPageMaxStoredBytes ||
+          block_len > file_len - block_off) {
+        return false;
+      }
+      std::string stored;
+      stored.resize(static_cast<size_t>(block_len));
+      if (fseeko(file, static_cast<off_t>(block_off), SEEK_SET) != 0) return false;
+      if (fread(&stored[0], 1, static_cast<size_t>(block_len), file) != static_cast<size_t>(block_len)) return false;
+      std::string block_raw;
+      if (!DecompressXZPage(stored, &block_raw)) return false;
+      if (data_off > block_raw.size() || data_len > block_raw.size() - data_off) return false;
+      out->assign(block_raw.data() + static_cast<size_t>(data_off), static_cast<size_t>(data_len));
+      return true;
+    }
+    if (cmp < 0) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return false;
+}
+
+// Stateless O(log N) binary search over a CMUXPK01/CMUXPK02 `chunks.pack` archive and XZ/raw-DEFLATE decode.
 inline bool ReadPackedArchivePage(const std::string& archive_path, const std::string& entry_name, std::string* out) {
   out->clear();
   if (entry_name.empty() || entry_name.size() > kPackedArchiveMaxNameBytes) return false;
@@ -367,9 +451,20 @@ inline bool ReadPackedArchivePage(const std::string& archive_path, const std::st
   const uint64_t file_len = static_cast<uint64_t>(end_off);
   if (fseeko(closer.file, 0, SEEK_SET) != 0) return false;
 
+  uint8_t magic[8];
+  if (fread(magic, 1, sizeof(magic), closer.file) != sizeof(magic)) return false;
+  if (fseeko(closer.file, 0, SEEK_SET) != 0) return false;
+
+  if (memcmp(magic, kPackedArchiveV2Magic, sizeof(kPackedArchiveV2Magic)) == 0) {
+    if (file_len < kPackedArchiveV2HeaderBytes) return false;
+    uint8_t header[kPackedArchiveV2HeaderBytes];
+    if (fread(header, 1, sizeof(header), closer.file) != sizeof(header)) return false;
+    return ReadPackedArchivePageV2(closer.file, file_len, header, entry_name, out);
+  }
+  if (memcmp(magic, kPackedArchiveMagic, sizeof(kPackedArchiveMagic)) != 0) return false;
+
   uint8_t header[kPackedArchiveHeaderBytes];
   if (fread(header, 1, sizeof(header), closer.file) != sizeof(header)) return false;
-  if (memcmp(header, kPackedArchiveMagic, sizeof(kPackedArchiveMagic)) != 0) return false;
   const uint64_t count = packed_detail::ReadLE32(header + 8);
   if (count == 0 || count > (file_len - kPackedArchiveHeaderBytes) / kPackedArchiveEntryBytes) return false;
   const uint64_t table_end = kPackedArchiveHeaderBytes + count * kPackedArchiveEntryBytes;

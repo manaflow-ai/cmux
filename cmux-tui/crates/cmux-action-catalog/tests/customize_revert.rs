@@ -29,7 +29,7 @@ fn undo_look_change_is_translated_in_every_locale() {
     let action = find("customize.revert").expect("the Undo Look Change action");
     let hint = action.hint.expect("a hint");
     for (index, locale) in strings::LOCALES.iter().enumerate() {
-        for text in [&action.title, &hint] {
+        for text in [&action.title, hint] {
             let value = strings::lookup(text.table, text.key, index)
                 .unwrap_or_else(|| panic!("no {} for {locale}", text.key));
             if *locale != "en" {

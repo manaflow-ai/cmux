@@ -2,12 +2,14 @@
 # cmux_next_ filter cannot run dependency-crate unit tests.
 [step.cmux-next-tui-extracted-crates]
 job = "linux"
+# reads_diff = false: pure-tree cargo test --locked over cmux-tui-git, cmux-tui-hosts, and cmux-tui-stores; never reads git diff or HEAD^1.
+reads_diff = false
 tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted TUI leaf crate unit tests (cmux-tui-git, cmux-tui-hosts)"
-about = "run the extracted cmux-tui-git and cmux-tui-hosts unit tests before landing, without building cmux-tui-core"
+title = "Extracted TUI leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-stores)"
+about = "run the extracted cmux-tui-git, cmux-tui-hosts, and cmux-tui-stores unit tests before landing, without building cmux-tui-core"
 needs = ["rust"]
 inputs = [
   "ci/steps.d/cmux-next-tui-extracted-crates.toml",
@@ -41,6 +43,14 @@ inputs = [
   "cmux-tui/crates/cmux-tui-hosts/src/shell_integration/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/project_sources/*",
+  "cmux-tui/crates/cmux-tui-stores/*",
+  "cmux-tui/crates/cmux-tui-stores/src/*",
+  "cmux-tui/crates/cmux-tui-stores/src/helper_control/*",
+  "cmux-tui/crates/cmux-tui-stores/src/live_auto/*",
+  "cmux-tui/crates/cmux-tui-stores/src/presentation_icon/*",
+  "cmux-tui/crates/cmux-tui-stores/src/presentation_icon/svg_icon/*",
+  "cmux-tui/crates/cmux-tui-stores/src/relaunch_agent_launch/*",
+  "cmux-tui/crates/cmux-tui-stores/src/session_reset/*",
   "cmux-tui/crates/cmux-tui-core/data/emulated-devices.json",
   "cmux-tui/crates/cmux-tui-core/src/program_resume/nvim-program-resume.lua",
 ]
@@ -81,5 +91,8 @@ run_crate_lib_tests() {
 run_crate_lib_tests cmux-tui-git
 if [ -f crates/cmux-tui-hosts/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-hosts
+fi
+if [ -f crates/cmux-tui-stores/Cargo.toml ]; then
+  run_crate_lib_tests cmux-tui-stores
 fi
 '''

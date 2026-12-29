@@ -10,6 +10,7 @@
 // this painter cannot run, and its groups draw over them (`priority`).
 import { getMediaQuery } from "./mediaQuery";
 import { observeRootAttributes } from "./rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   fitHighlightOn,
   highlightCss,
@@ -87,6 +88,11 @@ type PaintArgs = Parameters<typeof paintAdaptiveFind>;
 const lastPaint = new Map<string, PaintArgs>();
 const themeWatched = new WeakSet<Document>();
 
+function hasDocPaint(doc: Document): boolean {
+  for (const args of lastPaint.values()) if (args[0] === doc) return true;
+  return false;
+}
+
 /** Repaints every painter of `doc` once, on the next frame after the host's theme or the color
  * scheme changes. One listener pair per document; a paint with no painter left does nothing. */
 function watchTheme(doc: Document): void {
@@ -94,12 +100,27 @@ function watchTheme(doc: Document): void {
   if (!view || themeWatched.has(doc)) return;
   themeWatched.add(doc);
   let frame = 0;
+  let pendingWhileHidden = false;
   const repaint = () => {
     frame = 0;
+    if (isPageHidden(doc)) {
+      if (hasDocPaint(doc)) pendingWhileHidden = true;
+      return;
+    }
+    pendingWhileHidden = false;
     for (const args of lastPaint.values()) if (args[0] === doc) paintAdaptiveFind(...args);
   };
   const schedule = () => {
-    if (!frame && lastPaint.size) frame = view.requestAnimationFrame(repaint);
+    if (!hasDocPaint(doc)) return;
+    if (isPageHidden(doc)) {
+      pendingWhileHidden = true;
+      if (frame) {
+        view.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      return;
+    }
+    if (!frame) frame = view.requestAnimationFrame(repaint);
   };
   view.addEventListener("cmux-theme", schedule);
   getMediaQuery("(prefers-color-scheme: dark)", view)?.addEventListener?.("change", schedule);
@@ -107,6 +128,22 @@ function watchTheme(doc: Document): void {
   // host event. Only the theme attributes: the root's style carries the selection fill, set on every
   // selection change (adaptiveSelection.ts).
   observeRootAttributes(doc, THEME_ATTRIBUTES, schedule);
+  if (typeof doc.addEventListener === "function") {
+    onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          view.cancelAnimationFrame(frame);
+          frame = 0;
+          if (hasDocPaint(doc)) pendingWhileHidden = true;
+        }
+        return;
+      }
+      if (pendingWhileHidden) {
+        pendingWhileHidden = false;
+        if (!frame && hasDocPaint(doc)) frame = view.requestAnimationFrame(repaint);
+      }
+    }, doc);
+  }
 }
 
 /** Root attributes that change a page's colors: its scheme class, the agent pane's theme and the

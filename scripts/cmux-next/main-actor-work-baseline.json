@@ -14,20 +14,8 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel+Replies.swift": {
-  "JSON / property-list decode": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel.swift": {
-  "synchronous file write or file-system change": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSandboxRuns.swift": {
-  "JSON / property-list decode": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+ProjectPalette.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneView+Transport.swift": {
-  "JSON / property-list decode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
@@ -69,9 +57,6 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Launch/LayoutCache.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
- "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/LabelParityProbe.swift": {
-  "synchronous file write or file-system change": 1
- },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Tooltip/TooltipContentView.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1
  },
@@ -110,9 +95,6 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 2
- },
- "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/DebugNativeRowToolsFixtureView.swift": {
-  "window-server list query (CGWindowList*)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalSession+CommentAnchor.swift": {
   "exemption row without an AppKit or Core Animation ui_type (scripts/cmux-next/main-actor-exemptions.toml)": 1

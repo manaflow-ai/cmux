@@ -89,6 +89,27 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
         performWithTheme { paintContent() }
     }
 
+    private static let wrappingStyle = makeParagraphStyle(.byWordWrapping)
+    private static let truncatingTailStyle = makeParagraphStyle(.byTruncatingTail)
+    private static let truncatingHeadStyle = makeParagraphStyle(.byTruncatingHead)
+    private static let truncatingMiddleStyle = makeParagraphStyle(.byTruncatingMiddle)
+
+    private static func makeParagraphStyle(_ mode: NSLineBreakMode) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = mode
+        return (style.copy() as? NSParagraphStyle) ?? style
+    }
+
+    private static func paragraphStyle(for mode: NSLineBreakMode) -> NSParagraphStyle {
+        switch mode {
+        case .byWordWrapping: wrappingStyle
+        case .byTruncatingTail: truncatingTailStyle
+        case .byTruncatingHead: truncatingHeadStyle
+        case .byTruncatingMiddle: truncatingMiddleStyle
+        default: makeParagraphStyle(mode)
+        }
+    }
+
     /// The label's color from the theme in scope, on configure and on each draw.
     /// `strikethrough` draws a line through the text in the same color (a done reminder).
     private func paintContent() {
@@ -97,15 +118,14 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
         guard node.flag("strikethrough") else { return }
         // A one-line label truncates in its paragraph; a wrapping one wraps there and the cell
         // truncates its last line. (Turning it off needs nothing: configure sets the plain string.)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = label.maximumNumberOfLines == 1 ? label.lineBreakMode : .byWordWrapping
+        let mode: NSLineBreakMode = label.maximumNumberOfLines == 1 ? label.lineBreakMode : .byWordWrapping
         label.attributedStringValue = NSAttributedString(
             string: label.stringValue,
             attributes: [
                 .font: label.font ?? Typography.body,
                 .foregroundColor: color,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                .paragraphStyle: paragraph,
+                .paragraphStyle: Self.paragraphStyle(for: mode),
             ]
         )
     }

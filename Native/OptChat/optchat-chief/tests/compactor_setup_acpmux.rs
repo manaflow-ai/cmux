@@ -9,8 +9,8 @@
 //! Run: `ACPMUX_BIN=<cmux-tui target>/debug/acpmux cargo test --test
 //! compactor_setup_acpmux -- --ignored`.
 
-mod common;
-mod exe;
+use crate::common;
+use crate::exe;
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -95,6 +95,7 @@ fn until_prompt(h: &mut Harness, n: usize) -> Duration {
 #[test]
 #[ignore = "needs the real acpmux binary: ACPMUX_BIN"]
 fn a_compactor_that_cannot_start_holds_no_turn_and_says_why() {
+    let mut _env = crate::env_guard::lock();
     let bin = std::env::var("ACPMUX_BIN").expect("ACPMUX_BIN names the real acpmux binary");
     assert!(std::path::Path::new(&bin).is_file(), "no acpmux at {bin}");
     let dir = tempfile::tempdir().unwrap();
@@ -112,12 +113,9 @@ fn a_compactor_that_cannot_start_holds_no_turn_and_says_why() {
         tools.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    // SAFETY: this test binary runs this one test; nothing reads the env meanwhile.
-    unsafe {
-        std::env::set_var("PATH", path);
-        std::env::set_var("ACPMUX_HOME", &daemon_home);
-        std::env::remove_var("OPTCHAT_ACPMUX_SUPERVISED");
-    }
+    _env.set("PATH", path);
+    _env.set("ACPMUX_HOME", &daemon_home);
+    _env.remove("OPTCHAT_ACPMUX_SUPERVISED");
     let socket = daemon_home.join("acpmux.sock");
     let home = dir.path().join("mux");
     let paths = Paths::new(&home);

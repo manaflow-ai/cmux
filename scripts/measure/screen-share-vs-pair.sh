@@ -459,7 +459,7 @@ if [[ -n "$peer_token" && "$source" == screen ]]; then
   fi
 fi
 if [[ -n "$peer_token" ]]; then
-  # The viewer half starts with its step: wait for its server up to 30 min (it may queue behind the host's).
+  # The viewer half starts with its step: wait for its server up to CMUX_SSVP_PEER_WAIT_S (default 600 s, matching peer-serve's first-contact bound).
   # partner-ip= may name several of the viewer's addresses; every round tries each, and the first that answers
   # with the viewer's hostname is partner_ip from here on (--peer-lan-ip, viewer_ip).
   # The step's own sockets to the LAN get EHOSTUNREACH where macOS Local Network privacy denies this step's
@@ -502,8 +502,14 @@ PY
     echo "SSVP route $ip $(route -n get "$ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
       | tee -a "$work/probe.txt"
   done
+  # Match peer-serve's 600 s first-contact timeout (CMUX_PEER_FIRST_CONTACT_S) instead of burning 30 min
+  # dialing a viewer that already exited 3 while this half sat queued; enforce a wall-clock SECONDS deadline
+  # so slow 45 s connect timeouts cannot stretch the wait past peer_wait_s.
+  peer_wait_s="${CMUX_SSVP_PEER_WAIT_S:-600}"
+  [[ "$peer_wait_s" =~ ^[1-9][0-9]*$ ]] || peer_wait_s=600
+  peer_deadline=$((SECONDS + peer_wait_s))
   unreach=0 found="" last_got=()
-  for _ in $(seq 1 360); do
+  while true; do
     round_unreach=1 relayed=0
     for i in "${!partner_ips[@]}"; do
       ip="${partner_ips[$i]}"
@@ -529,6 +535,7 @@ PY
     unreach_limit=12
     [[ "$relay_localnet" == "denied" ]] && unreach_limit=2
     [[ "$unreach" -ge "$unreach_limit" ]] && break
+    (( SECONDS >= peer_deadline )) && break
     sleep 5
   done
   for i in "${!partner_ips[@]}"; do

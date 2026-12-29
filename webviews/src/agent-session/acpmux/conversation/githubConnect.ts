@@ -76,24 +76,28 @@ export function settingsAskCall(tool: Tool): Omit<GitHubConnectNeed, "callId"> |
       (call.server === "cmux" && call.tool === SETTINGS_ASK_FOLDED));
   if (!named || !isRecord(call.args)) return undefined;
   const args = call.args;
-  const text = (...keys: string[]) =>
-    keys
-      .map((k) => args[k])
-      .find((v): v is string => typeof v === "string" && v.trim() !== "")
-      ?.trim();
+  const text = (...keys: string[]): string | undefined => {
+    for (let i = 0; i < keys.length; i += 1) {
+      const value = args[keys[i]!];
+      if (typeof value === "string") {
+        const trimmed = value.trim();
+        if (trimmed) return trimmed;
+      }
+    }
+    return undefined;
+  };
   const target = text("target", "setting", "connection", "id", "key", "name");
   if (!target) return undefined;
-  const rest = target.replace(/^connection:/, "");
-  const [provider, ...scopeParts] = rest.split(":");
-  if (provider?.toLowerCase() !== "github") return undefined;
-  const scope = scopeParts
-    .join(":")
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\/$/, "");
+  const rest = target.startsWith("connection:") ? target.slice(11) : target;
+  const colon = rest.indexOf(":");
+  const provider = colon < 0 ? rest : rest.slice(0, colon);
+  if (provider.toLowerCase() !== "github") return undefined;
+  const rawScope = colon < 0 ? "" : rest.slice(colon + 1).trim();
+  const scope = rawScope.replace(GITHUB_URL_PREFIX_RE, "").replace(TRAILING_SLASH_RE, "");
   const why = text("why", "reason", "message", "text")?.slice(0, MAX_WHY);
+  const slash = scope.indexOf("/");
   const names = isGitHubRepo(scope)
-    ? { repo: scope, org: scope.split("/")[0]! }
+    ? { repo: scope, org: slash < 0 ? scope : scope.slice(0, slash) }
     : isGitHubOwner(scope)
       ? { org: scope }
       : {};
@@ -103,9 +107,13 @@ export function settingsAskCall(tool: Tool): Omit<GitHubConnectNeed, "callId"> |
 /// A GitHub repository's full name as GitHub allows it (an owner of up to 39 letters, digits and
 /// inner dashes; a name of letters, digits, `.`, `_`, `-`, never `.` or `..`). The Mac checks the
 /// same before it passes one on (AgentPaneRequest+Decoding.swift `isGitHubRepo`).
+const GITHUB_URL_PREFIX_RE = /^https:\/\/github\.com\//;
+const TRAILING_SLASH_RE = /\/$/;
+const GITHUB_REPO_RE = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]{1,100})$/;
+
 export function isGitHubRepo(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 140) return false;
-  const match = /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]{1,100})$/.exec(value);
+  const match = GITHUB_REPO_RE.exec(value);
   return Boolean(match && match[2] !== "." && match[2] !== "..");
 }
 

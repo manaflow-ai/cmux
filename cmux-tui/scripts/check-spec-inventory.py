@@ -848,10 +848,12 @@ SERVER_MODULES_OUTSIDE_RAW_SDK = frozenset(
 # control-protocol serializers outside src/server/ (the tree JSON, `tree_wire`:
 # RFD 0174 server cycle step 2; the Cloud machine state push and its
 # `apps-cloud-machine` events, `machine_state_push`: step 3b, cmux#64801,
-# extracted into `cmux-tui-hosts` in cmux#90434).
+# extracted into `cmux-tui-hosts` in cmux#90434; conversation/chief/avatar
+# event serializers extracted into `cmux-tui-stores`).
 WIRE_MODULES_BELOW_SERVER = (
     ("cmux-tui-core", "tree_wire"),
     ("cmux-tui-hosts", "machine_state_push"),
+    ("cmux-tui-stores", "conversation_events"),
 )
 
 

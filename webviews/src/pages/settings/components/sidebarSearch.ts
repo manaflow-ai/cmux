@@ -101,7 +101,9 @@ let recentRowFilters: {
   revision: number;
   devBuild: boolean;
   strings: object;
-  entries: Array<{ query: string; groups: SearchGroup[] }>;
+  entries: Array<{ query: string; groups: SearchGroup[] } | undefined>;
+  head: number;
+  count: number;
 } | null = null;
 
 function filterRowsNarrowing(trimmed: string, state: SettingsState, devBuild: boolean): SearchGroup[] {
@@ -119,12 +121,16 @@ function filterRowsNarrowing(trimmed: string, state: SettingsState, devBuild: bo
       devBuild,
       strings,
       entries: [],
+      head: 0,
+      count: 0,
     };
   }
   const entries = recentRowFilters.entries;
+  const head = recentRowFilters.head;
+  const count = recentRowFilters.count;
   let best: { query: string; groups: SearchGroup[] } | undefined;
-  for (let i = entries.length - 1; i >= 0; i -= 1) {
-    const entry = entries[i]!;
+  for (let offset = 1; offset <= count; offset += 1) {
+    const entry = entries[(head - offset + RECENT_ROW_FILTERS) % RECENT_ROW_FILTERS]!;
     if (narrows(trimmed, entry.query) && (!best || entry.query.length > best.query.length)) {
       best = entry;
     }
@@ -150,8 +156,9 @@ function filterRowsNarrowing(trimmed: string, state: SettingsState, devBuild: bo
     });
   }
   if (groups.length > 0) {
-    if (entries.length >= RECENT_ROW_FILTERS) entries.shift();
-    entries.push({ query: trimmed, groups });
+    entries[recentRowFilters.head] = { query: trimmed, groups };
+    recentRowFilters.head = (recentRowFilters.head + 1) % RECENT_ROW_FILTERS;
+    if (recentRowFilters.count < RECENT_ROW_FILTERS) recentRowFilters.count += 1;
   }
   return groups;
 }

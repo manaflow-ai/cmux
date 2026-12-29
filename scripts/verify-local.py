@@ -472,6 +472,55 @@ def _prism_https_ac_route(https_cfg, digest_hex):
     return f"/ac/{_PRISM_VERIFY_AC_SCOPE}/{digest_hex}"
 
 
+def _prism_https_ac_has_route(https_cfg):
+    tenant = https_cfg.get("tenant") or ""
+    if tenant:
+        return f"/x/{tenant}/ac/has"
+    return "/ac/has"
+
+
+def _prism_https_ac_has_batch(https_cfg, digests, *, timeout_s=None):
+    """Batch-check candidate AC digests via POST /ac/has (or /x/<tenant>/ac/has).
+
+    Returns a set of present digest hexes on HTTP 200, or None on any failure/404
+    so callers fail open to direct GET lookups.
+    """
+    if not https_cfg or not digests:
+        return None
+    prefix = f"{_PRISM_VERIFY_AC_SCOPE}/"
+    keys = [prefix + d for d in digests]
+    body = json.dumps({"keys": keys}, separators=(",", ":")).encode("utf-8")
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    req = Request(
+        https_cfg["url"] + _prism_https_ac_has_route(https_cfg),
+        data=body,
+        headers={
+            "Authorization": f"Bearer {https_cfg['token']}",
+            "Content-Type": "application/json",
+            "User-Agent": _PRISM_VERIFY_AC_UA,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=eff_timeout) as resp:
+            if int(resp.status) != 200:
+                return None
+            data = json.loads(resp.read(65536).decode("utf-8"))
+            present = data.get("present") if isinstance(data, dict) else None
+            if not isinstance(present, list):
+                return None
+            return {
+                k[len(prefix):] if isinstance(k, str) and k.startswith(prefix) else k
+                for k in present
+                if isinstance(k, str)
+            }
+    except HTTPError as exc:
+        exc.close()
+        return None
+    except (URLError, OSError, http.client.HTTPException, ValueError):
+        return None
+
+
 def _prism_https_ac_get(https_cfg, digest_hex, *, timeout_s=None):
     if not https_cfg or not digest_hex:
         return None
@@ -582,6 +631,47 @@ def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=No
         key_doc["utc_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _prism_ac_has_batch(sock_path, digests, *, timeout_s=None):
+    """Batch-check candidate AC digests over local prismd AF_UNIX POST /v1/ac/has.
+
+    Returns a set of present digest hexes on HTTP 200, or None on any failure/404
+    so callers fail open to direct GET lookups.
+    """
+    if not sock_path or not digests:
+        return None
+    prefix = f"{_PRISM_VERIFY_AC_SCOPE}/"
+    body = json.dumps({"keys": [prefix + d for d in digests]}, separators=(",", ":")).encode("utf-8")
+    eff_timeout = _prism_ac_timeout_s() if timeout_s is None else timeout_s
+    conn = _PrismUnixHTTP(sock_path, timeout=eff_timeout)
+    try:
+        conn.request(
+            "POST",
+            "/v1/ac/has",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+            },
+        )
+        resp = conn.getresponse()
+        raw = resp.read(65536)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        present = data.get("present") if isinstance(data, dict) else None
+        if not isinstance(present, list):
+            return None
+        return {
+            k[len(prefix):] if isinstance(k, str) and k.startswith(prefix) else k
+            for k in present
+            if isinstance(k, str)
+        }
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        conn.close()
 
 
 def _prism_ac_get(sock_path, digest_hex, *, timeout_s=None):
@@ -880,6 +970,29 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     prism_dirty_paths = _prism_dirty_paths(repo) if (prism_active and before.get("tree")) else None
     prism_pending_writes = []
     prism_writes_lock = threading.Lock()
+    prism_keys = {}
+    if prism_active:
+        for item in items:
+            if item[0] != "swift-syntax":
+                ck = _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
+                if ck:
+                    prism_keys[item[0]] = ck
+    prismd_present = None
+    https_present = None
+    if len(prism_keys) > 1:
+        ordered_digests = list(dict.fromkeys(prism_keys.values()))
+        if prism_sock:
+            prismd_present = _prism_ac_has_batch(prism_sock, ordered_digests)
+        if prism_https is not None:
+            https_query = (
+                [d for d in ordered_digests if d not in prismd_present]
+                if prismd_present is not None
+                else ordered_digests
+            )
+            if https_query:
+                https_present = _prism_https_ac_has_batch(prism_https, https_query)
+            else:
+                https_present = set()
 
     def run_item(item):
         if item[0] == "swift-syntax" and not paths:
@@ -893,16 +1006,14 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                          "elapsed_seconds": 0}
             output = "swiftc is unavailable; select an installed Swift toolchain and retry."
         else:
-            cache_key = (
-                _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
-                if prism_active
-                else None
-            )
+            cache_key = prism_keys.get(item[0]) if prism_active else None
             if cache_key:
                 t_hit = time.monotonic()
                 cache_source = "prismd"
-                cached = _prism_ac_get(prism_sock, cache_key) if prism_sock else None
-                if cached is None and prism_https is not None:
+                cached = None
+                if prism_sock and (prismd_present is None or cache_key in prismd_present):
+                    cached = _prism_ac_get(prism_sock, cache_key)
+                if cached is None and prism_https is not None and (https_present is None or cache_key in https_present):
                     cached = _prism_https_ac_get(prism_https, cache_key)
                     if cached is not None:
                         cache_source = "prism-https"

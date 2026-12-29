@@ -5,8 +5,8 @@
 //! with ppid 1 after the app ended its sessions and spawned `acpmux daemon run`
 //! again.
 
-mod common;
-mod exe;
+use crate::common;
+use crate::exe;
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
@@ -59,6 +59,7 @@ fn serve_once_then_shut_down(listener: UnixListener, socket: std::path::PathBuf)
 
 #[test]
 fn after_its_acpmux_daemon_shuts_down_the_host_starts_no_other() {
+    let mut _env = crate::env_guard::lock();
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("acpmux.sock");
     let marker = dir.path().join("respawned");
@@ -67,12 +68,8 @@ fn after_its_acpmux_daemon_shuts_down_the_host_starts_no_other() {
         &bin,
         &format!("#!/bin/sh\ntouch '{}'\nsleep 30\n", marker.display()),
     );
-    // SAFETY: this test binary runs this one test; nothing else reads the env meanwhile.
-    unsafe {
-        std::env::set_var("ACPMUX_BIN", &bin);
-        std::env::set_var("ACPMUX_HOME", dir.path());
-    }
-    // A keeper that died before unlinking leaves its marker behind.
+    _env.set("ACPMUX_BIN", &bin);
+    _env.set("ACPMUX_HOME", dir.path()); // A keeper that died before unlinking leaves its marker behind.
     // The live daemon holds the lock despite the stale socket file.
     drop(UnixListener::bind(dir.path().join("listeners-held.sock")).unwrap());
     let lock = std::fs::File::create(dir.path().join("daemon.lock")).unwrap();

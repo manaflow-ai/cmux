@@ -88,6 +88,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -465,7 +466,17 @@ def ensure_seed(repo: Path, seed_dir: Path, commit: str) -> Seed:
         # A seed folder deleted from the cache stays registered and locked: unlock it so prune drops it.
         git(repo, "worktree", "unlock", str(seed_dir), check=False)
         git(repo, "worktree", "prune")
-        git(repo, "worktree", "add", "--detach", str(seed_dir), commit)
+        cached = _prism_cached_tree(commit)
+        hydrated = False
+        if cached is not None:
+            git(repo, "worktree", "add", "--no-checkout", "--detach", str(seed_dir), commit)
+            if _try_prism_materialize(seed_dir, commit, *cached):
+                hydrated = True
+            else:
+                git(seed_dir, "checkout", "-q", "--detach", commit)
+                hydrated = True
+        if not hydrated:
+            git(repo, "worktree", "add", "--detach", str(seed_dir), commit)
         git(repo, "worktree", "lock", "--reason", SEED_LOCK_REASON, str(seed_dir), check=False)
     return seed
 
@@ -748,32 +759,295 @@ def _prism_cached_tree(target_commit: str) -> Optional[Tuple[Path, str, str]]:
     return store, tree_hash, bench
 
 
+def _prism_install_index_atomic(src: Path, dst: Path) -> None:
+    try:
+        os.replace(src, dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    fd, tmp_name = tempfile.mkstemp(prefix=".cmux-prism-index-", dir=str(dst.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.close(fd)
+        shutil.copyfile(src, tmp_path)
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _prism_resolve_wt_gitdir(path: Path) -> Optional[Path]:
+    dot_git = path / ".git"
+    if not dot_git.is_file():
+        return None
+    try:
+        raw = dot_git.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw.startswith("gitdir: "):
+        return None
+    gd = Path(raw[len("gitdir: ") :])
+    if not gd.is_absolute():
+        gd = (path / gd).resolve()
+    return gd if gd.is_dir() else None
+
+
+def _try_prism_git_index(
+    stage_dir: Path,
+    wt_gitdir: Optional[Path],
+    common_gitdir: Optional[Path],
+    target_commit: str,
+    bench: str,
+    env: dict,
+) -> bool:
+    """Write a stat-exact Git index inside STAGE_DIR via `prism-bench git-index`.
+
+    Leaves `path/.git` untouched and installs the index atomically into
+    `wt_gitdir/index`. Returns False on any failure so `_try_prism_materialize`
+    falls back cleanly to `git read-tree HEAD` + `git update-index --refresh`.
+    """
+    if wt_gitdir is None or common_gitdir is None or not (common_gitdir / "objects").is_dir():
+        return False
+    shim = stage_dir / ".git"
+    try:
+        shim.mkdir()
+        os.symlink(common_gitdir / "objects", shim / "objects")
+        for extra in ("refs", "packed-refs"):
+            src = common_gitdir / extra
+            if src.exists():
+                os.symlink(src, shim / extra)
+        (shim / "HEAD").write_text(f"{target_commit}\n", encoding="utf-8")
+        proc = subprocess.run(
+            [bench, "git-index", str(stage_dir), target_commit],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        idx_file = shim / "index"
+        if proc.returncode != 0 or not idx_file.is_file():
+            return False
+        _prism_install_index_atomic(idx_file, wt_gitdir / "index")
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+    finally:
+        shutil.rmtree(shim, ignore_errors=True)
+
+
+def _prism_apfs_tree_cache_enabled() -> bool:
+    if sys.platform != "darwin":
+        return False
+    return os.environ.get("CMUX_PRISM_APFS_TREE_CACHE", "1").strip().lower() not in _PRISM_DISABLED
+
+
+def _prism_apfs_tree_cache_max() -> int:
+    raw = os.environ.get("PRISM_APFS_TREE_CACHE_MAX", "2").strip()
+    try:
+        val = int(raw)
+    except ValueError:
+        val = 2
+    return max(1, min(val, 8))
+
+
+def _prism_apfs_clonefile(src: Path, dst: Path) -> bool:
+    if sys.platform != "darwin":
+        return False
+    try:
+        clone_path(src, dst, reflink="always")
+        return True
+    except OSError:
+        shutil.rmtree(dst, ignore_errors=True)
+        return False
+
+
+def _prism_apfs_tree_cache_try_clone(store: Path, tree_hash: str, stage_dir: Path) -> bool:
+    if not _prism_apfs_tree_cache_enabled():
+        return False
+    cache_root = store / "apfs-trees"
+    cached_dir = cache_root / tree_hash
+    marker = cache_root / f"{tree_hash}.complete"
+    if not (marker.is_file() and cached_dir.is_dir() and not (cached_dir / ".git").exists()):
+        return False
+    if not _prism_apfs_clonefile(cached_dir, stage_dir):
+        return False
+    try:
+        os.utime(marker, None)
+    except OSError:
+        pass
+    return True
+
+
+def _prism_apfs_tree_cache_publish(store: Path, tree_hash: str, stage_dir: Path) -> None:
+    if not _prism_apfs_tree_cache_enabled():
+        return
+    cache_root = store / "apfs-trees"
+    cached_dir = cache_root / tree_hash
+    marker = cache_root / f"{tree_hash}.complete"
+    if marker.is_file() and cached_dir.is_dir():
+        return
+    tmp_dir = cache_root / f".tmp-{tree_hash[:12]}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    try:
+        cache_root.mkdir(parents=True, exist_ok=True)
+        if not _prism_apfs_clonefile(stage_dir, tmp_dir):
+            return
+        shutil.rmtree(tmp_dir / ".git", ignore_errors=True)
+        if not cached_dir.exists():
+            try:
+                os.replace(tmp_dir, cached_dir)
+            except OSError:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        else:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if cached_dir.is_dir():
+            marker.write_text(f"{tree_hash}\n", encoding="utf-8")
+        max_keep = _prism_apfs_tree_cache_max()
+        entries: List[Tuple[float, str]] = []
+        for p in cache_root.iterdir():
+            if p.name.endswith(".complete") and p.is_file():
+                try:
+                    entries.append((p.stat().st_mtime, p.name[: -len(".complete")]))
+                except OSError:
+                    continue
+        entries.sort(reverse=True)
+        for _, stale_hash in entries[max_keep:]:
+            if stale_hash == tree_hash:
+                continue
+            (cache_root / f"{stale_hash}.complete").unlink(missing_ok=True)
+            shutil.rmtree(cache_root / stale_hash, ignore_errors=True)
+    except OSError:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_hash: str, bench: str) -> bool:
-    """Hydrate PATH directly from local Prism CAS via APFS CoW `prism-bench materialize --clone`."""
+    """Hydrate PATH directly from local Prism CAS via APFS CoW tree cache or `prism-bench materialize --clone`."""
     try:
         env = _prism_daemon_env()
+        wt_gitdir = _prism_resolve_wt_gitdir(path)
+        common_gitdir: Optional[Path] = None
+        if wt_gitdir is not None:
+            try:
+                raw_common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+                if raw_common:
+                    common_gitdir = Path(raw_common)
+            except GitError:
+                common_gitdir = None
+        indexed = False
         with tempfile.TemporaryDirectory(prefix=".cmux-prism-stage-", dir=str(path.parent)) as stage_parent:
             stage_dir = Path(stage_parent) / "checkout"
-            proc = subprocess.run(
-                [bench, "materialize", str(store), tree_hash, str(stage_dir), "--clone"],
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-            if proc.returncode != 0 or not stage_dir.is_dir():
-                return False
+            if not _prism_apfs_tree_cache_try_clone(store, tree_hash, stage_dir):
+                proc = subprocess.run(
+                    [bench, "materialize", str(store), tree_hash, str(stage_dir), "--clone"],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if proc.returncode != 0 or not stage_dir.is_dir():
+                    return False
+                _prism_apfs_tree_cache_publish(store, tree_hash, stage_dir)
+            indexed = _try_prism_git_index(stage_dir, wt_gitdir, common_gitdir, target_commit, bench, env)
             for name in os.listdir(stage_dir):
                 if name == ".git":
                     continue
                 os.replace(stage_dir / name, path / name)
-        git(path, "read-tree", "HEAD")
-        git(path, "update-index", "--refresh", "-q", check=False)
+        if not indexed:
+            git(path, "read-tree", "HEAD")
+            git(path, "update-index", "--refresh", "-q", check=False)
         return True
     except (OSError, subprocess.SubprocessError, GitError):
         _empty_except_git(path)
         return False
+
+
+def sync_worktree(
+    repo: Path,
+    dest: Path,
+    commit: Optional[str] = None,
+    *,
+    preserve: Optional[List[str]] = None,
+    force: bool = False,
+    store: Optional[Path] = None,
+    prism_bench: Optional[str] = None,
+    no_prism: bool = False,
+    fallback_git: bool = True,
+) -> dict:
+    """Incrementally sync an existing checkout at DEST to COMMIT via `prism-bench workspace --git --sync`.
+
+    Refuses to overwrite modified tracked files unless `force=True`.
+    Preserves untracked build artifacts listed in `preserve`. Falls back cleanly
+    to `git checkout -q --detach` when `fallback_git=True`.
+    """
+    started = time.monotonic()
+    repo = repo.resolve()
+    dest = dest.expanduser().resolve()
+    if not dest.is_dir():
+        raise GitError(f"destination does not exist: {dest}")
+    resolved_ref = resolve_commit(repo, commit)
+    sha = git(repo, "rev-parse", "--verify", f"{resolved_ref}^{{commit}}").strip()
+
+    if not force and (dest / ".git").exists():
+        dirty = git(dest, "status", "--porcelain", "--untracked-files=no", check=False).strip()
+        if dirty:
+            raise GitError(f"refusing to sync dirty worktree {dest} without --force")
+
+    flag = os.environ.get("CMUX_PRISM_WORKTREE", "1").strip().lower()
+    bench = prism_bench or shutil.which("prism-bench")
+    store_dir = store if store is not None else _prism_store_dir()
+    reason: Optional[str] = None
+    if no_prism or flag in _PRISM_DISABLED:
+        reason = "disabled by flag or CMUX_PRISM_WORKTREE=0"
+    elif not bench:
+        reason = "prism-bench not found on PATH"
+
+    if reason is None and bench is not None:
+        env = _prism_daemon_env()
+        env["PRISM_STORE"] = str(store_dir)
+        cmd = [bench, "workspace", str(common_dir(repo)), sha, str(dest), "--git", "--sync"]
+        for p in preserve or ():
+            if p:
+                cmd.extend(["--preserve", p])
+        try:
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=120, check=False)
+            if proc.returncode == 0:
+                return {
+                    "ok": True,
+                    "method": "prism",
+                    "path": str(dest),
+                    "commit": sha,
+                    "seconds": round(time.monotonic() - started, 3),
+                    "fallback_reason": None,
+                }
+            reason = f"prism-bench workspace --sync failed ({proc.returncode}): {proc.stderr.strip()}"
+        except (OSError, subprocess.SubprocessError) as exc:
+            reason = str(exc)
+
+    if not fallback_git:
+        return {
+            "ok": False,
+            "method": "miss",
+            "path": str(dest),
+            "commit": sha,
+            "seconds": round(time.monotonic() - started, 3),
+            "fallback_reason": reason,
+        }
+
+    co = ["checkout", "-q", "--detach"]
+    if force:
+        co.append("--force")
+    co.append(sha)
+    git(dest, *co)
+    return {
+        "ok": True,
+        "method": "git",
+        "path": str(dest),
+        "commit": sha,
+        "seconds": round(time.monotonic() - started, 3),
+        "fallback_reason": reason,
+    }
 
 
 def _prism_warm_commit(
@@ -1603,6 +1877,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_warm.add_argument("--no-gc", action="store_true")
     p_warm.add_argument("--json", action="store_true")
 
+    p_sync = sub.add_parser("sync", help="incrementally sync an existing checkout to COMMIT via prism-bench workspace --git --sync")
+    p_sync.add_argument("path")
+    p_sync.add_argument("commit", nargs="?")
+    p_sync.add_argument("--preserve", action="append", default=[], help="untracked path to preserve across sync (repeatable)")
+    p_sync.add_argument("--force", action="store_true", help="allow syncing even with modified tracked files")
+    p_sync.add_argument("--store", default=None)
+    p_sync.add_argument("--prism-bench", default=None)
+    p_sync.add_argument("--no-prism", action="store_true")
+    p_sync.add_argument("--no-fallback-git", action="store_true")
+    p_sync.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     # A stop (SIGTERM) unwinds like an exception, so each `finally` lets go of a git index
     # lock and removes a half-made clone.
@@ -1667,6 +1952,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                 counts[entry.verdict] = counts.get(entry.verdict, 0) + 1
             print(", ".join(f"{n} {verdict}" for verdict, n in sorted(counts.items())))
         return 0
+    if args.command == "sync":
+        store_opt = Path(args.store).expanduser() if args.store else None
+        rep = sync_worktree(
+            repo,
+            Path(args.path).absolute(),
+            args.commit,
+            preserve=args.preserve,
+            force=args.force,
+            store=store_opt,
+            prism_bench=args.prism_bench,
+            no_prism=args.no_prism,
+            fallback_git=not args.no_fallback_git,
+        )
+        if args.json:
+            print(json.dumps(rep, indent=2))
+        else:
+            print(f"{rep['path']}: synced via {rep['method']} to {rep['commit'][:12]} in {rep['seconds']}s")
+        return 0 if rep["ok"] else 75
     if args.command == "prism-warm":
         bench = args.prism_bench or shutil.which("prism-bench")
         if not bench:

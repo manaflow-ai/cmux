@@ -112,6 +112,26 @@ fn claude_argv_keeps_the_profile_prefix() {
 }
 
 #[test]
+fn claude_one_shot_fails_fast_instead_of_retrying_past_its_deadline() {
+    // 2026-12-26: a gateway answered 502 for Haiku; Claude Code retried it until the
+    // 20 s title deadline, so no chat title was made and no other model was tried.
+    let claude = profile(HarnessKind::ClaudeStdio, &["claude"]);
+    let none = |_: &str| -> Option<String> { None };
+    let (program, prefix) =
+        recipes::program(Recipe::Claude, &claude, &BTreeMap::new(), &none).unwrap();
+    let inv = invocation(Recipe::Claude, program, prefix, Some("haiku"), folders());
+    assert_eq!(
+        inv.env_set,
+        [("CLAUDE_CODE_MAX_RETRIES".to_owned(), recipes::CLAUDE_ONE_SHOT_MAX_RETRIES.to_owned())]
+    );
+    // The chat's retry watchdog (which lifts the retry cap) is never inherited.
+    for name in ["CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS"] {
+        assert!(inv.env_remove.contains(&name.to_owned()), "{name}: {:?}", inv.env_remove);
+    }
+    assert!(!inv.env_remove.contains(&"CLAUDE_CODE_MAX_RETRIES".to_owned()));
+}
+
+#[test]
 fn claude_drops_every_profile_flag() {
     // A profile that pins its own MCP servers, permissions and output format:
     // none of it reaches the one-shot (--mcp-config adds servers, and

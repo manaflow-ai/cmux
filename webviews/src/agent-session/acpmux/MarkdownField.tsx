@@ -22,6 +22,7 @@ import { isImeKeyEvent } from "../../pages/shared/imeKeys";
 import { activeFormats, applyFormat, type MarkdownFormat } from "./markdownFormat";
 import "./markdownField.css";
 import { followScrollEdges } from "./summary/scrollEdges";
+import { clearEchoes, consumeEcho, createEchoRing, pushEcho, type EchoRing } from "./markdownFieldModel";
 import {
   inlineAttachmentNode,
   inlineIds,
@@ -1025,7 +1026,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   const literalNow = useRef(literal);
   // The paste event whose edits are one undo step now (`beginPasteStep`).
   /// The markdown this field reported through `onChange` that the `value` has not come back as yet.
-  const echoes = useRef<string[]>([]);
+  const echoes = useRef<EchoRing | null>(null);
   const pasteStep = useRef<PasteStep>({ event: undefined, timer: undefined });
   // Set when a chip's node went out for its replacement (`removeInline` with `caret`: Edit in Prompt,
   // Keep as .txt): the next insert joins that undo step, so undo restores the chip.
@@ -1761,8 +1762,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 // A value applied from outside comes back unchanged: not a user edit.
                 if (markdown === known.current) return;
                 known.current = markdown;
-                echoes.current.push(markdown);
-                if (echoes.current.length > 64) echoes.current.shift();
+                pushEcho((echoes.current ??= createEchoRing()), markdown);
                 if (!touched.current) {
                   touched.current = true;
                   latest.current.onFirstInput?.();
@@ -1993,16 +1993,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // A value from outside (a send cleared it, the menu wrote a command) replaces the document.
   useLayoutEffect(() => {
     if (value === known.current) {
-      echoes.current.length = 0;
+      if (echoes.current) clearEchoes(echoes.current);
       return;
     }
     // An earlier edit's render arriving after a later one (a paste's text, then its chip in the same task): the value is that edit's echo, not an outside write; writing it back would remove the chip.
-    const echoed = echoes.current.indexOf(value);
-    if (echoed >= 0) {
-      echoes.current.splice(0, echoed + 1);
+    if (echoes.current && consumeEcho(echoes.current, value)) {
       return;
     }
-    echoes.current.length = 0;
+    if (echoes.current) clearEchoes(echoes.current);
     // Before the editor exists the value becomes its default content.
     known.current = value;
     if (editor.current) return setDocument(value);
