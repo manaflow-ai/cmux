@@ -288,13 +288,66 @@ def _source_control_url_identities(dump: dict) -> dict[str, set[str]]:
     return aliases
 
 
-def _referenced_remote_products(dump: dict) -> tuple[dict[str, set[str]], set[str], bool]:
+def _root_allowed_platforms(root_dump: dict, env: dict[str, str] | None = None) -> frozenset[str] | None:
+    """Platforms the root package targets, or None when unconstrained (conservative fallback).
+
+    When CMUX_SWIFTPM_TARGET_LINUX=1, Linux builds only resolve Linux dependencies.
+    Otherwise, if the root manifest declares explicit `platforms` entries (e.g.
+    `Packages/macOS/CmuxNext` declares only `.macOS(.v14)`), return those lowercased
+    platform names so `.when(platforms: [.iOS])` dependencies in shared local packages
+    (such as `CmuxSentryTelemetry`'s static `Sentry` iOS product) are not prefetched.
+    Missing, empty, or unrecognized `platforms` returns None so nothing is ever dropped.
+    """
+    if (env or {}).get("CMUX_SWIFTPM_TARGET_LINUX") == "1":
+        return frozenset({"linux"})
+    platforms = root_dump.get("platforms")
+    if not isinstance(platforms, list) or not platforms:
+        return None
+    names: set[str] = set()
+    for entry in platforms:
+        if not isinstance(entry, dict):
+            return None
+        name = entry.get("platformName")
+        if not isinstance(name, str) or not name.strip():
+            return None
+        names.add(name.strip().lower())
+    return frozenset(names) if names else None
+
+
+def _condition_matches_platforms(condition: object, allowed_platforms: frozenset[str] | None) -> bool:
+    """Whether a SwiftPM TargetDependencyCondition can be active for `allowed_platforms`.
+
+    Fails open (returns True) on absent, empty, or unrecognized condition shapes so no
+    needed binary artifact is ever skipped.
+    """
+    if allowed_platforms is None or condition is None:
+        return True
+    if not isinstance(condition, dict):
+        return True
+    platform_names = condition.get("platformNames")
+    if not isinstance(platform_names, list) or not platform_names:
+        return True
+    cond_set: set[str] = set()
+    for pname in platform_names:
+        if not isinstance(pname, str) or not pname.strip():
+            return True
+        cond_set.add(pname.strip().lower())
+    return bool(cond_set & allowed_platforms)
+
+
+def _referenced_remote_products(
+    dump: dict,
+    *,
+    allowed_platforms: frozenset[str] | None = None,
+) -> tuple[dict[str, set[str]], set[str], bool, set[str]]:
     """Extract remote product references from a dump-package JSON.
 
-    Returns (by_package, by_name, opaque):
+    Returns (by_package, by_name, opaque, platform_filtered_pkgs):
     - by_package: lowercased pin/package identity -> set of referenced product names
     - by_name: unscoped `byName` target dependency names that are not local targets in `dump`
     - opaque: True if any target dependency has an unrecognized shape (caller must fall back to all artifacts)
+    - platform_filtered_pkgs: lowercased pin/package identities whose product dependency was explicitly
+      excluded because its `.when(platforms:)` condition is disjoint from `allowed_platforms`
     """
     local_targets = {
         t["name"]
@@ -304,6 +357,7 @@ def _referenced_remote_products(dump: dict) -> tuple[dict[str, set[str]], set[st
     aliases = _source_control_url_identities(dump)
     by_package: dict[str, set[str]] = {}
     by_name: set[str] = set()
+    platform_filtered_pkgs: set[str] = set()
     opaque = False
     for target in dump.get("targets") or []:
         if not isinstance(target, dict):
@@ -315,12 +369,19 @@ def _referenced_remote_products(dump: dict) -> tuple[dict[str, set[str]], set[st
             if "product" in dep:
                 prod = dep["product"]
                 prod_name = pkg_name = None
+                cond = None
                 if isinstance(prod, list) and len(prod) >= 2:
                     prod_name, pkg_name = prod[0], prod[1]
+                    cond = prod[3] if len(prod) >= 4 else None
                 elif isinstance(prod, dict):
                     prod_name, pkg_name = prod.get("name"), prod.get("package")
+                    cond = prod.get("condition")
                 if isinstance(prod_name, str) and prod_name and isinstance(pkg_name, str) and pkg_name:
                     key = pkg_name.lower()
+                    if not _condition_matches_platforms(cond, allowed_platforms):
+                        for target_id in aliases.get(key, {key}):
+                            platform_filtered_pkgs.add(target_id)
+                        continue
                     for target_id in aliases.get(key, {key}):
                         by_package.setdefault(target_id, set()).add(prod_name)
                 else:
@@ -329,15 +390,24 @@ def _referenced_remote_products(dump: dict) -> tuple[dict[str, set[str]], set[st
                 continue
             elif "byName" in dep:
                 bn = dep["byName"]
-                name = bn[0] if isinstance(bn, list) and bn else (bn.get("name") if isinstance(bn, dict) else None)
+                name = None
+                cond = None
+                if isinstance(bn, list) and bn:
+                    name = bn[0]
+                    cond = bn[1] if len(bn) >= 2 else None
+                elif isinstance(bn, dict):
+                    name = bn.get("name")
+                    cond = bn.get("condition")
                 if isinstance(name, str) and name:
+                    if not _condition_matches_platforms(cond, allowed_platforms):
+                        continue
                     if name not in local_targets:
                         by_name.add(name)
                 else:
                     opaque = True
             else:
                 opaque = True
-    return by_package, by_name, opaque
+    return by_package, by_name, opaque, platform_filtered_pkgs
 
 
 def product_binary_artifacts(dump: dict) -> tuple[dict[str, list[tuple[str, str]]], bool]:
@@ -586,7 +656,7 @@ def pin_metadata(location: str, revision: str, store: Path, swift: str = "swift"
         dump = dump_package(Path(scratch), swift)
         found = binary_artifacts(dump)
         prod_map, prod_opaque = product_binary_artifacts(dump)
-        ref_by_pkg, ref_by_name, ref_opaque = _referenced_remote_products(dump)
+        ref_by_pkg, ref_by_name, ref_opaque, _ = _referenced_remote_products(dump)
     meta = {
         "location": location,
         "revision": revision,
@@ -612,11 +682,14 @@ _DEFAULT_PIN_ARTIFACTS = pin_artifacts
 
 
 def _select_pin_artifacts(location: str, meta: dict, referenced_by_pkg: dict[str, set[str]],
-                          referenced_by_name: set[str], fallback_all: bool) -> list[tuple[str, str]]:
+                          referenced_by_name: set[str], fallback_all: bool,
+                          platform_filtered_pkgs: set[str] | None = None) -> list[tuple[str, str]]:
     """Return only the pin's binary artifacts reachable from products referenced by the package graph.
 
     Falls back conservatively to all binary artifacts of the pin whenever product references are
     absent, ambiguous, or missing from the pin's product map, guaranteeing zero false negatives.
+    When every reference to `location` was explicitly filtered out by a disjoint `.when(platforms:)`
+    condition (and `fallback_all` is False), returns [] rather than fetching other platforms' archives.
     """
     all_artifacts = [tuple(item) for item in meta.get("artifacts") or []]
     if fallback_all or not all_artifacts or meta.get("opaque"):
@@ -630,6 +703,8 @@ def _select_pin_artifacts(location: str, meta: dict, referenced_by_pkg: dict[str
         if name in prod_map:
             requested.add(name)
     if not requested:
+        if platform_filtered_pkgs and ident in platform_filtered_pkgs:
+            return []
         return all_artifacts
     selected: dict[str, str] = {}
     for prod_name in requested:
@@ -649,14 +724,19 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
     `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package).
 
     For remote pins that publish multiple binary-target variants (e.g. sentry-cocoa), only binary targets
-    reachable from products actually referenced by the resolved package graph are returned; any unknown
-    dependency shape or unmapped product falls back to all binary targets of the pin."""
+    reachable from products actually referenced by the resolved package graph (and matching the root
+    package's declared platforms when present) are returned; any unknown dependency shape or unmapped
+    product falls back to all binary targets of the pin."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
     problems = problems if problems is not None else []
-    frontier = [root.resolve()]
+    root_resolved = root.resolve()
+    frontier = [root_resolved]
+    merged_env = {**os.environ, **(env or {})}
+    allowed_platforms: frozenset[str] | None = None
     referenced_by_pkg: dict[str, set[str]] = {}
     referenced_by_name: set[str] = set()
+    platform_filtered_pkgs: set[str] = set()
     any_opaque = False
     try:
         resolved = remote_pins(root)
@@ -683,11 +763,16 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
                     warn(f"skipped {path}: {error}")
                     problems.append(str(path))
                     continue
+                if path == root_resolved:
+                    allowed_platforms = _root_allowed_platforms(dump, merged_env)
                 found.update(binary_artifacts(dump))
-                ref_pkg, ref_name, opaque = _referenced_remote_products(dump)
+                ref_pkg, ref_name, opaque, filtered_pkgs = _referenced_remote_products(
+                    dump, allowed_platforms=allowed_platforms
+                )
                 for pkg, prods in ref_pkg.items():
                     referenced_by_pkg.setdefault(pkg, set()).update(prods)
                 referenced_by_name.update(ref_name)
+                platform_filtered_pkgs.update(filtered_pkgs)
                 if opaque:
                     any_opaque = True
                 frontier.extend(local_dependencies(dump, path))
@@ -710,7 +795,10 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
                 found.update(result)
         fallback_all = bool(any_opaque or problems)
         for location, meta in pin_results:
-            found.update(_select_pin_artifacts(location, meta, referenced_by_pkg, referenced_by_name, fallback_all))
+            found.update(_select_pin_artifacts(
+                location, meta, referenced_by_pkg, referenced_by_name, fallback_all,
+                platform_filtered_pkgs=platform_filtered_pkgs,
+            ))
     if visited is not None:
         visited.extend(sorted(seen))
     return sorted(found.items())
@@ -723,7 +811,7 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
 # the top of each visited package (its manifests, Package.resolved, and the pins they decode, such as CmuxNext's
 # app-ffi-pin.json, which names the CCmuxAppFFI zip), the variables the manifests read, and the toolchain.
 # tests/test_ci_swiftpm_prefetch_shared_cache.py holds every manifest in the repository to reading only such files.
-GRAPH_CACHE_VERSION = "3"
+GRAPH_CACHE_VERSION = "4"
 ENV_READ = re.compile(r'environment\[\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\]|getenv\(\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*\)')
 ENV_ANY = re.compile(r"environment\s*\[|getenv\s*\(")
 
@@ -771,6 +859,8 @@ def graph_digest(packages: list[Path], env: dict[str, str], *, base: Path | None
                 if len(literal) != len(ENV_ANY.findall(text)):
                     return None
                 names.update(literal)
+    if env.get("CMUX_SWIFTPM_TARGET_LINUX") == "1":
+        names.add("CMUX_SWIFTPM_TARGET_LINUX")
     for name in sorted(names):
         digest.update(f"\0env {name}={env.get(name)!r}".encode())
     return digest.hexdigest()

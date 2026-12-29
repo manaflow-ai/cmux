@@ -197,6 +197,104 @@ class SwiftpmPrefetchUsedPinBinariesTest(unittest.TestCase):
                 got_opaque = prefetch.graph_artifacts(app, store)
             self.assertEqual(len(got_opaque), 5)
 
+    def test_platform_conditional_dependencies_filtered_by_root_platforms(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            app = root / "App"
+            shared = root / "Shared"
+            store = root / "store"
+            app.mkdir()
+            shared.mkdir()
+            sentry_loc = "https://github.com/getsentry/sentry-cocoa.git"
+            self._write_resolved(app, [(sentry_loc, "a" * 40)])
+
+            shared_dump = {
+                "platforms": [
+                    {"platformName": "ios", "version": "17.0"},
+                    {"platformName": "macos", "version": "14.0"},
+                ],
+                "dependencies": [
+                    {"sourceControl": [{"identity": "sentry-cocoa", "location": {"remote": [{"urlString": sentry_loc}]}}]},
+                ],
+                "targets": [
+                    {
+                        "name": "CmuxSentryReporting",
+                        "type": "regular",
+                        "dependencies": [
+                            {"product": ["Sentry", "sentry-cocoa", None, {"platformNames": ["ios"]}]},
+                            {"product": ["Sentry-Dynamic", "sentry-cocoa", None, {"platformNames": ["macos"]}]},
+                        ],
+                    }
+                ],
+            }
+            sentry_dump = self._make_sentry_pin_dump()
+
+            def run_for_platforms(root_platforms, env=None):
+                app_dump = {
+                    "dependencies": [
+                        {"fileSystem": [{"path": str(shared)}]},
+                        {"sourceControl": [{"identity": "sentry-cocoa", "location": {"remote": [{"urlString": sentry_loc}]}}]},
+                    ],
+                    "targets": [
+                        {
+                            "name": "AppTarget",
+                            "type": "regular",
+                            "dependencies": [
+                                {"product": ["CmuxSentryReporting", "CmuxSentryTelemetry", None, None]},
+                            ],
+                        }
+                    ],
+                }
+                if root_platforms is not None:
+                    app_dump["platforms"] = root_platforms
+
+                def fake_dump(path: Path, swift: str = "swift", env=None):
+                    p = Path(path).resolve()
+                    if p == app.resolve():
+                        return app_dump
+                    if p == shared.resolve():
+                        return shared_dump
+                    return sentry_dump
+
+                with mock.patch.object(prefetch, "dump_package", side_effect=fake_dump), \
+                        mock.patch.object(prefetch, "pin_manifests", return_value=None):
+                    return {url for url, _ in prefetch.graph_artifacts(app, store, env=env)}
+
+            # macOS-only root (CmuxNext): drops iOS-only Sentry.xcframework.zip, keeps Sentry-Dynamic.
+            self.assertEqual(
+                run_for_platforms([{"platformName": "macos", "version": "14.0"}]),
+                {"https://example.invalid/Sentry-Dynamic.xcframework.zip"},
+            )
+            # iOS-only root: drops macOS-only Sentry-Dynamic.xcframework.zip, keeps Sentry.
+            self.assertEqual(
+                run_for_platforms([{"platformName": "ios", "version": "17.0"}]),
+                {"https://example.invalid/Sentry.xcframework.zip"},
+            )
+            # Multi-platform root (CmuxMobileKit: iOS + macOS): keeps both.
+            self.assertEqual(
+                run_for_platforms([
+                    {"platformName": "ios", "version": "18.0"},
+                    {"platformName": "macos", "version": "15.0"},
+                ]),
+                {
+                    "https://example.invalid/Sentry.xcframework.zip",
+                    "https://example.invalid/Sentry-Dynamic.xcframework.zip",
+                },
+            )
+            # Linux build (CMUX_SWIFTPM_TARGET_LINUX=1): drops both Apple-only Sentry archives.
+            self.assertEqual(
+                run_for_platforms([{"platformName": "macos", "version": "14.0"}], env={"CMUX_SWIFTPM_TARGET_LINUX": "1"}),
+                set(),
+            )
+            # Missing platforms declaration: conservative fallback keeps both.
+            self.assertEqual(
+                run_for_platforms(None),
+                {
+                    "https://example.invalid/Sentry.xcframework.zip",
+                    "https://example.invalid/Sentry-Dynamic.xcframework.zip",
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
