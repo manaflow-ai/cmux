@@ -135,8 +135,15 @@ public final class PopupHostView: NSView {
         wantsLayer = true
         card.translatesAutoresizingMaskIntoConstraints = true
         if let surface = card as? OverlaySurfaceView { surface.cornerRadius = PopupStyle.standard.cornerRadius }
+        shadowLayer.actions = [
+            "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+            "opacity": NSNull(), "hidden": NSNull(),
+            "shadowPath": NSNull(), "shadowOpacity": NSNull(), "shadowRadius": NSNull(),
+            "shadowOffset": NSNull(), "mask": NSNull(),
+        ]
         shadowLayer.shadowColor = NSColor.black.cgColor
         applyElevation()
+        shadowCutout.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull()]
         shadowCutout.fillRule = .evenOdd
         shadowLayer.mask = shadowCutout
         layer?.addSublayer(shadowLayer)
@@ -147,9 +154,12 @@ public final class PopupHostView: NSView {
     public required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private func applyElevation() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         shadowLayer.shadowOpacity = Float(elevation?.alpha ?? 0)
         shadowLayer.shadowRadius = elevation?.layerRadius ?? 0
         shadowLayer.shadowOffset = elevation?.layerOffset() ?? .zero
+        CATransaction.commit()
     }
 
     public override func setFrameSize(_ newSize: NSSize) {

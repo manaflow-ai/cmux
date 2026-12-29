@@ -13,13 +13,23 @@ extension PaneOverlayView {
                 hole.frame = layer.bounds
                 layer.mask = hole
                 CATransaction.commit()
-            } else if !(layer.mask is PaneHoleMaskLayer) {
+            } else if !(layer.mask is PaneHoleMaskLayer), layer.mask != nil {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
                 layer.mask = nil
+                CATransaction.commit()
             }
             return
         }
         let existingHole = (layer.mask as? PaneHoleMaskLayer) ?? ((layer.mask as? CAShapeLayer)?.mask as? PaneHoleMaskLayer)
-        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        let mask: CAShapeLayer = (layer.mask as? CAShapeLayer) ?? {
+            let made = CAShapeLayer()
+            made.actions = [
+                "bounds": NSNull(), "position": NSNull(), "frame": NSNull(),
+                "path": NSNull(), "fillRule": NSNull(), "mask": NSNull(),
+            ]
+            return made
+        }()
         // Subtracted, not even-odd: a docked column and a pane in front can overlap.
         let path = rects.reduce(CGPath(rect: bounds, transform: nil)) { $0.subtracting(CGPath(rect: $1, transform: nil)) }
         CATransaction.begin()

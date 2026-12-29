@@ -60,7 +60,11 @@ final class OverlayClipView: NSView {
             onApplyClip?()
             return
         }
-        let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+        let mask: CAShapeLayer = (layer.mask as? CAShapeLayer) ?? {
+            let made = CAShapeLayer()
+            made.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull(), "fillRule": NSNull()]
+            return made
+        }()
         let path = CGMutablePath()
         for rect in rects { path.addRect(rect) }
         if mask.frame != bounds { mask.frame = bounds }
@@ -96,7 +100,10 @@ final class OverlayScrimView: NSView {
         let alpha = performWithTheme { (ThemeContext.active ?? ThemeScope.app.tokens).scrimAlpha }
         let key = AppliedScrimKey(alpha: alpha, scale: scale)
         if appliedScrimKey == key { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha).cgColor
+        CATransaction.commit()
         appliedScrimKey = key
         scrimPaintCount += 1
         onUpdateLayer?()
