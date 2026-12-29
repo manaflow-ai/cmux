@@ -1,6 +1,6 @@
 use super::*;
 use crate::config::Config;
-use crate::store::{MemoryStore, SessionMeta, Store};
+use crate::store::{MemoryStore, SessionMeta, Store, StoreOps};
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -367,6 +367,7 @@ struct StampRacingStore {
     remaining_races: Arc<AtomicUsize>,
 }
 
+impl StoreOps for StampRacingStore {}
 impl Store for StampRacingStore {
     fn list(&self) -> Result<Vec<SessionMeta>> {
         self.inner.list()
