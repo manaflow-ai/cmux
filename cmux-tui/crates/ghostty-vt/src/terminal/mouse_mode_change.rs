@@ -110,7 +110,7 @@ impl MouseModeChangeDetector {
                         self.csi_parameter = self
                             .csi_parameter
                             .saturating_mul(10)
-                            .saturating_add(u16::from(byte - b'0'));
+                            .saturating_add(u16::from(byte.saturating_sub(b'0')));
                         State::Csi
                     }
                     b';' if self.csi_intermediate.is_none() => {
@@ -189,7 +189,7 @@ impl MouseModeChangeDetector {
             return false;
         }
         if matches!(byte, 0x80..=0xbf) {
-            self.utf8_remaining -= 1;
+            self.utf8_remaining = self.utf8_remaining.saturating_sub(1);
             true
         } else {
             self.utf8_remaining = 0;
