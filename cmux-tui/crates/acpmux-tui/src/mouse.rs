@@ -160,21 +160,15 @@ impl App {
     pub(super) fn transcript_inner(&self) -> Rect {
         let col = self.areas.column;
         Rect {
-            x: col.x + 1,
-            y: col.y + 1,
+            x: col.x.saturating_add(1),
+            y: col.y.saturating_add(1),
             width: col.width.saturating_sub(3),
             height: col.height.saturating_sub(1),
         }
     }
     pub(super) fn transcript_cell_lenient(&self, x: u16, y: u16) -> Option<(usize, usize)> {
         let a = self.areas.transcript;
-        if a.width < 4
-            || a.height < 2
-            || x < a.x
-            || x >= a.x + a.width
-            || y < a.y
-            || y >= a.y + a.height
-        {
+        if a.width < 4 || a.height < 2 || x < a.x || x >= a.right() || y < a.y || y >= a.bottom() {
             return None;
         }
         if self.rows_cache.is_empty() {
@@ -183,17 +177,17 @@ impl App {
         let (rect, row) = self
             .transcript_hitboxes
             .iter()
-            .find(|(rect, _)| x >= rect.x && x < rect.x + rect.width && y == rect.y)
+            .find(|(rect, _)| x >= rect.x && x < rect.right() && y == rect.y)
             .copied()?;
         let row_text = self.rows_cache.get(row)?;
-        let col = ((x - rect.x) as usize).min(row_text.chars().count());
+        let col = usize::from(x.saturating_sub(rect.x)).min(row_text.chars().count());
         Some((row, col))
     }
 
     pub(super) fn on_mouse(&mut self, m: MouseEvent) {
         let (x, y) = (m.column, m.row);
         self.hover = Some((x, y));
-        let hit = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        let hit = |r: Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
         let mut over = self.sidebar_rows.iter().any(|(r, _)| hit(*r))
             || self.buttons.iter().any(|(r, _)| hit(*r))
             || self.perm_rows.iter().any(|(r, _)| hit(*r))
@@ -259,7 +253,7 @@ impl App {
             return;
         }
         let a = self.areas.sidebar;
-        if x >= a.x && x < a.x + a.width && y >= a.y && y < a.y + a.height {
+        if x >= a.x && x < a.right() && y >= a.y && y < a.bottom() {
             // Wheel over the sidebar moves the selection like a list.
             self.select_step(if delta > 0 { 1 } else { -1 });
             return;
@@ -268,7 +262,7 @@ impl App {
     }
 
     pub(super) fn press(&mut self, x: u16, y: u16, mods: KeyModifiers) {
-        let hit = |r: Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        let hit = |r: Rect| x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
         self.transcript_anchor = None;
         // Dialog buttons drawn last frame.
         if let Some((_, action)) = self.buttons.iter().find(|(r, _)| hit(*r)).cloned() {
@@ -331,7 +325,7 @@ impl App {
         if let Some((_, idx)) = self
             .sidebar_rows
             .iter()
-            .find(|(r, _)| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+            .find(|(r, _)| x >= r.x && x < r.right() && y >= r.y && y < r.bottom())
             .cloned()
         {
             self.select(idx);
@@ -348,15 +342,18 @@ impl App {
         }
         // Composer click focuses input.
         let comp = self.areas.composer;
-        if x >= comp.x && x < comp.x + comp.width && y >= comp.y && y < comp.y + comp.height {
+        if x >= comp.x && x < comp.right() && y >= comp.y && y < comp.bottom() {
             self.focus = Focus::Input;
-            if y > comp.y && y < comp.y + comp.height - 2 {
+            if y > comp.y && y < comp.bottom().saturating_sub(2) {
                 let width = comp.width.saturating_sub(render::COMPOSER_INDENT + 1) as usize;
-                let row = self.editor().scroll + (y - comp.y - 1) as usize;
+                let row = self
+                    .editor()
+                    .scroll
+                    .saturating_add(usize::from(y.saturating_sub(comp.y).saturating_sub(1)));
                 self.editor_mut().click(
                     width,
                     row,
-                    x.saturating_sub(comp.x + render::COMPOSER_INDENT) as usize,
+                    usize::from(x.saturating_sub(comp.x.saturating_add(render::COMPOSER_INDENT))),
                 );
                 let cur = self.editor().cursor();
                 self.composer_sel = Some((cur, cur));
@@ -388,7 +385,11 @@ impl App {
         {
             let a = self.areas.transcript;
             let exact_row = y > a.y
-                && (self.viewport.get(&id).map(|v| v.offset).unwrap_or(0) + (y - a.y - 1) as usize)
+                && self
+                    .viewport
+                    .get(&id)
+                    .map_or(0, |v| v.offset)
+                    .saturating_add(usize::from(y.saturating_sub(a.y).saturating_sub(1)))
                     == row;
             if exact_row {
                 let screen_row = y.saturating_sub(self.transcript_inner().y) as usize;
@@ -415,7 +416,7 @@ impl App {
                     && lx.abs_diff(x) <= 1
                     && ly == y =>
             {
-                (n % 3) + 1
+                (n % 3).saturating_add(1)
             }
             _ => 1,
         };
@@ -448,8 +449,11 @@ impl App {
             return;
         }
         if let Some((x0, w0)) = self.sidebar_drag {
-            let total = self.areas.sidebar.width + self.areas.transcript.width;
-            let want = (w0 as i32 + x as i32 - x0 as i32).max(16) as u16;
+            let total = self.areas.sidebar.width.saturating_add(self.areas.transcript.width);
+            let want = u16::try_from(
+                (i32::from(w0).saturating_add(i32::from(x)).saturating_sub(i32::from(x0))).max(16),
+            )
+            .unwrap_or(u16::MAX);
             self.sidebar_width = Some(want.min(total.saturating_sub(render::MIN_MAIN_WIDTH)));
             return;
         }
@@ -464,12 +468,15 @@ impl App {
         if let Some((anchor, _)) = self.composer_sel {
             let comp = self.areas.composer;
             let width = comp.width.saturating_sub(render::COMPOSER_INDENT + 1) as usize;
-            let yy = y.clamp(comp.y + 1, (comp.y + comp.height).saturating_sub(3));
-            let row = self.editor().scroll + (yy - comp.y - 1) as usize;
+            let yy = y.clamp(comp.y.saturating_add(1), comp.bottom().saturating_sub(3));
+            let row = self
+                .editor()
+                .scroll
+                .saturating_add(usize::from(yy.saturating_sub(comp.y).saturating_sub(1)));
             self.editor_mut().click(
                 width,
                 row,
-                x.saturating_sub(comp.x + render::COMPOSER_INDENT) as usize,
+                usize::from(x.saturating_sub(comp.x.saturating_add(render::COMPOSER_INDENT))),
             );
             let head = self.editor().cursor();
             self.composer_sel = Some((anchor, head));
@@ -481,8 +488,8 @@ impl App {
         // Dragging past the edges auto-scrolls and extends; the tick keeps
         // scrolling while the pointer stays outside.
         let a = self.areas.transcript;
-        let inner_top = a.y + 1;
-        let inner_bottom = a.y + a.height;
+        let inner_top = a.y.saturating_add(1);
+        let inner_bottom = a.bottom();
         self.drag_autoscroll = if y < inner_top {
             Some(-1)
         } else if y >= inner_bottom {
@@ -517,10 +524,12 @@ impl App {
             self.drag_autoscroll = None;
             return;
         }
-        self.with_viewport(|v| v.scroll_by(d * 2));
+        self.with_viewport(|v| v.scroll_by(d.saturating_mul(2)));
         let a = self.areas.transcript;
-        let y = if d < 0 { a.y + 1 } else { a.y + a.height - 1 };
-        let Some((row, col)) = self.transcript_cell_lenient(a.x + 1, y) else { return };
+        let y = if d < 0 { a.y.saturating_add(1) } else { a.bottom().saturating_sub(1) };
+        let Some((row, col)) = self.transcript_cell_lenient(a.x.saturating_add(1), y) else {
+            return;
+        };
         let line = self.rows_cache.get(row).cloned().unwrap_or_default();
         if let Some(sel) = self.selection.as_mut() {
             sel.head = match sel.mode {
@@ -538,7 +547,8 @@ impl App {
         if let Some((a, b)) = self.composer_sel.take() {
             let (a, b) = (a.min(b), a.max(b));
             if a < b {
-                let text: String = self.editor().text().chars().skip(a).take(b - a).collect();
+                let text: String =
+                    self.editor().text().chars().skip(a).take(b.saturating_sub(a)).collect();
                 self.copy_to_clipboard(&text);
             }
             return;

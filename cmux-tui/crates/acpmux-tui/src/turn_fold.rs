@@ -16,11 +16,11 @@ use acpmux::transcript::{Item, Transcript};
 /// completed yet, so it supersedes nothing while it runs.
 pub(crate) fn superseded_error(t: &Transcript, i: usize) -> bool {
     let prompt = |x: &Item| matches!(x, Item::User { queued: false, steer: false, .. });
-    let mut at = i + 1;
+    let mut at = i.saturating_add(1);
     while let Some(off) = t.items.get(at..).and_then(|rest| rest.iter().position(prompt)) {
-        let start = at + off + 1;
+        let start = at.saturating_add(off).saturating_add(1);
         let rest = t.items.get(start..).unwrap_or_default();
-        let end = rest.iter().position(prompt).map_or(t.items.len(), |p| start + p);
+        let end = rest.iter().position(prompt).map_or(t.items.len(), |p| start.saturating_add(p));
         let live = end == t.items.len() && t.status == "running";
         let turn = t.items.get(start..end).unwrap_or_default();
         if !live
@@ -96,23 +96,23 @@ fn sentences(text: &str) -> Vec<String> {
         if matches!(ch, '.' | '!' | '?') {
             // An ellipsis ("...") is one stop.
             let mut j = i;
-            while ch == '.' && chars.get(j + 1) == Some(&'.') {
-                j += 1;
+            while ch == '.' && chars.get(j.saturating_add(1)) == Some(&'.') {
+                j = j.saturating_add(1);
             }
-            if chars.get(j + 1).is_none_or(|c| c.is_whitespace()) {
+            if chars.get(j.saturating_add(1)).is_none_or(|c| c.is_whitespace()) {
                 out.push(std::mem::take(&mut cur));
-                i = j + 1;
+                i = j.saturating_add(1);
                 while chars.get(i).is_some_and(|c| c.is_whitespace()) {
-                    i += 1;
+                    i = i.saturating_add(1);
                 }
                 continue;
             }
             cur.extend(chars.get(i..=j).unwrap_or_default());
-            i = j + 1;
+            i = j.saturating_add(1);
             continue;
         }
         cur.push(ch);
-        i += 1;
+        i = i.saturating_add(1);
     }
     out.push(cur);
     out.into_iter().filter(|s| !s.trim().is_empty()).collect()
@@ -184,7 +184,7 @@ fn action_len(lower: &str) -> Option<usize> {
         if let Some(rest) = lower.strip_prefix(lead) {
             for a in ACTIONS {
                 if rest.starts_with(a) && word_end(rest, a.len()) {
-                    return Some(lead.len() + a.len());
+                    return Some(lead.len().saturating_add(a.len()));
                 }
             }
         }
@@ -193,7 +193,7 @@ fn action_len(lower: &str) -> Option<usize> {
         if let Some(rest) = lower.strip_prefix(lead) {
             for g in GERUNDS {
                 if rest.starts_with(g) && word_end(rest, g.len()) {
-                    return Some(lead.len() + g.len());
+                    return Some(lead.len().saturating_add(g.len()));
                 }
             }
         }

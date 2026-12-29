@@ -28,6 +28,11 @@ fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+#[inline]
+fn char_width(c: char) -> usize {
+    if (' '..='~').contains(&c) { 1 } else { c.width().unwrap_or(0) }
+}
+
 impl Editor {
     pub fn text(&self) -> String {
         self.chars.iter().collect()
@@ -94,14 +99,16 @@ impl Editor {
     pub fn insert(&mut self, c: char) {
         self.snapshot_coalesced(c == '\n' || c == ' ');
         self.chars.insert(self.cursor, c);
-        self.cursor += 1;
+        self.cursor = self.cursor.saturating_add(1);
         self.sticky_col = None;
         self.browsing = None;
     }
     /// Snapshot only at word boundaries so undo removes a word, not a char.
     fn snapshot_coalesced(&mut self, boundary: bool) {
-        let last_is_boundary =
-            self.cursor > 0 && matches!(self.chars.get(self.cursor - 1), Some(' ') | Some('\n'));
+        let last_is_boundary = self
+            .cursor
+            .checked_sub(1)
+            .is_some_and(|p| matches!(self.chars.get(p), Some(' ') | Some('\n')));
         if boundary || last_is_boundary || self.undo.is_empty() {
             self.snapshot();
         }
@@ -112,7 +119,7 @@ impl Editor {
         let chars: Vec<char> = s.chars().collect();
         let len = chars.len();
         self.chars.splice(self.cursor..self.cursor, chars);
-        self.cursor += len;
+        self.cursor = self.cursor.saturating_add(len);
         self.sticky_col = None;
         self.browsing = None;
     }
@@ -124,7 +131,7 @@ impl Editor {
     pub fn backspace(&mut self) {
         if self.cursor > 0 {
             self.snapshot_coalesced(false);
-            self.cursor -= 1;
+            self.cursor = self.cursor.saturating_sub(1);
             self.chars.remove(self.cursor);
         }
         self.sticky_col = None;
@@ -175,35 +182,44 @@ impl Editor {
 
     fn line_start(&self, pos: usize) -> usize {
         let mut p = pos.min(self.chars.len());
-        while p > 0 && self.chars.get(p - 1).is_some_and(|c| *c != '\n') {
-            p -= 1;
+        while let Some(prev) = p.checked_sub(1) {
+            if self.chars.get(prev).is_none_or(|c| *c == '\n') {
+                break;
+            }
+            p = prev;
         }
         p
     }
     fn line_end(&self, pos: usize) -> usize {
         let mut p = pos.min(self.chars.len());
         while self.chars.get(p).is_some_and(|c| *c != '\n') {
-            p += 1;
+            p = p.saturating_add(1);
         }
         p
     }
     fn word_start_before(&self, pos: usize) -> usize {
         let mut p = pos.min(self.chars.len());
-        while p > 0 && self.chars.get(p - 1).is_some_and(|c| !is_word(*c)) {
-            p -= 1;
+        while let Some(prev) = p.checked_sub(1) {
+            if self.chars.get(prev).is_none_or(|c| is_word(*c)) {
+                break;
+            }
+            p = prev;
         }
-        while p > 0 && self.chars.get(p - 1).is_some_and(|c| is_word(*c)) {
-            p -= 1;
+        while let Some(prev) = p.checked_sub(1) {
+            if self.chars.get(prev).is_none_or(|c| !is_word(*c)) {
+                break;
+            }
+            p = prev;
         }
         p
     }
     fn word_end_after(&self, pos: usize) -> usize {
         let mut p = pos.min(self.chars.len());
         while self.chars.get(p).is_some_and(|c| !is_word(*c)) {
-            p += 1;
+            p = p.saturating_add(1);
         }
         while self.chars.get(p).is_some_and(|c| is_word(*c)) {
-            p += 1;
+            p = p.saturating_add(1);
         }
         p
     }
@@ -212,7 +228,7 @@ impl Editor {
         self.sticky_col = None;
     }
     pub fn right(&mut self) {
-        self.cursor = (self.cursor + 1).min(self.chars.len());
+        self.cursor = self.cursor.saturating_add(1).min(self.chars.len());
         self.sticky_col = None;
     }
     pub fn word_left(&mut self) {
@@ -241,7 +257,7 @@ impl Editor {
     }
 
     fn col(&self, pos: usize) -> usize {
-        pos - self.line_start(pos)
+        pos.saturating_sub(self.line_start(pos))
     }
     /// Up across logical lines; at the first line, recall older history.
     pub fn up(&mut self) {
@@ -251,9 +267,9 @@ impl Editor {
             return;
         }
         let col = self.sticky_col.unwrap_or_else(|| self.col(self.cursor));
-        let prev_end = ls - 1;
+        let prev_end = ls.saturating_sub(1);
         let prev_start = self.line_start(prev_end);
-        self.cursor = (prev_start + col).min(prev_end);
+        self.cursor = prev_start.saturating_add(col).min(prev_end);
         self.sticky_col = Some(col);
     }
     /// Down across logical lines; at the last line, recall newer history.
@@ -264,9 +280,9 @@ impl Editor {
             return;
         }
         let col = self.sticky_col.unwrap_or_else(|| self.col(self.cursor));
-        let next_start = le + 1;
+        let next_start = le.saturating_add(1);
         let next_end = self.line_end(next_start);
-        self.cursor = (next_start + col).min(next_end);
+        self.cursor = next_start.saturating_add(col).min(next_end);
         self.sticky_col = Some(col);
     }
 
@@ -278,7 +294,7 @@ impl Editor {
             Some((i, _)) => i.saturating_sub(1),
             None => {
                 self.browsing = Some((self.history.len(), self.chars.clone()));
-                self.history.len() - 1
+                self.history.len().saturating_sub(1)
             }
         };
         if let Some((i, _)) = self.browsing.as_mut() {
@@ -290,13 +306,14 @@ impl Editor {
     }
     fn history_newer(&mut self) {
         let Some((i, draft)) = self.browsing.clone() else { return };
-        if i + 1 >= self.history.len() {
+        let next = i.saturating_add(1);
+        if next >= self.history.len() {
             self.chars = draft;
             self.cursor = self.chars.len();
             self.browsing = None;
         } else {
-            self.browsing = Some((i + 1, draft));
-            let Some(entry) = self.history.get(i + 1) else { return };
+            self.browsing = Some((next, draft));
+            let Some(entry) = self.history.get(next) else { return };
             self.chars = entry.chars().collect();
             self.cursor = self.chars.len();
         }
@@ -321,22 +338,83 @@ impl Editor {
     /// (start_char, end_char) and the (row, col) of the cursor.
     pub fn layout(&self, width: usize) -> (Vec<(usize, usize)>, (usize, usize)) {
         let width = width.max(1);
-        let mut rows: Vec<(usize, usize)> = Vec::new();
-        let mut cursor_rc = (0, 0);
-        let mut row_start = 0;
-        let mut col = 0;
+        let len = self.chars.len();
+        let est = len.checked_div(width).unwrap_or(0).saturating_add(2);
+        let mut rows: Vec<(usize, usize)> = Vec::with_capacity(est);
+        let mut cursor_rc = (0usize, 0usize);
+        let mut row_start = 0usize;
+        let mut col = 0usize;
+        // Fast path when every character is printable ASCII or newline (width is always 1):
+        // jump straight to newlines or width chunks in O(lines) instead of per-char checks.
+        if self.chars.iter().all(|&c| c == '\n' || (' '..='~').contains(&c)) {
+            let mut pos = 0usize;
+            while pos < len {
+                let tail = self.chars.get(pos..).unwrap_or_default();
+                let nl_rel = tail.iter().position(|&c| c == '\n');
+                let seg_len = nl_rel.unwrap_or(tail.len());
+                let seg_end = pos.saturating_add(seg_len);
+                let mut cur = pos;
+                while seg_end.saturating_sub(cur) > width {
+                    let next = cur.saturating_add(width);
+                    if self.cursor >= cur && self.cursor < next {
+                        cursor_rc = (rows.len(), self.cursor.saturating_sub(cur));
+                    }
+                    rows.push((cur, next));
+                    cur = next;
+                }
+                let rem = seg_end.saturating_sub(cur);
+                if nl_rel.is_some() {
+                    if self.cursor >= cur && self.cursor <= seg_end {
+                        let ccol = self.cursor.saturating_sub(cur);
+                        if ccol == width {
+                            rows.push((cur, seg_end));
+                            cursor_rc = (rows.len(), 0);
+                            rows.push((seg_end, seg_end));
+                            pos = seg_end.saturating_add(1);
+                            row_start = pos;
+                            col = 0;
+                            continue;
+                        }
+                        cursor_rc = (rows.len(), ccol);
+                    }
+                    rows.push((cur, seg_end));
+                    pos = seg_end.saturating_add(1);
+                    row_start = pos;
+                    col = 0;
+                } else {
+                    if self.cursor >= cur && self.cursor <= seg_end {
+                        cursor_rc = (rows.len(), self.cursor.saturating_sub(cur));
+                    }
+                    row_start = cur;
+                    col = rem;
+                    pos = seg_end;
+                }
+            }
+            if self.cursor == len && row_start == len {
+                cursor_rc = (rows.len(), 0);
+            }
+            rows.push((row_start, len));
+            if col == width {
+                rows.push((len, len));
+                if self.cursor == len {
+                    cursor_rc = (rows.len().saturating_sub(1), 0);
+                }
+            }
+            cursor_rc.1 = cursor_rc.1.min(width.saturating_sub(1));
+            return (rows, cursor_rc);
+        }
         for (i, &c) in self.chars.iter().enumerate() {
             if i == self.cursor {
                 cursor_rc = (rows.len(), col);
             }
             if c == '\n' {
                 rows.push((row_start, i));
-                row_start = i + 1;
+                row_start = i.saturating_add(1);
                 col = 0;
                 continue;
             }
-            let w = c.width().unwrap_or(0);
-            if col + w > width {
+            let w = char_width(c);
+            if col.saturating_add(w) > width {
                 rows.push((row_start, i));
                 row_start = i;
                 col = 0;
@@ -344,21 +422,21 @@ impl Editor {
                     cursor_rc = (rows.len(), 0);
                 }
             }
-            col += w;
+            col = col.saturating_add(w);
         }
-        if self.cursor == self.chars.len() {
+        if self.cursor == len {
             cursor_rc = (rows.len(), col);
         }
-        rows.push((row_start, self.chars.len()));
+        rows.push((row_start, len));
         // At an exact soft-wrap boundary the insertion cursor owns the
         // first cell of the next row, never the box border / scrollbar.
         if col == width {
-            rows.push((self.chars.len(), self.chars.len()));
-            if self.cursor == self.chars.len() {
-                cursor_rc = (rows.len() - 1, 0);
+            rows.push((len, len));
+            if self.cursor == len {
+                cursor_rc = (rows.len().saturating_sub(1), 0);
             }
         }
-        cursor_rc.1 = cursor_rc.1.min(width - 1);
+        cursor_rc.1 = cursor_rc.1.min(width.saturating_sub(1));
         (rows, cursor_rc)
     }
 
@@ -366,9 +444,46 @@ impl Editor {
         self.chars.get(row.0..row.1).unwrap_or_default().iter().collect()
     }
 
-    /// Number of wrapped rows at `width`, for sizing the composer.
+    /// Number of wrapped rows at `width`, for sizing the composer (zero heap allocations).
     pub fn rows_at(&self, width: usize) -> usize {
-        self.layout(width).0.len()
+        let width = width.max(1);
+        if self.chars.iter().all(|&c| c == '\n' || (' '..='~').contains(&c)) {
+            let mut rows = 1usize;
+            let mut seg = 0usize;
+            for &c in &self.chars {
+                if c == '\n' {
+                    rows = rows
+                        .saturating_add(seg.saturating_sub(1).checked_div(width).unwrap_or(0))
+                        .saturating_add(1);
+                    seg = 0;
+                } else {
+                    seg = seg.saturating_add(1);
+                }
+            }
+            if seg > 0 {
+                rows = rows.saturating_add(seg.checked_div(width).unwrap_or(0));
+            }
+            return rows;
+        }
+        let mut rows = 1usize;
+        let mut col = 0usize;
+        for &c in &self.chars {
+            if c == '\n' {
+                rows = rows.saturating_add(1);
+                col = 0;
+                continue;
+            }
+            let w = char_width(c);
+            if col.saturating_add(w) > width {
+                rows = rows.saturating_add(1);
+                col = 0;
+            }
+            col = col.saturating_add(w);
+        }
+        if col == width {
+            rows = rows.saturating_add(1);
+        }
+        rows
     }
 
     /// Move the cursor to the character nearest a (row, col) in the layout.
@@ -379,15 +494,15 @@ impl Editor {
             return;
         };
         let mut pos = s;
-        let mut c = 0;
+        let mut c = 0usize;
         while pos < e {
-            let Some(ch) = self.chars.get(pos) else { break };
-            let w = ch.width().unwrap_or(0);
-            if c + w > col {
+            let Some(&ch) = self.chars.get(pos) else { break };
+            let w = char_width(ch);
+            if c.saturating_add(w) > col {
                 break;
             }
-            c += w;
-            pos += 1;
+            c = c.saturating_add(w);
+            pos = pos.saturating_add(1);
         }
         self.cursor = pos;
         self.sticky_col = None;
@@ -433,4 +548,32 @@ pub fn handle_key(ed: &mut Editor, key: KeyEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn rows_at_matches_layout_len_across_ascii_boundaries_and_utf8() {
+        for text in [
+            "",
+            "abc",
+            "abcdefgh",
+            "abcdefgh\n",
+            "abcdefgh\nijklmnop",
+            "hello world\nsecond line with more words to wrap",
+            "wide 日本語 characters wrap cleanly",
+        ] {
+            let mut ed = Editor::default();
+            ed.insert_str(text);
+            for w in [1, 4, 8, 12, 40] {
+                assert_eq!(
+                    ed.rows_at(w),
+                    ed.layout(w).0.len(),
+                    "mismatch for text={text:?} width={w}"
+                );
+            }
+        }
+    }
 }

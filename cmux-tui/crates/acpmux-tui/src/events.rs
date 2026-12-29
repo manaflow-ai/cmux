@@ -66,7 +66,7 @@ impl App {
                         }
                         None => {
                             self.sessions.push(s.clone());
-                            self.move_into_place(self.sessions.len() - 1);
+                            self.move_into_place(self.sessions.len().saturating_sub(1));
                         }
                     }
                     // The bar said a permission was needed: clear it once nobody waits.
@@ -110,13 +110,13 @@ impl App {
                 // to from its own last applied sequence, with one request per
                 // session at most while the recovery is in flight.
                 let ids: Vec<String> = self.attached.iter().cloned().collect();
-                let mut recovering = 0;
+                let mut recovering = 0usize;
                 for id in ids {
                     let Some(after_seq) = self.transcripts.get(&id).map(|t| t.last_seq) else {
                         continue;
                     };
                     if self.recover_after_lag(&id, after_seq) {
-                        recovering += 1;
+                        recovering = recovering.saturating_add(1);
                     }
                 }
                 self.status = if recovering == 0 {
@@ -153,13 +153,13 @@ impl App {
         let now = if selected == at {
             to
         } else if at < selected && selected <= to {
-            selected - 1
+            selected.saturating_sub(1)
         } else if to <= selected && selected < at {
-            selected + 1
+            selected.saturating_add(1)
         } else {
             selected
         };
-        self.selected = now + self.drafts.len();
+        self.selected = now.saturating_add(self.drafts.len());
     }
 
     fn sort_sessions_preserving(&mut self, selected_id: Option<String>) {
@@ -168,7 +168,7 @@ impl App {
             && let Some(i) =
                 self.sessions.iter().position(|s| session_route_id(s).as_ref() == Some(&id))
         {
-            self.selected = i + self.drafts.len();
+            self.selected = i.saturating_add(self.drafts.len());
         }
     }
 
@@ -187,7 +187,7 @@ impl App {
             }
             AppMsg::Attached { id, detail, events, after_seq, has_more, last_seq: _ } => {
                 if let Some(after_seq) = after_seq {
-                    let mut recovered = 0;
+                    let mut recovered = 0usize;
                     let mut next_seq = after_seq;
                     if let Some(t) = self.transcripts.get_mut(&id) {
                         for e in &events {
@@ -196,7 +196,7 @@ impl App {
                                 continue;
                             }
                             t.apply_event(e);
-                            recovered += 1;
+                            recovered = recovered.saturating_add(1);
                         }
                         if let Some(status) = detail.get("status").and_then(Value::as_str) {
                             t.status = status.to_owned();
@@ -205,7 +205,7 @@ impl App {
                     }
                     self.details.insert(id.clone(), detail);
                     let total_recovered = self.recovery_replayed.entry(id.clone()).or_default();
-                    *total_recovered += recovered;
+                    *total_recovered = total_recovered.saturating_add(recovered);
                     if has_more {
                         let page = self.recovery_pages.get(&id).copied().unwrap_or(1);
                         if recovered == 0 || next_seq <= after_seq {
@@ -225,7 +225,7 @@ impl App {
                                 "recovery stopped after {page} pages at seq {next_seq}; {total} events recovered from seq {start}, more remain"
                             );
                         } else {
-                            self.recovery_pages.insert(id.clone(), page + 1);
+                            self.recovery_pages.insert(id.clone(), page.saturating_add(1));
                             self.status = format!(
                                 "recovering session after seq {next_seq} (page {page}/{})…",
                                 super::MAX_RECOVERY_PAGES
