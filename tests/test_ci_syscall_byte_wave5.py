@@ -741,6 +741,68 @@ class MigratedHttpPoolTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(posted_kit, [101, 102])
 
+    def test_stable_next_and_nightly_golden_parallel(self) -> None:
+        from types import SimpleNamespace
+
+        sn = _load_script("stable_next_w141", "stable_next.py")
+        ng = _load_script("nightly_golden_w141", "nightly_golden.py")
+
+        # 1. stable_next: 3-way check_publication + 2-way crash_delta.
+        pub_barrier = threading.Barrier(3, timeout=5.0)
+        store = {
+            "nightly-next/next/pulled.json": b"[]",
+            "nightly-next/stable/pulled.json": b"[]",
+            "nightly-next/next/verdicts/101.json": b'{"build":"101","verdict":"pass"}',
+        }
+
+        def fake_read_live(key: str):
+            pub_barrier.wait()
+            return store.get(key)
+
+        sn.check_publication(SimpleNamespace(read_live=fake_read_live), 101)
+
+        scan_barrier = threading.Barrier(2, timeout=5.0)
+
+        class FakeRatchet:
+            WAIVED = "waived"
+
+            @staticmethod
+            def scan_tree(root: str, _quiet: bool):
+                scan_barrier.wait()
+                return SimpleNamespace(counts={}, waived={}, banned_files={})
+
+            @staticmethod
+            def load_baseline(_path: str):
+                return {}
+
+            @staticmethod
+            def baseline_rows(_data):
+                return {}
+
+        with mock.patch.object(sn, "_ratchet_module", return_value=FakeRatchet):
+            self.assertEqual(sn.crash_delta(Path("/tmp/a"), Path("/tmp/b")), [])
+
+        # 2. nightly_golden.alert overlaps search/issues with last_golden + suspects.
+        alert_barrier = threading.Barrier(2, timeout=5.0)
+        posted: list[tuple] = []
+
+        def fake_last_golden(_repo: str) -> str:
+            alert_barrier.wait()
+            return "9" * 40
+
+        def fake_gh_json(path: str):
+            if path.startswith("search/issues"):
+                alert_barrier.wait()
+                return {"total_count": 0}
+            return {"commits": [{"sha": "2" * 40, "commit": {"message": "fix (#123)"}}]}
+
+        with mock.patch.object(ng, "last_golden", new=fake_last_golden), \
+                mock.patch.object(ng, "gh_json", new=fake_gh_json), \
+                mock.patch.object(ng, "gh_call", side_effect=lambda *a, **k: posted.append(a) or True), \
+                mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(ng.alert("o/r", "2" * 40, "A.swift:1:1: error: x", "nightly", "https://run"), 0)
+        self.assertEqual(len(posted), 1)
+
 
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False

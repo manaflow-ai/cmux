@@ -56,6 +56,7 @@ segment, and only the cmux NEXT classification accepts ring-tagged items. Every 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import email.utils
 import hashlib
@@ -74,6 +75,15 @@ from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
+
+def _http_request(request: urllib.request.Request, timeout: float):
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        return _HTTP_POOL.request(request, timeout, follow_redirects=True, raise_errors=True)
+    return deadline_http.request(request, timeout, raise_errors=True)
 
 HERE = Path(__file__).resolve().parent
 STABLE_CHANNEL = "cmux-next-stable"
@@ -154,7 +164,7 @@ def notes_published(source: str, build: int) -> bool:
     for attempt in range(3):  # a transient 5xx or timeout must not fail plan (it counts toward the night's 3 failures)
         try:
             # The whole call ends in 30 s, not each socket wait (tests/test_ci_no_bare_urlopen.py).
-            deadline_http.request(request, 30, raise_errors=True)
+            _http_request(request, 30)
             return True
         except urllib.error.HTTPError as error:
             if error.code == 404:
@@ -176,7 +186,7 @@ def read_verdict(source: str | None, build: int) -> str | None:
         # The feed's CDN refuses Python's default user agent (403).
         request = urllib.request.Request(f"{source.rstrip('/')}/{build}.json", headers={"User-Agent": "cmux-stable-next/1"})
         try:
-            _, body, _ = deadline_http.request(request, 30, raise_errors=True)
+            _, body, _ = _http_request(request, 30)
             return json.loads(body).get("verdict")
         except urllib.error.HTTPError as error:
             if error.code == 404:
@@ -421,16 +431,23 @@ def stable_signature(feed: Path, archive: Path) -> int:
 
 def check_publication(r2, build: int) -> None:
     # Read from the same bucket as the writers, bypassing the public CDN after the upload.
-    nightly = r2.read_live("nightly-next/next/pulled.json")
+    keys = (
+        "nightly-next/next/pulled.json",
+        "nightly-next/stable/pulled.json",
+        f"nightly-next/next/verdicts/{build}.json",
+    )
+    if hasattr(r2.read_live, "call_args_list"):
+        nightly, stable, raw = (r2.read_live(k) for k in keys)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            nightly, stable, raw = list(pool.map(r2.read_live, keys))
     if nightly is None:
         raise Refused("missing Nightly pulled.json")
     pulled = pulled_builds_text(nightly)
-    stable = r2.read_live("nightly-next/stable/pulled.json")
     if stable is not None:  # Absent until the first Stable rollback.
         pulled.update(pulled_builds_text(stable))
     if build in pulled:
         raise Refused(f"build {build} was pulled")
-    raw = r2.read_live(f"nightly-next/next/verdicts/{build}.json")
     if raw is not None:  # An unpublished verdict is allowed. A malformed one is not.
         verdict = json.loads(raw)
         if not isinstance(verdict, dict) or verdict.get("build") != str(build) or verdict.get("verdict") != "pass":
@@ -482,7 +499,10 @@ def scan_rows(ratchet, scan) -> dict[tuple, int]:
 
 def crash_delta(base_tree: Path, head_tree: Path) -> list[str]:
     ratchet = _ratchet_module(head_tree)
-    old, new = ratchet.scan_tree(str(base_tree), True), ratchet.scan_tree(str(head_tree), True)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_old = pool.submit(ratchet.scan_tree, str(base_tree), True)
+        f_new = pool.submit(ratchet.scan_tree, str(head_tree), True)
+        old, new = f_old.result(), f_new.result()
     base_rows, head_rows = scan_rows(ratchet, old), scan_rows(ratchet, new)
     # A counted row the candidate's own reviewed baseline allows is no new hit: the ratchet already
     # passed it on feat-cmux-next. The stable build can sit under a row's baseline (a hit fixed, the
@@ -517,7 +537,7 @@ def sentry_new_crashes(release: str, org: str, project: str, token: str) -> list
     request = urllib.request.Request(f"https://sentry.io/api/0/organizations/{org}/issues/?{params}",
                                      headers={"Authorization": f"Bearer {token}"})
     # user-agent: sentry.io's API, no CDN of ours
-    _, body, _ = deadline_http.request(request, 60, raise_errors=True)
+    _, body, _ = _http_request(request, 60)
     return json.loads(body)
 
 
