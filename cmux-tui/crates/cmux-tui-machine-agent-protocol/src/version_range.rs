@@ -43,18 +43,17 @@ impl VersionIncompatible {
 
 impl fmt::Display for VersionIncompatible {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ours = if PROTOCOL_MIN == PROTOCOL_MAX {
-            PROTOCOL_MAX.to_string()
-        } else {
-            format!("{PROTOCOL_MIN}..={PROTOCOL_MAX}")
-        };
         write!(
             formatter,
-            "version.incompatible: the peer speaks machine-agent protocol {} and this build {ours}; \
-             {}",
+            "version.incompatible: the peer speaks machine-agent protocol {} and this build ",
             self.theirs,
-            self.action()
-        )
+        )?;
+        if PROTOCOL_MIN == PROTOCOL_MAX {
+            write!(formatter, "{PROTOCOL_MAX}")?;
+        } else {
+            write!(formatter, "{PROTOCOL_MIN}..={PROTOCOL_MAX}")?;
+        }
+        write!(formatter, "; {}", self.action())
     }
 }
 

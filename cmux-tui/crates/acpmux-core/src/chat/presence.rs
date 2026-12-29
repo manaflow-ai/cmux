@@ -76,7 +76,7 @@ impl PresenceStateOp {
                 .or_else(|| op.participants.len().checked_sub(1));
             let Some(index) = index else { break };
             op.participants.remove(index);
-            op.trimmed += 1;
+            op.trimmed = op.trimmed.saturating_add(1);
         }
         Ok(op)
     }
@@ -141,7 +141,7 @@ impl TypingTracker {
         calls.push_back(now);
         let key = (connection, person);
         if on {
-            self.active.insert(key, now + TYPING_EXPIRY);
+            self.active.insert(key, now.checked_add(TYPING_EXPIRY).unwrap_or(now));
         } else {
             self.active.remove(&key);
         }

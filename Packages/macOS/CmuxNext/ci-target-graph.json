@@ -292,7 +292,6 @@
         "CmuxNextPageContract",
         "CmuxNextPages",
         "CmuxNextRemoteFetch",
-        "CmuxNextResources",
         "CmuxNextSettings",
         "CmuxNextWakeups",
         "CmuxNextWindowRules"
@@ -575,7 +574,7 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextPages",
+        "CmuxNextPageContract",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -779,12 +778,10 @@
       "targets": [
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPageContract",
-        "CmuxNextWakeups",
-        "CmuxNextWindowRules"
+        "CmuxNextWakeups"
       ],
       "packages": []
     },
@@ -1879,7 +1876,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHistoryDaemon",
       "targets": [
-        "CmuxNextBrowserCore",
+        "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextHistory",
         "CmuxNextWakeups"
@@ -2228,9 +2225,7 @@
     "CmuxNextLiveCode": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextLiveCode",
-      "targets": [
-        "CmuxNextCompat"
-      ],
+      "targets": [],
       "packages": [
         "CmuxLiveCode"
       ]
@@ -2647,7 +2642,6 @@
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextMobile",
         "CmuxNextRemoteView",
         "CmuxNextWakeups"
       ],
@@ -2780,7 +2774,6 @@
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPageContract",
-        "CmuxNextRemoteBrowser",
         "CmuxNextRemoteView",
         "CmuxNextWakeups"
       ],
@@ -2869,9 +2862,7 @@
     "CmuxNextServerHelper": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextServerHelper",
-      "targets": [
-        "CmuxNextCompat"
-      ],
+      "targets": [],
       "packages": []
     },
     "CmuxNextServerHelperDaemon": {
@@ -3408,10 +3399,10 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWorkspaceNaming",
       "targets": [
         "CmuxNextActions",
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDesignTokens"
+        "CmuxNextDesignTokens",
+        "CmuxNextWakeups"
       ],
       "packages": []
     },

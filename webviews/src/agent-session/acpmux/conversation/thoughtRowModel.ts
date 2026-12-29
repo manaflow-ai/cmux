@@ -53,25 +53,46 @@ export function thoughtName(line: string): string | undefined {
 /// line after it; `gap` says a blank line parted the two.
 export type ThoughtHead = { line: string; title: boolean; rest: string; gap: boolean };
 
+const LEADING_BLANK_LINE_RE = /^\s*\n/;
+const META_SENTENCE_RE = /^[^.!?:]*[.!?:]\s+/;
+
 export function thoughtHead(text: string): ThoughtHead {
-  const lines = text.split("\n");
-  let at = 0;
-  while (at < lines.length && !lines[at]!.trim()) at += 1;
-  const first = lines[at] ?? "";
-  const after = lines.slice(at + 1);
-  const gap = after.length > 0 && !after[0]!.trim();
-  const rest = after
-    .join("\n")
-    .replace(/^\s*\n/, "")
-    .trimEnd();
+  const len = text.length;
+  let lineStart = 0;
+  let first = "";
+  let afterStart = len + 1;
+  while (lineStart <= len) {
+    const nl = text.indexOf("\n", lineStart);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = text.slice(lineStart, lineEnd);
+    if (line.trim()) {
+      first = line;
+      afterStart = nl < 0 ? len + 1 : nl + 1;
+      break;
+    }
+    if (nl < 0) break;
+    lineStart = nl + 1;
+  }
+  let gap = false;
+  let rest = "";
+  if (afterStart <= len) {
+    const nextNl = text.indexOf("\n", afterStart);
+    const nextLine = nextNl < 0 ? text.slice(afterStart) : text.slice(afterStart, nextNl);
+    gap = !nextLine.trim();
+    rest = text.slice(afterStart).replace(LEADING_BLANK_LINE_RE, "").trimEnd();
+  }
   const parts = thoughtParts(first);
   const head = parts[0];
   if (head && "title" in head) {
-    const inlineRest = parts
-      .slice(1)
-      .map((part) => ("title" in part ? part.title : part.text))
-      .join("\n")
-      .trim();
+    let inlineRest = "";
+    if (parts.length > 1) {
+      const trailing: string[] = [];
+      for (let i = 1; i < parts.length; i += 1) {
+        const part = parts[i]!;
+        trailing.push("title" in part ? part.title : part.text);
+      }
+      inlineRest = trailing.join("\n").trim();
+    }
     const combinedRest = inlineRest && rest ? `${inlineRest}\n${gap ? "\n" : ""}${rest}` : inlineRest || rest;
     return {
       line: unmeta(head.title),
@@ -95,6 +116,6 @@ export function unmeta(line: string): string {
   if (!META_LEAD.test(line)) return line;
   const quoted = META_QUOTE.exec(line)?.[1]?.trim();
   if (quoted) return quoted;
-  const next = line.replace(/^[^.!?:]*[.!?:]\s+/, "").trim();
+  const next = line.replace(META_SENTENCE_RE, "").trim();
   return next && next !== line ? next : line;
 }

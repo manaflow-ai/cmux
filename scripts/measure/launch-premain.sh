@@ -70,6 +70,10 @@
 # The LP root line names which root commands sudo allows without a password (sudo -n -l per command: purge for arm d,
 # fs_usage for the fs_usage record, sample for arm f), so a host whose sudoers allow only /usr/sbin/purge says so.
 set -uo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 
 # console CMD...: CMD in the console user's GUI session, as the app the probe opens runs (console-session.sh).
 console() { GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh "$@"; }
@@ -155,7 +159,11 @@ fetch_dmg() {
   else
     [[ "$dmg" == https://* ]] || { echo "LP no nightly DMG in the feed"; return 3; }
     echo "LP dmg $dmg"
-    curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-premain/1 -o "$file" "$dmg" || { echo "LP download failed"; return 3; }
+    if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+      measure_download_nightly_dmg "$dmg" "$file" cmux-launch-premain/1 "LP" || { echo "LP download failed"; return 3; }
+    else
+      curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-launch-premain/1 -o "$file" "$dmg" || { echo "LP download failed"; return 3; }
+    fi
   fi
 }
 

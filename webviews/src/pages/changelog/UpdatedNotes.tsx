@@ -29,6 +29,7 @@
 // holding the keyboard focus stays drawn wherever the card is scrolled, so the focus stays on it.
 import { flushSync } from "react-dom";
 import { observeElementResize, observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -357,33 +358,61 @@ function WindowedRows({
     const element = ul.current;
     const box = scroller();
     if (!element || !box) return undefined;
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastTop = -1;
     let lastGap = -1;
     const read = () => {
       if (box.clientHeight <= 0) return undefined;
       const top = Math.round(element.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop);
-      const gap = Number.parseFloat(element.ownerDocument.defaultView?.getComputedStyle(element).rowGap ?? "") || 0;
+      const gap = Number.parseFloat(doc.defaultView?.getComputedStyle(element).rowGap ?? "") || 0;
       return { top, gap };
     };
-    const initial = read();
-    if (initial) {
-      lastTop = initial.top;
-      lastGap = initial.gap;
-      setPlace((was) => (was.top === initial.top && was.gap === initial.gap ? was : initial));
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = read();
+      if (initial) {
+        lastTop = initial.top;
+        lastGap = initial.gap;
+        setPlace((was) => (was.top === initial.top && was.gap === initial.gap ? was : initial));
+      }
     }
     let observing = false;
     const stop = observeElementResize(element.closest(".wn-notes-list") ?? element, () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       const next = read();
       if (!next || (next.top === lastTop && next.gap === lastGap)) return;
       const commit = () => {
+        if (!active) return;
         lastTop = next.top;
         lastGap = next.gap;
         setPlace((was) => (was.top === next.top && was.gap === next.gap ? was : next));
       };
       return observing ? () => flushSync(commit) : commit;
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active || hidden || !pending) return;
+      pending = false;
+      const next = read();
+      if (!next || (next.top === lastTop && next.gap === lastGap)) return;
+      flushSync(() => {
+        lastTop = next.top;
+        lastGap = next.gap;
+        setPlace((was) => (was.top === next.top && was.gap === next.gap ? was : next));
+      });
+    }, doc);
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
   }, [scroller]);
   // The row holding the keyboard focus, kept drawn: scrolled away, it would unmount and drop the
   // focus to the page.
@@ -515,7 +544,10 @@ function useRowsBelow(
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return undefined;
-    const view = element.ownerDocument.defaultView;
+    const doc = element.ownerDocument;
+    const view = doc.defaultView;
+    let active = true;
+    let pending = false;
     let rows: HTMLElement[] = [];
     let frame = 0;
     let lastBelow: number | undefined;
@@ -541,7 +573,7 @@ function useRowsBelow(
       return rows.length - low;
     };
     const applyBelow = (next: number | undefined, sync: boolean) => {
-      if (next === undefined || next === lastBelow) return;
+      if (!active || next === undefined || next === lastBelow) return;
       lastBelow = next;
       const commit = () => setBelow((prev) => (prev === next ? prev : next));
       if (sync) flushSync(commit);
@@ -549,18 +581,33 @@ function useRowsBelow(
     };
     const recount = () => {
       frame = 0;
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       applyBelow(readBelow(), false);
     };
     const schedule = () => {
+      if (!active) return;
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
       if (frame) return;
       if (view?.requestAnimationFrame) frame = view.requestAnimationFrame(recount);
       else recount();
     };
     // A look's rows change only with a resize (a digest area opening, a chip chosen).
     const resized = (): (() => void) | undefined => {
+      if (!active) return undefined;
       if (frame) {
         view?.cancelAnimationFrame(frame);
         frame = 0;
+      }
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
       }
       if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
       const next = readBelow();
@@ -568,12 +615,33 @@ function useRowsBelow(
       const useSync = observing;
       return () => applyBelow(next, useSync);
     };
-    if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
-    recount();
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
+      recount();
+    }
     element.addEventListener("scroll", schedule, { passive: true });
     const stopResize = observeElementsResize([element, element.querySelector(".wn-notes-list")], resized);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) {
+        if (frame) {
+          view?.cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+        return;
+      }
+      if (!pending) return;
+      pending = false;
+      if (counters.size === 0) rows = [...element.querySelectorAll<HTMLElement>(".wn-notes-row")];
+      applyBelow(readBelow(), true);
+    }, doc);
     observing = true;
     return () => {
+      active = false;
+      stopVisibility();
       element.removeEventListener("scroll", schedule);
       stopResize();
       if (frame) view?.cancelAnimationFrame(frame);

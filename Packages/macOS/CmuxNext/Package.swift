@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 1da26bb68522e44f1851413eefc5969cc75b06f79fdddcf431443ecb9a7b1b5f
+// app-ffi-pin-checksum: df82a4e7fdc7e8a038f032e3aa9369823735bb5b53c9b9d89962d6bcf0fbe468
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -665,7 +665,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextHistoryDaemon",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowserCore",
+                "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextHistory",
                 "CmuxNextWakeups",
@@ -733,7 +733,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPageContract",
                 "CmuxNextPages",
                 "CmuxNextRemoteFetch",
-                "CmuxNextResources",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 "CmuxNextWindowRules",
@@ -1399,12 +1398,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextIcons",
                 "CmuxNextPageContract",
                 "CmuxNextWakeups",
-                "CmuxNextWindowRules",
             ],
             resources: [
                 .process("Resources"),
@@ -1456,10 +1453,10 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextWorkspaceNaming",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextActions",
-                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDaemon",
                 "CmuxNextDesignTokens",
+                "CmuxNextWakeups",
             ],
             resources: [.process("Resources/WorkspaceNaming.xcstrings")],
             swiftSettings: uiSwiftSettings
@@ -2027,7 +2024,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextIcons",
                 "CmuxNextPageContract",
-                "CmuxNextRemoteBrowser",
                 "CmuxNextRemoteView",
                 "CmuxNextWakeups",
                 .product(name: "CmuxVNC", package: "CmuxVNC"),
@@ -2159,7 +2155,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextDesign",
-                "CmuxNextMobile",
                 "CmuxNextRemoteView",
                 "CmuxNextWakeups",
             ],
@@ -2196,7 +2191,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         // protocol, the fixed allowlist of fixes and the same-team listener. No UI.
         .target(
             name: "CmuxNextServerHelper",
-            dependencies: ["CmuxNextCompat"],
+            dependencies: [],
             swiftSettings: daemonSwiftSettings
         ),
         // The helper executable. The app bundle does not link it: the Xcode phase
@@ -2275,7 +2270,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextLiveCode",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextCompat",
                 .product(name: "CmuxLiveCode", package: "CmuxLiveCode"),
             ],
             swiftSettings: uiSwiftSettings
@@ -2291,7 +2285,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextControl",
                 "CmuxNextDaemon",
-                "CmuxNextPages",
+                "CmuxNextPageContract",
                 "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],

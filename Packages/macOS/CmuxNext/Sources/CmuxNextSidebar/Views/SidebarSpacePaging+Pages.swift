@@ -67,10 +67,12 @@ extension SidebarSpacePaging {
 
     /// The view's layers as drawn now, in the window's color space. `CALayer.render(in:)` draws in y-up space, so
     /// a flipped layer tree (the sidebar's) is drawn through a flip.
+    private nonisolated static let fallbackSRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func picture(of view: NSView, in window: NSWindow) -> CGImage? {
         guard let layer = view.layer, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
         let size = view.bounds.size, scale = window.backingScaleFactor
-        let space = window.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)
+        let space = window.colorSpace?.cgColorSpace ?? fallbackSRGBSpace
         guard let space, let context = CGContext(data: nil, width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)),
                                                  bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useStableCallback } from "../../agent-session/acpmux/stableCallback";
 import { whenPageShown } from "../shared/paintGate";
 import { searchTextPreparation } from "./search";
@@ -58,7 +59,10 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
   useEffect(() => {
     const view = globalThis.window;
     if (!view) return;
+    const doc = view.document;
     let cancel: () => void = () => {};
+    let resume: (() => void) | undefined;
+    let paused = false;
     let open = false;
     let lastLoaded = false;
     let lastRows: SettingsState["rows"] | null = null;
@@ -67,6 +71,8 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
     const end = () => {
       if (open) running -= 1;
       open = false;
+      paused = false;
+      resume = undefined;
     };
 
     const stopPass = () => {
@@ -96,9 +102,19 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
       // After a callback that timed out (a page that is never idle), the slices go on in timer tasks: one
       // slice per idle timeout would take minutes, and a write would start it over.
       const schedule = (delay: number, timer = !idle) => {
+        if (isPageHidden(doc)) {
+          paused = true;
+          cancel = () => {};
+          return;
+        }
+        paused = false;
         if (!timer) {
           const id = view.requestIdleCallback(
             (deadline) => {
+              if (isPageHidden(doc)) {
+                paused = true;
+                return;
+              }
               // A timed-out callback still does one slice.
               let more = step(ROWS_PER_SLICE);
               while (more && !deadline.didTimeout && deadline.timeRemaining() > IDLE_RESERVE_MS)
@@ -114,6 +130,10 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
           cancel = () => view.cancelIdleCallback(id);
         } else {
           const id = view.setTimeout(() => {
+            if (isPageHidden(doc)) {
+              paused = true;
+              return;
+            }
             if (step(ROWS_PER_SLICE)) schedule(0, true);
             else {
               end();
@@ -123,13 +143,27 @@ export function usePreparedSearch(store: SettingsStore, devBuild: boolean, onPre
           cancel = () => view.clearTimeout(id);
         }
       };
+      resume = () => schedule(0);
       schedule(preparedSearchOptions.restMs);
     };
+
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!open) return;
+      if (hidden) {
+        cancel();
+        cancel = () => {};
+        paused = true;
+      } else if (paused) {
+        paused = false;
+        resume?.();
+      }
+    }, doc);
 
     startPass(store.getSnapshot());
     const unsubscribe = store.subscribe(() => startPass(store.getSnapshot()));
     return () => {
       unsubscribe();
+      stopVisibility();
       stopPass();
     };
   }, [store, devBuild, activeLocale, prepared]);

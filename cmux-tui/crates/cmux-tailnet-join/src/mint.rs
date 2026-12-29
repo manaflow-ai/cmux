@@ -53,10 +53,12 @@ pub struct MintError(pub String);
 
 /// The client id in `tskey-client-<id>-<secret>`.
 pub fn oauth_client_id(client_secret: &Secret) -> Result<String, MintError> {
-    let parts: Vec<&str> = client_secret.expose().split('-').collect();
-    match parts.as_slice() {
-        ["tskey", "client", id, secret, ..] if !id.is_empty() && !secret.is_empty() => {
-            Ok((*id).to_owned())
+    let mut parts = client_secret.expose().split('-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some("tskey"), Some("client"), Some(id), Some(secret))
+            if !id.is_empty() && !secret.is_empty() =>
+        {
+            Ok(id.to_owned())
         }
         _ => Err(MintError("an OAuth client secret looks like tskey-client-ID-SECRET".to_owned())),
     }
@@ -127,7 +129,7 @@ pub fn headscale_key_call(
             "user": user,
             "reusable": false,
             "ephemeral": spec.ephemeral,
-            "expiration": rfc3339(now_unix + KEY_TTL_SECS),
+            "expiration": rfc3339(now_unix.saturating_add(KEY_TTL_SECS)),
             "aclTags": spec.tags,
         })),
     }
@@ -182,13 +184,131 @@ pub fn check_source(
 }
 
 fn field(body: &str, path: &[&str], what: &str) -> Result<Secret, MintError> {
-    let value: Value =
-        serde_json::from_str(body).map_err(|_| MintError(format!("{what} is not JSON")))?;
-    let found = path.iter().try_fold(&value, |v, k| v.get(k)).and_then(Value::as_str);
-    match found {
+    struct PathExtract<'a> {
+        path: &'a [&'a str],
+    }
+
+    impl<'de> serde::de::DeserializeSeed<'de> for PathExtract<'_> {
+        type Value = Option<String>;
+
+        fn deserialize<D: serde::Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            struct PathVisitor<'a>(&'a [&'a str]);
+
+            impl<'de> serde::de::Visitor<'de> for PathVisitor<'_> {
+                type Value = Option<String>;
+
+                fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    f.write_str("any JSON value")
+                }
+
+                fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                    Ok(if self.0.is_empty() { Some(v.to_owned()) } else { None })
+                }
+
+                fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                    Ok(if self.0.is_empty() { Some(v) } else { None })
+                }
+
+                fn visit_map<A: serde::de::MapAccess<'de>>(
+                    self,
+                    mut map: A,
+                ) -> Result<Self::Value, A::Error> {
+                    struct KeyMatch<'a>(&'a str);
+
+                    impl<'de> serde::de::DeserializeSeed<'de> for KeyMatch<'_> {
+                        type Value = bool;
+
+                        fn deserialize<D: serde::Deserializer<'de>>(
+                            self,
+                            deserializer: D,
+                        ) -> Result<Self::Value, D::Error> {
+                            struct KeyVisitor<'a>(&'a str);
+                            impl serde::de::Visitor<'_> for KeyVisitor<'_> {
+                                type Value = bool;
+                                fn expecting(
+                                    &self,
+                                    f: &mut std::fmt::Formatter<'_>,
+                                ) -> std::fmt::Result {
+                                    f.write_str("object key")
+                                }
+                                fn visit_str<E: serde::de::Error>(
+                                    self,
+                                    v: &str,
+                                ) -> Result<Self::Value, E> {
+                                    Ok(v == self.0)
+                                }
+                            }
+                            deserializer.deserialize_identifier(KeyVisitor(self.0))
+                        }
+                    }
+
+                    let Some((&target, rest)) = self.0.split_first() else {
+                        while map
+                            .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                            .is_some()
+                        {}
+                        return Ok(None);
+                    };
+                    let mut found = None;
+                    while let Some(matched) = map.next_key_seed(KeyMatch(target))? {
+                        if matched {
+                            found = map.next_value_seed(PathExtract { path: rest })?;
+                        } else {
+                            let _: serde::de::IgnoredAny = map.next_value()?;
+                        }
+                    }
+                    Ok(found)
+                }
+
+                fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                    Ok(None)
+                }
+                fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                    self,
+                    mut seq: A,
+                ) -> Result<Self::Value, A::Error> {
+                    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                    Ok(None)
+                }
+            }
+
+            deserializer.deserialize_any(PathVisitor(self.path))
+        }
+    }
+
+    let mut de = serde_json::Deserializer::from_str(body);
+    let parsed = serde::de::DeserializeSeed::deserialize(PathExtract { path }, &mut de)
+        .and_then(|val| de.end().map(|()| val))
+        .map_err(|_| MintError(format!("{what} is not JSON")))?;
+    match parsed {
         Some(text) if !text.is_empty() => Ok(Secret::new(text)),
         _ => Err(MintError(format!("{what} has no {}", path.join(".")))),
     }
+}
+
+#[inline]
+fn two_digits(value: u64) -> [u8; 2] {
+    let tens = u8::try_from((value / 10) % 10).unwrap_or(0);
+    let ones = u8::try_from(value % 10).unwrap_or(0);
+    [b'0'.wrapping_add(tens), b'0'.wrapping_add(ones)]
 }
 
 /// `YYYY-MM-DDTHH:MM:SSZ` for unix seconds.
@@ -196,21 +316,39 @@ pub fn rfc3339(unix: u64) -> String {
     let days = i64::try_from(unix / 86_400).unwrap_or(i64::MAX / 2);
     let secs = unix % 86_400;
     // Howard Hinnant's civil_from_days.
-    let z = days + 719_468;
+    let z = days.wrapping_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        secs / 3600,
-        secs % 3600 / 60,
-        secs % 60
-    )
+    let yoe =
+        doe.wrapping_sub(doe / 1460).wrapping_add(doe / 36_524).wrapping_sub(doe / 146_096) / 365;
+    let doy = doe.wrapping_sub(yoe.wrapping_mul(365).wrapping_add(yoe / 4).wrapping_sub(yoe / 100));
+    let mp = doy.wrapping_mul(5).wrapping_add(2) / 153;
+    let day = doy.wrapping_sub(mp.wrapping_mul(153).wrapping_add(2) / 5).wrapping_add(1);
+    let month = if mp < 10 { mp.wrapping_add(3) } else { mp.wrapping_sub(9) };
+    let year = yoe.wrapping_add(era.wrapping_mul(400)).wrapping_add(i64::from(month <= 2));
+
+    let hour = secs / 3600;
+    let minute = (secs % 3600) / 60;
+    let second = secs % 60;
+
+    if (0..=9999).contains(&year) {
+        let y = u64::try_from(year).unwrap_or(0);
+        let m = u64::try_from(month).unwrap_or(0);
+        let d = u64::try_from(day).unwrap_or(0);
+        let [y0, y1] = two_digits(y / 100);
+        let [y2, y3] = two_digits(y % 100);
+        let [m0, m1] = two_digits(m);
+        let [d0, d1] = two_digits(d);
+        let [h0, h1] = two_digits(hour);
+        let [mi0, mi1] = two_digits(minute);
+        let [s0, s1] = two_digits(second);
+        let buf = [
+            y0, y1, y2, y3, b'-', m0, m1, b'-', d0, d1, b'T', h0, h1, b':', mi0, mi1, b':', s0, s1,
+            b'Z',
+        ];
+        return std::str::from_utf8(&buf).unwrap_or_default().to_owned();
+    }
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 #[cfg(test)]
