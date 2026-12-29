@@ -59,29 +59,26 @@ extension NativePopupContent {
         rowViews = views
     }
 
+    func placePopupView(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     /// Lays the columns layout out; returns the content height.
     func layoutColumns(title: NSView?, search: NSView?) -> CGFloat {
         guard let model else { return 0 }
-        let width = bounds.width
-        let inset = PopupStyle.standard.padding
-        let hairline = Metrics.lineWidth(0.5)
+        let width = bounds.width, inset = PopupStyle.standard.padding, hairline = Metrics.lineWidth(0.5)
         let columns = model.columns ?? []
         let byID = Dictionary(rowViews.map { ($0.0.id, $0.1) }, uniquingKeysWith: { first, _ in first })
         var lines: [NSRect] = []
         var y: CGFloat = 0
-        if let title {
-            title.frame = NSRect(x: inset + 7, y: inset, width: max(0, width - inset * 2 - 14), height: 24)
-            y = inset + 24
-        }
+        if let title { placePopupView(title, NSRect(x: inset + 7, y: inset, width: max(0, width - inset * 2 - 14), height: 24)); y = inset + 24 }
         // The search row: the accessory over the first column, its divider running up through it.
         let row = Self.columnsSearchRow
         let lead = model.searchAccessory == nil ? inset : CGFloat(columns.first?.width ?? 48)
         if let tab = searchAccessoryTab {
             let side = PopupStyle.standard.rowHeight
-            tab.frame = NSRect(x: (lead - side) / 2, y: y + (row - side) / 2, width: side, height: side)
+            placePopupView(tab, NSRect(x: (lead - side) / 2, y: y + (row - side) / 2, width: side, height: side))
             lines.append(NSRect(x: lead - hairline, y: y, width: hairline, height: row))
         }
-        search?.frame = NSRect(x: lead + 4, y: y + (row - 28) / 2, width: max(0, width - lead - inset - 8), height: 28)
+        if let search { placePopupView(search, NSRect(x: lead + 4, y: y + (row - 28) / 2, width: max(0, width - lead - inset - 8), height: 28)) }
         y += row
         lines.append(NSRect(x: 0, y: y, width: width, height: hairline))
         y += hairline
@@ -90,17 +87,17 @@ extension NativePopupContent {
             for spanning in model.rows {
                 guard let view = byID[spanning.id] else { continue }
                 let height = Self.height(of: spanning, view: view)
-                view.frame = NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: height)
+                placePopupView(view, NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: height))
                 y += height
             }
             lines.append(NSRect(x: 0, y: y, width: width, height: hairline))
             y += hairline
         }
         // The columns: as tall as the tallest, up to the cap, and never shorter than they have been.
-        let fixed = columns.compactMap(\.width).reduce(0, +)
-        let flexible = columns.filter { $0.width == nil }.count
+        var fixed: Double = 0, flexible = 0
+        for column in columns { if let w = column.width { fixed += w } else { flexible += 1 } }
         let rest = flexible > 0 ? max(0, (width - CGFloat(fixed)) / CGFloat(flexible)) : 0
-        var heights: [CGFloat] = []
+        var heights: [CGFloat] = []; heights.reserveCapacity(columns.count)
         for column in columns {
             var cursor = inset
             let columnWidth = column.width.map { CGFloat($0) } ?? rest
@@ -108,11 +105,11 @@ extension NativePopupContent {
                 guard let cell = byID[item.id] else { continue }
                 if let tab = cell as? NativePopupRailTab {
                     let side = PopupStyle.standard.rowHeight
-                    tab.frame = NSRect(x: (columnWidth - side) / 2, y: cursor, width: side, height: side)
+                    placePopupView(tab, NSRect(x: (columnWidth - side) / 2, y: cursor, width: side, height: side))
                     cursor += side + Metrics.space1
                 } else {
                     let height = Self.height(of: item, view: cell)
-                    cell.frame = NSRect(x: inset, y: cursor, width: max(0, columnWidth - inset * 2), height: height)
+                    placePopupView(cell, NSRect(x: inset, y: cursor, width: max(0, columnWidth - inset * 2), height: height))
                     cursor += height
                 }
             }
@@ -124,8 +121,8 @@ extension NativePopupContent {
         var x: CGFloat = 0
         for (index, (column, view)) in zip(columns, columnViews).enumerated() {
             let columnWidth = column.width.map { CGFloat($0) } ?? rest
-            view.frame = NSRect(x: x, y: y, width: columnWidth, height: band)
-            view.document.frame = NSRect(x: 0, y: 0, width: columnWidth, height: max(band, heights[index]))
+            placePopupView(view, NSRect(x: x, y: y, width: columnWidth, height: band))
+            placePopupView(view.document, NSRect(x: 0, y: 0, width: columnWidth, height: max(band, heights[index])))
             x += columnWidth
             if index < columns.count - 1 { lines.append(NSRect(x: x - hairline, y: y, width: hairline, height: band)) }
         }
@@ -137,7 +134,7 @@ extension NativePopupContent {
             for item in footer {
                 guard let view = byID[item.id] else { continue }
                 let height = Self.height(of: item, view: view)
-                view.frame = NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: height)
+                placePopupView(view, NSRect(x: inset, y: y, width: max(0, width - inset * 2), height: height))
                 y += height
             }
             y += inset
@@ -153,8 +150,8 @@ extension NativePopupContent {
             addSubview(line)
             columnsLines.append(line)
         }
-        for (line, rect) in zip(columnsLines, rects) { line.frame = rect; line.isHidden = false }
-        for line in columnsLines.dropFirst(rects.count) { line.isHidden = true }
+        for (line, rect) in zip(columnsLines, rects) { placePopupView(line, rect); if line.isHidden { line.isHidden = false } }
+        for line in columnsLines.dropFirst(rects.count) where !line.isHidden { line.isHidden = true }
     }
 
     /// A row's height in the columns layout and the rail: a slider's own height, else
