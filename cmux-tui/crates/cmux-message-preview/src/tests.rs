@@ -292,3 +292,96 @@ fn rendering_preserves_folded_words_and_custom_table_templates() {
         }
     }
 }
+
+#[test]
+fn differential_crlf_bare_cr_and_lines_match_reference() {
+    let words = Words::english();
+    let templates = [
+        Words::english(),
+        Words::japanese(),
+        Words {
+            table: "X{}Y".into(),
+            untitled_table: "U".into(),
+            image: "Pic".into(),
+            images: "({}x{})".into(),
+        },
+    ];
+    let corpus = [
+        "## **Title**\r\n- item `code` [lbl](https://x.test)\r\n\r\n| A | B |\r\n|---|---|\r\n| 1 | ![a](a.png) |\r\n",
+        "bare\rcr\r\nmixed\nlines\r\rtrailing\r",
+        "foo` bar `baz **bold** _italic_ snake_case ~~gone~~ <https://a.test/b>",
+        "![only1](a.png)\r\n![only2](b.png)",
+        "```rust\r\n  let x = 1;  \r\n```\r\n| | Col |\r\n|---|---|\r\n| x | y |",
+        "é \u{00a0} **日本語** _テスト_ | A | B |\n|---|---|\n| 1 | 2 |",
+    ];
+    for md in corpus {
+        let normalized = md.replace("\r\n", "\n").replace('\r', "\n");
+        let p_raw = MessagePreview::new(md);
+        let p_norm = MessagePreview::new(&normalized);
+        assert_eq!(p_raw, p_norm, "CR normalization parity failed for {md:?}");
+        for w in &templates {
+            assert_eq!(p_raw.text(w), reference_text(&p_norm, w), "{md:?}");
+        }
+        // Reference lines() built via MessagePreview::new on each line / table block.
+        let mut expected_lines = Vec::new();
+        let mut table = String::new();
+        let mut fence: Option<char> = None;
+        for raw in md.lines() {
+            let trimmed = raw.trim_start();
+            let marker = if trimmed.starts_with("```") {
+                Some('`')
+            } else if trimmed.starts_with("~~~") {
+                Some('~')
+            } else {
+                None
+            };
+            if let Some(c) = marker {
+                if !table.is_empty() {
+                    let t = MessagePreview::new(&table).text(&words);
+                    if !t.is_empty() {
+                        expected_lines.push(t);
+                    }
+                    table.clear();
+                }
+                fence = match fence {
+                    None => Some(c),
+                    Some(open) if open == c => None,
+                    open => open,
+                };
+                continue;
+            }
+            if fence.is_some() {
+                let f = folded(raw);
+                if !f.is_empty() {
+                    expected_lines.push(f);
+                }
+                continue;
+            }
+            if trimmed.starts_with('|') {
+                if !table.is_empty() {
+                    table.push('\n');
+                }
+                table.push_str(trimmed);
+                continue;
+            }
+            if !table.is_empty() {
+                let t = MessagePreview::new(&table).text(&words);
+                if !t.is_empty() {
+                    expected_lines.push(t);
+                }
+                table.clear();
+            }
+            let t = MessagePreview::new(raw).text(&words);
+            if !t.is_empty() {
+                expected_lines.push(t);
+            }
+        }
+        if !table.is_empty() {
+            let t = MessagePreview::new(&table).text(&words);
+            if !t.is_empty() {
+                expected_lines.push(t);
+            }
+        }
+        assert_eq!(lines(md, &words), expected_lines, "lines() parity for {md:?}");
+    }
+}
