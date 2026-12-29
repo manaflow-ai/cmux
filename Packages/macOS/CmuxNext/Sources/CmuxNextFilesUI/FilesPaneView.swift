@@ -44,7 +44,19 @@ public final class FilesPaneView: NSView {
         formatter.countStyle = .file
         return formatter
     }()
+    private struct AppliedSidebarKey: Equatable {
+        let favorites: [URL]
+        let locations: [SidebarVolume]
+        let home: URL
+        let folder: URL
+        let userScale: CGFloat
+    }
+
     private var available: (folder: URL, bytes: Int64?)?
+    private var cachedAvailableText: (bytes: Int64, text: String)?
+    private var appliedSidebarKey: AppliedSidebarKey?
+    internal private(set) var sidebarReloadCount = 0
+    internal private(set) var byteFormatCount = 0
     private var views: [FileViewMode: any FileContentView] = [:]
     private var shown: (any FileContentView)?
     private var observation: Task<Void, Never>?
@@ -138,7 +150,16 @@ public final class FilesPaneView: NSView {
         if sidebarView.view.isHidden != hideSidebar { sidebarView.view.isHidden = hideSidebar }
         let targetSidebarWidth: CGFloat = sidebar.isVisible ? 170 : 0
         if sidebarWidth?.constant != targetSidebarWidth { sidebarWidth?.constant = targetSidebarWidth }
-        if sidebar.isVisible { sidebarView.show(FileSidebarRow.rows(for: sidebar, home: home), current: model.folder) }
+        if sidebar.isVisible {
+            let sidebarKey = AppliedSidebarKey(favorites: sidebar.favorites, locations: sidebar.locations, home: home, folder: model.folder, userScale: Typography.userScale)
+            if appliedSidebarKey != sidebarKey {
+                sidebarView.show(FileSidebarRow.rows(for: sidebar, home: home), current: model.folder)
+                appliedSidebarKey = sidebarKey
+                sidebarReloadCount += 1
+            }
+        } else {
+            appliedSidebarKey = nil
+        }
         if backButton.isEnabled != model.canGoBack { backButton.isEnabled = model.canGoBack }
         if forwardButton.isEnabled != model.canGoForward { forwardButton.isEnabled = model.canGoForward }
         if upButton.isEnabled != model.canGoUp { upButton.isEnabled = model.canGoUp }
@@ -166,7 +187,7 @@ public final class FilesPaneView: NSView {
         case .loading: return FilesStrings.loading
         case .failed(let message): return FilesStrings.cannotOpen + " " + message
         case .ready:
-            let free = available?.bytes.map { FilesStrings.available(Self.byteFormatter.string(fromByteCount: $0)) }
+            let free = available?.bytes.map { FilesStrings.available(formattedAvailableBytes($0)) }
             let counts = model.entries.isEmpty ? FilesStrings.empty
                 : model.selection.isEmpty ? FilesStrings.items(model.entries.count)
                 : FilesStrings.selected(model.selection.count, of: model.entries.count)
@@ -290,10 +311,22 @@ public final class FilesPaneView: NSView {
     }
     @objc private func zoomChanged() { setIconSize(CGFloat(zoomSlider.doubleValue)) }
 
+    private func formattedAvailableBytes(_ bytes: Int64) -> String {
+        if let cached = cachedAvailableText, cached.bytes == bytes { return cached.text }
+        let formatted = Self.byteFormatter.string(fromByteCount: bytes)
+        cachedAvailableText = (bytes, formatted)
+        byteFormatCount += 1
+        return formatted
+    }
+
+    internal func renderForTesting() { render() }
+    internal func formattedAvailableBytesForTesting(_ bytes: Int64) -> String { formattedAvailableBytes(bytes) }
+
     /// Sets the icon layout's tile size (slider, Cmd+= / Cmd+-), 32 to 256 points.
     func setIconSize(_ size: CGFloat) {
         let clamped = min(256, max(32, size))
-        zoomSlider.doubleValue = Double(clamped)
+        let target = Double(clamped)
+        if zoomSlider.doubleValue != target { zoomSlider.doubleValue = target }
         (views[.icons] as? FileIconGridView)?.tileSize = clamped
     }
 
