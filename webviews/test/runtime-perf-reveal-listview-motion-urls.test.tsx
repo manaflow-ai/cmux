@@ -607,4 +607,34 @@ describe("PR #2bn runtime perf — parked-tab hibernation & hot-path allocation 
     expect(unresolved.length).toBe(1);
     expect(unresolved[0]!.comments.length).toBe(1);
   });
+
+  test("formatPreviewAddress matches WHATWG new URL() on empty queries and single quotes", () => {
+    const t = ((key: string, params?: Record<string, string>) =>
+      params?.address ? `${key}:${params.address}` : key) as never;
+    const samples = [
+      "http://localhost:3000/?",
+      "http://localhost:3000/app?",
+      "http://localhost:3000/?#",
+      "http://localhost:3000?",
+      "http://localhost:3000/?a='b'",
+      "https://example.com/view?q='hello'&x=1",
+    ];
+    for (const previewUrl of samples) {
+      const parsed = new URL(previewUrl);
+      const expected = `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}${parsed.search}`;
+      const [tool] = headerQuickToolsMod.headerQuickTools({
+        actions: [{ id: "preview", mode: "open" }],
+        tabTools: true,
+        sideTabs: false,
+        lit: [],
+        hasChanges: false,
+        previewUrl,
+        onTerminal: () => {},
+        onBrowser: () => {},
+        onPreview: () => {},
+        t,
+      });
+      expect(tool?.title).toBe(`header.previewAddress:${expected}`);
+    }
+  });
 });

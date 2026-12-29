@@ -308,6 +308,7 @@ function makeTransaction(thread: HTMLElement): ThreadTransaction {
     stopVis ??= onPageVisibilityChange((h) => {
       if (h) cancelFrame();
       else if (holds.size || plan) step();
+      else stopLoop();
     }, thread.ownerDocument);
     if (!isPageHidden(thread.ownerDocument) && frame === undefined)
       frame = thread.ownerDocument.defaultView?.requestAnimationFrame(step);

@@ -29,7 +29,7 @@ export interface HeaderQuickToolsInput {
 }
 
 const FAST_PREVIEW_ADDR_RE =
-  /^(https?):\/\/((?:localhost|127\.0\.0\.1|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::([1-9]\d{0,4}))?)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(\?[A-Za-z0-9\-._~!$&'()*+,;=:@/?]*)?(?:#.*)?$/i;
+  /^(https?):\/\/((?:localhost|127\.0\.0\.1|(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::([1-9]\d{0,4}))?)(\/[A-Za-z0-9\-._~!$&'()*+,;=:@/]*)?(\?[A-Za-z0-9\-._~!$&()*+,;=:@/?]*)?(?:#.*)?$/i;
 
 function formatPreviewAddress(previewUrl: string): string {
   const fast = FAST_PREVIEW_ADDR_RE.exec(previewUrl);
@@ -41,7 +41,8 @@ function formatPreviewAddress(previewUrl: string): string {
     const defaultPort = (scheme === "http" && port === 80) || (scheme === "https" && port === 443);
     if (port <= 65_535 && !defaultPort && !rawPath.includes("/.")) {
       const path = rawPath === "" || rawPath === "/" ? "" : rawPath;
-      return `${fast[2]!.toLowerCase()}${path}${fast[5] ?? ""}`;
+      const search = fast[5] && fast[5].length > 1 ? fast[5] : "";
+      return `${fast[2]!.toLowerCase()}${path}${search}`;
     }
   }
   try {

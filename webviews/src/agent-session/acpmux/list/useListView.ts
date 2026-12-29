@@ -296,7 +296,7 @@ export function useListDock(
     let settle = () => {};
     shown.queue = () => {
       if (isPageHidden(doc)) {
-        pendingMeasure = true;
+        pendingMeasure = pendingSettle = true;
         return;
       }
       if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
@@ -323,7 +323,7 @@ export function useListDock(
     toGrow = motion.toGrow;
     settle = motion.settle;
     const stopStack = observeElementResize(targetDock, () => {
-      if (isPageHidden(doc)) pendingMeasure = true;
+      if (isPageHidden(doc)) pendingMeasure = pendingSettle = true;
       else motion.resized();
     });
     const stopView = observeElementResize(view, () => {

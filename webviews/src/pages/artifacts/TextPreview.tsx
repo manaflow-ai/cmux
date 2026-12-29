@@ -44,6 +44,10 @@ function sortedUniqueLines(a: number, b: number, c: number): readonly number[] {
     y = z;
     z = -1;
   }
+  if (x < 0) {
+    x = y;
+    y = -1;
+  }
   if (x < 0) return NONE;
   if (y < 0) return z < 0 ? [x] : x < z ? [x, z] : [z, x];
   if (z < 0) return x < y ? [x, y] : [y, x];
