@@ -217,6 +217,21 @@ final class SidebarPullRequestCardView: NSView, HoverCardTextReporting {
 /// One pull request in the card: title, state pill, `owner/repo #N`, `+adds −dels`. Highlights
 /// under the pointer; a click opens it.
 final class SidebarPullRequestCardRow: NSView {
+    struct ColorKey: Equatable {
+        let r, g, b, a: CGFloat
+        @MainActor init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
+            r = resolved.redComponent; g = resolved.greenComponent; b = resolved.blueComponent; a = resolved.alphaComponent
+        }
+    }
+    struct InkKey: Equatable { let primary, secondary, success, danger: ColorKey; let pill: ColorKey?; let scale: CGFloat }
+    struct PaintKey: Equatable { let hovered: Bool; let hoverFill: ColorKey; let ink: InkKey }
+    struct LayoutKey: Equatable {
+        let bounds: CGRect; let item: SidebarPullRequestItem?; let pillText: String
+        let space1, space2: CGFloat; let titleFont, pillFont, placeFont: NSFont?
+    }
     static var height: CGFloat { ceil(SidebarStyle.titleFont.boundingRectForFont.height) + 2 * Metrics.space2 }
 
     var onClick: (() -> Void)?
@@ -229,6 +244,8 @@ final class SidebarPullRequestCardRow: NSView {
     private let deletions = ChromeLabel(font: SidebarStyle.badgeFont)
     private var hovered = false { didSet { if hovered != oldValue { applyColors() } } }
     private var tracking: NSTrackingArea?
+    private(set) var appliedPaintKey: PaintKey?
+    private(set) var appliedLayoutKey: LayoutKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -276,17 +293,34 @@ final class SidebarPullRequestCardRow: NSView {
         }
     }
 
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); applyColors() }
+
     func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            layer?.backgroundColor = hovered ? Palette.hoverFill.cgColor : NSColor.clear.cgColor
-            title.textColor = Palette.textPrimary
-            place.textColor = Palette.textSecondary
-            additions.textColor = Palette.success
-            deletions.textColor = Palette.danger
-            guard let item else { return }
-            let color = Self.color(item.state)
-            pillLabel.textColor = color
-            pill.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor
+            let hoverFill = Palette.hoverFill, pColor = Palette.textPrimary, sColor = Palette.textSecondary
+            let sucColor = Palette.success, danColor = Palette.danger, pillColor = item.map { Self.color($0.state) }
+            let pillKey = pillColor.flatMap { ColorKey($0, in: effectiveAppearance) }
+            let paintKey: PaintKey? = if let hk = ColorKey(hoverFill, in: effectiveAppearance),
+                                         let pk = ColorKey(pColor, in: effectiveAppearance),
+                                         let sk = ColorKey(sColor, in: effectiveAppearance),
+                                         let su = ColorKey(sucColor, in: effectiveAppearance),
+                                         let da = ColorKey(danColor, in: effectiveAppearance),
+                                         (pillColor == nil || pillKey != nil) {
+                PaintKey(hovered: hovered, hoverFill: hk, ink: InkKey(primary: pk, secondary: sk, success: su, danger: da, pill: pillKey, scale: scale))
+            } else { nil }
+            if let paintKey, appliedPaintKey == paintKey { return }
+            let inkChanged = paintKey == nil || appliedPaintKey?.ink != paintKey?.ink
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                layer?.backgroundColor = hovered ? Palette.hoverFill.cgColor : NSColor.clear.cgColor
+                guard inkChanged else { return }
+                title.textColor = pColor; place.textColor = sColor; additions.textColor = sucColor; deletions.textColor = danColor
+                if let pillColor {
+                    pillLabel.textColor = pillColor
+                    pill.layer?.backgroundColor = pillColor.withAlphaComponent(0.14).cgColor
+                }
+            }
+            appliedPaintKey = paintKey
         }
     }
 
@@ -294,12 +328,16 @@ final class SidebarPullRequestCardRow: NSView {
 
     override func layout() {
         super.layout()
-        let inset = Metrics.space2, gap = Metrics.space2, cy = bounds.midY
+        let space1 = Metrics.space1, space2 = Metrics.space2
+        let key = LayoutKey(bounds: bounds, item: item, pillText: pillLabel.stringValue, space1: space1, space2: space2,
+                            titleFont: title.font, pillFont: pillLabel.font, placeFont: place.font)
+        if appliedLayoutKey == key { return }
+        let inset = space2, gap = space2, cy = bounds.midY
         // Right to left: deletions, additions, place, pill; the title takes what is left.
         var trailing = bounds.width - inset
         let delSize = deletions.naturalSize, delW = ceil(delSize.width)
         placeView(deletions, NSRect(x: trailing - delW, y: cy - delSize.height / 2, width: delW, height: ceil(delSize.height)))
-        trailing = deletions.frame.minX - Metrics.space1
+        trailing = deletions.frame.minX - space1
         let addSize = additions.naturalSize, addW = ceil(addSize.width)
         placeView(additions, NSRect(x: trailing - addW, y: cy - addSize.height / 2, width: addW, height: ceil(addSize.height)))
         trailing = additions.frame.minX - gap
@@ -307,7 +345,7 @@ final class SidebarPullRequestCardRow: NSView {
         let placeWidth = min(ceil(placeSize.width), bounds.width * 0.3)
         placeView(place, NSRect(x: trailing - placeWidth, y: cy - placeSize.height / 2, width: placeWidth, height: ceil(placeSize.height)))
         trailing = place.frame.minX - gap
-        let label = pillLabel.naturalSize, padX = Metrics.space2, padY = Metrics.space1 / 2
+        let label = pillLabel.naturalSize, padX = space2, padY = space1 / 2
         let pillSize = NSSize(width: ceil(label.width) + 2 * padX, height: ceil(label.height) + 2 * padY)
         placeView(pill, NSRect(x: trailing - pillSize.width, y: cy - pillSize.height / 2, width: pillSize.width, height: pillSize.height))
         let pillRadius = Metrics.chipCornerRadius(height: pillSize.height)
@@ -316,6 +354,7 @@ final class SidebarPullRequestCardRow: NSView {
         trailing = pill.frame.minX - gap
         let titleSize = title.naturalSize
         placeView(title, NSRect(x: inset, y: cy - titleSize.height / 2, width: max(0, trailing - inset), height: ceil(titleSize.height)))
+        appliedLayoutKey = key
     }
 
     override func updateTrackingAreas() {

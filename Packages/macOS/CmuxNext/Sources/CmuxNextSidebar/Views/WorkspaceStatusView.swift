@@ -28,7 +28,22 @@ final class WorkspaceStatusView: NSView {
         let color: SymbolColorKey
     }
 
-    private struct StatusPitch: Equatable {
+    struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) }
+            guard let resolved else { return nil }
+            red = resolved.redComponent; green = resolved.greenComponent; blue = resolved.blueComponent; alpha = resolved.alphaComponent
+        }
+    }
+
+    struct StatusPitch: Equatable {
         let line: CGFloat
         let bar: CGFloat
 
@@ -36,6 +51,29 @@ final class WorkspaceStatusView: NSView {
             line = pitch.line
             bar = pitch.bar
         }
+    }
+
+    struct PaintKey: Equatable {
+        let status: SidebarWorkspaceStatus
+        let font: NSFont
+        let textSecondary: ColorKey
+        let textTertiary: ColorKey
+        let success: ColorKey
+        let attention: ColorKey
+        let danger: ColorKey
+        let chipRadius: CGFloat
+        let scale: CGFloat
+        let moreText: String
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let status: SidebarWorkspaceStatus
+        let reservesBar: Bool
+        let font: NSFont
+        let pitch: StatusPitch
+        let pillPadding: CGFloat
+        let textGeneration: Int
     }
 
     private static var pillHorizontalPadding: CGFloat { Metrics.space2 }
@@ -54,6 +92,9 @@ final class WorkspaceStatusView: NSView {
     /// The font and pitch the lines were placed for (`layout`): a change in either places and redraws them again.
     private var placedFont: NSFont?
     private var placedPitch: StatusPitch?
+    private(set) var appliedPaintKey: PaintKey?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private var textGeneration = 0
     private var cachedSymbols: [SymbolKey: NSImage] = [:]
     var resolveSymbol: @MainActor (String, CGFloat, NSColor) -> NSImage? = WorkspaceStatusView.defaultResolveSymbol
 
@@ -82,8 +123,8 @@ final class WorkspaceStatusView: NSView {
         }
         for (index, label) in labels.enumerated() {
             let hidden = index >= status.lines.count
-            label.isHidden = hidden
-            pills[index].isHidden = hidden
+            if label.isHidden != hidden { label.isHidden = hidden }
+            if pills[index].isHidden != hidden { pills[index].isHidden = hidden }
         }
         // No line before and none now (most rows): nothing to place and nothing to draw.
         guard hadLines || !status.lines.isEmpty else { return }
@@ -98,23 +139,50 @@ final class WorkspaceStatusView: NSView {
         return CGFloat(index) * metrics.statusLineHeight
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if !status.lines.isEmpty { needsDisplay = true }
+    }
+
     override func updateLayer() {
         // Built here so palette colors resolve in the row's theme scope.
         // The pill width is content-sized, so a theme or font change needs a fresh layout after the attributed text
         // is rebuilt: only for a pill whose width the new text changed, or one still hidden for its first text, and
         // for lines placed for another font. A plain line's frame does not depend on its text, so a draw with the
         // same font asks for no second layout in the frame's commit.
-        var placesPill = !status.lines.isEmpty && (
-            placedFont != SidebarStyle.subtitleFont || placedPitch != StatusPitch(SidebarLayoutMetrics.statusPitch)
-        )
+        guard !status.lines.isEmpty else {
+            appliedPaintKey = nil
+            return
+        }
+        let font = SidebarStyle.subtitleFont
+        let pitch = StatusPitch(SidebarLayoutMetrics.statusPitch)
+        let scale = window?.backingScaleFactor ?? 2
+        let moreText = status.lines.compactMap { if case .more(let count) = $0 { return Strings.statusMore(count) } else { return nil } }.first ?? ""
+        var placesPill = placedFont != font || placedPitch != pitch
+        var rebuilt = false
         performWithTheme {
+            let chipRadius = Metrics.chipCornerRadius(height: font.boundingRectForFont.height)
+            let paintKey: PaintKey? = if let sec = ColorKey(Palette.textSecondary, in: effectiveAppearance),
+                                         let ter = ColorKey(Palette.textTertiary, in: effectiveAppearance),
+                                         let suc = ColorKey(Palette.success, in: effectiveAppearance),
+                                         let att = ColorKey(Palette.attention, in: effectiveAppearance),
+                                         let dan = ColorKey(Palette.danger, in: effectiveAppearance) {
+                PaintKey(status: status, font: font, textSecondary: sec, textTertiary: ter, success: suc,
+                         attention: att, danger: dan, chipRadius: chipRadius, scale: scale, moreText: moreText)
+            } else {
+                nil
+            }
+            if let paintKey, appliedPaintKey == paintKey { return }
             for (index, line) in status.lines.enumerated() where index < labels.count {
                 labels[index].attributedStringValue = text(for: line)
-                Self.paint(pill: pills[index], for: line)
+                Self.paint(pill: pills[index], for: line, chipRadius: chipRadius)
                 guard Self.isPill(line), !placesPill else { continue }
                 placesPill = pills[index].isHidden || pills[index].frame.width != Self.pillWidth(for: labels[index], maxWidth: bounds.width)
             }
+            appliedPaintKey = paintKey
+            rebuilt = true
         }
+        if rebuilt { textGeneration &+= 1 }
         if placesPill { needsLayout = true }
     }
 
@@ -130,11 +198,19 @@ final class WorkspaceStatusView: NSView {
         super.layout()
         // No line, no frame to set. With lines, only the two values the block places them with are read
         // (`statusPitch`), not the full metrics with the sidebar's density tokens.
-        guard !status.lines.isEmpty else { return }
+        guard !status.lines.isEmpty else {
+            appliedLayoutKey = nil
+            return
+        }
         let font = SidebarStyle.subtitleFont
         let pitch = SidebarLayoutMetrics.statusPitch
+        let statusPitch = StatusPitch(pitch)
+        let pillPadding = Self.pillHorizontalPadding
+        let layoutKey = LayoutKey(bounds: bounds, status: status, reservesBar: reservesBar, font: font,
+                                  pitch: statusPitch, pillPadding: pillPadding, textGeneration: textGeneration)
+        if appliedLayoutKey == layoutKey { return }
         placedFont = font
-        placedPitch = StatusPitch(pitch)
+        placedPitch = statusPitch
         let (lineHeight, barHeight) = pitch
         let labelHeight = max(lineHeight, ceil(font.boundingRectForFont.height))
         var y: CGFloat = 0
@@ -142,7 +218,7 @@ final class WorkspaceStatusView: NSView {
             if case .progressLabel = line, reservesBar { y += barHeight }
             let rowY = y - (labelHeight - lineHeight) / 2
             guard Self.isPill(line) else {
-                pills[index].isHidden = true
+                if !pills[index].isHidden { pills[index].isHidden = true }
                 let frame = NSRect(x: 0, y: rowY, width: bounds.width, height: labelHeight)
                 if labels[index].frame != frame { labels[index].frame = frame }
                 y += lineHeight
@@ -151,14 +227,16 @@ final class WorkspaceStatusView: NSView {
             let width = Self.pillWidth(for: labels[index], maxWidth: bounds.width)
             // The text arrives in updateLayer(), after the first layout; an
             // empty pill would flash as a bare sliver until then.
-            pills[index].isHidden = labels[index].attributedStringValue.length == 0
+            let hidePill = labels[index].attributedStringValue.length == 0
+            if pills[index].isHidden != hidePill { pills[index].isHidden = hidePill }
             let pillFrame = NSRect(x: 0, y: rowY, width: width, height: labelHeight)
             if pills[index].frame != pillFrame { pills[index].frame = pillFrame }
-            let labelFrame = NSRect(x: Self.pillHorizontalPadding, y: rowY,
-                                    width: max(0, width - Self.pillHorizontalPadding * 2), height: labelHeight)
+            let labelFrame = NSRect(x: pillPadding, y: rowY,
+                                    width: max(0, width - pillPadding * 2), height: labelHeight)
             if labels[index].frame != labelFrame { labels[index].frame = labelFrame }
             y += lineHeight
         }
+        appliedLayoutKey = layoutKey
     }
 
     // MARK: Text
@@ -210,15 +288,15 @@ final class WorkspaceStatusView: NSView {
     }
 
     // theme-scoped: called only from updateLayer(), inside performWithTheme
-    private static func paint(pill: NSView, for line: SidebarWorkspaceStatus.Line) {
+    private static func paint(pill: NSView, for line: SidebarWorkspaceStatus.Line, chipRadius: CGFloat) {
         guard case .entry(let entry) = line, entry.isActionable else {
-            pill.layer?.backgroundColor = nil
-            pill.layer?.cornerRadius = 0
+            if pill.layer?.backgroundColor != nil { pill.layer?.backgroundColor = nil }
+            if pill.layer?.cornerRadius != 0 { pill.layer?.cornerRadius = 0 }
             return
         }
-        let color = entry.tint.map(Self.color) ?? Palette.textSecondary
-        pill.layer?.backgroundColor = color.withAlphaComponent(pillFillAlpha).cgColor
-        pill.layer?.cornerRadius = Metrics.chipCornerRadius(height: SidebarStyle.subtitleFont.boundingRectForFont.height)
+        let color = (entry.tint.map(Self.color) ?? Palette.textSecondary).withAlphaComponent(pillFillAlpha).cgColor
+        if pill.layer?.backgroundColor != color { pill.layer?.backgroundColor = color }
+        if pill.layer?.cornerRadius != chipRadius { pill.layer?.cornerRadius = chipRadius }
     }
 
     /// `icon` is an SF Symbol name or one emoji; an unknown symbol name (or a stored asset not
