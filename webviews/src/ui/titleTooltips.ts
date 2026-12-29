@@ -23,6 +23,7 @@ import { HOVER_INTENT, HoverGroup, HoverIntent, tooltipGroup, type HoverClock } 
 import { PointerMotion } from "./pointerMotion";
 import { UI_TOOLTIP_GAP, UI_TOOLTIP_EDGE, UI_TOOLTIP_MAX_WIDTH, tooltipScale } from "./tooltipTokens";
 import { fitTooltipWidth } from "./tooltipFit";
+import { isPageHidden } from "./visibleInterval";
 import { keyHintElement } from "./keyHintModel";
 import { onPopupInsetChange, popupInsetOf } from "./popupInset";
 import { onHoverSurfaceOpen, otherHoverSurfaceOpen } from "./hoverSurface";
@@ -382,10 +383,18 @@ export function installTooltips(
     delay: options.delay,
     show: (element, instant) => {
       if (element !== target) return;
+      if (isPageHidden(doc)) {
+        hideTip();
+        return;
+      }
       cancelHide();
       if (frame !== undefined) win.cancelAnimationFrame(frame);
       frame = win.requestAnimationFrame(() => {
         frame = undefined;
+        if (isPageHidden(doc)) {
+          hideTip();
+          return;
+        }
         show(instant);
       });
     },
