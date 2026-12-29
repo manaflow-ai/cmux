@@ -26,6 +26,10 @@ import { loadChiefFace, setChiefFaceHost } from "../src/agent-session/acpmux/chi
 import { onPageVisibilityChange } from "../src/ui/visibleInterval";
 import { INTERFACE_SCALE_EVENT, onInterfaceScaleChange } from "../src/ui/interfaceScale";
 
+async function flushMicrotasks(turns = 8): Promise<void> {
+  for (let i = 0; i < turns; i += 1) await Promise.resolve();
+}
+
 afterEach(() => {
   resetDeviceKinds();
   setChiefFaceHost(undefined);
@@ -123,20 +127,20 @@ describe("Wave 115: 120Hz hot-path optimizations", () => {
     });
 
     await store.route("#/pull?url=https://github.com/org/repo/pull/42");
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
     expect(hitsA).toBeGreaterThanOrEqual(2);
     expect(hitsB).toBe(1);
 
     // Open both a normal file and a literal "__proto__" path, then trigger reloadPatches via a new updatedAt.
     store.toggleFile("src/a.ts");
     store.toggleFile("__proto__");
-    await new Promise((r) => setTimeout(r, 10));
+    await flushMicrotasks();
     expect(Object.hasOwn(store.getSnapshot().patches, "__proto__")).toBe(true);
     expect(Object.getPrototypeOf(store.getSnapshot().patches)).toBe(Object.prototype);
 
     patchCalls.length = 0;
     await store.ask();
-    await new Promise((r) => setTimeout(r, 15));
+    await flushMicrotasks();
     expect(patchCalls).toContain("src/a.ts");
     expect(patchCalls).toContain("__proto__");
     expect(Object.hasOwn(store.getSnapshot().patches, "__proto__")).toBe(true);
