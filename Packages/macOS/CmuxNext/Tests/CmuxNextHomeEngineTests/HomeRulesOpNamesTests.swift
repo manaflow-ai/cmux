@@ -174,7 +174,7 @@ import Testing
 
     @Test func everyWrapperIsChecked() throws {
         // A call whose name is not one literal: a wrapper passing its caller's name through.
-        let passThrough = #"\b(?:HomeRules\.call(?:JSON)?|HomeEngineRules\.call)\((?!\s*"[^"\\]+"\s*[,)])"#
+        let passThrough = #"\b(?:HomeRules\.call(?:JSON)?|HomeEngineRules\.call(?:JSON)?)\((?!\s*"[^"\\]+"\s*[,)])"#
         var found: Set<String> = []
         for file in try Self.swiftFiles() {
             if try !Self.matches(passThrough, in: file.text).isEmpty { found.insert(file.path) }

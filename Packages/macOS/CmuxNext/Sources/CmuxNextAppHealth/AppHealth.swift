@@ -20,7 +20,7 @@ import os
 ///   changed.
 ///
 /// Times are ms on one monotonic clock: the injected clock's time since this object was made.
-/// Lives in CmuxNextControl's Diagnostics next to ``MainThreadWatchdog``: the control socket serves
+/// Lives in CmuxNextAppHealth: CmuxNextControl's control socket serves
 /// it (`debug.health`), and CmuxNextDaemonService feeds it directly; CmuxNextDaemon and
 /// CmuxNextPages, which this package sits above, feed it through their own small hooks.
 public nonisolated final class AppHealth: Sendable, AppHealthControlling {
