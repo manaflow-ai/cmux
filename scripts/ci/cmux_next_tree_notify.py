@@ -202,7 +202,7 @@ class GitHub:
         # must not receive the token.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
         if deadline_http.request is _ORIG_DEADLINE_REQUEST:
-            return _HTTP_POOL.request(request, self.timeout)
+            return _HTTP_POOL.request(request, self.timeout, follow_redirects=True)
         return deadline_http.request(request, self.timeout)
 
     def _request(self, method: str, url: str, body: dict | None = None):
@@ -255,7 +255,7 @@ def fetch_completion(key: str) -> object | None:
     url = f"{TREE_BASE}/{key}/completion.json?notify={int(time.time())}"
     try:
         if deadline_http.request is _ORIG_DEADLINE_REQUEST:
-            status, payload, _ = _HTTP_POOL.request(url, REQUEST_TIMEOUT_S)
+            status, payload, _ = _HTTP_POOL.request(url, REQUEST_TIMEOUT_S, follow_redirects=True)
         else:
             status, payload, _ = deadline_http.request(url, REQUEST_TIMEOUT_S)
         return json.loads(payload) if status == 200 else None

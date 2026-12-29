@@ -30,7 +30,7 @@ def node(n: int, state: str, created: str, desc: str, sha: str = SHA, updated: s
 def record(verdict: str) -> dict:
     run = {"name": "look", "result": "pass" if verdict == "pass" else "fail"}
     return {"suite": "web-flows", "verdict": verdict, "runs": [run], "captures": [],
-            "visual": {"diffed": True, "screens": 3, "changed": 1}}
+            "visual": {"diffed": True, "screens": 3, "changed": 1, "video": True}}
 
 
 class RecordFailureAnsweredTest(unittest.TestCase):
