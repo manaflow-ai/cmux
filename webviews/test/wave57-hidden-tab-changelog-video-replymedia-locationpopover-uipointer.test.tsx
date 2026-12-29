@@ -86,6 +86,7 @@ beforeAll(() => {
     writable: true,
     value(this: HTMLVideoElement) {
       pausedMap.set(this, false);
+      this.dispatchEvent(new dom.window.Event("play"));
       return playSpy(this);
     },
   });
@@ -94,6 +95,7 @@ beforeAll(() => {
     writable: true,
     value(this: HTMLVideoElement) {
       pausedMap.set(this, true);
+      this.dispatchEvent(new dom.window.Event("pause"));
       pauseSpy(this);
     },
   });
@@ -267,8 +269,20 @@ describe("Wave 57 hidden-tab guards", () => {
         expect(lbVideo).not.toBeNull();
         expect(lbVideo.autoplay).toBe(true);
 
-        // Simulate playing video -> hide pauses -> visible resumes.
-        pausedMap.set(lbVideo, false);
+        // Hiding while clip is still loading (paused === true, initial autoplay not yet started)
+        // must still resume automatically on visible return.
+        playSpy.mockClear();
+        pauseSpy.mockClear();
+        setPageHidden(true);
+        await flushMutations();
+        expect(pauseSpy).toHaveBeenCalledWith(lbVideo);
+        expect(lbVideo.autoplay).toBe(false);
+
+        setPageHidden(false);
+        await flushMutations();
+        expect(playSpy).toHaveBeenCalledWith(lbVideo);
+
+        // Playing video -> hide pauses -> visible resumes.
         playSpy.mockClear();
         pauseSpy.mockClear();
         setPageHidden(true);

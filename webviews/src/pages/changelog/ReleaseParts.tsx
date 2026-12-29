@@ -162,15 +162,25 @@ function LightboxVideo({ src, alt }: { src: string; alt: string }) {
     const element = player.current;
     if (!element) return;
     const doc = element.ownerDocument;
+    // Track initial autoplay that has not started playing yet (e.g. clip still loading when hidden),
+    // distinct from an explicit pause after playback or user interaction.
+    let pendingInitialPlay = element.paused;
+    const clearPending = () => {
+      pendingInitialPlay = false;
+    };
+    element.addEventListener("play", clearPending);
+    element.addEventListener("pause", clearPending);
     if (isPageHidden(doc)) {
       pausedByHide.current = true;
+      pendingInitialPlay = false;
       element.pause();
     }
     const stop = onPageVisibilityChange((isHidden) => {
       if (isHidden) {
         setAllowAutoPlay(false);
-        if (!element.paused) {
+        if (!element.paused || pendingInitialPlay) {
           pausedByHide.current = true;
+          pendingInitialPlay = false;
           element.pause();
         }
         return;
@@ -182,6 +192,8 @@ function LightboxVideo({ src, alt }: { src: string; alt: string }) {
     }, doc);
     return () => {
       stop();
+      element.removeEventListener("play", clearPending);
+      element.removeEventListener("pause", clearPending);
       pausedByHide.current = false;
     };
   }, [src]);
