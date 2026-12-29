@@ -40,6 +40,13 @@ REUSE_RECEIPT = "Build/Products/cmux-product-reuse.json"
 PRODUCT_RECEIPT = "Build/Products/cmux-test-products.json"
 DEFAULT_BUDGET_BYTES = 24 * 1024**3
 DEFAULT_OWNED_NEED_BYTES = 100 * 1024**3
+# A nightly seed keeps the newest few objects of its own product contract within the delta basis window
+# (nightly_prebuild.py BASIS_MAX_AGE_SECONDS, BASIS_MAX_ENTRIES): a zstd-patch handoff names one of them as its
+# basis, and a cold signer fetches that basis from this store over the LAN. On 2026-12-16 05:30Z a builder's seed of
+# run 49723895131 ran under owned-runner pressure (about 89 GiB free against the 100 GiB need) and evicted run
+# 49719056966's 654 MB full basis, so the next signer (job 153191233743) fetched it from GitHub in 276 s instead.
+NIGHTLY_BASIS_KEEP = 4
+NIGHTLY_BASIS_MAX_AGE_SECONDS = 12 * 60 * 60
 DEFAULT_WAIT_SECONDS = 180.0
 # How long a consumer in CI waits for another job's fill on the same node
 # unless CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS says otherwise. A filler only
@@ -61,8 +68,19 @@ MAX_WAITERS_PER_FILL = 64
 # even on the Mac whose admission had just built it.
 OWNED_RUNNER = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9.-]*-(?:glaeda(?:-[0-9]+|-(?:nightly-only|host)-[A-Za-z0-9.-]+)?|"
+    r"(?:nightly-only|host)-[A-Za-z0-9.-]+|"
     r"cv2-[0-9]{12}-[0-9a-f]{4})"
 )
+
+
+def _is_owned_runner(env=os.environ) -> bool:
+    name = env.get("RUNNER_NAME", "").strip()
+    if OWNED_RUNNER.fullmatch(name):
+        return True
+    if env.get("RUNNER_ENVIRONMENT", "").strip() == "self-hosted" and name:
+        low = name.lower()
+        return not low.startswith(("blacksmith-", "github actions")) and "-cv2-" not in low
+    return False
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
 # Where a published object came from, as stored in its metadata. Consumers on an
@@ -162,11 +180,18 @@ def _canonical_contract_key(contract: dict) -> str:
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(source, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        buf = bytearray(262144)
+        view = memoryview(buf)
+        while True:
+            n = source.readinto(buf)
+            if not n:
+                break
+            digest.update(view[:n])
+        return digest.hexdigest()
 
 
 def _fsync_file(path: Path) -> None:
@@ -312,7 +337,7 @@ def configured_root(env=os.environ) -> str | None:
         return None
     if raw:
         return raw
-    return OWNED_DEFAULT_ROOT if OWNED_RUNNER.fullmatch(env.get("RUNNER_NAME", "").strip()) else None
+    return OWNED_DEFAULT_ROOT if _is_owned_runner(env) else None
 
 
 def configured_store(env=os.environ) -> Store | None:
@@ -374,7 +399,7 @@ def _cache_budget_for_need(store: Store, need_bytes: int) -> tuple[int, int]:
 def _pressure_budget(store: Store, budget: int, env=os.environ) -> int:
     """Optionally lower the hook budget when an owner requests free space."""
     raw = env.get("CMUX_NODE_PRODUCT_CACHE_RECLAIM_NEED_BYTES", "").strip()
-    if not raw and OWNED_RUNNER.fullmatch(env.get("RUNNER_NAME", "").strip()):
+    if not raw and _is_owned_runner(env):
         raw = str(DEFAULT_OWNED_NEED_BYTES)
     if not raw:
         return budget
@@ -959,11 +984,17 @@ def _copy_verified(source: Path, target: Path, expected_digest: str) -> int:
         return target.stat().st_size
     digest = hashlib.sha256()
     size = 0
+    buf = bytearray(1024 * 1024)
+    view = memoryview(buf)
     with source.open("rb") as incoming, target.open("xb") as output:
-        for chunk in iter(lambda: incoming.read(1024 * 1024), b""):
+        while True:
+            n = incoming.readinto(buf)
+            if not n:
+                break
+            chunk = view[:n]
             output.write(chunk)
             digest.update(chunk)
-            size += len(chunk)
+            size += n
         output.flush()
         os.fsync(output.fileno())
     if digest.hexdigest() != expected_digest:
@@ -1216,10 +1247,43 @@ def seed_nightly(
                 None,
                 validate_receipts=False,
             )
-        reclaim_result = reclaim(store, _pressure_budget(store, budget), protected_key=key)
+        reclaim_result = reclaim(
+            store, _pressure_budget(store, budget), protected_key=key,
+            protected_keys=_recent_nightly_bases(store, identity),
+        )
         return {"status": "seeded", "archive_bytes": metadata["size"], **reclaim_result}
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
         return {"status": "cache-error", "error": type(error).__name__}
+
+
+def _recent_nightly_bases(
+    store: Store,
+    identity: Identity,
+    *,
+    keep: int = NIGHTLY_BASIS_KEEP,
+    max_age: float = NIGHTLY_BASIS_MAX_AGE_SECONDS,
+    now: float | None = None,
+) -> frozenset[str]:
+    """The newest *keep* objects of this seed's repository and product contract published within *max_age*:
+    the bases the next zstd-patch handoffs name, which reclaim must leave for cold signers' LAN fetch."""
+    now = time.time() if now is None else now
+    found = []
+    for metadata_path in (store.root / "objects").glob("[0-9a-f][0-9a-f]/*/" + METADATA_NAME):
+        if metadata_path.is_symlink():
+            continue
+        metadata = _read_json(metadata_path)
+        other = metadata.get("identity") if metadata else None
+        created = metadata.get("created_epoch") if metadata else None
+        if (
+            not isinstance(other, dict)
+            or other.get("repository") != identity.repository
+            or other.get("product_contract") != identity.product_contract
+            or not isinstance(created, (int, float))
+            or now - created > max_age
+        ):
+            continue
+        found.append((created, metadata_path.parent.name))
+    return frozenset(key for _, key in sorted(found, reverse=True)[:max(0, keep)])
 
 
 def _reclaim_abandoned_staging(store: Store) -> tuple[int, int]:
@@ -1238,20 +1302,33 @@ def _reclaim_abandoned_staging(store: Store) -> tuple[int, int]:
                 if not path.exists():
                     continue
                 size = 0
-                for child in path.rglob("*"):
-                    try:
-                        if not child.is_symlink() and child.is_file():
-                            size += child.stat().st_size
-                    except OSError:
-                        pass
                 try:
                     path.chmod(0o770)
                 except OSError:
                     pass
-                for child in path.rglob("*"):
+                stack = [os.fspath(path)]
+                while stack:
+                    cur = stack.pop()
                     try:
-                        if not child.is_symlink():
-                            child.chmod(0o660 if child.is_file() else 0o770)
+                        with os.scandir(cur) as entries:
+                            for entry in entries:
+                                try:
+                                    if entry.is_symlink():
+                                        continue
+                                    if entry.is_dir(follow_symlinks=False):
+                                        try:
+                                            os.chmod(entry.path, 0o770)
+                                        except OSError:
+                                            pass
+                                        stack.append(entry.path)
+                                    elif entry.is_file(follow_symlinks=False):
+                                        size += entry.stat(follow_symlinks=False).st_size
+                                        try:
+                                            os.chmod(entry.path, 0o660)
+                                        except OSError:
+                                            pass
+                                except OSError:
+                                    pass
                     except OSError:
                         pass
                 shutil.rmtree(path, ignore_errors=True)
@@ -1267,14 +1344,34 @@ def _staging_snapshot(store: Store) -> tuple[int, int]:
     """Measure abandoned staging without creating locks or following symlinks."""
     count = 0
     total = 0
-    for path in (store.root / "staging").iterdir():
-        if path.is_symlink() or not path.is_dir() or not _HEX64.fullmatch(path.name.split(".", 1)[0]):
-            continue
+    try:
+        with os.scandir(store.root / "staging") as top_entries:
+            staging_dirs = [
+                entry.path
+                for entry in top_entries
+                if not entry.is_symlink()
+                and entry.is_dir(follow_symlinks=False)
+                and _HEX64.fullmatch(entry.name.split(".", 1)[0])
+            ]
+    except OSError:
+        return 0, 0
+    for root_dir in staging_dirs:
         count += 1
-        for child in path.rglob("*"):
+        stack = [root_dir]
+        while stack:
+            cur = stack.pop()
             try:
-                if child.is_file():
-                    total += child.stat().st_size
+                with os.scandir(cur) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                stack.append(entry.path)
+                            elif entry.is_file(follow_symlinks=False):
+                                total += entry.stat(follow_symlinks=False).st_size
+                            elif entry.is_symlink() and entry.is_file(follow_symlinks=True):
+                                total += entry.stat(follow_symlinks=True).st_size
+                        except OSError:
+                            continue
             except OSError:
                 continue
     return count, total
@@ -1285,6 +1382,7 @@ def reclaim(
     budget: int,
     *,
     protected_key: str | None = None,
+    protected_keys: frozenset[str] = frozenset(),
     dry_run: bool = False,
     strict_state: bool = False,
 ) -> dict:
@@ -1305,19 +1403,32 @@ def reclaim(
         staging_reclaims, staging_reclaimed_bytes = _reclaim_abandoned_staging(store)
     candidates = []
     total = 0
-    for prefix in (store.root / "objects").glob("*"):
-        if prefix.is_symlink() or not prefix.is_dir() or not re.fullmatch(r"[a-f0-9]{2}", prefix.name):
+    objects_root = store.root / "objects"
+    hex2 = re.compile(r"[a-f0-9]{2}")
+    expected_children = {METADATA_NAME, OBJECT_NAME}
+    try:
+        prefix_entries = list(os.scandir(objects_root))
+    except OSError:
+        prefix_entries = []
+    for prefix_entry in prefix_entries:
+        if prefix_entry.is_symlink() or not prefix_entry.is_dir(follow_symlinks=False) or not hex2.fullmatch(prefix_entry.name):
             continue
-        for entry in prefix.iterdir():
-            if entry.is_symlink() or not entry.is_dir() or not _HEX64.fullmatch(entry.name):
+        try:
+            obj_entries = list(os.scandir(prefix_entry.path))
+        except OSError:
+            continue
+        for obj_entry in obj_entries:
+            if obj_entry.is_symlink() or not obj_entry.is_dir(follow_symlinks=False) or not _HEX64.fullmatch(obj_entry.name):
                 continue
+            entry = Path(obj_entry.path)
             metadata_path = entry / METADATA_NAME
             object_path = entry / OBJECT_NAME
             if metadata_path.is_symlink() or object_path.is_symlink() or not object_path.is_file():
                 continue
             try:
-                if {child.name for child in entry.iterdir()} != {METADATA_NAME, OBJECT_NAME}:
-                    continue
+                with os.scandir(obj_entry.path) as child_it:
+                    if {child.name for child in child_it} != expected_children:
+                        continue
             except OSError:
                 continue
             metadata = _read_json(entry / METADATA_NAME)
@@ -1354,7 +1465,7 @@ def reclaim(
     for _, key, size in sorted(candidates):
         if total <= budget:
             break
-        if key == protected_key:
+        if key == protected_key or key in protected_keys:
             protected += 1
             continue
         if dry_run:
