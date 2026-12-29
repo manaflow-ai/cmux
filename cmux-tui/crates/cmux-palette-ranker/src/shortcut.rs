@@ -101,7 +101,7 @@ fn keycap_key(cap: &str) -> Key {
     if let (Some(c), None) = (chars.next(), chars.next()) {
         // AppKit's NSF1FunctionKey (U+F704) through NSF24FunctionKey.
         if ('\u{f704}'..='\u{f71b}').contains(&c) {
-            return Key::Named(format!("f{}", u32::from(c) - 0xf704 + 1));
+            return Key::Named(format!("f{}", u32::from(c).saturating_sub(0xf703)));
         }
         // AppKit's other function-key scalars that keybindings use.
         let named = match c {
@@ -228,7 +228,7 @@ pub(crate) fn parse_query(query: &str) -> Option<Vec<Stroke>> {
         // "Cmd + P": a lone + or - between a modifier and the next word separates them.
         if (token == "+" || token == "-")
             && modifiers != 0
-            && at + 1 < tokens.len()
+            && at.saturating_add(1) < tokens.len()
             && tokens.get(..at).and_then(|s| s.last()).is_some_and(|last| modifier(last).is_some())
         {
             continue;
