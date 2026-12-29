@@ -24,9 +24,9 @@ import Testing
     }
 
     @Test func concentricCornerRowCachesLayoutKeyAcrossRepeatedPasses() throws {
-        let model = TabStripModel()
+        let model = TabStripModel(tabs: [], selectedID: nil)
         let strip = TabStripView(model: model)
-        let row = ConcentricCornerPlaygroundRow(corners: .standard, strip: strip)
+        let row = ConcentricCornerPlaygroundRow(corners: ConcentricCorners(outer: 10, padding: 2), strip: strip)
         row.frame = NSRect(x: 0, y: 0, width: 720, height: ConcentricCornerPlaygroundRow.preferredHeight)
         row.layout()
         let firstKey = try #require(row.cachedLayoutKey)
