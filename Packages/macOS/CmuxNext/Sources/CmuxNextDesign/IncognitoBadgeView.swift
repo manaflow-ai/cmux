@@ -39,7 +39,7 @@ public final class IncognitoBadgeView: NSView, TitlebarPressDeciding {
         let cornerRadius: CGFloat
     }
 
-    private static let clearColor = Self.clearColor
+    private static let clearColor = NSColor.clear.cgColor
 
     /// The chip: glyph and word, laid out by the stack (its fitting size is the badge's).
     private let chip: NSStackView
