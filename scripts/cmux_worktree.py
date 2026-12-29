@@ -904,21 +904,83 @@ def _prism_apfs_tree_cache_publish(store: Path, tree_hash: str, stage_dir: Path)
         if cached_dir.is_dir():
             marker.write_text(f"{tree_hash}\n", encoding="utf-8")
         max_keep = _prism_apfs_tree_cache_max()
-        entries: List[Tuple[float, str]] = []
+        others: List[Tuple[int, str]] = []
         for p in cache_root.iterdir():
             if p.name.endswith(".complete") and p.is_file():
+                h = p.name[: -len(".complete")]
+                if h == tree_hash:
+                    continue
                 try:
-                    entries.append((p.stat().st_mtime, p.name[: -len(".complete")]))
+                    others.append((p.stat().st_mtime_ns, h))
                 except OSError:
                     continue
-        entries.sort(reverse=True)
-        for _, stale_hash in entries[max_keep:]:
-            if stale_hash == tree_hash:
-                continue
+        others.sort(reverse=True)
+        for _, stale_hash in others[max(0, max_keep - 1) :]:
             (cache_root / f"{stale_hash}.complete").unlink(missing_ok=True)
             shutil.rmtree(cache_root / stale_hash, ignore_errors=True)
     except OSError:
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _prism_warm_apfs_tree(store: Path, tree_hash: str, bench: str, *, timeout_s: int = 60) -> str:
+    """Best-effort preemptive APFS CoW tree cache warm-up so even the first worktree hits 0.30s clonefile."""
+    if not _prism_apfs_tree_cache_enabled():
+        return "disabled"
+    if not _prism_is_hex64(tree_hash):
+        return "failed"
+    cache_root = store / "apfs-trees"
+    cached_dir = cache_root / tree_hash
+    marker = cache_root / f"{tree_hash}.complete"
+    if marker.is_file() and cached_dir.is_dir() and not (cached_dir / ".git").exists():
+        try:
+            os.utime(marker, None)
+        except OSError:
+            pass
+        return "cached"
+    tmp_dir = cache_root / f".tmp-warm-{tree_hash[:12]}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    try:
+        cache_root.mkdir(parents=True, exist_ok=True)
+        proc = subprocess.run(
+            [bench, "materialize", str(store), tree_hash, str(tmp_dir), "--clone"],
+            env=_prism_daemon_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        if proc.returncode != 0 or not tmp_dir.is_dir():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            return "failed"
+        shutil.rmtree(tmp_dir / ".git", ignore_errors=True)
+        if not cached_dir.exists():
+            try:
+                os.replace(tmp_dir, cached_dir)
+            except OSError:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        else:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        if not cached_dir.is_dir():
+            return "failed"
+        marker.write_text(f"{tree_hash}\n", encoding="utf-8")
+        max_keep = _prism_apfs_tree_cache_max()
+        others: List[Tuple[int, str]] = []
+        for p in cache_root.iterdir():
+            if p.name.endswith(".complete") and p.is_file():
+                h = p.name[: -len(".complete")]
+                if h == tree_hash:
+                    continue
+                try:
+                    others.append((p.stat().st_mtime_ns, h))
+                except OSError:
+                    continue
+        others.sort(reverse=True)
+        for _, stale_hash in others[max(0, max_keep - 1) :]:
+            (cache_root / f"{stale_hash}.complete").unlink(missing_ok=True)
+            shutil.rmtree(cache_root / stale_hash, ignore_errors=True)
+        return "warmed"
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        return "failed"
 
 
 def _try_prism_materialize(path: Path, target_commit: str, store: Path, tree_hash: str, bench: str) -> bool:
@@ -1059,15 +1121,17 @@ def _prism_warm_commit(
     max_bytes: int = _PRISM_WARM_MAX_BYTES,
     min_free_bytes: int = _PRISM_WARM_MIN_FREE_BYTES,
     run_gc: bool = True,
+    warm_apfs_tree: bool = True,
     timeout_s: int = 120,
 ) -> dict:
-    """Opportunistically ingest COMMIT into local Prism CAS with non-blocking flock and bounded GC."""
+    """Opportunistically ingest COMMIT into local Prism CAS with non-blocking flock, APFS tree pre-warm, and bounded GC."""
     report: dict = {
         "ok": True,
         "commit": commit,
         "store": str(store),
         "ingested": False,
         "cached": False,
+        "apfs_tree": "skipped",
         "busy": False,
         "gc_ran": False,
         "tree": None,
@@ -1088,9 +1152,16 @@ def _prism_warm_commit(
     already_cached = marker.is_file() and _prism_is_hex64(
         marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
     )
-    if already_cached and not (run_gc and max_bytes > 0 and gc_pending.is_file()):
+    cached_tree_val = marker.read_text(encoding="utf-8", errors="ignore").strip().lower() if already_cached else ""
+    apfs_ready = bool(
+        cached_tree_val and (store / "apfs-trees" / f"{cached_tree_val}.complete").is_file()
+    )
+    need_apfs = warm_apfs_tree and _prism_apfs_tree_cache_enabled() and not apfs_ready
+    if already_cached and not need_apfs and not (run_gc and max_bytes > 0 and gc_pending.is_file()):
         report["cached"] = True
-        report["tree"] = marker.read_text(encoding="utf-8", errors="ignore").strip().lower()
+        report["tree"] = cached_tree_val
+        if apfs_ready:
+            report["apfs_tree"] = "cached"
         return report
 
     store.mkdir(parents=True, exist_ok=True)
@@ -1151,6 +1222,9 @@ def _prism_warm_commit(
                 raise
             report["ingested"] = True
             report["tree"] = tree_hash
+
+        if warm_apfs_tree and report.get("tree"):
+            report["apfs_tree"] = _prism_warm_apfs_tree(store, str(report["tree"]), bench, timeout_s=min(timeout_s, 60))
 
         if run_gc and max_bytes > 0 and (report["ingested"] or gc_pending.is_file()):
             gc_proc = subprocess.run(
