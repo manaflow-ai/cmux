@@ -1,7 +1,6 @@
 #if CMUX_UI_LAYER_PREVIEW
 public import SwiftUI
 import CmuxNextDesign
-import CmuxNextIcons
 import CmuxNextCompat
 
 /// Read-only sample data for the Debug UI-layer host.
@@ -33,8 +32,7 @@ public struct UiLayerPreviewData: Equatable, Sendable {
 
 /// The real cmux NEXT preview surface used by `Prototypes/UiLayerHost`.
 ///
-/// This intentionally uses production SwiftUI primitives from CmuxNextDesign
-/// and CmuxNextIcons. It has no action sink, daemon connection, or app state;
+/// This intentionally uses production SwiftUI primitives from CmuxNextDesign. It has no action sink, daemon connection, or app state;
 /// the button is present for layout only and its action is a no-op.
 public struct UiLayerPreviewView: View {
     private let data: UiLayerPreviewData
@@ -66,7 +64,7 @@ public struct UiLayerPreviewView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
             HStack(spacing: Metrics.space2) {
-                Icon(symbol: "rectangle.3.group", size: 14)
+                Image(systemName: "rectangle.3.group").font(.body)
                 Text(data.workspaceName).lineLimit(1)
                 Spacer()
                 Circle().fill(Color.accentColor).frame(width: 6, height: 6)
@@ -87,13 +85,13 @@ public struct UiLayerPreviewView: View {
 
     private var tabBar: some View {
         HStack(spacing: Metrics.space2) {
-            Icon(symbol: "terminal", size: 13)
+            Image(systemName: "terminal").font(.callout)
             Text(data.tabTitle).lineLimit(1)
             if let subtitle = data.tabSubtitle {
                 Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
-            Icon(symbol: "plus", size: 14).foregroundStyle(.secondary)
+            Image(systemName: "plus").font(.body).foregroundStyle(.secondary) // plus-button-allow: read-only UiLayerHost preview prototype, not a control
         }
         .padding(.horizontal, Metrics.space4)
         .padding(.vertical, Metrics.space3)
@@ -113,7 +111,7 @@ public struct UiLayerPreviewView: View {
 
     private var composer: some View {
         HStack(spacing: Metrics.space3) {
-            Icon(symbol: "paperclip", size: 14).foregroundStyle(.secondary)
+            Image(systemName: "paperclip").font(.body).foregroundStyle(.secondary)
             Text(data.composerPlaceholder).foregroundStyle(.tertiary)
             Spacer()
             CmuxDialogActionButton("Send", hint: .return) {}
