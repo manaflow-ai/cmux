@@ -891,6 +891,177 @@ class MigratedHttpPoolTests(unittest.TestCase):
         self.assertEqual(got, 14)
 
 
+class RiskTierWave145Tests(unittest.TestCase):
+    """Wave 145: risk_tier.py single cat-file --batch + parallel rust_sources / recent_reverts / human_ok_by."""
+
+    @staticmethod
+    def _load():
+        return _load_script("risk_tier_w145", "risk_tier.py")
+
+    def test_git_files_uses_single_cat_file_batch_and_dedups_oids(self) -> None:
+        rt = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "-C", tmp, "init", "-q"], check=True)
+            (repo / "a.rs").write_text("fn a() {}\n", encoding="utf-8")
+            (repo / "b.rs").write_text("fn a() {}\n", encoding="utf-8")  # duplicate OID
+            (repo / "c.rs").write_text("fn c() {}\n", encoding="utf-8")
+            (repo / "bin.rs").write_bytes(b"\xff\xfe\x00\x01")
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+            subprocess.run(
+                ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+                check=True,
+            )
+            calls: list[list[str]] = []
+            real_run = rt.run_bounded
+
+            def spy(cmd, **kw):
+                calls.append(list(cmd))
+                return real_run(cmd, **kw)
+
+            with mock.patch.object(rt, "run_bounded", new=spy):
+                got = rt.git_files(tmp, "HEAD", ["a.rs", "b.rs", "c.rs", "bin.rs", "missing.rs"])
+            self.assertEqual(got, {"a.rs": "fn a() {}\n", "b.rs": "fn a() {}\n", "c.rs": "fn c() {}\n"})
+            batch_calls = [c for c in calls if "cat-file" in c and "--batch" in c]
+            blob_calls = [c for c in calls if "cat-file" in c and "blob" in c]
+            self.assertEqual(len(batch_calls), 1)
+            self.assertEqual(blob_calls, [])
+
+    def test_git_files_falls_back_when_batch_truncates(self) -> None:
+        rt = self._load()
+        oid_a, oid_b = "1" * 40, "2" * 40
+        ls_out = f"100644 blob {oid_a}\ta.rs\x00100644 blob {oid_b}\tb.rs\x00"
+
+        def fake_run(cmd, **kw):
+            if "ls-tree" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, ls_out, "")
+            if "config" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            if "--batch" in cmd:
+                body = b"fn a() {}\n"
+                hdr = f"{oid_a} blob {len(body)}\n".encode()
+                return subprocess.CompletedProcess(cmd, 128, hdr + body + b"\n", b"")
+            if "blob" in cmd and cmd[-1] == oid_b:
+                return subprocess.CompletedProcess(cmd, 0, b"fn b() {}\n", b"")
+            return subprocess.CompletedProcess(cmd, 1, b"", b"")
+
+        with mock.patch.object(rt, "run_bounded", new=fake_run):
+            got = rt.git_files("/tmp/fake", "HEAD", ["a.rs", "b.rs"])
+        self.assertEqual(got, {"a.rs": "fn a() {}\n", "b.rs": "fn b() {}\n"})
+
+    def test_rust_sources_fetches_remote_paths_in_parallel_and_propagates_rate_limit(self) -> None:
+        rt = self._load()
+        barrier = threading.Barrier(4, timeout=5)
+
+        def fake_gh(cmd):
+            barrier.wait()
+            endpoint = cmd[-1]
+            if "bad.rs" in endpoint:
+                raise subprocess.CalledProcessError(1, cmd)
+            return f"// {endpoint}\n"
+
+        paths = {f"k{i}": f"src/f{i}.rs" for i in range(3)}
+        paths["kbad"] = "src/bad.rs"
+        with mock.patch.object(rt, "gh_run", new=fake_gh):
+            got = rt.rust_sources("o/r", "a" * 40, paths, repo_dir=None)
+        self.assertEqual(set(got.keys()), {"k0", "k1", "k2"})
+
+        def fake_rl(cmd):
+            raise rt.RateLimited(1, cmd, endpoint="repos/o/r/contents", status=403, reset=None)
+
+        with mock.patch.object(rt, "gh_run", new=fake_rl):
+            with self.assertRaises(rt.RateLimited):
+                rt.rust_sources("o/r", "a" * 40, {"a": "a.rs", "b": "b.rs"}, repo_dir=None)
+
+    def test_recent_reverts_blames_multiple_files_concurrently_and_preserves_unread_order(self) -> None:
+        rt = self._load()
+        barrier = threading.Barrier(2, timeout=5)
+        now = 1_800_000_000.0
+        recent_ts = int(now - 3600)
+        sha1, sha2 = "a" * 40, "b" * 40
+
+        def fake_run(cmd, **kw):
+            if "config" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            if "blame" in cmd:
+                barrier.wait()
+                path = cmd[-1]
+                if path == "a.rs":
+                    return subprocess.CompletedProcess(
+                        cmd, 0, f"{sha1} 1 1 1\ncommitter-time {recent_ts}\nsummary fix a (#123)\n\told a\n", "",
+                    )
+                return subprocess.CompletedProcess(cmd, 1, "", "err")
+            if "show" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "+old_line_alpha();\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        entries = [
+            {"filename": "a.rs", "status": "modified", "patch": "@@ -1,1 +1,1 @@\n-old_line_alpha();\n+new_a();\n"},
+            {"filename": "b.rs", "status": "modified", "patch": "@@ -1,1 +1,1 @@\n-old_line_beta();\n+new_b();\n"},
+        ]
+        unread: list[str] = []
+        with mock.patch.object(rt, "run_bounded", new=fake_run):
+            got = rt.recent_reverts(entries, "/tmp/fake", "c" * 40, own=999, now=now, unread=unread, budget=30)
+        self.assertEqual(got, {123: ["a.rs"]})
+        self.assertEqual(unread, ["b.rs"])
+
+    def test_recent_reverts_single_file_shows_multiple_commits_concurrently(self) -> None:
+        rt = self._load()
+        barrier = threading.Barrier(2, timeout=5)
+        now = 1_800_000_000.0
+        recent_ts = int(now - 3600)
+        sha1, sha2 = "a" * 40, "b" * 40
+
+        def fake_run(cmd, **kw):
+            if "config" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, "", "")
+            if "blame" in cmd:
+                out = (
+                    f"{sha1} 1 1 1\ncommitter-time {recent_ts}\nsummary first (#101)\n\tone\n"
+                    f"{sha2} 2 2 1\ncommitter-time {recent_ts}\nsummary second (#102)\n\ttwo\n"
+                )
+                return subprocess.CompletedProcess(cmd, 0, out, "")
+            if "show" in cmd:
+                barrier.wait()
+                if sha1 in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, "+removed_one();\n", "")
+                return subprocess.CompletedProcess(cmd, 0, "+removed_two();\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        entries = [
+            {"filename": "x.rs", "status": "modified",
+             "patch": "@@ -1,2 +1,1 @@\n-removed_one();\n-removed_two();\n+replacement();\n"},
+        ]
+        with mock.patch.object(rt, "run_bounded", new=fake_run):
+            got = rt.recent_reverts(entries, "/tmp/fake", "c" * 40, own=999, now=now, budget=30)
+        self.assertEqual(got, {101: ["x.rs"], 102: ["x.rs"]})
+
+    def test_human_ok_by_overlaps_comments_and_reviews(self) -> None:
+        rt = self._load()
+        head_sha = "d" * 40
+        barrier = threading.Barrier(2, timeout=5)
+
+        def fake_items(endpoint):
+            barrier.wait()
+            if "/comments" in endpoint:
+                return []
+            if "/reviews" in endpoint:
+                return [{
+                    "user": {"type": "User", "login": "alice"},
+                    "author_association": "MEMBER",
+                    "commit_id": head_sha,
+                    "state": "APPROVED",
+                    "submitted_at": "2026-12-29T00:00:00Z",
+                    "body": "",
+                }]
+            return []
+
+        pr = {"head": {"sha": head_sha}, "user": {"login": "bob"}, "labels": [], "body": ""}
+        with mock.patch.object(rt, "gh_items", new=fake_items):
+            signed, blocked = rt.human_ok_by("o/r", "7", pr)
+        self.assertEqual(signed, f"@alice shipped {head_sha[:12]}")
+        self.assertFalse(blocked)
+
 
 _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 _GIT_ENV_ON = False

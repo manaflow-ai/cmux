@@ -158,5 +158,210 @@ class FastTierCargoRouteAndXcodebuildProcTests(unittest.TestCase):
                 proc.wait(timeout=5)
 
 
+class Wave145ReleasePipelineParallelTests(unittest.TestCase):
+    def test_cmux_tui_team_sign_pools_http_and_overlaps_plan_unsigned_fetch_and_hashing(self):
+        import argparse
+        import io
+        import json
+        import threading
+        import cmux_tui_team_sign as ts
+
+        key = "a" * 40
+        owner = "b" * 40
+        cmux_bytes = b"cmux-unsigned-binary"
+        comp1_bytes = b"app-host-unsigned"
+        comp2_bytes = b"holder-unsigned"
+        cmux_sha = hashlib.sha256(cmux_bytes).hexdigest()
+        comp1_sha = hashlib.sha256(comp1_bytes).hexdigest()
+        comp2_sha = hashlib.sha256(comp2_bytes).hexdigest()
+
+        # 1. Verify fetch() routes through keep-alive _HTTP_POOL.request.
+        pool_calls = []
+
+        def fake_pool_request(req, timeout, raise_errors=False):
+            pool_calls.append(req.full_url)
+            return 200, b"ok", {}
+
+        with mock.patch.object(ts._HTTP_POOL, "request", side_effect=fake_pool_request):
+            self.assertEqual(ts.fetch("https://files.cmux.com/test"), b"ok")
+        self.assertEqual(pool_calls, ["https://files.cmux.com/test"])
+
+        # 2. Verify plan() overlaps both absent() checks concurrently.
+        plan_barrier = threading.Barrier(2, timeout=3.0)
+
+        def fake_absent(url):
+            plan_barrier.wait()
+            return url.endswith("team-signed/completion.json")
+
+        buf = io.StringIO()
+        with mock.patch.object(ts, "absent", side_effect=fake_absent), \
+                mock.patch("sys.stdout", buf):
+            self.assertEqual(ts.plan(argparse.Namespace(key=key)), 0)
+        self.assertIn("needed=true", buf.getvalue())
+
+        # 3. Verify unsigned_set() overlaps completion.json, .sha256, and source.json (3-way barrier),
+        #    and fetch_set() overlaps binary downloads (3-way barrier).
+        meta_barrier = threading.Barrier(3, timeout=3.0)
+        dl_barrier = threading.Barrier(3, timeout=3.0)
+        name = f"cmux-tui-{ts.TARGET}"
+        meta_urls = {
+            f"{ts.TUI_BASE}/{key}/completion.json": json.dumps({"key": key, "binaries": {name: cmux_sha}}).encode(),
+            f"{ts.TUI_BASE}/{key}/{name}.sha256": f"{cmux_sha}  {name}\n".encode(),
+            f"{ts.TUI_BASE}/{key}/source.json": json.dumps({"commit": owner}).encode(),
+        }
+        manifest_url = f"{ts.COMMIT_BASE}/{owner}/manifest.json"
+        manifest_body = json.dumps({
+            "binaries": {
+                f"cmux-tui-app-host-{ts.TARGET}": comp1_sha,
+                f"cmux-tui-holder-{ts.TARGET}": comp2_sha,
+            }
+        }).encode()
+        bin_urls = {
+            f"{ts.TUI_BASE}/{key}/{name}": cmux_bytes,
+            f"{ts.COMMIT_BASE}/{owner}/cmux-tui-app-host-{ts.TARGET}": comp1_bytes,
+            f"{ts.COMMIT_BASE}/{owner}/cmux-tui-holder-{ts.TARGET}": comp2_bytes,
+        }
+
+        def fake_fetch(url, timeout=300):
+            if url in meta_urls:
+                meta_barrier.wait()
+                return meta_urls[url]
+            if url == manifest_url:
+                return manifest_body
+            if url in bin_urls:
+                dl_barrier.wait()
+                return bin_urls[url]
+            raise AssertionError(f"unexpected url: {url}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            with mock.patch.object(ts, "fetch", side_effect=fake_fetch), \
+                    mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(ts.fetch_set(argparse.Namespace(key=key, out=str(out))), 0)
+            # "Sign" the binaries and run manifest() + verify() concurrently.
+            for fname, payload in (("cmux", b"cmux-signed"), ("cmux-app-host", b"app-host-signed"),
+                                   ("cmux-holder", b"holder-signed")):
+                (out / fname).write_bytes(payload)
+            with mock.patch("sys.stdout", io.StringIO()):
+                self.assertEqual(
+                    ts.manifest(argparse.Namespace(
+                        key=key, out=str(out), team="ABCDE12345", commit="c" * 40, run_url="https://example.invalid/1"
+                    )),
+                    0,
+                )
+                self.assertEqual(ts.verify(argparse.Namespace(out=str(out))), 0)
+
+    def test_find_nightly_next_recovery_overlaps_feeds_runs_and_artifacts_and_streams_dmg(self):
+        import importlib.util
+        import io
+        import json
+        import threading
+        import xml.etree.ElementTree as ET
+
+        spec = importlib.util.spec_from_file_location(
+            "find_nightly_next_recovery", ROOT / "scripts" / "ci" / "find-nightly-next-recovery.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # 1. Overlap 2 feed reads + nightly.yml/runs fetch (3-way barrier) and 2 qualifying artifact fetches (2-way barrier).
+        init_barrier = threading.Barrier(3, timeout=3.0)
+        art_barrier = threading.Barrier(2, timeout=3.0)
+
+        class FakeNightlyVersion:
+            class Refused(Exception):
+                pass
+
+            class Missing(Refused):
+                pass
+
+            def read_feed(self, source):
+                init_barrier.wait()
+                build = 49601 if source == "feed-a" else 49401
+                return ET.fromstring(
+                    f'<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">'
+                    f'<channel><item><enclosure sparkle:version="{build}"/></item></channel></rss>'
+                )
+
+            def feed_builds(self, root):
+                ns = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+                return [int(el.attrib[f"{ns}version"]) for el in root.iter("enclosure")]
+
+        def fake_run(rid):
+            return {
+                "id": rid,
+                "run_attempt": 1,
+                "head_branch": "nightly-next",
+                "head_sha": f"{rid:040x}",
+                "event": "push",
+                "status": "completed",
+                "path": ".git" + "hub/workflows/nightly.yml",
+                "head_repository": {"full_name": "manaflow-ai/cmux"},
+            }
+
+        def fake_gh_api(path):
+            if "workflows/nightly.yml/runs" in path:
+                init_barrier.wait()
+                return {"workflow_runs": [fake_run(499), fake_run(498), fake_run(496)]}
+            if "/runs/499/artifacts" in path:
+                art_barrier.wait()
+                return {"artifacts": [{"name": mod.RECOVERY_PREFIX + "aaaaaaa", "expired": False}]}
+            if "/runs/498/artifacts" in path:
+                art_barrier.wait()
+                return {"artifacts": [{"name": mod.RECOVERY_PREFIX + "bbbbbbb", "expired": False}]}
+            raise AssertionError(f"unexpected path: {path}")
+
+        buf = io.StringIO()
+        with mock.patch.object(mod, "load_nightly_version", return_value=FakeNightlyVersion()), \
+                mock.patch.object(mod, "gh_api", side_effect=fake_gh_api), \
+                mock.patch("sys.stdout", buf), \
+                mock.patch("sys.stderr", io.StringIO()):
+            rc = mod.main([
+                "--repo", "manaflow-ai/cmux", "--current-run-id", "500",
+                "--feed", "feed-a", "--feed", "feed-b", "--limit", "2",
+            ])
+        self.assertEqual(rc, 0)
+        found = json.loads(buf.getvalue())
+        self.assertEqual([item["run_id"] for item in found], [499, 498])
+
+        # 2. Verify check_manifest hashes DMG streamingly without calling Path.read_bytes().
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            dmg = d / "cmux-nightly-next-macos-arm64.dmg"
+            dmg.write_bytes(b"streaming-dmg-payload")
+            manifest = d / "manifest.json"
+            manifest.write_text(json.dumps({
+                "schema": 1,
+                "track": "nightly-next",
+                "variant": "arm64",
+                "should_publish": True,
+                "source_run_id": "498",
+                "channel": "nightly",
+                "release_tag": "nightly-next",
+                "build": "49801",
+                "build_sha": "c" * 40,
+                "tip_sha": "d" * 40,
+                "behind": "1",
+                "behind_hours": "2",
+                "submission_id": "sub-1",
+                "dmg_path": dmg.name,
+                "state_path": "s.state",
+                "app_path": "app/cmux NEXT.app",
+                "immutable_path": "/tmp/cmux-nightly-next-macos-arm64-49801.dmg",
+                "dmg_sha256": hashlib.sha256(b"streaming-dmg-payload").hexdigest(),
+            }))
+            out = io.StringIO()
+            with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("must stream DMG")), \
+                    mock.patch("sys.stdout", out):
+                self.assertEqual(
+                    mod.check_manifest([
+                        str(manifest), "--run-id", "498", "--channel", "nightly",
+                        "--release-tag", "nightly-next", "--dmg-dir", str(d),
+                    ]),
+                    0,
+                )
+            self.assertIn("BUILD=49801", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

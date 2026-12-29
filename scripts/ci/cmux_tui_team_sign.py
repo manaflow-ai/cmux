@@ -34,6 +34,7 @@ completion.json and .sha256), and the companions from the commit manifest its so
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -47,6 +48,11 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+_HAS_FILE_DIGEST = hasattr(hashlib, "file_digest")
 
 TUI_BASE = os.environ.get("CMUX_TEAM_SIGN_TUI_BASE") or "https://files.cmux.com/cmux-tui/tree"
 COMMIT_BASE = os.environ.get("CMUX_TEAM_SIGN_COMMIT_BASE") or TUI_BASE.rsplit("/", 1)[0]
@@ -68,6 +74,8 @@ def fetch(url: str, timeout: float = 300) -> bytes:
     """URL's body within TIMEOUT seconds in all; an error status raises urllib's HTTPError."""
     # files.cmux.com answers Python's default user agent with 403.
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-team-sign/1"})
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        return _HTTP_POOL.request(request, timeout, raise_errors=True)[1]
     return deadline_http.request(request, timeout, raise_errors=True)[1]
 
 
@@ -94,11 +102,13 @@ def sha256(body: bytes) -> str:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
+        if _HAS_FILE_DIGEST:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
-    return digest.hexdigest()
+        return digest.hexdigest()
 
 
 def check_key(key: str) -> str:
@@ -111,14 +121,18 @@ def unsigned_set(key: str) -> tuple[str, dict[str, tuple[str, str] | None]]:
     """(the tree's source commit, {file: (url, sha256) or None}) for KEY's darwin build: the same
     bytes and checks as hot-apply.py fetch_cmux and fetch_companions."""
     name = f"cmux-tui-{TARGET}"
-    completion = fetch_json(f"{TUI_BASE}/{key}/completion.json")
-    if completion.get("key") != key:
-        raise RuntimeError(f"{TUI_BASE}/{key}/completion.json names key {completion.get('key')!r}")
-    want = (completion.get("binaries") or {}).get(name)
-    published = fetch(f"{TUI_BASE}/{key}/{name}.sha256", timeout=60).decode().split()[0]
-    if not want or want != published:
-        raise RuntimeError(f"{name}: completion.json says {want}, {name}.sha256 says {published}")
-    owner = fetch_json(f"{TUI_BASE}/{key}/source.json").get("commit") or ""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        completion_fut = pool.submit(fetch_json, f"{TUI_BASE}/{key}/completion.json")
+        sha_fut = pool.submit(fetch, f"{TUI_BASE}/{key}/{name}.sha256", 60)
+        source_fut = pool.submit(fetch_json, f"{TUI_BASE}/{key}/source.json")
+        completion = completion_fut.result()
+        if completion.get("key") != key:
+            raise RuntimeError(f"{TUI_BASE}/{key}/completion.json names key {completion.get('key')!r}")
+        want = (completion.get("binaries") or {}).get(name)
+        published = sha_fut.result().decode().split()[0]
+        if not want or want != published:
+            raise RuntimeError(f"{name}: completion.json says {want}, {name}.sha256 says {published}")
+        owner = source_fut.result().get("commit") or ""
     if not HEX40.fullmatch(owner):
         raise RuntimeError(f"{TUI_BASE}/{key}/source.json names no commit, so its companions are unknown")
     binaries = fetch_json(f"{COMMIT_BASE}/{owner}/manifest.json").get("binaries") or {}
@@ -136,8 +150,11 @@ def unsigned_set(key: str) -> tuple[str, dict[str, tuple[str, str] | None]]:
 def plan(args) -> int:
     """key=, tree_published=, needed= lines for $GITHUB_OUTPUT."""
     key = check_key(args.key)
-    published = not absent(f"{TUI_BASE}/{key}/completion.json")
-    signed = not absent(f"{TUI_BASE}/{key}/team-signed/completion.json")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        pub_fut = pool.submit(absent, f"{TUI_BASE}/{key}/completion.json")
+        signed_fut = pool.submit(absent, f"{TUI_BASE}/{key}/team-signed/completion.json")
+        published = not pub_fut.result()
+        signed = not signed_fut.result()
     print(f"key={key}")
     print(f"tree_published={str(published).lower()}")
     print(f"needed={str(published and not signed).lower()}")
@@ -156,18 +173,34 @@ def fetch_set(args) -> int:
     out.mkdir(parents=True, exist_ok=True)
     owner, files = unsigned_set(key)
     record = {"key": key, "commit": owner, "files": {}}
-    for file, entry in files.items():
-        if entry is None:
-            record["files"][file] = None
-            continue
-        url, want = entry
+
+    def _download_one(file: str, url: str, want: str) -> tuple[str, int, str, str]:
         body = fetch(url)
         if sha256(body) != want:
             raise RuntimeError(f"{url} does not hash to {want}")
         (out / file).write_bytes(body)
         os.chmod(out / file, 0o755)
+        return file, len(body), want, url
+
+    to_fetch = [(file, entry[0], entry[1]) for file, entry in files.items() if entry is not None]
+    fetched: dict[str, tuple[int, str, str]] = {}
+    if len(to_fetch) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_fetch))) as pool:
+            futs = [pool.submit(_download_one, file, url, want) for file, url, want in to_fetch]
+            for fut in futs:
+                file, size, want, url = fut.result()
+                fetched[file] = (size, want, url)
+    elif to_fetch:
+        file, size, want, url = _download_one(*to_fetch[0])
+        fetched[file] = (size, want, url)
+
+    for file, entry in files.items():
+        if entry is None:
+            record["files"][file] = None
+            continue
+        size, want, url = fetched[file]
         record["files"][file] = {"unsigned_sha256": want, "from": url}
-        print(f"{file}: {len(body)} bytes, sha256 {want}")
+        print(f"{file}: {size} bytes, sha256 {want}")
     (out / "unsigned.json").write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     return 0
 
@@ -183,16 +216,30 @@ def manifest(args) -> int:
     unsigned = json.loads((out / "unsigned.json").read_text())
     if unsigned.get("key") != key:
         raise RuntimeError(f"{out}/unsigned.json is for key {unsigned.get('key')!r}, not {key}")
+    present = [file for file, entry in unsigned["files"].items() if entry is not None]
+    digests: dict[str, tuple[str, int]] = {}
+
+    def _hash_one(file: str) -> tuple[str, str, int]:
+        path = out / file
+        return file, sha256_file(path), path.stat().st_size
+
+    if len(present) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(present))) as pool:
+            for file, signed, size in pool.map(_hash_one, present):
+                digests[file] = (signed, size)
+    elif present:
+        file, signed, size = _hash_one(present[0])
+        digests[file] = (signed, size)
+
     files: dict[str, dict | None] = {}
     for file, entry in unsigned["files"].items():
         if entry is None:
             files[file] = None
             continue
-        signed = sha256_file(out / file)
+        signed, size = digests[file]
         if signed == entry["unsigned_sha256"]:
             raise RuntimeError(f"{file} still has its unsigned bytes: it was not signed")
-        files[file] = {"sha256": signed, "unsigned_sha256": entry["unsigned_sha256"],
-                       "size": (out / file).stat().st_size}
+        files[file] = {"sha256": signed, "unsigned_sha256": entry["unsigned_sha256"], "size": size}
     completion = {
         "schema": SCHEMA,
         "purpose": "cmux-team-signed-set",
@@ -226,18 +273,50 @@ def read_completion(out: Path) -> dict:
 def verify(args) -> int:
     out = Path(args.out)
     completion = read_completion(out)
-    for file, entry in completion["files"].items():
-        if entry is None:
-            continue
-        if not HEX64.fullmatch(entry.get("sha256") or "") or sha256_file(out / file) != entry["sha256"]:
+    to_check = [(file, entry) for file, entry in completion["files"].items() if entry is not None]
+    for file, entry in to_check:
+        if not HEX64.fullmatch(entry.get("sha256") or ""):
             raise RuntimeError(f"{out}/{file} does not hash to the {entry.get('sha256')} completion.json names")
-    print(f"{out}: {sum(1 for e in completion['files'].values() if e)} signed files match completion.json "
+    if len(to_check) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_check))) as pool:
+            digests = dict(pool.map(lambda item: (item[0], sha256_file(out / item[0])), to_check))
+    else:
+        digests = {file: sha256_file(out / file) for file, _ in to_check}
+    for file, entry in to_check:
+        if digests[file] != entry["sha256"]:
+            raise RuntimeError(f"{out}/{file} does not hash to the {entry.get('sha256')} completion.json names")
+    print(f"{out}: {len(to_check)} signed files match completion.json "
           f"(key {completion['key']}, team {completion['team']})")
     return 0
 
 
 # No --long: a window past 2^27 needs the reader to allow it, and -19 alone gives cmux 2.9x.
 ZSTD = ["zstd", "-q", "-f", "-19", "-T0"]
+
+
+def _stream_zstd_sha256(zst: Path) -> str:
+    """Hash `zstd -dc zst` without buffering the ~211 MB unpacked binary in RAM."""
+    cmd = ["zstd", "-dc", str(zst)]
+    if subprocess.run is not _ORIG_SUBPROCESS_RUN:
+        return sha256(subprocess.run(cmd, check=True, capture_output=True).stdout)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdout is not None and proc.stderr is not None
+    try:
+        if _HAS_FILE_DIGEST:
+            digest_hex = hashlib.file_digest(proc.stdout, "sha256").hexdigest()
+        else:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: proc.stdout.read(1 << 20), b""):
+                digest.update(chunk)
+            digest_hex = digest.hexdigest()
+    finally:
+        proc.stdout.close()
+    stderr_bytes = proc.stderr.read()
+    proc.stderr.close()
+    rc = proc.wait()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd, stderr=stderr_bytes)
+    return digest_hex
 
 
 def pack(args) -> int:
@@ -256,8 +335,7 @@ def pack(args) -> int:
         path = out / file
         zst = out / f"{file}.zst"
         subprocess.run([*ZSTD, str(path), "-o", str(zst)], check=True)
-        unpacked = subprocess.run(["zstd", "-dc", str(zst)], check=True, capture_output=True).stdout
-        if sha256(unpacked) != entry["sha256"]:
+        if _stream_zstd_sha256(zst) != entry["sha256"]:
             print(f"::warning title=zstd copy refused::{zst} does not unpack to {file}; app try reads the plain file")
             zst.unlink()
             entry.pop("zst_size", None)

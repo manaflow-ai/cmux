@@ -418,6 +418,51 @@ class InputKeyTests(unittest.TestCase):
                 os.chdir(cwd)
             self.assertEqual(from_git, from_api)
 
+    def test_input_key_api_fallback_fetches_contents_concurrently(self):
+        import threading
+        sha = "a" * 40
+        barrier = threading.Barrier(1 + len(reuse.INPUT_FILES), timeout=3.0)
+        api = {f"/repos/{REPO}/contents/ghostty?ref={sha}": {"type": "submodule", "sha": "1" * 40}}
+        for idx, path in enumerate(reuse.INPUT_FILES, start=2):
+            api[f"/repos/{REPO}/contents/{path}?ref={sha}"] = {"type": "file", "sha": str(idx) * 40}
+
+        def fake_api(path, token):
+            barrier.wait()
+            return api[path]
+
+        with mock.patch.object(reuse, "local_input_key", return_value=None), \
+                mock.patch.object(reuse.download, "api_json", side_effect=fake_api):
+            got = reuse.input_key(REPO, sha, "token")
+        self.assertEqual(len(got), 64)
+
+    def test_load_trusted_run_jobs_fetches_remaining_pages_concurrently(self):
+        import threading
+        page_barrier = threading.Barrier(2, timeout=3.0)
+
+        def fake_api(path, token):
+            if path.endswith("/runs/9"):
+                return run()
+            if path.endswith("page=1"):
+                return {"total_count": 250, "jobs": [{"id": i} for i in range(100)]}
+            if path.endswith("page=2"):
+                page_barrier.wait()
+                return {"total_count": 250, "jobs": [{"id": 100 + i} for i in range(100)]}
+            if path.endswith("page=3"):
+                page_barrier.wait()
+                return {"total_count": 250, "jobs": [{"id": 200 + i} for i in range(50)]}
+            raise AssertionError(path)
+
+        with mock.patch.object(reuse.download, "api_json", side_effect=fake_api):
+            jobs = reuse._load_trusted_run_jobs(REPO, 9, "token")
+        self.assertEqual(len(jobs), 250)
+
+    def test_macho_archs_reads_prefix_without_read_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ghostty"
+            path.write_bytes(b"\xcf\xfa\xed\xfe" + struct.pack("<I", 0x0100000C) + b"\0" * 8192)
+            with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("must not read whole binary")):
+                self.assertEqual(reuse.macho_archs(path), {"arm64"})
+
 
 class WorkflowTests(unittest.TestCase):
     def test_helper_never_takes_a_hosted_mac_and_skips_compile_on_hit(self):

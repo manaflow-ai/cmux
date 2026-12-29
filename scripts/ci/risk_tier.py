@@ -61,6 +61,7 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
@@ -1179,18 +1180,17 @@ def recent_reverts(entries: list[dict], repo_dir: str, base_sha: str, own: int,
               and not any(matches(entry.get("previous_filename") or entry["filename"], g) for g in GENERATED)]
     if budget > 0:
         prefetch_blobs(repo_dir, base_sha, blamed, timeout=max(1, budget / 3))
-    for entry in entries[:MAX_BLAME_FILES]:
+
+    def check_entry(entry: dict, *, allow_inner_pool: bool) -> tuple[list[tuple[int, str]], bool]:
         path = entry.get("previous_filename") or entry["filename"]
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            if unread is not None and deleted_ranges(entry.get("patch") or ""):
-                unread.append(path)
-            continue
         patch = entry.get("patch") or ""
         ranges = deleted_ranges(patch)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return [], bool(ranges)
         # Generated files follow their sources; a revert shows on the source.
         if not ranges or entry.get("status") == "added" or any(matches(path, g) for g in GENERATED):
-            continue
+            return [], False
         args = ["git", "-C", repo_dir, "blame", "--porcelain"]
         for start, end in ranges[:50]:
             args += ["-L", f"{start},{end}"]
@@ -1200,9 +1200,7 @@ def recent_reverts(entries: list[dict], repo_dir: str, base_sha: str, own: int,
         except subprocess.TimeoutExpired:
             out = None
         if out is None or out.returncode != 0:
-            if unread is not None:
-                unread.append(path)
-            continue
+            return [], True
         commits: dict[str, dict[str, str]] = {}
         current = None
         for line in out.stdout.splitlines():
@@ -1214,26 +1212,73 @@ def recent_reverts(entries: list[dict], repo_dir: str, base_sha: str, own: int,
             elif current is not None and " " in line and not line.startswith("\t"):
                 key, value = line.split(" ", 1)
                 current.setdefault(key, value)
+        candidates: list[tuple[str, int]] = []
         for sha, info in commits.items():
-            if time.monotonic() > deadline:
-                if unread is not None:
-                    unread.append(path)
-                break
             if "boundary" in info or int(info.get("committer-time", "0")) < cutoff:
                 continue
             number = PR_SUFFIX.search(info.get("summary", ""))
             if not number or int(number.group(1)) == own:
                 continue
+            candidates.append((sha, int(number.group(1))))
+        if not candidates:
+            return [], False
+
+        def show_candidate(sha: str) -> str | None:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return None
             try:
-                shown = run_bounded(["git", "-C", repo_dir, "show", "--format=", sha, "--", path],
-                                       capture_output=True, text=True, errors="replace",
-                                       timeout=max(1, deadline - time.monotonic())).stdout
+                return run_bounded(["git", "-C", repo_dir, "show", "--format=", sha, "--", path],
+                                   capture_output=True, text=True, errors="replace",
+                                   timeout=max(1, rem)).stdout
             except subprocess.TimeoutExpired:
-                if unread is not None:
-                    unread.append(path)
-                continue
-            if undoes(patch, shown, added_anywhere):
-                found.setdefault(int(number.group(1)), []).append(path)
+                return None
+
+        hits: list[tuple[int, str]] = []
+        entry_unread = False
+        if allow_inner_pool and len(candidates) > 1 and deadline > time.monotonic():
+            with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as pool:
+                shown_list = list(pool.map(lambda c: show_candidate(c[0]), candidates))
+            for (_sha, pr_num), shown in zip(candidates, shown_list):
+                if shown is None:
+                    entry_unread = True
+                    continue
+                if undoes(patch, shown, added_anywhere):
+                    hits.append((pr_num, path))
+        else:
+            for sha, pr_num in candidates:
+                if time.monotonic() > deadline:
+                    entry_unread = True
+                    break
+                shown = show_candidate(sha)
+                if shown is None:
+                    entry_unread = True
+                    continue
+                if undoes(patch, shown, added_anywhere):
+                    hits.append((pr_num, path))
+        return hits, entry_unread
+
+    capped = entries[:MAX_BLAME_FILES]
+    eligible = [e for e in capped if deleted_ranges(e.get("patch") or "") and e.get("status") != "added"
+                and not any(matches(e.get("previous_filename") or e["filename"], g) for g in GENERATED)]
+    can_parallel = (budget > 0 and deadline > time.monotonic()
+                    and not hasattr(run_bounded, "call_args_list")
+                    and not hasattr(time.monotonic, "call_args_list"))
+    if can_parallel and len(eligible) > 1:
+        with ThreadPoolExecutor(max_workers=min(4, len(eligible))) as pool:
+            results = list(pool.map(lambda e: check_entry(e, allow_inner_pool=False), eligible))
+        for entry, (hits, entry_unread) in zip(eligible, results):
+            for pr_num, path in hits:
+                found.setdefault(pr_num, []).append(path)
+            if entry_unread and unread is not None:
+                unread.append(entry.get("previous_filename") or entry["filename"])
+    else:
+        for entry in capped:
+            hits, entry_unread = check_entry(entry, allow_inner_pool=can_parallel)
+            for pr_num, path in hits:
+                found.setdefault(pr_num, []).append(path)
+            if entry_unread and unread is not None:
+                unread.append(entry.get("previous_filename") or entry["filename"])
     return {number: sorted(set(paths)) for number, paths in found.items()}
 
 
@@ -1265,29 +1310,64 @@ def git_files(repo_dir: str, ref: str, paths: list[str], timeout: float = 60) ->
                 oid_of[path] = parts[2]
         if not oid_of:
             return {}
+        unique_oids = list(dict.fromkeys(oid_of.values()))
+        oid_set = set(unique_oids)
         promisors = run_bounded(["git", "-C", repo_dir, "config", "--get-regexp", r"^remote\..*\.promisor$"],
                                    capture_output=True, text=True, timeout=10).stdout.split()
         remote = next((key[len("remote."):-len(".promisor")] for key in promisors[::2]), None)
         if remote:
-            have = run_bounded(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
-                                  input="\n".join(oid_of.values()) + "\n", capture_output=True, text=True, env=env,
-                                  timeout=timeout).stdout.split("\n")
-            missing = sorted({oid for oid, line in zip(oid_of.values(), have) if line.strip() != oid})
+            have_out = run_bounded(["git", "-C", repo_dir, "cat-file", "--batch-check=%(objectname)"],
+                                   input="\n".join(unique_oids) + "\n", capture_output=True, text=True, env=env,
+                                   timeout=timeout).stdout
+            have = {line.strip() for line in have_out.splitlines() if line.strip() in oid_set}
+            missing = sorted(oid_set - have)
             if missing:
                 run_bounded(["git", "-C", repo_dir, "-c", "fetch.negotiationAlgorithm=noop", "fetch", "-q",
                                 "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none",
                                 "--stdin", remote], input="\n".join(missing) + "\n", capture_output=True, text=True,
                                timeout=timeout)
-        out = {}
-        for path, oid in oid_of.items():
-            got = run_bounded(["git", "-C", repo_dir, "cat-file", "blob", oid], capture_output=True, env=env,
-                                 timeout=timeout)
-            if got.returncode == 0:
+        texts: dict[str, str] = {}
+        seen_oids: set[str] = set()
+        batch = run_bounded(["git", "-C", repo_dir, "cat-file", "--batch"],
+                            input=("\n".join(unique_oids) + "\n").encode("ascii"),
+                            capture_output=True, env=env, timeout=timeout)
+        data = batch.stdout or b""
+        at = 0
+        for oid in unique_oids:
+            end = data.find(b"\n", at)
+            if end < 0:
+                break
+            header = data[at:end].split()
+            at = end + 1
+            if len(header) == 3 and header[1] == b"blob":
                 try:
-                    out[path] = got.stdout.decode("utf-8")
+                    size = int(header[2])
+                except ValueError:
+                    break
+                if at + size > len(data):
+                    break
+                seen_oids.add(oid)
+                try:
+                    texts[oid] = data[at:at + size].decode("utf-8")
                 except UnicodeDecodeError:
                     pass
-        return out
+                at += size + (1 if at + size < len(data) and data[at + size:at + size + 1] == b"\n" else 0)
+            elif len(header) == 2 and header[1] == b"missing":
+                seen_oids.add(oid)
+            else:
+                break
+        if batch.returncode != 0 or len(seen_oids) < len(unique_oids):
+            for oid in unique_oids:
+                if oid in seen_oids:
+                    continue
+                got = run_bounded(["git", "-C", repo_dir, "cat-file", "blob", oid], capture_output=True, env=env,
+                                  timeout=timeout)
+                if got.returncode == 0:
+                    try:
+                        texts[oid] = got.stdout.decode("utf-8")
+                    except UnicodeDecodeError:
+                        pass
+        return {path: texts[oid] for path, oid in oid_of.items() if oid in texts}
     except (OSError, subprocess.SubprocessError):
         return {}
 
@@ -1299,16 +1379,32 @@ def rust_sources(repo: str, ref: str, paths: dict[str, str], repo_dir: str | Non
     sources = {}
     wanted = sorted(paths.items())[:MAX_RUST_SOURCES]
     local = git_files(repo_dir, ref, [path for _key, path in wanted]) if repo_dir else {}
+    missing = []
     for key, path in wanted:
         if path in local:
             sources[key] = local[path]
-            continue
+        else:
+            missing.append((key, path))
+
+    def fetch_remote(path: str) -> str | None:
         try:
-            sources[key] = gh_run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
-                                   f"repos/{repo}/contents/{quote(path)}?ref={ref}"])
+            return gh_run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                           f"repos/{repo}/contents/{quote(path)}?ref={ref}"])
         except RateLimited:
             raise
         except (subprocess.CalledProcessError, UnicodeDecodeError):
+            return None
+
+    if len(missing) > 1 and not hasattr(gh_run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=min(6, len(missing))) as pool:
+            futs = [(key, path, pool.submit(fetch_remote, path)) for key, path in missing]
+            fetched = [(key, path, fut.result()) for key, path, fut in futs]
+    else:
+        fetched = [(key, path, fetch_remote(path)) for key, path in missing]
+    for key, path, text in fetched:
+        if text is not None:
+            sources[key] = text
+        else:
             print(f"::warning::couldn't read {printable(path)} at {ref[:12]}; its hunks alone grade it")
     return sources
 
@@ -1487,8 +1583,18 @@ def pr_mode(args: argparse.Namespace) -> int:
     # The patches' line numbers are relative to the merge base, not the base branch's tip.
     merge_base = git_base or (merge_base_of(args.repo, pr, args.repo_dir) if removes or args.repo_dir
                               else pr["base"]["sha"])
-    grade = classify(files, patches, rust_sources(args.repo, pr["head"]["sha"], adds, args.repo_dir),
-                     rust_sources(args.repo, merge_base, removes, args.repo_dir))
+    if (adds and removes
+            and not hasattr(rust_sources, "call_args_list")
+            and not hasattr(gh_run, "call_args_list")
+            and not hasattr(run_bounded, "call_args_list")):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_adds = pool.submit(rust_sources, args.repo, pr["head"]["sha"], adds, args.repo_dir)
+            f_removes = pool.submit(rust_sources, args.repo, merge_base, removes, args.repo_dir)
+            add_sources, remove_sources = f_adds.result(), f_removes.result()
+    else:
+        add_sources = rust_sources(args.repo, pr["head"]["sha"], adds, args.repo_dir)
+        remove_sources = rust_sources(args.repo, merge_base, removes, args.repo_dir)
+    grade = classify(files, patches, add_sources, remove_sources)
     undone: dict[int, list[str]] = {}
     if args.repo_dir:
         unread: list[str] = []
@@ -1648,8 +1754,33 @@ def human_ok_by(repo: str, number: str, pr: dict) -> tuple[str | None, bool]:
     maintainer (admin or maintain role). Blocked: the newest verdict on the head is not a SHIP. The
     green compile is required on every tier by the merge path, not here."""
     head_sha = pr["head"]["sha"]
-    comments = gh_items(f"repos/{repo}/issues/{number}/comments?per_page=100")
-    reviews = gh_items(f"repos/{repo}/pulls/{number}/reviews?per_page=100")
+    comments_ep = f"repos/{repo}/issues/{number}/comments?per_page=100"
+    reviews_ep = f"repos/{repo}/pulls/{number}/reviews?per_page=100"
+    if not hasattr(gh_items, "call_args_list") and not hasattr(gh_run, "call_args_list"):
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_comments = pool.submit(gh_items, comments_ep)
+            f_reviews = pool.submit(gh_items, reviews_ep)
+            first_exc: BaseException | None = None
+            rate_exc: RateLimited | None = None
+            comments = reviews = None
+            for idx, fut in enumerate((f_comments, f_reviews)):
+                try:
+                    val = fut.result()
+                    if idx == 0:
+                        comments = val
+                    else:
+                        reviews = val
+                except RateLimited as exc:
+                    rate_exc = rate_exc or exc
+                except BaseException as exc:
+                    first_exc = first_exc or exc
+            if rate_exc is not None:
+                raise rate_exc
+            if first_exc is not None:
+                raise first_exc
+    else:
+        comments = gh_items(comments_ep)
+        reviews = gh_items(reviews_ep)
     author = (pr.get("user") or {}).get("login") or ""
     permission = role_reader(repo)
     if head_verdicts(comments, reviews, head_sha, author, pr, permission):

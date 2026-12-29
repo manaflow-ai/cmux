@@ -2,6 +2,7 @@
 """Unit and bit-exactness tests for Syscall & Byte-Level Performance Wave 4."""
 from __future__ import annotations
 
+import argparse
 import gzip
 import hashlib
 import http.server
@@ -875,6 +876,195 @@ class SyscallAndScandirWave4Tests(unittest.TestCase):
                 self.assertTrue(lint.base_tree("HEAD", out_dir, [f"{lint.WORKFLOWS}sample.yml"]))
             self.assertEqual((out_dir / lint.WORKFLOWS / "sample.yml").read_text(encoding="utf-8"),
                              "name: s\non: push\njobs: {}\n")
+
+
+class AccessLevelsWave146Tests(unittest.TestCase):
+    """Wave 146: access_levels.py base-skip/narrowing, GitTree cleanup, reuse indexes, parallel referencers."""
+
+    @staticmethod
+    def _load():
+        import importlib.machinery  # noqa: PLC0415
+        import importlib.util  # noqa: PLC0415
+        import types  # noqa: PLC0415
+
+        fake_rv = types.ModuleType("reexport_visibility")
+        fake_rv.WORLD = ("world",)
+        fake_rv.module_of = lambda rel, src: ("crate",) if rel.name == "lib.rs" else ("crate", rel.stem)
+        fake_rv.expand = lambda s: []
+        fake_rv.resolve = lambda segs, here: here
+        fake_rv.scope = lambda vis, mod: fake_rv.WORLD if (vis or "").startswith("pub") else mod
+        fake_rv.within = lambda a, b: b == fake_rv.WORLD or a == b
+        fake_rv.describe = lambda sc: "public" if sc == fake_rv.WORLD else "private"
+
+        real_spec_from_file = importlib.util.spec_from_file_location
+
+        def fake_spec(name, location, *a, **kw):
+            if name == "reexport_visibility":
+                class _Loader:
+                    def create_module(self, spec):
+                        return fake_rv
+
+                    def exec_module(self, mod):
+                        return None
+                return importlib.machinery.ModuleSpec(name, _Loader())
+            return real_spec_from_file(name, location, *a, **kw)
+
+        with mock.patch.object(importlib.util, "spec_from_file_location", side_effect=fake_spec):
+            spec = real_spec_from_file("access_levels_w146", CI / "access_levels.py")
+            assert spec is not None and spec.loader is not None
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["access_levels_w146"] = mod
+            spec.loader.exec_module(mod)
+            return mod
+
+    def _init_repo(self, tmp: str) -> tuple[Path, dict[str, str]]:
+        repo = Path(tmp)
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        subprocess.run(["git", "-C", tmp, "init", "-q"], env=env, check=True)
+        return repo, env
+
+    def _commit(self, tmp: str, env: dict[str, str], msg: str) -> str:
+        subprocess.run(["git", "-C", tmp, "add", "."], env=env, check=True)
+        subprocess.run(
+            ["git", "-C", tmp, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", msg],
+            env=env, check=True,
+        )
+        return subprocess.run(
+            ["git", "-C", tmp, "rev-parse", "HEAD"], capture_output=True, text=True, env=env, check=True
+        ).stdout.strip()
+
+    def test_clean_head_skips_base_analyze_and_reuses_indexes(self) -> None:
+        al = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._init_repo(tmp)
+            pkg = repo / "Packages/Demo"
+            (pkg / "Sources/ModA").mkdir(parents=True)
+            (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n", encoding="utf-8")
+            (pkg / "Sources/ModA/Foo.swift").write_text("public struct Foo { public static let x = 1 }\n", encoding="utf-8")
+            base = self._commit(tmp, env, "base")
+            (pkg / "Sources/ModA/Foo.swift").write_text("public struct Foo { public static let x = 2 }\n", encoding="utf-8")
+            head = self._commit(tmp, env, "head")
+
+            analyze_calls: list[list[str]] = []
+            real_analyze = al.analyze
+
+            def spy_analyze(tree, files, swift_only=None, **kw):
+                analyze_calls.append(list(files))
+                return real_analyze(tree, files, swift_only, **kw)
+
+            args = argparse.Namespace(base=base, head=head, repo=tmp, from_git=True)
+            with mock.patch.object(al, "analyze", new=spy_analyze):
+                rc = al.check(args)
+            self.assertEqual(rc, 0)
+            # Clean head: base_tree is never analyzed at all (1 analyze call instead of 2).
+            self.assertEqual(len(analyze_calls), 1)
+
+    def test_dirty_head_analyzes_only_finding_files_on_base_and_closes_git_tree(self) -> None:
+        al = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._init_repo(tmp)
+            pkg = repo / "Packages/Demo"
+            (pkg / "Sources/ModA").mkdir(parents=True)
+            (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n", encoding="utf-8")
+            bad = "public struct Outer {\n    @Observable private class Inner {}\n}\n"
+            (pkg / "Sources/ModA/Bad.swift").write_text(bad, encoding="utf-8")
+            (pkg / "Sources/ModA/Clean.swift").write_text("public struct Clean {}\n", encoding="utf-8")
+            base = self._commit(tmp, env, "base")
+            (pkg / "Sources/ModA/Bad.swift").write_text(bad + "// comment\n", encoding="utf-8")
+            (pkg / "Sources/ModA/Clean.swift").write_text("public struct Clean { public let v = 1 }\n", encoding="utf-8")
+            head = self._commit(tmp, env, "head")
+
+            analyze_calls: list[list[str]] = []
+            created_batches: list = []
+            real_analyze = al.analyze
+            real_popen = al.subprocess.Popen
+
+            def spy_analyze(tree, files, swift_only=None, **kw):
+                analyze_calls.append(list(files))
+                return real_analyze(tree, files, swift_only, **kw)
+
+            def spy_popen(cmd, *a, **kw):
+                proc = real_popen(cmd, *a, **kw)
+                if "cat-file" in cmd and kw.get("start_new_session"):
+                    created_batches.append(proc)
+                return proc
+
+            args = argparse.Namespace(base=base, head=head, repo=tmp, from_git=True)
+            with mock.patch.object(al, "analyze", new=spy_analyze), \
+                 mock.patch.object(al.subprocess, "Popen", new=spy_popen):
+                rc = al.check(args)
+            self.assertEqual(rc, 0)  # pre-existing on base -> filtered out
+            self.assertEqual(len(analyze_calls), 2)
+            # Base analyze only checks the file with a head finding, skipping Clean.swift.
+            self.assertEqual(analyze_calls[1], ["Packages/Demo/Sources/ModA/Bad.swift"])
+            # Lazy GitTree._batch: only head_tree needed cat-file --batch (base_tree read Bad.swift from overlay),
+            # and it exited cleanly with rc=0.
+            self.assertEqual(len(created_batches), 1)
+            self.assertEqual(created_batches[0].poll(), 0)
+
+    def test_referencers_overlap_rust_and_swift_and_declaring_files_chunks_parallel(self) -> None:
+        al = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._init_repo(tmp)
+            (repo / "cmux-tui/src").mkdir(parents=True)
+            (repo / "cmux-tui/Cargo.toml").write_text('[package]\nname = "demo"\n', encoding="utf-8")
+            (repo / "cmux-tui/src/lib.rs").write_text("pub fn foo() {}\n", encoding="utf-8")
+            pkg = repo / "Packages/Demo"
+            (pkg / "Sources/ModA").mkdir(parents=True)
+            (pkg / "Package.swift").write_text("// swift-tools-version: 6.0\n", encoding="utf-8")
+            (pkg / "Sources/ModA/Bar.swift").write_text("public struct Bar { public static let v = 1 }\n", encoding="utf-8")
+            base = self._commit(tmp, env, "base")
+            (repo / "cmux-tui/src/lib.rs").write_text("fn foo() {}\n", encoding="utf-8")
+            (pkg / "Sources/ModA/Bar.swift").write_text("internal struct Bar { private static let v = 1 }\n", encoding="utf-8")
+            head = self._commit(tmp, env, "head")
+
+            barrier = threading.Barrier(2, timeout=5)
+
+            def fake_refs(r, names, suffix, dirs, revs):
+                barrier.wait()
+                return []
+
+            args = argparse.Namespace(base=base, head=head, repo=tmp, from_git=False)
+            with mock.patch.object(al, "referencers", new=fake_refs):
+                rc = al.check(args)
+            self.assertEqual(rc, 0)
+
+            # Multi-chunk declaring_files (> 400 names) runs git grep chunks concurrently.
+            chunk_barrier = threading.Barrier(2, timeout=5)
+
+            def fake_subproc_run(cmd, **kw):
+                chunk_barrier.wait()
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            names = {f"Type{i:04d}" for i in range(450)}
+            with mock.patch.object(al.subprocess, "run", new=fake_subproc_run):
+                al._DECLARING.clear()
+                self.assertEqual(al.declaring_files(al.Tree(repo), names), set())
+
+    def test_rust_narrowed_reuses_path_targets_across_files(self) -> None:
+        al = self._load()
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, env = self._init_repo(tmp)
+            (repo / "cmux-tui/src").mkdir(parents=True)
+            (repo / "cmux-tui/Cargo.toml").write_text('[package]\nname = "demo"\n', encoding="utf-8")
+            (repo / "cmux-tui/src/a.rs").write_text("fn a() {}\n", encoding="utf-8")
+            (repo / "cmux-tui/src/b.rs").write_text("fn b() {}\n", encoding="utf-8")
+            self._commit(tmp, env, "init")
+
+            grep_calls = 0
+            real_run = al.subprocess.run
+
+            def spy_run(cmd, **kw):
+                nonlocal grep_calls
+                if "grep" in cmd:
+                    grep_calls += 1
+                return real_run(cmd, **kw)
+
+            idx = al.RustIndex(al.Tree(repo))
+            with mock.patch.object(al.subprocess, "run", new=spy_run):
+                self.assertEqual(idx.narrowed("cmux-tui/src/a.rs", "pub fn a() {}\n"), {"a"})
+                self.assertEqual(idx.narrowed("cmux-tui/src/b.rs", "pub fn b() {}\n"), {"b"})
+            self.assertEqual(grep_calls, 1)
 
 
 
