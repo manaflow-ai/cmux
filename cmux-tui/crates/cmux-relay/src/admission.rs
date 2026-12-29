@@ -126,7 +126,11 @@ impl AdmissionStream {
             }
             return Ok(());
         }
-        for &byte in bytes {
+        let mut cursor = 0_usize;
+        while self.delimiter_bytes != 0 {
+            let Some(&byte) = bytes.get(cursor) else {
+                return Ok(());
+            };
             self.header_bytes = self.header_bytes.checked_add(1).ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "HTTP header byte count overflowed")
             })?;
@@ -136,8 +140,8 @@ impl AdmissionStream {
                     "HTTP headers exceeded the relay byte limit",
                 ));
             }
+            cursor = cursor.saturating_add(1);
             self.delimiter_bytes = match (self.delimiter_bytes, byte) {
-                (0, b'\r') => 1,
                 (1, b'\n') => 2,
                 (1, b'\r') => 1,
                 (2, b'\r') => 3,
@@ -148,9 +152,37 @@ impl AdmissionStream {
             if self.delimiter_bytes == 4 {
                 self.header_complete = true;
                 self.record_activity();
-                break;
+                return Ok(());
             }
         }
+        let rest = bytes.get(cursor..).unwrap_or_default();
+        if rest.is_empty() {
+            return Ok(());
+        }
+        let allowed = self.maximum_header_bytes.saturating_sub(self.header_bytes);
+        let scan_len = rest.len().min(allowed);
+        let scan = rest.get(..scan_len).unwrap_or_default();
+        if let Some(end) = find_header_end(scan) {
+            self.header_bytes = self.header_bytes.saturating_add(end);
+            self.delimiter_bytes = 4;
+            self.header_complete = true;
+            self.record_activity();
+            return Ok(());
+        }
+        if rest.len() > allowed {
+            if self.header_bytes == usize::MAX {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "HTTP header byte count overflowed",
+                ));
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "HTTP headers exceeded the relay byte limit",
+            ));
+        }
+        self.header_bytes = self.header_bytes.saturating_add(scan_len);
+        self.delimiter_bytes = trailing_delimiter_state(scan);
         Ok(())
     }
 
@@ -239,6 +271,57 @@ impl AsyncWrite for AdmissionStream {
         context: &mut Context<'_>,
     ) -> Poll<Result<(), io::Error>> {
         Pin::new(&mut self.inner).poll_shutdown(context)
+    }
+}
+
+/// Finds the byte offset immediately after the first `\r\n\r\n` in `bytes`.
+/// Uses an 8-byte SWAR `\n` scan to skip non-newline header bytes in bulk.
+fn find_header_end(bytes: &[u8]) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    const NL: u64 = 0x0A0A_0A0A_0A0A_0A0A;
+
+    if bytes.len() < 4 {
+        return None;
+    }
+    let mut base = 0_usize;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        let Ok(arr) = <[u8; 8]>::try_from(chunk) else {
+            break;
+        };
+        let x = u64::from_le_bytes(arr) ^ NL;
+        let mut hits = x.wrapping_sub(LO) & !x & HI;
+        while hits != 0 {
+            let off = (hits.trailing_zeros() / 8) as usize;
+            let pos = base.saturating_add(off);
+            if pos >= 3 && bytes.get(pos.saturating_sub(3)..=pos) == Some(b"\r\n\r\n".as_slice()) {
+                return Some(pos.saturating_add(1));
+            }
+            hits &= hits.wrapping_sub(1);
+        }
+        base = base.saturating_add(8);
+    }
+    for (off, &b) in chunks.remainder().iter().enumerate() {
+        if b == b'\n' {
+            let pos = base.saturating_add(off);
+            if pos >= 3 && bytes.get(pos.saturating_sub(3)..=pos) == Some(b"\r\n\r\n".as_slice()) {
+                return Some(pos.saturating_add(1));
+            }
+        }
+    }
+    None
+}
+
+fn trailing_delimiter_state(bytes: &[u8]) -> u8 {
+    if bytes.ends_with(b"\r\n\r") {
+        3
+    } else if bytes.ends_with(b"\r\n") {
+        2
+    } else if bytes.ends_with(b"\r") {
+        1
+    } else {
+        0
     }
 }
 
