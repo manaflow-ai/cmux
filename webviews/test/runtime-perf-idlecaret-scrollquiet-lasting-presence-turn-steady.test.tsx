@@ -225,19 +225,24 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
   test("useLasting, useConnectionQuietKeys, and useConnectionQuietFrom hibernate while hidden", async () => {
     const { dom, saved } = setupDom();
     const vis = installVisibilityStub(dom.window.document);
-    const timers = installFakeTimers(dom.window);
+    let timers: ReturnType<typeof installFakeTimers> | undefined;
+    let resetSwitches: (() => void) | undefined;
     const root = createRoot(dom.window.document.getElementById("root")!);
     try {
-      const { useLasting, useConnectionQuietFrom, useConnectionQuietKeys } = await importWithDom(
-        () => import("../src/ui/lasting"),
-      );
+      const [
+        { CONNECTION_QUIET_MS, QUIET_CONNECT_SWITCH, useLasting, useConnectionQuietFrom, useConnectionQuietKeys },
+        { setExperimentSwitches },
+      ] = await importWithDom(() => Promise.all([import("../src/ui/lasting"), import("../src/experiments/switches")]));
+      setExperimentSwitches({ [QUIET_CONNECT_SWITCH]: true });
+      resetSwitches = () => setExperimentSwitches({});
+      timers = installFakeTimers(dom.window);
       let lastingVal = false;
       let quietFromVal = false;
       let quietKeyVal = false;
       function Harness({ active }: { active: boolean }) {
         lastingVal = useLasting(active, 500);
-        quietFromVal = useConnectionQuietFrom(active, 10_000, () => timers.now(), 500);
-        const quietKeys = useConnectionQuietKeys(() => timers.now());
+        quietFromVal = useConnectionQuietFrom(active, 10_000, () => timers!.now(), 500);
+        const quietKeys = useConnectionQuietKeys(() => timers!.now());
         quietKeyVal = quietKeys("row-1", active);
         return null;
       }
@@ -248,22 +253,28 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       });
       expect(lastingVal).toBe(false);
       expect(quietFromVal).toBe(false);
+      expect(quietKeyVal).toBe(false);
       expect(timers.active().length).toBe(0);
 
-      // Visible before deadline -> arms remaining time (300ms).
+      // Visible before deadlines -> arms remaining time for all 3 hooks.
       timers.advance(200);
       await act(async () => {
         vis.setHidden(false);
       });
-      expect(timers.active().length).toBe(2);
-      expect(timers.active().every((t) => t.delay === 300)).toBe(true);
+      expect(timers.active().length).toBe(3);
+      expect(
+        timers
+          .active()
+          .map((t) => t.delay)
+          .sort((a, b) => a - b),
+      ).toEqual([300, 300, CONNECTION_QUIET_MS - 200]);
 
-      // Hide again, pass deadline, restore -> both flip true immediately.
+      // Hide again, pass all deadlines, restore -> all 3 flip true immediately.
       await act(async () => {
         vis.setHidden(true);
       });
       expect(timers.active().length).toBe(0);
-      timers.advance(400);
+      timers.advance(CONNECTION_QUIET_MS);
       await act(async () => {
         vis.setHidden(false);
       });
@@ -280,7 +291,8 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       });
       expect(vis.counts().added).toBe(vis.counts().removed);
     } finally {
-      timers.restore();
+      resetSwitches?.();
+      timers?.restore();
       await teardownDom(saved, { window: dom.window });
     }
   });
@@ -288,12 +300,13 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
   test("reconnectingLine usePast hibernates link-down deadline while hidden", async () => {
     const { dom, saved } = setupDom();
     const vis = installVisibilityStub(dom.window.document);
-    const timers = installFakeTimers(dom.window);
+    let timers: ReturnType<typeof installFakeTimers> | undefined;
     const root = createRoot(dom.window.document.getElementById("root")!);
     try {
       const { LIVE_LINK_DEADLINE_MS, useLiveReconnectingLabel } = await importWithDom(
         () => import("../src/agent-session/acpmux/conversation/reconnectingLine"),
       );
+      timers = installFakeTimers(dom.window);
       let shown: ReturnType<typeof useLiveReconnectingLabel> | undefined;
       const t = (key: string) => key;
       function Harness() {
@@ -324,7 +337,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       // Fire any non-hibernated outer grace timers, advance past LIVE_LINK_DEADLINE_MS, and restore visibility.
       timers.advance(LIVE_LINK_DEADLINE_MS + 1_000);
       await act(async () => {
-        while (timers.active().length > 0) timers.fireLast();
+        while (timers!.active().length > 0) timers!.fireLast();
         vis.setHidden(false);
       });
       expect(shown?.progress?.failed).toBe(true);
@@ -338,7 +351,7 @@ describe("Wave 4M: parked-tab hibernation & hot-path allocation cuts", () => {
       });
       expect(vis.counts().added).toBe(vis.counts().removed);
     } finally {
-      timers.restore();
+      timers?.restore();
       await teardownDom(saved, { window: dom.window });
     }
   }, 15_000);

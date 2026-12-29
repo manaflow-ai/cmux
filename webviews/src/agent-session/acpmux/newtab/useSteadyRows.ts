@@ -64,17 +64,28 @@ export function useSteadyRows<T>(
     const dueAt = start + wait + 1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active = true;
+    let unsubscribe: (() => void) | undefined;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
         timer = undefined;
       }
     };
+    const detach = () => {
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
     const tick = () => {
       timer = undefined;
       if (!active) return;
+      const now = Date.now();
+      if (dueAt - now > 0) {
+        arm(now);
+        return;
+      }
       active = false;
-      setClock(Date.now());
+      detach();
+      setClock(now);
     };
     const arm = (at: number) => {
       if (!active || timer !== undefined) return;
@@ -86,7 +97,7 @@ export function useSteadyRows<T>(
       // timeout: held New Tab row expiry timer; hibernates while hidden.
       timer = setTimeout(tick, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
+    unsubscribe = onPageVisibilityChange((hidden) => {
       if (!active) return;
       if (hidden) clear();
       else arm(Date.now());
@@ -95,7 +106,7 @@ export function useSteadyRows<T>(
     return () => {
       active = false;
       clear();
-      unsubscribe();
+      detach();
     };
   }, [keeper, made]);
   return made.rows;
