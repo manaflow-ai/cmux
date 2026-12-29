@@ -14,6 +14,10 @@ final class BackdropAgentGlowView: NSView {
     /// Bumped by each fade: only the latest fade-out's completion hides the view.
     private var fade = 0
     private var following: Task<Void, Never>?
+    private var appliedGradientColor: ThemeRGB?
+    private var appliedGradientCGColors: (CGColor, CGColor)?
+    var onGradientColorsApply: (@MainActor () -> Void)?
+    var onImmediateOpacityApply: (@MainActor () -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -50,22 +54,45 @@ final class BackdropAgentGlowView: NSView {
         }
     }
 
+    private func gradientColorsAligned(for color: ThemeRGB) -> Bool {
+        guard appliedGradientColor == color,
+              let expected = appliedGradientCGColors,
+              let current = gradient.colors as? [CGColor],
+              current.count == 2 else { return false }
+        return current[0] == expected.0 && current[1] == expected.1
+    }
+
     /// Shows `glow`, eased while the window is on screen.
     func show(_ glow: BackdropAgentGlow, fades: Bool = true) {
-        guard glow != shown else { return }
-        shown = glow
-        if let color = glow.color {
-            gradient.colors = [color.withAlpha(0).cgColor, color.withAlpha(BackdropAgentGlow.edgeAlpha).cgColor]
-        }
+        let colorsAligned = glow.color.map(gradientColorsAligned(for:)) ?? true
         let target = glow.opacity
-        guard fades, window?.isVisible == true else {
+        let immediate = !fades || window?.isVisible != true
+        if glow == shown, colorsAligned {
+            if !immediate || (gradient.opacity == target && isHidden == (target == 0) && gradient.animation(forKey: "opacity") == nil) {
+                return
+            }
+        }
+        shown = glow
+        if let color = glow.color, !colorsAligned {
+            let clear = color.withAlpha(0).cgColor
+            let edge = color.withAlpha(BackdropAgentGlow.edgeAlpha).cgColor
+            gradient.colors = [clear, edge]
+            appliedGradientColor = color
+            appliedGradientCGColors = (clear, edge)
+            onGradientColorsApply?()
+        }
+        guard !immediate else {
             fade += 1
-            gradient.removeAnimation(forKey: "opacity")
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            gradient.opacity = target
-            CATransaction.commit()
-            isHidden = target == 0
+            let targetHidden = target == 0
+            if gradient.animation(forKey: "opacity") != nil || gradient.opacity != target || isHidden != targetHidden {
+                gradient.removeAnimation(forKey: "opacity")
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                gradient.opacity = target
+                CATransaction.commit()
+                isHidden = targetHidden
+                onImmediateOpacityApply?()
+            }
             return
         }
         fade += 1
