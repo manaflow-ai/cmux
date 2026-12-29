@@ -33,8 +33,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+import deadline_http  # noqa: E402
+
 API_BASE = "https://api.appstoreconnect.apple.com"
 CERT_TYPES = ("DEVELOPER_ID_APPLICATION_G2", "DEVELOPER_ID_APPLICATION")
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 
 def _asc_auth():
@@ -51,15 +57,13 @@ def http_client(token: str):
         request = urllib.request.Request(
             API_BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                raw = response.read()
-                return response.status, json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as error:
+        status, raw, _ = _HTTP_POOL.request(request, 30.0, follow_redirects=True, raise_errors=False)
+        if status >= 400:
             try:
-                return error.code, json.loads(error.read() or b"{}")
+                return status, json.loads(raw or b"{}")
             except ValueError:
-                return error.code, {}
+                return status, {}
+        return status, json.loads(raw) if raw else {}
     return call
 
 

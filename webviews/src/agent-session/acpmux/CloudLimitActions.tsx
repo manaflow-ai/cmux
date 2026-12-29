@@ -14,7 +14,7 @@
 // Billing, where the packs and the plan are. A spend cap (Manage billing) and the per-seat plan keep their one
 // button. No other way on is offered here: the data-tier switch, the person's own account and This Mac are in the
 // model picker and Settings.
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactElement } from "react";
 import { Button } from "../../ui/Button";
 import { Dialog, DialogDescription, DialogTitle } from "../../ui/Dialog";
 import { callNative } from "./callNative";
@@ -55,6 +55,15 @@ const LABEL = {
   "team-plan": "cloudLimit.moveToTeam",
 } as const;
 type OwnAction = keyof typeof LABEL;
+
+function joinPair(a: string | undefined, b: string | undefined): string {
+  if (a && b) return `${a} ${b}`;
+  return a || b || "";
+}
+
+function joinTriple(a: string | undefined, b: string | undefined, c: string | undefined): string {
+  return joinPair(joinPair(a, b) || undefined, c);
+}
 
 function runLimitHandler(handlers: CloudLimitHandlers, action: AppAction, limit: CloudLimit): Promise<unknown> {
   try {
@@ -151,17 +160,20 @@ export function CloudLimitActions({
   const upgradeLabel = limit.upgradeTo
     ? t("cloudStart.sizeLocked.upgrade", { plan: CLOUD_PLANS[limit.upgradeTo].name })
     : undefined;
-  const usage = [words.window, words.used, words.resets].filter(Boolean).join(" ");
+  const usage = joinTriple(words.window, words.used, words.resets);
+  const scopeCredits = joinPair(words.scope, words.credits);
   const askApp = () => {
     if (!app || asking.current) return;
     asking.current = true;
     const attempt = ++askAttempt.current;
     seen.add(seenKey);
+    const lines: string[] = [];
+    if (words.hint) lines.push(words.hint);
+    if (usage) lines.push(usage);
+    if (scopeCredits) lines.push(scopeCredits);
     const payload: NativeLimitAsk = {
       title: words.headline,
-      lines: [words.hint, usage, [words.scope, words.credits].filter(Boolean).join(" ")].filter(
-        (line): line is string => !!line,
-      ),
+      lines,
       ...(upgradeLabel && actions.includes("upgrade") ? { upgrade: upgradeLabel } : {}),
       ...(actions.includes("buy-credits") ? { credits: t("cloudLimit.buyUsageCredits") } : {}),
       later: t("cloudLimit.later"),
@@ -209,6 +221,45 @@ export function CloudLimitActions({
       )}
     </>
   );
+  // The filled button is the trailing one, as on the shared-data ask.
+  const actionButtons: ReactElement[] = [];
+  for (let i = actions.length - 1; i >= 0; i -= 1) {
+    const action: CloudLimitAction = actions[i]!;
+    const look = {
+      variant: (action === lead ? "solid" : "subtle") as "solid" | "subtle",
+      size: "md" as const,
+      ...(action === lead ? { "data-role": "default" } : {}),
+    };
+    if (action === "upgrade") {
+      actionButtons.push(
+        <Button
+          key={action}
+          {...look}
+          data-action="upgrade"
+          data-plan={limit.upgradeTo}
+          disabled={subscriber.state.pending !== undefined}
+          aria-busy={subscriber.state.pending === limit.upgradeTo}
+          onClick={upgrade}
+        >
+          {upgradeLabel}
+        </Button>,
+      );
+      continue;
+    }
+    const own = action as OwnAction;
+    actionButtons.push(
+      <Button
+        key={action}
+        {...look}
+        data-action={action}
+        disabled={busy !== undefined}
+        aria-busy={busy === action}
+        onClick={() => run(own)}
+      >
+        {action === "team-plan" && limit.teamPlan === "seat" ? t("cloudLimit.addSeat") : t(LABEL[own])}
+      </Button>,
+    );
+  }
   return (
     <>
       {/* In the chat: what was hit in one line, and the way back to the dialog, so the ways to pay are never lost. */}
@@ -266,49 +317,15 @@ export function CloudLimitActions({
               <meter className="acpmux-cloud-limit__meter" min={0} max={1} value={fraction} aria-label={words.used} />
             )}
             <p className="acpmux-cloud-limit-sheet__numbers">
-              <span>{[words.window, words.used].filter(Boolean).join(" ")}</span>
+              <span>{joinPair(words.window, words.used)}</span>
               {words.resets && <span>{words.resets}</span>}
             </p>
-            {(words.scope || words.credits) && <p>{[words.scope, words.credits].filter(Boolean).join(" ")}</p>}
+            {scopeCredits && <p>{scopeCredits}</p>}
           </div>
         )}
         {status}
         <div className="acpmux-inference-consent-actions" data-cloud-limit-actions={limit.kind}>
-          {/* The filled button is the trailing one, as on the shared-data ask. */}
-          {[...actions].reverse().map((action: CloudLimitAction) => {
-            const look = {
-              variant: (action === lead ? "solid" : "subtle") as "solid" | "subtle",
-              size: "md" as const,
-              ...(action === lead ? { "data-role": "default" } : {}),
-            };
-            if (action === "upgrade")
-              return (
-                <Button
-                  key={action}
-                  {...look}
-                  data-action="upgrade"
-                  data-plan={limit.upgradeTo}
-                  disabled={subscriber.state.pending !== undefined}
-                  aria-busy={subscriber.state.pending === limit.upgradeTo}
-                  onClick={upgrade}
-                >
-                  {upgradeLabel}
-                </Button>
-              );
-            const own = action as OwnAction;
-            return (
-              <Button
-                key={action}
-                {...look}
-                data-action={action}
-                disabled={busy !== undefined}
-                aria-busy={busy === action}
-                onClick={() => run(own)}
-              >
-                {action === "team-plan" && limit.teamPlan === "seat" ? t("cloudLimit.addSeat") : t(LABEL[own])}
-              </Button>
-            );
-          })}
+          {actionButtons}
         </div>
       </Dialog>
     </>

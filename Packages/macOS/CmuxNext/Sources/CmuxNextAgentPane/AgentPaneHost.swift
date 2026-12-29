@@ -1,11 +1,11 @@
+public import CmuxNextDaemon
 public import CmuxNextDesign
 public import Foundation
 import CmuxNextCompat
 import os
 
-/// Produces the handshake for a pane. The App picks the live acpmux host or
-/// the mock; the pane never knows which.
-public nonisolated protocol AgentPaneHostProviding: Sendable {
+/// Produces the handshake for a pane. The App picks the live acpmux host or the mock; the pane never knows which.
+public nonisolated protocol AgentPaneHostProviding: AcpmuxLocalConnectionProviding {
     func handshake(sessionId: String?) async throws -> AgentPaneHandshake
     /// Reads this Mac's persisted peer tail without waiting for the page handshake.
     func peerSnapshot(sessionId: String) async -> Data?

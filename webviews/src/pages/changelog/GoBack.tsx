@@ -16,6 +16,7 @@ import {
   SHOWN_SCROLLER_ATTRIBUTE,
 } from "../../scrollers";
 import { intl } from "../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import type { RecentBuildRow, UpdateGoBack, UpdateSurfaceActions } from "./updateHighlights";
 import { cardVersion } from "./UpdateSurfaces";
@@ -123,8 +124,18 @@ export function GoBack({
   // the composer length-change cue and macOS flashScrollers.
   useLayoutEffect(() => {
     const list = shown ? buildsList.current : null;
-    if (!list || !builds?.length) return;
-    if (list.scrollHeight > list.clientHeight + 1) markScrolling(list);
+    if (!list || !builds?.length) return undefined;
+    const doc = list.ownerDocument;
+    if (!isPageHidden(doc)) {
+      if (list.scrollHeight > list.clientHeight + 1) markScrolling(list);
+      return undefined;
+    }
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      stopVisibility();
+      if (list.isConnected && list.scrollHeight > list.clientHeight + 1) markScrolling(list);
+    }, doc);
+    return stopVisibility;
   }, [shown, builds?.length]);
   if (!actions.goBack || (!goBack && !actions.builds)) return null;
   const go = (build?: string) => {

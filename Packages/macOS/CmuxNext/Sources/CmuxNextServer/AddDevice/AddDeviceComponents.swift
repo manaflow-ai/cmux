@@ -34,7 +34,29 @@ func addDeviceAttentionInk() -> NSColor {
 /// A 1-device-pixel hairline divider inside the Add a Device sheet.
 @MainActor
 final class AddDeviceHairline: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let color: ColorKey
+        let height: CGFloat
+    }
+
     private var heightConstraint: NSLayoutConstraint?
+    private var appliedThemeKey: ThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -66,9 +88,15 @@ final class AddDeviceHairline: NSView {
     }
 
     private func applyTheme() {
-        heightConstraint?.constant = addDeviceHairline(in: window)
+        let height = addDeviceHairline(in: window)
         performWithTheme {
-            layer?.backgroundColor = Palette.separator.cgColor
+            let color = Palette.separator
+            let key = ColorKey(color).map { ThemeKey(color: $0, height: height) }
+            if let key, appliedThemeKey == key { return }
+            if heightConstraint?.constant != height { heightConstraint?.constant = height }
+            layer?.backgroundColor = color.cgColor
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 }
@@ -138,12 +166,38 @@ final class AddDeviceIconButton: ClickableButton {
 /// Quiet translucent monospaced box holding a single-line copyable terminal command.
 @MainActor
 final class AddDeviceCommandWell: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let ink: ColorKey
+        let background: ColorKey
+        let border: ColorKey
+        let cornerRadius: CGFloat
+        let borderWidth: CGFloat
+    }
+
     let field: NSTextField
+    private var appliedThemeKey: ThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     init(command: String, width: CGFloat, accessibilityID: String) {
         field = NSTextField(labelWithString: command)
         super.init(frame: .zero)
         wantsLayer = true
+        layer?.cornerCurve = .continuous
         translatesAutoresizingMaskIntoConstraints = false
 
         field.isEditable = false
@@ -191,14 +245,29 @@ final class AddDeviceCommandWell: NSView {
     private func applyTheme() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let isDark = themeTokens.isDark
+        let cornerRadius = Metrics.buttonCornerRadius // radius-allow: command well matches input box corners
+        let borderWidth = contrast ? 1 : addDeviceHairline(in: window)
         performWithTheme {
             let ink = Palette.sheetText(.primary)
+            let background = ink.withAlphaComponent(isDark ? 0.055 : 0.035)
+            let border = ink.withAlphaComponent(contrast ? 0.45 : (isDark ? 0.10 : 0.11))
+            let key: ThemeKey?
+            if let inkKey = ColorKey(ink),
+               let bgKey = ColorKey(background),
+               let borderKey = ColorKey(border) {
+                key = ThemeKey(ink: inkKey, background: bgKey, border: borderKey,
+                               cornerRadius: cornerRadius, borderWidth: borderWidth)
+            } else {
+                key = nil
+            }
+            if let key, appliedThemeKey == key { return }
             field.textColor = ink
-            layer?.cornerRadius = Metrics.buttonCornerRadius // radius-allow: command well matches input box corners
-            layer?.cornerCurve = .continuous
-            layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.055 : 0.035).cgColor
-            layer?.borderWidth = contrast ? 1 : addDeviceHairline(in: window)
-            layer?.borderColor = ink.withAlphaComponent(contrast ? 0.45 : (isDark ? 0.10 : 0.11)).cgColor
+            if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
+            layer?.backgroundColor = background.cgColor
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            layer?.borderColor = border.cgColor
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 }

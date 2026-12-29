@@ -26,19 +26,21 @@ export function mcpServersFromReply(reply: unknown): CloudMcpServers {
   if (!Array.isArray(servers)) return NONE;
   const rows: CloudMcpServer[] = [];
   const seen = new Set<string>();
-  for (const row of servers) {
+  for (let i = 0; i < servers.length; i += 1) {
+    const row = servers[i];
     if (!row || typeof row !== "object") continue;
     const { id, name, title, owner, tools } = row as Record<string, unknown>;
     if (typeof id !== "string" || !id || id === BUILTIN_MCP_ID || seen.has(id)) continue;
     if (typeof name !== "string" || !name) continue;
     seen.add(id);
-    rows.push({
+    const entry: CloudMcpServer = {
       id,
       name,
       title: typeof title === "string" && title ? title : name,
-      ...(owner === "me" || owner === "team" ? { owner } : {}),
-      ...(typeof tools === "number" && Number.isFinite(tools) && tools >= 0 ? { tools } : {}),
-    });
+    };
+    if (owner === "me" || owner === "team") entry.owner = owner;
+    if (typeof tools === "number" && Number.isFinite(tools) && tools >= 0) entry.tools = tools;
+    rows.push(entry);
   }
   return { available: available !== false, servers: rows };
 }
@@ -52,7 +54,10 @@ export function readCloudMcpServers(call: Call = postNative): Promise<CloudMcpSe
 
 /** Every id a chat could get now: cmux's own tools first, then each listed server. */
 export function allMcpIds(listed: CloudMcpServers): string[] {
-  return [BUILTIN_MCP_ID, ...listed.servers.map((s) => s.id)];
+  const servers = listed.servers;
+  const out: string[] = [BUILTIN_MCP_ID];
+  for (let i = 0; i < servers.length; i += 1) out.push(servers[i]!.id);
+  return out;
 }
 
 /** Whether `id` is on in `chosen` (`undefined`: everything is on). */
@@ -71,11 +76,28 @@ export function toggleMcp(
   id: string,
   on: boolean,
 ): string[] | undefined {
-  const all = allMcpIds(listed);
-  const current = chosen ?? all;
-  const next = on ? [...new Set([...current, id])] : current.filter((x) => x !== id);
-  const ordered = all.filter((x) => next.includes(x));
-  return ordered.length === all.length ? undefined : ordered;
+  const servers = listed.servers;
+  const allLen = 1 + servers.length;
+  if (chosen === undefined) {
+    if (on) return undefined;
+    const ordered: string[] = [];
+    if (BUILTIN_MCP_ID !== id) ordered.push(BUILTIN_MCP_ID);
+    for (let i = 0; i < servers.length; i += 1) {
+      const sid = servers[i]!.id;
+      if (sid !== id) ordered.push(sid);
+    }
+    return ordered.length === allLen ? undefined : ordered;
+  }
+  const chosenSet = new Set(chosen);
+  if (on) chosenSet.add(id);
+  else chosenSet.delete(id);
+  const ordered: string[] = [];
+  if (chosenSet.has(BUILTIN_MCP_ID)) ordered.push(BUILTIN_MCP_ID);
+  for (let i = 0; i < servers.length; i += 1) {
+    const sid = servers[i]!.id;
+    if (chosenSet.has(sid)) ordered.push(sid);
+  }
+  return ordered.length === allLen ? undefined : ordered;
 }
 
 /**

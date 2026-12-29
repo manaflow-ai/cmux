@@ -113,16 +113,16 @@ final class PaletteToggleBadgeView: NSView {
 
     /// theme-scoped. A dot filled with the lit ink while on, an outline in the tertiary ink while off.
     private func drawDot() {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let side = dotSide
         let rect = NSRect(x: bounds.minX, y: (bounds.height - side) / 2, width: side, height: side)
         if isOn {
-            Palette.litGlyph.setFill()
-            NSBezierPath(ovalIn: rect).fill()
+            ctx.setFillColor(Palette.litGlyph.cgColor)
+            ctx.fillEllipse(in: rect)
         } else {
-            Palette.textTertiary.setStroke()
-            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 0.5, dy: 0.5))
-            ring.lineWidth = 1
-            ring.stroke()
+            ctx.setStrokeColor(Palette.textTertiary.cgColor)
+            ctx.setLineWidth(1)
+            ctx.strokeEllipse(in: rect.insetBy(dx: 0.5, dy: 0.5))
         }
     }
 
@@ -139,10 +139,18 @@ final class PaletteToggleBadgeView: NSView {
         let height = PaletteLayout.keycapSize
         let rect = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: height)
         // A fill, not a lit glyph: the word on it takes the accent's own ink (`onAccent`).
-        if isOn { Palette.accentFill.setFill() } else { Palette.hoverFill.setFill() }
-        NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
-        var attributes = wordAttributes(on: isOn)
-        if isOn { attributes[.foregroundColor] = Palette.onAccent }
+        if let ctx = NSGraphicsContext.current?.cgContext, rect.width > 0, rect.height > 0 {
+            if isOn { ctx.setFillColor(Palette.accentFill.cgColor) } else { ctx.setFillColor(Palette.hoverFill.cgColor) }
+            let radius = max(0, min(height / 2, min(rect.width, rect.height) / 2))
+            if radius > 0 {
+                ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+                ctx.fillPath()
+            } else {
+                ctx.fill(rect)
+            }
+        }
+        let ink = isOn ? Palette.onAccent : Palette.textTertiary
+        let attributes: [NSAttributedString.Key: Any] = [.font: Typography.caption, .foregroundColor: ink]
         let metrics = wordMetrics()
         let size = isOn ? metrics.onSize : metrics.offSize
         (word as NSString).draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2), withAttributes: attributes)

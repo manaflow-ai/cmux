@@ -59,12 +59,19 @@ if [ "$NIGHTLY_TRACK" = nightly-next ] && [[ " ${NIGHTLY_PUBLISH_VARIANTS:-arm64
 ${arm64_line}
 ${intel_line}"
 elif [ "$NIGHTLY_TRACK" = rc ]; then
-  universal_line="- [Universal (Apple silicon & Intel): ${CHANNEL_DMG_PREFIX}.dmg](${download}/${CHANNEL_DMG_PREFIX}.dmg), feed \`appcast.xml\`"
-  x86_64_line="- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`"
-  downloads="**${NOTES_APP_NAME}** ships for Apple silicon and Intel Macs (bundle ID \`${NOTES_BUNDLE_ID}\`):
-${universal_line}
-${arm64_line}
-${x86_64_line}"
+  downloads="**${NOTES_APP_NAME}** ships for Apple silicon and Intel Macs (bundle ID \`${NOTES_BUNDLE_ID}\`):"
+  if [[ " ${NIGHTLY_PUBLISH_VARIANTS:-arm64} " == *" universal "* ]]; then
+    downloads+="
+- [Universal (Apple silicon & Intel): ${CHANNEL_DMG_PREFIX}.dmg](${download}/${CHANNEL_DMG_PREFIX}.dmg), feed \`appcast.xml\`"
+  fi
+  if [[ " ${NIGHTLY_PUBLISH_VARIANTS:-arm64} " == *" arm64 "* ]]; then
+    downloads+="
+${arm64_line}"
+  fi
+  if [[ " ${NIGHTLY_PUBLISH_VARIANTS:-arm64} " == *" x86_64 "* ]]; then
+    downloads+="
+- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`"
+  fi
 else
   downloads="**${NOTES_APP_NAME}** ships for Apple silicon only (bundle ID \`${NOTES_BUNDLE_ID}\`):
 ${arm64_line}"

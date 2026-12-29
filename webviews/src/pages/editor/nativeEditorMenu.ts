@@ -5,6 +5,7 @@
 // Command Palette, each run by Monaco. Without a host (the dev loop) Monaco's menu stays.
 import type * as monaco from "monaco-editor/editor/editor.api.js";
 import { nativeMenu, pickedId, type NativeMenuRow } from "../../ui/nativeMenu";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { MONACO_QUICK_COMMAND } from "./keys";
 
 /** Monaco's context menu groups, in its order. */
@@ -25,21 +26,26 @@ const SYMBOLS: Readonly<Record<string, string>> = {
 /** The menu's rows: each supported action with its Monaco label, a separator between groups. */
 export function editorMenuRows(editor: Pick<monaco.editor.ICodeEditor, "getAction">): NativeMenuRow[] {
   const rows: NativeMenuRow[] = [];
-  for (const group of EDITOR_MENU_GROUPS) {
-    const actions = group.flatMap((id) => {
-      const action = editor.getAction(id);
-      return action?.isSupported() ? [action] : [];
-    });
-    if (actions.length === 0) continue;
-    if (rows.length > 0) rows.push({ id: `separator:${actions[0]!.id}`, label: "", separator: true });
-    for (const action of actions) rows.push({ id: action.id, label: action.label, symbol: SYMBOLS[action.id] });
+  for (let g = 0; g < EDITOR_MENU_GROUPS.length; g += 1) {
+    const group = EDITOR_MENU_GROUPS[g]!;
+    let addedInGroup = false;
+    for (let i = 0; i < group.length; i += 1) {
+      const action = editor.getAction(group[i]!);
+      if (!action?.isSupported()) continue;
+      if (!addedInGroup) {
+        if (rows.length > 0) rows.push({ id: `separator:${action.id}`, label: "", separator: true });
+        addedInGroup = true;
+      }
+      rows.push({ id: action.id, label: action.label, symbol: SYMBOLS[action.id] });
+    }
   }
   return rows;
 }
 
 /**
  * Opens the app's menu on a right-click in the editor, before Monaco sees it. As Monaco does, a
- * right-click outside the selection moves the caret there first.
+ * right-click outside the selection moves the caret there first. Hibernates the capture listener
+ * while `container.ownerDocument` is hidden.
  *
  * `commands`: rows the page replaces in Monaco's command registry (the Command Palette is the app's
  * palette, view.ts). Monaco's own menu runs a row through that registry; `getAction(id).run()` runs
@@ -50,6 +56,7 @@ export function installNativeEditorMenu(
   container: HTMLElement,
   commands: Readonly<Record<string, () => void>> = {},
 ): { dispose(): void } {
+  const doc = container.ownerDocument;
   const open = (event: MouseEvent) => {
     const native = nativeMenu();
     if (!native) return;
@@ -73,6 +80,26 @@ export function installNativeEditorMenu(
       () => undefined,
     );
   };
-  container.addEventListener("contextmenu", open, true);
-  return { dispose: () => container.removeEventListener("contextmenu", open, true) };
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    container.addEventListener("contextmenu", open, true);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    container.removeEventListener("contextmenu", open, true);
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return {
+    dispose: () => {
+      stopVisibility();
+      detach();
+    },
+  };
 }

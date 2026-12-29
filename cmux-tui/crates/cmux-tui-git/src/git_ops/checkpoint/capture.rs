@@ -224,7 +224,7 @@ fn plan_tracked(
             continue;
         }
         plan.index_lines.extend(line(&entry.mode, &entry.oid, &entry.path));
-        plan.staged_entries += 1;
+        plan.staged_entries = plan.staged_entries.saturating_add(1);
         if entry.mode == "160000" {
             // A submodule is its gitlink; its contents are not captured.
             plan.gitlink_lines.extend(line(&entry.mode, &entry.oid, &entry.path));
@@ -232,11 +232,11 @@ fn plan_tracked(
             continue;
         }
         if scan::behind_a_link(&repository.root, &entry.path, &mut folders) {
-            plan.deleted += 1;
+            plan.deleted = plan.deleted.saturating_add(1);
             continue;
         }
         match scan::inspect(&repository.root, &entry.path) {
-            Ok(None | Some(Kind::Folder)) => plan.deleted += 1,
+            Ok(None | Some(Kind::Folder)) => plan.deleted = plan.deleted.saturating_add(1),
             Ok(Some(Kind::Other)) => plan.skip(&entry.path, SkipCode::UnsupportedType, None),
             Ok(Some(kind)) => plan.tracked.push(Item {
                 path: entry.path.clone(),
@@ -369,8 +369,8 @@ struct Summary {
 impl Summary {
     fn of(plan: &Plan, limits: Limits) -> Self {
         let unavailable = plan.skips.iter().filter(|skip| skip.code.unavailable()).count();
-        let omitted = plan.skips.len() - unavailable;
-        let stored = plan.tracked.len() + plan.untracked.len();
+        let omitted = plan.skips.len().saturating_sub(unavailable);
+        let stored = plan.tracked.len().saturating_add(plan.untracked.len());
         let logical = plan.tracked.iter().chain(plan.untracked.iter()).map(Item::size).sum();
         let newly = plan
             .tracked
@@ -386,7 +386,7 @@ impl Summary {
             skipped,
             skipped_total: saturate(plan.skips.len() as u64),
             coverage: Coverage {
-                included: saturate(stored as u64 + u64::from(plan.deleted)),
+                included: saturate((stored as u64).saturating_add(u64::from(plan.deleted))),
                 omitted: saturate(omitted as u64),
                 unavailable: saturate(unavailable as u64),
             },
@@ -574,12 +574,16 @@ fn hash_files(
     let mut start = 0;
     while start < paths.len() {
         let mut end = start;
-        let mut bytes = 0;
-        while end < paths.len() && (end == start || bytes + paths[end].len() < MAX_ARGUMENT_BYTES) {
-            bytes += paths[end].len() + 1;
-            end += 1;
+        let mut bytes = 0usize;
+        while let Some(path) = paths.get(end) {
+            if end != start && bytes.saturating_add(path.len()) >= MAX_ARGUMENT_BYTES {
+                break;
+            }
+            bytes = bytes.saturating_add(path.len()).saturating_add(1);
+            end = end.saturating_add(1);
         }
-        let names = paths[start..end].iter().map(|path| os(path)).collect::<Vec<_>>();
+        let slice = paths.get(start..end).unwrap_or_default();
+        let names = slice.iter().map(|path| os(path)).collect::<Vec<_>>();
         let mut arguments = vec![OsStr::new("hash-object"), OsStr::new("--no-filters")];
         if write {
             arguments.push(OsStr::new("-w"));
@@ -588,10 +592,10 @@ fn hash_files(
         arguments.extend(names.iter().map(OsString::as_os_str));
         let output = git
             .run(None, &arguments, &[], Bound::Deadline(HASH_DEADLINE), MAX_OUTPUT_BYTES)
-            .map_err(|failure| hash_failed(git, operation, &failure, &paths[start..end]))?;
+            .map_err(|failure| hash_failed(git, operation, &failure, slice))?;
         let text = String::from_utf8_lossy(&output.stdout);
         let batch = text.lines().map(str::to_string).collect::<Vec<_>>();
-        if batch.len() != end - start {
+        if batch.len() != end.saturating_sub(start) {
             return Err(failed(operation, "git_failed", "git hashed a different number of files"));
         }
         oids.extend(batch);
