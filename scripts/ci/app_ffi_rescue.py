@@ -56,9 +56,6 @@ from typing import Any, Callable, Mapping
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deadline_http  # noqa: E402
 
-_ORIG_DEADLINE_REQUEST = deadline_http.request
-_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
-
 BUILD_JOB = "build xcframework"
 RESCUE_MINUTES = 20.0  # coordinator, 2026-11-17: "If still unplaced after 20 min, it goes to Blacksmith"
 WATCH_MINUTES = 100.0  # the build's own wait in its concurrency group plus RESCUE_MINUTES, bounded
@@ -145,10 +142,7 @@ def _api(method: str, path: str, token: str, body: Mapping[str, Any] | None = No
                  "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "cmux/app-ffi-rescue"})
     # deadline_http bounds the whole call, not each socket read (tests/test_ci_no_bare_urlopen.py); an HTTP error
     # status still raises urllib's HTTPError, as urlopen did.
-    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
-        _status, raw, _headers = _HTTP_POOL.request(request, 30, raise_errors=True)
-    else:
-        _status, raw, _headers = deadline_http.request(request, 30, raise_errors=True)
+    _status, raw, _headers = deadline_http.request(request, 30, raise_errors=True)
     return json.loads(raw) if raw else None
 
 
