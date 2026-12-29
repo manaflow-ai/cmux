@@ -8,7 +8,7 @@ tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted leaf crate unit tests (cmux-tui-customize-cli, cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio)"
+title = "Extracted leaf crate unit tests (cmux-tui-customize-cli, cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio, acpmux-store)"
 about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core, cmux-tui, or acpmux"
 # cmux-tui-hosts embeds ghostty-next/src/shell-integration/* via packed_str!, which requires the
 # ghostty-next submodule initialized by the zig tool setup (same as wire-lockstep-peers).
@@ -23,7 +23,6 @@ inputs = [
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
   "scripts/ci/init-submodule.sh",
-  "ghostty-next",
   "tests/test_ci_daemon_pr_member_steps.py",
   "cmux-tui/crates/cmux-tui-git/*",
   "cmux-tui/crates/cmux-tui-git/src/*",
@@ -151,6 +150,19 @@ inputs = [
   "cmux-tui/crates/acpmux-rpc/src/rpc/method/*",
   "cmux-tui/crates/acpmux-claude-stdio/*",
   "cmux-tui/crates/acpmux-claude-stdio/src/*",
+  "cmux-tui/crates/acpmux-store/*",
+  "cmux-tui/crates/acpmux-store/src/*",
+  "cmux-tui/crates/acpmux-store/src/chats/*",
+  "cmux-tui/crates/acpmux/src/chats/brand/table.rs",
+  "cmux-tui/crates/acpmux-store/src/config/*",
+  "cmux-tui/crates/acpmux-store/src/home_fs/*",
+  "cmux-tui/crates/acpmux-store/src/store/*",
+  "cmux-tui/crates/acpmux-store/src/store/cold_segments/*",
+  "cmux-tui/crates/acpmux-store/src/store/fork_view/*",
+  "cmux-tui/crates/acpmux-store/src/store/journal_store/*",
+  "cmux-tui/crates/acpmux-store/src/store/journal_store/meta/*",
+  "cmux-tui/crates/acpmux-store/src/store/kind_index/*",
+  "cmux-tui/crates/acpmux-store/tests/support/*",
 ]
 run = '''
 set -euo pipefail
@@ -212,5 +224,8 @@ if [ -f crates/acpmux-rpc/Cargo.toml ]; then
 fi
 if [ -f crates/acpmux-claude-stdio/Cargo.toml ]; then
   run_crate_lib_tests acpmux-claude-stdio
+fi
+if [ -f crates/acpmux-store/Cargo.toml ]; then
+  run_crate_lib_tests acpmux-store
 fi
 '''

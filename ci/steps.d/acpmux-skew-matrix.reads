@@ -81,6 +81,8 @@ cmux-tui/crates/acpmux-rpc/Cargo.toml
 cmux-tui/crates/acpmux-rpc/src/**
 cmux-tui/crates/acpmux-sandbox/Cargo.toml
 cmux-tui/crates/acpmux-sandbox/src/**
+cmux-tui/crates/acpmux-store/Cargo.toml
+cmux-tui/crates/acpmux-store/src/**
 cmux-tui/crates/acpmux-tui/Cargo.toml
 cmux-tui/crates/acpmux-tui/docs/**
 cmux-tui/crates/acpmux-tui/src/**
