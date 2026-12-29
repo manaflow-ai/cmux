@@ -7,6 +7,7 @@
 // the + button, a new workspace, a split and an adopted spare all start from that one snapshot.
 // The page lists them until its own list arrives, which changes rows in place.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { AcpmuxSnapshot } from "../model";
 import { activityTime } from "../sessionList";
 import { deviceChats, setDeviceChats, subscribeDeviceChats, type DeviceChat } from "./deviceChats";
@@ -77,8 +78,50 @@ export function shownNewTabSessions(
 let listed: Sessions | undefined;
 let posted: string | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let pendingDueAt: number | undefined;
+let stopVisibility: (() => void) | undefined;
 let post: ((warm: string) => void) | undefined;
 let unsubscribe: (() => void) | undefined;
+
+function clearScheduled(): void {
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  pendingDueAt = undefined;
+  if (stopVisibility) {
+    stopVisibility();
+    stopVisibility = undefined;
+  }
+}
+
+function flush(): void {
+  clearScheduled();
+  if (!listed || !post) return;
+  // The same chats the live list has (a peer's and Cloud's too), so its arrival changes no row.
+  const sessions = [...listed].sort((a, b) => (activityTime(b) ?? 0) - (activityTime(a) ?? 0)).slice(0, KEPT);
+  const next: { sessions: Sessions; device: DeviceChat[] } = { sessions, device: deviceChats() };
+  const text = JSON.stringify(next);
+  if (text === posted) return;
+  posted = text;
+  post(text);
+}
+
+function armTimer(delayMs: number): void {
+  if (timer !== undefined) return;
+  // timeout: coalesce streaming session updates before serializing warm New Tab snapshot
+  timer = setTimeout(() => {
+    timer = undefined;
+    if (pendingDueAt === undefined) return;
+    if (isPageHidden()) return;
+    const remaining = pendingDueAt - Date.now();
+    if (remaining > 0) {
+      armTimer(remaining);
+      return;
+    }
+    flush();
+  }, delayMs);
+}
 
 /// Each snapshot the page's connection makes. Once it has listed the chats, the carried ones are
 /// done. A New Tab page (`posts`: one is always alive, the prewarmed spare) then posts the newest
@@ -102,25 +145,30 @@ export function publishWarmNewTab(
   }
   if (snapshot.origin !== "local" || !posts) return;
   post = send;
-  unsubscribe ??= subscribeDeviceChats(schedule);
+  if (!unsubscribe) unsubscribe = subscribeDeviceChats(schedule);
   if (snapshot.sessions === listed) return;
   listed = snapshot.sessions;
   schedule();
 }
 
 function schedule(): void {
-  if (timer !== undefined || !listed) return;
-  timer = setTimeout(() => {
-    timer = undefined;
-    if (!listed || !post) return;
-    // The same chats the live list has (a peer's and Cloud's too), so its arrival changes no row.
-    const sessions = [...listed].sort((a, b) => (activityTime(b) ?? 0) - (activityTime(a) ?? 0)).slice(0, KEPT);
-    const next: { sessions: Sessions; device: DeviceChat[] } = { sessions, device: deviceChats() };
-    const text = JSON.stringify(next);
-    if (text === posted) return;
-    posted = text;
-    post(text);
-  }, POST_DELAY_MS);
+  if (pendingDueAt !== undefined || !listed) return;
+  const nowAt = Date.now();
+  pendingDueAt = nowAt + POST_DELAY_MS;
+  stopVisibility = onPageVisibilityChange((hidden) => {
+    if (pendingDueAt === undefined) return;
+    if (hidden) {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      return;
+    }
+    const remaining = pendingDueAt - Date.now();
+    if (remaining > 0) armTimer(remaining);
+    else flush();
+  });
+  if (!isPageHidden()) armTimer(POST_DELAY_MS);
 }
 
 /// A new page's start (tests).
@@ -130,8 +178,7 @@ export function resetWarmNewTabForTests(): void {
   listed = undefined;
   posted = undefined;
   post = undefined;
-  if (timer !== undefined) clearTimeout(timer);
-  timer = undefined;
+  clearScheduled();
   unsubscribe?.();
   unsubscribe = undefined;
 }

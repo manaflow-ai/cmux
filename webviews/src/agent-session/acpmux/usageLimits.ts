@@ -4,6 +4,21 @@ import { intl } from "../../ui/intl";
 
 type LimitWindow = AcpmuxUsageLimits["windows"][number];
 
+const MAX_JS_DATE_MS = 8.64e15;
+const RESET_TIME_OPTS: Intl.DateTimeFormatOptions = {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+const TIME_ONLY_OPTS: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
+const WEEKDAY_OPTS: Intl.DateTimeFormatOptions = { weekday: "short" };
+const MONTH_DAY_OPTS: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const PERCENT_FMT_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 1 };
+const CREDITS_FMT_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 2 };
+const PLAN_SEP_RE = /[_\s-]+/;
+
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
 
@@ -29,7 +44,7 @@ export function usageLimitsOf(value: unknown): AcpmuxUsageLimits | undefined {
     if (typeof id !== "string" || !id.trim() || !finite(usedPercent)) continue;
     const limit: LimitWindow = { id, usedPercent: Math.min(100, Math.max(0, usedPercent)) };
     // A time JavaScript's Date cannot hold would throw when formatted; drop it like a missing one.
-    if (finite(resetsAt) && resetsAt > 0 && Number.isFinite(new Date(resetsAt * 1000).getTime())) {
+    if (finite(resetsAt) && resetsAt > 0 && resetsAt * 1000 <= MAX_JS_DATE_MS) {
       limit.resetsAt = resetsAt;
     }
     if (finite(windowMins) && windowMins > 0) limit.windowMins = windowMins;
@@ -61,23 +76,16 @@ function windowName(id: string, t: Translate): string {
 
 /// The reset time with its date and time zone: a weekly window can reset days from now.
 export function resetTime(seconds: number, locale?: string): string {
-  const options: Intl.DateTimeFormatOptions = {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  };
   try {
-    return intl.DateTimeFormat(locale, options).format(seconds * 1000);
+    return intl.DateTimeFormat(locale, RESET_TIME_OPTS).format(seconds * 1000);
   } catch {
-    return intl.DateTimeFormat(undefined, options).format(seconds * 1000);
+    return intl.DateTimeFormat(undefined, RESET_TIME_OPTS).format(seconds * 1000);
   }
 }
 
 function percent(value: number, locale?: string): string {
   try {
-    return intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
+    return intl.NumberFormat(locale, PERCENT_FMT_OPTS).format(value);
   } catch {
     return String(Math.round(value * 10) / 10);
   }
@@ -90,14 +98,19 @@ export function usageLimitsLabel(value: unknown, t: Translate, locale?: string):
   if (typeof value === "string") return value.trim() || undefined;
   const limits = usageLimitsOf(value);
   if (!limits?.windows.length) return undefined;
-  return limits.windows
-    .map((limit) => {
-      const values = { name: windowName(limit.id, t), percent: percent(limit.usedPercent, locale) };
-      return limit.resetsAt === undefined
-        ? t("status.usageLimit.used", values)
-        : t("status.usageLimit.usedResets", { ...values, time: resetTime(limit.resetsAt, locale) });
-    })
-    .join(" · ");
+  let out = "";
+  const windows = limits.windows;
+  for (let i = 0; i < windows.length; i += 1) {
+    const limit = windows[i]!;
+    const name = windowName(limit.id, t);
+    const pct = percent(limit.usedPercent, locale);
+    const entry =
+      limit.resetsAt === undefined
+        ? t("status.usageLimit.used", { name, percent: pct })
+        : t("status.usageLimit.usedResets", { name, percent: pct, time: resetTime(limit.resetsAt, locale) });
+    out = i === 0 ? entry : `${out} · ${entry}`;
+  }
+  return out;
 }
 
 // The plan usage popover and Session Info's Plan limits rows (PlanUsageCard.tsx), after Claude
@@ -154,10 +167,10 @@ export function planResetLabel(
       return intl.DateTimeFormat(undefined, options).format(at);
     }
   };
-  const time = format({ hour: "numeric", minute: "2-digit" });
+  const time = format(TIME_ONLY_OPTS);
   const ahead = at - now;
   if (ahead < 24 * 3_600_000) return t("planUsage.resetsAt", { time });
-  const day = format(ahead < 6 * 24 * 3_600_000 ? { weekday: "short" } : { month: "short", day: "numeric" });
+  const day = format(ahead < 6 * 24 * 3_600_000 ? WEEKDAY_OPTS : MONTH_DAY_OPTS);
   return t("planUsage.resetsOn", { day, time });
 }
 
@@ -169,11 +182,15 @@ export function planPercent(usedPercent: number): number {
 /// The plan's name as a title: Codex's `pro` reads "Pro".
 export function planName(plan: string | undefined): string | undefined {
   if (!plan) return undefined;
-  return plan
-    .split(/[_\s-]+/)
-    .filter(Boolean)
-    .map((word) => word[0]!.toUpperCase() + word.slice(1))
-    .join(" ");
+  const parts = plan.split(PLAN_SEP_RE);
+  let out = "";
+  for (let i = 0; i < parts.length; i += 1) {
+    const word = parts[i]!;
+    if (!word) continue;
+    const titled = word[0]!.toUpperCase() + word.slice(1);
+    out = out ? `${out} ${titled}` : titled;
+  }
+  return out;
 }
 
 /// The credits value: "56,766 credits" for a whole balance, the balance as sent otherwise, or
@@ -190,7 +207,7 @@ export function planCreditsLabel(
   let count = credits.balance;
   if (Number.isFinite(value)) {
     try {
-      count = intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+      count = intl.NumberFormat(locale, CREDITS_FMT_OPTS).format(value);
     } catch {
       count = String(value);
     }
@@ -216,11 +233,14 @@ export function planLimitRows(
   locale?: string,
 ): { id: string; name: string; value: string }[] {
   if (!limits) return [];
-  const rows = limits.windows.map((limit) => {
-    const percent = t("planUsage.percentUsed", { percent: planPercent(limit.usedPercent) });
+  const rows: { id: string; name: string; value: string }[] = [];
+  const windows = limits.windows;
+  for (let i = 0; i < windows.length; i += 1) {
+    const limit = windows[i]!;
+    const pct = t("planUsage.percentUsed", { percent: planPercent(limit.usedPercent) });
     const reset = planResetLabel(limit, t, now, locale);
-    return { id: limit.id, name: planWindowName(limit, t), value: reset ? `${percent} · ${reset}` : percent };
-  });
+    rows.push({ id: limit.id, name: planWindowName(limit, t), value: reset ? `${pct} · ${reset}` : pct });
+  }
   const credits = planCreditsLabel(limits.credits, t, locale);
   if (credits) rows.push({ id: "credits", name: t("planUsage.credits"), value: credits });
   return rows;

@@ -141,10 +141,11 @@ pub fn start_plan(spawn: &Spawn, facts: &StartFacts) -> StartPlan {
     let plain =
         facts.in_window && spawn.is_plain_new_tab_page() && facts.tabs.shows_workspace_at_once();
     let taken = facts.connected.then(|| reserved_use(plain, &facts.reservation));
-    let reserved_key = taken.as_ref().and_then(ReservedUse::key).map(str::to_owned);
-    let (key_source, key) = match (&spawn.key, &reserved_key) {
+    let reserved_key = taken.as_ref().and_then(ReservedUse::key);
+    let has_reserved_key = reserved_key.is_some();
+    let (key_source, key) = match (&spawn.key, reserved_key) {
         (Some(key), _) => (KeySource::Spawn, Some(key.clone())),
-        (None, Some(key)) => (KeySource::Reserved, Some(key.clone())),
+        (None, Some(key)) => (KeySource::Reserved, Some(key.to_owned())),
         (None, None) => (KeySource::Generate, None),
     };
     let unconnected = StartPlan {
@@ -175,7 +176,7 @@ pub fn start_plan(spawn: &Spawn, facts: &StartFacts) -> StartPlan {
         pending_row,
         row_opens_page,
         tries_shown,
-        releases_reserved_unshown: reserved_key.is_some(),
+        releases_reserved_unshown: has_reserved_key,
         ..unconnected
     }
 }

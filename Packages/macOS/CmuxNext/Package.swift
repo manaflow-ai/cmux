@@ -204,7 +204,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 743c6cad516555ccfe54403fa104816d18164292f769360c850bfb1f399a9982
+// app-ffi-pin-checksum: df82a4e7fdc7e8a038f032e3aa9369823735bb5b53c9b9d89962d6bcf0fbe468
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -614,7 +614,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextNowPlaying",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
             ],
@@ -860,7 +859,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextActions",
                 "CmuxNextAgentPane",
                 "CmuxNextBrowser",
-                "CmuxNextBrowserImport",
                 "CmuxNextCloud",
                 "CmuxNextCodeRouter",
                 "CmuxNextCompat",
@@ -898,7 +896,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextBrowserCore",
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
                 "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings
@@ -969,8 +966,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextImportSuggestions",
+                "CmuxNextPageContract",
                 "CmuxNextProcessEnvironment",
-                "CmuxNextSettings",
                 "CmuxNextWakeups",
             ],
             resources: [.process("Resources")],
@@ -1007,7 +1004,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             name: "CmuxNextDaemonRecovery",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
-                "CmuxNextDaemon",
                 "CmuxNextDesign",
                 "CmuxNextWakeups",
             ],
@@ -1057,7 +1053,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDesign",
                 "CmuxNextDevices",
                 "CmuxNextRemoteLayer",
-                "CmuxNextScreenshots",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
                 .product(name: "CmuxRemoteLayerKit", package: "CmuxRemoteLayerKit"),
@@ -1636,7 +1631,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextHostPressure",
-                "CmuxNextHostPressureTunables",
             ],
             resources: [.process("Resources")],
             swiftSettings: uiSwiftSettings
@@ -2049,7 +2043,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CCmuxAppFFI",
                 "CmuxNextActions",
                 "CmuxNextAgentActivity",
-                "CmuxNextCloud",
                 "CmuxNextCompat",
                 "CmuxNextComputerUse",
                 "CmuxNextControl",
@@ -2396,7 +2389,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextSettings",
                 "CmuxNextSidebar",
                 "CmuxNextTabs",
-                .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -2919,7 +2911,6 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .target(
             name: "CmuxNextFavicons",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
-                "CmuxNextBrowserCore",
                 "CmuxNextCompat",
                 "CmuxNextWakeups",
             ],

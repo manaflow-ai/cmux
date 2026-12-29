@@ -237,6 +237,8 @@ final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
             $0.firstLineHeadIndent = Metrics.space3
             $0.paragraphSpacing = Metrics.space2
         }
+        var italicFonts: [NSFont: NSFont] = [:]
+        let bulletPrefix = NSAttributedString(string: "•\t", attributes: [.font: bodyFont])
         let out = NSMutableAttributedString()
         for (index, block) in blocks.enumerated() {
             let base: NSFont
@@ -260,8 +262,8 @@ final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
                 ink = secondaryInk
                 style = codeStyle
             }
-            let line = NSMutableAttributedString()
-            if block.kind == .bullet { line.append(NSAttributedString(string: "•\t", attributes: [.font: base])) }
+            let blockStart = out.length
+            if block.kind == .bullet { out.append(bulletPrefix) }
             for run in block.text.runs {
                 let piece = String(block.text[run.range].characters)
                 var font = base
@@ -270,16 +272,26 @@ final class AppStoreMarkdownView: NSTextView, NSTextViewDelegate {
                     else if intent.contains(.stronglyEmphasized) {
                         font = base.pointSize == bodyFont.pointSize ? h3Font : Typography.system(size: base.pointSize, weight: TypeScale.emphasis)
                     } else if intent.contains(.emphasized) {
-                        font = NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+                        if let cached = italicFonts[base] {
+                            font = cached
+                        } else {
+                            let converted = NSFontManager.shared.convert(base, toHaveTrait: .italicFontMask)
+                            italicFonts[base] = converted
+                            font = converted
+                        }
                     }
                 }
                 var attributes: [NSAttributedString.Key: Any] = [.font: font]
                 if let link = run.link { attributes[.link] = link }
-                line.append(NSAttributedString(string: piece, attributes: attributes))
+                out.append(NSAttributedString(string: piece, attributes: attributes))
             }
-            line.addAttributes([.paragraphStyle: style, .foregroundColor: ink], range: NSRange(location: 0, length: line.length))
-            if index < blocks.count - 1 { line.append(NSAttributedString(string: "\n", attributes: [.font: base, .paragraphStyle: style])) }
-            out.append(line)
+            let blockLength = out.length - blockStart
+            if blockLength > 0 {
+                out.addAttributes([.paragraphStyle: style, .foregroundColor: ink], range: NSRange(location: blockStart, length: blockLength))
+            }
+            if index < blocks.count - 1 {
+                out.append(NSAttributedString(string: "\n", attributes: [.font: base, .paragraphStyle: style]))
+            }
         }
         return out
     }

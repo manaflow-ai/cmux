@@ -1,12 +1,11 @@
-//! The page router table (`page-router-v1`, cmux-tui/spec/page-router.json
-//! and page-router.md): what each cmux page may call, and the v2 operation
-//! namespaces the daemon routes to an owner outside the operation catalog.
+//! The page router table (`spec/page-router.json`, RFD 0278): which v2
+//! operations each cmux app page may call, with what confirmation, and
+//! which routed namespaces go to a store rather than the catalog.
 //!
-//! The spec file is the one source. The daemon embeds it here; the page
-//! clients get a table generated from it (bindings/codegen/page_router.py)
-//! and the page relay gets its page's entry in the `client-hello` reply.
+//! Embedded at build time so the daemon, the CLI and the app read one
+//! table with no file on disk to miss or go stale.
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use serde::Deserialize;
@@ -25,32 +24,181 @@ pub const PAGE_ROUTER_CAPABILITY: &str = "page-router-v1";
 pub const PAGE_EVENTS_CAPABILITY: &str = "page-events-v1";
 
 #[derive(Deserialize)]
-struct Table {
-    pages: BTreeMap<String, PageEntry>,
-    namespaces: BTreeMap<String, NamespaceEntry>,
+struct RawTable {
+    #[serde(default)]
+    pages: HashMap<String, RawPageEntry>,
+    #[serde(default)]
+    namespaces: HashMap<String, RawNamespaceEntry>,
 }
 
 #[derive(Deserialize)]
-struct PageEntry {
+struct RawPageEntry {
+    #[serde(default)]
     read: Vec<String>,
+    #[serde(default)]
     gesture: Vec<String>,
+    #[serde(default)]
     confirm: Vec<String>,
-    /// The subscribe events a page relay of this page hears.
+    #[serde(default)]
     events: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct NamespaceEntry {
+struct RawNamespaceEntry {
     owner: String,
+    #[serde(default)]
     read: Vec<String>,
+    #[serde(default)]
     mutation: Vec<String>,
 }
 
-fn table() -> &'static Table {
-    static TABLE: OnceLock<Table> = OnceLock::new();
+/// Fast non-cryptographic 64-bit hash for static compile-time embedded tables
+/// (no attacker-controlled insertions; table is built once from `spec/page-router.json`).
+#[inline]
+fn fast_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ (bytes.len() as u64);
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in &mut chunks {
+        if let &[b0, b1, b2, b3, b4, b5, b6, b7] = chunk {
+            let word = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+            hash = (hash ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    for &byte in chunks.remainder() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    hash ^ (hash >> 32)
+}
+
+/// Compact power-of-2 open-addressed hash table over static `Box<str>` keys.
+/// Avoids SipHash overhead on every lookup while keeping O(1) probe counts.
+struct StaticSlot<V> {
+    hash: u64,
+    key: Box<str>,
+    value: V,
+}
+
+struct StaticStrMap<V> {
+    slots: Box<[Option<StaticSlot<V>>]>,
+    mask: usize,
+}
+
+impl<V> StaticStrMap<V> {
+    fn from_pairs(pairs: Vec<(Box<str>, V)>) -> Self {
+        if pairs.is_empty() {
+            return Self { slots: Box::new([]), mask: 0 };
+        }
+        let cap = pairs.len().saturating_mul(2).next_power_of_two().max(4);
+        let mask = cap.saturating_sub(1);
+        let mut slots: Vec<Option<StaticSlot<V>>> = Vec::with_capacity(cap);
+        slots.resize_with(cap, || None);
+        for (key, value) in pairs {
+            let hash = fast_hash(key.as_bytes());
+            let mut idx = usize::try_from(hash & (mask as u64)).unwrap_or(0);
+            while let Some(slot) = slots.get_mut(idx) {
+                if slot.is_none() {
+                    *slot = Some(StaticSlot { hash, key, value });
+                    break;
+                }
+                idx = idx.wrapping_add(1) & mask;
+            }
+        }
+        Self { slots: slots.into_boxed_slice(), mask }
+    }
+
+    #[inline]
+    fn get(&self, key: &str) -> Option<&V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let hash = fast_hash(key.as_bytes());
+        let mut idx = usize::try_from(hash & (self.mask as u64)).unwrap_or(0);
+        loop {
+            match self.slots.get(idx) {
+                Some(Some(slot)) => {
+                    if slot.hash == hash && slot.key.as_ref() == key {
+                        return Some(&slot.value);
+                    }
+                    idx = idx.wrapping_add(1) & self.mask;
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
+struct PageEntry {
+    read: Vec<String>,
+    gesture: Vec<String>,
+    confirm: Vec<String>,
+    events: Vec<String>,
+    grants: StaticStrMap<PageGrant>,
+}
+
+struct NamespaceEntry {
+    owner: Box<str>,
+    ops: StaticStrMap<bool>,
+}
+
+struct IndexedTable {
+    pages: StaticStrMap<PageEntry>,
+    namespaces: StaticStrMap<NamespaceEntry>,
+}
+
+fn table() -> &'static IndexedTable {
+    static TABLE: OnceLock<IndexedTable> = OnceLock::new();
     TABLE.get_or_init(|| {
-        serde_json::from_str(&PAGE_ROUTER_JSON.inflate())
-            .expect("spec/page-router.json is a valid table")
+        let raw: RawTable =
+            serde_json::from_str(&PAGE_ROUTER_JSON.inflate()).unwrap_or_else(|error| {
+                eprintln!("cmux-tui: embedded spec/page-router.json failed to parse: {error}");
+                RawTable { pages: HashMap::new(), namespaces: HashMap::new() }
+            });
+        let mut page_pairs = Vec::with_capacity(raw.pages.len());
+        for (page_name, entry) in raw.pages {
+            let mut grants_map: HashMap<Box<str>, PageGrant> = HashMap::new();
+            // Insert lowest precedence first so read > gesture > confirm matches original order.
+            for op in &entry.confirm {
+                grants_map.insert(op.as_str().into(), PageGrant::Confirm);
+            }
+            for op in &entry.gesture {
+                grants_map.insert(op.as_str().into(), PageGrant::Gesture);
+            }
+            for op in &entry.read {
+                grants_map.insert(op.as_str().into(), PageGrant::Read);
+            }
+            let grants = StaticStrMap::from_pairs(grants_map.into_iter().collect());
+            page_pairs.push((
+                page_name.into_boxed_str(),
+                PageEntry {
+                    read: entry.read,
+                    gesture: entry.gesture,
+                    confirm: entry.confirm,
+                    events: entry.events,
+                    grants,
+                },
+            ));
+        }
+
+        let mut ns_pairs = Vec::with_capacity(raw.namespaces.len());
+        for (namespace, entry) in raw.namespaces {
+            let mut ops_map: HashMap<Box<str>, bool> = HashMap::new();
+            for op in entry.mutation {
+                ops_map.insert(op.into_boxed_str(), true);
+            }
+            for op in entry.read {
+                ops_map.insert(op.into_boxed_str(), false);
+            }
+            let ops = StaticStrMap::from_pairs(ops_map.into_iter().collect());
+            ns_pairs.push((
+                namespace.into_boxed_str(),
+                NamespaceEntry { owner: entry.owner.into_boxed_str(), ops },
+            ));
+        }
+
+        IndexedTable {
+            pages: StaticStrMap::from_pairs(page_pairs),
+            namespaces: StaticStrMap::from_pairs(ns_pairs),
+        }
     })
 }
 
@@ -73,38 +221,57 @@ pub enum PageGrant {
 
 /// A page id: 1 to 64 characters of `[a-z0-9-]`, starting with a letter.
 pub fn valid_page_id(id: &str) -> bool {
-    (1..=64).contains(&id.len())
-        && id.as_bytes()[0].is_ascii_lowercase()
-        && id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    let bytes = id.as_bytes();
+    (1..=64).contains(&bytes.len())
+        && bytes.first().is_some_and(u8::is_ascii_lowercase)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
 }
 
 /// The page id of a host's page origin: `cmux-page://cmux.<page>` (the
 /// app's pages; the web view sets the Origin, page script cannot change it).
 pub fn page_from_origin(origin: &str) -> Option<String> {
-    // The listener compares origins lowercase; so does the page id, or a
-    // native client's `CMUX.history` would pass the handshake with no page.
-    let origin = origin.to_ascii_lowercase();
-    let page = origin.strip_prefix("cmux-page://cmux.")?;
-    valid_page_id(page).then(|| page.to_owned())
+    const PREFIX: &[u8] = b"cmux-page://cmux.";
+    let bytes = origin.as_bytes();
+    let head = bytes.get(..PREFIX.len())?;
+    if !head.eq_ignore_ascii_case(PREFIX) {
+        return None;
+    }
+    let tail = bytes.get(PREFIX.len()..)?;
+    if !(1..=64).contains(&tail.len()) {
+        return None;
+    }
+    if !tail.first().is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let mut has_upper = false;
+    for &b in tail {
+        if b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' {
+            continue;
+        }
+        if b.is_ascii_uppercase() {
+            has_upper = true;
+            continue;
+        }
+        return None;
+    }
+    let tail_str = origin.get(PREFIX.len()..)?;
+    if !has_upper {
+        return Some(tail_str.to_owned());
+    }
+    Some(tail_str.to_ascii_lowercase())
 }
 
 /// Whether `page` is a page of the table (`page-credential {page}`).
 pub fn known_page(page: &str) -> bool {
-    table().pages.contains_key(page)
+    table().pages.get(page).is_some()
 }
 
 /// What `page` may do with `operation` (its wire name).
 pub fn grant(page: &str, operation: &str) -> PageGrant {
     let Some(entry) = table().pages.get(page) else { return PageGrant::None };
-    if entry.read.iter().any(|name| name == operation) {
-        PageGrant::Read
-    } else if entry.gesture.iter().any(|name| name == operation) {
-        PageGrant::Gesture
-    } else if entry.confirm.iter().any(|name| name == operation) {
-        PageGrant::Confirm
-    } else {
-        PageGrant::None
-    }
+    entry.grants.get(operation).copied().unwrap_or(PageGrant::None)
 }
 
 /// `page`'s entry for the `client-hello` reply: `{read, gesture, confirm}`
@@ -146,12 +313,6 @@ pub struct Routed {
 pub fn routed(operation: &str) -> Option<Routed> {
     let (namespace, _) = operation.split_once('.')?;
     let entry = table().namespaces.get(namespace)?;
-    let owner = entry.owner.as_str();
-    if entry.read.iter().any(|name| name == operation) {
-        Some(Routed { owner, mutation: false })
-    } else if entry.mutation.iter().any(|name| name == operation) {
-        Some(Routed { owner, mutation: true })
-    } else {
-        None
-    }
+    let &mutation = entry.ops.get(operation)?;
+    Some(Routed { owner: entry.owner.as_ref(), mutation })
 }

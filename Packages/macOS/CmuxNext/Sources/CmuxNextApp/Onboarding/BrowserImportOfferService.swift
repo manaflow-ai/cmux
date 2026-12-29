@@ -123,7 +123,7 @@ final class BrowserImportOfferService {
     }
 
     /// `browser.import.cookieBanner` (``CookieBannerSwitch``); nil before settings load (a test).
-    private var banner: CookieBannerSwitch? { services?.settings.map(CookieBannerSwitch.init) }
+    private var banner: CookieBannerSwitch? { services?.settings.map { CookieBannerSwitch(settings: BrowserImportSettingsAdapter($0)) } }
     /// The last banner write this service started; its end is the write's end (tests await it).
     private(set) var bannerWrite: Task<Void, Never>?
 
@@ -142,7 +142,7 @@ final class BrowserImportOfferService {
 
     /// Off, the card on screen goes; on again, the next finished page may offer it this launch.
     func followBannerSetting(_ settings: SettingsController) -> Task<Void, Never> {
-        CookieBannerSwitch(settings: settings).follow { [weak self] on, before in
+        CookieBannerSwitch(settings: BrowserImportSettingsAdapter(settings)).follow { [weak self] on, before in
             if !on { self?.hide() } else if before == false { self?.shownThisLaunch = false }
         }
     }

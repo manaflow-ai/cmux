@@ -630,7 +630,7 @@ impl Hub {
             return Ok((u64::MAX, File::from(own)));
         }
         let id = state.next_id;
-        state.next_id += 1;
+        state.next_id = state.next_id.saturating_add(1);
         state.watchers.insert(id, Forward { socket: forward, lost: false });
         Ok((id, File::from(own)))
     }
@@ -688,7 +688,9 @@ impl Hub {
                 let wd = c_int::from_ne_bytes([w0, w1, w2, w3]);
                 let mask = u32::from_ne_bytes([m0, m1, m2, m3]);
                 let name_length = u32::from_ne_bytes([l0, l1, l2, l3]) as usize;
-                let Some(record) = rest.get(..EVENT_HEADER + name_length) else { break };
+                let Some(record) = rest.get(..EVENT_HEADER.saturating_add(name_length)) else {
+                    break;
+                };
                 rest = tail.get(name_length..).unwrap_or_default();
                 if mask & IN_Q_OVERFLOW != 0 {
                     for id in state.watchers.keys() {

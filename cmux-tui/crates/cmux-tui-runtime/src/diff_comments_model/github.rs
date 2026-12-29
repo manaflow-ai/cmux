@@ -113,7 +113,7 @@ pub fn import(file: &mut File, comments: &[Value], now: &str) -> Imported {
                 updated.insert("updatedAt".into(), json!(now));
                 if fits(&updated) {
                     *thread = updated;
-                    imported.replies += 1;
+                    imported.replies = imported.replies.saturating_add(1);
                 }
             }
             None => {
@@ -141,7 +141,7 @@ pub fn import(file: &mut File, comments: &[Value], now: &str) -> Imported {
                 ]);
                 if fits(&thread) && !path.is_empty() {
                     file.comments.push(thread);
-                    imported.threads += 1;
+                    imported.threads = imported.threads.saturating_add(1);
                 }
             }
         }

@@ -56,6 +56,8 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
     private var isDarkTheme = true
     private var cachedTitleSize: (title: String, font: NSFont, size: NSSize)?
     private var cachedTintedMark: (ink: NSColor, image: NSImage)?
+    private var cachedPillPath: (rect: NSRect, radius: CGFloat, path: NSBezierPath)?
+    private var cachedStrokePath: (rect: NSRect, borderWidth: CGFloat, radius: CGFloat, path: NSBezierPath)?
     var measureTitleSize: @MainActor (String, NSFont) -> NSSize = { text, font in
         (text as NSString).size(withAttributes: [.font: font, .paragraphStyle: HomeChiefQuietPopUpButton.rightTruncatingStyle])
     }
@@ -170,9 +172,27 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
 
     override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: Self.pillInset, dy: Self.pillInset) }
 
+    func pillPath(for rect: NSRect, radius: CGFloat) -> NSBezierPath {
+        if let cached = cachedPillPath, cached.rect == rect, cached.radius == radius { return cached.path }
+        let path = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+        cachedPillPath = (rect, radius, path)
+        return path
+    }
+
+    func strokePath(for pillRect: NSRect, borderWidth: CGFloat, radius: CGFloat) -> NSBezierPath {
+        if let cached = cachedStrokePath, cached.rect == pillRect, cached.borderWidth == borderWidth, cached.radius == radius {
+            return cached.path
+        }
+        let insetRadius = Metrics.cornerRadius(nestedIn: radius, inset: borderWidth / 2)
+        let path = NSBezierPath(roundedRect: pillRect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
+                                xRadius: insetRadius, yRadius: insetRadius)
+        path.lineWidth = borderWidth
+        cachedStrokePath = (pillRect, borderWidth, radius, path)
+        return path
+    }
+
     override func drawFocusRingMask() {
-        let radius = Metrics.buttonCornerRadius
-        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: radius, yRadius: radius).fill()
+        pillPath(for: focusRingMaskBounds, radius: Metrics.buttonCornerRadius).fill()
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -181,7 +201,7 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         let highlighted = cell?.isHighlighted == true
         let fill = highlighted ? pressedFill : hoverFill
         if let fill {
-            let path = NSBezierPath(roundedRect: pillRect, xRadius: radius, yRadius: radius)
+            let path = pillPath(for: pillRect, radius: radius)
             // Tactile drop shadow matching V3 `--control-shadow` (`0 1px 2px`).
             NSGraphicsContext.saveGraphicsState()
             (isDarkTheme ? Self.darkControlShadow : Self.lightControlShadow).set()
@@ -198,13 +218,9 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             NSGraphicsContext.restoreGraphicsState()
 
             if let borderColor, borderWidth > 0 {
-                let insetRadius = Metrics.cornerRadius(nestedIn: radius, inset: borderWidth / 2)
-                let strokePath = NSBezierPath(roundedRect: pillRect.insetBy(dx: borderWidth / 2, dy: borderWidth / 2),
-                                              xRadius: insetRadius,
-                                              yRadius: insetRadius)
+                let stroke = strokePath(for: pillRect, borderWidth: borderWidth, radius: radius)
                 borderColor.setStroke()
-                strokePath.lineWidth = borderWidth
-                strokePath.stroke()
+                stroke.stroke()
             }
         }
 

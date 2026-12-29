@@ -56,6 +56,7 @@ function Glyph({ paths, size = 16 }: { paths: string[]; size?: number }) {
     </svg>
   );
 }
+const CARET_PATHS = ["M8 14L12 10L16 14"];
 const GRIP_DOTS = [
   [9, 6],
   [15, 6],
@@ -109,8 +110,40 @@ export function ViewerSendDock({
   }, [failedTick]);
   useEffect(() => {
     if (!failed) return;
-    const timer = window.setTimeout(() => setFailed(false), 3000);
-    return () => window.clearTimeout(timer);
+    const deadline = Date.now() + 3000;
+    let timer: number | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        setFailed(false);
+        return;
+      }
+      clearTimer();
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setFailed(false);
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
+    return () => {
+      clearTimer();
+      stopVisibility();
+    };
   }, [failed]);
   const dock = useRef<HTMLDivElement>(null);
   const shown = count > 0;
@@ -318,7 +351,7 @@ export function ViewerSendDock({
         </Button>
         <Menu open={menu} onOpenChange={setMenu}>
           <MenuButton className="cv-send-dock__caret" label={labels.sendTo} title={labels.sendTo} aria-haspopup="menu">
-            <Glyph paths={["M8 14L12 10L16 14"]} />
+            <Glyph paths={CARET_PATHS} />
           </MenuButton>
           <MenuPopup side="top" align="end" className="cv-send-dock__menu">
             <MenuGroup label={labels.sendTo}>

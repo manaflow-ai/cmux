@@ -33,6 +33,11 @@ const MAXIMUM_ALTERNATION_COUNT: usize = 1;
 const MAXIMUM_VARIABLE_QUANTIFIER_COUNT: usize = 1;
 /// The largest `{n}` / `{n,m}` bound.
 const MAXIMUM_REPEAT: u64 = 16_384;
+/// Stack-buffered ASCII glob token sentinels (disjoint from `0x00..=0x7F` ASCII).
+const INLINE_GLOB_STAR: u8 = 0xFE;
+const INLINE_GLOB_ONE: u8 = 0xFF;
+const MAX_INLINE_GLOB_PATTERN_LEN: usize = 254;
+const INLINE_GLOB_BUF_LEN: usize = 256;
 
 /// The normalized, compiled rules of one list.
 #[derive(Debug, Clone)]
@@ -92,23 +97,228 @@ fn contains_lowercase_needle(lowered_haystack: &str, pattern: &str) -> bool {
             return lowered_haystack.contains(pattern);
         }
         let needle = pattern.as_bytes();
-        return lowered_haystack
-            .as_bytes()
-            .windows(needle.len())
-            .any(|window| window.eq_ignore_ascii_case(needle));
+        let hay = lowered_haystack.as_bytes();
+        let Some((&first, rest_needle)) = needle.split_first() else {
+            return true;
+        };
+        if needle.len() > hay.len() {
+            return false;
+        }
+        let first_lower = first.to_ascii_lowercase();
+        let last_start = hay.len().saturating_sub(needle.len());
+        let mut pos = 0usize;
+        while pos <= last_start {
+            let search_slice = hay.get(pos..=last_start).unwrap_or_default();
+            let Some(rel) = search_slice.iter().position(|&b| b == first_lower) else {
+                return false;
+            };
+            let hit = pos.saturating_add(rel);
+            let tail_start = hit.saturating_add(1);
+            let tail_end = hit.saturating_add(needle.len());
+            if hay
+                .get(tail_start..tail_end)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            pos = tail_start;
+        }
+        return false;
     }
     lowered_haystack.contains(pattern.to_lowercase().as_str())
 }
 
+/// Zero-allocation stack glob matcher for ASCII `*`/`?` patterns up to 254 bytes
+/// against an already-lowercased ASCII target. Matches [`Wildcard`] semantics and
+/// per-pattern operation budget identically.
+fn match_ascii_glob_inline(pattern: &[u8], lowered: &str) -> bool {
+    let mut tokens = [0u8; INLINE_GLOB_BUF_LEN];
+    let mut len = 1usize;
+    if let Some(first) = tokens.get_mut(0) {
+        *first = INLINE_GLOB_STAR;
+    }
+    #[inline]
+    fn push_lit(
+        tokens: &mut [u8; INLINE_GLOB_BUF_LEN],
+        len: &mut usize,
+        cs: &mut usize,
+        cl: &mut usize,
+        b: u8,
+    ) {
+        if let Some(slot) = tokens.get_mut(*len) {
+            *slot = b;
+            if *cl == 0 {
+                *cs = *len;
+            }
+            *cl = cl.saturating_add(1);
+            *len = len.saturating_add(1);
+        }
+    }
+    let mut escaping = false;
+    let (mut cur_start, mut cur_len, mut best_start, mut best_len) =
+        (1usize, 0usize, 0usize, 0usize);
+    for &byte in pattern {
+        if escaping {
+            push_lit(
+                &mut tokens,
+                &mut len,
+                &mut cur_start,
+                &mut cur_len,
+                byte.to_ascii_lowercase(),
+            );
+            escaping = false;
+            continue;
+        }
+        match byte {
+            b'\\' => escaping = true,
+            b'*' | b'?' => {
+                if cur_len > best_len {
+                    best_start = cur_start;
+                    best_len = cur_len;
+                }
+                cur_len = 0;
+                let tok = if byte == b'*' { INLINE_GLOB_STAR } else { INLINE_GLOB_ONE };
+                let skip =
+                    byte == b'*' && tokens.get(len.saturating_sub(1)) == Some(&INLINE_GLOB_STAR);
+                if !skip && let Some(slot) = tokens.get_mut(len) {
+                    *slot = tok;
+                    len = len.saturating_add(1);
+                }
+            }
+            _ => push_lit(
+                &mut tokens,
+                &mut len,
+                &mut cur_start,
+                &mut cur_len,
+                byte.to_ascii_lowercase(),
+            ),
+        }
+    }
+    if escaping {
+        push_lit(&mut tokens, &mut len, &mut cur_start, &mut cur_len, b'\\');
+    }
+    if cur_len > best_len {
+        best_start = cur_start;
+        best_len = cur_len;
+    }
+    if tokens.get(len.saturating_sub(1)) != Some(&INLINE_GLOB_STAR)
+        && let Some(slot) = tokens.get_mut(len)
+    {
+        *slot = INLINE_GLOB_STAR;
+        len = len.saturating_add(1);
+    }
+    if best_len >= 2
+        && let Some(anchor_bytes) = tokens.get(best_start..best_start.saturating_add(best_len))
+        && let Ok(anchor) = std::str::from_utf8(anchor_bytes)
+        && !lowered.contains(anchor)
+    {
+        return false;
+    }
+    let Some(tok_slice) = tokens.get(..len) else {
+        return false;
+    };
+    let bytes = lowered.as_bytes();
+    let mut budget = MAXIMUM_MATCH_OPERATIONS_PER_PATTERN;
+    let mut token = 0usize;
+    let mut character = 0usize;
+    let mut last_star: Option<usize> = None;
+    let mut star_match = 0usize;
+    while let Some(&byte) = bytes.get(character) {
+        budget = budget.saturating_sub(1);
+        if budget < 0 {
+            return false;
+        }
+        if let Some(&tok) = tok_slice.get(token) {
+            if tok == INLINE_GLOB_ONE || tok == byte {
+                token = token.saturating_add(1);
+                character = character.saturating_add(1);
+                continue;
+            }
+            if tok == INLINE_GLOB_STAR {
+                last_star = Some(token);
+                token = token.saturating_add(1);
+                star_match = character;
+                continue;
+            }
+        }
+        if let Some(star) = last_star
+            && star_match < bytes.len()
+        {
+            token = star.saturating_add(1);
+            star_match = star_match.saturating_add(1);
+            character = star_match;
+            continue;
+        }
+        return false;
+    }
+    while tok_slice.get(token) == Some(&INLINE_GLOB_STAR) {
+        token = token.saturating_add(1);
+    }
+    token == tok_slice.len()
+}
+
+/// Inline deduplicator for `matches`: avoids `HashSet` and `String` heap allocations
+/// for the common case of up to 8 borrowed rules.
+struct SmallSeen<'a> {
+    inline: [&'a str; 8],
+    inline_len: usize,
+    overflow: Option<std::collections::HashSet<Cow<'a, str>>>,
+}
+
+impl<'a> SmallSeen<'a> {
+    #[inline]
+    fn new() -> Self {
+        Self { inline: [""; 8], inline_len: 0, overflow: None }
+    }
+
+    #[inline]
+    fn contains(&self, value: &str) -> bool {
+        if let Some(set) = &self.overflow {
+            return set.contains(value);
+        }
+        self.inline.get(..self.inline_len).is_some_and(|slice| slice.contains(&value))
+    }
+
+    #[inline]
+    fn insert_borrowed(&mut self, value: &'a str) {
+        if let Some(set) = &mut self.overflow {
+            set.insert(Cow::Borrowed(value));
+            return;
+        }
+        if let Some(slot) = self.inline.get_mut(self.inline_len) {
+            *slot = value;
+            self.inline_len = self.inline_len.saturating_add(1);
+        } else {
+            let mut set = std::collections::HashSet::with_capacity(16);
+            for &existing in &self.inline {
+                set.insert(Cow::Borrowed(existing));
+            }
+            set.insert(Cow::Borrowed(value));
+            self.overflow = Some(set);
+        }
+    }
+
+    fn insert_owned(&mut self, value: String) {
+        let set = self.overflow.get_or_insert_with(|| {
+            let mut s = std::collections::HashSet::with_capacity(16);
+            for &existing in self.inline.get(..self.inline_len).unwrap_or_default() {
+                s.insert(Cow::Borrowed(existing));
+            }
+            s
+        });
+        set.insert(Cow::Owned(value));
+    }
+}
+
 /// Whether one rule list matches `target` without eagerly compiling patterns after the first match
-/// or allocating `Compiled` / `String` structures for plain literal rules.
+/// or allocating `Compiled` / `String` structures for plain literal or short ASCII glob rules.
 pub fn matches<S: AsRef<str>>(patterns: &[S], target: &str) -> bool {
     if target.len() > MAXIMUM_TARGET_LENGTH || patterns.is_empty() {
         return false;
     }
     let lowered = lowercase_cow(target);
     let mut characters: Option<Vec<char>> = None;
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen = SmallSeen::new();
     let mut count = 0usize;
     let mut total = 0usize;
     for value in patterns.iter().take(MAXIMUM_INPUT_VALUE_COUNT) {
@@ -116,12 +326,14 @@ pub fn matches<S: AsRef<str>>(patterns: &[S], target: &str) -> bool {
             return false;
         }
         let raw = value.as_ref();
-        let bounded: Cow<'_, str> = if raw.len() <= MAXIMUM_TOTAL_PATTERN_LENGTH {
-            Cow::Borrowed(raw)
+        let bounded_owned;
+        let (text, borrowed): (&str, bool) = if raw.len() <= MAXIMUM_TOTAL_PATTERN_LENGTH {
+            (raw, true)
         } else {
-            Cow::Owned(raw.chars().take(MAXIMUM_TOTAL_PATTERN_LENGTH).collect())
+            bounded_owned = raw.chars().take(MAXIMUM_TOTAL_PATTERN_LENGTH).collect::<String>();
+            (&bounded_owned, false)
         };
-        for token in bounded.split(is_newline) {
+        for token in text.split(is_newline) {
             let normalized = token.trim();
             if normalized.is_empty() || normalized.starts_with('#') {
                 continue;
@@ -131,30 +343,58 @@ pub fn matches<S: AsRef<str>>(patterns: &[S], target: &str) -> bool {
             }
             let length =
                 if normalized.is_ascii() { normalized.len() } else { normalized.chars().count() };
-            if count >= MAXIMUM_PATTERN_COUNT || total + length > MAXIMUM_TOTAL_PATTERN_LENGTH {
+            if count >= MAXIMUM_PATTERN_COUNT
+                || total.saturating_add(length) > MAXIMUM_TOTAL_PATTERN_LENGTH
+            {
                 return false;
             }
-            count += 1;
-            total += length;
-            if normalized.len() <= MAXIMUM_PATTERN_LENGTH {
-                let is_re =
-                    normalized.get(..3).is_some_and(|prefix| prefix.eq_ignore_ascii_case("re:"));
-                if !is_re && !normalized.contains(['*', '?']) && !is_regex_shaped(normalized) {
-                    if contains_lowercase_needle(&lowered, normalized) {
-                        return true;
-                    }
-                } else {
-                    let compiled = compile(normalized);
-                    let mut budget = MAXIMUM_MATCH_OPERATIONS_PER_PATTERN;
-                    if compiled.matches(target, &lowered, &mut characters, &mut budget) {
-                        return true;
-                    }
-                }
+            count = count.saturating_add(1);
+            total = total.saturating_add(length);
+            if normalized.len() <= MAXIMUM_PATTERN_LENGTH
+                && match_single_rule(normalized, target, &lowered, &mut characters)
+            {
+                return true;
             }
-            seen.insert(normalized.to_owned());
+            if borrowed {
+                // `text` borrows `raw` (which borrows `patterns`) when `borrowed` is true;
+                // recover the exact subslice with the `'a` lifetime via offset from `raw`.
+                let offset = (normalized.as_ptr() as usize).saturating_sub(raw.as_ptr() as usize);
+                if let Some(sub) = raw.get(offset..offset.saturating_add(normalized.len())) {
+                    seen.insert_borrowed(sub);
+                }
+            } else {
+                seen.insert_owned(normalized.to_owned());
+            }
         }
     }
     false
+}
+
+#[inline]
+fn match_single_rule(
+    normalized: &str,
+    target: &str,
+    lowered: &str,
+    characters: &mut Option<Vec<char>>,
+) -> bool {
+    let is_re = normalized.get(..3).is_some_and(|prefix| prefix.eq_ignore_ascii_case("re:"));
+    if !is_re {
+        let has_glob = normalized.contains(['*', '?']);
+        if !has_glob {
+            if !is_regex_shaped(normalized) {
+                return contains_lowercase_needle(lowered, normalized);
+            }
+        } else if normalized.is_ascii()
+            && lowered.is_ascii()
+            && normalized.len() <= MAX_INLINE_GLOB_PATTERN_LEN
+            && !is_legacy_regex_wildcard(normalized)
+        {
+            return match_ascii_glob_inline(normalized.as_bytes(), lowered);
+        }
+    }
+    let compiled = compile(normalized);
+    let mut budget = MAXIMUM_MATCH_OPERATIONS_PER_PATTERN;
+    compiled.matches(target, lowered, characters, &mut budget)
 }
 
 #[derive(Debug, Clone)]
@@ -277,29 +517,29 @@ fn linear_wildcard(expression: &str) -> Option<Wildcard> {
     let mut wildcard = String::new();
     let mut has_quantifier = false;
     let characters: Vec<char> = expression.chars().collect();
-    let mut index = 0;
+    let mut index = 0usize;
     while index < characters.len() {
         let character = characters[index];
-        let next = characters.get(index + 1).copied();
+        let next = characters.get(index.saturating_add(1)).copied();
         if character == '.' {
             match next {
                 Some('*') => {
                     wildcard.push('*');
                     has_quantifier = true;
-                    index += 2;
+                    index = index.saturating_add(2);
                     continue;
                 }
                 Some('+') => {
                     // At least one character.
                     wildcard.push_str("?*");
                     has_quantifier = true;
-                    index += 2;
+                    index = index.saturating_add(2);
                     continue;
                 }
                 _ => {}
             }
             wildcard.push('?');
-            index += 1;
+            index = index.saturating_add(1);
             continue;
         }
         if character == '\\' {
@@ -310,14 +550,14 @@ fn linear_wildcard(expression: &str) -> Option<Wildcard> {
                 return None;
             }
             push_wildcard_literal(escaped, &mut wildcard);
-            index += 2;
+            index = index.saturating_add(2);
             continue;
         }
         if "^$()[]{}|+?*".contains(character) {
             return None;
         }
         push_wildcard_literal(character, &mut wildcard);
-        index += 1;
+        index = index.saturating_add(1);
     }
     if !has_quantifier {
         return None;
@@ -357,14 +597,14 @@ fn normalized_patterns<S: AsRef<str>>(values: &[S]) -> Vec<String> {
             let length =
                 if normalized.is_ascii() { normalized.len() } else { normalized.chars().count() };
             if result.len() >= MAXIMUM_PATTERN_COUNT
-                || total + length > MAXIMUM_TOTAL_PATTERN_LENGTH
+                || total.saturating_add(length) > MAXIMUM_TOTAL_PATTERN_LENGTH
             {
                 return result;
             }
             let owned = normalized.to_owned();
             seen.insert(owned.clone());
             result.push(owned);
-            total += length;
+            total = total.saturating_add(length);
         }
     }
     result
@@ -465,12 +705,12 @@ impl Wildcard {
 
     fn matches_ascii(&self, bytes: &[u8], budget: &mut i64) -> bool {
         let tokens = &self.tokens;
-        let mut token = 0;
-        let mut character = 0;
+        let mut token = 0usize;
+        let mut character = 0usize;
         let mut last_star: Option<usize> = None;
-        let mut star_match = 0;
+        let mut star_match = 0usize;
         while let Some(&byte) = bytes.get(character) {
-            *budget -= 1;
+            *budget = budget.saturating_sub(1);
             if *budget < 0 {
                 return false;
             }
@@ -481,13 +721,13 @@ impl Wildcard {
                     Token::Literal(literal) => literal == char::from(byte),
                 };
                 if matched {
-                    token += 1;
-                    character += 1;
+                    token = token.saturating_add(1);
+                    character = character.saturating_add(1);
                     continue;
                 }
                 if tok == Token::Star {
                     last_star = Some(token);
-                    token += 1;
+                    token = token.saturating_add(1);
                     star_match = character;
                     continue;
                 }
@@ -495,27 +735,27 @@ impl Wildcard {
             if let Some(star) = last_star
                 && star_match < bytes.len()
             {
-                token = star + 1;
-                star_match += 1;
+                token = star.saturating_add(1);
+                star_match = star_match.saturating_add(1);
                 character = star_match;
                 continue;
             }
             return false;
         }
         while tokens.get(token) == Some(&Token::Star) {
-            token += 1;
+            token = token.saturating_add(1);
         }
         token == tokens.len()
     }
 
     fn matches_chars(&self, characters: &[char], budget: &mut i64) -> bool {
         let tokens = &self.tokens;
-        let mut token = 0;
-        let mut character = 0;
+        let mut token = 0usize;
+        let mut character = 0usize;
         let mut last_star: Option<usize> = None;
-        let mut star_match = 0;
+        let mut star_match = 0usize;
         while let Some(&ch) = characters.get(character) {
-            *budget -= 1;
+            *budget = budget.saturating_sub(1);
             if *budget < 0 {
                 return false;
             }
@@ -526,13 +766,13 @@ impl Wildcard {
                     Token::Literal(literal) => literal == ch,
                 };
                 if matched {
-                    token += 1;
-                    character += 1;
+                    token = token.saturating_add(1);
+                    character = character.saturating_add(1);
                     continue;
                 }
                 if tok == Token::Star {
                     last_star = Some(token);
-                    token += 1;
+                    token = token.saturating_add(1);
                     star_match = character;
                     continue;
                 }
@@ -540,15 +780,15 @@ impl Wildcard {
             if let Some(star) = last_star
                 && star_match < characters.len()
             {
-                token = star + 1;
-                star_match += 1;
+                token = star.saturating_add(1);
+                star_match = star_match.saturating_add(1);
                 character = star_match;
                 continue;
             }
             return false;
         }
         while tokens.get(token) == Some(&Token::Star) {
-            token += 1;
+            token = token.saturating_add(1);
         }
         token == tokens.len()
     }
@@ -581,13 +821,13 @@ pub fn regex_accepts(expression: &str) -> bool {
     let mut previous_group_complex = false;
     let mut escaping = false;
     let mut in_class = false;
-    let mut quantifiers = 0;
-    let mut variable_quantifiers = 0;
-    let mut alternations = 0;
-    let mut index = 0;
+    let mut quantifiers = 0usize;
+    let mut variable_quantifiers = 0usize;
+    let mut alternations = 0usize;
+    let mut index = 0usize;
     while index < characters.len() {
         let character = characters[index];
-        let next = index + 1;
+        let next = index.saturating_add(1);
         if escaping {
             if character.is_numeric() || matches!(character, 'k' | 'K' | 'g' | 'G') {
                 return false;
@@ -643,7 +883,7 @@ pub fn regex_accepts(expression: &str) -> bool {
                 previous_group_complex = has_quantifier || has_alternation;
             }
             '|' => {
-                alternations += 1;
+                alternations = alternations.saturating_add(1);
                 if alternations > MAXIMUM_ALTERNATION_COUNT {
                     return false;
                 }
@@ -671,12 +911,12 @@ pub fn regex_accepts(expression: &str) -> bool {
                 if previous == Atom::Group && previous_group_complex {
                     return false;
                 }
-                quantifiers += 1;
+                quantifiers = quantifiers.saturating_add(1);
                 if quantifiers > MAXIMUM_QUANTIFIER_COUNT {
                     return false;
                 }
                 if variable {
-                    variable_quantifiers += 1;
+                    variable_quantifiers = variable_quantifiers.saturating_add(1);
                     if variable_quantifiers > MAXIMUM_VARIABLE_QUANTIFIER_COUNT {
                         return false;
                     }
@@ -710,8 +950,9 @@ pub fn regex_accepts(expression: &str) -> bool {
     reason = "positions come from the value's own length or search, so they are in range"
 )]
 fn quantifier_end(characters: &[char], start: usize) -> Option<(usize, bool)> {
-    let close = characters[start + 1..].iter().position(|&c| c == '}')? + start + 1;
-    let body: String = characters[start + 1..close].iter().collect();
+    let body_start = start.saturating_add(1);
+    let close = characters[body_start..].iter().position(|&c| c == '}')?.saturating_add(body_start);
+    let body: String = characters[body_start..close].iter().collect();
     let parts: Vec<&str> = body.split(',').collect();
     if parts.len() != 1 && parts.len() != 2 {
         return None;
@@ -729,5 +970,5 @@ fn quantifier_end(characters: &[char], start: usize) -> Option<(usize, bool)> {
         Some("") => None,
         Some(text) => Some(number(text).filter(|upper| *upper >= lower)?),
     };
-    Some((close + 1, upper != Some(lower)))
+    Some((close.saturating_add(1), upper != Some(lower)))
 }
