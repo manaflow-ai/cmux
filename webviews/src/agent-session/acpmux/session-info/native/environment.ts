@@ -79,14 +79,28 @@ export type EnvironmentInput = {
 
 /// The machine area under the machine row, as the web's (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
 /// card): the gate's line, the chat's move (`place.move`, the composer's state) and the Cloud machine's card.
-function machineAreaRows(
+const EMPTY_GRANTS: readonly { id: string; label: string; onRemove: () => void }[] = [];
+
+function encodeBranchPath(branch: string): string {
+  if (!branch.includes("/")) return encodeURIComponent(branch);
+  let out = "";
+  let start = 0;
+  while (true) {
+    const slash = branch.indexOf("/", start);
+    if (slash < 0) return out + encodeURIComponent(branch.slice(start));
+    out += encodeURIComponent(branch.slice(start, slash)) + "/";
+    start = slash + 1;
+  }
+}
+
+function appendMachineAreaRows(
+  rows: NativeInfoRow[],
   cloud: SessionInfoCloudControl | undefined,
   card: EnvironmentInput["machineCard"],
   actions: NativeInfoActions,
   t: Translate,
   moves: boolean,
-): NativeInfoRow[] {
-  const rows: NativeInfoRow[] = [];
+): void {
   // The gate's line says what a move to Cloud needs: none while the row offers no move.
   const gate = moves ? machinePlaceGate(cloud?.blocked) : undefined;
   if (gate)
@@ -105,14 +119,19 @@ function machineAreaRows(
   const move = cloud?.move;
   if (move && move.state !== "cancelled") {
     const can = moveActions(move);
-    const buttons = [
-      ...(can.cancel
-        ? [{ label: t("place.move.cancel"), action: actions.add("environment.moveCancel", () => cloud?.cancel?.()) }]
-        : []),
-      ...(can.retry
-        ? [{ label: t("place.move.retry"), action: actions.add("environment.moveRetry", () => cloud?.retry?.()) }]
-        : []),
-    ];
+    const buttons: { label: string; action: string }[] = [];
+    if (can.cancel) {
+      buttons.push({
+        label: t("place.move.cancel"),
+        action: actions.add("environment.moveCancel", () => cloud?.cancel?.()),
+      });
+    }
+    if (can.retry) {
+      buttons.push({
+        label: t("place.move.retry"),
+        action: actions.add("environment.moveRetry", () => cloud?.retry?.()),
+      });
+    }
     rows.push({
       id: "place-move",
       symbol: move.direction === "toCloud" ? "icloud.and.arrow.up" : "icloud.and.arrow.down",
@@ -128,7 +147,10 @@ function machineAreaRows(
         : {}),
       subtitle:
         move.state === "failed"
-          ? [move.reason, t("place.move.stillRunning", { place: runsAtName(move) })].filter(Boolean).join(" · ")
+          ? (() => {
+              const still = t("place.move.stillRunning", { place: runsAtName(move) });
+              return move.reason ? (still ? `${move.reason} · ${still}` : move.reason) : still;
+            })()
           : move.state === "moving"
             ? t(stepKey(move.step, move.direction))
             : undefined,
@@ -190,7 +212,6 @@ function machineAreaRows(
         action: actions.add("environment.machineWake", card.wake),
       });
   }
-  return rows;
 }
 
 export function environmentSection(
@@ -206,49 +227,55 @@ export function environmentSection(
     onOpenFolder,
     onOpenUrl,
     projectLook = "name",
-    grants = [],
+    grants = EMPTY_GRANTS,
   } = input;
   const openUrl = nativeExternalUrl(onOpenUrl);
   const machine = chatMachine(sessionInfoMachineSource(summary), input.machineName, input.peerKinds, input.place);
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
-  const branchUrl =
-    repositoryUrl && branch
-      ? `${repositoryUrl}/tree/${branch.split("/").map(encodeURIComponent).join("/")}`
-      : undefined;
+  const branchUrl = repositoryUrl && branch ? `${repositoryUrl}/tree/${encodeBranchPath(branch)}` : undefined;
   const rows: NativeInfoRow[] = [];
   const moves = input.machineMoves ?? SESSION_INFO_MACHINE_MOVES;
   // Symmetric, OS-neutral machine dropdown: never leak AutoCloud ("auto") into Session Info's machine menu.
-  const placeModes =
-    moves && cloud?.modes?.length ? machinePlaceModes(cloud.modes).filter((mode) => mode !== "auto") : [];
-  const machinePlace =
-    cloud && placeModes.length
-      ? {
-          menu: placeModes
-            .filter((pin) => (machine.kind === "local" ? pin === "cloud" : pin === "local"))
-            .map((pin) => ({
-              label: t(pin === "cloud" ? "composer.moveToCloud" : "machineChip.moveToLocal"),
-              action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
-              ...(machinePlaceOpen(pin, cloud.blocked) ? {} : { disabled: true }),
-            })),
-          menuLabel: t("place.label"),
-        }
-      : undefined;
+  let machinePlace: { menu: { label: string; action: string; disabled?: boolean }[]; menuLabel: string } | undefined;
+  if (moves && cloud?.modes?.length) {
+    const rawModes = machinePlaceModes(cloud.modes);
+    const targetPin = machine.kind === "local" ? "cloud" : "local";
+    let menu: { label: string; action: string; disabled?: boolean }[] | undefined;
+    for (let i = 0; i < rawModes.length; i += 1) {
+      const pin = rawModes[i]!;
+      if (pin === "auto" || pin !== targetPin) continue;
+      if (!menu) menu = [];
+      menu.push({
+        label: t(pin === "cloud" ? "composer.moveToCloud" : "machineChip.moveToLocal"),
+        action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
+        ...(machinePlaceOpen(pin, cloud.blocked) ? {} : { disabled: true }),
+      });
+    }
+    if (menu) machinePlace = { menu, menuLabel: t("place.label") };
+  }
   // The composer chip's menu on the row, when the page built it; else the symmetric move menu above.
-  const machineMenu =
-    moves && input.machineMenu?.length
-      ? {
-          menu: input.machineMenu.map((entry) => ({
-            label: entry.label,
-            ...(entry.subtitle ? { subtitle: entry.subtitle } : {}),
-            ...(entry.symbol ? { symbol: entry.symbol } : {}),
-            action: actions.add(`environment.machine:${entry.id}`, entry.run),
-            ...(entry.disabled ? { disabled: true } : {}),
-          })),
-          menuLabel: t("place.label"),
-        }
-      : undefined;
+  let machineMenu:
+    | {
+        menu: { label: string; subtitle?: string; symbol?: string; action: string; disabled?: boolean }[];
+        menuLabel: string;
+      }
+    | undefined;
+  if (moves && input.machineMenu?.length) {
+    const menu: { label: string; subtitle?: string; symbol?: string; action: string; disabled?: boolean }[] = [];
+    for (let i = 0; i < input.machineMenu.length; i += 1) {
+      const entry = input.machineMenu[i]!;
+      menu.push({
+        label: entry.label,
+        ...(entry.subtitle ? { subtitle: entry.subtitle } : {}),
+        ...(entry.symbol ? { symbol: entry.symbol } : {}),
+        action: actions.add(`environment.machine:${entry.id}`, entry.run),
+        ...(entry.disabled ? { disabled: true } : {}),
+      });
+    }
+    machineMenu = { menu, menuLabel: t("place.label") };
+  }
   const title = input.machineTitle ?? machine.name;
   rows.push({
     id: "machine",
@@ -269,7 +296,7 @@ export function environmentSection(
     // (EnvironmentSection.tsx, data-note="cloud-lifetime").
     ...(machine.kind === "cloud" ? { subtitle: t("cloudRepository.lifetime") } : {}),
   });
-  rows.push(...machineAreaRows(cloud, machine.kind === "cloud" ? input.machineCard : undefined, actions, t, moves));
+  appendMachineAreaRows(rows, cloud, machine.kind === "cloud" ? input.machineCard : undefined, actions, t, moves);
   const cloudSession = machine.kind === "cloud" && summary?.sessionId;
   if (input.onShareScreen && input.screenShareKind) {
     rows.push({
