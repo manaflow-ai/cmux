@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-use crate::terminal_host_sys::TERMINAL_HOST_PUBLICATION_LOCK_FILE;
 use super::barrier_sync::{open_lock_file, sync_new_lock_file};
+use crate::terminal_host_sys::TERMINAL_HOST_PUBLICATION_LOCK_FILE;
 use crate::terminal_host_sys::unix::prepare_private_dir;
 
 pub struct HostLivenessLease {

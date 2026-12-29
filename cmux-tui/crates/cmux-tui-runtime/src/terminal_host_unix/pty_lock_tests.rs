@@ -1,6 +1,6 @@
+use std::fs;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 static RECORD_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);

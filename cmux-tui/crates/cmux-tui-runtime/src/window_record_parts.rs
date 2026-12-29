@@ -41,7 +41,6 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Map, Value, json};
 
-
 /// The head field that marks a record in parts; its value is
 /// [`PARTS_FORMAT_VERSION`].
 pub const PARTS_FIELD: &str = "parts";
@@ -78,9 +77,7 @@ pub fn part_kind(part: &str) -> Option<PartKind> {
     PARTS.iter().find(|(name, _)| *name == part).map(|(_, kind)| *kind)
 }
 
-pub fn create_window_record_parts_schema(
-    transaction: &Transaction<'_>,
-) -> anyhow::Result<()> {
+pub fn create_window_record_parts_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS window_record_parts (
            install_id TEXT NOT NULL,

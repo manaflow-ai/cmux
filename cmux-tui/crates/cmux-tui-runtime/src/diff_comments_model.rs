@@ -1,11 +1,11 @@
 //! Pure diff-comment file, thread, and GitHub review-mapping models.
 
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
-use cmux_tui_util::sort::SliceSortErased as _;
-use serde_json::json;
-use sha2::{Digest, Sha256};
 use crate::resource::ResourceError;
+use cmux_tui_util::sort::SliceSortErased as _;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 pub const MAX_ID_LENGTH: usize = 128;
 
@@ -29,7 +29,7 @@ pub fn hex(bytes: &[u8]) -> String {
 
 pub mod chase {
     pub const FIELDS: [&str; 7] =
-    ["sentTo", "sentAtMs", "agentRepliesAtSend", "chases", "chasedAtMs", "stalled", "sentBy"];
+        ["sentTo", "sentAtMs", "agentRepliesAtSend", "chases", "chasedAtMs", "stalled", "sentBy"];
 }
 
 pub mod github;
@@ -70,7 +70,6 @@ impl File {
         comments
     }
 }
-
 
 /// Stamps and stores `comment`: an edit of the comment its `id` names, or a
 /// new one. Returns `{comment}`.
@@ -128,11 +127,7 @@ pub fn save(
 /// `versions` names stays unless its `updatedAt` is still that version, so
 /// an edit saved after the caller read it is never removed. Returns
 /// `{deleted, ids}`: the count and the ids removed.
-pub fn delete(
-    file: &mut File,
-    ids: &[String],
-    versions: &Map<String, Value>,
-) -> (Value, bool) {
+pub fn delete(file: &mut File, ids: &[String], versions: &Map<String, Value>) -> (Value, bool) {
     let mut removed = Vec::new();
     file.comments.retain(|comment| {
         let Some(id) = comment.get("id").and_then(Value::as_str) else { return true };
@@ -148,7 +143,6 @@ pub fn delete(
     (json!({"deleted": removed.len(), "ids": removed}), !removed.is_empty())
 }
 
-
 pub fn well_formed_id(id: &str) -> bool {
     (1..=MAX_ID_LENGTH).contains(&id.len()) && id.bytes().all(|byte| byte.is_ascii_graphic())
 }
@@ -157,4 +151,3 @@ pub fn new_id(root: &str, key: &str) -> String {
     let digest = Sha256::digest(format!("diff-comment\0{root}\0{key}").as_bytes());
     format!("dc_{}", hex(digest.get(..16).unwrap_or_default()))
 }
-

@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use crate::notification_level::NotificationLevel;
 use crate::SurfaceId;
+use crate::notification_level::NotificationLevel;
 use crate::resource::{NotificationPublicId, TerminalPublicId, WorkspacePublicId};
 
 /// Who posted a notification (`notification-source-v1`). Frontends apply

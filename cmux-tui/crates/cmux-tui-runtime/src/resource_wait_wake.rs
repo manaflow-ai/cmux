@@ -42,4 +42,3 @@ impl ResourceWaitWake {
         true
     }
 }
-

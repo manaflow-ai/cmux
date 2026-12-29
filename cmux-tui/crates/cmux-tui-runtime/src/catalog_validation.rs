@@ -7,9 +7,9 @@ use base64::Engine as _;
 use serde_json::{Map, Value, json};
 
 pub mod mouse;
-use mouse::{validate_browser_mouse, validate_terminal_mouse};
 use crate::resource::{ResourceError, ResourceOperation, Selector, WireDecimal};
 use crate::resource_selector_types::ResourceSelectors;
+use mouse::{validate_browser_mouse, validate_terminal_mouse};
 
 pub fn operation_name(operation: ResourceOperation) -> String {
     operation.wire_name().to_owned()
@@ -80,7 +80,6 @@ fn parse_name_update_fields(fields: &Map<String, Value>) -> Result<(), ResourceE
     let _ = (source, explicit, expected);
     Ok(())
 }
-
 
 pub fn operation_catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();

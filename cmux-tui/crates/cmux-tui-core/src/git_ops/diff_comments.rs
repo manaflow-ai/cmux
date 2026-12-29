@@ -61,7 +61,6 @@ pub(super) const MAX_COMMENTS: usize = 500;
 /// The most ids one delete names.
 pub(super) const MAX_DELETE_IDS: usize = 500;
 /// The longest caller-chosen id.
-const MAX_ID_LENGTH: usize = 128;
 /// The longest prompt a send hands over, in bytes.
 pub(super) const MAX_PROMPT_BYTES: usize = 256 * 1024;
 /// The longest acpmux session id a send names.

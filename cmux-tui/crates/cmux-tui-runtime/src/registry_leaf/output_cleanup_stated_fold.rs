@@ -66,11 +66,7 @@ impl StatedFold {
 
     /// Applies `delta` and writes it through `transaction` (the staging
     /// transaction of the segment whose records made it).
-    pub fn commit(
-        &mut self,
-        transaction: &Connection,
-        delta: FoldDelta,
-    ) -> anyhow::Result<()> {
+    pub fn commit(&mut self, transaction: &Connection, delta: FoldDelta) -> anyhow::Result<()> {
         let mut upsert = transaction.prepare_cached(
             "INSERT INTO main.output_cleanup_stated(resource, id, hash) VALUES(?1, ?2, ?3)
              ON CONFLICT(resource, id) DO UPDATE SET hash = excluded.hash",

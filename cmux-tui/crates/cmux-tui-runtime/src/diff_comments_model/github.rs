@@ -206,12 +206,7 @@ pub fn agent_replies(file: &File, ids: &[String]) -> Vec<Outgoing> {
 
 /// Marks `reply` of `thread` as posted to GitHub as `posted` (a review
 /// comment object), so it is never posted again or re-imported.
-pub fn mark_posted(
-    file: &mut File,
-    thread: &str,
-    reply: &str,
-    posted: &Value,
-) -> bool {
+pub fn mark_posted(file: &mut File, thread: &str, reply: &str, posted: &Value) -> bool {
     let Some(comment) = file
         .comments
         .iter_mut()

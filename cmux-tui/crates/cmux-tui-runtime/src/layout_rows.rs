@@ -205,4 +205,3 @@ impl LayoutColumn {
         self.rows.iter().map(|row| row.id)
     }
 }
-

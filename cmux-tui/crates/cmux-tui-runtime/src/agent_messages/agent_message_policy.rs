@@ -15,8 +15,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::resource::ResourceError;
 use crate::actor::Actor;
+use crate::resource::ResourceError;
 use cmux_json::JsonSet as _;
 
 /// Sends one sender may make in [`BURST_WINDOW_MS`].

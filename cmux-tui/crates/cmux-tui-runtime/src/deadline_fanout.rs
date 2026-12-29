@@ -32,6 +32,12 @@ pub struct DeadlineFanoutPool {
     pub inner: Arc<DeadlineFanoutInner>,
 }
 
+impl Default for DeadlineFanoutPool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl DeadlineFanoutPool {
     pub fn new() -> Self {
         Self { inner: Arc::new(DeadlineFanoutInner::default()) }

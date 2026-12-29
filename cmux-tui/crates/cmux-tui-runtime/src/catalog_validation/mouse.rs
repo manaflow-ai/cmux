@@ -1,9 +1,9 @@
 //! Mouse input constraints the catalog types cannot express: which fields
 //! each `kind` of a browser or terminal mouse event requires.
 
-use serde_json::{Map, Value, json};
 use crate::catalog_validation::{invalid_value, validation_error};
 use crate::resource::ResourceError;
+use serde_json::{Map, Value, json};
 
 pub fn validate_browser_mouse(fields: &Map<String, Value>) -> Result<(), ResourceError> {
     let kind = fields["kind"].as_str().expect("catalog enum validation");

@@ -3,8 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::resource::{
-    BrowserPublicId, MachinePublicId, PanePublicId, ScreenPublicId, SessionPublicId,
-    TabPublicId, TerminalPublicId, WorkspacePublicId,
+    BrowserPublicId, MachinePublicId, PanePublicId, ScreenPublicId, SessionPublicId, TabPublicId,
+    TerminalPublicId, WorkspacePublicId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,4 +147,3 @@ pub struct ResolvedResourcePath {
     pub terminal: Option<TerminalPublicId>,
     pub browser: Option<BrowserPublicId>,
 }
-

@@ -157,11 +157,7 @@ impl TerminalStreamProgress {
         self.wait_for_change_until(observed, Some(deadline))
     }
 
-    pub fn wait_for_change_until(
-        &self,
-        observed: u64,
-        deadline: Option<Instant>,
-    ) -> Option<u64> {
+    pub fn wait_for_change_until(&self, observed: u64, deadline: Option<Instant>) -> Option<u64> {
         let mut state = self.state.lock().unwrap();
         if state.revision != observed {
             return Some(state.revision);

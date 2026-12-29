@@ -15,15 +15,15 @@
 
 use std::sync::{Mutex, PoisonError, mpsc};
 
+use crate::terminal_host_sys::unix::lease as sys;
 use anyhow::Context;
 use std::fs::{self, File, OpenOptions};
+use std::io as std_io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::io as std_io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use crate::terminal_host_sys::unix::lease as sys;
 
 /// The owner's handle on the wait of a replacement host for the PTY fence of
 /// the dead host (decision of 2026-11-16).

@@ -30,10 +30,7 @@ pub fn valid(servers: Option<&[String]>) -> bool {
 /// caller's own Cloud VM, from the app or the person's phone; elsewhere the pick is ignored and the chat keeps every server. It
 /// only narrows: acpmux's hosted bridge lists what the platform answers for the machine's own sign-in, so naming a
 /// server the account does not have keeps nothing of it.
-pub fn hosted_mcp_env(
-    servers: Option<&[String]>,
-    owner_cloud: bool,
-) -> Option<Value> {
+pub fn hosted_mcp_env(servers: Option<&[String]>, owner_cloud: bool) -> Option<Value> {
     let servers = servers.filter(|_| owner_cloud)?;
     Some(json!({ HOSTED_MCP_ENV: servers.join(",") }))
 }

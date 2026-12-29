@@ -123,8 +123,7 @@ pub(crate) use cmux_tui_util::panic_free;
 mod program_resume;
 mod program_status;
 mod prompt_mode_reset;
-#[cfg(target_os = "linux")]
-pub use cmux_tui_runtime::provider_management;
+pub mod provider_management;
 pub(crate) use cmux_tui_hosts::pty_input_room;
 pub(crate) use cmux_tui_hosts::pty_write_marks;
 #[cfg(unix)]

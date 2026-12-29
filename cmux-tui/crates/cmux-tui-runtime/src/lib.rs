@@ -39,34 +39,33 @@ pub mod provider_authority;
 #[cfg(target_os = "linux")]
 pub mod quiet_watch;
 
+pub mod actor;
+pub mod agent_messages;
 pub mod browser_provider;
+pub mod catalog_validation;
 pub mod client_public_id;
+pub mod diff_comments_model;
 pub mod origin_claim;
 mod packed_catalogs;
 pub mod page_router_table;
-pub mod provider_management;
+pub mod registry_leaf;
 pub mod resource;
 pub mod resource_router_owner;
+pub mod resource_selector_types;
+pub mod resource_wait_wake;
+pub mod server_leaf;
 #[cfg(unix)]
 pub mod shell_runs;
-#[cfg(unix)]
-pub mod tool_packs;
-pub mod window_record_parts;
-pub mod registry_leaf;
-pub mod server_leaf;
+pub mod stream_progress;
 pub mod tab_place_model;
+pub mod terminal_exit_waiters;
 pub mod terminal_host_shared;
 pub mod terminal_host_sys;
 #[cfg(unix)]
 pub mod terminal_host_unix;
-pub mod actor;
-pub mod agent_messages;
-pub mod terminal_exit_waiters;
-pub mod catalog_validation;
-pub mod diff_comments_model;
-pub mod resource_wait_wake;
-pub mod stream_progress;
-pub mod resource_selector_types;
+#[cfg(unix)]
+pub mod tool_packs;
+pub mod window_record_parts;
 
 #[cfg(all(test, unix))]
 mod fork_tests;

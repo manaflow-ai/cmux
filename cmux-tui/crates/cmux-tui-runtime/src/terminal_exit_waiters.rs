@@ -15,10 +15,7 @@ pub struct TerminalExitDetachTracker {
 }
 
 impl TerminalExitDetachTracker {
-    pub fn acquire(
-        self: &Arc<Self>,
-        terminal_id: String,
-    ) -> Option<TerminalExitDetachLease> {
+    pub fn acquire(self: &Arc<Self>, terminal_id: String) -> Option<TerminalExitDetachLease> {
         if !self.active.lock().unwrap().insert(terminal_id.clone()) {
             return None;
         }

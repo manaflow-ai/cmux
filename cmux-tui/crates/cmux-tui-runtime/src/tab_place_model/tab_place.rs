@@ -18,7 +18,6 @@ pub struct TabPlace {
     pub joins: bool,
 }
 
-
 /// One entry of a pane's strip as the place rules see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
@@ -81,4 +80,3 @@ pub fn settle(slots: &[Slot], wanted: Wanted, joins: bool) -> Settled {
     };
     Settled { index, joined: None }
 }
-
