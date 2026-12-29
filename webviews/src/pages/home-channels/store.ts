@@ -1031,15 +1031,22 @@ export class HomeChannelsStore {
   async arrangePinned(order: readonly string[]): Promise<boolean> {
     const client = this.client;
     if (!client) return false;
-    const base = Math.max(
-      Date.now(),
-      ...[...this.snapshot.conversations.values()].map((c) => (c.pinPosition ?? 0) + 1),
-    );
-    const moves = order.flatMap((id, index) => {
-      const before = this.snapshot.conversations.get(id);
-      const position = base + index;
-      return before ? [{ id, before, position }] : [];
-    });
+    const currentConversations = this.snapshot.conversations;
+    let base = Date.now();
+    for (const c of currentConversations.values()) {
+      const nextPos = (c.pinPosition ?? 0) + 1;
+      if (nextPos > base) base = nextPos;
+    }
+    const moves: {
+      id: string;
+      before: NonNullable<ReturnType<typeof currentConversations.get>>;
+      position: number;
+    }[] = [];
+    for (let index = 0; index < order.length; index += 1) {
+      const id = order[index]!;
+      const before = currentConversations.get(id);
+      if (before) moves.push({ id, before, position: base + index });
+    }
     if (moves.length === 0) return false;
     const conversations = new Map(this.snapshot.conversations);
     for (const { id, before, position } of moves)

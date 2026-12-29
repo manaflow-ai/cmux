@@ -295,12 +295,30 @@ export const rowId = () => `row-${++rows}`;
 /** Gives every row an id. A row without one takes the id of the row at its place in `previous` (an edit that
  *  restates the list keeps each row's state), or a new one. */
 export function withRowIds<Row extends { id?: string }>(next: Row[], previous: readonly { id?: string }[] = []): Row[] {
-  const taken = new Set(next.map((row) => row.id).filter(Boolean));
-  return next.map((row, at) => {
-    if (row.id) return row;
-    const kept = previous[at]?.id;
-    return { ...row, id: kept && !taken.has(kept) ? kept : rowId() };
-  });
+  let missing = false;
+  for (let i = 0; i < next.length; i += 1) {
+    if (!next[i]!.id) {
+      missing = true;
+      break;
+    }
+  }
+  if (!missing) return next.slice();
+  const taken = new Set<string>();
+  for (let i = 0; i < next.length; i += 1) {
+    const id = next[i]!.id;
+    if (id) taken.add(id);
+  }
+  const out: Row[] = [];
+  for (let at = 0; at < next.length; at += 1) {
+    const row = next[at]!;
+    if (row.id) {
+      out.push(row);
+    } else {
+      const kept = previous[at]?.id;
+      out.push({ ...row, id: kept && !taken.has(kept) ? kept : rowId() });
+    }
+  }
+  return out;
 }
 
 export function environmentDraft(environment: CloudEnvironment): EnvironmentDraft {

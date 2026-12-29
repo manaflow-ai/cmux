@@ -41,23 +41,29 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
 
   const found: OutputArtifact[] = [];
   const seen = new Set<string>();
-  for (const page of new Set(pages.values())) {
-    const call = page.calls.at(-1)!;
-    const artifact: Artifact = {
-      kind: "html",
-      lang: "html",
-      code: call.html,
-      render: page.first,
-    };
-    seen.add(call.html);
-    found.push({
-      key: `render:${page.first}`,
-      title: call.title || documentName(artifact) || undefined,
-      artifact,
-    });
+  if (pages.size > 0) {
+    const seenPages = new Set<unknown>();
+    for (const page of pages.values()) {
+      if (seenPages.has(page)) continue;
+      seenPages.add(page);
+      const call = page.calls[page.calls.length - 1]!;
+      const artifact: Artifact = {
+        kind: "html",
+        lang: "html",
+        code: call.html,
+        render: page.first,
+      };
+      seen.add(call.html);
+      found.push({
+        key: `render:${page.first}`,
+        title: call.title || documentName(artifact) || undefined,
+        artifact,
+      });
+    }
   }
   // The same seen set deduplicates finished documents against renders and each other.
-  for (const artifact of documents) {
+  for (let i = 0; i < documents.length; i += 1) {
+    const artifact = documents[i]!;
     if (seen.has(artifact.code)) continue;
     seen.add(artifact.code);
     found.push({
@@ -67,12 +73,14 @@ export function outputArtifacts(rows: readonly AcpmuxRow[]): OutputArtifact[] {
     });
   }
   // Each file once, as its last completed write (not the last row that wrote it).
-  for (const [path, { artifact }] of writes)
+  for (const [path, { artifact }] of writes) {
+    const slash = path.lastIndexOf("/");
     found.push({
       key: `file:${path}`,
-      title: documentName(artifact) || path.split("/").pop(),
+      title: documentName(artifact) || (slash === -1 ? path : path.slice(slash + 1)),
       artifact,
     });
+  }
   byWrites.set(writes, found);
   return found;
 }

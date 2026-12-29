@@ -7720,17 +7720,19 @@ export class AcpmuxDirectClient {
       // cards and `dropGroupedAsks` hands them over. An ask the groups on screen already list is the
       // panel's: it never heads the single card's queue, hiding an ungrouped ask.
       const groupsRead = this.permissions.read;
-      const groupedIds = new Set(
-        this.permissions.state.supported
-          ? this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId))
-          : [],
-      );
-      const asks: AcpmuxPermission[] = detail.pending
-        .map((item: any) => permissionFromMessage({ ...item, sessionId }, sessionId))
-        .filter(
-          (item: AcpmuxPermission | undefined): item is AcpmuxPermission =>
-            !!item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId),
-        );
+      const groupedIds = new Set<string>();
+      if (this.permissions.state.supported) {
+        const groups = this.permissions.state.groups;
+        for (let g = 0; g < groups.length; g += 1) {
+          const items = groups[g]!.items;
+          for (let j = 0; j < items.length; j += 1) groupedIds.add(items[j]!.permissionId);
+        }
+      }
+      const asks: AcpmuxPermission[] = [];
+      for (let i = 0; i < detail.pending.length; i += 1) {
+        const item = permissionFromMessage({ ...detail.pending[i], sessionId }, sessionId);
+        if (item && !groupedIds.has(item.permissionId) && (!groupsRead || !item.groupId)) asks.push(item);
+      }
       // acpmux lists them unordered: oldest first by asking record (else id, a time-ordered UUIDv7),
       // so the card keeps the ask the replay showed.
       const asked = new Map<string, number>();
@@ -7842,16 +7844,24 @@ export class AcpmuxDirectClient {
   /// Drops the attach's asks a since-read permission group holds (`permissions`' change).
   private dropGroupedAsks(): void {
     if (!this.pendingPermission && this.waitingPermissions.size === 0) return;
-    const grouped = new Set(
-      this.permissions.state.groups.flatMap((group) => group.items.map((item) => item.permissionId)),
-    );
+    const grouped = new Set<string>();
+    const groups = this.permissions.state.groups;
+    for (let g = 0; g < groups.length; g += 1) {
+      const items = groups[g]!.items;
+      for (let j = 0; j < items.length; j += 1) grouped.add(items[j]!.permissionId);
+    }
     if (grouped.size === 0) return;
-    const asks = [this.pendingPermission, ...this.waitingPermissions.values()].filter(
-      (ask): ask is AcpmuxPermission => !!ask && !grouped.has(ask.permissionId),
-    );
-    if (asks.length === (this.pendingPermission ? 1 : 0) + this.waitingPermissions.size) return;
+    const total = (this.pendingPermission ? 1 : 0) + this.waitingPermissions.size;
+    const asks: AcpmuxPermission[] = [];
+    if (this.pendingPermission && !grouped.has(this.pendingPermission.permissionId)) asks.push(this.pendingPermission);
+    for (const ask of this.waitingPermissions.values()) {
+      if (!grouped.has(ask.permissionId)) asks.push(ask);
+    }
+    if (asks.length === total) return;
     this.pendingPermission = asks[0];
-    this.waitingPermissions = new Map(asks.slice(1).map((item) => [item.permissionId, item]));
+    const nextWaiting = new Map<string, AcpmuxPermission>();
+    for (let i = 1; i < asks.length; i += 1) nextWaiting.set(asks[i]!.permissionId, asks[i]!);
+    this.waitingPermissions = nextWaiting;
   }
 
   /// The listeners `watchSessionCommands` holds, by session.
@@ -10667,15 +10677,28 @@ export class AcpmuxDirectClient {
   /// `notice` with each thread's sender claims (`sender_claim`), by prompt ids.
   private withSentFrom(notice: InboxNotice): InboxNotice {
     if (this.sentFromPrompts.size === 0) return notice;
-    return {
-      threads: notice.threads.map((thread) => {
-        const claims = thread.promptIds.flatMap((id) => {
-          const from = this.sentFromPrompts.get(id);
-          return from ? [[id, from] as const] : [];
-        });
-        return claims.length ? { ...thread, sentFrom: { ...thread.sentFrom, ...Object.fromEntries(claims) } } : thread;
-      }),
-    };
+    let nextThreads: InboxNotice["threads"] | undefined;
+    for (let i = 0; i < notice.threads.length; i += 1) {
+      const thread = notice.threads[i]!;
+      let extra: NonNullable<typeof thread.sentFrom> | undefined;
+      for (let j = 0; j < thread.promptIds.length; j += 1) {
+        const id = thread.promptIds[j]!;
+        const from = this.sentFromPrompts.get(id);
+        if (from) {
+          const map =
+            extra ??
+            (extra = Object.assign(Object.create(null), thread.sentFrom) as NonNullable<typeof thread.sentFrom>);
+          map[id] = from;
+        }
+      }
+      if (extra) {
+        if (!nextThreads) nextThreads = notice.threads.slice(0, i);
+        nextThreads.push({ ...thread, sentFrom: extra });
+      } else if (nextThreads) {
+        nextThreads.push(thread);
+      }
+    }
+    return nextThreads ? { threads: nextThreads } : notice;
   }
   private answeredInChat(event: EventRecord): void {
     // One reply answers one question: the oldest waiting, the one the card shows. Others stay,
@@ -13830,10 +13853,12 @@ export class AcpmuxDirectClient {
 
   /// Unread steers' text: Send Now releases them for Computer Use (CMUX-682).
   waitingSteerTexts(): string[] {
-    return this.waitingSteers.flatMap((waiting) => {
-      const row = this.rows.get(waiting.rowId);
-      return row && "text" in row && typeof row.text === "string" ? [row.text] : [];
-    });
+    const texts: string[] = [];
+    for (let i = 0; i < this.waitingSteers.length; i += 1) {
+      const row = this.rows.get(this.waitingSteers[i]!.rowId);
+      if (row && "text" in row && typeof row.text === "string") texts.push(row.text);
+    }
+    return texts;
   }
 
   /// A failed row's Retry text, unconsumed so Retry can be held (CMUX-682).
@@ -14471,14 +14496,30 @@ export class AcpmuxDirectClient {
     const kept = anchor && run.includes(anchor) ? anchor : run[run.length - 1];
     if (!kept) return undefined;
     if (run.length > 1) {
-      const failed = run.map((id) => this.failedPrompts.get(id)!);
+      const failed: { input: string; attachments: ComposerAttachment[]; promptId?: string }[] = [];
+      const inputs: string[] = [];
+      const seenAttachments = new Set<string>();
+      const attachments: ComposerAttachment[] = [];
+      for (let i = 0; i < run.length; i += 1) {
+        const entry = this.failedPrompts.get(run[i]!)!;
+        failed.push(entry);
+        inputs.push(entry.input);
+        for (let j = 0; j < entry.attachments.length; j += 1) {
+          const att = entry.attachments[j]!;
+          if (!seenAttachments.has(att.id)) {
+            seenAttachments.add(att.id);
+            attachments.push(att);
+          }
+        }
+      }
       const into = this.failedPrompts.get(kept)!;
-      for (const id of run) if (id !== kept) this.dropFailedPrompt(id, this.failedPrompts.get(id)?.promptId);
+      for (let i = 0; i < run.length; i += 1) {
+        const id = run[i]!;
+        if (id !== kept) this.dropFailedPrompt(id, failed[i]?.promptId);
+      }
       this.failedPrompts.set(kept, {
-        input: failed.map((prompt) => prompt.input).join("\n\n"),
-        attachments: failed
-          .flatMap((prompt) => prompt.attachments)
-          .filter((attachment, index, all) => all.findIndex((other) => other.id === attachment.id) === index),
+        input: inputs.join("\n\n"),
+        attachments,
         ...(into.promptId ? { promptId: into.promptId } : {}),
       });
     }
@@ -14486,10 +14527,13 @@ export class AcpmuxDirectClient {
   }
   /// Failed rows' contents, for Trust replay.
   failedPromptCopies(rowIds: readonly string[]): FailedPromptCopy[] {
-    return rowIds.flatMap((rowId) => {
+    const copies: FailedPromptCopy[] = [];
+    for (let i = 0; i < rowIds.length; i += 1) {
+      const rowId = rowIds[i]!;
       const failed = this.failedPrompts.get(rowId);
-      return failed ? [{ rowId, ...failed }] : [];
-    });
+      if (failed) copies.push({ rowId, ...failed });
+    }
+    return copies;
   }
   /// Restores switch-cleared failures for Trust replay, once each; removed/edited stay gone.
   restoreFailedPrompts(copies: readonly FailedPromptCopy[]): void {
@@ -15516,9 +15560,20 @@ export class AcpmuxDirectClient {
   }
   /// The chats started from the shown chat's offers.
   private offerChildIds(): string[] {
-    return [...new Set(this.offerRows.values())].flatMap(
-      (id) => this.rows.get(id)?.offers?.flatMap((offer) => (offer.childSessionId ? [offer.childSessionId] : [])) ?? [],
-    );
+    if (this.offerRows.size === 0) return [];
+    const seenRows = new Set<string>();
+    const children: string[] = [];
+    for (const id of this.offerRows.values()) {
+      if (seenRows.has(id)) continue;
+      seenRows.add(id);
+      const offers = this.rows.get(id)?.offers;
+      if (!offers) continue;
+      for (let i = 0; i < offers.length; i += 1) {
+        const childId = offers[i]!.childSessionId;
+        if (childId) children.push(childId);
+      }
+    }
+    return children;
   }
   /// Agent's child (started/startedSessions.ts).
   private isStartedChild(session: Session): boolean {
@@ -18435,44 +18490,42 @@ export class AcpmuxDirectClient {
     if (applied && !this.closed && !this.opening && !this.snapshotHold) this.emit();
   }
   private applyPeerStates(): void {
-    if (this.peerEvents.authoritative) this.defaultMachine = this.peerEvents.defaultMachine;
-    const peers = [...this.peerEvents.entries()];
-    // A peer the status read lists but an authoritative snapshot omits is not connected; with no
-    // entry the picker would read it as ready.
-    const unlisted = this.peerEvents.authoritative
-      ? Object.fromEntries(this.peers.map((peer) => [peer, false] as const))
-      : this.peerConnected;
-    this.peerStates = {
-      ...(this.peerEvents.authoritative ? {} : this.peerStates),
-      ...Object.fromEntries(peers.map(([peer, link]) => [peer, link.state])),
-    };
-    const links = Object.fromEntries(
-      peers.flatMap(([peer, link]) => (link.detail ? [[peer, link.detail] as const] : [])),
-    );
-    // A note from an older daemon (no detail) leaves no stale whole state.
-    const said = new Set(peers.map(([peer]) => peer));
-    this.peerLinks = {
-      ...Object.fromEntries(
-        Object.entries(this.peerEvents.authoritative ? {} : this.peerLinks).filter(([peer]) => !said.has(peer)),
-      ),
-      ...links,
-    };
-    this.peerConnected = {
-      ...unlisted,
-      ...Object.fromEntries(peers.map(([peer, link]) => [peer, link.connected])),
-    };
-    this.peerStatus = {
-      ...(this.peerEvents.authoritative
-        ? Object.fromEntries(
-            this.peers.map((peer) => {
-              // Keeps the last status read (`lastSeen`, `attempts`) for the offline banner.
-              const { state: _state, ...seen } = this.peerStatus[peer] ?? {};
-              return [peer, { ...seen, connected: false }];
-            }),
-          )
-        : this.peerStatus),
-      ...Object.fromEntries(peers.map(([peer, link]) => [peer, { ...this.peerStatus[peer], ...link }])),
-    };
+    const authoritative = this.peerEvents.authoritative;
+    if (authoritative) this.defaultMachine = this.peerEvents.defaultMachine;
+    // Prototype-free dictionaries so peer names like `__proto__` create own properties rather than invoking Object.prototype.__proto__.
+    const nextStates = Object.create(null) as typeof this.peerStates;
+    const nextLinks = Object.create(null) as typeof this.peerLinks;
+    const nextConnected = Object.create(null) as typeof this.peerConnected;
+    const nextStatus = Object.create(null) as typeof this.peerStatus;
+    if (!authoritative) {
+      Object.assign(nextStates, this.peerStates);
+      Object.assign(nextLinks, this.peerLinks);
+      Object.assign(nextConnected, this.peerConnected);
+      Object.assign(nextStatus, this.peerStatus);
+    }
+    if (authoritative) {
+      // A peer the status read lists but an authoritative snapshot omits is not connected; with no
+      // entry the picker would read it as ready.
+      for (let i = 0; i < this.peers.length; i += 1) {
+        const peer = this.peers[i]!;
+        nextConnected[peer] = false;
+        // Keeps the last status read (`lastSeen`, `attempts`) for the offline banner.
+        const { state: _state, ...seen } = this.peerStatus[peer] ?? {};
+        nextStatus[peer] = { ...seen, connected: false };
+      }
+    }
+    for (const [peer, link] of this.peerEvents.entries()) {
+      nextStates[peer] = link.state;
+      // A note from an older daemon (no detail) leaves no stale whole state.
+      if (link.detail) nextLinks[peer] = link.detail;
+      else delete nextLinks[peer];
+      nextConnected[peer] = link.connected;
+      nextStatus[peer] = { ...this.peerStatus[peer], ...link };
+    }
+    this.peerStates = nextStates;
+    this.peerLinks = nextLinks;
+    this.peerConnected = nextConnected;
+    this.peerStatus = nextStatus;
     const peer = this.sessions.find((session) => session.sessionId === this.selectedSessionId)?.peer;
     if (typeof peer === "string" && this.peerConnected[peer] === true) this.retryOwedLagRead();
   }
