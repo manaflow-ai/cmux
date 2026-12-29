@@ -26,6 +26,14 @@ final class WorkspaceHoverCardTimelineView: NSView {
     /// What the lines were last laid out for: the same entries, width and line limit only
     /// rewrite their times.
     private var laidOut: (entries: [SidebarTimelineEntry], width: CGFloat, textLines: Int)?
+    private(set) var cachedIcons: [SidebarTimelineEntry.Kind: NSImage] = [:]
+
+    private func iconImage(for kind: SidebarTimelineEntry.Kind) -> NSImage {
+        if let cached = cachedIcons[kind] { return cached }
+        let image = NSImage.icon(Self.icon(kind), size: Self.iconSize)
+        cachedIcons[kind] = image
+        return image
+    }
 
     /// One history line's views, placed by frame in the document.
     private struct Line {
@@ -93,10 +101,12 @@ final class WorkspaceHoverCardTimelineView: NSView {
         laidOut = (entries, width, textLines)
         let textX = Self.timeColumn + Self.iconSize + 2 * Metrics.space2
         let textWidth = max(0, width - textX)
+        let iconBaseline = Typography.body.iconBaselineOffsetFromTop(iconHeight: Self.iconSize)
         var y: CGFloat = 0
         for (index, entry) in entries.enumerated() {
             let row = rows[index]
-            row.icon.image = NSImage.icon(Self.icon(entry.kind), size: Self.iconSize)
+            let nextIcon = iconImage(for: entry.kind)
+            if row.icon.image !== nextIcon { row.icon.image = nextIcon }
             row.text.stringValue = Strings.timelineText(entry)
             row.text.maximumNumberOfLines = entry.kind == .prompt || entry.kind == .waiting ? textLines : 1
             row.text.preferredMaxLayoutWidth = textWidth
@@ -106,7 +116,6 @@ final class WorkspaceHoverCardTimelineView: NSView {
             // every hover card icon (`NSFont.iconBaselineOffsetFromTop`), not standing on the baseline.
             let baseline = row.text.firstBaselineOffsetFromTop
             let timeY = y + max(0, baseline - row.time.firstBaselineOffsetFromTop)
-            let iconBaseline = (row.text.font ?? Typography.body).iconBaselineOffsetFromTop(iconHeight: Self.iconSize)
             let iconY = y + max(0, baseline - iconBaseline)
             row.text.frame = CGRect(x: textX, y: y, width: textWidth, height: text.height)
             row.time.frame = CGRect(x: 0, y: timeY, width: Self.timeColumn, height: time.height)

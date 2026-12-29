@@ -22,9 +22,22 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
             needsDisplay = true
         }
     }
-    private let chevron = DecorativeImageView()
+    let chevron = DecorativeImageView()
     private let name = SidebarRowView.label(font: SidebarStyle.headerFont)
+    private var chevronImages: (side: CGFloat, collapsed: NSImage, expanded: NSImage)?
     var onToggle: (() -> Bool)?
+
+    private func chevronImage(collapsed: Bool) -> NSImage {
+        let side = CGFloat.iconRowSize(forLabelPointSize: Metrics.smallIconSize - Metrics.space2)
+        if let cached = chevronImages, cached.side == side {
+            return collapsed ? cached.collapsed : cached.expanded
+        }
+        let pair = (side: side,
+                    collapsed: NSImage.icon(.disclosureCollapsed, size: side),
+                    expanded: NSImage.icon(.disclosureExpanded, size: side))
+        chevronImages = pair
+        return collapsed ? pair.collapsed : pair.expanded
+    }
 
     required init(key: SidebarRowKey) {
         super.init(key: key)
@@ -44,8 +57,8 @@ final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
             name.setString(Strings.doneFold(row.childCount))
         }
         name.setFont(SidebarStyle.headerFont)
-        chevron.image = NSImage.icon(row.isCollapsed ? .disclosureCollapsed : .disclosureExpanded,
-                                     size: .iconRowSize(forLabelPointSize: Metrics.smallIconSize - Metrics.space2))
+        let nextChevron = chevronImage(collapsed: row.isCollapsed)
+        if chevron.image !== nextChevron { chevron.image = nextChevron }
         setAccessibilityElement(true)
         setAccessibilityRole(.disclosureTriangle)
         setAccessibilityLabel(name.stringValue)
