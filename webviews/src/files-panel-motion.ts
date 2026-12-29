@@ -1,4 +1,5 @@
 import { observeRootAttributes } from "./ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 import { isAgentMotionOff } from "./agent-session/shared/motion";
 import { MOTION_MS } from "./motion/scale.generated";
 
@@ -180,10 +181,25 @@ export function createFilesPanelMotion(host: FilesPanelMotionHost): FilesPanelMo
   let visible: boolean | null = null;
   let running: MotionAnimation[] = [];
   let generation = 0;
+  let stopVisibility: (() => void) | undefined;
+
+  const docOf = (panel: MotionPanel | null): Document | undefined =>
+    (panel as Partial<HTMLElement> | null)?.ownerDocument ?? (typeof document !== "undefined" ? document : undefined);
+
+  const settleImmediately = (panel: MotionPanel | null, resting: "true" | "false") => {
+    host.body.dataset.filesHidden = resting;
+    if (panel != null) {
+      delete panel.dataset.filesMotion;
+      delete panel.dataset.filesMotionTarget;
+    }
+  };
 
   const stop = () => {
-    for (const animation of running) animation.cancel();
+    stopVisibility?.();
+    stopVisibility = undefined;
+    const active = running;
     running = [];
+    for (const animation of active) animation.cancel();
   };
 
   // The host can change `ui.animationSpeed` while a slide is in flight. CSS transitions are
@@ -194,12 +210,7 @@ export function createFilesPanelMotion(host: FilesPanelMotionHost): FilesPanelMo
     if (!isAgentMotionOff()) return;
     generation += 1;
     stop();
-    const panel = host.panel();
-    host.body.dataset.filesHidden = visible ? "false" : "true";
-    if (panel != null) {
-      delete panel.dataset.filesMotion;
-      delete panel.dataset.filesMotionTarget;
-    }
+    settleImmediately(host.panel(), visible ? "false" : "true");
   });
 
   return {
@@ -212,24 +223,26 @@ export function createFilesPanelMotion(host: FilesPanelMotionHost): FilesPanelMo
       generation += 1;
       const token = generation;
       const panel = host.panel();
-      const width = panel?.getBoundingClientRect().width ?? 0;
-      // Where the panel is on screen now, before anything changes.
-      const from = panel != null && running.length > 0 ? host.currentOffset(panel) : next ? width : 0;
-      stop();
+      const doc = docOf(panel);
       const resting = next ? "false" : "true";
       if (
         panel == null ||
         first ||
         options.animate === false ||
+        isPageHidden(doc) ||
         host.reducedMotion() ||
-        isAgentMotionOff() ||
-        width <= 0
+        isAgentMotionOff()
       ) {
-        host.body.dataset.filesHidden = resting;
-        if (panel != null) {
-          delete panel.dataset.filesMotion;
-          delete panel.dataset.filesMotionTarget;
-        }
+        stop();
+        settleImmediately(panel, resting);
+        return;
+      }
+      const width = panel.getBoundingClientRect().width;
+      // Where the panel is on screen now, before anything changes.
+      const from = running.length > 0 ? host.currentOffset(panel) : next ? width : 0;
+      stop();
+      if (width <= 0) {
+        settleImmediately(panel, resting);
         return;
       }
       const target = next ? 0 : width;
@@ -277,13 +290,19 @@ export function createFilesPanelMotion(host: FilesPanelMotionHost): FilesPanelMo
           }),
         );
       }
+      if (typeof doc?.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (!hidden || token !== generation) return;
+          generation += 1;
+          stop();
+          settleImmediately(host.panel() ?? panel, visible ? "false" : "true");
+        }, doc);
+      }
       slide.finished.then(
         () => {
           if (token !== generation) return;
           // Normally already in place (two frames in); set again for a slide that ended sooner.
-          host.body.dataset.filesHidden = resting;
-          delete panel.dataset.filesMotion;
-          delete panel.dataset.filesMotionTarget;
+          settleImmediately(panel, resting);
           stop();
         },
         () => undefined,
