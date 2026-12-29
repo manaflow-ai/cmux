@@ -326,7 +326,7 @@ pub(in crate::store) fn open_copy(path: &Path) -> Option<Source> {
         return None;
     }
     if header.schema == SCHEMA_ZST {
-        if head.len() != HEADER_WIDTH || end + 1 != HEADER_WIDTH {
+        if head.len() != HEADER_WIDTH || end.saturating_add(1) != HEADER_WIDTH {
             return None;
         }
         Some(Source::Sealed(Box::new(Lines::open(file, head, &header)?)))

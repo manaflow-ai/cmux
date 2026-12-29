@@ -22,6 +22,8 @@ impl Needle {
 
 /// The needles every scan looks for, each built once.
 pub static MSG_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"msg\":"));
+pub static DIR_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"dir\":\""));
+pub static KIND_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"kind\":\""));
 pub static HOST_SEQ_KEY: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"hostSeq\""));
 pub static SPAWN_AGENT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"spawnAgent\""));
 pub static SUBAGENT_OBJECT: LazyLock<Needle> = LazyLock::new(|| Needle::new(b"\"subagent\":{"));
@@ -142,8 +144,9 @@ thread_local! {
 pub fn parse_record(line: &[u8]) -> serde_json::Result<EventRecord> {
     #[cfg(any(test, feature = "test-support"))]
     {
-        PARSED_LINES.with(|n| n.set(n.get() + 1));
-        PARSED_BYTES.with(|n| n.set(n.get() + line.len() as u64));
+        PARSED_LINES.with(|n| n.set(n.get().saturating_add(1)));
+        PARSED_BYTES
+            .with(|n| n.set(n.get().saturating_add(u64::try_from(line.len()).unwrap_or(u64::MAX))));
     }
     serde_json::from_slice(line)
 }
@@ -170,7 +173,7 @@ pub fn record_reads(line: &[u8]) -> serde_json::Result<()> {
         host_seq: Option<u64>,
     }
     #[cfg(any(test, feature = "test-support"))]
-    PARSED_LINES.with(|n| n.set(n.get() + 1));
+    PARSED_LINES.with(|n| n.set(n.get().saturating_add(1)));
     serde_json::from_slice::<Shape<'_>>(line).map(|_| ())
 }
 
@@ -180,17 +183,29 @@ pub fn record_reads(line: &[u8]) -> serde_json::Result<()> {
 /// record's own (its fields before `msg` hold numbers and a fixed word). None for a line
 /// that does not start that way; the caller then parses it.
 pub fn record_kind(line: &[u8]) -> Option<&[u8]> {
-    record_head_field(line, b"\"kind\":\"")
+    if let Some((_, _, dir, kind)) = parse_canonical_prefix(line) {
+        // Canonical prefix has `"kind":"` within the first 160 bytes whenever `dir` is short.
+        let kind_start = (kind.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
+        if kind_start <= 160 && !MSG_KEY.in_line(dir) {
+            return Some(kind);
+        }
+    }
+    record_head_field_needle(line, &KIND_KEY, 8)
 }
 
-/// The string value after `key` (`"name":"`) in the first 160 bytes of a record, before
-/// its `"msg":`; None when it is not there.
-fn record_head_field<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+/// The string value after `needle` (`"name":"`, of length `key_len`) in the first 160 bytes of a
+/// record, before its `"msg":`; None when it is not there.
+#[inline]
+fn record_head_field_needle<'a>(
+    line: &'a [u8],
+    needle: &Needle,
+    key_len: usize,
+) -> Option<&'a [u8]> {
     let head = line.get(..160).unwrap_or(line);
-    let msg = head.windows(6).position(|w| w == b"\"msg\":").unwrap_or(head.len());
-    let start = head.get(..msg)?.windows(key.len()).position(|w| w == key)? + key.len();
+    let msg = MSG_KEY.0.find(head).unwrap_or(head.len());
+    let start = needle.0.find(head.get(..msg)?)?.saturating_add(key_len);
     let rest = line.get(start..)?;
-    let len = rest.iter().position(|&b| b == b'"')?;
+    let len = memchr::memchr(b'"', rest)?;
     rest.get(..len)
 }
 
@@ -205,10 +220,10 @@ fn parse_u64_before_comma(bytes: &[u8]) -> Option<(u64, &[u8])> {
             if digits == 19 {
                 return None;
             }
-            val = val * 10 + u64::from(b - b'0');
-            digits += 1;
+            val = val.wrapping_mul(10).wrapping_add(u64::from(b.wrapping_sub(b'0')));
+            digits = digits.wrapping_add(1);
         } else if b == b',' && digits > 0 {
-            return Some((val, &bytes[digits..]));
+            return Some((val, bytes.get(digits..)?));
         } else {
             return None;
         }
@@ -220,18 +235,18 @@ fn parse_u64_before_comma(bytes: &[u8]) -> Option<(u64, &[u8])> {
 /// `{"seq":N,"at":N,"dir":"...","kind":"...","msg":...}`.
 /// Returns `None` for any other field order or escaped quotes so callers fall back safely.
 #[inline]
-fn parse_canonical_prefix(line: &[u8]) -> Option<(u64, u64, &[u8], &[u8])> {
+pub(super) fn parse_canonical_prefix(line: &[u8]) -> Option<(u64, u64, &[u8], &[u8])> {
     let rest = line.strip_prefix(b"{\"seq\":")?;
     let (seq, rest) = parse_u64_before_comma(rest)?;
     let rest = rest.strip_prefix(b",\"at\":")?;
     let (at, rest) = parse_u64_before_comma(rest)?;
     let rest = rest.strip_prefix(b",\"dir\":\"")?;
     let dir_end = memchr::memchr(b'"', rest)?;
-    let dir = &rest[..dir_end];
-    let rest = rest[dir_end + 1..].strip_prefix(b",\"kind\":\"")?;
+    let dir = rest.get(..dir_end)?;
+    let rest = rest.get(dir_end.saturating_add(1)..)?.strip_prefix(b",\"kind\":\"")?;
     let kind_end = memchr::memchr(b'"', rest)?;
-    let kind = &rest[..kind_end];
-    rest[kind_end + 1..].strip_prefix(b",\"msg\":")?;
+    let kind = rest.get(..kind_end)?;
+    rest.get(kind_end.saturating_add(1)..)?.strip_prefix(b",\"msg\":")?;
     Some((seq, at, dir, kind))
 }
 
@@ -258,11 +273,11 @@ fn record_host_seq(line: &[u8]) -> Option<u64> {
     if digits == 0 || digits > 19 {
         return None;
     }
-    let (rest, number) = rest.split_at(rest.len() - digits);
+    let (rest, number) = rest.split_at(rest.len().saturating_sub(digits));
     rest.strip_suffix(b",\"hostSeq\":")?;
     let mut val = 0u64;
     for &b in number {
-        val = val * 10 + u64::from(b - b'0');
+        val = val.wrapping_mul(10).wrapping_add(u64::from(b.wrapping_sub(b'0')));
     }
     Some(val)
 }
@@ -291,13 +306,64 @@ pub fn line_head_parts(line: &[u8]) -> (Option<u64>, Option<&[u8]>, Option<&[u8]
 /// line its filter surely skips on these (`Hub::events_page`).
 pub fn line_head(line: &[u8]) -> Option<(u64, &[u8], &[u8])> {
     #[cfg(any(test, feature = "test-support"))]
-    HEADS_READ.with(|n| n.set(n.get() + 1));
+    HEADS_READ.with(|n| n.set(n.get().saturating_add(1)));
     parse_line_head(line)
 }
 
 /// The `dir` of one serialized record, read without parsing it, as `record_kind` reads its kind.
 pub fn record_dir(line: &[u8]) -> Option<&[u8]> {
-    record_head_field(line, b"\"dir\":\"")
+    if let Some((_, _, dir, _)) = parse_canonical_prefix(line) {
+        let dir_start = (dir.as_ptr() as usize).saturating_sub(line.as_ptr() as usize);
+        if dir_start <= 160 {
+            return Some(dir);
+        }
+    }
+    record_head_field_needle(line, &DIR_KEY, 7)
+}
+
+/// Random-access reader that uses `pread64` (`FileExt::read_at`) on Unix `File`/`SegmentFile`
+/// to avoid `lseek` syscalls during binary-search probes and reverse block scans.
+pub(super) trait LogReadAt {
+    fn byte_len(&mut self) -> std::io::Result<u64>;
+    fn read_at_buf(&mut self, offset: u64, out: &mut [u8]) -> std::io::Result<usize>;
+}
+
+impl LogReadAt for File {
+    fn byte_len(&mut self) -> std::io::Result<u64> {
+        Ok(self.metadata()?.len())
+    }
+    fn read_at_buf(&mut self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        super::cold_segments::read_file_at(self, offset, out)
+    }
+}
+
+impl LogReadAt for super::cold_segments::SegmentFile {
+    fn byte_len(&mut self) -> std::io::Result<u64> {
+        self.len()
+    }
+    fn read_at_buf(&mut self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        self.read_at(offset, out)
+    }
+}
+
+struct SeekReadAt<'a, F: Read + std::io::Seek + ?Sized>(&'a mut F);
+
+impl<F: Read + std::io::Seek + ?Sized> LogReadAt for SeekReadAt<'_, F> {
+    fn byte_len(&mut self) -> std::io::Result<u64> {
+        self.0.seek(std::io::SeekFrom::End(0))
+    }
+    fn read_at_buf(&mut self, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        self.0.seek(std::io::SeekFrom::Start(offset))?;
+        let mut filled = 0usize;
+        while let Some(rest) = out.get_mut(filled..).filter(|r| !r.is_empty()) {
+            let n = self.0.read(rest)?;
+            if n == 0 {
+                break;
+            }
+            filled = filled.saturating_add(n);
+        }
+        Ok(filled)
+    }
 }
 
 /// The byte offset in segment `path` where its first record with `seq >= before` starts (the
@@ -317,7 +383,19 @@ pub fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     range_lo: u64,
     range_hi: u64,
 ) -> Result<u64> {
-    use std::io::SeekFrom;
+    offset_of_seq_between_at(&mut SeekReadAt(file), before, range_lo, range_hi)
+}
+
+pub(super) fn offset_of_seq_at<F: LogReadAt + ?Sized>(file: &mut F, before: u64) -> Result<u64> {
+    offset_of_seq_between_at(file, before, 0, u64::MAX)
+}
+
+pub(super) fn offset_of_seq_between_at<F: LogReadAt + ?Sized>(
+    file: &mut F,
+    before: u64,
+    range_lo: u64,
+    range_hi: u64,
+) -> Result<u64> {
     // The search narrows to a 64 KiB window, but a probe needs only one line's header: it reads
     // [`HEAD`] bytes first, and the whole window only when no line starts in them (a line over
     // 8 KiB). Every probe read 64 KiB before: a segment of 8 MiB (every chat past one segment)
@@ -325,37 +403,29 @@ pub fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     // held, and a deep scroll at 1 GB cost 1.30-1.34x the 1 MB chat's (goal infinite-chats).
     const PROBE: usize = 64 * 1024;
     const HEAD: usize = 8 * 1024;
-    let len = file.seek(SeekFrom::End(0))?;
+    let len = file.byte_len()?;
     let hi0 = range_hi.min(len);
     let lo0 = range_lo.min(hi0);
-    if hi0 - lo0 <= PROBE as u64 {
+    if hi0.saturating_sub(lo0) <= PROBE as u64 {
         return Ok(hi0);
     }
     let mut buf = vec![0u8; PROBE];
-    // Fills `buf` from `pos` up to `want` bytes (fewer at the end): the bytes read.
-    let fill = |file: &mut F, buf: &mut [u8], pos: u64, want: usize| -> Result<usize> {
-        file.seek(SeekFrom::Start(pos))?;
-        let mut filled = 0;
-        while let Some(rest) = buf.get_mut(filled..want).filter(|rest| !rest.is_empty()) {
-            let n = file.read(rest)?;
-            if n == 0 {
-                break;
-            }
-            filled += n;
-        }
-        Ok(filled)
-    };
     // A segment whose last record is before `before` (every older segment of a page) needs no
     // search: its end is the offset. Its last line is read from the last `HEAD` bytes, or the last
     // 64 KiB when it is longer.
     if hi0 == len && len > PROBE as u64 {
         for want in [HEAD, PROBE] {
-            let from = len - want as u64;
-            let filled = fill(file, &mut buf, from, want)?;
+            let from = len.saturating_sub(want as u64);
+            let dst = buf.get_mut(..want).unwrap_or_default();
+            let filled = file.read_at_buf(from, dst)?;
             let data = buf.get(..filled).unwrap_or_default();
             let body = data.strip_suffix(b"\n").unwrap_or(data);
             if let Some(nl) = memchr::memrchr(b'\n', body) {
-                if body.get(nl + 1..).and_then(record_seq).is_some_and(|seq| seq < before) {
+                if body
+                    .get(nl.saturating_add(1)..)
+                    .and_then(record_seq)
+                    .is_some_and(|seq| seq < before)
+                {
                     return Ok(len);
                 }
                 break;
@@ -367,10 +437,14 @@ pub fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     let mut line_at = |pos: u64| -> Result<Option<(u64, Option<u64>)>> {
         let mut found = None;
         for want in [HEAD, PROBE] {
-            let filled = fill(file, &mut buf, pos, want)?;
+            let dst = buf.get_mut(..want).unwrap_or_default();
+            let filled = file.read_at_buf(pos, dst)?;
             let data = buf.get(..filled).unwrap_or_default();
-            let start =
-                if pos == 0 { Some(0) } else { memchr::memchr(b'\n', data).map(|nl| nl + 1) };
+            let start = if pos == 0 {
+                Some(0)
+            } else {
+                memchr::memchr(b'\n', data).map(|nl| nl.saturating_add(1))
+            };
             // A line that starts in the head but whose header runs past it reads again whole.
             let seq = start.and_then(|start| data.get(start..)).and_then(record_seq);
             found = start.map(|start| (start, seq, data.len()));
@@ -382,11 +456,11 @@ pub fn offset_of_seq_between<F: Read + std::io::Seek + ?Sized>(
         if start >= filled {
             return Ok(None);
         }
-        Ok(Some((pos + start as u64, seq)))
+        Ok(Some((pos.saturating_add(u64::try_from(start).unwrap_or(u64::MAX)), seq)))
     };
     let (mut lo, mut hi, mut end) = (lo0, hi0, hi0);
-    while hi - lo > PROBE as u64 {
-        let mid = lo + (hi - lo) / 2;
+    while hi.saturating_sub(lo) > PROBE as u64 {
+        let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
         match line_at(mid)? {
             Some((_, None)) | None => return Ok(len),
             Some((start, Some(seq))) if seq >= before => {
@@ -412,23 +486,37 @@ pub const FORWARD_SEEK_BYTES: u64 = 256 * 1024;
 /// forward from its view's `lastSeq`, near the log's end: from the start of the segment that
 /// holds it, that read cost the whole segment being written, up to 8 MiB, on every open (the
 /// size ladder's 100 MB chat attached in 5.5 ms where its 1 MB and 1 GB ones took 3 ms).
+#[cfg(test)]
 pub fn start_of_seq<F: Read + std::io::Seek + ?Sized>(file: &mut F, from: u64) -> Result<u64> {
     start_of_seq_between(file, from, 0, u64::MAX)
 }
 
 /// [`start_of_seq`] restricted to `[range_lo, range_hi]` (e.g., narrowed by the turn-offset index).
+#[cfg(test)]
 pub fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     from: u64,
     range_lo: u64,
     range_hi: u64,
 ) -> Result<u64> {
-    use std::io::SeekFrom;
+    start_of_seq_between_at(&mut SeekReadAt(file), from, range_lo, range_hi)
+}
+
+pub(super) fn start_of_seq_at<F: LogReadAt + ?Sized>(file: &mut F, from: u64) -> Result<u64> {
+    start_of_seq_between_at(file, from, 0, u64::MAX)
+}
+
+pub(super) fn start_of_seq_between_at<F: LogReadAt + ?Sized>(
+    file: &mut F,
+    from: u64,
+    range_lo: u64,
+    range_hi: u64,
+) -> Result<u64> {
     const PROBE: usize = 16 * 1024;
     const LONGEST: usize = 1 << 20;
     // `{"seq":` and 19 digits and a comma.
     const HEAD: usize = 32;
-    let len = file.seek(SeekFrom::End(0))?;
+    let len = file.byte_len()?;
     if from <= 1 {
         return Ok(0);
     }
@@ -439,28 +527,35 @@ pub fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     // The first line starting after `pos`: its offset and seq, None when none starts in
     // `LONGEST` bytes or the file ends first.
     let mut line_after = |pos: u64| -> Result<Option<(u64, Option<u64>)>> {
-        file.seek(SeekFrom::Start(pos))?;
         buf.clear();
         let mut newline = None;
         while buf.len() < LONGEST {
             let at = buf.len();
-            if newline.is_some_and(|nl: usize| at > nl + HEAD) {
+            if newline.is_some_and(|nl: usize| at > nl.saturating_add(HEAD)) {
                 break;
             }
-            buf.resize(at + PROBE, 0);
-            let n = file.read(buf.get_mut(at..).unwrap_or_default())?;
-            buf.truncate(at + n);
+            buf.resize(at.saturating_add(PROBE), 0);
+            let read_off = pos.saturating_add(u64::try_from(at).unwrap_or(u64::MAX));
+            let n = file.read_at_buf(read_off, buf.get_mut(at..).unwrap_or_default())?;
+            buf.truncate(at.saturating_add(n));
             if n == 0 {
                 break;
             }
             if newline.is_none() {
-                newline = buf.get(at..).and_then(|b| memchr::memchr(b'\n', b)).map(|i| at + i);
+                newline = buf
+                    .get(at..)
+                    .and_then(|b| memchr::memchr(b'\n', b))
+                    .map(|i| at.saturating_add(i));
             }
         }
-        let Some(start) = newline.map(|nl| nl + 1).filter(|start| *start < buf.len()) else {
+        let Some(start) = newline.map(|nl| nl.saturating_add(1)).filter(|start| *start < buf.len())
+        else {
             return Ok(None);
         };
-        Ok(Some((pos + start as u64, buf.get(start..).and_then(record_seq))))
+        Ok(Some((
+            pos.saturating_add(u64::try_from(start).unwrap_or(u64::MAX)),
+            buf.get(start..).and_then(record_seq),
+        )))
     };
     // `lo`: a line start whose record is before `from` (or the file's start); `hi`: an offset
     // past which the first line holds `from` or later.
@@ -468,7 +563,7 @@ pub fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
     let lo0 = range_lo.min(hi0);
     let (mut lo, mut hi) = (lo0, hi0);
     while hi.saturating_sub(lo) > PROBE as u64 {
-        let mid = lo + (hi - lo) / 2;
+        let mid = lo.saturating_add(hi.saturating_sub(lo) >> 1);
         match line_after(mid)? {
             Some((start, Some(seq))) if seq < from && start < hi => lo = start,
             Some((_, Some(_))) => hi = mid,
@@ -482,61 +577,81 @@ pub fn start_of_seq_between<F: Read + std::io::Seek + ?Sized>(
 /// returns false: a tail costs its own bytes, not the segment's.
 pub fn for_each_line_rev(path: &Path, visit: &mut dyn FnMut(&[u8]) -> bool) -> Result<()> {
     // A cold segment reads back through its archive (`store/cold_segments.rs`).
-    for_each_line_rev_from(&mut super::cold_segments::open_segment(path)?, u64::MAX, visit)
+    for_each_line_rev_from_at(&mut super::cold_segments::open_segment(path)?, u64::MAX, visit)
 }
 
-/// `for_each_line_rev` over the bytes of `file` before offset `end` (a line start, or past the end).
-pub fn for_each_line_rev_from<F: Read + std::io::Seek + ?Sized>(
-    file: &mut F,
-    end: u64,
-    visit: &mut dyn FnMut(&[u8]) -> bool,
-) -> Result<()> {
-    for_each_line_rev_between(file, 0, end, visit)
-}
-
-/// [`for_each_line_rev_from`] over the bytes of `file` from offset `start` (a line start) to `end`.
+/// `for_each_line_rev` over the bytes of `file` from offset `start` (a line start) to `end`.
 pub fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
     file: &mut F,
     start: u64,
     end: u64,
     visit: &mut dyn FnMut(&[u8]) -> bool,
 ) -> Result<()> {
-    use std::io::SeekFrom;
+    for_each_line_rev_between_at(&mut SeekReadAt(file), start, end, visit)
+}
+
+pub(super) fn for_each_line_rev_from_at<F: LogReadAt + ?Sized>(
+    file: &mut F,
+    end: u64,
+    visit: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<()> {
+    for_each_line_rev_between_at(file, 0, end, visit)
+}
+
+pub(super) fn for_each_line_rev_between_at<F: LogReadAt + ?Sized>(
+    file: &mut F,
+    start: u64,
+    end: u64,
+    visit: &mut dyn FnMut(&[u8]) -> bool,
+) -> Result<()> {
     const BLOCK: u64 = 64 * 1024;
     let floor = start;
-    let mut end = file.seek(SeekFrom::End(0))?.min(end);
+    let mut end = file.byte_len()?.min(end);
     if end <= floor {
         return Ok(());
     }
     // Reuse one block buffer, one flat carry buffer (segments stored newest-first with lengths),
     // and one assembled-line buffer so scanning multi-megabyte logs makes zero per-block or
     // per-straddling-line allocations while staying O(line_len) for multi-block lines.
-    let mut block = vec![0u8; (end - floor).min(BLOCK) as usize];
+    let block_cap = usize::try_from(end.saturating_sub(floor).min(BLOCK)).unwrap_or(64 * 1024);
+    let mut block = vec![0u8; block_cap];
     let mut carry_buf: Vec<u8> = Vec::new();
     let mut carry_lens: Vec<usize> = Vec::new();
     let mut line_buf: Vec<u8> = Vec::new();
     let join_into =
         |head: &[u8], carry_buf: &mut Vec<u8>, carry_lens: &mut Vec<usize>, out: &mut Vec<u8>| {
             out.clear();
-            out.reserve(head.len() + carry_buf.len());
+            out.reserve(head.len().saturating_add(carry_buf.len()));
             out.extend_from_slice(head);
             let mut pos = carry_buf.len();
             for &piece_len in carry_lens.iter().rev() {
-                pos -= piece_len;
-                out.extend_from_slice(&carry_buf[pos..pos + piece_len]);
+                let end_pos = pos;
+                pos = pos.saturating_sub(piece_len);
+                if let Some(piece) = carry_buf.get(pos..end_pos) {
+                    out.extend_from_slice(piece);
+                }
             }
             carry_buf.clear();
             carry_lens.clear();
         };
     while end > floor {
         let start = end.saturating_sub(BLOCK).max(floor);
-        let chunk_len = (end - start) as usize;
-        let slice = &mut block[..chunk_len];
-        file.seek(SeekFrom::Start(start))?;
-        file.read_exact(slice)?;
+        let chunk_len = usize::try_from(end.saturating_sub(start)).unwrap_or(0);
+        let Some(slice) = block.get_mut(..chunk_len) else {
+            break;
+        };
+        let n = file.read_at_buf(start, slice)?;
+        if n < chunk_len {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "failed to fill whole buffer",
+            )
+            .into());
+        }
         let mut cut = chunk_len;
-        while let Some(newline) = memchr::memrchr(b'\n', &slice[..cut]) {
-            let head = &slice[newline + 1..cut];
+        while let Some(newline) = slice.get(..cut).and_then(|prefix| memchr::memrchr(b'\n', prefix))
+        {
+            let head = slice.get(newline.saturating_add(1)..cut).unwrap_or_default();
             let line = if carry_lens.is_empty() {
                 head
             } else {
@@ -548,8 +663,10 @@ pub fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
             }
             cut = newline;
         }
-        if cut > 0 {
-            carry_buf.extend_from_slice(&slice[..cut]);
+        if cut > 0
+            && let Some(prefix) = slice.get(..cut)
+        {
+            carry_buf.extend_from_slice(prefix);
             carry_lens.push(cut);
         }
         end = start;
@@ -564,13 +681,24 @@ pub fn for_each_line_rev_between<F: Read + std::io::Seek + ?Sized>(
 }
 
 pub fn first_seq(path: &Path) -> Result<Option<u64>> {
-    let file = super::cold_segments::open_segment(path)?;
+    let mut file = super::cold_segments::open_segment(path)?;
     // A cold segment's index names it, nothing decoded (unless its first line had none).
     if let super::cold_segments::SegmentFile::Cold(cold) = &file
         && let Some(seq) = cold.first_seq()
     {
         return Ok(Some(seq));
     }
+    // Fast path: 99.9%+ of segments start with a canonical `{"seq":N,...}` line; avoid an 8 KiB
+    // `BufReader` + `Vec` allocation by reading the first 64 bytes onto the stack.
+    let mut head = [0u8; 64];
+    let n = file.read(&mut head)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if let Some(seq) = head.get(..n).and_then(record_seq) {
+        return Ok(Some(seq));
+    }
+    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(0))?;
     let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     loop {

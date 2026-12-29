@@ -204,7 +204,8 @@ impl LocalStore {
         // Nor a cold segment's archive (`store/cold_segments.rs`): the log goes on in the next.
         let (index, path) = match segs.last().filter(|(i, _)| *i > 0) {
             Some((i, p)) if cold_segments::is_cold(p) => {
-                (i + 1, dir.join(format!("{:06}.ndjson", i + 1)))
+                let next = i.saturating_add(1);
+                (next, dir.join(format!("{next:06}.ndjson")))
             }
             Some((i, p)) => (*i, p.clone()),
             None => (1, dir.join("000001.ndjson")),
@@ -283,14 +284,14 @@ pub(super) fn cut_torn_tail(file: &File, path: &Path) -> Result<u64> {
     while end > 0 {
         let start = end.saturating_sub(chunk.len() as u64);
         // `end - start` is at most the chunk length, so `get_mut` always finds the part.
-        let want = usize::try_from(end - start)?;
+        let want = usize::try_from(end.saturating_sub(start))?;
         let Some(part) = chunk.get_mut(..want) else {
             anyhow::bail!("torn-tail read of {want} bytes is past its {} byte chunk", chunk.len());
         };
         reader.seek(SeekFrom::Start(start))?;
         reader.read_exact(part)?;
         if let Some(at) = part.iter().rposition(|b| *b == b'\n') {
-            end = start + at as u64 + 1;
+            end = start.saturating_add(u64::try_from(at).unwrap_or(u64::MAX)).saturating_add(1);
             break;
         }
         end = start;
@@ -298,7 +299,7 @@ pub(super) fn cut_torn_tail(file: &File, path: &Path) -> Result<u64> {
     if end < len {
         tracing::warn!(
             path = %path.display(),
-            torn = len - end,
+            torn = len.saturating_sub(end),
             "cutting a torn append from the end of an event log"
         );
         cut_back(path, end)?;

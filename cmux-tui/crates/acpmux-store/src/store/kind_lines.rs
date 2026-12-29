@@ -109,7 +109,7 @@ fn place(into: &mut Vec<Line>, mut at: u64, lines: &[u8]) -> bool {
     };
     let mut start = 0usize;
     for nl in memchr::memchr_iter(b'\n', lines) {
-        let end = nl + 1;
+        let end = nl.saturating_add(1);
         if let Some(line) = lines.get(start..end)
             && !push_line(line, &mut at)
         {

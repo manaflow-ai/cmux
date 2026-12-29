@@ -294,7 +294,8 @@ impl Inner {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         id.hash(&mut hasher);
         let stripes = u64::try_from(APPEND_STRIPES).unwrap_or(1);
-        let stripe = usize::try_from(hasher.finish() % stripes).unwrap_or(0);
+        let stripe =
+            usize::try_from(hasher.finish().checked_rem(stripes).unwrap_or(0)).unwrap_or(0);
         self.chats.get(stripe).unwrap_or(&self.chats_fallback)
     }
 

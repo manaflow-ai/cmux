@@ -98,12 +98,12 @@ impl LocalStore {
                 let mut carry = false;
                 while let Some(rest) = buf.get(consumed..).filter(|s| !s.is_empty()) {
                     if let Some(nl) = memchr::memchr(b'\n', rest) {
-                        let line_len = nl + 1;
+                        let line_len = nl.saturating_add(1);
                         let raw = rest.get(..line_len).unwrap_or_default();
                         if !handle_line(raw)? {
                             return Ok(());
                         }
-                        consumed += line_len;
+                        consumed = consumed.saturating_add(line_len);
                     } else {
                         // Line straddles the 256 KiB buffer boundary: copy prefix and complete it.
                         line.clear();

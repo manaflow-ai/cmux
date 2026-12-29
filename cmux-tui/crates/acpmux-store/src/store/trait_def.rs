@@ -71,7 +71,9 @@ pub trait Store: StoreOps {
                     return false;
                 }
             };
-            if !out.is_empty() && out.len() + line.len() + 1 > CHUNK_BYTES {
+            if !out.is_empty()
+                && out.len().saturating_add(line.len()).saturating_add(1) > CHUNK_BYTES
+            {
                 chunk.at_end = false;
                 return false;
             }
@@ -225,10 +227,10 @@ pub trait Store: StoreOps {
     /// catch-up of a log that ran ahead of its saved meta. A file store reads only the tail
     /// past `after`, never the whole log (daemon start, 2026-10-20).
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
-        let mut count = 0;
+        let mut count = 0u64;
         let mut last = after;
         self.scan(id, after, &mut |rec| {
-            count += 1;
+            count = count.saturating_add(1);
             last = last.max(rec.seq);
             true
         })?;
@@ -242,7 +244,7 @@ pub trait Store: StoreOps {
         after: u64,
         cancelled: &mut dyn FnMut() -> bool,
     ) -> Result<Option<(u64, u64)>> {
-        let mut count = 0;
+        let mut count = 0u64;
         let mut last = after;
         let mut stopped = false;
         self.scan(id, after, &mut |rec| {
@@ -250,7 +252,7 @@ pub trait Store: StoreOps {
                 stopped = true;
                 return false;
             }
-            count += 1;
+            count = count.saturating_add(1);
             last = last.max(rec.seq);
             true
         })?;
@@ -469,7 +471,7 @@ pub trait Store: StoreOps {
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(line);
         let end = start.saturating_add(max).min(line);
         out.copy_within(start..end, 0);
-        out.truncate(end - start);
+        out.truncate(end.saturating_sub(start));
         Ok(LogPart { ends: end == line, read: chunk.read })
     }
     /// Lazy preview read of up to `limit` records with `seq > after` (no blob decompression).

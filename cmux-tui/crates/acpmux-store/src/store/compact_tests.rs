@@ -574,3 +574,72 @@ fn an_unread_pass_leaves_out_the_prompt_bodies_an_old_log_kept() {
     let again = store.stage_compaction("p1", CompactMode::UnreadDryRun).unwrap().map(|s| s.stats);
     assert!(again.is_none_or(|s| s.trimmed == 0 && s.dropped == 0), "{again:?}");
 }
+
+#[test]
+fn compact_line_zero_dom_stream_and_tool_edge_cases() {
+    let mut timing = Timing::default();
+    let mut stats = Compaction::default();
+
+    // `parent_tool_use_id: null` is NOT a subagent event, so `message_start` is kept.
+    let start_null_parent = br#"{"seq":1,"at":1,"dir":"in","kind":"claude.stream_event","msg":{"parent_tool_use_id":null,"event":{"type":"message_start"}}}
+"#;
+    assert!(compact_line(start_null_parent, &mut timing, &mut stats).is_some());
+
+    // First `content_block_delta` after `message_start` is kept, second is dropped.
+    let delta = br#"{"seq":2,"at":2,"dir":"in","kind":"claude.stream_event","msg":{"event":{"type":"content_block_delta"}}}
+"#;
+    assert!(compact_line(delta, &mut timing, &mut stats).is_some());
+    assert!(compact_line(delta, &mut timing, &mut stats).is_none());
+
+    // Non-null `parent_tool_use_id` drops `message_start`.
+    let sub_start = br#"{"seq":3,"at":3,"dir":"in","kind":"claude.stream_event","msg":{"parent_tool_use_id":"toolu_1","event":{"type":"message_start"}}}
+"#;
+    assert!(compact_line(sub_start, &mut timing, &mut stats).is_none());
+
+    // Non-object `msg` falls back cleanly and drops (does not treat as corrupt).
+    let non_obj = br#"{"seq":4,"at":4,"dir":"in","kind":"claude.stream_event","msg":null}
+"#;
+    assert!(compact_line(non_obj, &mut timing, &mut stats).is_none());
+
+    // `subagent: null` is present so `tool_call` is NOT tracked as main agent's open tool.
+    let sub_tool = br#"{"seq":5,"at":5,"dir":"in","kind":"tool_call","msg":{"params":{"_meta":{"acpmux":{"subagent":null}},"update":{"toolCallId":"t-sub","sessionUpdate":"tool_call"}}}}
+"#;
+    assert!(compact_line(sub_tool, &mut timing, &mut stats).is_some());
+    assert!(!timing.unclosed_tools.contains("t-sub"));
+
+    // Absent `subagent` tracks the main agent's open tool and removes on completion.
+    let main_tool = br#"{"seq":6,"at":6,"dir":"in","kind":"tool_call","msg":{"params":{"update":{"toolCallId":"t-main","sessionUpdate":"tool_call"}}}}
+"#;
+    assert!(compact_line(main_tool, &mut timing, &mut stats).is_some());
+    assert!(timing.unclosed_tools.contains("t-main"));
+    let main_done = br#"{"seq":7,"at":7,"dir":"in","kind":"tool_call_update","msg":{"params":{"update":{"toolCallId":"t-main","status":"completed"}}}}
+"#;
+    assert!(compact_line(main_done, &mut timing, &mut stats).is_some());
+    assert!(!timing.unclosed_tools.contains("t-main"));
+}
+
+#[test]
+fn compact_line_rejects_array_shaped_nested_fields() {
+    let mut timing = Timing::default();
+    let mut stats = Compaction::default();
+
+    let start = br#"{"seq":1,"at":1,"dir":"in","kind":"claude.stream_event","msg":{"event":{"type":"message_start"}}}
+"#;
+    assert!(compact_line(start, &mut timing, &mut stats).is_some());
+
+    // Array-shaped `event` must NOT consume `awaiting_first_delta`, matching `Value::pointer`.
+    let arr_event = br#"{"seq":2,"at":2,"dir":"in","kind":"claude.stream_event","msg":{"event":["content_block_delta"]}}
+"#;
+    assert!(compact_line(arr_event, &mut timing, &mut stats).is_none());
+
+    // Next real `content_block_delta` must still be kept.
+    let real_delta = br#"{"seq":3,"at":3,"dir":"in","kind":"claude.stream_event","msg":{"event":{"type":"content_block_delta"}}}
+"#;
+    assert!(compact_line(real_delta, &mut timing, &mut stats).is_some());
+
+    // Array-shaped `params`/`update` must not register positional elements as an open tool.
+    let arr_tool = br#"{"seq":4,"at":4,"dir":"in","kind":"tool_call","msg":{"params":[null,["t-arr",null,"tool_call"]]}}
+"#;
+    assert!(compact_line(arr_tool, &mut timing, &mut stats).is_some());
+    assert!(!timing.unclosed_tools.contains("t-arr"));
+}

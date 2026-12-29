@@ -148,20 +148,16 @@ impl StoreOps for ForkView {
                 self.materialize_locked(&fork)?;
             }
             // Under the same hold as the writes: no fork reserves between them and the fence.
-            *self
-                .refs
-                .write()
-                .unwrap_or_else(|e| e.into_inner())
-                .fenced
-                .entry(id.to_owned())
-                .or_default() += 1;
+            let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());
+            let entry = refs.fenced.entry(id.to_owned()).or_default();
+            *entry = entry.saturating_add(1);
             Ok(())
         })
     }
     fn end_release(&self, id: &str) {
         let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());
         if let Some(held) = refs.fenced.get_mut(id) {
-            *held -= 1;
+            *held = held.saturating_sub(1);
             if *held == 0 {
                 refs.fenced.remove(id);
             }
