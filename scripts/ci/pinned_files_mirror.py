@@ -27,6 +27,7 @@ NEXT bucket's.
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -34,6 +35,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -82,16 +84,54 @@ def object_path(bucket: str, namespace: str, sha: str) -> str:
     return f"{bucket}/v1/{namespace}/pinned/{sha}"
 
 
-def edge_has(url: str, size: int | None) -> bool:
+EDGE_TRIES = 4
+_STDLIB_URLOPEN = urllib.request.urlopen
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import deadline_http  # noqa: PLC0415
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=12)
+    return _HTTP_POOL
+
+
+def edge_has(url: str, size: int | None, *, tries: int = EDGE_TRIES, sleep=time.sleep) -> bool:
+    """One dropped connect is not a missing file: run 49210463586 (owned runner, 2026-12-14 04:16Z) died on a single
+    `[Errno 101] Network is unreachable` after five minutes of good HEADs, and the rerun passed. A connection error is
+    retried with backoff; an HTTP answer (404 or another status) is final."""
     request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            length = response.headers.get("content-length")
-            return response.status == 200 and (size is None or length is None or int(length) == size)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return False
-        raise
+    for attempt in range(tries):
+        try:
+            opener = urllib.request.urlopen
+            if opener is not _STDLIB_URLOPEN:
+                with opener(request, timeout=30) as response:
+                    status = response.status
+                    length = response.headers.get("content-length")
+            else:
+                try:
+                    pool = _http_pool()
+                except ImportError:
+                    with opener(request, timeout=30) as response:
+                        status = response.status
+                        length = response.headers.get("content-length")
+                else:
+                    status, _, headers = pool.request(request, 30, raise_errors=True)
+                    length = headers.get("content-length") or headers.get("Content-Length")
+            return status == 200 and (size is None or length is None or int(length) == size)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return False
+            raise
+        except (urllib.error.URLError, OSError):
+            if attempt + 1 >= tries:
+                raise
+            sleep(2 ** attempt)
+    raise AssertionError("unreachable")
 
 
 def download(entry: dict, dest: Path) -> None:
@@ -102,12 +142,21 @@ def download(entry: dict, dest: Path) -> None:
     )
     if entry["size"] is not None and dest.stat().st_size != entry["size"]:
         raise ValueError(f"{entry['url']}: size {dest.stat().st_size}, lock says {entry['size']}")
-    digest = hashlib.sha256()
     with dest.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    if digest.hexdigest() != entry["sha256"]:
-        raise ValueError(f"{entry['url']}: sha256 {digest.hexdigest()}, lock says {entry['sha256']}")
+        if hasattr(hashlib, "file_digest"):
+            actual = hashlib.file_digest(handle, "sha256").hexdigest()
+        else:
+            digest = hashlib.sha256()
+            buf = bytearray(262144)
+            view = memoryview(buf)
+            while True:
+                n = handle.readinto(buf)
+                if not n:
+                    break
+                digest.update(view[:n])
+            actual = digest.hexdigest()
+    if actual != entry["sha256"]:
+        raise ValueError(f"{entry['url']}: sha256 {actual}, lock says {entry['sha256']}")
 
 
 def upload(path: Path, sha: str) -> None:
@@ -138,23 +187,49 @@ def main(argv: list[str]) -> int:
     public_url = os.environ.get("CI_CACHE_R2_PUBLIC_URL", PUBLIC_URL)
     namespace = os.environ.get("CI_CACHE_R2_NAMESPACE", NAMESPACE)
     entries = pinned_files(json.loads(args.lock.read_text()))
-    present, uploaded, missing, failed = [], [], [], []
-    for entry in entries:
-        sha = entry["sha256"]
-        if edge_has(edge_url(public_url, namespace, sha), entry["size"]):
-            present.append(sha)
-            continue
-        if args.dry_run:
-            missing.append(sha)
-            continue
-        with tempfile.TemporaryDirectory(prefix="pinned-") as tmp:
-            path = Path(tmp) / sha
-            try:
-                download(entry, path)
-                upload(path, sha)
+
+    def _check_one(entry: dict) -> bool:
+        return edge_has(edge_url(public_url, namespace, entry["sha256"]), entry["size"])
+
+    if len(entries) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(12, len(entries))) as pool:
+            has_flags = list(pool.map(_check_one, entries))
+    else:
+        has_flags = [_check_one(entry) for entry in entries]
+
+    present, to_mirror = [], []
+    for entry, is_present in zip(entries, has_flags):
+        if is_present:
+            present.append(entry["sha256"])
+        else:
+            to_mirror.append(entry)
+
+    uploaded, missing, failed = [], [], []
+    if args.dry_run:
+        missing = [entry["sha256"] for entry in to_mirror]
+    elif to_mirror:
+        def _mirror_one(entry: dict) -> tuple[str, str | None]:
+            sha = entry["sha256"]
+            with tempfile.TemporaryDirectory(prefix="pinned-") as tmp:
+                path = Path(tmp) / sha
+                try:
+                    download(entry, path)
+                    upload(path, sha)
+                    return sha, None
+                except (subprocess.CalledProcessError, ValueError, RuntimeError) as error:
+                    return sha, f"pinned-files-mirror: {entry['url']}: {error}"
+
+        if len(to_mirror) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(to_mirror))) as pool:
+                results = list(pool.map(_mirror_one, to_mirror))
+        else:
+            results = [_mirror_one(to_mirror[0])]
+
+        for sha, err in results:
+            if err is None:
                 uploaded.append(sha)
-            except (subprocess.CalledProcessError, ValueError, RuntimeError) as error:
-                print(f"pinned-files-mirror: {entry['url']}: {error}", file=sys.stderr)
+            else:
+                print(err, file=sys.stderr)
                 failed.append(sha)
     print(json.dumps({"files": len(entries), "present": len(present), "uploaded": len(uploaded),
                       "missing": len(missing), "failed": failed}))

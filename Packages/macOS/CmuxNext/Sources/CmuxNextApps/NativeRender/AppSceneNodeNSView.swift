@@ -73,10 +73,15 @@ class AppSceneNodeNSView: NSView {
     var additiveSerial = 0
     /// The container the children sit in while the node is `clipped` (AppSceneNodeNSView+Clip.swift).
     var clipView: AppSceneClipView?
+    private var cachedPadding: NSEdgeInsets
+    private(set) var paddingResolveCount = 0
+    private(set) var childrenSyncCount = 0
 
     init(id: String, node: AppSceneNode) {
         nodeID = id
         self.node = node
+        cachedPadding = Self.resolvePadding(from: node)
+        paddingResolveCount = 1
         super.init(frame: .zero)
         wantsLayer = true
     }
@@ -93,8 +98,17 @@ class AppSceneNodeNSView: NSView {
         previousNode = first ? node : self.node
         changeMotion = !first && node != self.node && window != nil ? node.motion : nil
         if first { enterPending = node.transition != nil }
+        let paddingChanged = first
+            || self.node.props["padding"] != node.props["padding"]
+            || self.node.props["paddingHorizontal"] != node.props["paddingHorizontal"]
+            || self.node.props["paddingVertical"] != node.props["paddingVertical"]
         self.node = node
-        themedToolTip = node.string("help").flatMap { $0.isEmpty ? nil : $0 }
+        if paddingChanged {
+            cachedPadding = Self.resolvePadding(from: node)
+            paddingResolveCount += 1
+        }
+        let help = node.string("help").flatMap { $0.isEmpty ? nil : $0 }
+        if themedToolTip != help { themedToolTip = help }
         setOpacity(node.number("opacity").map { CGFloat(min(max($0, 0), 1)) } ?? 1)
         configureDecorations()
         configureMotion()
@@ -127,7 +141,8 @@ class AppSceneNodeNSView: NSView {
 
     /// Replaces the container's children, keeping views that stay (no flicker, no lost hover).
     func setChildren(_ views: [AppSceneNodeNSView]) {
-        guard views.map(ObjectIdentifier.init) != childViews.map(ObjectIdentifier.init) else { return }
+        guard views.count != childViews.count || !zip(views, childViews).allSatisfy(===) else { return }
+        childrenSyncCount += 1
         let keep = Set(views.map(ObjectIdentifier.init))
         // After the first frame a child's `transition` moves it in and out (AppSceneNodeNSView+Transition),
         // in a widget tile only; a tile's `pop`, which that leaves alone, plays the SDK motion contract's
@@ -173,7 +188,9 @@ class AppSceneNodeNSView: NSView {
     // MARK: Layout
 
     /// `padding` (a number or `{top, leading, bottom, trailing}`) plus `paddingHorizontal` / `paddingVertical`.
-    var padding: NSEdgeInsets {
+    var padding: NSEdgeInsets { cachedPadding }
+
+    private static func resolvePadding(from node: AppSceneNode) -> NSEdgeInsets {
         var insets = NSEdgeInsets()
         switch node.props["padding"] {
         case .number(let all)?: insets = NSEdgeInsets(top: all, left: all, bottom: all, right: all)
@@ -265,7 +282,7 @@ class AppSceneNodeNSView: NSView {
     override func layout() {
         super.layout()
         layoutDecorations()
-        if let clipView { withoutActions { clipView.frame = bounds } }
+        if let clipView, clipView.frame != bounds { withoutActions { clipView.frame = bounds } }
         let p = padding
         layoutContent(in: CGRect(x: p.left, y: p.top, width: max(0, bounds.width - p.left - p.right),
                                  height: max(0, bounds.height - p.top - p.bottom)))

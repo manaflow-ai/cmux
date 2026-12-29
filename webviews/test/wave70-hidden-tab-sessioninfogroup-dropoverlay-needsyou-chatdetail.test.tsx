@@ -149,7 +149,7 @@ describe("Wave 70 hidden-tab guards", () => {
 
     // Switching while visible schedules rAF; hiding cancels it and restores foldPlays() immediately.
     setHidden(doc, false);
-    setChatDetail("sess-1", "compact");
+    setChatDetail("sess-1", "normal");
     expect(foldPlays()).toBe(false);
     expect(queuedFrames.size).toBe(1);
 
@@ -201,40 +201,31 @@ describe("Wave 70 hidden-tab guards", () => {
     });
 
     setHidden(doc, true);
-    capturedActions!.goTo({
+    const heldItem = {
       id: "a1",
-      kind: "held",
+      kind: "held" as const,
       sessionId: "s1",
-      title: "Held",
+      ask: "Held",
+      who: { name: "Claude", chief: false },
       promptId: "prompt-1",
       answers: [],
-    });
-    capturedActions!.goTo({
+    };
+    const approvalItem = {
       id: "a2",
-      kind: "permission",
+      kind: "approval" as const,
       sessionId: "s1",
-      title: "Allow",
+      ask: "Allow",
+      who: { name: "Claude", chief: false },
       answers: [],
-    });
+    };
+    capturedActions!.goTo(heldItem);
+    capturedActions!.goTo(approvalItem);
     expect(heldScrolls).toBe(0);
     expect(permScrolls).toBe(0);
 
     setHidden(doc, false);
-    capturedActions!.goTo({
-      id: "a1",
-      kind: "held",
-      sessionId: "s1",
-      title: "Held",
-      promptId: "prompt-1",
-      answers: [],
-    });
-    capturedActions!.goTo({
-      id: "a2",
-      kind: "permission",
-      sessionId: "s1",
-      title: "Allow",
-      answers: [],
-    });
+    capturedActions!.goTo(heldItem);
+    capturedActions!.goTo(approvalItem);
     expect(heldScrolls).toBe(1);
     expect(permScrolls).toBe(1);
   });

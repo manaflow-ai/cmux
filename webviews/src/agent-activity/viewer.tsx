@@ -9,6 +9,7 @@ import { useFrameKeys } from "./frameKeys";
 // blank. Dragging across the frame or the filmstrip scrubs through the frames, and Full Screen (F)
 // fills the page with the viewer until Escape or the button again.
 import { hasIntersectionObserver, observeElementIntersection } from "../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import {
   createContext,
   memo,
@@ -57,10 +58,32 @@ function useInView(): [(element: Element | null) => void, boolean] {
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (!element || !hasIntersectionObserver(element)) return;
+    const doc = element.ownerDocument;
+    let latestIntersecting = false;
+    let hasEntry = false;
     // A margin past each edge, so a thumbnail is there by the time a scroll shows it.
-    return observeElementIntersection(element, (entry) => setInView(entry.isIntersecting), {
-      rootMargin: "200px",
-    });
+    // Defer visibility updates while hidden so background tabs skip lazy thumbnail IPC fetches
+    // without unloading already-painted frames on tab switch.
+    const stopIntersection = observeElementIntersection(
+      element,
+      (entry) => {
+        hasEntry = true;
+        latestIntersecting = entry.isIntersecting;
+        if (isPageHidden(doc)) return;
+        setInView(entry.isIntersecting);
+      },
+      {
+        rootMargin: "200px",
+      },
+    );
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !hasEntry) return;
+      setInView(latestIntersecting);
+    }, doc);
+    return () => {
+      stopIntersection();
+      stopVisibility();
+    };
   }, [element]);
   return [setElement, inView];
 }

@@ -57,6 +57,7 @@ prints the plan as JSON and, under GitHub Actions, writes `run`, `plan` and `sum
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -72,6 +73,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import ci_steps  # noqa: E402
 import gh_http  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 KIT = "cmux-next-ios/CmuxMobileKit/"
 APP_PATHS = (
@@ -110,7 +112,8 @@ def rust_inner(path: str) -> bool:
     return name in ("Cargo.toml", "Cargo.lock") or (path.endswith(".rs") and name != "build.rs")
 
 
-def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] = frozenset()) -> bool:
+def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] = frozenset(),
+                 prefetched: dict[str, str | None] | None = None) -> bool:
     """Whether rust_inner PATH can change the Swift surface: it names RUST_SWIFT_MARK at the head (ROOT) or the base
     (BASE_MARKED, the paths whose base text does), or the head file is unreadable. A Cargo.lock never does: a uniffi
     or target change comes with a Cargo.toml or a .rs that names it.
@@ -126,7 +129,10 @@ def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] =
     try:
         text = (root / path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        text = head_blob(path, root)
+        if prefetched is not None and path in prefetched:
+            text = prefetched[path]
+        else:
+            text = head_blob(path, root)
         if text is None:
             return True
     return bool(RUST_SWIFT_MARK.search(text))
@@ -140,13 +146,66 @@ def head_blob(path: str, root: Path, rev: str = "HEAD") -> str | None:
     """PATH's text at REV in the git repository at ROOT (a path a sparse checkout left off disk); None when ROOT is no
     repository, REV has no such file (a deletion) or the read fails."""
     try:
-        out = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{rev}:{path}"],
+        out = run_bounded(["git", "-C", str(root), "cat-file", "blob", f"{rev}:{path}"],
                              capture_output=True, timeout=HEAD_BLOB_S)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if out.returncode != 0:
         return None
     return out.stdout.decode("utf-8", errors="replace")
+
+
+_ORIG_HEAD_BLOB = head_blob
+
+
+def head_blobs(paths: list[str], root: Path, rev: str = "HEAD") -> dict[str, str | None]:
+    """Read multiple PATHS at REV in one `git cat-file --batch` invocation (one promisor fetch on blob:none clones)."""
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    if head_blob is not _ORIG_HEAD_BLOB or len(unique) == 1:
+        return {p: head_blob(p, root, rev) for p in unique}
+    payload = "".join(f"{rev}:{p}\n" for p in unique).encode("utf-8")
+    try:
+        out = run_bounded(["git", "-C", str(root), "cat-file", "--batch"],
+                          input=payload, capture_output=True, timeout=HEAD_BLOB_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return {p: None for p in unique}
+    if out.returncode != 0:
+        return {p: None for p in unique}
+    data = out.stdout
+    pos = 0
+    found: dict[str, str | None] = {}
+    for p in unique:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            return {k: None for k in unique}
+        header = data[pos:nl]
+        pos = nl + 1
+        parts = header.split()
+        if len(parts) == 3:
+            try:
+                size = int(parts[2])
+            except ValueError:
+                return {k: None for k in unique}
+            if pos + size > len(data):
+                return {k: None for k in unique}
+            found[p] = data[pos:pos + size].decode("utf-8", errors="replace") if parts[1] == b"blob" else None
+            pos += size + 1
+        else:
+            found[p] = None
+    return found
+
+
+def _prefetch_missing_rust_blobs(paths: list[str], root: Path, step: ci_steps.Step,
+                                 base_marked: set[str] | frozenset[str] = frozenset()) -> dict[str, str | None]:
+    missing = [
+        p for p in paths
+        if p not in SELF and p not in base_marked and routes_ios(step, p)
+        and rust_inner(p) and p.rsplit("/", 1)[-1] != "Cargo.lock"
+        and not (root / p).exists()
+    ]
+    return head_blobs(missing, root) if len(missing) > 1 else {}
 
 
 def base_marked_paths(paths: list[str], base: str = "HEAD^1") -> set[str]:
@@ -184,8 +243,20 @@ def affects(paths: list[str], step: ci_steps.Step | None = None, root: Path = RO
     """Whether any of PATHS is one this check builds (the router's instant-success test; plan()'s `run` without the
     kit's test-target listing, which the router's sparse checkout does not have). A Rust file it cannot read affects."""
     step = step or kit_step()
-    return any(path in SELF or (routes_ios(step, path) and (not rust_inner(path) or swift_facing(path, root)))
-               for path in paths)
+    # Check non-Rust triggers first to avoid any git cat-file call when a Swift/app/SELF path already matches.
+    rust_candidates: list[str] = []
+    for path in paths:
+        if path in SELF:
+            return True
+        if not routes_ios(step, path):
+            continue
+        if not rust_inner(path):
+            return True
+        rust_candidates.append(path)
+    if not rust_candidates:
+        return False
+    prefetched = _prefetch_missing_rust_blobs(rust_candidates, root, step)
+    return any(swift_facing(path, root, prefetched=prefetched) for path in rust_candidates)
 
 
 def test_targets(root: Path) -> set[str]:
@@ -197,6 +268,7 @@ def plan(paths: list[str], root: Path = ROOT, step: ci_steps.Step | None = None,
          base_marked: set[str] | frozenset[str] = frozenset()) -> dict:
     step = step or kit_step()
     have = test_targets(root)
+    prefetched = _prefetch_missing_rust_blobs(paths, root, step, base_marked)
     tests: set[str] = set()
     build = False
     app = False
@@ -209,22 +281,32 @@ def plan(paths: list[str], root: Path = ROOT, step: ci_steps.Step | None = None,
             continue
         if not routes_ios(step, path):
             continue
-        if rust_inner(path) and not swift_facing(path, root, base_marked):
+        if rust_inner(path) and not swift_facing(path, root, base_marked, prefetched=prefetched):
             continue
-        proof = True
         data = next((t for prefix, t in TEST_DATA.items() if path.startswith(prefix)), None)
         if data and data in have:
+            proof = True
             tests.add(data)
             why.append(f"{path}: {data} reads it")
             continue
         if path.startswith(APP_PATHS):
+            proof = True
             app = True
             why.append(f"{path}: app build")
             continue
         parts = path[len(KIT):].split("/") if path.startswith(KIT) else []
-        if not (len(parts) >= 3 and parts[0] == "Tests"):
-            # The app and its UI tests link the kit and the shared packages: their compile is the merged-tree break.
-            app = True
+        if len(parts) >= 3 and parts[0] == "Tests":
+            # Kit test-only changes execute directly in `ios-fast` (unless skipped or overflowing MAX_TEST_TARGETS
+            # below): no app source changed, so waiting for a separate `ios-flows` simulator UI proof is redundant.
+            if parts[1] in SKIPPED_TESTS:
+                proof = True
+                continue
+            tests.add(parts[1])
+            why.append(f"{path}: {parts[1]}")
+            continue
+        # The app and its UI tests link the kit and the shared packages: their compile is the merged-tree break.
+        proof = True
+        app = True
         if len(parts) >= 3 and parts[0] == "Sources":
             target = parts[1] + "Tests"
             if target in have and target not in SKIPPED_TESTS:
@@ -234,18 +316,13 @@ def plan(paths: list[str], root: Path = ROOT, step: ci_steps.Step | None = None,
                 build = True
                 why.append(f"{path}: {parts[1]} has no simulator test target, kit build")
             continue
-        if len(parts) >= 3 and parts[0] == "Tests":
-            if parts[1] in SKIPPED_TESTS:
-                continue
-            tests.add(parts[1])
-            why.append(f"{path}: {parts[1]}")
-            continue
         build = True
         why.append(f"{path}: kit build")
     if len(tests) > MAX_TEST_TARGETS:
         why.append(f"{len(tests)} test targets: kit build only, the full matrix runs the tests")
         tests = set()
         build = True
+        proof = True
     return {
         "run": bool(tests or build or app),
         "tests": sorted(tests),
@@ -270,13 +347,41 @@ REUSE_READ_S = 30.0
 REUSED = "Reused the pass at this head " + INPUTS_TAG
 
 
+_GLOB_CHARS = frozenset("*?[{")
+
+
+def _ls_tree_prefixes(patterns) -> list[str] | None:
+    """Concrete pathspec prefixes covering every pattern, or None if any pattern starts with a wildcard."""
+    raw: list[str] = []
+    for pattern in patterns:
+        if not pattern or pattern.startswith((":", "!")):
+            return None
+        parts = []
+        for comp in pattern.split("/"):
+            if not comp or any(c in _GLOB_CHARS for c in comp):
+                break
+            parts.append(comp)
+        if not parts:
+            return None
+        raw.append("/".join(parts))
+    prefixes: list[str] = []
+    for p in sorted(set(raw)):
+        if any(p == prev or p.startswith(prev + "/") for prev in prefixes):
+            continue
+        prefixes.append(p)
+    return prefixes
+
+
 def inputs_digest(result: dict, step: ci_steps.Step | None = None, rev: str = "HEAD") -> str | None:
     """The iOS inputs of REV (the merge commit) and the plan, as 12 hex: every path the ios-kit step routes and this
     check's own files, with mode and blob (`git ls-tree`, no blobs read). None when the tree cannot be listed."""
     step = step or kit_step()
+    prefixes = _ls_tree_prefixes((*step.inputs, *SELF))
+    argv = ["git", "ls-tree", "-r", "-z", "--full-tree", rev]
+    if prefixes:
+        argv.extend(["--", *prefixes])
     try:
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
-                             text=True).stdout
+        out = subprocess.run(argv, check=True, capture_output=True, text=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
     inputs = [ci_steps.glob_pattern(g) for g in step.inputs]
@@ -325,11 +430,17 @@ def reuse(result: dict, env: dict | None = None) -> dict:
     env = os.environ if env is None else env
     if not result["run"]:
         return result
-    digest = inputs_digest(result)
+    repo, token = env.get("REPO", ""), env.get("GH_TOKEN", "")
+    if repo and token:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_digest = pool.submit(inputs_digest, result)
+            f_sha = pool.submit(head_sha)
+            digest, sha = f_digest.result(), f_sha.result()
+    else:
+        digest, sha = inputs_digest(result), ""
     if not digest:
         return result
     result = {**result, "inputs": digest}
-    repo, token, sha = env.get("REPO", ""), env.get("GH_TOKEN", ""), head_sha()
     if repo and token and sha and passed_at(repo, sha, digest, token):
         result.update(run=False, proof=False, reused=True,
                       why=[f"{sha[:12]} passed on the same iOS inputs ({digest}): no Mac"] + result["why"])
