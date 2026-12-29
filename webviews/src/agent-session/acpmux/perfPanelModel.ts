@@ -77,20 +77,44 @@ export function nextAfter(after: number, answer: unknown, events: readonly PerfE
  */
 export function appendEvents(kept: readonly PerfEvent[], incoming: readonly PerfEvent[]): PerfEvent[] {
   if (!incoming.length) return kept as PerfEvent[];
-  const last = kept.at(-1)?.seq ?? -1;
-  const merged = incoming[0]!.seq <= last ? [...incoming] : [...kept, ...incoming];
-  return merged.length > EVENTS_KEPT ? merged.slice(-EVENTS_KEPT) : merged;
+  const last = kept.length > 0 ? kept[kept.length - 1]!.seq : -1;
+  if (incoming[0]!.seq <= last) {
+    return incoming.length > EVENTS_KEPT ? incoming.slice(incoming.length - EVENTS_KEPT) : incoming.slice();
+  }
+  const total = kept.length + incoming.length;
+  if (total <= EVENTS_KEPT) {
+    const out: PerfEvent[] = [];
+    for (let i = 0; i < kept.length; i += 1) out.push(kept[i]!);
+    for (let i = 0; i < incoming.length; i += 1) out.push(incoming[i]!);
+    return out;
+  }
+  const drop = total - EVENTS_KEPT;
+  const out: PerfEvent[] = [];
+  for (let i = drop; i < kept.length; i += 1) out.push(kept[i]!);
+  const incomingStart = drop > kept.length ? drop - kept.length : 0;
+  for (let i = incomingStart; i < incoming.length; i += 1) out.push(incoming[i]!);
+  return out;
 }
 
 export function notesOf(events: readonly PerfEvent[]): PerfNoteEvent[] {
-  return events.filter((event): event is PerfNoteEvent => event.kind === "note").reverse();
+  const out: PerfNoteEvent[] = [];
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (event.kind === "note") out.push(event as PerfNoteEvent);
+  }
+  return out;
 }
 
 export function spansOf(events: readonly PerfEvent[]): PerfSpanEvent[] {
-  return events
-    .filter((event): event is PerfSpanEvent => event.kind === "span")
-    .reverse()
-    .slice(0, SPANS_SHOWN);
+  const out: PerfSpanEvent[] = [];
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]!;
+    if (event.kind === "span") {
+      out.push(event as PerfSpanEvent);
+      if (out.length >= SPANS_SHOWN) break;
+    }
+  }
+  return out;
 }
 
 /** The newest meter summary's hot zones. */
@@ -111,17 +135,34 @@ export type Waterfall = { bars: WaterfallBar[]; budgetAt?: number; over: boolean
  * same scale when it falls inside the row.
  */
 export function waterfall(span: Pick<PerfSpanEvent, "ms" | "budgetMs" | "over" | "parts">): Waterfall {
-  const parts = (span.parts ?? []).filter((part) => finite(part.startMs) && finite(part.ms));
-  const scale = Math.max(1, finite(span.ms) ? span.ms : 0, ...parts.map((part) => part.startMs + part.ms));
+  const rawParts = span.parts;
+  let scale = Math.max(1, finite(span.ms) ? span.ms : 0);
+  const validParts: PerfPartEvent[] = [];
+  if (rawParts) {
+    for (let i = 0; i < rawParts.length; i += 1) {
+      const part = rawParts[i]!;
+      if (!finite(part.startMs) || !finite(part.ms)) continue;
+      validParts.push(part);
+      const end = part.startMs + part.ms;
+      if (end > scale) scale = end;
+    }
+  }
   const percent = (ms: number) => Math.round((Math.max(0, ms) / scale) * 1000) / 10;
-  const bars = parts.length
-    ? parts.map((part) => ({
+  let bars: WaterfallBar[];
+  if (validParts.length > 0) {
+    bars = [];
+    for (let i = 0; i < validParts.length; i += 1) {
+      const part = validParts[i]!;
+      bars.push({
         name: part.name,
         ms: part.ms,
         left: percent(part.startMs),
         width: Math.max(0.5, percent(part.ms)),
-      }))
-    : [{ name: "", ms: span.ms, left: 0, width: percent(span.ms) }];
+      });
+    }
+  } else {
+    bars = [{ name: "", ms: span.ms, left: 0, width: percent(span.ms) }];
+  }
   const budget = finite(span.budgetMs) && span.budgetMs > 0 ? percent(span.budgetMs) : undefined;
   const over = span.over ?? (budget !== undefined && finite(span.budgetMs) && span.ms > span.budgetMs);
   return { bars, budgetAt: budget !== undefined && budget <= 100 ? budget : undefined, over };

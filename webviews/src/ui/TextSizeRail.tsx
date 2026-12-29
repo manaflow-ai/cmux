@@ -1,5 +1,5 @@
 import { focusRoute } from "./focusRoute";
-import { useId, useRef, useState, type PointerEvent } from "react";
+import { useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Button } from "./Button";
 import { Tooltip } from "./Tooltip";
 import { TEXT_SIZE_RANGE, textSizeChoices, type TextSizeStep } from "./textSize";
@@ -26,27 +26,52 @@ export function TextSizeRail({ label, steps, body, value, onSize, disabled, show
   const name = useId();
   const [drag, setDrag] = useState<number | null>(null);
   const lastStop = useRef<number | null>(null);
+  const trackRect = useRef<DOMRect | null>(null);
   // The control steps in whole points. Default still clears the override so
   // the app can use its exact density scale (e.g. 12.6 pt for Compact).
   const base = Math.round(body);
-  const sizes =
-    base < TEXT_SIZE_RANGE.min
-      ? [base, ...explicitSizes]
-      : base > TEXT_SIZE_RANGE.max
-        ? [...explicitSizes, base]
-        : explicitSizes;
+  const { sizes, presetStepByPoints } = useMemo(() => {
+    const nextSizes =
+      base < TEXT_SIZE_RANGE.min
+        ? [base, ...explicitSizes]
+        : base > TEXT_SIZE_RANGE.max
+          ? [...explicitSizes, base]
+          : explicitSizes;
+    const choices = textSizeChoices(body);
+    const map = new Map<number, TextSizeStep>();
+    for (let i = 0; i < choices.length; i += 1) {
+      const choice = choices[i]!;
+      const stopPoints = choice.points ?? base;
+      if (!map.has(stopPoints)) map.set(stopPoints, choice.step);
+    }
+    return { sizes: nextSizes, presetStepByPoints: map };
+  }, [body, base]);
   const points = value ?? base;
-  const presets = textSizeChoices(body);
   const shown = drag ?? points;
-  const smaller = [...sizes].reverse().find((size) => size < points);
-  const larger = sizes.find((size) => size > points);
+  let smaller: number | undefined;
+  for (let i = sizes.length - 1; i >= 0; i -= 1) {
+    const candidate = sizes[i]!;
+    if (candidate < points) {
+      smaller = candidate;
+      break;
+    }
+  }
+  let larger: number | undefined;
+  for (let i = 0; i < sizes.length; i += 1) {
+    const candidate = sizes[i]!;
+    if (candidate > points) {
+      larger = candidate;
+      break;
+    }
+  }
   const choose = (size: number) => onSize(size === base ? null : size);
 
-  function slide(event: PointerEvent<HTMLDivElement>) {
+  function slide(event: PointerEvent<HTMLDivElement>, refreshRect = false) {
     const track = event.currentTarget;
-    const rect = track.getBoundingClientRect();
+    const rect = refreshRect || !trackRect.current ? track.getBoundingClientRect() : trackRect.current;
+    if (refreshRect) trackRect.current = rect;
     const index = Math.floor(((event.clientX - rect.left) / rect.width) * sizes.length);
-    const size = sizes[Math.max(0, Math.min(sizes.length - 1, index))];
+    const size = sizes[Math.max(0, Math.min(sizes.length - 1, index))]!;
     if (lastStop.current === size) return;
     // Send changes as we cross stops so the workspace updates during the
     // drag. Holding still or releasing over the same stop adds no write.
@@ -77,18 +102,20 @@ export function TextSizeRail({ label, steps, body, value, onSize, disabled, show
           onPointerDown={(event) => {
             if (disabled || !event.isPrimary || event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            slide(event);
+            slide(event, true);
           }}
           onPointerMove={(event) => {
             if (!disabled && event.isPrimary && event.currentTarget.hasPointerCapture(event.pointerId)) slide(event);
           }}
           onLostPointerCapture={() => {
+            trackRect.current = null;
             lastStop.current = null;
             setDrag(null);
           }}
           onPointerUp={(event) => {
             if (disabled || !event.isPrimary || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
             slide(event);
+            trackRect.current = null;
             focusRoute(
               event.currentTarget.querySelector<HTMLInputElement>(`input[value="${lastStop.current}"]`),
               "person",
@@ -98,7 +125,7 @@ export function TextSizeRail({ label, steps, body, value, onSize, disabled, show
           }}
         >
           {sizes.map((pointsAtStop) => {
-            const step = presets.find(({ points }) => (points ?? base) === pointsAtStop)?.step;
+            const step = presetStepByPoints.get(pointsAtStop);
             const size = `${pointsAtStop} pt`;
             const title = steps && pointsAtStop === base ? `${steps.default} (${size})` : size;
             return (

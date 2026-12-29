@@ -119,10 +119,12 @@ export interface StoreRoute {
 }
 
 export function parseRoute(hash: string): StoreRoute {
-  const text = hash.replace(/^#/, "");
-  const [path, query = ""] = text.split("?", 2);
+  const text = hash.startsWith("#") ? hash.slice(1) : hash;
+  const qIndex = text.indexOf("?");
+  const path = qIndex < 0 ? text : text.slice(0, qIndex);
+  const query = qIndex < 0 ? "" : text.slice(qIndex + 1);
   const params = new URLSearchParams(query);
-  const name = path.replace(/^\//, "");
+  const name = path.startsWith("/") ? path.slice(1) : path;
   const tab: StoreTab = name === "installed" ? "installed" : name === "features" ? "features" : "discover";
   return {
     tab,
@@ -361,7 +363,9 @@ export function featuredApps(apps: readonly CatalogApp[], count: number): Catalo
         collator.compare(a.name, b.name),
     );
   }
-  return firstParty.slice(0, count);
+  if (count <= 0) return [];
+  if (firstParty.length > count) firstParty.length = count;
+  return firstParty;
 }
 
 /** A listing's one line: its tagline, else its description (clamped where it shows). */
@@ -408,7 +412,8 @@ const SCOPE_HEADINGS = new Map<string, string>([
  * undefined for a namespace the table does not know. The scope id itself is never shown.
  */
 export function scopeHeading(scope: string, t: (key: string) => string): string | undefined {
-  const key = SCOPE_HEADINGS.get(scope.split(":", 1)[0] ?? "");
+  const sep = scope.indexOf(":");
+  const key = SCOPE_HEADINGS.get(sep < 0 ? scope : scope.slice(0, sep));
   return key ? t(key) : undefined;
 }
 
@@ -458,18 +463,20 @@ export function categoryLabel(id: string, t: (key: string) => string): string {
 }
 
 /** Risk classes shown first in the permissions list: restricted, then sensitive, then standard. */
-const RISK_ORDER: ScopeRisk[] = ["restricted", "sensitive", "standard"];
+const RISK_RANK: Readonly<Record<ScopeRisk, number>> = { restricted: 0, sensitive: 1, standard: 2 };
 
 /** Required scopes before optional ones, then by risk, then by name. */
 export function orderScopes<T extends { scope: string; risk: ScopeRisk; optional: boolean }>(
   scopes: readonly T[],
 ): T[] {
-  return [...scopes].sort(
-    (a, b) =>
-      Number(a.optional) - Number(b.optional) ||
-      RISK_ORDER.indexOf(a.risk) - RISK_ORDER.indexOf(b.risk) ||
-      (a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0),
-  );
+  return scopes
+    .slice()
+    .sort(
+      (a, b) =>
+        Number(a.optional) - Number(b.optional) ||
+        (RISK_RANK[a.risk] ?? -1) - (RISK_RANK[b.risk] ?? -1) ||
+        (a.scope < b.scope ? -1 : a.scope > b.scope ? 1 : 0),
+    );
 }
 
 /** Sandboxed apps get no network or integration scopes; those rows show dimmed (Swift AppGrantsView). */

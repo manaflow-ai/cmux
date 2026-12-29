@@ -12,6 +12,8 @@ import type { HomeParticipant } from "./types";
 import "./peoplePickerLoading.css";
 import "../../ui/popupSurface.css";
 
+const LOADING_PLACEHOLDERS = [0, 1, 2, 3] as const;
+
 export interface PeoplePickerProps {
   people: readonly HomeParticipant[];
   picked: readonly string[];
@@ -31,7 +33,7 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
   const shown = useMemo(() => {
     return shownPeople(people, pickedSet, picked, query.trim().toLocaleLowerCase());
   }, [people, pickedSet, picked, query]);
-  const toggle = (id: string) => onPicked(picked.includes(id) ? picked.filter((p) => p !== id) : [...picked, id]);
+  const toggle = (id: string) => onPicked(pickedSet.has(id) ? picked.filter((p) => p !== id) : [...picked, id]);
   // Up and Down walk the field and the rows (each row is a checkbox the browser focuses).
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (
@@ -53,8 +55,16 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const stops = [...(list.current?.querySelectorAll<HTMLInputElement>("input") ?? [])];
-    const at = stops.indexOf(document.activeElement as HTMLInputElement);
+    const stops = list.current?.querySelectorAll<HTMLInputElement>("input");
+    if (!stops || stops.length === 0) return;
+    const active = document.activeElement;
+    let at = -1;
+    for (let i = 0; i < stops.length; i += 1) {
+      if (stops[i] === active) {
+        at = i;
+        break;
+      }
+    }
     if (at < 0) return;
     event.preventDefault();
     stops[Math.min(Math.max(at + (event.key === "ArrowDown" ? 1 : -1), 0), stops.length - 1)]?.focus();
@@ -84,7 +94,7 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
           aria-busy={loading === true || undefined}
         >
           {initialLoading &&
-            Array.from({ length: 4 }, (_, index) => (
+            LOADING_PLACEHOLDERS.map((index) => (
               <div key={index} className="lg-picker-row lg-picker-loading-row" aria-hidden="true">
                 <span className="lg-picker-placeholder lg-picker-placeholder-check" />
                 <span className="lg-picker-placeholder lg-picker-placeholder-avatar" />
