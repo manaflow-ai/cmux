@@ -16,12 +16,12 @@ pub(crate) fn push_json_str(out: &mut String, s: &str) {
     let mut start = 0;
     let mut i = 0;
     while i < bytes.len() {
-        while let Some(chunk) = bytes.get(i..i + 8) {
+        while let Some(chunk) = bytes.get(i..i.saturating_add(8)) {
             let Ok(arr) = <[u8; 8]>::try_from(chunk) else { break };
             if crate::json_scan::swar_has_json_special(u64::from_ne_bytes(arr)) {
                 break;
             }
-            i += 8;
+            i = i.saturating_add(8);
         }
         let Some(&b) = bytes.get(i) else { break };
         let esc: Option<&str> = match b {
@@ -34,7 +34,7 @@ pub(crate) fn push_json_str(out: &mut String, s: &str) {
             b'\t' => Some("\\t"),
             0x00..=0x1F => None,
             _ => {
-                i += 1;
+                i = i.saturating_add(1);
                 continue;
             }
         };
@@ -48,7 +48,7 @@ pub(crate) fn push_json_str(out: &mut String, s: &str) {
             out.push(char::from(HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
             out.push(char::from(HEX.get(usize::from(b & 0x0F)).copied().unwrap_or(b'0')));
         }
-        i += 1;
+        i = i.saturating_add(1);
         start = i;
     }
     if let Some(tail) = s.get(start..) {
@@ -114,8 +114,10 @@ pub(crate) fn encode_sources_json(sources: &[Source]) -> String {
 }
 
 pub(crate) fn encode_set_sources_plan(plan: &SourcesPlan) -> String {
-    let mut out =
-        String::with_capacity(48 + (plan.read.len() + plan.removed.len()).saturating_mul(24));
+    let mut out = String::with_capacity(
+        48usize
+            .saturating_add(plan.read.len().saturating_add(plan.removed.len()).saturating_mul(24)),
+    );
     out.push_str("{\"changed\":");
     out.push_str(if plan.changed { "true" } else { "false" });
     out.push_str(",\"read\":");
@@ -133,7 +135,9 @@ pub(crate) fn encode_pane_state(
     watched: Option<&[String]>,
 ) -> String {
     let watched_len = watched.map_or(0, <[String]>::len);
-    let mut out = String::with_capacity(80 + (unreadable.len() + watched_len).saturating_mul(32));
+    let mut out = String::with_capacity(
+        80usize.saturating_add(unreadable.len().saturating_add(watched_len).saturating_mul(32)),
+    );
     out.push_str("{\"accessMissing\":");
     out.push_str(if access_missing { "true" } else { "false" });
     out.push_str(",\"listing\":");
@@ -155,7 +159,7 @@ pub(crate) fn encode_pane_state(
 }
 
 pub(crate) fn encode_change_rescan(id: &str) -> String {
-    let mut out = String::with_capacity(16 + id.len());
+    let mut out = String::with_capacity(16usize.saturating_add(id.len()));
     out.push_str("{\"rescan\":");
     push_json_str(&mut out, id);
     out.push('}');
@@ -163,7 +167,9 @@ pub(crate) fn encode_change_rescan(id: &str) -> String {
 }
 
 pub(crate) fn encode_change_look(source: &str, relist: bool, paths: &[String]) -> String {
-    let mut out = String::with_capacity(48 + source.len() + paths.len().saturating_mul(48));
+    let mut out = String::with_capacity(
+        48usize.saturating_add(source.len()).saturating_add(paths.len().saturating_mul(48)),
+    );
     out.push_str("{\"paths\":");
     push_json_str_slice(&mut out, paths);
     out.push_str(",\"relist\":");
@@ -175,7 +181,7 @@ pub(crate) fn encode_change_look(source: &str, relist: bool, paths: &[String]) -
 }
 
 pub(crate) fn encode_walk_result(folders: &[String], readable: bool) -> String {
-    let mut out = String::with_capacity(32 + folders.len().saturating_mul(48));
+    let mut out = String::with_capacity(32usize.saturating_add(folders.len().saturating_mul(48)));
     out.push_str("{\"folders\":");
     push_json_str_slice(&mut out, folders);
     out.push_str(",\"readable\":");

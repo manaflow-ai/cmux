@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 from dataclasses import dataclass
 import hashlib
 import json
@@ -328,7 +329,20 @@ def create_delta(
             "-o",
             str(partial),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        need_old_sha = not old_sha256
+        need_new_sha = not new_sha256
+        if need_old_sha or need_new_sha:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1 + int(need_old_sha) + int(need_new_sha)) as pool:
+                f_proc = pool.submit(subprocess.run, cmd, capture_output=True, text=True, check=False)
+                f_old = pool.submit(sha256_file, old_tar) if need_old_sha else None
+                f_new = pool.submit(sha256_file, new_tar) if need_new_sha else None
+                proc = f_proc.result()
+                resolved_old_sha = f_old.result() if f_old is not None else old_sha256.lower()
+                resolved_new_sha = f_new.result() if f_new is not None else new_sha256.lower()
+        else:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            resolved_old_sha = old_sha256.lower()
+            resolved_new_sha = new_sha256.lower()
         if proc.returncode != 0:
             raise DeltaError(f"zstd --patch-from create failed (exit {proc.returncode}): {proc.stderr.strip()}")
         elapsed = time.monotonic() - started
@@ -340,8 +354,8 @@ def create_delta(
             old_bytes=old_tar.stat().st_size,
             new_bytes=new_tar.stat().st_size,
             delta_bytes=delta_bytes,
-            old_sha256=old_sha256.lower() if old_sha256 else sha256_file(old_tar),
-            new_sha256=new_sha256.lower() if new_sha256 else sha256_file(new_tar),
+            old_sha256=resolved_old_sha,
+            new_sha256=resolved_new_sha,
             delta_sha256=delta_sha,
             elapsed_seconds=elapsed,
         )
@@ -401,8 +415,11 @@ def pack_products_delta(
         tmp = Path(raw)
         old_tar = tmp / "old.tar"
         new_tar = tmp / "new.tar"
-        old_sha = write_deterministic_tar(old_products, old_tar)
-        new_sha = write_deterministic_tar(new_products, new_tar)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_old = pool.submit(write_deterministic_tar, old_products, old_tar)
+            f_new = pool.submit(write_deterministic_tar, new_products, new_tar)
+            old_sha = f_old.result()
+            new_sha = f_new.result()
         return create_delta(
             old_tar,
             new_tar,

@@ -9,6 +9,8 @@ export { thoughtDuration, thoughtParts };
 export const THOUGHT_LIVE_PX = 140;
 
 /// What the row reads from the page; tests swap these.
+import { isPageHidden } from "../../../ui/visibleInterval";
+
 export const thoughtLayout = {
   /// The Debug choice `agentPane.debug.thoughtFoldThreshold`: by default ("every") every done
   /// thought folds. `data-thought-fold-threshold="viewport"` or `"codex"` brings back the older
@@ -25,12 +27,14 @@ export const thoughtLayout = {
     typeof document !== "undefined" && document.documentElement.dataset.thoughtHeader === "preview"
       ? "preview"
       : "duration",
-  height: (node: HTMLElement) => node.getBoundingClientRect().height,
+  height: (node: HTMLElement) => (isPageHidden(node.ownerDocument) ? 0 : node.getBoundingClientRect().height),
   /// The text's whole height, also while the live viewport clips it.
-  contentHeight: (node: HTMLElement) => node.scrollHeight,
+  contentHeight: (node: HTMLElement) => (isPageHidden(node.ownerDocument) ? 0 : node.scrollHeight),
   /// Whether the closed row's one line holds more than it shows: its words wrap past the line it is
   /// cut to (`-webkit-line-clamp`), or run past its end.
-  cut: (node: HTMLElement) => node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1,
+  cut: (node: HTMLElement) =>
+    !isPageHidden(node.ownerDocument) &&
+    (node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1),
 };
 
 export type ThoughtHeader = "duration" | "preview";

@@ -63,3 +63,36 @@ impl Overlay {
         }
     }
 }
+
+/// Reads up to `size` bytes at `offset`, fewer at the end of the file.
+pub(super) fn read_at(file: &fs::File, offset: u64, size: u32) -> Result<Vec<u8>, i32> {
+    use std::os::unix::fs::FileExt as _;
+    let mut bytes = vec![0u8; size as usize];
+    let mut got = 0usize;
+    while let Some(rest) = bytes.get_mut(got..).filter(|rest| !rest.is_empty()) {
+        match file.read_at(rest, offset.saturating_add(got as u64)) {
+            Ok(0) => break,
+            Ok(read) => got = got.saturating_add(read),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(super::io_errno(&error)),
+        }
+    }
+    bytes.truncate(got);
+    Ok(bytes)
+}
+
+/// `None` if short (damaged cache file).
+pub(super) fn read_range(file: &fs::File, offset: u64, len: usize) -> Option<Vec<u8>> {
+    use std::os::unix::fs::FileExt as _;
+    let mut bytes = vec![0u8; len];
+    let mut filled = 0usize;
+    while filled < len {
+        match file.read_at(bytes.get_mut(filled..)?, offset.saturating_add(filled as u64)) {
+            Ok(0) => return None,
+            Ok(read) => filled = filled.saturating_add(read),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    Some(bytes)
+}

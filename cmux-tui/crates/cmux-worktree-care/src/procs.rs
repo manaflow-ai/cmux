@@ -127,26 +127,26 @@ pub fn owner_runs(pid: u32) -> bool {
 /// Whether `host` names this machine, by its short name (before the
 /// first dot), as `wt` compares hosts.
 pub fn is_this_host(host: &str) -> bool {
-    let short = |name: &str| name.split('.').next().unwrap_or_default().to_ascii_lowercase();
-    hostname().is_none_or(|here| short(&here) == short(host))
-}
-
-#[cfg(unix)]
-fn hostname() -> Option<String> {
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer outlives the call and its length is passed.
-    let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-    if result != 0 {
-        return None;
+    #[cfg(unix)]
+    {
+        let target = host.split('.').next().unwrap_or_default();
+        let mut buffer = [0u8; 256];
+        // SAFETY: the buffer outlives the call and its length is passed.
+        let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
+        if result != 0 {
+            return true;
+        }
+        let end = buffer.iter().position(|&b| b == 0).unwrap_or(buffer.len());
+        let short_end =
+            buffer.get(..end).and_then(|name| name.iter().position(|&b| b == b'.')).unwrap_or(end);
+        let here = buffer.get(..short_end).unwrap_or_default();
+        here.eq_ignore_ascii_case(target.as_bytes())
     }
-    let name = buffer.split(|b| *b == 0).next().unwrap_or_default();
-    Some(String::from_utf8_lossy(name).into_owned())
-}
-
-/// Elsewhere this machine's name is not read: every host is this one.
-#[cfg(not(unix))]
-fn hostname() -> Option<String> {
-    None
+    #[cfg(not(unix))]
+    {
+        let _ = host;
+        true
+    }
 }
 
 /// The first program working in `folder` or below it, other than this one.
@@ -312,6 +312,7 @@ pub(crate) fn parse_lsof(text: &str, own: u32) -> HashSet<PathBuf> {
             mine = pid.trim().parse::<u32>().ok() == Some(own);
         } else if let Some(name) = line.strip_prefix('n')
             && !mine
+            && !set.contains(Path::new(name))
         {
             set.insert(PathBuf::from(name));
         }
@@ -329,8 +330,9 @@ pub(crate) fn parse_lsof_pids(text: &str, own: u32) -> HashMap<PathBuf, u32> {
             pid = value.trim().parse::<u32>().ok().filter(|pid| *pid != own);
         } else if let Some(name) = line.strip_prefix('n')
             && let Some(pid) = pid
+            && !map.contains_key(Path::new(name))
         {
-            map.entry(PathBuf::from(name)).or_insert(pid);
+            map.insert(PathBuf::from(name), pid);
         }
     }
     map

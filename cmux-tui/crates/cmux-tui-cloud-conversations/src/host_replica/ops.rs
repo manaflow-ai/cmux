@@ -43,6 +43,64 @@ impl Decided {
 }
 
 impl Driver {
+    pub(super) fn on_frame(
+        &mut self,
+        lease: &Use,
+        stream: &str,
+        is_chief: bool,
+        wire: &mut dyn CloudWire,
+        frame: &Value,
+    ) -> Result<(), String> {
+        match frame.get("t").and_then(Value::as_str) {
+            Some("snapshot.request") if is_chief => {
+                self.chief_snapshot_request(stream, wire, frame)
+            }
+            Some("snapshot.request") => {
+                if let Some(to) = frame.get("to").and_then(Value::as_str) {
+                    let decided: Vec<Value> = frame
+                        .get("pending")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .take(1000)
+                        .filter_map(|key| {
+                            self.decided.get(key).map(|a| {
+                                json!({ "idempotency_key": key, "ok": a.ok, "sequence": a.sequence })
+                            })
+                        })
+                        .collect();
+                    let seq = self.inner.lock().published_seq;
+                    let Some(state) = self
+                        .last_state
+                        .as_deref()
+                        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+                    else {
+                        return Ok(());
+                    };
+                    let state = match self.at_rest(stream, seq, state) {
+                        Ok(state) => state,
+                        Err(why) => {
+                            self.inner.set_phase(Phase::Online, Some(why));
+                            return Ok(());
+                        }
+                    };
+                    let answer = json!({ "t": "snapshot", "to": to, "stream": stream, "seq": seq,
+                        "state": state, "decided": decided });
+                    return wire.send(&answer.to_string()).map_err(|error| error.0);
+                }
+                self.publish(lease, stream, wire, true)
+            }
+            Some("op") => self.on_op(lease, stream, wire, frame),
+            Some("error") => {
+                let code = frame.get("code").and_then(Value::as_str).unwrap_or("error");
+                self.inner.set_phase(Phase::Online, Some(format!("replica refused: {code}")));
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn on_op(
         &mut self,
         lease: &Use,
@@ -91,16 +149,20 @@ impl Driver {
                 json!({ "t": "request-settled", "tx": tx, "idempotency_key": key, "stream": stream, "sequence": 0, "ok": false }),
             ],
         };
-        let principal_user = frame["principal"]["user"].as_str().unwrap_or("");
-        let answer = if frame["stream"].as_str() != Some(stream) {
+        let principal = frame.get("principal");
+        let principal_user =
+            principal.and_then(|p| p.get("user")).and_then(Value::as_str).unwrap_or("");
+        let has_agent = principal.and_then(|p| p.get("agent")).is_some_and(|a| !a.is_null());
+        let answer = if frame.get("stream").and_then(Value::as_str) != Some(stream) {
             refuse("validation.invalid", "not a stream of this host".into(), false)
-        } else if principal_user != lease.user || !frame["principal"]["agent"].is_null() {
+        } else if principal_user != lease.user || has_agent {
             // HostDO admits only the owner; the host checks again.
             refuse("auth.forbidden", "only the host's owner may change it".into(), false)
         } else {
-            let op = frame["op"].as_str().unwrap_or("");
-            let params = frame.get("params").cloned().unwrap_or_else(|| Value::Object(Map::new()));
-            match self.source.apply(op, &params, key, principal_user) {
+            let op = frame.get("op").and_then(Value::as_str).unwrap_or("");
+            let empty_params = Value::Object(Map::new());
+            let params = frame.get("params").unwrap_or(&empty_params);
+            match self.source.apply(op, params, key, principal_user) {
                 Ok(value) => {
                     // The change is published before the answer, so the settle names its seq.
                     self.inner.changed.store(false, Ordering::Release);
@@ -118,7 +180,12 @@ impl Driver {
                 Err(refusal) => refuse(&refusal.code, refusal.message, refusal.retryable),
             }
         };
-        let retryable_refusal = answer.frames[0]["retryable"] == true;
+        let retryable_refusal = answer
+            .frames
+            .first()
+            .and_then(|f| f.get("retryable"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         send(wire, &answer.frames)?;
         // A retryable refusal decides nothing: the same key may run later.
         if !retryable_refusal {
@@ -130,15 +197,17 @@ impl Driver {
     /// The off switch: `replica.purge`, wait for `replica.purged`, drop the lease.
     pub(super) fn purge(&mut self, lease: &Use, wire: &mut dyn CloudWire) -> Ended {
         self.inner.set_phase(Phase::Purging, None);
-        if let Err(error) = wire.send(&json!({ "t": "replica.purge" }).to_string()) {
+        if let Err(error) = wire.send(r#"{"t":"replica.purge"}"#) {
             return Ended::Dropped(error.0);
         }
-        let deadline = Instant::now() + self.inner.options.purge_timeout;
+        let now = Instant::now();
+        let deadline = now.checked_add(self.inner.options.purge_timeout).unwrap_or(now);
         while Instant::now() < deadline {
             match wire.recv(self.inner.options.poll) {
                 WireRecv::Text(text) => {
                     let frame = serde_json::from_str::<Value>(&text).unwrap_or(Value::Null);
-                    if frame["t"] == "replica.purged" {
+                    let kind = frame.get("t").and_then(Value::as_str);
+                    if kind == Some("replica.purged") {
                         let mut state = self.inner.lock();
                         if state.lease.as_ref().map(|l| l.generation) == Some(lease.generation) {
                             state.lease = None;
@@ -151,12 +220,13 @@ impl Driver {
                         self.last_state = None;
                         return Ended::Purged;
                     }
-                    if frame["t"] == "op"
-                        && let Some(to) = frame["to"].as_str()
+                    if kind == Some("op")
+                        && let Some(to) = frame.get("to").and_then(Value::as_str)
                     {
                         // An op that arrives while the replica turns off is not run.
-                        let key = frame["idempotency_key"].as_str().unwrap_or("");
-                        let stream = frame["stream"].as_str().unwrap_or("");
+                        let key =
+                            frame.get("idempotency_key").and_then(Value::as_str).unwrap_or("");
+                        let stream = frame.get("stream").and_then(Value::as_str).unwrap_or("");
                         let tx = self.inner.tx();
                         for f in [
                             json!({ "t": "reject", "to": to, "tx": tx, "stream": stream, "idempotency_key": key, "code": "owner_unreachable",

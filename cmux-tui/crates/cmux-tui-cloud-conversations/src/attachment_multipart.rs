@@ -35,14 +35,16 @@ impl CloudConversations {
             _ => return Err(bad()),
         };
         transport_url(url, &self.api_origin()?, true)?;
-        let mut receipts = Vec::new();
         let total = body.len();
         if total == 0 || count != total.div_ceil(size) || count > 10_000 {
             return Err(bad());
         }
+        let mut receipts =
+            Vec::with_capacity(if direct { usize::try_from(count).unwrap_or(0) } else { 0 });
         for index in 0..count {
-            let offset = index * size;
-            let len = size.min(total - offset);
+            let part_number = index.saturating_add(1);
+            let offset = index.checked_mul(size).ok_or_else(bad)?;
+            let len = size.min(total.saturating_sub(offset));
             let part = match &mut body {
                 PutBody::File { file, .. } => {
                     file.seek(SeekFrom::Start(offset))
@@ -56,20 +58,16 @@ impl CloudConversations {
                 }
                 PutBody::Bytes(bytes) => {
                     let start = usize::try_from(offset).map_err(|_| bad())?;
-                    let end = usize::try_from(offset + len).map_err(|_| bad())?;
+                    let end = usize::try_from(offset.checked_add(len).ok_or_else(bad)?)
+                        .map_err(|_| bad())?;
                     PutBody::Bytes(bytes.get(start..end).ok_or_else(bad)?.to_vec())
                 }
             };
-            // Ignore arbitrary plan headers: no bearer, cookies or original-file
-            // Content-Length can escape into the part request.
-            let headers = vec![
-                ("x-cmux-part-number".into(), (index + 1).to_string()),
-                ("content-length".into(), len.to_string()),
-            ];
+            let len_str = len.to_string();
             if direct {
                 let transport = |e: crate::TransportError| CloudError::Unavailable(e.0);
                 let signed = route_value(
-                    self.backend().attachment_part_url(url, index + 1).map_err(transport)?,
+                    self.backend().attachment_part_url(url, part_number).map_err(transport)?,
                 )?;
                 let destination = signed.get("url").and_then(Value::as_str).ok_or_else(bad)?;
                 let api_origin = self.api_origin()?;
@@ -77,14 +75,14 @@ impl CloudConversations {
                 // The owner's signed part URL passes the egress gate for this part's PUT only.
                 let _transfer = cmux_egress::allow_session(destination, &api_origin);
                 if signed.get("method").and_then(Value::as_str) != Some("PUT")
-                    || signed.get("part_number").and_then(Value::as_u64) != Some(index + 1)
+                    || signed.get("part_number").and_then(Value::as_u64) != Some(part_number)
                     || signed.pointer("/headers/content-length").and_then(Value::as_str)
-                        != Some(len.to_string().as_str())
+                        != Some(len_str.as_str())
                 {
                     return Err(bad());
                 }
                 // The contract signs only Content-Length. Never forward slot or auth headers.
-                let headers = vec![("content-length".into(), len.to_string())];
+                let headers = vec![("content-length".into(), len_str)];
                 let (reply, etag) =
                     self.backend().put_with_etag(destination, &headers, part).map_err(transport)?;
                 if !(200..300).contains(&reply.status) {
@@ -96,8 +94,14 @@ impl CloudConversations {
                 let etag = etag.filter(|tag| !tag.trim().is_empty()).ok_or_else(|| {
                     CloudError::Unavailable("part upload returned no ETag".into())
                 })?;
-                receipts.push(json!({"part_number": index + 1, "etag": etag}));
+                receipts.push(json!({"part_number": part_number, "etag": etag}));
             } else {
+                // Ignore arbitrary plan headers: no bearer, cookies or original-file
+                // Content-Length can escape into the part request.
+                let headers = vec![
+                    ("x-cmux-part-number".into(), part_number.to_string()),
+                    ("content-length".into(), len_str),
+                ];
                 self.attachment_put(url, &headers, part, true)?;
             }
         }
@@ -106,13 +110,14 @@ impl CloudConversations {
             fields.insert("parts".into(), json!(receipts));
         }
         let mut verified = 0;
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let now = Instant::now();
+        let deadline = now.checked_add(Duration::from_secs(30)).unwrap_or(now);
         let mut backoff = Duration::from_millis(25);
         const MAX_VERIFY_POLLS: usize = 8;
         for attempt in 0..MAX_VERIFY_POLLS {
             if attempt > 0 {
                 std::thread::sleep(backoff);
-                backoff = (backoff * 2).min(Duration::from_millis(250));
+                backoff = backoff.saturating_mul(2).min(Duration::from_millis(250));
             }
             if Instant::now() >= deadline {
                 return Err(bad());

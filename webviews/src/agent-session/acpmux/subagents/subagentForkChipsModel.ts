@@ -45,14 +45,24 @@ export type SubagentChipInput = {
   canFork: boolean;
 };
 
+function isLowerAsciiWord(value: string): boolean {
+  const len = value.length;
+  if (len === 0) return false;
+  for (let i = 0; i < len; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 97 || code > 122) return false;
+  }
+  return true;
+}
+
 /// A Claude alias (`sonnet`) as its family's name ("Sonnet"); a release by its catalog name, else
 /// read off its id.
-const LOWER_ALPHA_RE = /^[a-z]+$/;
-
 function modelName(id: string, models: SubagentChipInput["models"], t: Translate): string {
-  const listed = models.find((model) => model.id === id);
-  if (listed) return listed.name;
-  if (LOWER_ALPHA_RE.test(id)) return `${id[0]!.toUpperCase()}${id.slice(1)}`;
+  for (let i = 0, len = models.length; i < len; i += 1) {
+    const model = models[i]!;
+    if (model.id === id) return model.name;
+  }
+  if (isLowerAsciiWord(id)) return `${id[0]!.toUpperCase()}${id.slice(1)}`;
   return modelIdName(id, t);
 }
 
@@ -63,15 +73,25 @@ export function subagentChipFacts(input: SubagentChipInput, t: Translate): Subag
     ? modelName(own, input.models, t)
     : (input.chatModelName ?? (input.chatModel ? modelName(input.chatModel, input.models, t) : t("picker.model")));
   const menu = harnessFamilyMenu(input.family, input.harness);
-  const modes = shownModes(menu, input.modes, input.modeId).filter((mode) => mode.id !== "plan");
-  const current = input.modeId
-    ? {
-        id: input.modeId,
-        name:
-          modes.find((mode) => mode.id === input.modeId)?.name ??
-          (menu ? harnessModeName(input.family, input.harness, input.modeId) : input.modeId),
-      }
-    : undefined;
+  const shown = shownModes(menu, input.modes, input.modeId);
+  const modeId = input.modeId;
+  const canFork = input.canFork;
+  let matchedModeName: string | undefined;
+  const forkModes: { id: string; name: string }[] = [];
+  for (let i = 0, len = shown.length; i < len; i += 1) {
+    const entry = shown[i]!;
+    if (entry.id === "plan") continue;
+    if (modeId !== undefined && matchedModeName === undefined && entry.id === modeId) matchedModeName = entry.name;
+    if (canFork) forkModes.push({ id: entry.id, name: entry.name });
+  }
+  const forkModels: { id: string; name: string }[] = [];
+  if (canFork) {
+    const inputModels = input.models;
+    for (let i = 0, mLen = inputModels.length; i < mLen; i += 1) {
+      const entry = inputModels[i]!;
+      forkModels.push({ id: entry.id, name: entry.name });
+    }
+  }
   const facts: SubagentChipFacts = {
     model,
     modelTip: own ? t("subagents.fork.modelTipOwn") : t("subagents.fork.modelTip", { chat: input.chat }),
@@ -79,9 +99,14 @@ export function subagentChipFacts(input: SubagentChipInput, t: Translate): Subag
       ? t("subagents.fork.modeFollowsTip", { chat: input.chat })
       : t("subagents.fork.modeFixedTip", { chat: input.chat }),
     follows: claude,
-    forkModels: input.canFork ? input.models.map(({ id, name }) => ({ id, name })) : [],
-    forkModes: input.canFork ? modes.map(({ id, name }) => ({ id, name })) : [],
+    forkModels,
+    forkModes,
   };
-  if (current) facts.mode = current;
+  if (modeId) {
+    facts.mode = {
+      id: modeId,
+      name: matchedModeName ?? (menu ? harnessModeName(input.family, input.harness, modeId) : modeId),
+    };
+  }
   return facts;
 }

@@ -452,7 +452,7 @@ impl Sha256BufWriter {
 impl std::io::Write for Sha256BufWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         use sha2::Digest as _;
-        if self.len + bytes.len() > self.buf.len() {
+        if self.len.saturating_add(bytes.len()) > self.buf.len() {
             if let Some(filled) = self.buf.get(..self.len) {
                 self.hasher.update(filled);
             }
@@ -462,9 +462,10 @@ impl std::io::Write for Sha256BufWriter {
                 return Ok(bytes.len());
             }
         }
-        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+        let end = self.len.saturating_add(bytes.len());
+        if let Some(dst) = self.buf.get_mut(self.len..end) {
             dst.copy_from_slice(bytes);
-            self.len += bytes.len();
+            self.len = end;
         }
         Ok(bytes.len())
     }

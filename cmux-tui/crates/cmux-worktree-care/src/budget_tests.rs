@@ -206,3 +206,84 @@ fn the_ring_file_is_bounded_and_skips_same_minute_samples() {
     samples.record(Sample { at_ms: last.at_ms + 1000, ..last }).expect("record");
     assert_eq!(samples.load().len(), before);
 }
+
+#[test]
+fn slope_matches_two_vec_reference_and_handles_edges() {
+    fn ref_slope(samples: &[Sample], start: u64, end: u64, min_span_ms: u64) -> Option<f64> {
+        let window: Vec<&Sample> =
+            samples.iter().filter(|s| s.at_ms >= start && s.at_ms <= end).collect();
+        let (first, last) = (window.first()?, window.last()?);
+        if window.len() < MIN_SAMPLES || last.at_ms.saturating_sub(first.at_ms) < min_span_ms {
+            return None;
+        }
+        let points: Vec<(f64, f64)> = window
+            .iter()
+            .map(|s| (s.at_ms.saturating_sub(first.at_ms) as f64 / HOUR_MS as f64, s.used as f64))
+            .collect();
+        let n = points.len() as f64;
+        let mean_x = points.iter().map(|p| p.0).sum::<f64>() / n;
+        let mean_y = points.iter().map(|p| p.1).sum::<f64>() / n;
+        let variance: f64 = points.iter().map(|p| (p.0 - mean_x).powi(2)).sum();
+        if variance <= f64::EPSILON {
+            return None;
+        }
+        let covariance: f64 = points.iter().map(|p| (p.0 - mean_x) * (p.1 - mean_y)).sum();
+        Some(covariance / variance)
+    }
+
+    let samples: Vec<Sample> = (0..120u64)
+        .map(|i| Sample {
+            at_ms: 1_000_000 + i * 240_000,
+            used: 50_000_000_000 + i * 31_000_000 + (i % 5) * 1_000_000,
+            total: 500_000_000_000,
+        })
+        .collect();
+    let now = samples.last().unwrap().at_ms;
+    let start = now.saturating_sub(WINDOW_MS);
+    let expected = ref_slope(&samples, start, now, MIN_SPAN_MS);
+    assert!(expected.is_some());
+    assert_eq!(slope(&samples, start, now, MIN_SPAN_MS), expected);
+    assert_eq!(slope(&samples[..2], 0, now, 0), None);
+    assert_eq!(slope(&[], 0, now, 0), None);
+}
+
+#[test]
+fn byte_parsers_and_dedup_lsof_preserve_edge_semantics() {
+    let dir = tempfile::tempdir().unwrap();
+    let skipped_file = dir.path().join("present.txt");
+    std::fs::write(&skipped_file, b"ok").unwrap();
+
+    // Normal H entries are skipped; lowercase tag flags assume-unchanged; S flags skip-worktree only if file exists.
+    assert_eq!(
+        crate::inventory_facts::find_hidden_change(dir.path(), b"H a.rs\0H b.rs\0S absent.txt\0"),
+        None
+    );
+    assert_eq!(
+        crate::inventory_facts::find_hidden_change(dir.path(), b"H a.rs\0h secret.rs\0"),
+        Some("secret.rs is marked assume-unchanged".to_owned())
+    );
+    assert_eq!(
+        crate::inventory_facts::find_hidden_change(dir.path(), b"H a.rs\0S present.txt\0"),
+        Some("present.txt is marked skip-worktree".to_owned())
+    );
+
+    // Gitlink stage parser extracts only mode 160000 paths.
+    let stage = b"100644 0123456789abcdef0123456789abcdef01234567 0\ta.rs\x00160000 0123456789abcdef0123456789abcdef01234567 0\tsub/mod\0";
+    assert_eq!(crate::inventory_facts::parse_gitlink_paths(stage), vec!["sub/mod".to_owned()]);
+
+    // Porcelain worktree parser handles detached HEAD, bare, locked, prunable, and branch refs.
+    let wt = b"worktree /tmp/wt1\0HEAD 0123456789abcdef0123456789abcdef01234567\0branch refs/heads/main\0locked reason\0\0worktree /tmp/wt2\0bare\0prunable gone\0";
+    let parsed = crate::inventory_facts::parse_worktree_list(wt);
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].branch.as_deref(), Some("main"));
+    assert!(parsed[0].locked && !parsed[0].bare);
+    assert!(parsed[1].bare && parsed[1].prunable);
+
+    // Duplicate lsof paths keep the first non-self pid without losing entries.
+    let lsof = "p10\nn/tmp/a\np20\nn/tmp/a\nn/tmp/b\np30\nn/tmp/a\n";
+    let pids = crate::procs::parse_lsof_pids(lsof, 10);
+    assert_eq!(pids.get(Path::new("/tmp/a")), Some(&20));
+    assert_eq!(pids.get(Path::new("/tmp/b")), Some(&20));
+    let files = crate::procs::parse_lsof(lsof, 10);
+    assert_eq!(files.len(), 2);
+}

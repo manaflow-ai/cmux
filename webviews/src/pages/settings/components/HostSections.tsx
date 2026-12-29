@@ -3,7 +3,8 @@
 // profile editor, whose every edit runs a `browserProfile.*` catalog action (the palette's path).
 import { Input } from "../../../ui/Input";
 import { Button } from "../../../ui/Button";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
+import { useRevealWhenVisible } from "./useRevealWhenVisible";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { useKeptItems } from "../keptItems";
 import { deepEqual, useRowState, useSettingsSelector, useStore } from "../context";
@@ -188,9 +189,7 @@ export function MachinesSection({ title, reveal = false }: { title: string; reve
   });
   const card = useRef<HTMLElement>(null);
   const drawn = host !== null;
-  useLayoutEffect(() => {
-    if (drawn && reveal) card.current?.scrollIntoView?.({ block: "start" });
-  }, [drawn, reveal]);
+  useRevealWhenVisible(card, drawn && reveal);
   // The card arrives with the host's lists: after a blank first paint it fades in (shared/loadFade.ts).
   const fade = useLoadFade(Boolean(host));
   if (!host) return null;

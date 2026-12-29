@@ -351,7 +351,7 @@ fn run_pac(entry: &SystemEntry, target: &CFURL) -> Option<Vec<SystemEntry>> {
     let run_loop = unsafe { CFRunLoopGetCurrent() };
     // SAFETY: as above.
     unsafe { CFRunLoopAddSource(run_loop, source, mode.as_concrete_TypeRef()) };
-    let deadline = Instant::now() + PAC_WAIT;
+    let deadline = Instant::now().checked_add(PAC_WAIT).unwrap_or_else(Instant::now);
     loop {
         // SAFETY: only this thread touches `run`; the callback runs inside
         // CFRunLoopRunInMode below, on this thread.
