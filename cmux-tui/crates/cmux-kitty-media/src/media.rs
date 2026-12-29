@@ -60,17 +60,32 @@ pub(crate) fn read(
     size: u64,
     max_bytes: u64,
 ) -> Result<Vec<u8>, MediaRefusal> {
-    let name = PAYLOAD_BASE64
-        .decode(payload)
-        .or_else(|_| general_purpose::STANDARD_NO_PAD.decode(payload))
-        .map_err(|_| MediaRefusal::BadEncoding)?;
-    if name.is_empty() || name.contains(&0) {
+    let mut stack_name = [0u8; 512];
+    let heap_name: Vec<u8>;
+    let name: &[u8] = if payload.len() <= 680 {
+        match PAYLOAD_BASE64.decode_slice(payload, &mut stack_name) {
+            Ok(len) => stack_name.get(..len).unwrap_or(&[]),
+            Err(_) => {
+                let len = general_purpose::STANDARD_NO_PAD
+                    .decode_slice(payload, &mut stack_name)
+                    .map_err(|_| MediaRefusal::BadEncoding)?;
+                stack_name.get(..len).unwrap_or(&[])
+            }
+        }
+    } else {
+        heap_name = PAYLOAD_BASE64
+            .decode(payload)
+            .or_else(|_| general_purpose::STANDARD_NO_PAD.decode(payload))
+            .map_err(|_| MediaRefusal::BadEncoding)?;
+        &heap_name
+    };
+    if name.is_empty() || memchr::memchr(0, name).is_some() {
         return Err(MediaRefusal::BadPath);
     }
     match medium {
-        Medium::File => read_file(&name, offset, size, max_bytes, false),
-        Medium::TempFile => read_file(&name, offset, size, max_bytes, true),
-        Medium::SharedMemory => read_shared_memory(&name, offset, size, max_bytes),
+        Medium::File => read_file(name, offset, size, max_bytes, false),
+        Medium::TempFile => read_file(name, offset, size, max_bytes, true),
+        Medium::SharedMemory => read_shared_memory(name, offset, size, max_bytes),
         Medium::Direct | Medium::Unknown => Err(MediaRefusal::Unsupported),
     }
 }
