@@ -92,6 +92,7 @@ RANGE_DEADLINE_SECONDS = 30 * 60
 PARENT_PID: int | None = None
 _RANGE_POOL = deadline_http.ConnectionPool(max_per_host=32)
 _ORIG_DEADLINE_STREAM = deadline_http.stream
+_ORIG_DEADLINE_REQUEST = deadline_http.request
 
 
 def _parent_gone(parent_pid: int | None = None) -> bool:
@@ -277,7 +278,10 @@ def api_json(path: str, token: str) -> dict:
             f"{API}{path}",
             headers={"Authorization": f"Bearer {token_for(token)}", "Accept": "application/vnd.github+json"},
         )
-        _, body, _ = deadline_http.request(req, 60, raise_errors=True)
+        if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+            _, body, _ = _RANGE_POOL.request(req, 60, raise_errors=True)
+        else:
+            _, body, _ = deadline_http.request(req, 60, raise_errors=True)
         return json.loads(body)
 
     return with_retries(call, f"GET {path}")

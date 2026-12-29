@@ -398,6 +398,43 @@ class CiReceiptAndFastGatesShallowTests(unittest.TestCase):
             fast_gates.deepen(work, "origin", [base, orphan], orphan, base)
             self.assertEqual(git(work, "rev-parse", "--is-shallow-repository").stdout.strip(), "false")
 
+    def test_ci_receipt_discover_fetches_remaining_pages_concurrently(self) -> None:
+        import json as _json
+        import threading as _threading
+        import urllib.parse as _urlparse
+
+        head = "a" * 40
+        repo = "o/r"
+        barrier = _threading.Barrier(2, timeout=5.0)
+
+        def filler(prefix: int, count: int) -> list[dict]:
+            return [{"id": prefix + i, "display_title": f"tests {repo}@{'b' * 40}"} for i in range(count)]
+
+        pages = {
+            1: {"total_count": 250, "workflow_runs": [
+                {"id": 900, "display_title": f"fast-checks tests {repo}@{head}"},
+                *filler(1000, 99),
+            ]},
+            2: {"total_count": 250, "workflow_runs": [
+                {"id": 800, "display_title": f"fast-checks tests {repo}@{head}"},
+                *filler(2000, 99),
+            ]},
+            3: {"total_count": 250, "workflow_runs": [
+                {"id": 700, "display_title": f"fast-checks tests {repo}@{head}"},
+            ]},
+        }
+
+        def fetch(path: str) -> bytes:
+            if "/pulls/" in path:
+                return _json.dumps([{"sha": head, "commit": {"committer": {"date": "2026-12-29T10:00:00Z"}}}]).encode()
+            page = int(_urlparse.parse_qs(_urlparse.urlparse(path).query)["page"][0])
+            if page in (2, 3):
+                barrier.wait()
+            return _json.dumps(pages[page]).encode()
+
+        found = ci_receipt.discover(fetch, repo, 42, head)
+        self.assertEqual(found, ["700", "800", "900"])
+
 
 
 def _run_pool_case(item):

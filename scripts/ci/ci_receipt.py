@@ -54,6 +54,7 @@ discovery path above. `vars.CI_LANE_RECEIPTS=0` turns the lane lookup off; `prod
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime
 import hashlib
 import json
@@ -73,6 +74,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
 import deadline_http  # noqa: E402
 import gh_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_REDIRECT_POOL = deadline_http.ConnectionPool(max_per_host=4)
 
 BRANCH = "feat-cmux-next"
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -121,8 +125,11 @@ def github_fetch(token: str, api: str = "https://api.github.com") -> Fetch:
             # A job log answers with a signed storage URL; it must be read without the token (the storage
             # host refuses an Authorization header).
             try:
-                again, body, _ = deadline_http.request(urllib.request.Request(
-                    location, headers={"User-Agent": "cmux-ci-receipt"}), 60)
+                redirect_req = urllib.request.Request(location, headers={"User-Agent": "cmux-ci-receipt"})
+                if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                    again, body, _ = _REDIRECT_POOL.request(redirect_req, 60)
+                else:
+                    again, body, _ = deadline_http.request(redirect_req, 60)
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 raise Rejected(f"the redirect for {path} did not answer: {error}") from error
             if again < 300:
@@ -182,17 +189,43 @@ def discover(fetch: Fetch, repo: str, pr: int, head: str, now: datetime.datetime
     except (Rejected, ValueError, AttributeError, TypeError):
         pass  # the head alone: a commit pushed after the run needs the pointer line
     wanted = set(commits)
-    found = []
-    for page in range(1, DISCOVER_PAGES + 1):
+    found: list[str] = []
+
+    def _runs_page(page: int) -> dict:
         query = (f"event=workflow_dispatch&branch={RECEIPT_WORKFLOW_BRANCH}&status=success&per_page=100&page={page}"
                  f"&created=%3E%3D{since}")
-        batch = json.loads(fetch(f"repos/{repo}/actions/workflows/fast-checks.yml/runs?{query}")).get("workflow_runs") or []
+        return json.loads(fetch(f"repos/{repo}/actions/workflows/fast-checks.yml/runs?{query}"))
+
+    def _collect(batch: list[dict]) -> None:
         for run in batch:  # newest first
             tested = TESTED.search(str(run.get("display_title", "")))
             if tested and tested["repo"] == repo and tested["sha"] in wanted:
                 found.append(str(run["id"]))
-        if len(batch) < 100:
-            break
+
+    first = _runs_page(1)
+    first_batch = first.get("workflow_runs") or []
+    _collect(first_batch)
+    if len(first_batch) >= 100 and DISCOVER_PAGES > 1:
+        total_count = first.get("total_count")
+        if isinstance(total_count, int) and total_count > 100:
+            last_page = min(DISCOVER_PAGES, (total_count + 99) // 100)
+            rest_pages = list(range(2, last_page + 1))
+            if len(rest_pages) > 1:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(rest_pages))) as pool:
+                    rest = list(pool.map(_runs_page, rest_pages))
+            else:
+                rest = [_runs_page(p) for p in rest_pages]
+            for data in rest:
+                batch = data.get("workflow_runs") or []
+                _collect(batch)
+                if len(batch) < 100:
+                    break
+        else:
+            for page in range(2, DISCOVER_PAGES + 1):
+                batch = _runs_page(page).get("workflow_runs") or []
+                _collect(batch)
+                if len(batch) < 100:
+                    break
     return list(reversed(found))
 
 

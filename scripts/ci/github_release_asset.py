@@ -28,6 +28,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+
 DOWNLOAD = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/releases/download/([^/?#]+)/([^/?#]+)$")
 SECONDS = 20
 
@@ -46,7 +49,10 @@ def api_base() -> str:
 def get_json(url: str, secret: str):
     req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
     req.add_unredirected_header("Authorization", f"Bearer {secret}")
-    status, body, _ = deadline_http.request(req, SECONDS, max_bytes=32 << 20)
+    if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+        status, body, _ = _HTTP_POOL.request(req, SECONDS, max_bytes=32 << 20)
+    else:
+        status, body, _ = deadline_http.request(req, SECONDS, max_bytes=32 << 20)
     if status != 200:
         raise RuntimeError(f"{url}: HTTP {status}")
     return json.loads(body)
