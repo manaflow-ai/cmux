@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 description = "One sync engine for chat and session state, and presence: hybrid logical clocks, a delta-state last-writer-wins map that merges offline edits without conflicts, version vectors for have/want delta sync, and a who's-here table (pure, no I/O)"
+autotests = false
 
 [lints]
 workspace = true
@@ -19,3 +20,7 @@ sha2.workspace = true
 serde_json.workspace = true
 # The two-way tests merge text by line with a real diff3, as the host does.
 diffy.workspace = true
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
