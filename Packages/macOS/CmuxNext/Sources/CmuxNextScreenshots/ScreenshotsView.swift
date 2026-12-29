@@ -31,8 +31,19 @@ public final class ScreenshotsView: NSView {
         let selectedID: String?
         let items: [SourceMenuItemKey]
     }
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let sourceMenuHidden: Bool
+        let promptHidden: Bool
+        let sourceMenuVersion: Int
+        let promptFontVersion: Int
+    }
     private var shownSources: [ScreenshotSource] = []
     private var cachedSourceMenuKey: SourceMenuKey?
+    private var sourceMenuVersion = 0
+    private var promptFontVersion = 0
+    private var lastLayoutKey: LayoutKey?
+    var onLayoutPass: (@MainActor () -> Void)?
     private static let headerHeight: CGFloat = 36
     /// Show Screenshots: up until the person clicks it (once: a later launch's page lists when on screen,
     /// ``startsWhenShown``), so a page an agent showed or a tab restored at launch reads no folder (macOS guards
@@ -43,22 +54,23 @@ public final class ScreenshotsView: NSView {
 
     /// The prompt title's color (the app passes its palette).
     public var primaryText: NSColor = .labelColor {
-        didSet { promptTitle.textColor = primaryText }
+        didSet { if primaryText != oldValue { promptTitle.textColor = primaryText } }
     }
 
     /// Header text colors (the app passes its palette).
     public var secondaryText: NSColor = .secondaryLabelColor {
-        didSet {
-            count.textColor = secondaryText
-        }
+        didSet { if secondaryText != oldValue { count.textColor = secondaryText } }
     }
 
     /// The prompt's fonts: the app passes its type scale (`Typography`); until then, the labels' own.
     public var promptFonts: (title: NSFont, body: NSFont)? {
         didSet {
             guard let promptFonts else { return }
+            guard promptFonts.title != oldValue?.title || promptFonts.body != oldValue?.body else { return }
             promptTitle.font = promptFonts.title
             promptButton.font = promptFonts.body
+            promptFontVersion &+= 1
+            needsLayout = true
         }
     }
 
@@ -109,6 +121,12 @@ public final class ScreenshotsView: NSView {
 
     public override func layout() {
         super.layout()
+        let key = LayoutKey(
+            bounds: bounds, sourceMenuHidden: sourceMenu.isHidden, promptHidden: prompt.isHidden,
+            sourceMenuVersion: sourceMenuVersion, promptFontVersion: promptFontVersion
+        )
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
         let pad: CGFloat = 10
         let top = bounds.height - Self.headerHeight
         let controlHeight: CGFloat = 22
@@ -128,6 +146,7 @@ public final class ScreenshotsView: NSView {
             place(prompt, CGRect(x: (bounds.width - promptWidth) / 2, y: (bounds.height - promptSize.height) / 2,
                                  width: promptWidth, height: promptSize.height))
         }
+        onLayoutPass?()
     }
 
     /// Runs when the page starts listing, from the person's click or a remembered one (the app remembers the tab
@@ -299,6 +318,7 @@ public final class ScreenshotsView: NSView {
         } else {
             sourceMenu.selectItem(at: 0)
         }
+        sourceMenuVersion &+= 1
         needsLayout = true
     }
 
