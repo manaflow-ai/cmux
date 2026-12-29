@@ -19,12 +19,15 @@ pub const MAX_COMMENT_BYTES: usize = 64 * 1024;
 pub const MAX_COMMENTS: usize = 500;
 
 pub fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{byte:02x}");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = vec![0u8; bytes.len().saturating_mul(2)];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(bytes) {
+        if let [hi, lo] = pair {
+            *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+            *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+        }
     }
-    out
+    String::from_utf8(out).unwrap_or_default()
 }
 
 pub mod chase {
@@ -148,6 +151,24 @@ pub fn well_formed_id(id: &str) -> bool {
 }
 
 pub fn new_id(root: &str, key: &str) -> String {
-    let digest = Sha256::digest(format!("diff-comment\0{root}\0{key}").as_bytes());
-    format!("dc_{}", hex(digest.get(..16).unwrap_or_default()))
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hasher = Sha256::new();
+    hasher.update(b"diff-comment\0");
+    hasher.update(root.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(key.as_bytes());
+    let digest = hasher.finalize();
+    let mut out = vec![0u8; 35];
+    if let Some(prefix) = out.get_mut(..3) {
+        prefix.copy_from_slice(b"dc_");
+    }
+    if let Some(hex_dst) = out.get_mut(3..) {
+        for (pair, &byte) in hex_dst.chunks_exact_mut(2).zip(digest.iter().take(16)) {
+            if let [hi, lo] = pair {
+                *hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                *lo = HEX.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
 }

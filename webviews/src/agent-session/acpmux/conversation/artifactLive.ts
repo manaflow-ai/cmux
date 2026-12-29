@@ -7,6 +7,7 @@ import { artifactForIdentity, artifactVersions, replyDocuments, type ArtifactSou
 import { latestWrittenArtifacts, type LatestWrite } from "./writtenArtifactsModel";
 
 const VERSION_LIMIT = 64;
+const EMPTY_VERSIONS: readonly Artifact[] = [];
 
 export class ArtifactLiveSource {
   private index = -1;
@@ -21,8 +22,15 @@ export class ArtifactLiveSource {
 
   constructor(opened: Artifact, rows: readonly ArtifactSourceRow[]) {
     this.accepted = opened;
-    this.rowId = opened.identity?.split("\u0000")[0] ?? "";
-    this.index = rows.findIndex((row) => row.id === this.rowId);
+    const identity = opened.identity;
+    const nul = identity ? identity.indexOf("\u0000") : -1;
+    this.rowId = identity ? (nul < 0 ? identity : identity.slice(0, nul)) : "";
+    for (let i = 0; i < rows.length; i += 1) {
+      if (rows[i]!.id === this.rowId) {
+        this.index = i;
+        break;
+      }
+    }
     this.length = rows.length;
     const docs: ReturnType<typeof replyDocuments>[number][] = [];
     for (let i = 0; i < rows.length; i += 1) {
@@ -84,7 +92,9 @@ export class ArtifactLiveSource {
         ...next,
         revision: Math.max((this.accepted.revision ?? 0) + 1, next.revision ?? 0),
       };
-      this.versions = this.versions.map((version, index) => (index === this.liveIndex ? this.accepted : version));
+      const nextVersions = this.versions.slice();
+      nextVersions[this.liveIndex] = this.accepted;
+      this.versions = nextVersions;
     }
     return { artifact: this.accepted, versions: this.versions };
   }
@@ -109,7 +119,7 @@ export class WrittenArtifactLive {
   }
 
   read(rows: readonly AcpmuxRow[]): { artifact: Artifact; versions: readonly Artifact[] } {
-    if (this.disposed) return { artifact: this.accepted, versions: [] };
+    if (this.disposed) return { artifact: this.accepted, versions: EMPTY_VERSIONS };
     const latest = latestWrittenArtifacts(rows).get(this.accepted.path!);
     const seen = this.seen;
     if (latest && latest.artifact.code !== seen?.artifact.code) {
@@ -126,7 +136,7 @@ export class WrittenArtifactLive {
           };
       }
     }
-    return { artifact: this.accepted, versions: [] };
+    return { artifact: this.accepted, versions: EMPTY_VERSIONS };
   }
   dispose() {
     this.disposed = true;
@@ -154,11 +164,30 @@ export function mergeArtifactVersions(
   // Written files have no separate live version list. Their indexed history is already in
   // display order, so read only the bounded tail instead of scanning and copying every version.
   if (!live.length) return scanned.slice(-VERSION_LIMIT);
-  const codes = new Set(live.map((version) => version.code));
-  const fresh = (version: Artifact) => !codes.has(version.code);
-  const first = scanned.findIndex((version) => codes.has(version.code));
-  const before = first < 0 ? [] : scanned.slice(0, first).filter(fresh);
-  const after = (first < 0 ? scanned : scanned.slice(first)).filter(fresh);
-  if (!before.length && !after.length) return live;
-  return [...before, ...live, ...after].slice(-VERSION_LIMIT);
+  const codes = new Set<string>();
+  for (let i = 0; i < live.length; i += 1) codes.add(live[i]!.code);
+  let first = -1;
+  for (let i = 0; i < scanned.length; i += 1) {
+    if (codes.has(scanned[i]!.code)) {
+      first = i;
+      break;
+    }
+  }
+  const before: Artifact[] = [];
+  if (first > 0) {
+    for (let i = 0; i < first; i += 1) {
+      const version = scanned[i]!;
+      if (!codes.has(version.code)) before.push(version);
+    }
+  }
+  const after: Artifact[] = [];
+  const afterStart = first < 0 ? 0 : first;
+  for (let i = afterStart; i < scanned.length; i += 1) {
+    const version = scanned[i]!;
+    if (!codes.has(version.code)) after.push(version);
+  }
+  if (before.length === 0 && after.length === 0) return live;
+  const total = before.length + live.length + after.length;
+  const merged = [...before, ...live, ...after];
+  return total > VERSION_LIMIT ? merged.slice(total - VERSION_LIMIT) : merged;
 }

@@ -3140,8 +3140,17 @@ function sameNode(a: React.ReactNode, b: React.ReactNode): boolean {
   if (!React.isValidElement(a) || !React.isValidElement(b) || a.type !== b.type || a.key !== b.key) return false;
   const left = a.props as Record<string, unknown>;
   const right = b.props as Record<string, unknown>;
-  const keys = Object.keys(left);
-  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+  let leftCount = 0;
+  for (const key in left) {
+    if (!Object.hasOwn(left, key)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+  }
+  let rightCount = 0;
+  for (const key in right) {
+    if (Object.hasOwn(right, key)) rightCount += 1;
+  }
+  return leftCount === rightCount;
 }
 
 // Composer icons (16px grid at 18px, stroke currentColor).
@@ -3344,9 +3353,19 @@ function pickableSignedOut(
 ): Readonly<Record<string, string>> {
   const running = summary?.sessionId ? summary.harness : undefined;
   let next: Record<string, string> | undefined;
-  for (const harnessId of Object.keys(signedOut)) {
-    const entry = catalog?.find((item) => item.id === harnessId || item.acpmuxHarness === harnessId);
-    const family = entry?.family ?? agentKey(harnessId);
+  for (const harnessId in signedOut) {
+    if (!Object.hasOwn(signedOut, harnessId)) continue;
+    let family: string | undefined;
+    if (catalog) {
+      for (let i = 0; i < catalog.length; i += 1) {
+        const item = catalog[i]!;
+        if (item.id === harnessId || item.acpmuxHarness === harnessId) {
+          family = item.family;
+          break;
+        }
+      }
+    }
+    if (family === undefined) family = agentKey(harnessId);
     const cleared =
       harnessId === running ||
       Boolean(activeFamilyRoutes?.has(harnessId)) ||
@@ -3369,10 +3388,16 @@ const SHORT_LEVEL_KEYS: Record<string, StringKey> = {
   max: "effort.short.max",
 };
 
+const FIRST_WHITESPACE_RE = /\s/;
+
 /// Short name of level `name` ("Medium" -> "Med"); `name` if not a level.
 function shortLevelName(name: string, t: (key: StringKey) => string): string {
-  const id = Object.keys(SHORT_LEVEL_KEYS).find((level) => LEVEL_KEYS[level] && t(LEVEL_KEYS[level]!) === name);
-  return id ? t(SHORT_LEVEL_KEYS[id]!) : name;
+  for (const level in SHORT_LEVEL_KEYS) {
+    if (!Object.hasOwn(SHORT_LEVEL_KEYS, level)) continue;
+    const levelKey = LEVEL_KEYS[level];
+    if (levelKey && t(levelKey) === name) return t(SHORT_LEVEL_KEYS[level]!);
+  }
+  return name;
 }
 
 /// Name of level `value` when the model's row lacks it: the pane's name if known, else the agent's. None for no value, the agent's default or Ultracode.
@@ -3390,9 +3415,10 @@ function levelName(
 function shortLevel(choice: Choice, t: (key: StringKey) => string): string | undefined {
   const key = SHORT_LEVEL_KEYS[choice.id];
   if (key) return t(key);
-  const first = choice.name.trim().split(/\s+/)[0] ?? "";
-  if (first.length < 3 || first === choice.name.trim()) return undefined;
-  return shortLevelName(first, t);
+  const trimmed = choice.name.trim();
+  const ws = trimmed.search(FIRST_WHITESPACE_RE);
+  if (ws < 3) return undefined;
+  return shortLevelName(trimmed.slice(0, ws), t);
 }
 
 /// A setup's strip in the model menu and the chip name while it runs.

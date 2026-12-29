@@ -130,8 +130,16 @@ const composerReads = new PrefixFilter<AcpmuxRow>(
 /// (Leo, 2026-11-22: "idk if the waiting for agent service nonsense has anything to do with it").
 function sameMember(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
-  if (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]))
-    return true;
+  if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+    let identical = true;
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) {
+        identical = false;
+        break;
+      }
+    }
+    if (identical) return true;
+  }
   return sameValue(a, b);
 }
 
@@ -154,13 +162,14 @@ export function sameSessions(
       if (!sameValue(before, after)) return false;
       continue;
     }
-    const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
-    for (const key of keys)
-      if (
-        !OTHER_CHAT_LIVE.has(key) &&
-        !sameValue(before[key as keyof AcpmuxSessionEntry], after[key as keyof AcpmuxSessionEntry])
-      )
-        return false;
+    for (const key in before) {
+      if (!Object.hasOwn(before, key) || OTHER_CHAT_LIVE.has(key)) continue;
+      if (!sameValue(before[key as keyof AcpmuxSessionEntry], after[key as keyof AcpmuxSessionEntry])) return false;
+    }
+    for (const key in after) {
+      if (!Object.hasOwn(after, key) || Object.hasOwn(before, key) || OTHER_CHAT_LIVE.has(key)) continue;
+      if (!sameValue(undefined, after[key as keyof AcpmuxSessionEntry])) return false;
+    }
   }
   return true;
 }
@@ -169,18 +178,23 @@ export function sameSessions(
 /// `sessions` compare by `sameSessions`; a new chat's in full, since its folder strip and suggested
 /// prompt (ComposerContext.tsx, promptSuggestion.ts) read the other chats' recency and pull requests.
 export function sameComposerView(a: AcpmuxSnapshot, b: AcpmuxSnapshot): boolean {
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
   const started = a.rows.length > 0 && b.rows.length > 0;
-  for (const key of keys) {
-    if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+  let aCount = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    aCount += 1;
+    if (!Object.hasOwn(b, key)) return false;
     if (key === "sessions" && started) {
       if (!sameSessions(a.sessions, b.sessions, a.sessionId)) return false;
       continue;
     }
     if (!sameMember(a[key as keyof AcpmuxSnapshot], b[key as keyof AcpmuxSnapshot])) return false;
   }
-  return true;
+  let bCount = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) bCount += 1;
+  }
+  return aCount === bCount;
 }
 
 /// The composer's view of `snapshot`: its rows cut to `composerRows`, its `connection` (which names

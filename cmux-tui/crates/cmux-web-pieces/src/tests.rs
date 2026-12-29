@@ -1,6 +1,7 @@
 use super::*;
 use base64::Engine as _;
 use ring::signature::{Ed25519KeyPair, KeyPair};
+use serde_json::json;
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -360,4 +361,49 @@ fn an_expired_switch_file_is_refused() {
     );
     assert_eq!(bad["taken"], false, "{bad}");
     assert_eq!(bad["refusal"]["code"], "malformed", "{bad}");
+}
+
+#[test]
+fn piece_of_and_is_key_edge_cases() {
+    for &(piece, _) in PIECES {
+        assert_eq!(piece_of(piece), Some(piece));
+        assert_eq!(piece_of(&format!("{piece}/sub/item")), Some(piece));
+        assert_eq!(piece_of(&format!("{piece}x")), None);
+    }
+    assert_eq!(piece_of(""), None);
+    assert_eq!(piece_of("agent-other"), None);
+    assert_eq!(piece_of("other/pages"), None);
+
+    assert!(is_key(A));
+    assert!(!is_key(&A.to_uppercase()));
+    assert!(!is_key(&A[..63]));
+    assert!(!is_key(&format!("{A}0")));
+}
+
+#[test]
+fn raw_switch_visitor_handles_non_objects_duplicates_and_order() {
+    // Non-object values, bad serve, bad reason, and duplicate keys inside one switch object.
+    let raw_payload = format!(
+        r#"{{"schema":1,"purpose":"{PURPOSE}","channel":"every-merge","serial":9,"published_at":1795340000,"pieces":{{"inspector":42,"webviews-app":{{"serve":"bundled","reason":123}},"agent-activity":{{"serve":"bad","serve":"bundled","reason":"dup-wins","extra":[1,{{"k":true}}]}},"pages/b":{{"serve":"last-good","reason":"from-b"}},"pages/a":{{"serve":"last-good","reason":"from-a"}}}}}}"#
+    );
+    let pair = pair(7);
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let raw_pub: [u8; 32] = pair.public_key().as_ref().try_into().unwrap();
+    let body = json!({
+        "schema": 1,
+        "payload": b64.encode(raw_payload.as_bytes()),
+        "signatures": [{
+            "key_id": cmux_signed_envelope::key_id(&raw_pub),
+            "sig": b64.encode(pair.sign(raw_payload.as_bytes()).as_ref())
+        }]
+    })
+    .to_string();
+    let sw = open(body.as_bytes(), &keys(&pair), "every-merge", 0).unwrap();
+    assert_eq!(
+        sw.pieces["agent-activity"],
+        Switch { serve: Serve::Bundled, reason: "dup-wins".into() }
+    );
+    // Lexicographic BTreeMap order puts "pages/a" before "pages/b", so "from-a" wins.
+    assert_eq!(sw.pieces["pages"], Switch { serve: Serve::LastGood, reason: "from-a".into() });
+    assert_eq!(sw.unknown, vec!["inspector".to_owned(), "webviews-app".to_owned()]);
 }
