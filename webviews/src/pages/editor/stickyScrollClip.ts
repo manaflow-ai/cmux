@@ -180,6 +180,7 @@ export function installStickyScrollClip(hostDom: HTMLElement | null): () => void
       nextOverlay === overlayWidgets
     ) {
       bindStickyWidget();
+      if (stickyHeight > 0 && !isPageHidden(doc)) setScrollObserved(true);
       return;
     }
     setScrollObserved(false);

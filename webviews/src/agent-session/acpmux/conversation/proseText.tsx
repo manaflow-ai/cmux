@@ -222,7 +222,14 @@ export function proseText(text: string, key: string, opts: InlineOptions, preSca
     let index = 0;
     DIRECTIVE_RE.lastIndex = 0;
     for (let match = DIRECTIVE_RE.exec(text); match !== null; match = DIRECTIVE_RE.exec(text)) {
-      if (match.index > at) pushAll(out, proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
+      if (match.index > at) {
+        const savedLastIndex = DIRECTIVE_RE.lastIndex;
+        try {
+          pushAll(out, proseText(text.slice(at, match.index), `${key}-an${index}`, opts));
+        } finally {
+          DIRECTIVE_RE.lastIndex = savedLastIndex;
+        }
+      }
       out.push(<AnnotationRef key={`${key}-ar${index++}`} index={Number(match[1])} id={match[2] || undefined} />);
       at = match.index + match[0].length;
     }

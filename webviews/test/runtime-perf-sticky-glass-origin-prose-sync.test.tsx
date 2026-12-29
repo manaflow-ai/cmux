@@ -624,4 +624,81 @@ describe("PR #2bl parked-tab observers, hot-path allocations, and layout reads",
       await teardownDom(saved, { window: dom.window });
     }
   });
+
+  test("proseText preserves DIRECTIVE_RE cursor across recursive slices containing malformed annotations", () => {
+    const single = proseMod.proseText(`Literal :cmux-annotation{bad} text :cmux-annotation{index="1"} end`, "re1", {});
+    expect(single.length).toBe(3);
+
+    const multi = proseMod.proseText(
+      `foo :cmux-annotation{index="1"} bar :cmux-annotation{bad} baz :cmux-annotation{index="2"} tail`,
+      "re2",
+      {},
+    );
+    expect(multi.length).toBe(5);
+  });
+
+  test("installStickyScrollClip re-attaches scrollObserver after hide -> overlay mutation -> reveal", async () => {
+    const { dom, saved } = setupDom();
+    try {
+      const doc = dom.window.document;
+      let hidden = false;
+      Object.defineProperty(doc, "hidden", { configurable: true, get: () => hidden });
+      Object.defineProperty(doc, "visibilityState", {
+        configurable: true,
+        get: () => (hidden ? "hidden" : "visible"),
+      });
+
+      const host = doc.createElement("div");
+      host.className = "monaco-editor";
+      const guard = doc.createElement("div");
+      guard.className = "overflow-guard";
+      const margin = doc.createElement("div");
+      margin.className = "margin";
+      const scrollable = doc.createElement("div");
+      scrollable.className = "monaco-scrollable-element";
+      const lines = doc.createElement("div");
+      lines.className = "lines-content";
+      lines.style.top = "-20px";
+      const overlays = doc.createElement("div");
+      overlays.className = "overlayWidgets";
+      const sticky = doc.createElement("div");
+      sticky.className = "sticky-widget";
+      sticky.style.height = "36px";
+      sticky.getBoundingClientRect = () => ({ height: 36 }) as DOMRect;
+
+      overlays.appendChild(sticky);
+      scrollable.appendChild(lines);
+      guard.append(margin, scrollable, overlays);
+      host.appendChild(guard);
+      doc.body.appendChild(host);
+
+      const dispose = stickyMod.installStickyScrollClip(host);
+      try {
+        expect(lines.style.clipPath).toBe("inset(56px 0 0 0)");
+
+        // Hide page, trigger overlay mutation so pendingBind = true, then reveal.
+        hidden = true;
+        doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+        const hover = doc.createElement("div");
+        hover.className = "monaco-hover";
+        overlays.appendChild(hover);
+        await Promise.resolve();
+        await Promise.resolve();
+
+        hidden = false;
+        doc.dispatchEvent(new dom.window.Event("visibilitychange"));
+        await Promise.resolve();
+
+        // Subsequent visible scroll must still be observed and update clipPath.
+        lines.style.top = "-60px";
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(lines.style.clipPath).toBe("inset(96px 0 0 0)");
+      } finally {
+        dispose();
+      }
+    } finally {
+      await teardownDom(saved, { window: dom.window });
+    }
+  });
 });
