@@ -9,7 +9,7 @@
 // of the cmux window in a turn that customized the app (issue 73995). Off, nothing draws and the chat
 // never asks acpmux for a frame.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
-import { startVisibleInterval } from "../../../ui/visibleInterval";
+import { isPageHidden, onPageVisibilityChange, startVisibleInterval } from "../../../ui/visibleInterval";
 import {
   useCallback,
   useEffect,
@@ -84,14 +84,27 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
   useLayoutEffect(() => {
     const element = layer.current;
     if (!element) return;
+    const doc = element.ownerDocument;
+    let active = true;
+    let pending = false;
     let lastW = 0;
     let lastH = 0;
-    const initial = element.getBoundingClientRect();
-    if (initial.width > 0 && initial.height > 0) {
-      lastW = initial.width;
-      lastH = initial.height;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = element.getBoundingClientRect();
+      if (initial.width > 0 && initial.height > 0) {
+        lastW = initial.width;
+        lastH = initial.height;
+      }
     }
-    return observeElementResize(element, () => {
+    let observing = false;
+    const stopResize = observeElementResize(element, () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const box = element.getBoundingClientRect();
       if (box.width <= 0 || box.height <= 0) return;
       if (loaded.current && box.width === lastW && box.height === lastH) return;
@@ -99,10 +112,29 @@ function FramesDockWindow({ pane, latest, working, onOpen }: FramesDockProps) {
       lastH = box.height;
       loaded.current = true;
       const next = { width: box.width, height: box.height };
-      return () => {
-        flushSync(() => dispatch({ type: "fit", pane: next }));
+      const apply = () => {
+        if (active) dispatch({ type: "fit", pane: next });
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const box = element.getBoundingClientRect();
+      if (box.width <= 0 || box.height <= 0) return;
+      if (loaded.current && box.width === lastW && box.height === lastH) return;
+      lastW = box.width;
+      lastH = box.height;
+      loaded.current = true;
+      const next = { width: box.width, height: box.height };
+      flushSync(() => dispatch({ type: "fit", pane: next }));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, [hasFrame]);
 
   // A new chat starts from its own frames.

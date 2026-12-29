@@ -116,37 +116,43 @@ export function DiffLines({ lines, tone }: { lines: readonly string[]; tone: (li
       if (node === scroller) break;
     }
     const doc = scroller.ownerDocument;
-    let pending = false;
-    const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
-        pending = false;
-        const next = readMetrics();
-        if (!next || next.height <= 0) return;
-        if (next.margin === lastMargin && next.height === lastHeight) return;
-        lastMargin = next.margin;
-        lastHeight = next.height;
-        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
-        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
-      }
-    }, doc);
+    let active = true;
+    let pending = isPageHidden(doc);
+    let observing = false;
     const stopResize = observeElementsResize(targets, () => {
       if (isPageHidden(doc)) {
         pending = true;
         return;
       }
+      pending = false;
       const next = readMetrics();
       if (!next || next.height <= 0) return;
       if (next.margin === lastMargin && next.height === lastHeight) return;
       lastMargin = next.margin;
       lastHeight = next.height;
-      return () => {
-        flushSync(() => {
-          setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
-          setViewportHeight((previous) => (previous === next.height ? previous : next.height));
-        });
+      const apply = () => {
+        if (!active) return;
+        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = readMetrics();
+      if (!next || next.height <= 0) return;
+      if (next.margin === lastMargin && next.height === lastHeight) return;
+      lastMargin = next.margin;
+      lastHeight = next.height;
+      flushSync(() => {
+        setScrollMargin((previous) => (previous === next.margin ? previous : next.margin));
+        setViewportHeight((previous) => (previous === next.height ? previous : next.height));
+      });
+    }, doc);
     return () => {
+      active = false;
       stopVisibility();
       stopResize();
     };

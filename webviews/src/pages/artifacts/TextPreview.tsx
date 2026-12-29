@@ -17,6 +17,7 @@ import {
 import { watchPress } from "../../ui/pressRelease";
 import { flushSync } from "react-dom";
 import { observeElementResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { copiedTextLines, registerVirtualCopy } from "./virtualCopy";
 
 /** A line's height before the first one is measured (detail text, ~18 px lines). */
@@ -45,17 +46,49 @@ export function TextPreview({ lines, trailingNewline }: { lines: readonly string
   useLayoutEffect(() => {
     const node = scroller.current;
     if (!node) return;
-    let lastHeight = node.clientHeight;
-    if (lastHeight > 0) setViewportHeight((previous) => (previous === lastHeight ? previous : lastHeight));
-    return observeElementResize(node, (entry) => {
+    const doc = node.ownerDocument;
+    let active = true;
+    let pending = false;
+    let lastHeight = 0;
+    if (isPageHidden(doc)) {
+      pending = true;
+    } else {
+      const initial = Math.round(node.clientHeight);
+      if (initial > 0) {
+        lastHeight = initial;
+        setViewportHeight((previous) => (previous === initial ? previous : initial));
+      }
+    }
+    let observing = false;
+    const stopResize = observeElementResize(node, (entry) => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const raw = entry?.contentRect?.height;
       const next = Math.round(raw && raw > 0 ? raw : node.clientHeight);
       if (next <= 0 || next === lastHeight) return;
       lastHeight = next;
-      return () => {
-        flushSync(() => setViewportHeight((previous) => (previous === next ? previous : next)));
+      const apply = () => {
+        if (active) setViewportHeight((previous) => (previous === next ? previous : next));
       };
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !pending || !active) return;
+      pending = false;
+      const next = Math.round(node.clientHeight);
+      if (next <= 0 || next === lastHeight) return;
+      lastHeight = next;
+      flushSync(() => setViewportHeight((previous) => (previous === next ? previous : next)));
+    }, doc);
+    return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
+    };
   }, []);
 
   const [pinned, setPinned] = useState<readonly number[]>(NONE);
