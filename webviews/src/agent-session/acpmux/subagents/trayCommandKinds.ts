@@ -53,7 +53,7 @@ const AT_COMMAND = String.raw`(?:^|[;&|(])\s*(?:(?:timeout\s+\S+|env|time|nice|\
 const atCommand = (tools: string) => new RegExp(`${AT_COMMAND}(?:${tools})`);
 
 // A message to another agent, waiting on its reply.
-const SEND_COMMAND = /\b(?:acpmux|lane-gh)\s+send\b/;
+const SEND_CMD = /\b(?:acpmux|lane-gh)\s+send\b/;
 // A reviewer at work: router-review, a review box, a Codex review, a gh review.
 const REVIEW = atCommand(
   String.raw`router-review\b|sessions\s+new\s+[^;&|]*--review\b|codex\s+(?:exec\s+)?review\b|gh\s+pr\s+review\b`,
@@ -83,13 +83,13 @@ const BUILD = atCommand(
 const WAIT_HINT = /sleep|wait|watch|tail|while|until/;
 const BUILD_HINT = /build|make|cargo|tsc|cmux-ci|ninja|gradle/;
 
-const MAX_KIND_CACHE_ENTRIES = 512;
-const MAX_KIND_CACHE_KEY_LENGTH = 512;
+const COMMAND_KIND_CACHE_MAX = 512;
+const COMMAND_KIND_CACHE_MAX_LEN = 1024;
 const commandKindCache = new Map<string, CommandKind>();
 
 function classifyCommandKind(command: string): CommandKind {
   // A message to another agent, waiting on its reply.
-  if ((command.includes("send") && SEND_COMMAND.test(command)) || acpmuxSend(command)) return "sends";
+  if ((command.includes("send") && SEND_CMD.test(command)) || acpmuxSend(command)) return "sends";
   if (command.includes("review") && REVIEW.test(command)) return "reviews";
   if (WAIT_HINT.test(command) && WAIT.test(command)) return "waits";
   if ((command.includes("test") || command.includes("jest")) && TEST.test(command)) return "tests";
@@ -101,11 +101,11 @@ function classifyCommandKind(command: string): CommandKind {
 /// The kind of work a background command does, from its command line.
 export function commandKind(command: string): CommandKind {
   if (command.length === 0) return "commands";
-  if (command.length <= MAX_KIND_CACHE_KEY_LENGTH) {
+  if (command.length <= COMMAND_KIND_CACHE_MAX_LEN) {
     const cached = commandKindCache.get(command);
     if (cached !== undefined) return cached;
     const kind = classifyCommandKind(command);
-    if (commandKindCache.size >= MAX_KIND_CACHE_ENTRIES) commandKindCache.clear();
+    if (commandKindCache.size >= COMMAND_KIND_CACHE_MAX) commandKindCache.clear();
     commandKindCache.set(command, kind);
     return kind;
   }

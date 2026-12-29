@@ -10,4 +10,8 @@ if [[ "${CHANNEL_RELEASE_TAG:-}" == nightly-next || "${CHANNEL_RELEASE_TAG:-}" =
   fi
 fi
 mkdir -p prepared-app-handoff
-tar -C build-universal/Build/Products/Release -czf prepared-app-handoff/cmux-prepared-app.tar.gz cmux.app
+if command -v pigz >/dev/null 2>&1; then
+  tar -C build-universal/Build/Products/Release -cf - cmux.app | pigz -1 > prepared-app-handoff/cmux-prepared-app.tar.gz
+else
+  tar -C build-universal/Build/Products/Release -cf - cmux.app | gzip -1 > prepared-app-handoff/cmux-prepared-app.tar.gz
+fi

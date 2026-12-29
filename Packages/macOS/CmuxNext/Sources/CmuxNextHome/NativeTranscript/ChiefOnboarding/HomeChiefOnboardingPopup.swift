@@ -85,9 +85,11 @@ final class HomeChiefOnboardingPopup: NSView {
     override func layout() {
         super.layout()
         let h = ceil(label.intrinsicContentSize.height), side = Self.chevronSide * scale
-        label.frame = CGRect(x: Self.leading * scale - 2, y: (bounds.height - h) / 2,
-                             width: max(0, bounds.width - (Self.leading + Self.trailing) * scale + 4), height: h)
-        chevron.frame = CGRect(x: bounds.width - Self.chevronInset * scale - side, y: (bounds.height - side) / 2, width: side, height: side)
+        let labelFrame = CGRect(x: Self.leading * scale - 2, y: (bounds.height - h) / 2,
+                                width: max(0, bounds.width - (Self.leading + Self.trailing) * scale + 4), height: h)
+        if label.frame != labelFrame { label.frame = labelFrame }
+        let chevronFrame = CGRect(x: bounds.width - Self.chevronInset * scale - side, y: (bounds.height - side) / 2, width: side, height: side)
+        if chevron.frame != chevronFrame { chevron.frame = chevronFrame }
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -121,7 +123,14 @@ final class HomeChiefOnboardingPopup: NSView {
     override var focusRingMaskBounds: NSRect { bounds }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: bounds, xRadius: 6 * scale, yRadius: 6 * scale).fill()
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let radius = max(0, min(6 * scale, min(bounds.width, bounds.height) / 2))
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(bounds)
+        }
     }
 
     override func keyDown(with event: NSEvent) {

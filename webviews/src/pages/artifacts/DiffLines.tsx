@@ -25,6 +25,7 @@ import {
   type ReactNode,
 } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import type { DiffHunk, DiffLine } from "./lineDiff";
 import { flushSync } from "react-dom";
 import { watchPress } from "../../ui/pressRelease";
@@ -194,10 +195,12 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
   const repin = useCallback(() => {
     const root = body.current;
     const selection = root?.ownerDocument.getSelection();
-    const ends = [pressed.current];
-    if (selection && selection.rangeCount > 0)
-      ends.push(lineOf(root!, selection.anchorNode), lineOf(root!, selection.focusNode));
-    const next = ends.filter((at, index) => at >= 0 && ends.indexOf(at) === index).sort((a, b) => a - b);
+    const next: number[] = [];
+    insertSortedUnique(next, pressed.current);
+    if (selection && selection.rangeCount > 0) {
+      insertSortedUnique(next, lineOf(root!, selection.anchorNode));
+      insertSortedUnique(next, lineOf(root!, selection.focusNode));
+    }
     setPinned((previous) => (sameLines(previous, next) ? previous : next));
   }, []);
   // A press may end outside the lines (a drag out of them), or where the document never hears its
@@ -240,11 +243,8 @@ export function DiffLines({ model, noNewline }: { model: DiffModel; noNewline: s
     overscan: Math.max(MIN_OVERSCAN, Math.ceil(viewportHeight / (lineHeight.current || LINE_ESTIMATE))),
     rangeExtractor: (range: VirtualRange) => {
       const indexes = defaultRangeExtractor(range);
-      for (const at of pinned)
-        if (at < lines.length && !indexes.includes(at)) {
-          indexes.push(at);
-          indexes.sort((a, b) => a - b);
-        }
+      const max = lines.length - 1;
+      for (let i = 0; i < pinned.length; i += 1) insertSortedUnique(indexes, pinned[i]!, max);
       return indexes;
     },
   });

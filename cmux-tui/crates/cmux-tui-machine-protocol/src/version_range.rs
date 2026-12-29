@@ -47,8 +47,17 @@ impl ProtocolRange {
     /// The range a peer's version list spans, or `None` for an empty list. A legacy peer's
     /// one-entry list is the one-version range.
     pub fn spanning(versions: &[u16]) -> Option<ProtocolRange> {
-        let min = versions.iter().copied().min()?;
-        let max = versions.iter().copied().max()?;
+        let (&first, rest) = versions.split_first()?;
+        let mut min = first;
+        let mut max = first;
+        for &v in rest {
+            if v < min {
+                min = v;
+            }
+            if v > max {
+                max = v;
+            }
+        }
         Some(ProtocolRange { min, max })
     }
 
@@ -139,16 +148,20 @@ impl fmt::Display for VersionIncompatible {
             Some(theirs) => write!(
                 formatter,
                 "{} speaks machine-provider protocol {theirs} and this build {ours}: no version \
-                 in common; {}",
-                self.peer,
-                self.action()
-            ),
+                 in common; ",
+                self.peer
+            )?,
             None => write!(
                 formatter,
-                "{} speaks none of machine-provider protocol {ours}; {}",
-                self.peer,
-                self.action()
-            ),
+                "{} speaks none of machine-provider protocol {ours}; ",
+                self.peer
+            )?,
+        }
+        let this = if self.peer == "cmux" { "this machine provider" } else { "cmux" };
+        match self.update() {
+            UpdateSide::Peer => write!(formatter, "update {}", self.peer),
+            UpdateSide::This => write!(formatter, "update {this}"),
+            UpdateSide::Either => write!(formatter, "update {this} or {}", self.peer),
         }
     }
 }

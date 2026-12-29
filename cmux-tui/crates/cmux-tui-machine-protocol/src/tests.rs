@@ -1059,3 +1059,131 @@ fn a_newer_providers_scope_and_field_kinds_read_as_unsupported() {
     );
     assert_eq!(serde_json::from_value::<ScopeKind>(json!("team")).unwrap(), ScopeKind::Team);
 }
+
+#[test]
+fn ascii_validator_fast_paths_match_reference_over_all_bytes_and_unicode() {
+    fn ref_opaque(v: &str) -> bool {
+        !v.is_empty() && v.len() <= MAX_OPAQUE_ID_BYTES && !v.chars().any(char::is_control)
+    }
+    fn ref_spec(v: &str) -> bool {
+        !v.is_empty()
+            && v.len() <= MAX_EXTERNAL_MACHINE_SPECIFIER_BYTES
+            && v.trim() == v
+            && !v.chars().any(char::is_control)
+    }
+
+    for byte in 0u8..=127 {
+        let ch = byte as char;
+        let single = ch.to_string();
+        let middle = format!("a{ch}b");
+        let lead = format!("{ch}abc");
+        let trail = format!("abc{ch}");
+        for sample in [single, middle, lead, trail] {
+            assert_eq!(validate_opaque(&sample), ref_opaque(&sample), "opaque mismatch {sample:?}");
+            assert_eq!(
+                valid_external_machine_specifier(&sample),
+                ref_spec(&sample),
+                "spec mismatch {sample:?}"
+            );
+        }
+    }
+    for sample in [
+        "",
+        "café-01",
+        "\u{00a0}leading-nbsp",
+        "trailing-nbsp\u{00a0}",
+        "mid\u{0085}ctrl",
+        &"x".repeat(MAX_OPAQUE_ID_BYTES),
+        &"x".repeat(MAX_OPAQUE_ID_BYTES + 1),
+    ] {
+        assert_eq!(
+            validate_opaque(sample),
+            ref_opaque(sample),
+            "opaque unicode mismatch {sample:?}"
+        );
+        assert_eq!(
+            valid_external_machine_specifier(sample),
+            ref_spec(sample),
+            "spec unicode mismatch {sample:?}"
+        );
+    }
+}
+
+#[test]
+fn out_of_order_request_and_event_envelopes_decode_identically() {
+    // Reversed field order ("params" before "method") with complex nested values + unknown metadata
+    let req = RequestEnvelope::new(
+        id("req-42"),
+        ProviderRequest::InvokeAction(InvokeActionParams {
+            action_id: id("act-1"),
+            values: BTreeMap::from([
+                ("name".into(), ActionValue::Text("box".into())),
+                ("count".into(), ActionValue::Integer(-7)),
+                ("flag".into(), ActionValue::Boolean(true)),
+            ]),
+            machine_id: Some(id("m-1")),
+            workspace_id: Some(id("w-1")),
+            mutation_id: id("mut-1"),
+        }),
+    );
+    let canonical = serde_json::to_string(&req).unwrap();
+    let canonical_back: RequestEnvelope = serde_json::from_str(&canonical).unwrap();
+    assert_eq!(canonical_back, req);
+
+    // Build JSON string with "params" BEFORE "method"
+    let params_json = serde_json::to_string(&match &req.request {
+        ProviderRequest::InvokeAction(p) => p,
+        _ => unreachable!(),
+    })
+    .unwrap();
+    let reversed = format!(
+        r#"{{"extra_meta":{{"ignored":[1,2]}},"params":{params_json},"id":"req-42","version":1,"method":"invoke_action","protocol":"cmux.machine-provider"}}"#
+    );
+    let reversed_back: RequestEnvelope = serde_json::from_str(&reversed).unwrap();
+    assert_eq!(reversed_back, req);
+
+    // Out-of-order EventEnvelope ("params" before "event") for both known and unknown events
+    let evt = EventEnvelope::with_delivery(
+        ProviderEvent::Notice(ProviderNotice {
+            level: NoticeLevel::Warning,
+            message: "disk low".into(),
+        }),
+        NoticeDelivery { notice_id: id("n-1"), sequence: 9 },
+    );
+    let evt_reversed = r#"{"params":{"level":"warning","message":"disk low"},"delivery":{"notice_id":"n-1","sequence":9},"version":1,"event":"notice","protocol":"cmux.machine-provider","future":true}"#;
+    let evt_back: EventEnvelope = serde_json::from_str(evt_reversed).unwrap();
+    assert_eq!(evt_back, evt);
+
+    let unknown_reversed = r#"{"params":{"nested":{"a":[1,2,3]}},"event":"brand_new_event","version":1,"protocol":"cmux.machine-provider"}"#;
+    let unknown_back: EventEnvelope = serde_json::from_str(unknown_reversed).unwrap();
+    assert_eq!(unknown_back.event, ProviderEvent::Unknown);
+
+    // Standalone ProviderEvent out-of-order
+    let standalone_rev = r#"{"params":{"revision":11},"event":"snapshot_changed"}"#;
+    assert_eq!(
+        serde_json::from_str::<ProviderEvent>(standalone_rev).unwrap(),
+        ProviderEvent::SnapshotChanged(SnapshotChangedEvent { revision: 11 })
+    );
+    // Known event with bad params in out-of-order form still errors
+    let bad_rev = r#"{"params":{"revision":"oops"},"event":"snapshot_changed"}"#;
+    assert!(serde_json::from_str::<ProviderEvent>(bad_rev).is_err());
+
+    // ActionValue edge cases (escaped String, u64 overflow)
+    assert_eq!(
+        serde_json::from_str::<ActionValue>(r#""line\nbreak""#).unwrap(),
+        ActionValue::Text("line\nbreak".into())
+    );
+    assert!(serde_json::from_str::<ActionValue>("18446744073709551615").is_err());
+    assert!(serde_json::from_str::<ActionValue>("null").is_err());
+
+    // ProviderErrorCode escaped string + invalid code rejection
+    assert_eq!(
+        serde_json::from_str::<ProviderErrorCode>(r#""not\u005ffound""#).unwrap(),
+        ProviderErrorCode::NotFound
+    );
+    assert_eq!(
+        serde_json::from_str::<ProviderErrorCode>(r#""custom\u005fcode""#).unwrap(),
+        ProviderErrorCode::Other("custom_code".into())
+    );
+    assert!(serde_json::from_str::<ProviderErrorCode>(r#""BAD CODE""#).is_err());
+}

@@ -639,7 +639,11 @@ fn open_gap(
         let reached_end = i64::try_from(rows.len())? <= run;
         let count = i64::try_from(rows.len())?.max(1);
         let last = rows.last().map_or(from, |(_, rank)| *rank);
-        let step = if reached_end { RANK_GAP } else { last.saturating_sub(from) / count };
+        let step = if reached_end {
+            RANK_GAP
+        } else {
+            last.saturating_sub(from).checked_div(count).unwrap_or(RANK_GAP)
+        };
         if step < RANK_MIN_GAP && !reached_end {
             run = run.saturating_mul(2);
             continue;
@@ -651,7 +655,9 @@ fn open_gap(
              WHERE install_id = ?1 AND window_id = ?2 AND part = ?3 AND key = ?4",
         )?;
         let mut rank = from;
-        for (key, _) in rows.iter().take(if reached_end { rows.len() } else { rows.len() - 1 }) {
+        for (key, _) in
+            rows.iter().take(if reached_end { rows.len() } else { rows.len().saturating_sub(1) })
+        {
             update.execute(params![install_id, window_id, part, key, rank])?;
             rank = rank.saturating_add(step);
         }
