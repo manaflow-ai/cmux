@@ -5,14 +5,20 @@ import { useSyncExternalStore } from "react";
 
 let opener: (() => void) | undefined;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
 const changed = () => {
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 };
 
 /// Registers `open`; returns the unregister function.
 export function registerHarnessesPage(open: () => void): () => void {
+  const prev = opener;
   opener = open;
-  changed();
+  if (prev !== open) changed();
   return () => {
     if (opener !== open) return;
     opener = undefined;
@@ -28,10 +34,15 @@ export function openHarnessesPage(): boolean {
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
+
+const getSnapshot = (): (() => void) | undefined => (opener ? openHarnessesPage : undefined);
 
 /// `openHarnessesPage` while a pane that can show the page is mounted, else undefined.
 export function useHarnessesPage(): (() => void) | undefined {
-  return useSyncExternalStore(subscribe, () => (opener ? openHarnessesPage : undefined));
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
