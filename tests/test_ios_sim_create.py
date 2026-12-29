@@ -239,14 +239,30 @@ sim_boot_and_wait() {
     echo "transient boot error" >&2
     return 1
   fi
-  sleep 0.3
+  if [[ "$mode" == ok ]]; then
+    : > "$work/boot-started"
+    i=0
+    while [[ ! -f "$work/build-started" ]]; do
+      i=$((i + 1))
+      (( i < 200 )) || { echo "boot barrier timeout" >&2; return 99; }
+      sleep 0.05
+    done
+  fi
   echo "booted" >> "$calls"
 }
 launch_boot_pid=""
 sim_boot_and_wait --set "$sims" "$udid" >"$work/launch-sim-boot.log" 2>&1 &
 launch_boot_pid=$!
-# Simulated build running concurrently with boot.
-sleep 0.3
+# Simulated build running concurrently with boot (deterministic 2-way rendezvous barrier).
+if [[ "$mode" == ok ]]; then
+  : > "$work/build-started"
+  i=0
+  while [[ ! -f "$work/boot-started" ]]; do
+    i=$((i + 1))
+    (( i < 200 )) || { echo "build barrier timeout" >&2; exit 99; }
+    sleep 0.05
+  done
+fi
 if [[ -n "${launch_boot_pid:-}" ]]; then
   launch_boot_rc=0
   wait "$launch_boot_pid" || launch_boot_rc=$?
@@ -261,16 +277,12 @@ fi
 """,
                 encoding="utf-8",
             )
-            t0 = time.monotonic()
             r1 = subprocess.run(["bash", str(harness), str(root / "ok"), "ok"], capture_output=True, text=True)
-            elapsed = time.monotonic() - t0
             self.assertNotEqual(r1.returncode, 0)  # ok dir does not exist yet
             (root / "ok").mkdir()
-            t0 = time.monotonic()
             r1 = subprocess.run(["bash", str(harness), str(root / "ok"), "ok"], capture_output=True, text=True)
-            elapsed = time.monotonic() - t0
             self.assertEqual(r1.returncode, 0, r1.stderr)
-            self.assertLess(elapsed, 0.55, f"boot and build should overlap, took {elapsed:.2f}s")
+            self.assertTrue((root / "ok/boot-started").exists() and (root / "ok/build-started").exists())
             calls_ok = (root / "ok/calls.log").read_text(encoding="utf-8").splitlines()
             self.assertEqual(calls_ok.count(f"boot:--set {root}/ok/sims SIM-1234"), 1)
 
@@ -304,7 +316,15 @@ launch_sim_create_once() {
     : > "$work/failed-create"
     return 1
   fi
-  sleep 0.3
+  if [[ "$mode" == ok ]]; then
+    : > "$work/create-started"
+    i=0
+    while [[ ! -f "$work/build-started" ]]; do
+      i=$((i + 1))
+      (( i < 200 )) || { echo "create barrier timeout" >&2; return 99; }
+      sleep 0.05
+    done
+  fi
   udid="FLEET-SIM-9999"
 }
 sim_boot_and_wait() {
@@ -317,8 +337,16 @@ launch_boot_pid=""
   sim_boot_and_wait --set "$work/sims" "$udid"
 ) >"$work/launch-sim-boot.log" 2>&1 &
 launch_boot_pid=$!
-# Simulated build overlapped with fleet CMUX_CI_SIM_CREATE slim+boot.
-sleep 0.3
+# Simulated build overlapped with fleet CMUX_CI_SIM_CREATE slim+boot (deterministic 2-way barrier).
+if [[ "$mode" == ok ]]; then
+  : > "$work/build-started"
+  i=0
+  while [[ ! -f "$work/create-started" ]]; do
+    i=$((i + 1))
+    (( i < 200 )) || { echo "build barrier timeout" >&2; exit 99; }
+    sleep 0.05
+  done
+fi
 launch_boot_rc=0
 wait "$launch_boot_pid" || launch_boot_rc=$?
 launch_boot_pid=""
@@ -336,12 +364,10 @@ echo "UDID=$udid"
                 encoding="utf-8",
             )
             (root / "ok").mkdir()
-            t0 = time.monotonic()
             r1 = subprocess.run(["bash", str(harness), str(root / "ok"), "ok"], capture_output=True, text=True)
-            elapsed = time.monotonic() - t0
             self.assertEqual(r1.returncode, 0, r1.stderr)
             self.assertIn("UDID=FLEET-SIM-9999", r1.stdout)
-            self.assertLess(elapsed, 0.55, f"fleet sim_create and build should overlap, took {elapsed:.2f}s")
+            self.assertTrue((root / "ok/create-started").exists() and (root / "ok/build-started").exists())
 
             (root / "fallback").mkdir()
             r2 = subprocess.run(["bash", str(harness), str(root / "fallback"), "fail_create"], capture_output=True, text=True)

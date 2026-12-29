@@ -105,6 +105,29 @@ class PickTest(unittest.TestCase):
         self.assertEqual(chosen["commit"], sha(1))
         self.assertEqual(passed, [{"commit": sha(2), "why": "no digest"}])
 
+    def test_phase1_head_hit_skips_all_phase2_commit_store_reads(self):
+        commits = [sha(3), sha(2), sha(1)]
+        digests = {sha(3): dig(3), sha(2): dig(2), sha(1): dig(1)}
+        fetch = Fetcher({nightly(dig(3)): manifest(sha(3), dig(3))})
+        chosen, passed = pointer.pick(commits, digests.get, fetch)
+        self.assertEqual(chosen["commit"], sha(3))
+        self.assertEqual(passed, [])
+        commit_reads = [u for u in fetch.urls if "/builds/commit/" in u]
+        self.assertEqual(commit_reads, [])
+
+    def test_phase2_still_checks_older_commit_matching_newer_unbuilt_digest(self):
+        commits = [sha(4), sha(3), sha(2)]
+        # sha(4) shares dig(2) with older sha(2); sha(3) has a Phase-1 manifest, sha(2) has a Phase-2 build.
+        digests = {sha(4): dig(2), sha(3): dig(3), sha(2): dig(2)}
+        built2 = json.dumps({"commit": sha(2), "bundle_sha256": "f" * 64, "notarized": True}).encode()
+        fetch = Fetcher({
+            nightly(dig(3)): manifest(sha(3), dig(3)),
+            pointer.COMMIT_STORE.format(commit=sha(2)): built2,
+        })
+        chosen, passed = pointer.pick(commits, digests.get, fetch)
+        self.assertEqual((chosen["commit"], chosen["built_commit"], chosen["store"]), (sha(4), sha(2), "commit"))
+        self.assertEqual(passed, [])
+
 
 class MovesTest(unittest.TestCase):
     def test_first_pick_moves(self):

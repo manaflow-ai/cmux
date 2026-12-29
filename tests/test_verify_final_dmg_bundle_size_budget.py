@@ -6,7 +6,6 @@ import os
 import stat
 import subprocess
 import tempfile
-import time
 import unittest
 from pathlib import Path
 
@@ -28,12 +27,14 @@ class VerifyFinalDmgBundleSizeBudgetTest(unittest.TestCase):
             text,
         )
 
-    def _run_harness(self, *, check_rc: int = 0, curl_fail: bool = False, delay_s: float = 0.25):
+    def _run_harness(self, *, check_rc: int = 0, curl_fail: bool = False, require_overlap: bool = False):
         with tempfile.TemporaryDirectory() as tmp:
             td = Path(tmp)
             repo = td / "repo"
             scripts_dir = repo / "scripts/ci/nightly-steps"
             scripts_dir.mkdir(parents=True)
+            barrier_dir = td / "barrier"
+            barrier_dir.mkdir()
             # Copy the real script under test into the fixture tree so relative paths resolve cleanly.
             target_script = scripts_dir / "verify-final-dmg-bundle-size-budget.sh"
             target_script.write_text(SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
@@ -56,14 +57,23 @@ class VerifyFinalDmgBundleSizeBudgetTest(unittest.TestCase):
                 "#!/usr/bin/env python3\nprint('https://example.test/prev.dmg 123456')\n",
             )
 
-            # Stub bundle-size.py with deliberate sleeps per subcommand to prove overlap.
+            # Stub bundle-size.py with a deterministic 5-way rendezvous barrier when require_overlap=True.
+            overlap_cmds = ("summary", "breakdown", "report", "check", "curl")
             _write_exec(
                 repo / "scripts/cmux-next/bundle-size.py",
                 f"""#!/usr/bin/env python3
 import json, sys, time
 from pathlib import Path
 cmd = sys.argv[1]
-time.sleep({delay_s})
+if {require_overlap!r} and cmd in ("summary", "breakdown", "report", "check"):
+    b = Path({str(barrier_dir)!r})
+    (b / cmd).write_text("ready")
+    want = {list(overlap_cmds)!r}
+    deadline = time.monotonic() + 10.0
+    while not all((b / n).exists() for n in want):
+        if time.monotonic() >= deadline:
+            sys.exit(f"overlap barrier timeout in {{cmd}}: {{[p.name for p in b.iterdir()]}}")
+        time.sleep(0.02)
 if cmd == "summary":
     idx = sys.argv.index("--json")
     Path(sys.argv[idx + 1]).write_text(json.dumps({{"over_budget": False}}))
@@ -111,10 +121,21 @@ exit 0
 """,
             )
             curl_exit = 22 if curl_fail else 0
+            curl_barrier = ""
+            if require_overlap:
+                curl_barrier = f"""
+: > "{barrier_dir}/curl"
+i=0
+while [ ! -f "{barrier_dir}/summary" ] || [ ! -f "{barrier_dir}/breakdown" ] || [ ! -f "{barrier_dir}/report" ] || [ ! -f "{barrier_dir}/check" ]; do
+  i=$((i + 1))
+  [ "$i" -lt 200 ] || {{ echo "curl overlap barrier timeout" >&2; exit 99; }}
+  sleep 0.05
+done
+"""
             _write_exec(
                 fake_bin / "curl",
                 f"""#!/usr/bin/env bash
-sleep {delay_s}
+{curl_barrier}
 if [ {curl_exit} -ne 0 ]; then exit {curl_exit}; fi
 prev=""
 for a in "$@"; do
@@ -145,7 +166,6 @@ exit 0
                     "BUNDLE_SIZE_PUBLISHED_FEED": str(td / "appcast.xml"),
                 }
             )
-            t0 = time.monotonic()
             proc = subprocess.run(
                 ["bash", str(target_script)],
                 cwd=repo,
@@ -154,19 +174,16 @@ exit 0
                 text=True,
                 timeout=30,
             )
-            elapsed = time.monotonic() - t0
             return (
                 proc,
-                elapsed,
                 summary.read_text(encoding="utf-8"),
                 hdiutil_log.read_text(encoding="utf-8") if hdiutil_log.exists() else "",
             )
 
     def test_parallel_overlap_and_deterministic_summary(self) -> None:
-        # 8 serial sleeps of 0.25s = 2.0s; overlapped runs in ~0.75-1.1s.
-        proc, elapsed, summary, hdiutil_log = self._run_harness(check_rc=0, curl_fail=False, delay_s=0.25)
+        # 5-way rendezvous barrier proves summary, breakdown, report, check, and prev-DMG curl run concurrently.
+        proc, summary, hdiutil_log = self._run_harness(check_rc=0, curl_fail=False, require_overlap=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
-        self.assertLess(elapsed, 1.65, f"expected parallel overlap (<1.65s), got {elapsed:.2f}s")
         self.assertIn("::notice title=Bundle size::200 MB (+1 MB)", proc.stdout)
         self.assertIn("::notice title=Bundle size breakdown::", proc.stdout)
         self.assertIn("::notice title=Bundle size growers::+1 MB core", proc.stdout)
@@ -177,7 +194,7 @@ exit 0
         self.assertIn("-noverify -noautoopen", hdiutil_log)
 
     def test_check_failure_still_writes_summary_and_propagates_exit_code(self) -> None:
-        proc, _, summary, _ = self._run_harness(check_rc=3, curl_fail=True, delay_s=0.05)
+        proc, summary, _ = self._run_harness(check_rc=3, curl_fail=True, require_overlap=False)
         self.assertEqual(proc.returncode, 3)
         self.assertIn("CHECK OUTPUT", proc.stdout)
         self.assertIn("### Bundle size", summary)

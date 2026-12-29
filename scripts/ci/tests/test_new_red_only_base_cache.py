@@ -75,10 +75,19 @@ def _git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
 class _MockPrismdServer:
     """In-process AF_UNIX HTTP/1.1 mock for prismd /v1/ac/<scope>/<digest64>."""
 
-    def __init__(self, sock_path: Path, *, delay_s: float = 0.0, put_status: int = 201) -> None:
+    def __init__(
+        self,
+        sock_path: Path,
+        *,
+        delay_s: float = 0.0,
+        put_status: int = 201,
+        block_event: threading.Event | None = None,
+    ) -> None:
         self.sock_path = sock_path
         self.delay_s = delay_s
         self.put_status = put_status
+        self.block_event = block_event
+        self.responded = threading.Event()
         self.store: dict[str, bytes] = {}
         self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
         self._stop = threading.Event()
@@ -139,8 +148,11 @@ class _MockPrismdServer:
             body = body[:clen]
             self.requests.append((method, path, headers, body))
 
+            if self.block_event is not None:
+                self.block_event.wait(timeout=5.0)
             if self.delay_s > 0:
                 time.sleep(self.delay_s)
+            self.responded.set()
 
             if method == "GET":
                 if path in self.store:
@@ -787,14 +799,19 @@ class DiskAndPrismdStorageTest(unittest.TestCase):
                 self.assertFalse(base_cache.prism_put(str(sock_path), key, big))
                 self.assertEqual(len([r for r in srv.requests if r[0] == "PUT"]), 1)
 
-            # Slow/hung daemon times out within <0.25s and returns None cleanly.
+            # Blocked/hung daemon times out deterministically without waiting for a server response.
             slow_sock = Path(td) / "slow.sock"
-            with _MockPrismdServer(slow_sock, delay_s=0.6):
-                t0 = time.monotonic()
-                got = base_cache.prism_get(str(slow_sock), key, expected_base_sha=base_sha, timeout=0.15)
-                elapsed = time.monotonic() - t0
-                self.assertIsNone(got)
-                self.assertLess(elapsed, 0.45)
+            unblock = threading.Event()
+            with _MockPrismdServer(slow_sock, block_event=unblock) as slow_srv:
+                try:
+                    got = base_cache.prism_get(str(slow_sock), key, expected_base_sha=base_sha, timeout=0.1)
+                    self.assertIsNone(got)
+                    self.assertFalse(
+                        slow_srv.responded.is_set(),
+                        "prism_get must time out before the blocked server responds",
+                    )
+                finally:
+                    unblock.set()
 
             # Rule #0 Yield-If-Set: explicit empty PRISM_DAEMON_SOCKET disables prismd.
             self.assertIsNone(base_cache.resolve_prism_socket({"PRISM_DAEMON_SOCKET": ""}))
