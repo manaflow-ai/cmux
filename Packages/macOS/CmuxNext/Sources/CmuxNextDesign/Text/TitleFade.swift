@@ -21,6 +21,8 @@ public final class TitleFade {
     public private(set) var isMarqueeActive = false
     /// Re-hover timestamp while a return spring still owns `Self.keyPath`; attached when it finishes.
     private var pendingMarqueeStart: CFTimeInterval?
+    private var isFollowing = false
+    private(set) var appliedMaskLocations: [CGFloat]?
     /// The motion gate of the title's owner (tabs or sidebar): its marquee
     /// and mask fades obey that category's switch.
     public let gate: MotionGate
@@ -39,15 +41,25 @@ public final class TitleFade {
     /// - Parameters:
     ///   - textLayer: The title's text layer.
     ///   - gate: The owner's motion category (`Motion.tabs`, `Motion.sidebar`).
+    private static let maskColors: [CGColor] = {
+        let clear = CGColor(gray: 0, alpha: 0)
+        let opaque = CGColor(gray: 0, alpha: 1)
+        return [clear, opaque, opaque, clear, clear]
+    }()
+    private static let noMaskActions: [String: any CAAction] = [
+        "bounds": NSNull(),
+        "position": NSNull(),
+        "locations": NSNull(),
+        "transform": NSNull(),
+    ]
+
     public init(textLayer: CALayer, gate: MotionGate) {
         self.textLayer = textLayer
         self.gate = gate
         mask.startPoint = CGPoint(x: 0, y: 0.5)
         mask.endPoint = CGPoint(x: 1, y: 0.5)
-        let clear = CGColor(gray: 0, alpha: 0)
-        let opaque = CGColor(gray: 0, alpha: 1)
-        mask.colors = [clear, opaque, opaque, clear, clear]
-        mask.actions = ["bounds": NSNull(), "position": NSNull(), "locations": NSNull(), "transform": NSNull()]
+        mask.colors = Self.maskColors
+        mask.actions = Self.noMaskActions
     }
 
     /// Lays out the title. `frame` is its rest frame in the superlayer: the
@@ -60,7 +72,7 @@ public final class TitleFade {
         self.geometry = geometry
         var rest = frame
         rest.size.width = geometry.layerWidth(marquee: isMarqueeActive)
-        textLayer.frame = rest
+        if textLayer.frame != rest { textLayer.frame = rest }
         guard geometry.isTruncated else {
             // A scrolled title springs back from where it is, as a pointer leaving does
             // (`stopMarquee`); only a layout that does not animate snaps it home.
@@ -72,12 +84,15 @@ public final class TitleFade {
             // layout does not animate while the slide still runs).
             let returning = textLayer.animation(forKey: Self.keyPath) != nil
             guard animated || returning, textLayer.mask === mask else {
-                textLayer.mask = nil
+                if textLayer.mask != nil { textLayer.mask = nil }
+                appliedMaskLocations = nil
                 return
             }
             let (x, width) = geometry.maskFrame
-            mask.frame = CGRect(x: x, y: 0, width: width, height: frame.height)
+            let nextMaskFrame = CGRect(x: x, y: 0, width: width, height: frame.height)
+            if mask.frame != nextMaskFrame { mask.frame = nextMaskFrame }
             let open = [0, geometry.leadingPadding / max(1, width), 1, 1, 1].map { NSNumber(value: Double($0)) }
+            appliedMaskLocations = nil
             if !animated {
                 // A later layout of the same slide finds the stops open, or easing open, already.
                 guard mask.locations != open else { return }
@@ -100,17 +115,23 @@ public final class TitleFade {
             return
         }
         let (x, width) = geometry.maskFrame
-        mask.frame = CGRect(x: x, y: 0, width: width, height: frame.height)
+        let nextMaskFrame = CGRect(x: x, y: 0, width: width, height: frame.height)
+        if mask.frame != nextMaskFrame { mask.frame = nextMaskFrame }
         let wasMasked = textLayer.mask === mask
-        textLayer.mask = mask
-        let locations = geometry.maskLocations.map { NSNumber(value: Double($0)) }
-        if animated, (mask.locations ?? []) != locations {
-            // A title that was not clipped starts fully visible.
-            let from: [NSNumber]? = wasMasked ? nil : [0, locations[1], 1, 1, 1]
-            gate.set(mask, "locations", to: locations, fade: .hover, from: from)
-        } else if !animated {
+        if !wasMasked { textLayer.mask = mask }
+        let rawLocations = geometry.maskLocations
+        if animated {
+            let locations = rawLocations.map { NSNumber(value: Double($0)) }
+            if (mask.locations ?? []) != locations {
+                // A title that was not clipped starts fully visible.
+                let from: [NSNumber]? = wasMasked ? nil : [0, locations[1], 1, 1, 1]
+                appliedMaskLocations = nil
+                gate.set(mask, "locations", to: locations, fade: .hover, from: from)
+            }
+        } else if appliedMaskLocations != rawLocations || mask.locations == nil || mask.animation(forKey: "locations") != nil {
             mask.removeAnimation(forKey: "locations")
-            mask.locations = locations
+            mask.locations = rawLocations.map { NSNumber(value: Double($0)) }
+            appliedMaskLocations = rawLocations
         }
         if isMarqueeActive, previous?.marqueeTravel != geometry.marqueeTravel {
             // The clip changed under a running pass: start over from rest.
@@ -159,11 +180,15 @@ public final class TitleFade {
             return stops.map { NSNumber(value: Double($0)) }
         }
         geometry = target.geometry
-        textLayer.frame = CGRect(x: target.frame.minX, y: target.frame.minY, width: width, height: height)
-        mask.frame = maskFrame(target.geometry)
+        isFollowing = true
+        appliedMaskLocations = nil
+        let targetFrame = CGRect(x: target.frame.minX, y: target.frame.minY, width: width, height: height)
+        if textLayer.frame != targetFrame { textLayer.frame = targetFrame }
+        let targetMaskFrame = maskFrame(target.geometry)
+        if mask.frame != targetMaskFrame { mask.frame = targetMaskFrame }
         mask.removeAnimation(forKey: "locations")
         mask.locations = locations(target.geometry)
-        textLayer.mask = mask
+        if textLayer.mask !== mask { textLayer.mask = mask }
         let positions = filled.map { CGPoint(x: $0.frame.minX + width / 2, y: $0.frame.midY) }
         let masks = filled.map { maskFrame($0.geometry) }
         let stops = filled.map { locations($0.geometry) }
@@ -179,9 +204,10 @@ public final class TitleFade {
 
     /// Ends a `follow` path (its keyframes come off; the model is the target already).
     public func stopFollowing() {
-        for layer in [textLayer, mask] as [CALayer] {
-            for key in layer.animationKeys() ?? [] where key.hasPrefix(Self.followKey) { layer.removeAnimation(forKey: key) }
-        }
+        guard isFollowing else { return }
+        isFollowing = false
+        for key in textLayer.animationKeys() ?? [] where key.hasPrefix(Self.followKey) { textLayer.removeAnimation(forKey: key) }
+        for key in mask.animationKeys() ?? [] where key.hasPrefix(Self.followKey) { mask.removeAnimation(forKey: key) }
     }
 
     /// Starts one marquee pass after the hover delay. Returns false when
@@ -288,6 +314,7 @@ public final class TitleFade {
         guard geometry?.isTruncated == false, textLayer.mask === mask,
               textLayer.animation(forKey: Self.keyPath) == nil, mask.animation(forKey: "locations") == nil else { return }
         textLayer.mask = nil
+        appliedMaskLocations = nil
     }
 
     private func restoreWidth() {

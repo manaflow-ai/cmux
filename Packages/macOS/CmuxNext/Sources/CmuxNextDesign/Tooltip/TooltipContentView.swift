@@ -8,10 +8,30 @@ import CmuxNextDesignTokens
 /// page's tooltip shown past its window's edge) both draw it, so the two never differ.
 @MainActor
 final class TooltipContentView: NSView {
+    struct TextSizeKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
+    struct LayoutKey: Equatable {
+        let width: CGFloat
+        let height: CGFloat
+        let text: String
+        let shortcut: String?
+        let font: NSFont?
+        let keycapFont: NSFont?
+        let userScale: CGFloat
+        let backingScale: CGFloat
+    }
+
     let text = ChromeLabel(labelWithString: "")
     /// The keycap of the shortcut; nil while there is none.
     private(set) var keycap: CmuxDialogKeycapView?
     private var shortcut: String?
+    private(set) var cachedTextSize: (key: TextSizeKey, size: NSSize)?
+    private(set) var cachedKeycapSize: (key: TextSizeKey, size: NSSize)?
+    private(set) var cachedLayoutKey: LayoutKey?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -40,11 +60,17 @@ final class TooltipContentView: NSView {
 
     /// Shows `value`'s first line and, when it is not empty, `shortcut`'s keys on a keycap.
     func set(text value: String, shortcut: String?) {
-        text.font = Self.font
-        text.stringValue = Self.firstLine(value)
+        let nextFont = Self.font
+        let nextLine = Self.firstLine(value)
         let keys = shortcut?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = keys?.isEmpty == false ? keys : nil
-        if next != self.shortcut || (next != nil && keycap == nil) {
+        let keycapChanged = next != self.shortcut || (next != nil && keycap == nil)
+        let textChanged = text.font != nextFont || text.stringValue != nextLine
+        guard textChanged || keycapChanged else { return }
+        if text.font != nextFont { text.font = nextFont }
+        if text.stringValue != nextLine { text.stringValue = nextLine }
+        if textChanged { cachedTextSize = nil }
+        if keycapChanged {
             keycap?.removeFromSuperview()
             keycap = next.map { keys in
                 let made = CmuxDialogKeycapView(keys.keycapText, style: .plainGlyph)
@@ -53,14 +79,24 @@ final class TooltipContentView: NSView {
                 return made
             }
             self.shortcut = next
+            cachedKeycapSize = nil
         }
+        cachedLayoutKey = nil
         needsLayout = true
     }
 
     /// Colors the text (`ink`) and the shortcut's keys (`hint`).
     func paint(ink: NSColor, hint: NSColor) {
-        text.textColor = ink
+        if text.textColor != ink { text.textColor = ink }
         keycap?.paint(ink: ink, glyph: hint)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedTextSize = nil
+        cachedKeycapSize = nil
+        cachedLayoutKey = nil
+        needsLayout = true
     }
 
     /// The first line of `value`, trimmed: a tooltip is one line, so a second never shows.
@@ -68,11 +104,23 @@ final class TooltipContentView: NSView {
         value.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
     }
 
+    private func currentTextSize() -> NSSize {
+        let key = TextSizeKey(text: text.stringValue, font: text.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedTextSize, cached.key == key { return cached.size }
+        let size = text.naturalSize
+        cachedTextSize = (key, size)
+        return size
+    }
+
     /// The keys' size (their glyphs' natural size), zero without them.
     private var keycapSize: NSSize {
         guard let keycap else { return .zero }
+        let key = TextSizeKey(text: keycap.label.stringValue, font: keycap.label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedKeycapSize, cached.key == key { return cached.size }
         let natural = keycap.label.naturalSize
-        return NSSize(width: ceil(natural.width), height: ceil(natural.height))
+        let size = NSSize(width: ceil(natural.width), height: ceil(natural.height))
+        cachedKeycapSize = (key, size)
+        return size
     }
 
     /// The surface's size for the current text: as narrow as its one line, at most `maxWidth` wide (David Beyer,
@@ -85,7 +133,7 @@ final class TooltipContentView: NSView {
         // With keys, they end at the inline padding, and the gap sits between them and the text.
         let trailing = keycap == nil ? padInline : padInline + key.width + TooltipMetrics.keycapGap * scale
         // The label's natural frame holds its line padding each side of the glyphs; the surface counts the glyphs.
-        let natural = text.naturalSize
+        let natural = currentTextSize()
         let glyphs = min(natural.width - LabelText.padding * 2, max(1, maxWidth - padInline - trailing))
         // One line is one height, keys or not.
         let line = max(natural.height, TooltipMetrics.lineHeight * scale)
@@ -95,12 +143,24 @@ final class TooltipContentView: NSView {
     override func layout() {
         super.layout()
         let scale = Self.scale
+        let key = LayoutKey(
+            width: bounds.width,
+            height: bounds.height,
+            text: text.stringValue,
+            shortcut: shortcut,
+            font: text.font,
+            keycapFont: keycap?.label.font,
+            userScale: scale,
+            backingScale: window?.backingScaleFactor ?? 2
+        )
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
         let padInline = TooltipMetrics.paddingInline * scale
-        let key = keycapSize
-        let trailing = keycap == nil ? padInline : padInline + key.width + TooltipMetrics.keycapGap * scale
+        let keySize = keycapSize
+        let trailing = keycap == nil ? padInline : padInline + keySize.width + TooltipMetrics.keycapGap * scale
         // The label's frame: its line plus its own line padding (LabelText.padding) each side of the glyphs, cut to
         // the room before the keycap (its text then ends in an ellipsis).
-        let natural = text.naturalSize
+        let natural = currentTextSize()
         let textSize = NSSize(width: min(natural.width, max(1, bounds.width - padInline - trailing) + LabelText.padding * 2),
                               height: natural.height)
         // The text sits in the middle of the surface, centred on the keycap.
@@ -109,14 +169,16 @@ final class TooltipContentView: NSView {
         // The frame starts the label's padding early, so its glyphs (not its frame) start at the inline padding
         // and end where fittingSurfaceSize measured them, the keycap gap before the keycap. The width is not rounded
         // up: the origin is whole, so the glyphs stay sharp, and a rounded width would reach past the gap.
-        text.frame = NSRect(x: padInline - LabelText.padding, y: textY, width: textSize.width, height: ceil(textSize.height))
+        let nextTextFrame = NSRect(x: padInline - LabelText.padding, y: textY, width: textSize.width, height: ceil(textSize.height))
+        if text.frame != nextTextFrame { text.frame = nextTextFrame }
         if let keycap {
             // Centred on the line, as a menu's shortcut is: the label's own line height (the font's, in whole points),
             // not the nominal ``TooltipMetrics/lineHeight``, from the text's unrounded place, so an odd line (15 pt
             // at 12 pt) does not round the text and then the keycap down a point each.
-            let y = (middleY + (textSize.height - key.height) / 2).rounded()
-            keycap.frame = NSRect(x: bounds.width - padInline - key.width, y: y,
-                                  width: key.width, height: key.height)
+            let y = (middleY + (textSize.height - keySize.height) / 2).rounded()
+            let nextKeycapFrame = NSRect(x: bounds.width - padInline - keySize.width, y: y,
+                                         width: keySize.width, height: keySize.height)
+            if keycap.frame != nextKeycapFrame { keycap.frame = nextKeycapFrame }
         }
     }
 }
