@@ -92,13 +92,21 @@ def launch_values(socket: str, state: Path, config: Path, credentials: Path | No
     return values
 
 
-def launch_app(app, values, env, cli_env):
-    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
-    socket names this exact bundle, within 90 seconds."""
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_command(app, values):
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
     command = ["/usr/bin/open", "-W", "-g", "-n"]
     for key, value in values.items():
         command += ["--env", f"{key}={value}"]
-    command += [str(app), "--args", "--cloud-backend", "prod"]
+    return command + [str(app), "--args", "--cloud-backend", "prod", *SELF_UPDATE_OFF_ARGS]
+
+
+def launch_app(app, values, env, cli_env):
+    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
+    socket names this exact bundle, within 90 seconds."""
+    command = launch_command(app, values)
     launcher = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cli = str(app / "Contents/Resources/bin/cmux")
     deadline = time.monotonic() + 90

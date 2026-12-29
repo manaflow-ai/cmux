@@ -633,6 +633,32 @@ def _prism_verify_cache_key(repo, item, before, root_commit=None, dirty_paths=No
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _prism_swift_syntax_cache_key(item, swift_before, toolchain):
+    """Content-addressed Prism AC key for `swift-syntax` (works on clean or dirty edits)."""
+    name, _, _, argv = item
+    if name != "swift-syntax" or not swift_before:
+        return None
+    if not toolchain or toolchain == "Swift (version probe unavailable)":
+        return None
+    inputs = []
+    for entry in swift_before:
+        rel = entry.get("path")
+        sha = entry.get("sha256")
+        if not isinstance(rel, str) or not isinstance(sha, str) or not sha:
+            return None
+        inputs.append([rel, sha])
+    inputs.sort()
+    key_doc = {
+        "schema": _PRISM_VERIFY_AC_SCHEMA,
+        "id": "swift-syntax",
+        "argv": list(argv),
+        "toolchain": toolchain,
+        "swift_inputs": inputs,
+    }
+    encoded = json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 def _prism_ac_has_batch(sock_path, digests, *, timeout_s=None):
     """Batch-check candidate AC digests over local prismd AF_UNIX POST /v1/ac/has.
 
@@ -973,10 +999,16 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
     prism_keys = {}
     if prism_active:
         for item in items:
-            if item[0] != "swift-syntax":
+            if item[0] == "swift-syntax":
+                ck = (
+                    _prism_swift_syntax_cache_key(item, swift_before, result["environment"]["toolchain"])
+                    if (paths and compiler is not None)
+                    else None
+                )
+            else:
                 ck = _prism_verify_cache_key(repo, item, before, dirty_paths=prism_dirty_paths)
-                if ck:
-                    prism_keys[item[0]] = ck
+            if ck:
+                prism_keys[item[0]] = ck
     prismd_present = None
     https_present = None
     if len(prism_keys) > 1:
@@ -1017,15 +1049,26 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                     cached = _prism_https_ac_get(prism_https, cache_key)
                     if cached is not None:
                         cache_source = "prism-https"
-                script_p = repo / item[3][1]
-                cur_script_sha = receipt.digest(script_p.read_bytes()) if script_p.is_file() else None
-                if (
-                    cached is not None
-                    and cached.get("status") == "passed"
-                    and cached.get("id") == item[0]
-                    and cached.get("argv") == list(item[3])
-                    and cached.get("script_sha256") == cur_script_sha
-                ):
+                if item[0] == "swift-syntax":
+                    cur_script_sha = None
+                    cache_match = (
+                        cached is not None
+                        and cached.get("status") == "passed"
+                        and cached.get("id") == "swift-syntax"
+                        and cached.get("argv") == list(item[3])
+                        and cached.get("toolchain") == result["environment"]["toolchain"]
+                    )
+                else:
+                    script_p = repo / item[3][1]
+                    cur_script_sha = receipt.digest(script_p.read_bytes()) if script_p.is_file() else None
+                    cache_match = (
+                        cached is not None
+                        and cached.get("status") == "passed"
+                        and cached.get("id") == item[0]
+                        and cached.get("argv") == list(item[3])
+                        and cached.get("script_sha256") == cur_script_sha
+                    )
+                if cache_match:
                     execution = {
                         "id": item[0],
                         "phase": item[1],
@@ -1212,6 +1255,7 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
         and result["source"]["after"]["commit"] is not None
         and "source_drift_observed" not in qualifications
         and "affected_input_drift_observed" not in qualifications
+        and "selected_swift_source_drift_observed" not in qualifications
     )
     if can_cache_verdicts and prism_active and prism_pending_writes:
         for cache_key, ex in prism_pending_writes:
@@ -1224,6 +1268,8 @@ def run(repo, selected, timeout, stream=sys.stdout, swift_files=None, swift_chan
                 "output_sha256": ex.get("output_sha256"),
                 "tests": ex.get("tests"),
             }
+            if ex["id"] == "swift-syntax":
+                verdict_payload["toolchain"] = result["environment"]["toolchain"]
             if prism_sock:
                 _prism_ac_put(prism_sock, cache_key, verdict_payload)
             if prism_https is not None and not prism_https.get("read_only"):
