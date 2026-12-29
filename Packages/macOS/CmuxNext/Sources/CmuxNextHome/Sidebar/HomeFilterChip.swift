@@ -38,9 +38,17 @@ final class HomeFilterChip: ClickableButton {
         let backgroundColor: CGColor
     }
 
+    private struct IntrinsicSizeKey: Equatable {
+        let metrics: HomeSidebarHeaderMetrics
+        let font: NSFont?
+        let title: String
+        let attributedTitleLength: Int
+    }
+
     /// The chip's words ("Unread"): the drawn title is them and the xmark.
     let label: String
     private var cachedTitleKey: TitleCacheKey?
+    private var cachedIntrinsicKey: IntrinsicSizeKey?
     private(set) var appliedTintState: AppliedTintState?
     private(set) var cachedIntrinsicSize: NSSize?
     var resolveXmarkSymbol: @MainActor (CGFloat, NSColor) -> NSImage? = { pointSize, accent in
@@ -66,6 +74,8 @@ final class HomeFilterChip: ClickableButton {
     /// The text at ``metrics``, then the tint (and the xmark) over the new font.
     private func applyMetrics() {
         font = Typography.system(size: metrics.chipFontSize, weight: TypeScale.emphasis)
+        cachedIntrinsicKey = nil
+        cachedIntrinsicSize = nil
         invalidateIntrinsicContentSize()
         applyTint()
     }
@@ -95,15 +105,12 @@ final class HomeFilterChip: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    override func invalidateIntrinsicContentSize() {
-        cachedIntrinsicSize = nil
-        super.invalidateIntrinsicContentSize()
-    }
-
     override var intrinsicContentSize: NSSize {
-        if let cachedIntrinsicSize { return cachedIntrinsicSize }
+        let key = IntrinsicSizeKey(metrics: metrics, font: font, title: title, attributedTitleLength: attributedTitle.length)
+        if cachedIntrinsicKey == key, let cachedIntrinsicSize { return cachedIntrinsicSize }
         let size = super.intrinsicContentSize
         let computed = NSSize(width: (size.width + 2 * metrics.chipPadding).rounded(.up), height: metrics.chipHeight)
+        cachedIntrinsicKey = key
         cachedIntrinsicSize = computed
         return computed
     }
@@ -137,6 +144,7 @@ final class HomeFilterChip: ClickableButton {
         if text.length > 0 { text.addAttribute(.kern, value: Self.xmarkKern, range: NSRange(location: text.length - 1, length: 1)) }
         let mark = xmark(resolvedColor ?? accent, font: font)
         text.append(mark.string)
+        cachedIntrinsicKey = nil
         cachedIntrinsicSize = nil
         attributedTitle = text
         cachedTitleKey = mark.resolved ? key : nil
