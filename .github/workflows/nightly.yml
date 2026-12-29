@@ -522,7 +522,7 @@ jobs:
         env:
           POOL: ${{ steps.decide-spare-token-pool.outputs.token }}
           MINT: ${{ steps.decide-spare-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: &emit-token echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Decide whether a nightly build is needed
         id: decide
         uses: &a-github-script actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -1273,7 +1273,7 @@ jobs:
         env:
           POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
           MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Mint the Intel RC xl-pick token
         id: rc-route-token
         if: startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && contains(needs.decide.outputs.compile_archs, 'x86_64') && vars.GLAEDA_ROUTE_APP_ID != ''
@@ -1391,7 +1391,7 @@ jobs:
         env:
           POOL: ${{ steps.resume-read-token-pool.outputs.token }}
           MINT: ${{ steps.resume-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Restore the original unsigned nightly inputs
         if: inputs.nightly_next_unsigned_run != ''
         id: resume
@@ -1903,7 +1903,7 @@ jobs:
         env:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
 
       - name: Build nightly app (Release)
         if: *same-if-1
@@ -2455,7 +2455,7 @@ jobs:
         env:
           POOL: ${{ steps.choose-read-token-pool.outputs.token }}
           MINT: ${{ steps.choose-read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Choose the build commit
         id: build
         env:
@@ -2599,7 +2599,7 @@ jobs:
   check-nightly-webviews:
     name: nightly webview checks
     needs: [decide, resolve-nightly-cmux-tui-client]
-    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.decide.outputs.one_job != 'true'
+    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.one_job != 'true'
     runs-on: &nightly-own-linux-runner ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux-nightly' }}
     timeout-minutes: 20
     permissions:
@@ -2636,13 +2636,13 @@ jobs:
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ failure() && steps.checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
+        run: &fixit-signal python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
 
   # Why: jobs/check-nightly-app-store-shelf.md
   check-nightly-app-store-shelf:
     name: nightly App Store shelf
     needs: [decide, resolve-nightly-cmux-tui-client]
-    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != ''
+    if: needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha != '' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'
     runs-on: &nightly-jit-runs-on ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}
     timeout-minutes: 45
     permissions:
@@ -2650,6 +2650,8 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
+      CARGO_PROFILE_DEV_OPT_LEVEL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
     outputs:
       sha: ${{ steps.shelf.outcome == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
@@ -2784,7 +2786,7 @@ jobs:
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
+        run: *fixit-signal
       - name: Note the red webview checks as a stale part
         if: ${{ !cancelled() && steps.checks.outcome == 'failure' && vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: bash scripts/ci/nightly-steps/stale-part.sh webview-checks "the webview checks failed on ${{ needs.decide.outputs.head_sha }}; the nightly publishes anyway"
@@ -6074,7 +6076,7 @@ jobs:
         env:
           POOL: ${{ steps.pick-spare-token-pool.outputs.token }}
           MINT: ${{ steps.pick-spare-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+        run: *emit-token
       - name: Mint a live runner read token for the pick (pick-live-runners-token)
         id: pick-live-runners-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next'
@@ -6193,7 +6195,7 @@ jobs:
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
-        run: python3 -I scripts/ci/oops/fixit_handoff.py signal >> "$GITHUB_OUTPUT"
+        run: *fixit-signal
       - *lint-report
   # Why: jobs/nightly-next-one.md
   nightly-next-one:
@@ -6334,7 +6336,7 @@ jobs:
       - name: Refuse stray processes before the source adoption
         id: adopt-source-fence
         if: needs.admit-nightly-next-source.result == 'success'
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: &refuse-stray python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
       - name: Adopt the Nightly build source reservation
         id: adopt-source
         if: steps.adopt-source-fence.outcome == 'success'
@@ -6618,7 +6620,7 @@ jobs:
         run: s=scripts/ci/nightly-steps/install-create-dmg.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; [ -f "$s" ] || s=".publish-tooling/${s#*/}"; bash -e "$s"
       - name: Refuse stray processes before secrets
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - name: Fetch the published Chromium framework
         if: ${{ !env.LEFT_SLOT }}
         run: bash scripts/ci/nightly-steps/sign-fetch-published-chromium.sh start "$RUNNER_TEMP/cef-reuse"
@@ -6848,7 +6850,7 @@ jobs:
             || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$RUNNER_TEMP/nightly-helper-builds" size-budget
       - name: Refuse stray processes before the Sparkle key
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - *x71
       - name: Put this build's appcast and deltas beside the final DMG
         if: ${{ !env.LEFT_SLOT }}
@@ -6875,7 +6877,7 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" source
       - name: Refuse stray processes before secrets (publication)
         if: ${{ !env.LEFT_SLOT }}
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - *gh-app-token-write
       - *gh-app-install-tooling
       - *x80
@@ -7016,7 +7018,7 @@ jobs:
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - name: Build, sign, notarize and upload the pre-warming .pkg
         id: one-pkg
         if: "steps.one-pkg-fence.outcome == 'success'"
@@ -7690,7 +7692,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-next-deltas-handoff
       - name: Refuse stray processes before secrets (deltas)
         id: deltas-stray
-        run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+        run: *refuse-stray
       - name: Build the nightly-next deltas after the feed
         id: deltas-build
         timeout-minutes: 20
