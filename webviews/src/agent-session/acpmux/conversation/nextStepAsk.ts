@@ -129,9 +129,13 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
   let options: NextStepOption[];
   let last = at;
   if (items.length) {
-    if (items.length < 2 || items.length > MAX_OPTIONS || items.some((item) => !item || item.length > MAX_LABEL))
-      return undefined;
-    options = items.map((label) => ({ label }));
+    if (items.length < 2 || items.length > MAX_OPTIONS) return undefined;
+    options = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const label = items[i]!;
+      if (!label || label.length > MAX_LABEL) return undefined;
+      options.push({ label });
+    }
     last = stop - 1;
   } else if (YES_NO.test(asked)) {
     // Claude desktop's pair (Leo's reference): Yes, and Not now. The reply goes to the agent in
@@ -142,9 +146,16 @@ export function nextStepAsk(text: string | undefined): NextStepAsk | undefined {
     ];
   } else return undefined;
   // One blank line stays where the ask's lines were between two paragraphs.
-  const after = lines.slice(last + 1);
-  if (at > 0 && lines[at - 1]!.trim() === "" && after[0]?.trim() === "") after.shift();
-  const rest = [...lines.slice(0, at), ...after].join("\n").replace(TRAILING_WS_RE, "");
+  let afterStart = last + 1;
+  if (at > 0 && lines[at - 1]!.trim() === "" && afterStart < lines.length && lines[afterStart]!.trim() === "") {
+    afterStart += 1;
+  }
+  let joined = "";
+  for (let i = 0; i < at; i += 1) joined = i === 0 ? lines[i]! : `${joined}\n${lines[i]!}`;
+  for (let i = afterStart; i < lines.length; i += 1) {
+    joined = i === afterStart && at === 0 ? lines[i]! : `${joined}\n${lines[i]!}`;
+  }
+  const rest = joined.replace(TRAILING_WS_RE, "");
   return { tag, question, ...(detail && { detail }), options, rest };
 }
 
@@ -180,10 +191,17 @@ const QUOTE_PREFIX_RE = /^\s{0,3}>/;
 
 function unquoted(reply: string): string {
   if (!QUOTE_PREFIX_RE.test(reply)) return reply;
-  const lines = reply.split("\n");
-  let end = 0;
-  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) end += 1;
-  return lines.slice(end).join("\n").trim();
+  let pos = 0;
+  const len = reply.length;
+  while (pos < len) {
+    const nl = reply.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = reply.slice(pos, lineEnd);
+    if (!QUOTE_PREFIX_RE.test(line)) return reply.slice(pos).trim();
+    if (nl < 0) return "";
+    pos = nl + 1;
+  }
+  return "";
 }
 
 /// A reply's words for `question`: without its quote of the ask (`answerOf`), else without any
@@ -237,22 +255,29 @@ export function answerPrompt(question: string, answer: string, asker?: string): 
 /// whoever the quote names as asking. A prompt that quotes nothing, or something else, is itself.
 export function answerOf(question: string, reply: string): string {
   if (!question || !QUOTE_PREFIX_RE.test(reply)) return reply;
-  const lines = reply.split("\n");
-  let end = 0;
+  let pos = 0;
+  const len = reply.length;
   let quoted = "";
-  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) {
-    const stripped = lines[end]!.replace(QUOTE_STRIP_RE, "");
-    quoted = end === 0 ? stripped : `${quoted}\n${stripped}`;
-    end += 1;
+  let quoteLines = 0;
+  let bodyStart = len;
+  while (pos < len) {
+    const nl = reply.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = reply.slice(pos, lineEnd);
+    if (!QUOTE_PREFIX_RE.test(line)) {
+      bodyStart = pos;
+      break;
+    }
+    const stripped = line.replace(QUOTE_STRIP_RE, "");
+    quoted = quoteLines === 0 ? stripped : `${quoted}\n${stripped}`;
+    quoteLines += 1;
+    if (nl < 0) break;
+    pos = nl + 1;
   }
   quoted = quoted.trim();
   const asked = question.trim();
   if (quoted !== asked && !quoted.endsWith(`: ${asked}`)) return reply;
-  let rest = "";
-  for (let i = end; i < lines.length; i += 1) {
-    rest = i === end ? lines[i]! : `${rest}\n${lines[i]!}`;
-  }
-  return rest.trim();
+  return bodyStart >= len ? "" : reply.slice(bodyStart).trim();
 }
 
 /// What a one-line preview of a prompt shows when the prompt answers an ask (`answerPrompt`: the
@@ -264,19 +289,24 @@ export function answerOf(question: string, reply: string): string {
 /// The full bubble keeps the whole text (it renders the quote as a blockquote, PromptText.tsx).
 export function answerPreview(text: string): { answer: string; question: string } | undefined {
   if (!QUOTE_PREFIX_RE.test(text)) return undefined;
-  const lines = text.split("\n");
-  let end = 0;
+  let pos = 0;
+  const len = text.length;
   let question = "";
-  while (end < lines.length && QUOTE_PREFIX_RE.test(lines[end]!)) {
-    const part = lines[end]!.replace(QUOTE_STRIP_RE, "").trim();
+  let bodyStart = len;
+  while (pos < len) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 ? len : nl;
+    const line = text.slice(pos, lineEnd);
+    if (!QUOTE_PREFIX_RE.test(line)) {
+      bodyStart = pos;
+      break;
+    }
+    const part = line.replace(QUOTE_STRIP_RE, "").trim();
     if (part) question = question ? `${question} ${part}` : part;
-    end += 1;
+    if (nl < 0) break;
+    pos = nl + 1;
   }
-  let answer = "";
-  for (let i = end; i < lines.length; i += 1) {
-    answer = i === end ? lines[i]! : `${answer}\n${lines[i]!}`;
-  }
-  answer = answer.trim();
+  const answer = bodyStart >= len ? "" : text.slice(bodyStart).trim();
   return answer && question ? { answer, question } : undefined;
 }
 

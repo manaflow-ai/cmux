@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { observeElementResize, observeElementsResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { SIDE_PANEL, paneRoom, type PaneRoom } from "./sessionInfoModel";
 
 /// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
@@ -40,9 +41,11 @@ export function useDockHeight(shell: HTMLElement | null | undefined, on: boolean
       };
       return observing ? () => flushSync(commit) : commit;
     };
+    const doc = shell.ownerDocument;
     const stops = new Map<Element, () => void>();
+    const current = new Set<Element>();
     const syncObserved = () => {
-      const current = new Set<Element>();
+      current.clear();
       current.add(dock);
       const { children } = dock;
       for (let i = 0; i < children.length; i += 1) current.add(children[i]!);
@@ -55,15 +58,28 @@ export function useDockHeight(shell: HTMLElement | null | undefined, on: boolean
       for (const el of current) {
         if (!stops.has(el)) stops.set(el, observeElementResize(el, prepareRead));
       }
+      current.clear();
     };
-    syncObserved();
-    observing = true;
     const children = new MutationObserver(() => {
       syncObserved();
       prepareRead()?.();
     });
-    children.observe(dock, { childList: true });
+    if (!isPageHidden(doc)) {
+      syncObserved();
+      children.observe(dock, { childList: true });
+    }
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        children.disconnect();
+      } else {
+        syncObserved();
+        prepareRead()?.();
+        children.observe(dock, { childList: true });
+      }
+    }, doc);
     return () => {
+      stopVisibility();
       children.disconnect();
       for (const stop of stops.values()) stop();
       stops.clear();

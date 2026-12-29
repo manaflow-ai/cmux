@@ -66,11 +66,20 @@ export function githubRowStatus(state: GitHubPickerState, status: StringKey, t: 
 }
 
 export function matchesSourceQuery(text: string, query: string): boolean {
-  const lower = text.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => lower.includes(word));
+  const q = query.toLowerCase();
+  const len = q.length;
+  let pos = 0;
+  let lower: string | undefined;
+  while (pos < len) {
+    while (pos < len && q.charCodeAt(pos) <= 32) pos += 1;
+    if (pos >= len) break;
+    let end = pos + 1;
+    while (end < len && q.charCodeAt(end) > 32) end += 1;
+    lower ??= text.toLowerCase();
+    if (!lower.includes(q.slice(pos, end))) return false;
+    pos = end + 1;
+  }
+  return true;
 }
 
 /// `disabled`: its machine cannot take a new chat now (offline, or already resuming) and has no action to start a
@@ -123,20 +132,35 @@ export function cloudSourceFolders(
   machines: readonly { id: string; label: string; kind: string; detail?: string; disabled?: boolean }[],
   peerKinds: Readonly<Record<string, string>>,
 ): CloudFolder[] {
-  const byPeer = new Map(machines.map((machine) => [machine.id, machine]));
+  const byPeer = new Map<string, (typeof machines)[number]>();
+  for (let i = 0; i < machines.length; i += 1) {
+    const machine = machines[i]!;
+    byPeer.set(machine.id, machine);
+  }
   const groups = new Map<string, Map<string, CloudFolder>>();
-  for (const session of sessions) {
+  for (let i = 0; i < sessions.length; i += 1) {
+    const session = sessions[i]!;
     const peer = session.peer;
     if (!peer || session.where === "device" || peerKinds[peer] !== "cloud") continue;
-    const path = session.cwd?.replace(/\/+$/, "");
-    if (!path?.startsWith("/") || isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
+    const rawCwd = session.cwd;
+    if (!rawCwd || rawCwd.charCodeAt(0) !== 47) continue;
+    let end = rawCwd.length;
+    while (end > 0 && rawCwd.charCodeAt(end - 1) === 47) end -= 1;
+    if (end === 0) continue;
+    const path = end === rawCwd.length ? rawCwd : rawCwd.slice(0, end);
+    if (isCloudChatFolder(path) || isCloudMirrorFolder(path) || isAgentHome(path)) continue;
     if (neverStarted(session)) continue;
     const machine = byPeer.get(peer);
-    const group = groups.get(peer) ?? new Map<string, CloudFolder>();
+    let group = groups.get(peer);
+    if (!group) {
+      group = new Map<string, CloudFolder>();
+      groups.set(peer, group);
+    }
     const used = activityTime(session);
     const known = group.get(path);
-    if (known && used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
-    if (!group.has(path))
+    if (known) {
+      if (used !== undefined && (known.at === undefined || used > known.at)) known.at = used;
+    } else {
       group.set(path, {
         id: path,
         label: projectLabel(path),
@@ -146,9 +170,13 @@ export function cloudSourceFolders(
         ...(machine?.disabled ? { disabled: true } : {}),
         ...(used !== undefined ? { at: used } : {}),
       });
-    groups.set(peer, group);
+    }
   }
-  return [...groups.values()].flatMap((group) => [...group.values()]);
+  const out: CloudFolder[] = [];
+  for (const group of groups.values()) {
+    for (const folder of group.values()) out.push(folder);
+  }
+  return out;
 }
 
 /** The selected repository is portable across machines. A Mac path is not. */
