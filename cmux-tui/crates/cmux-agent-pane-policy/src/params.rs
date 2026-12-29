@@ -128,7 +128,13 @@ pub fn params_rule_violation(
 }
 
 fn quoted(key: &str) -> String {
-    format!("\"{}\"", key.chars().take(64).collect::<String>())
+    let end = key.char_indices().nth(64).map_or(key.len(), |(idx, _)| idx);
+    let head = key.get(..end).unwrap_or(key);
+    let mut out = String::with_capacity(head.len() + 2);
+    out.push('"');
+    out.push_str(head);
+    out.push('"');
+    out
 }
 
 /// The one `_meta` key besides `acpmux` any request may carry: the W3C trace
@@ -141,9 +147,12 @@ pub const TRACEPARENT_KEY: &str = "traceparent";
 /// else (Swift `isTraceparent`).
 pub fn is_traceparent(value: &Value) -> bool {
     let Some(text) = value.as_str() else { return false };
-    let parts: Vec<&str> = text.split('-').collect();
-    parts.iter().map(|p| p.len()).eq([2, 32, 16, 2])
-        && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    let b = text.as_bytes();
+    b.len() == 55
+        && b.iter().enumerate().all(|(i, &c)| match i {
+            2 | 35 | 52 => c == b'-',
+            _ => c.is_ascii_digit() || (b'a'..=b'f').contains(&c),
+        })
 }
 
 /// P0, before the params rule: `object` with every key the method's lists
@@ -165,23 +174,65 @@ pub fn is_traceparent(value: &Value) -> bool {
 /// setting methods with the ticket, `_acpmux/permission_respond`,
 /// `_acpmux/plan/build`, `chat.fix_from_link`: nothing but the ticket).
 /// An unknown method is the allowlist's, never this strip's.
-pub fn stripping_unknown_params(
-    object: &Map<String, Value>,
-    mode_fields: Option<&BTreeSet<String>>,
-) -> Option<(Map<String, Value>, Vec<String>)> {
+fn has_unknown_params(object: &Map<String, Value>, mode_fields: Option<&BTreeSet<String>>) -> bool {
     let p = policy();
-    let method = object.get("method").and_then(Value::as_str)?;
-    let params = object.get("params")?.as_object()?;
+    let Some(method) = object.get("method").and_then(Value::as_str) else { return false };
+    let Some(params) = object.get("params").and_then(Value::as_object) else { return false };
     let none = crate::data::KnownParams::default();
     let known = p.known_params.get(method).unwrap_or(&none);
     let setting = contains(&p.setting_methods, method);
     let empty = BTreeSet::new();
     let denied = if setting { &empty } else { mode_fields.unwrap_or(&empty) };
     let keep = |list: &BTreeSet<String>, k: &str| contains(list, k) || contains(denied, k);
+    if params.iter().any(|(k, v)| !(keep(&known.params, k) || (k == "_meta" && !v.is_object()))) {
+        return true;
+    }
+    let ticket_only = matches!(
+        method,
+        "_acpmux/permission_respond" | "_acpmux/plan/build" | "chat.fix_from_link"
+    );
+    if let Some(meta) = params.get("_meta").and_then(Value::as_object)
+        && !ticket_only
+        && !(setting && meta.contains_key(&p.gesture_ticket_key))
+    {
+        let prompt = method == "session/prompt";
+        if meta.keys().any(|k| {
+            !(k == "acpmux" || k == TRACEPARENT_KEY || (prompt && *k == p.gesture_ticket_key))
+        }) {
+            return true;
+        }
+        if let Some(acpmux) = meta.get("acpmux").and_then(Value::as_object)
+            && acpmux.keys().any(|k| {
+                !(keep(&known.acpmux, k) || INITIALIZE_REFUSED_ACPMUX.contains(&k.as_str()))
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// In-place version of [`stripping_unknown_params`] that avoids cloning `object` and `params`.
+pub(crate) fn strip_unknown_params_in_place(
+    object: &mut Map<String, Value>,
+    mode_fields: Option<&BTreeSet<String>>,
+) -> Vec<String> {
+    if !has_unknown_params(object, mode_fields) {
+        return Vec::new();
+    }
+    let p = policy();
+    let Some(method_str) = object.get("method").and_then(Value::as_str) else { return Vec::new() };
+    let method = method_str.to_owned();
+    let Some(params) = object.get_mut("params").and_then(Value::as_object_mut) else {
+        return Vec::new();
+    };
+    let none = crate::data::KnownParams::default();
+    let known = p.known_params.get(method.as_str()).unwrap_or(&none);
+    let setting = contains(&p.setting_methods, &method);
+    let empty = BTreeSet::new();
+    let denied = if setting { &empty } else { mode_fields.unwrap_or(&empty) };
+    let keep = |list: &BTreeSet<String>, k: &str| contains(list, k) || contains(denied, k);
     let mut dropped = Vec::new();
-    let mut params = params.clone();
-    // A `_meta` that is not an object is a forged shape, not a newer key: it
-    // stays for the params rule to refuse.
     params.retain(|k, v| {
         let kept = keep(&known.params, k) || (k == "_meta" && !v.is_object());
         if !kept {
@@ -190,7 +241,7 @@ pub fn stripping_unknown_params(
         kept
     });
     let ticket_only = matches!(
-        method,
+        method.as_str(),
         "_acpmux/permission_respond" | "_acpmux/plan/build" | "chat.fix_from_link"
     );
     if let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut)
@@ -207,8 +258,6 @@ pub fn stripping_unknown_params(
             kept
         });
         if let Some(acpmux) = meta.get_mut("acpmux").and_then(Value::as_object_mut) {
-            // A credential ([`INITIALIZE_REFUSED_ACPMUX`]) is a forgery, not a newer
-            // key: it stays for the params rule to refuse.
             acpmux.retain(|k, _| {
                 let kept =
                     keep(&known.acpmux, k) || INITIALIZE_REFUSED_ACPMUX.contains(&k.as_str());
@@ -219,13 +268,20 @@ pub fn stripping_unknown_params(
             });
         }
     }
-    if dropped.is_empty() {
+    dropped.sort();
+    dropped
+}
+
+pub fn stripping_unknown_params(
+    object: &Map<String, Value>,
+    mode_fields: Option<&BTreeSet<String>>,
+) -> Option<(Map<String, Value>, Vec<String>)> {
+    if !has_unknown_params(object, mode_fields) {
         return None;
     }
-    dropped.sort();
-    let mut object = object.clone();
-    object.insert("params".into(), Value::Object(params));
-    Some((object, dropped))
+    let mut cloned = object.clone();
+    let dropped = strip_unknown_params_in_place(&mut cloned, mode_fields);
+    if dropped.is_empty() { None } else { Some((cloned, dropped)) }
 }
 
 /// The `_meta.acpmux` keys an `initialize` may never carry, even as an opt-in
@@ -326,44 +382,79 @@ pub fn is_model_id(model: &str, harness: Option<&str>) -> bool {
 /// which the daemon checks belongs to this chat); None when there is none
 /// (the frame goes unchanged). The request's own `params._meta` stays
 /// (AcpmuxPaneMethods.swift `strippingPromptMeta`).
+fn value_has_meta(value: &Value) -> bool {
+    match value {
+        Value::Object(o) => o.contains_key("_meta") || o.values().any(value_has_meta),
+        Value::Array(a) => a.iter().any(value_has_meta),
+        _ => false,
+    }
+}
+
+fn strip_value_meta_in_place(value: &mut Value, stripped: &mut bool, accepts_upload: bool) {
+    match value {
+        Value::Object(o) => {
+            let upload = if accepts_upload { prompt_upload_meta(o) } else { None };
+            if o.remove("_meta").is_some() {
+                *stripped = true;
+            }
+            for child in o.values_mut() {
+                if child.is_object() || child.is_array() {
+                    strip_value_meta_in_place(child, stripped, false);
+                }
+            }
+            if let Some(upload) = upload {
+                o.insert("_meta".into(), upload);
+            }
+        }
+        Value::Array(a) => {
+            for item in a.iter_mut() {
+                strip_value_meta_in_place(item, stripped, false);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// In-place version of [`stripping_prompt_meta`] avoiding deep clones of large prompt blocks.
+pub(crate) fn strip_prompt_meta_in_place(object: &mut Map<String, Value>) {
+    if object.get("method").and_then(Value::as_str) != Some("session/prompt") {
+        return;
+    }
+    let Some(prompt) = object
+        .get("params")
+        .and_then(Value::as_object)
+        .and_then(|p| p.get("prompt"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    if !prompt.iter().any(value_has_meta) {
+        return;
+    }
+    if let Some(prompt) = object
+        .get_mut("params")
+        .and_then(Value::as_object_mut)
+        .and_then(|p| p.get_mut("prompt"))
+        .and_then(Value::as_array_mut)
+    {
+        let mut stripped = false;
+        for block in prompt.iter_mut() {
+            strip_value_meta_in_place(block, &mut stripped, true);
+        }
+    }
+}
+
 pub fn stripping_prompt_meta(object: &Map<String, Value>) -> Option<Map<String, Value>> {
     if object.get("method").and_then(Value::as_str) != Some("session/prompt") {
         return None;
     }
-    let params = object.get("params")?.as_object()?;
-    let prompt = params.get("prompt")?.as_array()?;
-    fn strip(value: &Value, stripped: &mut bool, accepts_upload: bool) -> Value {
-        match value {
-            Value::Object(o) => {
-                let upload = if accepts_upload { prompt_upload_meta(o) } else { None };
-                let mut o = o.clone();
-                if o.remove("_meta").is_some() {
-                    *stripped = true;
-                }
-                for child in o.values_mut() {
-                    if child.is_object() || child.is_array() {
-                        *child = strip(child, stripped, false);
-                    }
-                }
-                if let Some(upload) = upload {
-                    o.insert("_meta".into(), upload);
-                }
-                Value::Object(o)
-            }
-            Value::Array(a) => Value::Array(a.iter().map(|v| strip(v, stripped, false)).collect()),
-            other => other.clone(),
-        }
-    }
-    let mut stripped = false;
-    let blocks: Vec<Value> = prompt.iter().map(|b| strip(b, &mut stripped, true)).collect();
-    if !stripped {
+    let prompt = object.get("params")?.as_object()?.get("prompt")?.as_array()?;
+    if !prompt.iter().any(value_has_meta) {
         return None;
     }
-    let mut params = params.clone();
-    params.insert("prompt".into(), Value::Array(blocks));
-    let mut object = object.clone();
-    object.insert("params".into(), Value::Object(params));
-    Some(object)
+    let mut cloned = object.clone();
+    strip_prompt_meta_in_place(&mut cloned);
+    Some(cloned)
 }
 
 /// The one `_meta` a prompt block keeps (AcpmuxPaneMethods+Uploads.swift
@@ -400,12 +491,12 @@ pub fn prompt_upload_meta(block: &Map<String, Value>) -> Option<Value> {
 /// Whether `text` is a UUID as Foundation's `UUID(uuidString:)` reads one:
 /// 8-4-4-4-12 hex digits (either case) joined by `-`.
 fn is_uuid(text: &str) -> bool {
-    let groups: Vec<&str> = text.split('-').collect();
-    groups.len() == 5
-        && groups
-            .iter()
-            .zip([8, 4, 4, 4, 12])
-            .all(|(group, len)| group.len() == len && group.bytes().all(|b| b.is_ascii_hexdigit()))
+    let b = text.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, &c)| match i {
+            8 | 13 | 18 | 23 => c == b'-',
+            _ => c.is_ascii_hexdigit(),
+        })
 }
 
 /// A frame's gesture ticket taken out of `params._meta`.
@@ -422,39 +513,48 @@ pub struct TakenTicket {
     pub other_meta_keys: Vec<String>,
 }
 
-pub fn take_gesture_ticket(object: &Map<String, Value>) -> TakenTicket {
+pub(crate) struct TakenTicketMeta {
+    pub ticket: Option<String>,
+    pub other_meta: bool,
+    pub other_meta_keys: Vec<String>,
+}
+
+/// In-place version of [`take_gesture_ticket`] avoiding deep clones of `object` and `params`.
+pub(crate) fn take_gesture_ticket_in_place(object: &mut Map<String, Value>) -> TakenTicketMeta {
     let key = &policy().gesture_ticket_key;
-    let none = || TakenTicket {
-        object: object.clone(),
-        ticket: None,
-        other_meta: false,
-        other_meta_keys: Vec::new(),
-    };
-    let Some(params) = object.get("params").and_then(Value::as_object) else { return none() };
-    let Some(meta) = params.get("_meta").and_then(Value::as_object) else { return none() };
-    let Some(value) = meta.get(key) else { return none() };
-    let mut meta = meta.clone();
-    meta.remove(key);
-    // A prompt's acpmux (its promptId, which a held prompt's ticket is bound
-    // to) is not other meta (AcpmuxPaneMethods+GestureTicket.swift).
     let prompt = object.get("method").and_then(Value::as_str) == Some("session/prompt");
-    let mut other_meta_keys: Vec<_> =
+    let Some(params) = object.get_mut("params").and_then(Value::as_object_mut) else {
+        return TakenTicketMeta { ticket: None, other_meta: false, other_meta_keys: Vec::new() };
+    };
+    let Some(meta) = params.get_mut("_meta").and_then(Value::as_object_mut) else {
+        return TakenTicketMeta { ticket: None, other_meta: false, other_meta_keys: Vec::new() };
+    };
+    let Some(value) = meta.remove(key) else {
+        return TakenTicketMeta { ticket: None, other_meta: false, other_meta_keys: Vec::new() };
+    };
+    let mut other_meta_keys: Vec<String> =
         meta.keys().filter(|k| !(prompt && k.as_str() == "acpmux")).cloned().collect();
     other_meta_keys.sort();
     let other_meta = !other_meta_keys.is_empty();
-    let mut params = params.clone();
-    if meta.is_empty() {
+    let empty_meta = meta.is_empty();
+    if empty_meta {
         params.remove("_meta");
-    } else {
-        params.insert("_meta".into(), Value::Object(meta));
     }
-    let mut object = object.clone();
-    object.insert("params".into(), Value::Object(params));
-    TakenTicket {
-        object,
+    TakenTicketMeta {
         ticket: Some(value.as_str().unwrap_or_default().to_owned()),
         other_meta,
         other_meta_keys,
+    }
+}
+
+pub fn take_gesture_ticket(object: &Map<String, Value>) -> TakenTicket {
+    let mut cloned = object.clone();
+    let meta = take_gesture_ticket_in_place(&mut cloned);
+    TakenTicket {
+        object: cloned,
+        ticket: meta.ticket,
+        other_meta: meta.other_meta,
+        other_meta_keys: meta.other_meta_keys,
     }
 }
 

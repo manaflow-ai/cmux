@@ -9,7 +9,7 @@
 use crate::data::policy;
 use crate::error::Refusal;
 use crate::json_keys::{self, Verdict};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 use unicode_normalization::UnicodeNormalization;
 
@@ -198,6 +198,48 @@ pub fn refusal_frame(
     refusal_frame_noted(request_id, refusal, method, root_requested, RefusalNote::default())
 }
 
+fn push_json_escaped(out: &mut String, s: &str, escape_slash: bool) {
+    const HEX: [u8; 16] = *b"0123456789abcdef";
+    out.push('"');
+    let bytes = s.as_bytes();
+    let mut start = 0usize;
+    for (idx, &b) in bytes.iter().enumerate() {
+        let special = b < 0x20 || b == b'"' || b == b'\\' || (escape_slash && b == b'/');
+        if !special {
+            continue;
+        }
+        if start < idx
+            && let Some(clean) = s.get(start..idx)
+        {
+            out.push_str(clean);
+        }
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'/' => out.push_str("\\/"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            ctrl => {
+                out.push_str("\\u00");
+                let hi = HEX.get(usize::from(ctrl >> 4)).copied().unwrap_or(b'0');
+                let lo = HEX.get(usize::from(ctrl & 0x0f)).copied().unwrap_or(b'0');
+                out.push(char::from(hi));
+                out.push(char::from(lo));
+            }
+        }
+        start = idx + 1;
+    }
+    if start < bytes.len()
+        && let Some(tail) = s.get(start..)
+    {
+        out.push_str(tail);
+    }
+    out.push('"');
+}
+
 /// [`refusal_frame`] with the host's `detail` and `reason` in `error.data`.
 pub fn refusal_frame_noted(
     request_id: &str,
@@ -206,24 +248,31 @@ pub fn refusal_frame_noted(
     root_requested: bool,
     note: RefusalNote<'_>,
 ) -> String {
-    let mut data = Map::new();
-    data.insert("code".into(), Value::String(refusal.code().into()));
-    data.insert("origin".into(), Value::String("native".into()));
-    if let Some(method) = method {
-        data.insert("method".into(), Value::String(method.into()));
-    }
+    let mut out = String::with_capacity(160 + request_id.len());
+    out.push_str(r#"{"jsonrpc":"2.0","id":"#);
+    out.push_str(request_id);
+    out.push_str(r#","error":{"code":-32601,"data":{"code":"#);
+    push_json_escaped(&mut out, refusal.code(), false);
     if let Some(detail) = note.detail.filter(|detail| !detail.is_empty()) {
-        let cut: String = detail.chars().take(MAXIMUM_REFUSAL_DETAIL).collect();
-        data.insert("detail".into(), Value::String(cut));
+        let end =
+            detail.char_indices().nth(MAXIMUM_REFUSAL_DETAIL).map_or(detail.len(), |(i, _)| i);
+        out.push_str(r#","detail":"#);
+        push_json_escaped(&mut out, detail.get(..end).unwrap_or(detail), false);
     }
+    if let Some(method) = method {
+        out.push_str(r#","method":"#);
+        push_json_escaped(&mut out, method, false);
+    }
+    out.push_str(r#","origin":"native""#);
     if let Some(reason) = note.reason {
-        data.insert("reason".into(), Value::String(reason.into()));
+        out.push_str(r#","reason":"#);
+        push_json_escaped(&mut out, reason, false);
     }
     if root_requested {
-        data.insert("rootRequested".into(), Value::Bool(true));
+        out.push_str(r#","rootRequested":true"#);
     }
-    let body = json!({"code": -32601, "message": "Refused by the cmux host", "data": data});
-    format!(r#"{{"jsonrpc":"2.0","id":{request_id},"error":{body}}}"#)
+    out.push_str(r#"},"message":"Refused by the cmux host"}}"#);
+    out
 }
 
 /// A frame's method and raw id, for a refusal. Of two equal top-level keys
@@ -326,9 +375,11 @@ pub fn raw_id(value: &Value) -> Option<String> {
             (_, _, Some(f)) => f.to_string(),
             _ => n.to_string(),
         }),
-        Value::String(s) => serde_json::to_string(s).ok().map(|encoded| {
-            if encoded.contains('/') { encoded.replace('/', "\\/") } else { encoded }
-        }),
+        Value::String(s) => {
+            let mut out = String::with_capacity(s.len() + 2);
+            push_json_escaped(&mut out, s, true);
+            Some(out)
+        }
         _ => None,
     }
 }
