@@ -32,8 +32,19 @@ final class CEFHostedPageView: NSView {
     /// The hosted context's root layer when that context is in this process (``remoteRoot``), held by its top-left
     /// corner; nil when it is not (the layer host then holds the root by its bottom-left corner, as the fork places it).
     private weak var contextRoot: CALayer?
+    struct HoleMaskKey: Equatable {
+        let hole: CEFPageHole
+        let bounds: CGRect
+    }
+
     private let makeLayerHost: (UInt32) -> CALayer?
     private let remoteRoot: (UInt32) -> CALayer?
+    private lazy var emptyHoleMask: CALayer = {
+        let mask = CALayer()
+        mask.actions = Self.noActions
+        return mask
+    }()
+    private(set) var cachedHoleMaskKey: HoleMaskKey?
 
     /// - Parameters:
     ///   - makeLayerHost: the layer that shows a context id; a `CALayerHost` by default (tests pass one that fails).
@@ -66,7 +77,9 @@ final class CEFHostedPageView: NSView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
+        guard changed else { return }
         placeRemote()
         // A partial hole's mask covers the bounds; the other cases do not depend on the size.
         if case .rect = hole { applyHole() }
@@ -90,26 +103,32 @@ final class CEFHostedPageView: NSView {
     }
 
     private func applyHole() {
+        let keyBounds: CGRect
+        if case .rect = hole { keyBounds = root.bounds } else { keyBounds = .zero }
+        let key = HoleMaskKey(hole: hole, bounds: keyBounds)
+        guard cachedHoleMaskKey != key else { return }
+        cachedHoleMaskKey = key
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         switch hole {
         case .none:
-            root.mask = nil
+            if root.mask != nil { root.mask = nil }
         case .whole:
             // An empty mask covers no point: the page shows nothing, at any size.
-            let mask = CALayer()
-            mask.actions = Self.noActions
-            root.mask = mask
+            if root.mask !== emptyHoleMask { root.mask = emptyHoleMask }
         case .rect(let rect):
-            let mask = root.mask as? CAShapeLayer ?? CAShapeLayer()
-            mask.actions = Self.noActions
-            mask.frame = root.bounds
+            let mask = root.mask as? CAShapeLayer ?? {
+                let shape = CAShapeLayer()
+                shape.actions = Self.noActions
+                shape.fillRule = .evenOdd
+                return shape
+            }()
+            if mask.frame != root.bounds { mask.frame = root.bounds }
             let path = CGMutablePath()
             path.addRect(root.bounds)
             path.addRect(rect)
             mask.path = path
-            mask.fillRule = .evenOdd
-            root.mask = mask
+            if root.mask !== mask { root.mask = mask }
         }
         CATransaction.commit()
     }
