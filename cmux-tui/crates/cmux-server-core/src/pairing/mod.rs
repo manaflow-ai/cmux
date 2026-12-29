@@ -38,9 +38,8 @@ pub enum CodeError {
 
 impl PairingCode {
     pub fn from_random(bytes: [u8; 5]) -> PairingCode {
-        let symbols = encode_bits(&bytes, CODE_LEN);
         let mut out = [0u8; CODE_LEN];
-        out.copy_from_slice(symbols.as_bytes());
+        base32::encode_bits_into(&bytes, &mut out);
         PairingCode(out)
     }
 
@@ -54,12 +53,17 @@ impl PairingCode {
     /// The display form: `7KQ4-M2XD`.
     pub fn display(&self) -> String {
         let (head, tail) = self.as_str().split_at_checked(4).unwrap_or_default();
-        format!("{head}-{tail}")
+        let mut out = String::with_capacity(CODE_LEN + 1);
+        out.push_str(head);
+        out.push('-');
+        out.push_str(tail);
+        out
     }
 
     /// Parses what a person typed or read aloud.
     pub fn normalize(input: &str) -> Result<PairingCode, CodeError> {
-        let mut out = Vec::with_capacity(CODE_LEN);
+        let mut code = [0u8; CODE_LEN];
+        let mut count = 0usize;
         for c in input.chars() {
             if c == '-' || c.is_whitespace() {
                 continue;
@@ -69,32 +73,35 @@ impl PairingCode {
                 return Err(CodeError::ReservedU);
             }
             let canonical = decode_symbol(upper).ok_or(CodeError::Invalid(c))?;
-            out.push(ALPHABET[canonical as usize]);
+            if let Some(slot) = code.get_mut(count) {
+                *slot = ALPHABET.get(usize::from(canonical)).copied().unwrap_or(b'0');
+            }
+            count += 1;
         }
-        if out.len() != CODE_LEN {
-            return Err(CodeError::Length(out.len()));
+        if count != CODE_LEN {
+            return Err(CodeError::Length(count));
         }
-        let mut code = [0u8; CODE_LEN];
-        code.copy_from_slice(&out);
         Ok(PairingCode(code))
     }
 }
 
 impl fmt::Display for PairingCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.display())
+        let (head, tail) = self.as_str().split_at_checked(4).unwrap_or_default();
+        f.write_str(head)?;
+        f.write_str("-")?;
+        f.write_str(tail)
     }
 }
 
 /// Four words from the first 44 bits of SHA-256(pubkey), 11 bits each.
 pub fn fingerprint_words(pubkey: &[u8]) -> [&'static str; 4] {
     let digest = Sha256::digest(pubkey);
-    let mut first = [0u8; 8];
-    first.copy_from_slice(&digest[..8]);
+    let first = digest.as_slice().first_chunk::<8>().copied().unwrap_or([0u8; 8]);
     let bits = u64::from_be_bytes(first);
     std::array::from_fn(|i| {
         let index = (bits >> (64 - 11 * (i as u32 + 1))) & 0x7ff;
-        WORDLIST[index as usize]
+        WORDLIST.get(index as usize).copied().unwrap_or_default()
     })
 }
 
@@ -104,7 +111,15 @@ pub fn key_fingerprint(pubkey: &[u8]) -> String {
 }
 
 pub fn qr_payload(code: &PairingCode, pubkey: &[u8]) -> String {
-    format!("{PAIR_URL}?c={}#fp={}", code.as_str(), key_fingerprint(pubkey))
+    let mut fp = [0u8; FP_LEN];
+    base32::encode_bits_into(&Sha256::digest(pubkey), &mut fp);
+    let mut out = String::with_capacity(PAIR_URL.len() + 3 + CODE_LEN + 4 + FP_LEN);
+    out.push_str(PAIR_URL);
+    out.push_str("?c=");
+    out.push_str(code.as_str());
+    out.push_str("#fp=");
+    out.push_str(std::str::from_utf8(&fp).unwrap_or_default());
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,15 +144,22 @@ pub fn verify_qr_fp(payload: &str, pubkey: &[u8]) -> Result<PairingCode, QrError
         return Err(QrError::Malformed);
     }
     let code = PairingCode::normalize(code).map_err(QrError::Code)?;
-    let mut scanned = String::with_capacity(FP_LEN);
+    let mut scanned = [0u8; FP_LEN];
+    let mut count = 0usize;
     for c in fp.chars() {
         let v = decode_symbol(c.to_ascii_uppercase()).ok_or(QrError::Malformed)?;
-        scanned.push(ALPHABET[v as usize] as char);
+        let Some(slot) = scanned.get_mut(count) else {
+            return Err(QrError::Malformed);
+        };
+        *slot = ALPHABET.get(usize::from(v)).copied().unwrap_or(b'0');
+        count += 1;
     }
-    if scanned.len() != FP_LEN {
+    if count != FP_LEN {
         return Err(QrError::Malformed);
     }
-    if scanned != key_fingerprint(pubkey) {
+    let mut expected = [0u8; FP_LEN];
+    base32::encode_bits_into(&Sha256::digest(pubkey), &mut expected);
+    if scanned != expected {
         return Err(QrError::FingerprintMismatch);
     }
     Ok(code)

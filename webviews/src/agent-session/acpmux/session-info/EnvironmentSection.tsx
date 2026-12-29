@@ -33,6 +33,7 @@ import {
   REMOTE_CONTROL_ICON,
   SESSION_INFO_MACHINE_MOVES,
   SESSION_INFO_MACHINE_WORDS,
+  MACHINE_KIND_LABELS,
 } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
@@ -253,9 +254,9 @@ export function EnvironmentSection({
     [machine.kind, machine.name, shownName, v2Machine],
   );
   const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
-  // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
-  // choices. The machine row's choices alone leave Remote Control where it is until its slider replaces it.
-  const cloudRows = cloud && (cloud.setLit || (machineMoves && !cloud.modes?.length)) ? cloud : undefined;
+  // Only Keep Running stands in Remote Control's place; the legacy Runs On row is retired in favor of the
+  // top-right machine dropdown (`MachineRowMenu`), so Remote Control stays visible when `setLit` is absent.
+  const cloudRows = cloud?.setLit ? cloud : undefined;
   const branch = summary?.branch;
   const project = chatProject(summary, repository);
   const repositoryUrl = repository ? `https://github.com/${repository}` : undefined;
@@ -366,6 +367,8 @@ export function EnvironmentSection({
             }}
             localName={machineName}
             control={cloud}
+            ownCloudV2={isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined}
+            say={cloud?.say}
             chooser={machineChooserLook}
           />
         ) : (
@@ -382,7 +385,7 @@ export function EnvironmentSection({
               <MachinePlace control={machinePlace} look={machinePlaceLook} />
             ) : (
               <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-                {t(SESSION_INFO_MACHINE_WORDS[machine.kind])}
+                {t(machineMoves ? MACHINE_KIND_LABELS[machine.kind] : SESSION_INFO_MACHINE_WORDS[machine.kind])}
               </span>
             )}
           </>
@@ -520,9 +523,7 @@ export function EnvironmentSection({
         </Row>
       )}
       {screenSharingLook === "grouped" && screenSharingRows}
-      {cloud && (
-        <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} runsOn={machineMoves} />
-      )}
+      {cloud && <SessionInfoCloudRows control={cloud} look={cloudLook} toggleLook={cloudToggleLook} runsOn={false} />}
       {!cloudRows && remoteControl && (
         <li className="acpmux-session-info-row">
           <Icon name={remoteControlIcon} size={ROW_ICON} row fit />

@@ -8,7 +8,7 @@
 // Looks (gallery variants, `footer` ships): `footer`, the entry at the foot of the list with the
 // builds behind a disclosure; `header`, a quiet link on the header's line beside What's New; `list`,
 // the builds always open with the previous one marked.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   followShownScrollerFade,
   markScrolling,
@@ -114,14 +114,14 @@ export function GoBack({
   }, [running]);
   // Inherit the composer scroller fade/near-widen behavior (MarkdownField.tsx followShownScrollerFade)
   // so the rollback list reserves its grab lane and widens smoothly when the pointer approaches it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const list = shown ? buildsList.current : null;
     if (!list) return undefined;
     return followShownScrollerFade(list);
   }, [shown]);
   // Briefly reveal the thumb when an overflowing build list opens or finishes loading, matching
   // the composer length-change cue and macOS flashScrollers.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const list = shown ? buildsList.current : null;
     if (!list || !builds?.length) return;
     if (list.scrollHeight > list.clientHeight + 1) markScrolling(list);

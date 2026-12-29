@@ -63,7 +63,7 @@ function readSettings(schema: unknown): ExtensionSetting[] {
   if (!properties) return [];
   const out: ExtensionSetting[] = [];
   for (const key in properties) {
-    if (!Object.prototype.hasOwnProperty.call(properties, key)) continue;
+    if (!Object.hasOwn(properties, key)) continue;
     const property = record(properties[key]);
     const kind = property && kindOf(property);
     if (!property || !kind) continue;

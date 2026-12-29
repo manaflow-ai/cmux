@@ -21,9 +21,13 @@ export type CloudV2MoveNow = {
   files?: readonly string[];
 };
 
-/// What the page knows of a chat for its place: whether it is the bridge's, and the bridge's word of a moved chat.
+/// What the page knows of a chat for its place: whether it is the bridge's, whether it runs on a remote/SSH/Cloud
+/// machine outside the bridge, and the bridge's word of a moved chat.
 export type CloudV2Chat = {
   onBridge: boolean;
+  /// True when the chat runs on a remote/Cloud/SSH machine rather than this computer. A non-bridge remote chat
+  /// must never be overwritten to `{ mode: "local", at: "local" }` by Cloud v2's local-chat fallback.
+  remote?: boolean | undefined;
   moved?: { place: "local" | "cloud"; policy: "here" | "auto" | "cloud" } | undefined;
 };
 
@@ -234,8 +238,10 @@ export function cloudV2PlaceOf(
   own?: CloudV2Chat,
 ): PlaceState | undefined {
   if (!session) return place;
+  if (own?.remote && !own.onBridge) return place;
   if (!cloudV2Mover() && !own?.onBridge) return place;
   const chat = own?.onBridge ? own : (chats.get(session) ?? own);
+  if (chat?.remote && !chat.onBridge) return place;
   return cloudV2PlaceState(place, session, chat, moves.get(session), { lab });
 }
 

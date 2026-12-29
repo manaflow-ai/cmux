@@ -3,6 +3,10 @@
 //! provider's native config.
 
 mod codex_session_flag;
+mod owned_scan;
+
+#[cfg(feature = "full")]
+pub use owned_scan::shell_quote;
 
 use codex_session_flag::codex_identity_trust_hash;
 #[cfg(all(feature = "full", test))]
@@ -203,18 +207,6 @@ const HERMES_COMMAND_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 /// received only the cmux-tui binary (SSH bootstrap, `install-self`) gets a
 /// launcher script at the helper path that re-enters cmux-tui with it.
 pub const HOOK_MODE_ARG: &str = "__agent-hook";
-
-#[cfg(feature = "full")]
-/// Builds the helper command embedded in a provider's native hook config.
-/// The command an older installer wrote for the Antigravity, Rovo Dev and Kimi
-/// configs: the helper by bare name. No cmux puts a `cmux-tui-hook` on a
-/// terminal's PATH (the app's terminals export `CMUX_TUI_HOOK` instead), so it
-/// ran whatever `cmux-tui-hook` the PATH held (a stale `cargo install` whose
-/// flags differ) or nothing at all: every hook of those agents failed, and their
-/// turns never notified. [`legacy_hooks::refresh_legacy_hooks`] rewrites them.
-fn legacy_bare_helper_prefix(provider: &str) -> String {
-    format!("\"cmux-tui-hook {provider} ")
-}
 
 #[cfg(feature = "full")]
 #[cfg(test)]
@@ -2103,19 +2095,9 @@ fn rewrite_command_entries(entries: &mut Vec<Value>) {
     *entries = rewritten;
 }
 
-fn is_owned_command(command: &str) -> bool {
-    command.contains(COMMAND_MARKER)
-        || command.contains(LEGACY_CLASSIC_MUSE_MARKER)
-        || command.contains("cmux-tui-agent-hook")
-        || (command.contains("cmux-tui-hook") && command.contains("--source"))
-}
-
+use owned_scan::is_owned_command;
 #[cfg(feature = "full")]
-fn is_owned_plugin(content: &[u8]) -> bool {
-    [PLUGIN_MARKER.as_bytes(), b"cmux-tui-agent-hook".as_slice(), b"cmux-tui-cmux-irc".as_slice()]
-        .into_iter()
-        .any(|needle| content.windows(needle.len()).any(|window| window == needle))
-}
+use owned_scan::is_owned_plugin;
 
 #[cfg(feature = "full")]
 fn ensure_owned_plugin_directory(path: &Path) -> anyhow::Result<()> {
@@ -2569,12 +2551,6 @@ fn legacy_hook_command(provider: &str, event: &str) -> String {
 }
 
 #[cfg(feature = "full")]
-/// Single-quotes a value for a POSIX shell command line.
-pub fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
-}
-
-#[cfg(feature = "full")]
 /// The durable syncs [`atomic_write`] makes, counted per thread for tests.
 mod durable_syncs {
     use std::cell::Cell;
@@ -2628,7 +2604,8 @@ fn replace_file(path: &Path, bytes: &[u8], mode: Option<u32>, durable: bool) -> 
     fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     let mut random = [0_u8; 8];
     getrandom::fill(&mut random).context("allocate atomic file identity")?;
-    let suffix = random.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let suffix_bytes = owned_scan::hex_lower_8(&random);
+    let suffix = std::str::from_utf8(&suffix_bytes).unwrap_or_default();
     let name = path.file_name().and_then(|name| name.to_str()).context("invalid file name")?;
     let temporary = parent.join(format!(".{name}.cmux-tui-{suffix}"));
     let result = (|| -> anyhow::Result<()> {

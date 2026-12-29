@@ -5,10 +5,38 @@ import CmuxNextDesignTokens
 /// circular hover fill (and the accent tint while a toggle is on), the way Safari's find
 /// buttons look on macOS 26.
 final class FindPillButton: ClickableButton {
+    private struct TitleRenderKey: Equatable {
+        let title: String
+        let font: NSFont
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(title: String, font: NSFont, ink: NSColor, appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = ink.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            self.title = title
+            self.font = font
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
     private var hovering = false {
         didSet { if hovering != oldValue { applyColors() } }
     }
     private var tracking: NSTrackingArea?
+    private(set) var cachedAttributedTitle: (title: String, font: NSFont, ink: NSColor, attributed: NSAttributedString)?
+    private var renderedTitleKey: TitleRenderKey?
+    var makeAttributedTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { text, font, ink in
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink])
+    }
 
     init(image: NSImage?, title: String = "", toggle: Bool = false, target: AnyObject?, action: Selector) {
         super.init(frame: .zero)
@@ -35,11 +63,11 @@ final class FindPillButton: ClickableButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var state: NSControl.StateValue {
-        didSet { applyColors() }
+        didSet { if state != oldValue { applyColors() } }
     }
 
     override var isEnabled: Bool {
-        didSet { applyColors() }
+        didSet { if isEnabled != oldValue { applyColors() } }
     }
 
     override func updateTrackingAreas() {
@@ -67,10 +95,17 @@ final class FindPillButton: ClickableButton {
             let ink = on ? Palette.litGlyph : (hovering && isEnabled ? Palette.textPrimary : Palette.textSecondary)
             contentTintColor = ink
             if !title.isEmpty {
-                attributedTitle = NSAttributedString(string: title, attributes: [
-                    .font: Typography.system(.default, size: TypeScale.caption, weight: .semibold),
-                    .foregroundColor: ink,
-                ])
+                let font = Typography.system(.default, size: TypeScale.caption, weight: .semibold)
+                let key = TitleRenderKey(title: title, font: font, ink: ink, appearance: effectiveAppearance)
+                if key == nil || renderedTitleKey != key || attributedTitle.string != title {
+                    let built = makeAttributedTitle(title, font, ink)
+                    attributedTitle = built
+                    cachedAttributedTitle = (title, font, ink, built)
+                    renderedTitleKey = key
+                }
+            } else {
+                cachedAttributedTitle = nil
+                renderedTitleKey = nil
             }
             let fill: NSColor = on ? Palette.accent.withAlphaComponent(0.2) : (hovering && isEnabled && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : .clear)
             layer?.backgroundColor = fill.cgColor

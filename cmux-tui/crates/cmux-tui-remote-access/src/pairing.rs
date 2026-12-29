@@ -130,7 +130,7 @@ impl PairingBroker {
         peer: IpAddr,
     ) -> Result<(PairingChallenge, Receiver<PairingDecision>), PairingError> {
         let now = (self.clock)();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::prune(&mut state, now);
         if state.pending.values().any(|request| request.peer == peer) {
             return Err(PairingError::AlreadyPending);
@@ -156,8 +156,7 @@ impl PairingBroker {
             }
         };
         let number = random_u64()? % 1_000_000;
-        let digits = format!("{number:06}");
-        let code = format!("{} {}", &digits[..3], &digits[3..]);
+        let code = format_pairing_code(number);
         let challenge = PairingChallenge {
             id,
             code,
@@ -174,7 +173,7 @@ impl PairingBroker {
             PendingPairing {
                 challenge: challenge.clone(),
                 peer,
-                expires_at: now + CHALLENGE_TTL,
+                expires_at: now.checked_add(CHALLENGE_TTL).unwrap_or(now),
                 response: tx,
             },
         );
@@ -195,7 +194,7 @@ impl PairingBroker {
         commit: impl FnOnce(&PairingChallenge) -> anyhow::Result<R>,
     ) -> anyhow::Result<Option<R>> {
         let now = (self.clock)();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::prune(&mut state, now);
         let Some(challenge) = state.pending.get(&id).map(|request| request.challenge.clone())
         else {
@@ -212,12 +211,13 @@ impl PairingBroker {
             })?;
         }
         let committed = commit(&challenge)?;
-        let request =
-            state.pending.remove(&id).expect("pairing lock reserves the validated pending request");
+        let Some(request) = state.pending.remove(&id) else {
+            return Ok(None);
+        };
         let decision = if let Some(value) = credential {
             state.credentials.push_back(Credential {
                 value: value.clone(),
-                expires_at: now + CREDENTIAL_TTL,
+                expires_at: now.checked_add(CREDENTIAL_TTL).unwrap_or(now),
                 page: None,
             });
             while state.credentials.len() > MAX_CREDENTIALS {
@@ -261,7 +261,7 @@ impl PairingBroker {
         };
         store.push_back(Credential {
             value: value.clone(),
-            expires_at: now + PAGE_CREDENTIAL_TTL,
+            expires_at: now.checked_add(PAGE_CREDENTIAL_TTL).unwrap_or(now),
             page,
         });
         while store.len() > bound {
@@ -271,7 +271,12 @@ impl PairingBroker {
     }
 
     pub fn cancel(&self, id: u64) -> bool {
-        self.state.lock().unwrap().pending.remove(&id).is_some()
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pending
+            .remove(&id)
+            .is_some()
     }
 
     pub fn authenticate(&self, provided: &str) -> bool {
@@ -287,8 +292,8 @@ impl PairingBroker {
         handshake_page: Option<&str>,
     ) -> CredentialMatch {
         let now = (self.clock)();
-        let mut state = self.state.lock().unwrap();
-        Self::prune(&mut state, now);
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Self::prune_credentials(&mut state, now);
         if state
             .credentials
             .iter()
@@ -315,16 +320,20 @@ impl PairingBroker {
 
     pub fn pending(&self) -> Vec<PairingChallenge> {
         let now = (self.clock)();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Self::prune(&mut state, now);
         state.pending.values().map(|request| request.challenge.clone()).collect()
     }
 
-    fn prune(state: &mut PairingState, now: Instant) {
-        state.pending.retain(|_, request| request.expires_at > now);
+    fn prune_credentials(state: &mut PairingState, now: Instant) {
         state.credentials.retain(|credential| credential.expires_at > now);
         state.page_credentials.retain(|credential| credential.expires_at > now);
         state.scoped_page_credentials.retain(|credential| credential.expires_at > now);
+    }
+
+    fn prune(state: &mut PairingState, now: Instant) {
+        state.pending.retain(|_, request| request.expires_at > now);
+        Self::prune_credentials(state, now);
         state.recent.retain(|_, requests| {
             while requests
                 .front()
@@ -349,7 +358,34 @@ fn random_credential() -> Result<String, PairingError> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+#[inline]
+fn digit(value: u64) -> u8 {
+    b'0'.wrapping_add(u8::try_from(value % 10).unwrap_or(0))
+}
+
+#[inline]
+fn format_pairing_code(number: u64) -> String {
+    let buf = [
+        digit(number / 100_000),
+        digit(number / 10_000),
+        digit(number / 1_000),
+        b' ',
+        digit(number / 100),
+        digit(number / 10),
+        digit(number),
+    ];
+    std::str::from_utf8(&buf).unwrap_or_default().to_owned()
+}
+
+#[inline]
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() == b.len() {
+        let mut diff = 0u8;
+        for (&x, &y) in a.iter().zip(b.iter()) {
+            diff |= x ^ y;
+        }
+        return diff == 0;
+    }
     let mut difference = a.len() ^ b.len();
     let length = a.len().max(b.len());
     for index in 0..length {

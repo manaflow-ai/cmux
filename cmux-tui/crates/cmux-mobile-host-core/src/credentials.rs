@@ -125,6 +125,10 @@ impl Credentials {
         self.issued.iter().map(|(phone, issued)| (phone.clone(), issued.token.clone())).collect()
     }
 
+    pub(crate) fn issued_map(&self) -> &BTreeMap<String, Issued> {
+        &self.issued
+    }
+
     /// Whether the sync must keep (or open) its connection for these credentials.
     pub fn needs_connection(&self) -> bool {
         !self.issued.is_empty()
@@ -244,9 +248,7 @@ impl Credentials {
             .map(|phone| name(phone))
             .filter(|name| !self.ending.contains(name))
             .collect();
-        let held: BTreeSet<String> =
-            self.issued.values().map(|issued| issued.record.clone()).collect();
-        let mut live = BTreeSet::new();
+        let mut live: BTreeSet<&str> = BTreeSet::new();
         let mut requests = Vec::new();
         let empty = Vec::new();
         let devices = result.get("devices").and_then(Value::as_array).unwrap_or(&empty);
@@ -259,25 +261,26 @@ impl Credentials {
             ) else {
                 continue;
             };
-            live.insert(device_name.to_owned());
+            live.insert(device_name);
             if !self.ending.contains(device_name) {
                 // An unlisted record ends only once the account's list is read; a phone that left ends always.
-                if self.phones.is_none() || owned.contains(device_name) || held.contains(record) {
+                if self.phones.is_none()
+                    || owned.contains(device_name)
+                    || self.issued.values().any(|issued| issued.record == record)
+                {
                     continue;
                 }
                 self.ending.insert(device_name.to_owned());
             }
             requests.extend(self.revoke(record, device_name, ids));
         }
-        let done: Vec<String> = self
-            .ending
-            .iter()
-            .filter(|name| !live.contains(*name) && !self.busy(name))
-            .cloned()
-            .collect();
-        for name in done {
-            self.ending.remove(&name);
-        }
+        let issuing = &self.issuing;
+        let revoking = &self.revoking;
+        self.ending.retain(|entry| {
+            live.contains(entry.as_str())
+                || issuing.values().any(|phone| name(phone) == *entry)
+                || revoking.values().any(|rev| rev.name == *entry)
+        });
         requests.extend(self.list(ids));
         requests.extend(self.issue_missing(ids));
         Some(requests)
@@ -302,7 +305,7 @@ impl Credentials {
             return Vec::new();
         }
         self.list_owed = false;
-        *ids += 1;
+        *ids = ids.saturating_add(1);
         self.listing = Some(*ids);
         vec![Request { id: *ids, kind: Kind::List }]
     }
@@ -326,7 +329,7 @@ impl Credentials {
         missing
             .into_iter()
             .map(|phone| {
-                *ids += 1;
+                *ids = ids.saturating_add(1);
                 self.issuing.insert(*ids, phone.clone());
                 Request { id: *ids, kind: Kind::Issue { phone } }
             })
@@ -337,7 +340,7 @@ impl Credentials {
         if !self.connected || self.revoking.values().any(|revoking| revoking.record == record) {
             return Vec::new();
         }
-        *ids += 1;
+        *ids = ids.saturating_add(1);
         self.revoking
             .insert(*ids, Revoking { record: record.to_owned(), name: record_name.to_owned() });
         vec![Request { id: *ids, kind: Kind::Revoke { record: record.to_owned() } }]
@@ -366,6 +369,27 @@ mod by_id {
     pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<BTreeMap<i64, T>, D::Error> {
-        Ok(Vec::<(i64, T)>::deserialize(deserializer)?.into_iter().collect())
+        struct ByIdVisitor<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for ByIdVisitor<T> {
+            type Value = BTreeMap<i64, T>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a sequence of [id, value] pairs")
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut map = BTreeMap::new();
+                while let Some((k, v)) = seq.next_element::<(i64, T)>()? {
+                    map.insert(k, v);
+                }
+                Ok(map)
+            }
+        }
+
+        deserializer.deserialize_seq(ByIdVisitor(std::marker::PhantomData))
     }
 }
