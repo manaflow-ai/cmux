@@ -454,7 +454,7 @@ function WindowedList<T>({ scroller, list, size, kept, item }: WindowedListProps
         if (next !== undefined && next !== lastMargin) applyMargin(next);
       }
     }, doc);
-    const stop = observeElementsResize(Array.from(scroller.children), () => {
+    const stop = observeElementsResize(scroller.children, () => {
       if (isPageHidden(doc)) {
         pending = true;
         return;

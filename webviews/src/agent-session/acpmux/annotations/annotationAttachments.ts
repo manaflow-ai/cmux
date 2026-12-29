@@ -29,36 +29,34 @@ export function isImageMedia(file: Pick<File, "name" | "type">): boolean {
   return isImageFile(file) || file.type.startsWith("image/") || EXTRA_IMAGE_NAME.test(file.name);
 }
 
-const MIME_BY_EXT = new Map<string, string>(
-  Object.entries({
-    mov: "video/quicktime",
-    mp4: "video/mp4",
-    m4v: "video/mp4",
-    webm: "video/webm",
-    mkv: "video/x-matroska",
-    avi: "video/x-msvideo",
-    ogv: "video/ogg",
-    png: "image/png",
-    jpg: "image/jpeg",
-    jpeg: "image/jpeg",
-    gif: "image/gif",
-    webp: "image/webp",
-    heic: "image/heic",
-    heif: "image/heif",
-    svg: "image/svg+xml",
-    tiff: "image/tiff",
-    tif: "image/tiff",
-    bmp: "image/bmp",
-    avif: "image/avif",
-  }),
-);
+const MIME_BY_EXT: Readonly<Record<string, string>> = Object.assign(Object.create(null), {
+  mov: "video/quicktime",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  avi: "video/x-msvideo",
+  ogv: "video/ogg",
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  heic: "image/heic",
+  heif: "image/heif",
+  svg: "image/svg+xml",
+  tiff: "image/tiff",
+  tif: "image/tiff",
+  bmp: "image/bmp",
+  avif: "image/avif",
+});
 
 function fallbackMimeType(file: Pick<File, "name" | "type">): string {
   if (file.type) return file.type;
   const dot = file.name.lastIndexOf(".");
   if (dot < 0 || dot === file.name.length - 1) return "application/octet-stream";
   const ext = file.name.slice(dot + 1).toLowerCase();
-  return MIME_BY_EXT.get(ext) ?? "application/octet-stream";
+  return MIME_BY_EXT[ext] ?? "application/octet-stream";
 }
 
 export type AnnotationAttachmentOptions = {
@@ -88,10 +86,12 @@ export async function prepareAnnotationAttachments(
   const known = items && items.length !== files.length ? alignPaths(files, items) : items;
 
   const deduplicate = options.kind === "paste" || options.kind === "drop";
-  const skip = Array.from({ length: files.length }, () => false);
+  const skip: boolean[] = [];
+  skip.length = files.length;
   const seenImagePaths = new Set<string>();
   const pathlessIndices: number[] = [];
-  files.forEach((file, index) => {
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]!;
     const item = known?.[index];
     if (item) {
       if (deduplicate && !item.folder && isImageMedia(file)) {
@@ -101,19 +101,22 @@ export async function prepareAnnotationAttachments(
     } else {
       pathlessIndices.push(index);
     }
-  });
+  }
   if (deduplicate && pathlessIndices.length > 1) {
-    const pathless = pathlessIndices.map((index) => files[index]!);
+    const pathless: File[] = [];
+    for (let i = 0; i < pathlessIndices.length; i += 1) pathless.push(files[pathlessIndices[i]!]!);
     const unique = filesOnce(pathless);
     const kept = Array.isArray(unique) ? unique : await unique;
     let next = 0;
-    for (const index of pathlessIndices) {
+    for (let i = 0; i < pathlessIndices.length; i += 1) {
+      const index = pathlessIndices[i]!;
       if (kept[next] === files[index]) next++;
       else skip[index] = true;
     }
   }
 
-  const ready: Array<ComposerAttachment | undefined> = Array.from({ length: files.length });
+  const ready: Array<ComposerAttachment | undefined> = [];
+  ready.length = files.length;
   const errors: AttachmentError[] = [];
   const notes: string[] = [];
   const pendingUploads: Array<{ index: number; file: File }> = [];
@@ -176,12 +179,13 @@ export async function prepareAnnotationAttachments(
   if (pendingUploads.length && options.upload) {
     // Keep upload order aligned with original file order.
     pendingUploads.sort((a, b) => a.index - b.index);
-    const uploaded = await options
-      .upload(pendingUploads.map((entry) => entry.file))
-      .catch((failure: unknown): UploadResult => ({
-        error: failure instanceof Error ? failure.message : String(failure),
-      }));
-    pendingUploads.forEach(({ index, file }, at) => {
+    const uploadFiles: File[] = [];
+    for (let i = 0; i < pendingUploads.length; i += 1) uploadFiles.push(pendingUploads[i]!.file);
+    const uploaded = await options.upload(uploadFiles).catch((failure: unknown): UploadResult => ({
+      error: failure instanceof Error ? failure.message : String(failure),
+    }));
+    for (let at = 0; at < pendingUploads.length; at += 1) {
+      const { index, file } = pendingUploads[at]!;
       const path = uploaded && "paths" in uploaded ? uploaded.paths[at] : undefined;
       if (path) {
         ready[index] = {
@@ -194,11 +198,16 @@ export async function prepareAnnotationAttachments(
       } else {
         errors.push({ name: file.name || "file", reason: "unsupported" });
       }
-    });
+    }
   }
 
+  const attachments: ComposerAttachment[] = [];
+  for (let i = 0; i < ready.length; i += 1) {
+    const item = ready[i];
+    if (item) attachments.push(item);
+  }
   return {
-    attachments: ready.filter((item): item is ComposerAttachment => Boolean(item)),
+    attachments,
     errors,
     notes,
   };

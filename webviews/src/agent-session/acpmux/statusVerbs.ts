@@ -73,6 +73,7 @@ const sameConfig = (left: StatusVerbConfig, right: StatusVerbConfig): boolean =>
 
 let current: StatusVerbConfig = DEFAULT_STATUS_VERB_CONFIG;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 
 /// Update the setting from the native display event. The store is intentionally tiny and event
 /// driven; status rows do not allocate a timer of their own.
@@ -80,12 +81,29 @@ export function configureStatusVerbs(value: unknown): void {
   const next = resolveStatusVerbConfig(value);
   if (sameConfig(next, current)) return;
   current = next;
-  for (const listener of listeners) listener();
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

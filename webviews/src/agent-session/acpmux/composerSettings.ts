@@ -78,6 +78,8 @@ export type ComposerRing = "context" | "planUsage";
 export type ComposerLookSetting = "auto" | "studio";
 export type EmptyChatComposerPosition = "bottom" | "center";
 export const DICTATION_SOURCES = ["cmux", "macos", "chatgpt", "claude", "gemini", "wisprFlow", "superwhisper"] as const;
+const DICTATION_SOURCE_SET: ReadonlySet<string> = new Set(DICTATION_SOURCES);
+const EMPTY_RAW: Record<string, unknown> = {};
 export type DictationSource = (typeof DICTATION_SOURCES)[number];
 export type ComposerSettings = {
   showContextUsage: boolean;
@@ -143,7 +145,7 @@ type ComposerFlag =
   | "cloudEnvironments";
 
 export function readComposerSettings(value: unknown): ComposerSettings {
-  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const raw = (value && typeof value === "object" ? value : EMPTY_RAW) as Record<string, unknown>;
   const flag = (key: ComposerFlag) => (typeof raw[key] === "boolean" ? raw[key] : DEFAULT_COMPOSER[key]);
   const reasoningSliderStyle: ReasoningSliderStyle = raw.reasoningSliderStyle === "minimal" ? "minimal" : "accent";
   // "both" drew every attachment twice, in the text and in the tray (Leo, 2026-11-25: "why are there
@@ -152,9 +154,10 @@ export function readComposerSettings(value: unknown): ComposerSettings {
   return {
     showContextUsage: flag("showContextUsage"),
     showDictation: flag("showDictation"),
-    dictationSource: DICTATION_SOURCES.includes(raw.dictationSource as DictationSource)
-      ? (raw.dictationSource as DictationSource)
-      : "cmux",
+    dictationSource:
+      typeof raw.dictationSource === "string" && DICTATION_SOURCE_SET.has(raw.dictationSource)
+        ? (raw.dictationSource as DictationSource)
+        : "cmux",
     dictationShortcut: typeof raw.dictationShortcut === "string" ? raw.dictationShortcut : "",
     composerPlaceholder: typeof raw.composerPlaceholder === "string" ? raw.composerPlaceholder : "",
     spellChecking: flag("spellChecking"),
@@ -182,28 +185,63 @@ export function readComposerSettings(value: unknown): ComposerSettings {
 
 let current = DEFAULT_COMPOSER;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 const attachment = composerChoice("attachmentView");
 const followUp = composerChoice("followUpMode");
 let confirmedScrollToBottomOnSend = current.scrollToBottomOnSend;
 let scrollWrite = 0;
 
+function notifyComposerSettings(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
+
 function publishComposerSettings(value: unknown) {
-  const next = readComposerSettings({ ...current, ...(value && typeof value === "object" ? value : undefined) });
-  if (KEYS.every((key) => next[key] === current[key])) return;
+  const next = readComposerSettings(value && typeof value === "object" ? { ...current, ...value } : current);
+  let changed = false;
+  for (let i = 0; i < KEYS.length; i += 1) {
+    const key = KEYS[i]!;
+    if (next[key] !== current[key]) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyComposerSettings();
 }
 
 /// The host's whole value, or a partial page change (the rest stay).
 export function setComposerSettings(value: unknown) {
-  if (value && typeof value === "object" && "scrollToBottomOnSend" in value) {
-    confirmedScrollToBottomOnSend = readComposerSettings(value).scrollToBottomOnSend;
-    // Host snapshot is authoritative: invalidate older bridge replies so a late success can't overwrite it (the legacy bridge has no call context).
-    scrollWrite += 1;
-  }
   if (value && typeof value === "object") {
-    if ("attachmentView" in value) attachment.confirm(readComposerSettings(value).attachmentView);
-    if ("followUpMode" in value) followUp.confirm(readComposerSettings(value).followUpMode);
+    const raw = value as Record<string, unknown>;
+    if ("scrollToBottomOnSend" in raw) {
+      confirmedScrollToBottomOnSend =
+        typeof raw.scrollToBottomOnSend === "boolean"
+          ? raw.scrollToBottomOnSend
+          : DEFAULT_COMPOSER.scrollToBottomOnSend;
+      // Host snapshot is authoritative: invalidate older bridge replies so a late success can't overwrite it (the legacy bridge has no call context).
+      scrollWrite += 1;
+    }
+    if ("attachmentView" in raw) {
+      attachment.confirm(raw.attachmentView === "strip" ? "strip" : "inline");
+    }
+    if ("followUpMode" in raw) {
+      followUp.confirm(readFollowUpMode(raw.followUpMode));
+    }
   }
   publishComposerSettings(value);
 }
@@ -211,15 +249,18 @@ export function setComposerSettings(value: unknown) {
 /// Calls `listener` on every settings change; returns the unsubscribe.
 export function subscribeComposerSettings(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function useComposerSettings(): ComposerSettings {
   return useSyncExternalStore(
     subscribeComposerSettings,
-    () => current,
+    composerSettingsSnapshot,
     // A static render (renderToStaticMarkup) reads the same page value.
-    () => current,
+    composerSettingsSnapshot,
   );
 }
 

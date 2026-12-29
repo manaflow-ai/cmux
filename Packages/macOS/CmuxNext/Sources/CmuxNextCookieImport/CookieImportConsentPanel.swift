@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextDesign
-import CmuxNextWakeups
 import CmuxNextCompat
 
 /// The consent panel of an agent's cookie import: a glass panel centered on a

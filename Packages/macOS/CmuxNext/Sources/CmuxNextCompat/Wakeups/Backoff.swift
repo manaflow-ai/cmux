@@ -58,6 +58,7 @@ public struct Backoff: Sendable {
     public mutating func wait(owner: String, clock: any Clock<Duration> = ContinuousClock(),
                               ledger: WakeupLedger = .shared) async throws {
         let delay = next()
+        // wakeup-allow: Backoff.wait primitive itself (moved from CmuxNextWakeups)
         try await clock.sleep(for: delay)
         ledger.record(owner, reason: "backoff")
     }

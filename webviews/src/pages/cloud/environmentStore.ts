@@ -81,6 +81,7 @@ const refusals: Record<string, EnvironmentState["error"]> = {
 export class EnvironmentStore {
   private state: EnvironmentState = { open: false, section: "overview", loading: false, saving: false };
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private generation = 0;
   private fileGeneration = 0;
   private draftRevision = 0;
@@ -89,13 +90,33 @@ export class EnvironmentStore {
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
+  private notify() {
+    const size = this.listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.listeners];
+      this.listenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.listeners.has(listener)) listener();
+    }
+  }
   private set(patch: Partial<EnvironmentState>) {
     // A secret value a server sends by mistake is dropped here, whichever read brought it.
     if (patch.original) patch = { ...patch, original: storedEnvironment(patch.original) };
     this.state = { ...this.state, ...patch };
-    for (const listener of this.listeners) listener();
+    this.notify();
   }
   /**
    * Opens the editor and reads the environment. `again` (a re-read after a failed one) keeps the
@@ -106,14 +127,15 @@ export class EnvironmentStore {
     this.options = options;
     const generation = ++this.generation;
     const failed = again ? this.state.error : undefined;
-    this.state = {
+    const nextState: EnvironmentState = {
       open: true,
       section: options.section ?? "overview",
       loading: true,
       saving: false,
-      ...(failed ? { error: failed } : {}),
     };
-    this.set({});
+    if (failed) nextState.error = failed;
+    this.state = nextState;
+    this.notify();
     try {
       const created =
         options.create && this.client.create
@@ -152,7 +174,7 @@ export class EnvironmentStore {
     ++this.generation;
     // In particular, never retain write-only secret values across openings.
     this.state = { open: false, section: "overview", loading: false, saving: false };
-    this.set({});
+    this.notify();
   };
   section = (section: EnvironmentSection) => this.set({ section });
   edit = (patch: Partial<EnvironmentDraft>) => {
@@ -210,20 +232,28 @@ export class EnvironmentStore {
       if (!silentInvalid) this.error(invalid);
       return false;
     }
-    if (draft.secrets.some((row) => !row.value && !original.secrets.some((secret) => secret.name === row.name))) {
-      if (!silentInvalid) this.error("secret");
-      return false;
-    }
-    if (
-      draft.secrets.some((row) =>
-        secretNeedsValue(
-          row,
-          original.secrets.find((secret) => secret.name === row.name),
-        ),
-      )
-    ) {
-      if (!silentInvalid) this.error("retype");
-      return false;
+    if (draft.secrets.length > 0) {
+      const originalByName = new Map<string, (typeof original.secrets)[number]>();
+      for (let i = 0; i < original.secrets.length; i += 1) {
+        const secret = original.secrets[i]!;
+        if (!originalByName.has(secret.name)) originalByName.set(secret.name, secret);
+      }
+      let needsRetype = false;
+      for (let i = 0; i < draft.secrets.length; i += 1) {
+        const row = draft.secrets[i]!;
+        const existing = originalByName.get(row.name);
+        if (!row.value && !existing) {
+          if (!silentInvalid) this.error("secret");
+          return false;
+        }
+        if (!needsRetype && secretNeedsValue(row, existing)) {
+          needsRetype = true;
+        }
+      }
+      if (needsRetype) {
+        if (!silentInvalid) this.error("retype");
+        return false;
+      }
     }
     const patch = environmentPatch(original, draft);
     let hasPatchKey = false;
@@ -251,13 +281,21 @@ export class EnvironmentStore {
         return false;
       }
       if (stayOpen) {
-        const nextDraft =
-          this.draftRevision === revisionAtStart
-            ? {
-                ...draft,
-                secrets: draft.secrets.map((row) => (row.value ? { ...row, value: "" } : row)),
+        let nextDraft = this.state.draft;
+        if (this.draftRevision === revisionAtStart) {
+          let nextSecrets = draft.secrets;
+          for (let i = 0; i < draft.secrets.length; i += 1) {
+            if (draft.secrets[i]!.value) {
+              nextSecrets = draft.secrets.slice();
+              for (let j = i; j < nextSecrets.length; j += 1) {
+                const row = nextSecrets[j]!;
+                if (row.value) nextSecrets[j] = { ...row, value: "" };
               }
-            : this.state.draft;
+              break;
+            }
+          }
+          nextDraft = nextSecrets === draft.secrets ? draft : { ...draft, secrets: nextSecrets };
+        }
         this.set({ saving: false, original: reply, draft: nextDraft, error: undefined });
         return true;
       }

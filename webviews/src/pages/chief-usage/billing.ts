@@ -44,10 +44,15 @@ export interface BillingSnapshot {
 
 /** The read's refusal codes that mean no one is signed in to cmux (the app's Cloud ops and the cmux API). */
 const SIGNED_OUT = /signed_out|not_signed_in|unauthenticated/;
+const EMPTY_PARAMS: Record<string, unknown> = {};
+const NOOP = () => {};
+const defaultNow = (): number => Date.now();
+const defaultSchedule = (run: () => void, ms: number): ReturnType<typeof setTimeout> => setTimeout(run, ms);
 
 export class BillingStore {
   private snapshot: BillingSnapshot = { loading: true };
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private request = 0;
   private attempt = 0;
   private retryCleanup: (() => void) | undefined;
@@ -56,15 +61,17 @@ export class BillingStore {
 
   constructor(
     private readonly client: PageClient | null,
-    private readonly now: () => number = () => Date.now(),
+    private readonly now: () => number = defaultNow,
     /** When the retry after a failure runs (tests pass their own clock). */
-    private readonly schedule: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = (run, ms) =>
-      setTimeout(run, ms),
+    private readonly schedule: (run: () => void, ms: number) => ReturnType<typeof setTimeout> = defaultSchedule,
   ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.snapshot;
@@ -77,12 +84,15 @@ export class BillingStore {
     this.clearRetry();
     this.set({ ...this.snapshot, loading: true });
     try {
-      const summary = await this.client.call<BillingSummary>(UsageBillingOps.summary, {});
+      const summary = await this.client.call<BillingSummary>(UsageBillingOps.summary, EMPTY_PARAMS);
       if (id !== this.request) return;
       this.attempt = 0;
       // A reload keeps a button's action state: an action under way stays busy, a failed one stays said.
       const { busy, actionFailed } = this.snapshot;
-      this.set({ summary, loading: false, ...(busy ? { busy } : {}), ...(actionFailed ? { actionFailed } : {}) });
+      const next: BillingSnapshot = { summary, loading: false };
+      if (busy) next.busy = busy;
+      if (actionFailed) next.actionFailed = actionFailed;
+      this.set(next);
     } catch (error) {
       if (id !== this.request) return;
       const code = isPageError(error) ? `${error.code} ${error.message}` : "";
@@ -127,7 +137,7 @@ export class BillingStore {
     const dueAt = start + delay;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let done = false;
-    let unsubscribe = () => {};
+    let unsubscribe: () => void = NOOP;
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
@@ -172,7 +182,7 @@ export class BillingStore {
   }
 
   /** Runs one of the page's actions (upgrade, the billing portal, Cloud, Accounts). */
-  async run(action: UsageBillingAction, args: Record<string, unknown> = {}): Promise<void> {
+  async run(action: UsageBillingAction, args: Record<string, unknown> = EMPTY_PARAMS): Promise<void> {
     if (!this.client) return;
     this.set({ ...this.snapshot, busy: true, actionFailed: false });
     try {
@@ -185,7 +195,10 @@ export class BillingStore {
 
   private set(snapshot: BillingSnapshot) {
     this.snapshot = snapshot;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const listeners = this.listenersSnapshot;
+    for (let i = 0; i < listeners.length; i += 1) listeners[i]!();
   }
 }
 
@@ -193,6 +206,11 @@ export class BillingStore {
 export function creditBalance(usage: AccountUsage | null | undefined): number | null {
   if (!usage) return null;
   const credits = usage.credits;
-  const balance = Array.isArray(credits) ? credits.reduce((sum, wallet) => sum + wallet.balance, 0) : credits.balance;
+  let balance = 0;
+  if (Array.isArray(credits)) {
+    for (let i = 0; i < credits.length; i += 1) balance += credits[i]!.balance;
+  } else {
+    balance = credits.balance;
+  }
   return balance > 0 ? balance : null;
 }

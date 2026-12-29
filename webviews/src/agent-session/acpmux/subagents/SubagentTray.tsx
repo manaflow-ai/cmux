@@ -62,6 +62,7 @@
 // (conversation/fold.ts), a line that joins it rises in, and its header's words tick. What runs
 // turns the shared spinner, never a breathing dot.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { flushSync } from "react-dom";
 import { HatChevron } from "./HatChevron";
 import {
@@ -387,15 +388,27 @@ export const SubagentTray = memo(function SubagentTray({
   useLayoutEffect(() => {
     const node = trayNode.current;
     if (!node) return;
+    const doc = node.ownerDocument;
     const applyWidth = (nextNarrow: boolean, nextOneName: boolean) => {
       setNarrow((current) => (current === nextNarrow ? current : nextNarrow));
       setOneName((current) => (current === nextOneName ? current : nextOneName));
     };
-    const initialWidth = node.getBoundingClientRect().width;
-    let lastNarrow = initialWidth <= 400;
-    let lastOneName = initialWidth > 0 && initialWidth <= 400;
-    applyWidth(lastNarrow, lastOneName);
-    return observeElementResize(node, (entry) => {
+    let lastNarrow: boolean | undefined;
+    let lastOneName: boolean | undefined;
+    let dirtyWhileHidden = false;
+    if (isPageHidden(doc)) {
+      dirtyWhileHidden = true;
+    } else {
+      const initialWidth = node.getBoundingClientRect().width;
+      lastNarrow = initialWidth <= 400;
+      lastOneName = initialWidth > 0 && initialWidth <= 400;
+      applyWidth(lastNarrow, lastOneName);
+    }
+    const stopResize = observeElementResize(node, (entry) => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       const width = entry?.contentRect.width ?? node.getBoundingClientRect().width;
       if (width <= 0) return;
       const nextNarrow = width <= 400;
@@ -407,6 +420,22 @@ export const SubagentTray = memo(function SubagentTray({
         flushSync(() => applyWidth(nextNarrow, nextOneName));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !dirtyWhileHidden) return;
+      dirtyWhileHidden = false;
+      const width = node.getBoundingClientRect().width;
+      if (width <= 0) return;
+      const nextNarrow = width <= 400;
+      const nextOneName = width <= 400;
+      if (nextNarrow === lastNarrow && nextOneName === lastOneName) return;
+      lastNarrow = nextNarrow;
+      lastOneName = nextOneName;
+      applyWidth(nextNarrow, nextOneName);
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, []);
   // The header stays while any line exists, so one of two ending never removes it.
   // One item heads the hat like several (Leo, 2026-11-07: "when I click into it and it's only the one sub-agent, like the fact that it immediately brings me over to the sub-agent instead of expanding it is, like, ooh"): folded, it names the item, its activity and time; a click expands in place and the inner line opens it.
@@ -527,14 +556,24 @@ export const SubagentTray = memo(function SubagentTray({
   const [gutter, setGutter] = useState(0);
   const listRef = useCallback((node: HTMLUListElement | null) => {
     if (!node) return undefined;
+    const doc = node.ownerDocument;
     let lastGutter: number | undefined;
-    const initialWidth = node.offsetWidth;
-    if (initialWidth > 0) {
-      const initialGutter = Math.max(0, initialWidth - node.clientWidth);
-      lastGutter = initialGutter;
-      setGutter((current) => (current === initialGutter ? current : initialGutter));
+    let dirtyWhileHidden = false;
+    if (isPageHidden(doc)) {
+      dirtyWhileHidden = true;
+    } else {
+      const initialWidth = node.offsetWidth;
+      if (initialWidth > 0) {
+        const initialGutter = Math.max(0, initialWidth - node.clientWidth);
+        lastGutter = initialGutter;
+        setGutter((current) => (current === initialGutter ? current : initialGutter));
+      }
     }
     const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        dirtyWhileHidden = true;
+        return;
+      }
       if (node.offsetWidth <= 0) return;
       const next = Math.max(0, node.offsetWidth - node.clientWidth);
       if (next === lastGutter) return;
@@ -543,7 +582,18 @@ export const SubagentTray = memo(function SubagentTray({
         flushSync(() => setGutter((current) => (current === next ? current : next)));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || !dirtyWhileHidden) return;
+      dirtyWhileHidden = false;
+      const width = node.offsetWidth;
+      if (width <= 0) return;
+      const next = Math.max(0, width - node.clientWidth);
+      if (next === lastGutter) return;
+      lastGutter = next;
+      setGutter((current) => (current === next ? current : next));
+    }, doc);
     return () => {
+      stopVisibility();
       stopResize();
       setGutter(0);
     };
