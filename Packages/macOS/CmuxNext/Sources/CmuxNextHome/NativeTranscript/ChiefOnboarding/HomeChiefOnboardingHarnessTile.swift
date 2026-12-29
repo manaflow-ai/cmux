@@ -28,6 +28,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     private let fill = CALayer()
     private let dot = CALayer()
     private var scale: CGFloat = 1
+    private var appliedScale: CGFloat?
     private var ink: HomeChiefOnboardingInk?
     private var accent = NSColor.systemBlue
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
@@ -108,7 +109,8 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     nonisolated override var isFlipped: Bool { true }
 
     func applyScale(_ scale: CGFloat) {
-        guard self.scale != scale || title.font?.pointSize != TypeScale.Base.body * scale else { return }
+        guard appliedScale != scale else { return }
+        appliedScale = scale
         self.scale = scale
         layer?.cornerRadius = Self.radius * scale
         markTile.layer?.cornerRadius = 5 * scale
