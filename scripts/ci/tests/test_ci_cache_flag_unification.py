@@ -2,12 +2,16 @@
 """Unit tests for cross-channel CI compiler cache and build-flag unification."""
 from __future__ import annotations
 
+import concurrent.futures
+import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 
 CI_DIR = Path(__file__).resolve().parents[1]
@@ -64,7 +68,23 @@ class CiCacheFlagUnificationTests(unittest.TestCase):
                     "CARGO_PROFILE_TEST_INCREMENTAL": "true",
                     "CARGO_PROFILE_BENCH_INCREMENTAL": "true",
                 }
-                got = self._run_helper(base)
+                wrappers = ("/custom/sccache", "sccache", "/opt/kache/kache")
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                    f_base = ex.submit(self._run_helper, base)
+                    f_wrap = [(w, ex.submit(self._run_helper, {**base, "RUSTC_WRAPPER": w})) for w in wrappers]
+                    f_giant = ex.submit(self._run_helper, {
+                        **base,
+                        "RUSTC_WRAPPER": "/repo/scripts/ci/cargo-giant-lock.sh",
+                        "CARGO_GROUPS_INNER_WRAPPER": "/usr/local/bin/sccache",
+                    })
+                    f_non = ex.submit(self._run_helper, {**base, "RUSTC_WRAPPER": "/custom/rustc-parallel-acpmux.sh"})
+                    f_off = ex.submit(self._run_helper, {**base, "CMUX_RUST_CACHE": "off"})
+                    got = f_base.result()
+                    wrap_results = [(w, f.result()) for w, f in f_wrap]
+                    got_giant = f_giant.result()
+                    got_non_cache = f_non.result()
+                    got_off = f_off.result()
+
                 self.assertEqual(got["W"], str(fake_kache))
                 self.assertEqual(got["I"], "0")
                 self.assertEqual(got["DI"], "false")
@@ -72,9 +92,8 @@ class CiCacheFlagUnificationTests(unittest.TestCase):
                 self.assertEqual(got["TI"], "false")
                 self.assertEqual(got["BI"], "false")
 
-                for wrapper in ("/custom/sccache", "sccache", "/opt/kache/kache"):
+                for wrapper, got_cache in wrap_results:
                     with self.subTest(wrapper=wrapper):
-                        got_cache = self._run_helper({**base, "RUSTC_WRAPPER": wrapper})
                         self.assertEqual(got_cache["W"], wrapper)
                         self.assertEqual(got_cache["I"], "0")
                         self.assertEqual(got_cache["DI"], "false")
@@ -82,21 +101,14 @@ class CiCacheFlagUnificationTests(unittest.TestCase):
                         self.assertEqual(got_cache["TI"], "false")
                         self.assertEqual(got_cache["BI"], "false")
 
-                got_giant = self._run_helper({
-                    **base,
-                    "RUSTC_WRAPPER": "/repo/scripts/ci/cargo-giant-lock.sh",
-                    "CARGO_GROUPS_INNER_WRAPPER": "/usr/local/bin/sccache",
-                })
                 self.assertEqual(got_giant["W"], "/repo/scripts/ci/cargo-giant-lock.sh")
                 self.assertEqual(got_giant["I"], "0")
                 self.assertEqual(got_giant["RI"], "false")
 
-                got_non_cache = self._run_helper({**base, "RUSTC_WRAPPER": "/custom/rustc-parallel-acpmux.sh"})
                 self.assertEqual(got_non_cache["W"], "/custom/rustc-parallel-acpmux.sh")
                 self.assertEqual(got_non_cache["DI"], "true")
                 self.assertEqual(got_non_cache["RI"], "true")
 
-                got_off = self._run_helper({**base, "CMUX_RUST_CACHE": "off"})
                 self.assertEqual(got_off["W"], "")
                 self.assertEqual(got_off["DI"], "true")
                 self.assertEqual(got_off["RI"], "true")
@@ -283,5 +295,55 @@ class CiCacheFlagUnificationTests(unittest.TestCase):
         )
 
 
+def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main() -> bool:
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_CI_CACHE_FLAG_UNIFICATION_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = [(CiCacheFlagUnificationTests.__name__, m) for m in loader.getTestCaseNames(CiCacheFlagUnificationTests)]
+    workers = min(len(items), os.cpu_count() or 1, 4)
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()

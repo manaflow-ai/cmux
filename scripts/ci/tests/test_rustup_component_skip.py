@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import concurrent.futures
+import functools
 import os
 from pathlib import Path
 import stat
@@ -20,6 +22,7 @@ def _write_exec(path: Path, body: str) -> None:
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
+@functools.lru_cache(maxsize=1)
 def _extract_rust_check_rustup_block() -> str:
     text = RUST_CHECK.read_text(encoding="utf-8")
     start = text.index("# The step's own RUSTUP_HOME auto-installed")
@@ -27,6 +30,7 @@ def _extract_rust_check_rustup_block() -> str:
     return text[start:end]
 
 
+@functools.lru_cache(maxsize=1)
 def _extract_feat_parity_use_pinned_cargo() -> str:
     text = FEAT_PARITY.read_text(encoding="utf-8")
     start = text.index("use_pinned_cargo() {")
@@ -89,51 +93,58 @@ esac
             return proc.returncode, recorded, proc.stdout + proc.stderr
 
     def test_rust_check_skips_component_add_for_non_lint_modes(self) -> None:
-        for mode in ("api-compat", "api-compat-write", "test", "channel", "terminal", "duress", "rd-bench"):
-            rc, calls, out = self._run_rust_check_block(mode, installed="cargo-aarch64-apple-darwin\nrustc-aarch64-apple-darwin")
+        modes = ("api-compat", "api-compat-write", "test", "channel", "terminal", "duress", "rd-bench")
+        installed = "cargo-aarch64-apple-darwin\nrustc-aarch64-apple-darwin"
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            rows = list(ex.map(lambda m: (m, *self._run_rust_check_block(m, installed=installed)), modes))
+        for mode, rc, calls, out in rows:
             self.assertEqual(rc, 0, f"mode={mode}: {out}")
             self.assertFalse(any(c.startswith("component add") for c in calls), f"mode={mode} called add: {calls}")
 
     def test_rust_check_skips_component_add_when_already_installed(self) -> None:
         installed = "cargo-x86_64-unknown-linux-gnu\nclippy-x86_64-unknown-linux-gnu\nrustfmt-x86_64-unknown-linux-gnu"
-        for mode in ("fmt", "clippy", "all", "panic", "rd-host", "optchat-chief"):
-            rc, calls, out = self._run_rust_check_block(mode, installed=installed)
+        modes = ("fmt", "clippy", "all", "panic", "rd-host", "optchat-chief")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            rows = list(ex.map(lambda m: (m, *self._run_rust_check_block(m, installed=installed)), modes))
+        for mode, rc, calls, out in rows:
             self.assertEqual(rc, 0, f"mode={mode}: {out}")
             self.assertFalse(any(c.startswith("component add") for c in calls), f"mode={mode} called add: {calls}")
 
     def test_rust_check_installs_only_missing_needed_components_and_fails_exit_3(self) -> None:
-        rc, calls, out = self._run_rust_check_block("fmt", installed="cargo-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("component add rustfmt", calls)
-
-        rc, calls, out = self._run_rust_check_block("clippy", installed="cargo-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("component add clippy", calls)
-
-        rc, calls, out = self._run_rust_check_block("all", installed="clippy-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("component add rustfmt", calls)
-
-        rc, _, out = self._run_rust_check_block("clippy", installed="cargo-x86_64-unknown-linux-gnu", add_rc=1)
-        self.assertEqual(rc, 3, out)
-        self.assertIn("rustup component add clippy failed", out)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            f1 = ex.submit(self._run_rust_check_block, "fmt", "cargo-x86_64-unknown-linux-gnu")
+            f2 = ex.submit(self._run_rust_check_block, "clippy", "cargo-x86_64-unknown-linux-gnu")
+            f3 = ex.submit(self._run_rust_check_block, "all", "clippy-x86_64-unknown-linux-gnu")
+            f4 = ex.submit(self._run_rust_check_block, "clippy", "cargo-x86_64-unknown-linux-gnu", 1)
+            (rc1, calls1, out1), (rc2, calls2, out2), (rc3, calls3, out3), (rc4, _, out4) = (
+                f1.result(), f2.result(), f3.result(), f4.result(),
+            )
+        self.assertEqual(rc1, 0, out1)
+        self.assertIn("component add rustfmt", calls1)
+        self.assertEqual(rc2, 0, out2)
+        self.assertIn("component add clippy", calls2)
+        self.assertEqual(rc3, 0, out3)
+        self.assertIn("component add rustfmt", calls3)
+        self.assertEqual(rc4, 3, out4)
+        self.assertIn("rustup component add clippy failed", out4)
 
     def test_feat_parity_use_pinned_cargo_installs_only_needed_missing_components(self) -> None:
-        rc, calls, out = self._run_feat_parity_fn(["none"], installed="cargo-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertFalse(any(c.startswith("component add") for c in calls), calls)
-
-        rc, calls, out = self._run_feat_parity_fn(["clippy"], installed="clippy-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertFalse(any(c.startswith("component add") for c in calls), calls)
-
-        rc, calls, out = self._run_feat_parity_fn(["clippy"], installed="cargo-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("component add clippy", calls)
-
-        rc, calls, out = self._run_feat_parity_fn([], installed="clippy-x86_64-unknown-linux-gnu")
-        self.assertEqual(rc, 0, out)
-        self.assertIn("component add rustfmt", calls)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            f1 = ex.submit(self._run_feat_parity_fn, ["none"], "cargo-x86_64-unknown-linux-gnu")
+            f2 = ex.submit(self._run_feat_parity_fn, ["clippy"], "clippy-x86_64-unknown-linux-gnu")
+            f3 = ex.submit(self._run_feat_parity_fn, ["clippy"], "cargo-x86_64-unknown-linux-gnu")
+            f4 = ex.submit(self._run_feat_parity_fn, [], "clippy-x86_64-unknown-linux-gnu")
+            (rc1, calls1, out1), (rc2, calls2, out2), (rc3, calls3, out3), (rc4, calls4, out4) = (
+                f1.result(), f2.result(), f3.result(), f4.result(),
+            )
+        self.assertEqual(rc1, 0, out1)
+        self.assertFalse(any(c.startswith("component add") for c in calls1), calls1)
+        self.assertEqual(rc2, 0, out2)
+        self.assertFalse(any(c.startswith("component add") for c in calls2), calls2)
+        self.assertEqual(rc3, 0, out3)
+        self.assertIn("component add clippy", calls3)
+        self.assertEqual(rc4, 0, out4)
+        self.assertIn("component add rustfmt", calls4)
 
 
 
@@ -152,7 +163,7 @@ def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str
     )
 
 
-def _run_parallel_main() -> None:
+def _run_parallel_main() -> bool:
     import multiprocessing as mp  # noqa: PLC0415
     import os as _os  # noqa: PLC0415
     import sys as _sys  # noqa: PLC0415
@@ -162,8 +173,7 @@ def _run_parallel_main() -> None:
         or _os.environ.get("TEST_RUSTUP_COMPONENT_SKIP_SERIAL") == "1"
         or _sys.platform == "win32"
     ):
-        unittest.main()
-        return
+        return False
     loader = unittest.defaultTestLoader
     items: list[tuple[str, str]] = []
     for name, obj in sorted(globals().items()):
@@ -172,8 +182,9 @@ def _run_parallel_main() -> None:
                 items.append((name, m))
     workers = min(8, _os.cpu_count() or 1, len(items))
     if workers <= 1:
-        unittest.main()
-        return
+        return False
+    _extract_rust_check_rustup_block()
+    _extract_feat_parity_use_pinned_cargo()
     t0 = _time.monotonic()
     ctx = mp.get_context("fork")
     with ctx.Pool(processes=workers) as pool:
@@ -193,5 +204,9 @@ def _run_parallel_main() -> None:
     _sys.stderr.write(f"OK{suffix}\n")
 
 
+    return True
+
+
 if __name__ == "__main__":
-    _run_parallel_main()
+    if not _run_parallel_main():
+        unittest.main()

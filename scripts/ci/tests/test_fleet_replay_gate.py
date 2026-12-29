@@ -1,13 +1,36 @@
+from __future__ import annotations
+
 import json
+import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "cmux/scripts/ci/fleet_replay_gate.py"
 WORKFLOW = ROOT / ".github/workflows/fleet-replay-gate.yml"
+
+_GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+_GIT_ENV_ON = False
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV_PATCH.stop()
 
 
 # cmux-infra's own workflow and tree: in cmux's copy (scripts/ci/tests) ROOT is above the checkout and none of it is
@@ -58,7 +81,7 @@ def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str
     )
 
 
-def _run_parallel_main() -> None:
+def _run_parallel_main() -> bool:
     import multiprocessing as mp  # noqa: PLC0415
     import os as _os  # noqa: PLC0415
     import sys as _sys  # noqa: PLC0415
@@ -68,8 +91,7 @@ def _run_parallel_main() -> None:
         or _os.environ.get("TEST_FLEET_REPLAY_GATE_SERIAL") == "1"
         or _sys.platform == "win32"
     ):
-        unittest.main()
-        return
+        return False
     loader = unittest.defaultTestLoader
     items: list[tuple[str, str]] = []
     for name, obj in sorted(globals().items()):
@@ -78,12 +100,15 @@ def _run_parallel_main() -> None:
                 items.append((name, m))
     workers = min(8, _os.cpu_count() or 1, len(items))
     if workers <= 1:
-        unittest.main()
-        return
+        return False
     t0 = _time.monotonic()
-    ctx = mp.get_context("fork")
-    with ctx.Pool(processes=workers) as pool:
-        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
     dt = _time.monotonic() - t0
     total = sum(r[2] for r in rows)
     fails = [f for r in rows for f in r[3]]
@@ -99,5 +124,9 @@ def _run_parallel_main() -> None:
     _sys.stderr.write(f"OK{suffix}\n")
 
 
+    return True
+
+
 if __name__ == "__main__":
-    _run_parallel_main()
+    if not _run_parallel_main():
+        unittest.main()

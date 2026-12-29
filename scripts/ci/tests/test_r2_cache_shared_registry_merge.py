@@ -6,9 +6,11 @@ import http.server
 import os
 import socketserver
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -159,5 +161,55 @@ class SharedRegistryMergeRestoreTest(unittest.TestCase):
                     httpd.shutdown()
 
 
+def _run_pool_case(item: tuple[str, str]) -> tuple[str, str, int, list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]]]:
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main() -> bool:
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_R2_CACHE_SHARED_REGISTRY_MERGE_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = [(SharedRegistryMergeRestoreTest.__name__, m) for m in loader.getTestCaseNames(SharedRegistryMergeRestoreTest)]
+    workers = min(len(items), os.cpu_count() or 1, 2)
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()

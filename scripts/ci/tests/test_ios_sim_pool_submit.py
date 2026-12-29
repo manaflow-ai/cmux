@@ -12,6 +12,7 @@ Run: python3 scripts/ci/tests/test_ios_sim_pool_submit.py
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -48,7 +49,7 @@ class SubmitTest(unittest.TestCase):
             self.assertTrue((pool / "pid").read_text().strip().isdigit())
             deadline = time.time() + 30
             while not (pool / "exit").exists() and time.time() < deadline:
-                time.sleep(0.2)
+                time.sleep(0.05)
             self.assertEqual((pool / "exit").read_text().strip(), "3", (pool / "step.log").read_text())
             self.assertIn("stub run", (pool / "step.log").read_text())
 
@@ -77,5 +78,55 @@ class SubmitTest(unittest.TestCase):
             self.assertIsNone(re.search(r"\bnohup\b", code), f"{SCRIPT.name}:{number}: {line.strip()}")
 
 
+def _run_pool_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main():
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_IOS_SIM_POOL_SUBMIT_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = [(SubmitTest.__name__, m) for m in loader.getTestCaseNames(SubmitTest)]
+    workers = min(len(items), os.cpu_count() or 1, 3)
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()

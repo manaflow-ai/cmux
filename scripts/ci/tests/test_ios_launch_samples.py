@@ -1,13 +1,18 @@
 """Regression: XCTest succeeds but console export is empty; use retained samples."""
 
+import concurrent.futures
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "ios_launch_samples.py"
 spec = importlib.util.spec_from_file_location("samples", SCRIPT)
@@ -32,27 +37,39 @@ class SamplesTests(unittest.TestCase):
         # xcresulttool may use a UUID instead of the attachment's display name.
         (folder / "arbitrary-uuid.txt").write_text(text)
 
-    def run_collector(self, *suites):
-        return subprocess.run([sys.executable, str(SCRIPT), str(self.out), "--suites", *suites], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    def run_collector(self, *suites, via_subprocess=False):
+        argv = [str(SCRIPT), str(self.out), "--suites", *suites]
+        if via_subprocess:
+            return subprocess.run([sys.executable, *argv], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = samples.main()
+        return subprocess.CompletedProcess([sys.executable, *argv], code, out.getvalue(), err.getvalue())
 
     def test_suite_summary_survives_empty_arrays_under_nounset(self):
         # Execute the runner's actual statement: a crash here prevents evidence.zip.
         runner = SCRIPT.with_name("cmux-next-ios-sim.sh").read_text()
         summary = next(row for row in runner.splitlines() if 'note "- UI tests ' in row)
         bash = os.environ.get("CMUX_TEST_BASH", "bash")
-        for warm, cold in ((False, False), (True, False), (False, True), (True, True)):
-            with self.subTest(warm=warm, cold=cold):
-                setup = '''set -euo pipefail
+        combos = ((False, False), (True, False), (False, True), (True, True))
+        def _run_combo(combo):
+            warm, cold = combo
+            setup = '''set -euo pipefail
 note() { printf '%s\\n' "$1"; }
 out=$1
 ui_status=0 ui_action=test ui_seconds=1 t0=$SECONDS
 ui_suites=() ui_cold=()
 '''
-                if warm:
-                    setup += 'ui_suites=("LaunchTTIUITests/testChatOpenWarm")\n'
-                if cold:
-                    setup += 'ui_cold=("LaunchTTIColdUITests/testChatOpenCold")\n'
-                result = subprocess.run([bash, "-c", setup + summary, "summary", str(self.out)], capture_output=True, text=True)
+            if warm:
+                setup += 'ui_suites=("LaunchTTIUITests/testChatOpenWarm")\n'
+            if cold:
+                setup += 'ui_cold=("LaunchTTIColdUITests/testChatOpenCold")\n'
+            return warm, cold, subprocess.run([bash, "-c", setup + summary, "summary", str(self.out)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+            results = list(ex.map(_run_combo, combos))
+        for warm, cold, result in results:
+            with self.subTest(warm=warm, cold=cold):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("exit 0", result.stdout)
                 self.assertEqual("LaunchTTIUITests/testChatOpenWarm" in result.stdout, warm)
@@ -61,7 +78,7 @@ ui_suites=() ui_cold=()
     def test_empty_console_uses_attachments_without_double_counting(self):
         self.attach("ui", line() * 10)
         (self.out / "ui-console.txt").write_text(line() * 10)
-        result = self.run_collector("-only-testing:CmuxMobileAppUITests/LaunchTTIUITests/testChatOpenWarm")
+        result = self.run_collector("-only-testing:CmuxMobileAppUITests/LaunchTTIUITests/testChatOpenWarm", via_subprocess=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len((self.out / "launch-tti.jsonl").read_text().splitlines()), 10)
         (self.out / "ui-console.txt").write_text("")
@@ -100,5 +117,55 @@ ui_suites=() ui_cold=()
         self.assertEqual(samples.expected_counts(["LaunchTTIColdUITests/testChatOpenWarm"], 3), {})
 
 
+def _run_pool_case(item):
+    cls_name, method_name = item
+    cls = globals()[cls_name]
+    result = unittest.TestResult()
+    cls(method_name).run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _run_parallel_main():
+    import multiprocessing as mp  # noqa: PLC0415
+    if (
+        len(sys.argv) > 1
+        or os.environ.get("TEST_IOS_LAUNCH_SAMPLES_SERIAL") == "1"
+        or sys.platform == "win32"
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return False
+    loader = unittest.defaultTestLoader
+    items = [(SamplesTests.__name__, m) for m in loader.getTestCaseNames(SamplesTests)]
+    workers = min(len(items), os.cpu_count() or 1, 4)
+    if workers <= 1:
+        return False
+    t0 = time.monotonic()
+    ctx = mp.get_context("fork")
+    with ctx.Pool(processes=workers) as pool:
+        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    sys.stderr.write(f"OK{suffix}\n")
+    return True
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if not _run_parallel_main():
+        unittest.main()
