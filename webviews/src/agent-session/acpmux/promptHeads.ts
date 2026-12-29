@@ -41,48 +41,86 @@ export type PromptHeads = {
   readonly replyStarts?: Uint32Array;
 };
 
-function joined(values: readonly string[]): { text: string; starts: Uint32Array } {
-  const starts = new Uint32Array(values.length + 1);
-  let at = 0;
-  for (let index = 0; index < values.length; index += 1) {
-    starts[index] = at;
-    at += values[index]!.length;
-  }
-  starts[values.length] = at;
-  return { text: values.join(""), starts };
-}
+const EMPTY_FILLS: readonly (readonly [number, string])[] = [];
 
 function of(heads: readonly PromptHead[]): PromptHeads {
-  const seqs = new Float64Array(heads.length);
-  const ats = new Float64Array(heads.length);
-  heads.forEach((head, index) => {
-    seqs[index] = head.seq;
-    ats[index] = head.at;
-  });
-  const texts = joined(heads.map((head) => head.text));
-  const seen = new Set<string>();
-  const ids = heads.map((head) => {
-    const id = head.promptId ?? "";
-    if (!id || seen.has(id)) return "";
-    seen.add(id);
-    return id;
-  });
-  const promptIds = seen.size ? joined(ids) : undefined;
-  const others = heads.some((head) => head.others)
-    ? Uint8Array.from(heads, (head) => (head.others ? 1 : 0))
-    : undefined;
-  const replies = heads.some((head) => head.reply)
-    ? joined(heads.map((head) => (head.reply ?? "").slice(0, REPLY_HEAD_CHARS)))
-    : undefined;
+  const n = heads.length;
+  const seqs = new Float64Array(n);
+  const ats = new Float64Array(n);
+  const textStarts = new Uint32Array(n + 1);
+  const textParts: string[] = [];
+  let textAt = 0;
+
+  let seen: Set<string> | undefined;
+  let idStarts: Uint32Array | undefined;
+  let idParts: string[] | undefined;
+  let idAt = 0;
+
+  let others: Uint8Array | undefined;
+
+  let replyStarts: Uint32Array | undefined;
+  let replyParts: string[] | undefined;
+  let replyAt = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const head = heads[i]!;
+    seqs[i] = head.seq;
+    ats[i] = head.at;
+
+    const headText = head.text;
+    textStarts[i] = textAt;
+    textParts.push(headText);
+    textAt += headText.length;
+
+    const rawId = head.promptId;
+    if (rawId) {
+      if (seen === undefined) {
+        seen = new Set<string>();
+        idStarts = new Uint32Array(n + 1);
+        idParts = [];
+      }
+      idStarts![i] = idAt;
+      if (!seen.has(rawId)) {
+        seen.add(rawId);
+        idParts!.push(rawId);
+        idAt += rawId.length;
+      }
+    } else if (idStarts !== undefined) {
+      idStarts[i] = idAt;
+    }
+
+    if (head.others) {
+      others ??= new Uint8Array(n);
+      others[i] = 1;
+    }
+
+    const rawReply = head.reply;
+    if (rawReply) {
+      if (replyStarts === undefined) {
+        replyStarts = new Uint32Array(n + 1);
+        replyParts = [];
+      }
+      const clipped = rawReply.length > REPLY_HEAD_CHARS ? rawReply.slice(0, REPLY_HEAD_CHARS) : rawReply;
+      replyStarts[i] = replyAt;
+      replyParts!.push(clipped);
+      replyAt += clipped.length;
+    } else if (replyStarts !== undefined) {
+      replyStarts[i] = replyAt;
+    }
+  }
+  textStarts[n] = textAt;
+  if (idStarts !== undefined) idStarts[n] = idAt;
+  if (replyStarts !== undefined) replyStarts[n] = replyAt;
+
   return {
-    length: heads.length,
+    length: n,
     seqs,
     ats,
-    texts: texts.text,
-    textStarts: texts.starts,
-    ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
-    ...(others ? { others } : {}),
-    ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
+    texts: textParts.join(""),
+    textStarts,
+    ...(idStarts !== undefined ? { promptIds: idParts!.join(""), promptIdStarts: idStarts } : {}),
+    ...(others !== undefined ? { others } : {}),
+    ...(replyStarts !== undefined ? { replies: replyParts!.join(""), replyStarts } : {}),
   };
 }
 
@@ -96,36 +134,50 @@ function splicedColumn(
   start: number,
   end: number,
   fills: readonly (readonly [number, string])[],
-  tail: readonly string[],
+  tail: readonly string[] | undefined,
+  tailLen: number,
 ): { text: string; starts: Uint32Array } {
   const kept = end - start;
-  const out = new Uint32Array(kept + tail.length + 1);
+  const out = new Uint32Array(kept + tailLen + 1);
   const from = starts ? starts[start]! : 0;
   const base = text ?? "";
   let delta = 0;
   let next = 0;
   const pieces: string[] = [];
   let cursor = from;
-  for (let index = start; index < end; index += 1) {
-    const at = starts ? starts[index]! : 0;
-    out[index - start] = at - from + delta;
-    const fill = fills[next];
-    if (fill && fill[0] === index) {
-      pieces.push(base.slice(cursor, at), fill[1]);
-      cursor = at;
-      delta += fill[1].length;
-      next += 1;
+  if (fills.length === 0) {
+    if (starts) {
+      for (let index = start; index < end; index += 1) out[index - start] = starts[index]! - from;
+    }
+  } else {
+    for (let index = start; index < end; index += 1) {
+      const at = starts ? starts[index]! : 0;
+      out[index - start] = at - from + delta;
+      const fill = fills[next];
+      if (fill && fill[0] === index) {
+        pieces.push(base.slice(cursor, at), fill[1]);
+        cursor = at;
+        delta += fill[1].length;
+        next += 1;
+      }
     }
   }
   const to = starts ? starts[end]! : 0;
-  pieces.push(base.slice(cursor, to));
+  if (to > cursor) pieces.push(base.slice(cursor, to));
   let at = to - from + delta;
   out[kept] = at;
-  for (let index = 0; index < tail.length; index += 1) {
-    at += tail[index]!.length;
-    out[kept + index + 1] = at;
+  if (tail) {
+    for (let index = 0; index < tailLen; index += 1) {
+      const piece = tail[index]!;
+      if (piece.length > 0) {
+        pieces.push(piece);
+        at += piece.length;
+      }
+      out[kept + index + 1] = at;
+    }
+  } else {
+    for (let index = 0; index < tailLen; index += 1) out[kept + index + 1] = at;
   }
-  pieces.push(...tail);
   return { text: pieces.join(""), starts: out };
 }
 
@@ -139,60 +191,102 @@ function spliced(
   tail: readonly PromptHead[],
 ): PromptHeads {
   const kept = end - start;
-  const length = kept + tail.length;
+  const tailLen = tail.length;
+  const length = kept + tailLen;
   const seqs = new Float64Array(length);
   const ats = new Float64Array(length);
   seqs.set(heads.seqs.subarray(start, end));
   ats.set(heads.ats.subarray(start, end));
-  tail.forEach((head, index) => {
-    seqs[kept + index] = head.seq;
-    ats[kept + index] = head.at;
-  });
-  const texts = splicedColumn(
-    heads.texts,
-    heads.textStarts,
-    start,
-    end,
-    [],
-    tail.map((head) => head.text),
-  );
-  // A tail promptId a kept prompt or an earlier tail one has is left out, as `of` does.
+
+  const tailTexts: string[] = [];
   const hasIds = heads.promptIds !== undefined && heads.promptIdStarts !== undefined;
-  const idMap = hasIds ? idMapOf(heads.promptIds!, heads.promptIdStarts!, heads.promptIdStarts!.length - 1) : undefined;
-  const seen = new Set<string>();
-  const tailIds = tail.map((head) => {
+  const idMap =
+    hasIds && tailLen > 0
+      ? idMapOf(heads.promptIds!, heads.promptIdStarts!, heads.promptIdStarts!.length - 1)
+      : undefined;
+  let seen: Set<string> | undefined;
+  let tailIds: string[] | undefined;
+  let anyTailOther = false;
+  let tailReplies: string[] | undefined;
+  let anyTailReply = false;
+
+  for (let i = 0; i < tailLen; i += 1) {
+    const head = tail[i]!;
+    seqs[kept + i] = head.seq;
+    ats[kept + i] = head.at;
+    tailTexts.push(head.text);
     const id = head.promptId ?? "";
-    if (!id || seen.has(id)) return "";
-    const at = idMap?.get(id);
-    if (at !== undefined && at >= start && at < end) return "";
-    seen.add(id);
-    return id;
-  });
-  let anyKeptId = false;
-  if (hasIds) {
-    const starts = heads.promptIdStarts!;
-    anyKeptId = starts[end]! > starts[start]!;
+    let acceptedId = "";
+    if (id) {
+      seen ??= new Set<string>();
+      if (!seen.has(id)) {
+        const at = idMap?.get(id);
+        if (at === undefined || at < start || at >= end) {
+          seen.add(id);
+          acceptedId = id;
+        }
+      }
+    }
+    if (acceptedId) {
+      if (tailIds === undefined) {
+        tailIds = [];
+        for (let k = 0; k < i; k += 1) tailIds.push("");
+      }
+      tailIds.push(acceptedId);
+    } else if (tailIds !== undefined) {
+      tailIds.push("");
+    }
+    if (head.others) anyTailOther = true;
+    const rawReply = head.reply;
+    if (rawReply) {
+      if (tailReplies === undefined) {
+        tailReplies = [];
+        for (let k = 0; k < i; k += 1) tailReplies.push("");
+      }
+      tailReplies.push(rawReply.length > REPLY_HEAD_CHARS ? rawReply.slice(0, REPLY_HEAD_CHARS) : rawReply);
+      anyTailReply = true;
+    } else if (tailReplies !== undefined) {
+      tailReplies.push("");
+    }
   }
+
+  const texts = splicedColumn(heads.texts, heads.textStarts, start, end, EMPTY_FILLS, tailTexts, tailLen);
+  const anyKeptId = hasIds && heads.promptIdStarts![end]! > heads.promptIdStarts![start]!;
   const promptIds =
-    anyKeptId || seen.size ? splicedColumn(heads.promptIds, heads.promptIdStarts, start, end, [], tailIds) : undefined;
+    anyKeptId || (seen !== undefined && seen.size > 0)
+      ? splicedColumn(heads.promptIds, heads.promptIdStarts, start, end, EMPTY_FILLS, tailIds, tailLen)
+      : undefined;
+
   const keptOthers = heads.others ? heads.others.subarray(start, end) : undefined;
   let others: Uint8Array | undefined;
-  if ((keptOthers && keptOthers.includes(1)) || tail.some((head) => head.others)) {
+  if ((keptOthers && keptOthers.includes(1)) || anyTailOther) {
     others = new Uint8Array(length);
     if (keptOthers) others.set(keptOthers);
-    tail.forEach((head, index) => {
-      if (head.others) others![kept + index] = 1;
-    });
+    if (anyTailOther) {
+      for (let i = 0; i < tailLen; i += 1) {
+        if (tail[i]!.others) others[kept + i] = 1;
+      }
+    }
   }
-  const fillList = [...fills].map(([index, value]) => [index, value.slice(0, REPLY_HEAD_CHARS)] as const);
-  fillList.sort((a, b) => a[0] - b[0]);
-  const tailReplies = tail.map((head) => (head.reply ?? "").slice(0, REPLY_HEAD_CHARS));
+
+  let fillList: (readonly [number, string])[] | readonly (readonly [number, string])[] = EMPTY_FILLS;
+  let anyFillReply = false;
+  if (fills.size > 0) {
+    const list: [number, string][] = [];
+    for (const [index, value] of fills) {
+      const clipped = value.length > REPLY_HEAD_CHARS ? value.slice(0, REPLY_HEAD_CHARS) : value;
+      if (clipped) anyFillReply = true;
+      list.push([index, clipped]);
+    }
+    if (list.length > 1) list.sort((a, b) => a[0] - b[0]);
+    fillList = list;
+  }
   const anyKeptReply = heads.replyStarts ? heads.replyStarts[end]! > heads.replyStarts[start]! : false;
   const replies =
-    anyKeptReply || fillList.some(([, value]) => value) || tailReplies.some(Boolean)
-      ? splicedColumn(heads.replies, heads.replyStarts, start, end, fillList, tailReplies)
+    anyKeptReply || anyFillReply || anyTailReply
+      ? splicedColumn(heads.replies, heads.replyStarts, start, end, fillList, tailReplies, tailLen)
       : undefined;
-  promptHeadsStats.mergedHeads += tail.length;
+  promptHeadsStats.mergedHeads += tailLen;
   return {
     length,
     seqs,
@@ -202,6 +296,185 @@ function spliced(
     ...(promptIds ? { promptIds: promptIds.text, promptIdStarts: promptIds.starts } : {}),
     ...(others ? { others } : {}),
     ...(replies ? { replies: replies.text, replyStarts: replies.starts } : {}),
+  };
+}
+
+/// O(kept + added) two-pointer merge of `heads[start..end)` (already sorted by seq) and `added`
+/// (already sorted by seq) directly into columnar storage without allocating PromptHead objects.
+function mergedColumns(
+  heads: PromptHeads,
+  start: number,
+  end: number,
+  replies: ReadonlyMap<number, string>,
+  added: readonly PromptHead[],
+): PromptHeads {
+  const kept = end - start;
+  const addedLen = added.length;
+  const length = kept + addedLen;
+  const seqs = new Float64Array(length);
+  const ats = new Float64Array(length);
+  const textStarts = new Uint32Array(length + 1);
+  const textParts: string[] = [];
+  let textAt = 0;
+
+  const hSeqs = heads.seqs;
+  const hAts = heads.ats;
+  const hTexts = heads.texts;
+  const hTextStarts = heads.textStarts;
+  const hIds = heads.promptIds;
+  const hIdStarts = heads.promptIdStarts;
+  const hOthers = heads.others;
+  const hReplies = heads.replies;
+  const hReplyStarts = heads.replyStarts;
+
+  let seenIds: Set<string> | undefined;
+  let idStarts: Uint32Array | undefined;
+  let idParts: string[] | undefined;
+  let idAt = 0;
+
+  let others: Uint8Array | undefined;
+
+  let replyStarts: Uint32Array | undefined;
+  let replyParts: string[] | undefined;
+  let replyAt = 0;
+
+  const pushId = (outIdx: number, rawId: string) => {
+    if (rawId) {
+      if (seenIds === undefined) {
+        seenIds = new Set<string>();
+        idStarts = new Uint32Array(length + 1);
+        idParts = [];
+      }
+      idStarts![outIdx] = idAt;
+      if (!seenIds.has(rawId)) {
+        seenIds.add(rawId);
+        idParts!.push(rawId);
+        idAt += rawId.length;
+      }
+    } else if (idStarts !== undefined) {
+      idStarts[outIdx] = idAt;
+    }
+  };
+
+  const pushReply = (outIdx: number, rawReply: string) => {
+    if (rawReply) {
+      if (replyStarts === undefined) {
+        replyStarts = new Uint32Array(length + 1);
+        replyParts = [];
+      }
+      const clipped = rawReply.length > REPLY_HEAD_CHARS ? rawReply.slice(0, REPLY_HEAD_CHARS) : rawReply;
+      replyStarts[outIdx] = replyAt;
+      replyParts!.push(clipped);
+      replyAt += clipped.length;
+    } else if (replyStarts !== undefined) {
+      replyStarts[outIdx] = replyAt;
+    }
+  };
+
+  let hi = start;
+  let ai = 0;
+  let out = 0;
+  while (hi < end && ai < addedLen) {
+    const aHead = added[ai]!;
+    if (hSeqs[hi]! <= aHead.seq) {
+      seqs[out] = hSeqs[hi]!;
+      ats[out] = hAts[hi]!;
+      const tFrom = hTextStarts[hi]!;
+      const tTo = hTextStarts[hi + 1]!;
+      textStarts[out] = textAt;
+      if (tTo > tFrom) {
+        textParts.push(hTexts.slice(tFrom, tTo));
+        textAt += tTo - tFrom;
+      }
+      const rawId = hIds !== undefined && hIdStarts !== undefined ? hIds.slice(hIdStarts[hi]!, hIdStarts[hi + 1]!) : "";
+      pushId(out, rawId);
+      if (hOthers?.[hi] === 1) {
+        others ??= new Uint8Array(length);
+        others[out] = 1;
+      }
+      const filled = replies.get(hi);
+      const rawReply =
+        filled ||
+        (hReplies !== undefined && hReplyStarts !== undefined
+          ? hReplies.slice(hReplyStarts[hi]!, hReplyStarts[hi + 1]!)
+          : "");
+      pushReply(out, rawReply);
+      hi += 1;
+    } else {
+      seqs[out] = aHead.seq;
+      ats[out] = aHead.at;
+      textStarts[out] = textAt;
+      if (aHead.text.length > 0) {
+        textParts.push(aHead.text);
+        textAt += aHead.text.length;
+      }
+      pushId(out, aHead.promptId ?? "");
+      if (aHead.others) {
+        others ??= new Uint8Array(length);
+        others[out] = 1;
+      }
+      pushReply(out, aHead.reply ?? "");
+      ai += 1;
+    }
+    out += 1;
+  }
+  while (hi < end) {
+    seqs[out] = hSeqs[hi]!;
+    ats[out] = hAts[hi]!;
+    const tFrom = hTextStarts[hi]!;
+    const tTo = hTextStarts[hi + 1]!;
+    textStarts[out] = textAt;
+    if (tTo > tFrom) {
+      textParts.push(hTexts.slice(tFrom, tTo));
+      textAt += tTo - tFrom;
+    }
+    const rawId = hIds !== undefined && hIdStarts !== undefined ? hIds.slice(hIdStarts[hi]!, hIdStarts[hi + 1]!) : "";
+    pushId(out, rawId);
+    if (hOthers?.[hi] === 1) {
+      others ??= new Uint8Array(length);
+      others[out] = 1;
+    }
+    const filled = replies.get(hi);
+    const rawReply =
+      filled ||
+      (hReplies !== undefined && hReplyStarts !== undefined
+        ? hReplies.slice(hReplyStarts[hi]!, hReplyStarts[hi + 1]!)
+        : "");
+    pushReply(out, rawReply);
+    hi += 1;
+    out += 1;
+  }
+  while (ai < addedLen) {
+    const aHead = added[ai]!;
+    seqs[out] = aHead.seq;
+    ats[out] = aHead.at;
+    textStarts[out] = textAt;
+    if (aHead.text.length > 0) {
+      textParts.push(aHead.text);
+      textAt += aHead.text.length;
+    }
+    pushId(out, aHead.promptId ?? "");
+    if (aHead.others) {
+      others ??= new Uint8Array(length);
+      others[out] = 1;
+    }
+    pushReply(out, aHead.reply ?? "");
+    ai += 1;
+    out += 1;
+  }
+  textStarts[length] = textAt;
+  if (idStarts !== undefined) idStarts[length] = idAt;
+  if (replyStarts !== undefined) replyStarts[length] = replyAt;
+
+  return {
+    length,
+    seqs,
+    ats,
+    texts: textParts.join(""),
+    textStarts,
+    ...(idStarts !== undefined ? { promptIds: idParts!.join(""), promptIdStarts: idStarts } : {}),
+    ...(others !== undefined ? { others } : {}),
+    ...(replyStarts !== undefined ? { replies: replyParts!.join(""), replyStarts } : {}),
   };
 }
 
@@ -276,13 +549,100 @@ export const PromptHeads = {
   /// Only the prompts the person typed: what the scroll rail ticks (Leo, 2026-11-27: "honestly non-user messages
   /// shouldnt appear in the scroll rail anymore"). `heads` itself when it holds no one else's.
   persons(heads: PromptHeads): PromptHeads {
-    if (!heads.others || !heads.others.subarray(0, heads.length).includes(1)) return heads;
+    const rawOthers = heads.others;
+    if (!rawOthers || !rawOthers.subarray(0, heads.length).includes(1)) return heads;
     const cached = personsOf.get(heads);
     if (cached) return cached;
-    const kept: PromptHead[] = [];
-    for (let index = 0; index < heads.length; index += 1)
-      if (!isOthers(heads, index)) kept.push(PromptHeads.head(heads, index));
-    const persons = of(kept);
+    const len = heads.length;
+    let keptCount = 0;
+    for (let i = 0; i < len; i += 1) if (rawOthers[i] !== 1) keptCount += 1;
+
+    const seqs = new Float64Array(keptCount);
+    const ats = new Float64Array(keptCount);
+    const textStarts = new Uint32Array(keptCount + 1);
+    const textParts: string[] = [];
+    let textAt = 0;
+
+    const hasIds = heads.promptIds !== undefined && heads.promptIdStarts !== undefined;
+    const idStarts = hasIds ? new Uint32Array(keptCount + 1) : undefined;
+    const idParts: string[] | undefined = hasIds ? [] : undefined;
+    let idAt = 0;
+
+    const hasReplies = heads.replies !== undefined && heads.replyStarts !== undefined;
+    const replyStarts = hasReplies ? new Uint32Array(keptCount + 1) : undefined;
+    const replyParts: string[] | undefined = hasReplies ? [] : undefined;
+    let replyAt = 0;
+
+    const hSeqs = heads.seqs;
+    const hAts = heads.ats;
+    const hTexts = heads.texts;
+    const hTextStarts = heads.textStarts;
+    const hIds = heads.promptIds;
+    const hIdStarts = heads.promptIdStarts;
+    const hReplies = heads.replies;
+    const hReplyStarts = heads.replyStarts;
+
+    // Coalesce contiguous runs of kept prompts into single substring slices per run.
+    let out = 0;
+    let i = 0;
+    while (i < len) {
+      if (rawOthers[i] === 1) {
+        i += 1;
+        continue;
+      }
+      const runStart = i;
+      while (i < len && rawOthers[i] !== 1) i += 1;
+      const runEnd = i;
+      const runLen = runEnd - runStart;
+      seqs.set(hSeqs.subarray(runStart, runEnd), out);
+      ats.set(hAts.subarray(runStart, runEnd), out);
+
+      const tBase = hTextStarts[runStart]!;
+      const tEnd = hTextStarts[runEnd]!;
+      const tDelta = textAt - tBase;
+      for (let j = 0; j < runLen; j += 1) textStarts[out + j] = hTextStarts[runStart + j]! + tDelta;
+      if (tEnd > tBase) {
+        textParts.push(hTexts.slice(tBase, tEnd));
+        textAt += tEnd - tBase;
+      }
+
+      if (hasIds) {
+        const iBase = hIdStarts![runStart]!;
+        const iEnd = hIdStarts![runEnd]!;
+        const iDelta = idAt - iBase;
+        for (let j = 0; j < runLen; j += 1) idStarts![out + j] = hIdStarts![runStart + j]! + iDelta;
+        if (iEnd > iBase) {
+          idParts!.push(hIds!.slice(iBase, iEnd));
+          idAt += iEnd - iBase;
+        }
+      }
+
+      if (hasReplies) {
+        const rBase = hReplyStarts![runStart]!;
+        const rEnd = hReplyStarts![runEnd]!;
+        const rDelta = replyAt - rBase;
+        for (let j = 0; j < runLen; j += 1) replyStarts![out + j] = hReplyStarts![runStart + j]! + rDelta;
+        if (rEnd > rBase) {
+          replyParts!.push(hReplies!.slice(rBase, rEnd));
+          replyAt += rEnd - rBase;
+        }
+      }
+
+      out += runLen;
+    }
+    textStarts[keptCount] = textAt;
+    if (idStarts !== undefined) idStarts[keptCount] = idAt;
+    if (replyStarts !== undefined) replyStarts[keptCount] = replyAt;
+
+    const persons: PromptHeads = {
+      length: keptCount,
+      seqs,
+      ats,
+      texts: textParts.join(""),
+      textStarts,
+      ...(idAt > 0 ? { promptIds: idParts!.join(""), promptIdStarts: idStarts! } : {}),
+      ...(replyAt > 0 ? { replies: replyParts!.join(""), replyStarts: replyStarts! } : {}),
+    };
     personsOf.set(heads, persons);
     return persons;
   },
@@ -332,19 +692,12 @@ export const PromptHeads = {
       return end === heads.length ? heads : { ...heads, length: end };
     // Every added prompt newer than the last kept one (a window's shed prompts after the index's): splice the
     // columns, a head object only for each added prompt. 2.2 ms a shed at 10k prompts as heads (RFD 0199 §1).
-    const added = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+    const added = [...bySeq.values()];
+    if (added.length > 1) added.sort((a, b) => a.seq - b.seq);
     if (end === start || added.length === 0 || added[0]!.seq > heads.seqs[end - 1]!)
       return spliced(heads, start, end, replies, added);
-    const list: PromptHead[] = [];
     promptHeadsStats.mergedHeads += end - start;
-    for (let index = start; index < end; index += 1) {
-      const head = PromptHeads.head(heads, index);
-      const filled = replies.get(index);
-      list.push(filled ? { ...head, reply: filled } : head);
-    }
-    list.push(...bySeq.values());
-    list.sort((a, b) => a.seq - b.seq);
-    return of(list);
+    return mergedColumns(heads, start, end, replies, added);
   },
   /// Each prompt as one head, oldest first (a `merged` of two indexes).
   *heads(heads: PromptHeads): Generator<PromptHead> {
