@@ -70,6 +70,32 @@ public final class StatusIndicatorView: NSView, StatusIndicatorConfigClient {
         }
     }
 
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorsKey: Equatable {
+        let usesStatusColors: Bool
+        let loading: ThemeRGB?
+        let appearanceName: NSAppearance.Name
+        let increaseContrast: Bool
+        let tokens: ThemeTokens?
+        let spinnerColor: ColorKey?
+    }
+
+    private var appliedColorsKey: AppliedColorsKey?
+    var onApplyLayerColors: (@MainActor () -> Void)?
     private var occlusionObserver: MainActorObservation?
     private weak var observedWindow: NSWindow?
 
@@ -225,11 +251,29 @@ public final class StatusIndicatorView: NSView, StatusIndicatorConfigClient {
     }
 
     public override func updateLayer() {
+        let increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         performWithTheme {
             let loading = StatusIndicatorAppearance.shared.config.settings.color
+            let key: AppliedColorsKey?
+            if let spinnerColor {
+                if let resolvedSpinner = ColorKey(spinnerColor) {
+                    key = AppliedColorsKey(usesStatusColors: usesStatusColors, loading: loading,
+                                           appearanceName: effectiveAppearance.name, increaseContrast: increaseContrast,
+                                           tokens: ThemeContext.active, spinnerColor: resolvedSpinner)
+                } else {
+                    key = nil
+                }
+            } else {
+                key = AppliedColorsKey(usesStatusColors: usesStatusColors, loading: loading,
+                                       appearanceName: effectiveAppearance.name, increaseContrast: increaseContrast,
+                                       tokens: ThemeContext.active, spinnerColor: nil)
+            }
+            if let key, appliedColorsKey == key, indicator.colors != nil { return }
             var colors: StatusIndicatorLayer.Colors = usesStatusColors ? .status(loading: loading) : .current(loading: loading)
             if let spinnerColor { colors.spinner = spinnerColor.cgColor }
             indicator.colors = colors
+            appliedColorsKey = key
+            onApplyLayerColors?()
         }
     }
 
