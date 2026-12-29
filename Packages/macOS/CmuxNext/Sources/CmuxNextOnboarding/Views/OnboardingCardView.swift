@@ -8,7 +8,31 @@ import CmuxNextDesign
 /// card reads in light and dark. The window keeps its own backdrop; only
 /// the card draws. It takes no clicks.
 final class OnboardingCardView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let fill: ColorKey
+        let border: ColorKey
+        let borderWidth: CGFloat
+        let scale: CGFloat
+    }
+
     private var loop: RenderLoop?
+    private var appliedColorKey: AppliedColorKey?
+    var onApplyColors: (@MainActor () -> Void)?
 
     init(cornerRadius: CGFloat) {
         super.init(frame: .zero)
@@ -28,6 +52,11 @@ final class OnboardingCardView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
@@ -38,11 +67,24 @@ final class OnboardingCardView: NSView {
         applyColors()
     }
 
-    private func applyColors() {
+    func applyColors() {
+        let scale = max(window?.backingScaleFactor ?? 2, 1)
+        let borderWidth = Metrics.lineWidth(1 / scale)
         performWithTheme {
-            layer?.backgroundColor = themeTokens.cardFill.nsColor.cgColor
-            layer?.borderColor = Palette.textPrimary.withAlphaComponent(CardSurfaceView.lightEdgeShare).cgColor
-            layer?.borderWidth = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
+            let fill = themeTokens.cardFill.nsColor
+            let border = Palette.textPrimary.withAlphaComponent(CardSurfaceView.lightEdgeShare)
+            let key: AppliedColorKey?
+            if let fillKey = ColorKey(fill), let borderKey = ColorKey(border) {
+                key = AppliedColorKey(fill: fillKey, border: borderKey, borderWidth: borderWidth, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorKey == key { return }
+            layer?.backgroundColor = fill.cgColor
+            layer?.borderColor = border.cgColor
+            layer?.borderWidth = borderWidth
+            appliedColorKey = key
+            onApplyColors?()
         }
     }
 }
