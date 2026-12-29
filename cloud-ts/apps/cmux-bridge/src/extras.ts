@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import type { AgentKind, CreateThreadRequest, MachineInfo, MachineSize, RepoRef, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
 import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
-import { setPolicy } from "../../../packages/client/src/move.ts";
+import { type MoveStep, setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
 import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
@@ -90,7 +90,7 @@ export type BridgeHost = {
   registerGithubProxy?(): void;
 };
 
-type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
+type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; /** What a move waits for now, when that can be long: Cloud's machine, before the chat here is stopped. */ step?: "machine"; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
 type Env = Record<string, string | undefined>;
 
 export class Extras {
@@ -225,7 +225,7 @@ export class Extras {
     this.host.persist(s);
   }
 
-  private run(s: ExtSession, job: Job, work: () => Promise<Partial<Job> | void>) {
+  private run(s: ExtSession, job: Job, work: (deps: MoveDeps) => Promise<Partial<Job> | void>) {
     const running = this.jobs.get(s.id);
     if (running?.state === "moving" || running?.state === "returning") throw new Error("this chat is already moving");
     // The page may ask a chat only on the person's press, so it cannot poll `cloud_move status`: the move's start
@@ -237,7 +237,16 @@ export class Extras {
       this.host.announce?.(s);
     };
     set(job);
-    void work().then(
+    const step: MoveStep = async (name, f) => {
+      if (name !== "cloud_ready") return this.deps.step ? this.deps.step(name, f) : f();
+      set({ ...job, step: "machine" });
+      try {
+        return await (this.deps.step ? this.deps.step(name, f) : f());
+      } finally {
+        set(job);
+      }
+    };
+    void work({ ...this.deps, step }).then(
       (r) => set({ ...job, ...r, state: "done" }),
       (e) => {
         this.host.log(`move failed: ${(e as Error).message}`);
@@ -250,8 +259,8 @@ export class Extras {
   private moveFrom(s: ExtSession, localId: string) {
     if (!localId) throw new Error("name the chat to move");
     if (s.threadId) throw new Error("this chat already runs in Cloud");
-    this.run(s, { state: "moving", to: "cloud" }, async () => {
-      const moved = await toCloud(this.deps, localId);
+    this.run(s, { state: "moving", to: "cloud" }, async (deps) => {
+      const moved = await toCloud(deps, localId);
       this.registry.put({ ...moved.entry, session: s.id });
       s.movedChat = moved.entry.chatId;
       s.cwd = moved.entry.cwd;
@@ -268,8 +277,8 @@ export class Extras {
     if (value === "cloud") {
       if (entry.place === "cloud") return;
       if (!entry.local) throw new Error("this chat has no local chat to move");
-      return this.run(s, { state: "moving", to: "cloud" }, async () => {
-        const moved = await toCloud(this.deps, entry.local!);
+      return this.run(s, { state: "moving", to: "cloud" }, async (deps) => {
+        const moved = await toCloud(deps, entry.local!);
         this.registry.put({ ...moved.entry, session: s.id });
         // The thread is the same one: only what the local turns added is new here.
         await this.host.bind(s, moved.thread, s.lastSeq);
@@ -479,7 +488,7 @@ export class Extras {
       ...(picker ? { githubPicker: picker } : {}),
       ...(catalog ? { catalog } : {}),
       ...(entry ? { moved: { chatId: entry.chatId, local: entry.local ?? null, place: entry.place, policy: entry.policy } } : {}),
-      ...(job ? { move: { state: job.state, to: job.to, ...(job.at ? { at: job.at } : {}), ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
+      ...(job ? { move: { state: job.state, to: job.to, ...(job.at ? { at: job.at } : {}), ...(job.step ? { step: job.step } : {}), ...(job.error ?? {}), ...(job.backupRef ? { backupRef: job.backupRef } : {}), ...(job.skipped?.length ? { skipped: job.skipped } : {}) } } : {}),
       ...(github ? { github } : {}),
     };
   }

@@ -384,3 +384,18 @@ test("an ask the bridge answers as already over is the move's end: nothing is re
   expect(p.reads()).toBe(0);
   expect(notices).toEqual(["no local chat to move"]);
 });
+
+test("while the move waits for its Cloud machine the row says so, and only while it does", async () => {
+  const at = 7;
+  const moving = { move: { state: "moving" as const, to: "cloud" as const, at } };
+  const machine = { move: { ...moving.move, step: "machine" as const } };
+  const said = [machine, machine, moving, { move: { state: "done" as const, to: "cloud" as const, at } }];
+  const steps: (string | undefined)[] = [];
+  const p = pane({ sessionId: "local-1", cwd: "/repo" }, [moving], {
+    status: async () => said.shift(),
+    report: (_session, move) => void steps.push(move && (move.step ?? move.state)),
+  });
+  await cloudV2Offload("move", p.port);
+  expect(steps.filter((step) => step !== undefined)).toEqual(["moving", "moving", "machine", "moving"]);
+  expect(steps.at(-1)).toBeUndefined();
+});
