@@ -26,16 +26,16 @@ cmux-layout-reducer.workspace = true
 cmux-process.workspace = true
 cmux-pty.workspace = true
 cmux-scope.workspace = true
-cmux-terminal-host-protocol.workspace = true
-cmux-config.workspace = true
+cmux-terminal-host-protocol = { path = "../cmux-terminal-host-protocol", default-features = false }
+cmux-config = { path = "../cmux-config", default-features = false }
 cmux-conversation.workspace = true
 cmux-embed.workspace = true
-cmux-tui-cloud-conversations.workspace = true
+cmux-tui-cloud-conversations = { path = "../cmux-tui-cloud-conversations", default-features = false }
 cmux-tui-git.workspace = true
 cmux-tui-hosts.workspace = true
 cmux-tui-platform.workspace = true
 cmux-tui-stores.workspace = true
-cmux-tui-util.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
 cmux-unix-socket.workspace = true
 getrandom.workspace = true
 libc.workspace = true
@@ -79,4 +79,4 @@ cmux-tui-hosts = { workspace = true, features = ["test-support"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 tar.workspace = true
 cmux-tui-platform = { workspace = true, features = ["test-support"] }
-cmux-tui-util = { workspace = true, features = ["test-support"] }
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false, features = ["test-support"] }

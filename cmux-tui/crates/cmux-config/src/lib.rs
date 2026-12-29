@@ -89,7 +89,6 @@ pub mod schema {
 
     pub use app_id::manifest_schema as app_manifest_schema;
 }
-#[cfg(feature = "full")]
 pub mod session_worktrees;
 #[cfg(feature = "schema")]
 pub mod sidebar_look;
