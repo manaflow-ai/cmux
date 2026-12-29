@@ -17,28 +17,13 @@
 //! Each N prints a `COST-ROW {json}` line, then `COST-SLOPE {json}`: each reading's growth per
 //! chat between the smallest and the largest N. `ACPMUX_COST_DAEMON_BIN` runs another daemon
 //! binary (a before/after control). Linux reads `/proc`; macOS reads `ps` and `lsof`.
-//! `cargo test -p acpmux --release --test local_sessions_cost -- --ignored --nocapture`.
+//! `cargo test -p acpmux --release --test deny_keep_tests local_sessions_cost:: -- --ignored --nocapture`.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-#[path = "support/dhat_sites.rs"]
+use crate::daemon_env;
+#[path = "../support/dhat_sites.rs"]
 mod dhat_sites;
 // The daemon runs tests/fake_agent.py only; the knobs hold no credential.
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
-    "ACPMUX_COST_NS",
-    "ACPMUX_COST_ATTACHED",
-    "ACPMUX_COST_STREAMING",
-    "ACPMUX_COST_CHUNKS",
-    "ACPMUX_COST_ROUNDS",
-    "ACPMUX_COST_WINDOWS",
-    "ACPMUX_COST_WINDOW_SECS",
-    "ACPMUX_COST_SETTLE_SECS",
-    "ACPMUX_COST_DAEMON_BIN",
-    "ACPMUX_COST_DHAT_DIR",
-    "ACPMUX_COST_DHAT_TOP",
-]);
-
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};

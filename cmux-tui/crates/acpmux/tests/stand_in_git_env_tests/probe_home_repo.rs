@@ -11,12 +11,8 @@
 //!
 //! One test per process: ACPMUX_HOME is process-wide.
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
 // This process runs stand-in agents (the fake agents under tests/); `git` makes the home
 // folder a repository and answers what the agent's git would see.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().tools(&["git"]);
-
 use acpmux::config::{Config, HarnessProfile, StoreMode};
 use acpmux::hub::Hub;
 use std::collections::BTreeMap;
@@ -38,6 +34,7 @@ fn top_level(folder: &Path) -> Option<PathBuf> {
 
 #[tokio::test]
 async fn model_probes_never_start_an_agent_in_the_home_folders_repository() {
+    let _env = crate::env_guard::lock().await;
     // The hermetic process's own home folder, kept in git.
     let home = std::fs::canonicalize(dirs::home_dir().expect("a home folder")).unwrap();
     let made = Command::new("git")
@@ -52,8 +49,7 @@ async fn model_probes_never_start_an_agent_in_the_home_folders_repository() {
     // acpmux's own folder, under the home folder as `~/.acpmux` is.
     let acpmux_home = home.join(".acpmux");
     std::fs::create_dir_all(&acpmux_home).unwrap();
-    // SAFETY: set before any thread of this test process reads the environment.
-    unsafe { std::env::set_var("ACPMUX_HOME", &acpmux_home) };
+    crate::env_guard::set("ACPMUX_HOME", &acpmux_home);
     let log = home.join("cwd.log");
 
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");

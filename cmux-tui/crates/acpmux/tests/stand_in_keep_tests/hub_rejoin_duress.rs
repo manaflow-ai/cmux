@@ -20,19 +20,14 @@
 //!
 //! ```text
 //! cmux-ci test -- 'cd cmux-tui && cargo test -p acpmux --release --features hub-carrier \
-//!   --test hub_rejoin_duress -- --ignored --nocapture'
+//!   --test stand_in_keep_tests hub_rejoin_duress:: -- --ignored --nocapture'
 //! ```
 //!
 //! Prints `REJOIN-NUMBERS quiet plain ...`, `quiet kept`, `duress plain` and `duress kept`. No
 //! gate: numbers only.
 #![cfg(all(target_os = "linux", feature = "hub-carrier"))]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
 // The hubs' config names the stand-in agent (tests/fake_agent.py); no session runs.
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::stand_in().keep(&["ACPMUX_DURESS_CPU_X"]);
-
 use acpmux::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::hub_carrier::{CarrierAnswer, HubCarrier, Tickets, Timings};
@@ -401,7 +396,6 @@ async fn rounds(label: &str, p: &Pair) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "numbers on demand"]
 async fn hub_rejoin_numbers() {
-    let _ = HERMETIC;
     for kept in [false, true] {
         let quiet = pair(kept).await;
         rounds(if kept { "quiet kept" } else { "quiet plain" }, &quiet).await;

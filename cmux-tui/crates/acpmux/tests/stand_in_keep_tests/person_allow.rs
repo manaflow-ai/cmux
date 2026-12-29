@@ -8,12 +8,9 @@
 //! comes to an unsigned daemon only on `--person-key-fd` at spawn) may.
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
+use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/). A disposable-account run
 // points `ACPMUX_TEST_BINARY` at a relocated build (`machine_consent_home::binary`).
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&["ACPMUX_TEST_BINARY"]);
-
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::os::unix::process::CommandExt;
@@ -1186,7 +1183,7 @@ async fn a_keyed_daemon_proves_it_holds_the_key_over_the_apps_nonce() {
     assert_eq!(reason(&r), "person.no_key", "{r}");
 }
 
-#[path = "person_allow/phone.rs"]
+#[path = "../person_allow/phone.rs"]
 mod phone;
 
 /// A mesh-started shell can create a PTY and omit all agent env vars. Only
@@ -1489,5 +1486,5 @@ async fn only_the_person_moves_this_macs_cloud_tunnel() {
     );
 }
 
-#[path = "support/machine_consent_home.rs"]
+#[path = "../support/machine_consent_home.rs"]
 mod machine_consent_home;

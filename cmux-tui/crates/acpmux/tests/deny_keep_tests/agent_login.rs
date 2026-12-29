@@ -4,14 +4,9 @@
 //! They check the env they got (no model-plane values, no browser) and write
 //! their sign-in where the real CLIs do.
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
 // No agent starts here; the sign-in CLIs are the stand-ins below. ACPMUX_HOT_MODULE and
 // ACPMUX_HOT_SWAP_TO pass through so crates/acpmux-hot/bench.sh can run this sign-in with the parser
 // from a dev module and swap it live (they do nothing unless the `hot-modules` feature is on).
-const HERMETIC: daemon_env::Process =
-    daemon_env::Process::deny().keep(&["ACPMUX_HOT_MODULE", "ACPMUX_HOT_SWAP_TO"]);
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::{Message, method};

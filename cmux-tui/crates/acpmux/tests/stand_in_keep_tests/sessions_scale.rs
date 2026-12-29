@@ -32,30 +32,15 @@
 //!
 //! It prints one `SCALE-ROW {json}` per N, then a table and `SCALE-RATIO` lines against the first
 //! N. Manual, on Linux CI:
-//! `cargo test -p acpmux --release --test sessions_scale -- --ignored --nocapture`.
+//! `cargo test -p acpmux --release --test stand_in_keep_tests sessions_scale:: -- --ignored --nocapture`.
 //! `ACPMUX_GOD_DAEMON_BIN` runs another daemon binary (a before/after control).
 // The results' `json!` has more keys than the default limit expands, as in `god_daemon.rs`.
-#![recursion_limit = "256"]
 #![cfg(target_os = "linux")]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-#[path = "support/dhat_sites.rs"]
+use crate::daemon_env;
+#[path = "../support/dhat_sites.rs"]
 mod dhat_sites;
 // No prompt is sent; the knobs hold no credential.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
-    "ACPMUX_SCALE_NS",
-    "ACPMUX_SCALE_PER_PEER",
-    "ACPMUX_SCALE_PEERS",
-    "ACPMUX_SCALE_SECS",
-    "ACPMUX_SCALE_IDLE_SECS",
-    "ACPMUX_SCALE_PROBES",
-    "ACPMUX_GOD_DAEMON_BIN",
-    "ACPMUX_SCALE_DHAT_DIR",
-    "ACPMUX_SCALE_CLOSED_PCT",
-    "ACPMUX_SCALE_LS_REPEATS",
-]);
-
 use acpmux::config::{Config, StoreMode};
 use acpmux::god_fixture::{self, Shape};
 use acpmux::hub::{Hub, Session};

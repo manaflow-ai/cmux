@@ -32,7 +32,7 @@
 //! page (dials and handshakes), failures (a handshake that failed after the socket connected, a page
 //! not usable within `DEADLINE_S`), and the daemon's own ready time. `#[ignore]`: run it with
 //!
-//! `cargo test -p acpmux --release --features mimalloc-gnu --test reconnect_bench -- --ignored --nocapture`
+//! `cargo test -p acpmux --release --features mimalloc-gnu --test deny_keep_tests reconnect_bench:: -- --ignored --nocapture`
 //!
 //! `mimalloc-gnu` gives a gnu build the allocator the musl packages ship (`src/main.rs`). On glibc's
 //! malloc the daemon's allocator lock dominated: restart at 60 pages was 346 ms p50 against 106 ms
@@ -44,20 +44,8 @@
 //! daemons' debug logs), `ALLOCATOR=glibc` (run a gnu build on glibc's malloc anyway).
 #![cfg(unix)]
 
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
+use crate::daemon_env;
 // Sizes and counts only; no credential.
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny().keep(&[
-    "PAGES",
-    "CHATS",
-    "TURNS",
-    "ROUNDS",
-    "CASES",
-    "DEADLINE_S",
-    "DAEMON_LOG",
-    "BENCH_DIR",
-]);
-
 use acpmux::god_fixture;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
@@ -379,9 +367,8 @@ fn summarize(case: &str, round: u64, seen: &[Page], ready_ms: Option<u64>) -> Va
 }
 
 #[test]
-#[ignore = "bench: cargo test -p acpmux --release --test reconnect_bench -- --ignored --nocapture"]
+#[ignore = "bench: cargo test -p acpmux --release --test deny_keep_tests reconnect_bench:: -- --ignored --nocapture"]
 fn chat_pages_reconnect_to_the_agent_service() {
-    let _ = HERMETIC;
     let shipped = cfg!(any(target_env = "musl", feature = "mimalloc-gnu"));
     assert!(
         shipped || std::env::var("ALLOCATOR").as_deref() == Ok("glibc"),
