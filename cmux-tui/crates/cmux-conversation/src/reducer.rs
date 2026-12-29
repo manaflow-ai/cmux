@@ -251,7 +251,7 @@ pub fn summary(head: &ConversationHead, last_message: Option<&Message>) -> Summa
 pub fn apply(head: &ConversationHead, request: &OpRequest<'_>) -> Result<Commit, Reject> {
     require_participant(head, request.actor)?;
     let mut next = head.clone();
-    next.rev = head.rev + 1;
+    next.rev = head.rev.saturating_add(1);
     let now = request.now;
     let (message, change) = match request.op {
         Op::MessageSend {
@@ -317,7 +317,7 @@ pub fn apply(head: &ConversationHead, request: &OpRequest<'_>) -> Result<Commit,
                 (None, Some(parent)) => parent.thread_root.clone(),
                 (None, None) => None,
             };
-            next.last_seq = head.last_seq + 1;
+            next.last_seq = head.last_seq.saturating_add(1);
             next.updated_at = now.to_string();
             // The loop guard counts text only; a work card neither counts nor resets it.
             // It counts in the thread the message joins (budget.rs).
@@ -658,17 +658,21 @@ pub fn validate_parts(parts: &[Part]) -> Result<(), Reject> {
                 if text.is_empty() {
                     return Err(Reject::InvalidParts);
                 }
-                text_bytes += text.len();
+                text_bytes = text_bytes.saturating_add(text.len());
                 if text_bytes > MAX_TEXT_BYTES {
                     return Err(Reject::InvalidParts);
                 }
                 if let Some(runs) = runs {
-                    let utf16_len = text.encode_utf16().count() as u64;
+                    let utf16_len = if text.is_ascii() {
+                        text.len() as u64
+                    } else {
+                        text.encode_utf16().count() as u64
+                    };
                     if runs.len() > MAX_TEXT_RUNS {
                         return Err(Reject::InvalidParts);
                     }
                     for run in runs {
-                        let end = u64::from(run.start) + u64::from(run.length);
+                        let end = u64::from(run.start).saturating_add(u64::from(run.length));
                         let mention_ok = run.mention.as_deref().is_none_or(valid_participant_id);
                         let link_ok =
                             run.link.as_deref().is_none_or(|link| valid_short_text(link, 2048));

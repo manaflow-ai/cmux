@@ -235,7 +235,8 @@ pub(crate) fn answer(
             && other
                 .as_deref()
                 .is_none_or(|o| item.allows_other && o.len() <= MAX_QUESTION_TEXT_BYTES)
-            && (item.multi_select || chosen.len() + usize::from(other.is_some()) == 1);
+            && (item.multi_select
+                || chosen.len().saturating_add(usize::from(other.is_some())) == 1);
         if !valid {
             return Err(Reject::InvalidAnswer);
         }

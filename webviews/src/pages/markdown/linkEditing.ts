@@ -10,6 +10,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } 
 import { Decoration, DecorationSet, type EditorView } from "@milkdown/kit/prose/view";
 import { $prose } from "@milkdown/kit/utils";
 import type { UiVirtualAnchor } from "../../ui/Popover";
+import { isPageHidden } from "../../ui/visibleInterval";
 import {
   findHeading,
   githubSlug,
@@ -353,9 +354,13 @@ export class LinkBubble {
   /** A box over `from..to` read when the bubble is placed (it follows layout changes). */
   private rangeAnchor(range: LinkRange): UiVirtualAnchor {
     const view = this.view;
+    let lastRect: DOMRect | null = null;
     return {
       contextElement: view.dom,
       getBoundingClientRect: () => {
+        if (isPageHidden(view.dom.ownerDocument)) {
+          return lastRect ?? DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+        }
         let left = 0;
         let top = 0;
         let right = 0;
@@ -372,7 +377,8 @@ export class LinkBubble {
           const box = view.dom.getBoundingClientRect();
           ({ left, top, right, bottom } = box);
         }
-        return DOMRect.fromRect({ x: left, y: top, width: right - left, height: bottom - top });
+        lastRect = DOMRect.fromRect({ x: left, y: top, width: right - left, height: bottom - top });
+        return lastRect;
       },
     };
   }

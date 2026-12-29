@@ -35,9 +35,15 @@ public final class AppStatusStripView: NSView {
 
     /// The strip's width now: its drawn items and the gaps between them.
     public var width: CGFloat {
-        let widths = views.compactMap { itemWidth($0.view) }
-        guard !widths.isEmpty else { return 0 }
-        return widths.reduce(0, +) + Self.spacing * CGFloat(widths.count - 1)
+        var total: CGFloat = 0
+        var count = 0
+        for entry in views {
+            guard let itemWidth = itemWidth(entry.view) else { continue }
+            total += itemWidth
+            count += 1
+        }
+        guard count > 0 else { return 0 }
+        return total + Self.spacing * CGFloat(count - 1)
     }
 
     private func itemWidth(_ view: AppSceneHostingView) -> CGFloat? {
@@ -47,8 +53,9 @@ public final class AppStatusStripView: NSView {
 
     private func rebuild() {
         let entries = items.entries(at: .titlebar)
-        let wanted = entries.map(\.mount.id)
-        guard wanted != views.map({ $0.mount }) else {
+        let sameMounts = entries.count == views.count
+            && zip(entries, views).allSatisfy { $0.mount.id == $1.mount }
+        guard !sameMounts else {
             sizeChanged()
             return
         }
@@ -85,12 +92,13 @@ public final class AppStatusStripView: NSView {
         var x: CGFloat = 0
         for entry in views {
             guard let width = itemWidth(entry.view) else {
-                entry.view.isHidden = true
+                if !entry.view.isHidden { entry.view.isHidden = true }
                 continue
             }
-            entry.view.isHidden = false
+            if entry.view.isHidden { entry.view.isHidden = false }
             let height = min(entry.view.preferredHeight(width: width), bounds.height)
-            entry.view.frame = CGRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
+            let nextFrame = CGRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
+            if entry.view.frame != nextFrame { entry.view.frame = nextFrame }
             x += width + Self.spacing
         }
     }

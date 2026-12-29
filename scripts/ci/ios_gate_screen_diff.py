@@ -39,7 +39,9 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
             fn(want)
 
 import argparse
+import concurrent.futures
 import fnmatch
+import functools
 import json
 import os
 import re
@@ -57,6 +59,9 @@ from pathlib import Path
 # The workflow runs this script with -I, which leaves its own directory off sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
+
+_ORIG_DEADLINE_REQUEST = deadline_http.request
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
 
 # A pixel differs when some channel moves by more than this (of 255): the
 # simulator's text antialiasing moves edge pixels by a few levels between two
@@ -196,6 +201,13 @@ def _unfilter(row: bytes, prev: bytes, bpp: int) -> bytes:
     raise ImageError(f"bad filter type {kind}")
 
 
+@functools.lru_cache(maxsize=32)
+def _add_masks(n: int) -> tuple[int, int]:
+    high = int.from_bytes(b"\x80" * n, "big")
+    low = high ^ int.from_bytes(b"\xff" * n, "big")
+    return high, low
+
+
 def _add_bytes(a: bytes, b: bytes) -> bytes:
     """Byte-wise (a + b) mod 256, done on big ints so it runs at C speed."""
     n = len(a)
@@ -203,8 +215,7 @@ def _add_bytes(a: bytes, b: bytes) -> bytes:
         return b""
     x = int.from_bytes(a, "big")
     y = int.from_bytes(b, "big")
-    high = int.from_bytes(b"\x80" * n, "big")
-    low = high ^ int.from_bytes(b"\xff" * n, "big")
+    high, low = _add_masks(n)
     total = ((x & low) + (y & low)) ^ ((x ^ y) & high)
     return total.to_bytes(n, "big")
 
@@ -280,10 +291,12 @@ def diff_images(base_bytes: bytes, head_bytes: bytes, tolerance: int = CHANNEL_T
         if b == h:
             continue
         row_hits = 0
+        bv = memoryview(b).cast("I")
+        hv = memoryview(h).cast("I")
         for x in range(head.width):
-            i = x * 4
-            if b[i:i + 4] == h[i:i + 4]:
+            if bv[x] == hv[x]:
                 continue
+            i = x * 4
             if (abs(b[i] - h[i]) > tolerance or abs(b[i + 1] - h[i + 1]) > tolerance
                     or abs(b[i + 2] - h[i + 2]) > tolerance or abs(b[i + 3] - h[i + 3]) > tolerance):
                 row_hits += 1
@@ -398,23 +411,37 @@ def compare_family(family: str, head_dir: Path | None, base_dir: Path | None,
     """Rows for the screens that differ, how many matched unchanged, and the largest unchanged ratio."""
     head = load_screens(head_dir)
     base = load_screens(base_dir)
+    all_names = sorted(set(head) | set(base))
+    common = [name for name in all_names if name in base and name in head]
+
+    def _compare_pair(name: str) -> tuple[str, Diff | None]:
+        base_bytes, head_bytes = base[name].read_bytes(), head[name].read_bytes()
+        if time.monotonic() > deadline and base_bytes != head_bytes:
+            return name, None
+        return name, diff_images(base_bytes, head_bytes)
+
+    if len(common) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(common))) as pool:
+            compared = dict(pool.map(_compare_pair, common))
+    else:
+        compared = dict(_compare_pair(name) for name in common)
+
     rows: list[Row] = []
     unchanged = 0
     largest_same = 0.0
-    for name in sorted(set(head) | set(base)):
+    for name in all_names:
         if name not in base:
             rows.append(Row(family, name, "new", None, None, "", justify(family, name, lines)))
             continue
         if name not in head:
             rows.append(Row(family, name, "removed", None, None, "", justify(family, name, lines)))
             continue
-        base_bytes, head_bytes = base[name].read_bytes(), head[name].read_bytes()
-        if time.monotonic() > deadline and base_bytes != head_bytes:
+        result = compared[name]
+        if result is None:
             # Past the time budget a pair is compared by bytes only: the report job has 10 minutes.
             rows.append(Row(family, name, "changed", None, None, "files differ; not measured (time budget)",
                             justify(family, name, lines)))
             continue
-        result = diff_images(base_bytes, head_bytes)
         if result.ratio > CHANGED_RATIO:
             rows.append(Row(family, name, "changed", result.ratio, result.box, result.note,
                             justify(family, name, lines)))
@@ -479,8 +506,11 @@ def _api(url: str, token: str, deadline: "deadline_http.Deadline") -> bytes:
     reason is kept: the first live runs lost the baseline to a bare "HTTP Error 403: Forbidden" in 8 of 28 runs."""
     for attempt in range(API_RETRIES + 1):
         try:
-            _, body, _ = deadline_http.request(_request(url, token), deadline=deadline, max_bytes=64 << 20,
-                                               raise_errors=True)
+            req = _request(url, token)
+            if deadline_http.request is _ORIG_DEADLINE_REQUEST:
+                _, body, _ = _HTTP_POOL.request(req, deadline=deadline, max_bytes=64 << 20, raise_errors=True)
+            else:
+                _, body, _ = deadline_http.request(req, deadline=deadline, max_bytes=64 << 20, raise_errors=True)
             return body
         except urllib.error.HTTPError as error:
             wait = _retry_wait(error)
@@ -517,7 +547,8 @@ def _extract_family(archive_path: Path, family: str, dest: Path) -> Path | None:
             name = Path(parts[-1]).name
             if not name or name.startswith("."):
                 continue
-            out.mkdir(parents=True, exist_ok=True)
+            if not wrote:
+                out.mkdir(parents=True, exist_ok=True)
             (out / name).write_bytes(archive.read(member))
             wrote = True
     return out if wrote else None
@@ -567,19 +598,30 @@ def fetch_baselines(repo: str, lane: str, families: list[str], dest: Path, token
     result = {family: Baseline(family, None) for family in families}
     listings = deadline_http.Deadline(LISTING_BUDGET_S)
     candidates: dict[str, list[dict]] = {}
-    for family in families:
+
+    def _list_family(family: str) -> tuple[str, list[dict], str]:
+        found: list[dict] = []
         try:
             for name in stills_artifact_names(lane, family):
-                candidates[family] = _stills_candidates(repo, name, token, listings, api, exclude_run)
-                if candidates[family]:
+                found = _stills_candidates(repo, name, token, listings, api, exclude_run)
+                if found:
                     break
         except Exception as error:  # noqa: BLE001 - warn only
-            result[family].problem = f"listing {BASE_BRANCH}'s stills artifacts failed: {error}"
-            candidates[family] = []
-            continue
-        if not candidates[family]:
-            result[family].problem = (f"no {BASE_BRANCH} run of {WORKFLOW_FILE} kept "
-                                      f"{stills_artifact_names(lane, family)[0]} with screens in it (artifacts keep 3 days)")
+            return family, [], f"listing {BASE_BRANCH}'s stills artifacts failed: {error}"
+        if not found:
+            return family, [], (f"no {BASE_BRANCH} run of {WORKFLOW_FILE} kept "
+                                f"{stills_artifact_names(lane, family)[0]} with screens in it (artifacts keep 3 days)")
+        return family, found, ""
+
+    if len(families) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(families))) as pool:
+            listed_families = list(pool.map(_list_family, families))
+    else:
+        listed_families = [_list_family(family) for family in families]
+    for family, found, problem in listed_families:
+        candidates[family] = found
+        if problem:
+            result[family].problem = problem
     downloads = deadline_http.Deadline(DOWNLOAD_BUDGET_S)
     order = sorted((f for f in families if candidates.get(f)),
                    key=lambda f: int(candidates[f][0].get("size_in_bytes") or 0))
