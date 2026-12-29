@@ -10,7 +10,8 @@ after a newer head of the same pull request was pushed (/tmp/ci140/split.md, cau
 scripts/ci/shed_superseded_runs.py sweeps every 10 minutes but stops only runs that never started.
 
 .github/workflows/ci-pr-superseded-cancel.yml runs this on every `synchronize` of a same-repository pull request:
-it lists the head branch's queued and running runs once per status and cancels each one verdict() names.
+it lists the branch's active runs, then checks the live branch before acting on verdict()'s candidates.
+A delayed synchronize event can otherwise mistake its successor for an older head.
 
 A run is cancelled only when every rule holds (verdict()):
   - it is queued or running, and its commit is not the pushed head (the current head is never touched),
@@ -53,6 +54,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 from shed_superseded_runs import LANE_EVENTS, PROTECTED_BRANCH, PROTECTED_WORKFLOW  # noqa: E402
 
+_HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
+
 API = "https://api.github.com"
 ACTIVE = ("queued", "in_progress", "waiting", "pending", "requested")
 # The statuses a pass lists: ACTIVE less `requested`, which no run holds for longer than its creation.
@@ -65,13 +68,16 @@ SELF_PATH = ".github/workflows/ci-pr-superseded-cancel.yml"
 # Workflows whose superseded pull request runs are kept on purpose (tests/test_ci_pr_runs_cancel_superseded.py
 # ALLOWED has each reason): debounce runs that end themselves, opt-in measurements a new head runs beside.
 KEEP_PATHS = frozenset({
-    ".github/workflows/cmux-next-batch.yml",
     # A running image bake is never cancelled, so its always() cleanup removes its staging VM and image.
     ".github/workflows/cloud-vm-image-canary.yml",
     # Kill-mid-move drills on real staging machines (PR #51760): its group queues a newer head behind a live run
     # (cancel-in-progress: false), since a drill cancelled mid-move uploads nothing and leaves its machines behind.
     ".github/workflows/cloud-move-kill.yml",
     ".github/workflows/chat-open-perf-report.yml",
+    # Debounce runs end themselves (next_batch.py `superseded`); kept until cmux#76370 deletes the workflow.
+    ".github/workflows/cmux-next-batch.yml",
+    # A cancelled private-names check reads as a red to the approve gate and the land queue; each run is ~10 s.
+    ".github/workflows/private-names.yml",
 })
 
 
@@ -107,7 +113,7 @@ def call(method: str, url: str, token: str) -> tuple[int, Any, Any]:
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    status, raw, headers = deadline_http.request(req, 20)
+    status, raw, headers = _HTTP_POOL.request(req, 20)
     try:
         return status, json.loads(raw or b"null"), headers
     except ValueError:
@@ -198,10 +204,21 @@ def main(argv: list[str] | None = None) -> int:
             runs[run["id"]] = run
     cancelled = 0
     lines = []
-    for run in runs.values():
-        why = verdict(run, repo, branch, head, self_id)
-        if why != "cancel":
-            continue
+    candidates = [run for run in runs.values() if verdict(run, repo, branch, head, self_id) == "cancel"]
+    if candidates:
+        # Take the snapshot after the last list. A later push cannot introduce
+        # its new run into this fixed candidate set. Do one read per batch.
+        ref = urllib.parse.quote(branch, safe="")
+        try:
+            code, live = tokens.call("GET", f"{API}/repos/{repo}/branches/{ref}")
+        except Exception:  # noqa: BLE001 - housekeeping must leave the PR green
+            code, live = 0, None
+        if not (code == 200 and isinstance(live, dict) and live.get("name") == branch
+                and live.get("protected") is False and isinstance(live.get("commit"), dict)
+                and live["commit"].get("sha") == head):
+            print("::notice::branch moved, protected or unreadable; skipping superseded cancellation")
+            candidates = []
+    for run in candidates:
         code = 0
         if not dry:
             if tokens.all_held():
