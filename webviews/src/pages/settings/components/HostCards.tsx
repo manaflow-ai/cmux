@@ -59,7 +59,14 @@ const DESKTOP_ID = "desktop";
 const YOURS = "yours";
 /** `folder:<absolute path>`: the pictures in that folder, shuffled. */
 const FOLDER_PREFIX = "folder:";
-const folderName = (id: string) => id.slice(FOLDER_PREFIX.length).split("/").filter(Boolean).at(-1) ?? id;
+function folderName(id: string): string {
+  const rest = id.slice(FOLDER_PREFIX.length);
+  let end = rest.length;
+  while (end > 0 && rest.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return id;
+  const slash = rest.lastIndexOf("/", end - 1);
+  return slash < 0 ? (end === rest.length ? rest : rest.slice(0, end)) : rest.slice(slash + 1, end);
+}
 /** How long the pointer or keyboard focus rests on a tile before the window shows it: sweeping
  * or tabbing across the grid previews nothing, so it fetches no full-size art. */
 const PREVIEW_DWELL_MS = 150;
@@ -203,7 +210,10 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
     };
   }, []);
   // What the person's own images take, read again whenever their number changes.
-  const ownCount = backdrops.filter((choice) => choice.collection === YOURS).length;
+  let ownCount = 0;
+  for (let i = 0; i < backdrops.length; i += 1) {
+    if (backdrops[i]!.collection === YOURS) ownCount += 1;
+  }
   useEffect(() => {
     if (ownCount === 0) return setUsage(null);
     let live = true;
@@ -273,10 +283,13 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   const shownPicture = !own && current === FOLLOW_APPEARANCE ? ((scheme === "dark" ? dark : light) ?? "none") : current;
   const placementID = isFixed(shownPicture) && shownPicture !== DESKTOP_ID ? placementKey(shownPicture) : null;
   // A slot holds one picture that stays: the shuffles and macOS wallpapers still downloading are not one.
-  const pictures = [
+  const pictures: Array<{ id: string; title: string }> = [
     { id: "none", title: t("settingsWindow.backdropPicker.none") },
-    ...backdrops.filter((choice) => choice.downloaded !== false),
   ];
+  for (let i = 0; i < backdrops.length; i += 1) {
+    const choice = backdrops[i]!;
+    if (choice.downloaded !== false) pictures.push(choice);
+  }
   const rotating = !own && modeOf(switchValues, backdrops) === "rotate";
   const rotationRow = rotation && <SettingRow row={rotation} focused={focus === ROTATION_KEY} inactive={!shuffles} />;
   const choose = async (id: string) => {
@@ -328,9 +341,13 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
         aria-pressed={current === id}
         aria-label={title}
         aria-describedby={
-          [choice?.video ? `${describe}-video` : null, pending ? `${describe}-pending` : null]
-            .filter(Boolean)
-            .join(" ") || undefined
+          choice?.video
+            ? pending
+              ? `${describe}-video ${describe}-pending`
+              : `${describe}-video`
+            : pending
+              ? `${describe}-pending`
+              : undefined
         }
         /* tooltip-allow: what a click on a cloud tile does, or the credit the one-line tile drops */ title={
           pending ? t("settingsWindow.backdropPicker.downloadInSystemSettings") : credit
@@ -377,10 +394,16 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   // Wallpapers"). The desktop picture is drawn first instead, in the top row.
   const groups: Array<{ key: string; title: string | null; choices: typeof backdrops }> = [];
   // The desktop picture leads the picker (Leo: "use my wallpaper stuff ... stick it wayyy up there").
-  const desktop = backdrops.find((choice) => choice.id === DESKTOP_ID);
-  const saverChoice = screenSaver ? backdrops.find((choice) => choice.id === screenSaver.id) : undefined;
-  for (const choice of backdrops) {
-    if (choice.id === DESKTOP_ID) continue;
+  let desktop: (typeof backdrops)[number] | undefined;
+  let saverChoice: (typeof backdrops)[number] | undefined;
+  const saverId = screenSaver?.id;
+  for (let i = 0; i < backdrops.length; i += 1) {
+    const choice = backdrops[i]!;
+    if (saverId !== undefined && saverChoice === undefined && choice.id === saverId) saverChoice = choice;
+    if (choice.id === DESKTOP_ID) {
+      if (desktop === undefined) desktop = choice;
+      continue;
+    }
     const key = choice.collection ?? "";
     const last = groups[groups.length - 1];
     if (last && last.key === key) last.choices.push(choice);
