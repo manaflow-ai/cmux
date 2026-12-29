@@ -14,13 +14,15 @@ export class GridViewport {
   private stopVisibility?: () => void;
   private pendingMeasure = false;
   private pendingScroll = false;
-  private pendingReveal: { layout: GridLayout<unknown>; item: number } | undefined;
+  private pendingReveal: { layout: GridLayout<unknown> | (() => GridLayout<unknown>); item: number } | undefined;
   private state = { row: 0, height: 0, top: 0 };
   private lastWidth = -1;
   private observing = false;
   private readonly listeners = new Set<() => void>();
   /** Called with the usable width when it changes (the store derives columns from it). */
   onWidth?: (width: number) => void;
+  /** Optional resolver returning the latest layout after `onWidth` rebuilds columns. */
+  getLayout?: () => GridLayout<unknown>;
 
   constructor(private readonly cell: number) {}
 
@@ -57,7 +59,8 @@ export class GridViewport {
       if (this.pendingReveal) {
         const next = this.pendingReveal;
         this.pendingReveal = undefined;
-        this.reveal(next.layout, next.item);
+        const resolved = typeof next.layout === "function" ? next.layout() : (this.getLayout?.() ?? next.layout);
+        this.reveal(resolved, next.item);
         this.pendingScroll = false;
         this.onScroll();
       } else if (this.pendingScroll) {
@@ -69,14 +72,15 @@ export class GridViewport {
   };
 
   /** Scrolls so `item` is fully visible (keyboard moves). */
-  reveal<T>(layout: GridLayout<T>, item: number) {
+  reveal<T>(layout: GridLayout<T> | (() => GridLayout<T>), item: number) {
     if (!this.element || item < 0) return;
     if (isPageHidden(this.element.ownerDocument)) {
-      this.pendingReveal = { layout: layout as GridLayout<unknown>, item };
+      this.pendingReveal = { layout: layout as GridLayout<unknown> | (() => GridLayout<unknown>), item };
       return;
     }
     this.pendingReveal = undefined;
-    const top = scrollToReveal(layout, item, this.element.scrollTop, this.element.clientHeight);
+    const current = typeof layout === "function" ? layout() : layout;
+    const top = scrollToReveal(current, item, this.element.scrollTop, this.element.clientHeight);
     if (top !== null) this.element.scrollTop = top;
   }
 

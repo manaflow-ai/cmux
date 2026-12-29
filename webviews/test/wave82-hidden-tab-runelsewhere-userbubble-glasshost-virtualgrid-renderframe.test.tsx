@@ -273,6 +273,9 @@ describe("Wave 82: pre-paint terminal follow and hidden-tab layout guards", () =
     try {
       dispatchVisibility(document, true);
       const surface = glassHost.attach(el, { level: "popover" });
+      // Yield queued flushSoon() microtasks while still hidden -> zero layout reads
+      await Promise.resolve();
+      await Promise.resolve();
       expect(rectReads).toBe(0);
 
       dispatchVisibility(document, false);
@@ -323,9 +326,36 @@ describe("Wave 82: pre-paint terminal follow and hidden-tab layout guards", () =
     expect(clientHeightReads).toBeGreaterThan(0);
     expect(scroller.scrollTop).toBeGreaterThan(0);
 
+    // Width change while hidden rebuilds layout via onWidth; deferred reveal uses rebuilt row positions
+    let width = 200;
+    Object.defineProperty(scroller, "clientWidth", { get: () => width, configurable: true });
+    let currentLayout = layout;
+    viewport.onWidth = (nextWidth) => {
+      const cols = nextWidth <= 120 ? 2 : 4;
+      currentLayout = layoutGrid([{ id: "all", title: "All", items: Array.from({ length: 40 }, (_, i) => i) }], cols, {
+        cell: 32,
+        header: 24,
+      });
+    };
+    viewport.getLayout = () => currentLayout;
+    const fourColTop = scroller.scrollTop;
+
+    // Trigger resize -> pendingMeasure while hidden, then reveal item 35 with old layout ref
+    scroller.scrollTop = 0;
+    dispatchVisibility(document, true);
+    width = 100;
+    // Simulate ResizeObserver/measure deferral by detaching/re-attaching while hidden
+    viewport.attach(null);
+    viewport.attach(scroller);
+    viewport.reveal(layout, 35);
+    expect(scroller.scrollTop).toBe(0);
+    dispatchVisibility(document, false);
+    // 2-column layout puts item 35 much deeper than 4-column layout
+    expect(scroller.scrollTop).toBeGreaterThan(fourColTop);
+
     // Explicit scrollTo while hidden supersedes deferred reveal
     dispatchVisibility(document, true);
-    viewport.reveal(layout, 35);
+    viewport.reveal(currentLayout, 35);
     viewport.scrollTo(0);
     dispatchVisibility(document, false);
     expect(scroller.scrollTop).toBe(0);

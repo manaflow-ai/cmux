@@ -456,10 +456,17 @@ class Host implements GlassHost {
   private report(): boolean {
     if (!this.live) return false;
     const applies = this.applies();
+    const hidden = this.pageHidden();
     const states: GlassSurfaceState[] = [];
     const entries: Entry[] = [];
     for (const [id, entry] of this.entries) {
       if (entry.read) {
+        if (hidden) {
+          if (entry.element && !entry.element.isConnected) {
+            this.close(id);
+          }
+          continue;
+        }
         const now = entry.read();
         if (!now) {
           if (entry.element && !entry.element.isConnected) {
