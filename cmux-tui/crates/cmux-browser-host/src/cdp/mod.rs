@@ -11,7 +11,7 @@ pub mod clipboard;
 mod closed_roots;
 mod connection;
 mod cookies;
-mod cors;
+pub(crate) mod cors;
 mod dispatch;
 mod downloads;
 mod drag;

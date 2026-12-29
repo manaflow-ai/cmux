@@ -1,6 +1,5 @@
 public import CmuxNextMobile
 public import CmuxNextPageContract
-import CmuxNextDesign
 import Foundation
 
 /// The Mobile page's iPhone card (`iphone` in `cmux.settings.host.lists`), every text localized
@@ -14,7 +13,7 @@ extension IPhoneHostService {
             "status_title": .string(IPhoneHostStrings.statusTitle),
             "status": .string(statusText),
             // Msg 3790: where the status says to sign in, the card shows the Sign In button.
-            "sign_in": statusText == IPhoneHostStrings.signedOut ? .string(SignInButton.defaultTitle) : .null,
+            "sign_in": statusText == IPhoneHostStrings.signedOut ? .string(dialogHost.signInTitle()) : .null,
             "phase": .string(phaseName),
             // This Mac's mobile device id once hostd registered it (the id phones list it under;
             // cmux-next-ios review.sh focuses the same tag's phone on it). Not a secret.
