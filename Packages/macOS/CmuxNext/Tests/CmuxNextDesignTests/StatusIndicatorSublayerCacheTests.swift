@@ -35,7 +35,7 @@ import Testing
         let indicator = StatusIndicatorLayer()
         indicator.contentsScale = 2
         indicator.frame = CGRect(x: 0, y: 0, width: 12, height: 12)
-        indicator.setPlan(StatusIndicatorPlan(glyph: .arc, tint: .spinner, motion: .spin))
+        indicator.apply(StatusIndicatorPlan(glyph: .arc, animation: .spin, tint: .spinner), config: StatusIndicatorConfig())
         let colors = StatusIndicatorLayer.Colors(
             loading: NSColor.systemGray.cgColor,
             attention: NSColor.systemYellow.cgColor,
