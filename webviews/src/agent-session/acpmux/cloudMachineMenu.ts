@@ -18,6 +18,7 @@ import type { ChatMenuItem } from "./header/chatHeaderToolsModel";
 import type { CloudMachine } from "./cloudMachines";
 import { currentLanguage, type Translate } from "./i18n";
 import { intl } from "../../ui/intl";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 type Call = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
@@ -46,16 +47,51 @@ export function createStopWaiter(): StopWaiter {
     wait(working, ms = STOP_WAIT_MS) {
       if (!working()) return Promise.resolve(true);
       return new Promise((resolve) => {
+        const start = Date.now();
+        let done = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let unsubscribe = () => {};
         const finish = (stopped: boolean) => {
-          clearTimeout(timer);
+          if (done) return;
+          done = true;
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          unsubscribe();
           waiting.delete(check);
           resolve(stopped);
         };
         const check = () => {
           if (!working()) finish(true);
         };
-        const timer = setTimeout(() => finish(false), ms);
+        const arm = (now = Date.now()) => {
+          if (done || timer !== undefined || isPageHidden()) return;
+          const remaining = Math.max(0, ms - Math.max(0, now - start));
+          if (remaining === 0) {
+            finish(false);
+            return;
+          }
+          // timeout: bound Stop and Pause wait for the chat's turn to finish (hibernates while hidden)
+          timer = setTimeout(() => {
+            timer = undefined;
+            if (!done && !isPageHidden()) finish(false);
+          }, remaining);
+        };
         waiting.add(check);
+        arm(start);
+        if (!done) {
+          unsubscribe = onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (timer !== undefined) {
+                clearTimeout(timer);
+                timer = undefined;
+              }
+              return;
+            }
+            arm();
+          });
+        }
       });
     },
   };

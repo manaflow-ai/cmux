@@ -5,6 +5,7 @@
 // deadline that turns it into "Not sent" and Retry (Leo, 2026-11-12: "try what? no, it should just
 // automatically do stuff"); it stops only when the send is no longer wanted (`stop`).
 import { hostIsReconnecting, hostRefusedTooLarge, nextRetryDelay } from "./hostRetry";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// The first wait before a held send asks again; each next wait doubles up to 2 s (`nextRetryDelay`).
 export const SEND_RETRY_FIRST_MS = 250;
@@ -46,9 +47,54 @@ export type HostWait = {
 /// closed), or when the next try would start past `deadlineMs`, if one is given. Each try only
 /// looks for a connection (`native.not_connected` never left the pane), so one every 2 s costs
 /// nothing while a machine reboots.
+function visibleSleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const start = Date.now();
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      unsubscribe();
+      resolve();
+    };
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, ms - Math.max(0, now - start));
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: backoff wait before retrying held send to reconnecting host (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!done && !isPageHidden()) finish();
+      }, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
+  });
+}
+
 export async function untilHostAnswers<T>(attempt: () => Promise<T>, wait: HostWait = {}): Promise<T> {
   const now = wait.now ?? Date.now;
-  const sleep = wait.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = wait.sleep ?? visibleSleep;
   const deadline = now() + (wait.deadlineMs ?? Number.POSITIVE_INFINITY);
   let delay = SEND_RETRY_FIRST_MS;
   for (;;) {
@@ -83,7 +129,9 @@ export function heldStartStop(client: {
 /// while any is (Composer.tsx). A page draws one chat's composer, so one count serves it.
 let held = 0;
 const listeners = new Set<() => void>();
-const changed = () => listeners.forEach((listener) => listener());
+const changed = () => {
+  for (const listener of listeners) listener();
+};
 
 export const sendsHeldForHost = {
   subscribe(listener: () => void): () => void {
@@ -125,17 +173,19 @@ export const pageClientLink = {
   /// A client connected and installed the page's actions: the sends that waited go now.
   back(): void {
     clientAway = false;
-    const waiting = [...clientWaiters];
+    if (clientWaiters.size === 0) return;
+    const waiting = Array.from(clientWaiters);
     clientWaiters.clear();
-    for (const waiter of waiting) waiter.back();
+    for (let i = 0; i < waiting.length; i += 1) waiting[i]!.back();
   },
   /// The pane went (unmounted): no client comes, so what waited fails and goes back to its composer.
   ended(): void {
     clientAway = false;
-    const waiting = [...clientWaiters];
+    if (clientWaiters.size === 0) return;
+    const waiting = Array.from(clientWaiters);
     clientWaiters.clear();
     // l10n-allow: never shown; the sender reads only that it failed and puts the prompt back.
-    for (const waiter of waiting) waiter.gone(new Error("pane closed"));
+    for (let i = 0; i < waiting.length; i += 1) waiting[i]!.gone(new Error("pane closed"));
   },
   away(): boolean {
     return clientAway;
@@ -189,5 +239,7 @@ export function untilAcpmuxTakesSends(page: { cmuxAcpmuxActions?: Record<string,
 
 /// The page installed (or replaced) its acpmux actions: the sends waiting for them go.
 export function acpmuxSendsReady(): void {
-  for (const ready of [...connectWaiters]) ready();
+  if (connectWaiters.size === 0) return;
+  const waiting = Array.from(connectWaiters);
+  for (let i = 0; i < waiting.length; i += 1) waiting[i]!();
 }

@@ -6,8 +6,19 @@ import type { AppsSnapshot, AppsStore } from "./store";
 /** The supervisor-owned update queue shown above the installed rows. */
 export function UpdatesView({ snap, store, strings }: { snap: AppsSnapshot; store: AppsStore; strings: Strings }) {
   const { t } = strings;
-  const installedById = new Map(snap.installed.map((app) => [app.id, app]));
-  const updates = snap.updates.filter((update) => installedById.has(update.app));
+  const updates: Array<{ update: AppsSnapshot["updates"][number]; app: AppsSnapshot["installed"][number] }> = [];
+  if (snap.updates.length > 0 && snap.installed.length > 0) {
+    const installedById = new Map<string, AppsSnapshot["installed"][number]>();
+    for (let i = 0; i < snap.installed.length; i += 1) {
+      const app = snap.installed[i]!;
+      installedById.set(app.id, app);
+    }
+    for (let i = 0; i < snap.updates.length; i += 1) {
+      const update = snap.updates[i]!;
+      const app = installedById.get(update.app);
+      if (app) updates.push({ update, app });
+    }
+  }
   // A failed update check is checked again on its own; only one that lasts the deadline says one quiet
   // line (the list may be out of date), with no Retry. Check for updates stays: it is the person's own
   // check, not a retry.
@@ -44,29 +55,25 @@ export function UpdatesView({ snap, store, strings }: { snap: AppsSnapshot; stor
       )}
       {updates.length > 0 && (
         <div className="apps-updates-list">
-          {updates.map((update) => {
-            const app = installedById.get(update.app);
-            if (!app) return null;
-            return (
-              <div key={update.app} className="apps-installed-row" data-app-update={update.app}>
-                <div className="apps-installed-head">
-                  <AppIcon icon={app.icon} name={app.name} size={32} />
-                  <div className="apps-installed-text">
-                    <span className="apps-name">
-                      {app.name} <Badge text={t("store.badge.updateAvailable")} />
-                    </span>
-                    <span className="apps-muted">
-                      {strings.format("store.updates.version", `${app.version} → ${update.version}`)}
-                    </span>
-                    {update.failure && <span className="apps-failure selectable">{update.failure}</span>}
-                  </div>
-                  <button type="button" className="apps-button primary" onClick={() => void store.update(update.app)}>
-                    {t("store.action.update")}
-                  </button>
+          {updates.map(({ update, app }) => (
+            <div key={update.app} className="apps-installed-row" data-app-update={update.app}>
+              <div className="apps-installed-head">
+                <AppIcon icon={app.icon} name={app.name} size={32} />
+                <div className="apps-installed-text">
+                  <span className="apps-name">
+                    {app.name} <Badge text={t("store.badge.updateAvailable")} />
+                  </span>
+                  <span className="apps-muted">
+                    {strings.format("store.updates.version", `${app.version} → ${update.version}`)}
+                  </span>
+                  {update.failure && <span className="apps-failure selectable">{update.failure}</span>}
                 </div>
+                <button type="button" className="apps-button primary" onClick={() => void store.update(update.app)}>
+                  {t("store.action.update")}
+                </button>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
       )}
     </section>

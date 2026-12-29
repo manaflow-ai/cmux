@@ -29,11 +29,14 @@ function failureCode(error: unknown): string | undefined {
 
 function say(t: Translate, text: RepoRecoveryText): string {
   if ("literal" in text) return text.literal;
-  const values = text.values
-    ? Object.fromEntries(
-        Object.entries(text.values).map(([name, value]) => [name, typeof value === "string" ? value : say(t, value)]),
-      )
-    : undefined;
+  let values: Record<string, string> | undefined;
+  if (text.values) {
+    values = {};
+    for (const name of Object.keys(text.values)) {
+      const value = text.values[name]!;
+      values[name] = typeof value === "string" ? value : say(t, value);
+    }
+  }
   return t(text.key, values);
 }
 
@@ -207,7 +210,8 @@ export function RepoRecoveryCard({
     busy: phase.kind === "linking" || phase.kind === "waiting",
   });
 
-  const view = repoRecoveryView({ ...recovery, installUrl }, phase, choice, stillTrying);
+  const effectiveRecovery = installUrl === recovery.installUrl ? recovery : { ...recovery, installUrl };
+  const view = repoRecoveryView(effectiveRecovery, phase, choice, stillTrying);
   if (!view) return null;
   return <RepoRecoveryCardView view={view} pressed={choice} onAction={onAction} />;
 }
