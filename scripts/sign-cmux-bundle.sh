@@ -124,9 +124,20 @@ SHARE_EXTENSION_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/share-extension.entitlements
 # provisioning profile. Deterministic, so every CMUX_SIGN_MODE pass agrees.
 # shellcheck source=codesign-parallel.sh
 source "$SCRIPT_DIR/codesign-parallel.sh"
+EFFECTIVE_APP_ENTITLEMENTS=""
+RECONCILE_SUMMARY=""
+SIGNED_ENTITLEMENTS=""
+TOOL_PACKS_STAGE_ROOT=""
+sign_cmux_bundle_cleanup() {
+  cmux_codesign_parallel_cleanup
+  [[ -z "${EFFECTIVE_APP_ENTITLEMENTS:-}" ]] || rm -f "$EFFECTIVE_APP_ENTITLEMENTS"
+  [[ -z "${RECONCILE_SUMMARY:-}" ]] || rm -f "$RECONCILE_SUMMARY"
+  [[ -z "${SIGNED_ENTITLEMENTS:-}" ]] || rm -f "$SIGNED_ENTITLEMENTS"
+  [[ -z "${TOOL_PACKS_STAGE_ROOT:-}" || ! -d "$TOOL_PACKS_STAGE_ROOT" ]] || rm -rf "$TOOL_PACKS_STAGE_ROOT"
+}
+trap sign_cmux_bundle_cleanup EXIT
 EFFECTIVE_APP_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-effective-entitlements.XXXXXX")"
 RECONCILE_SUMMARY="$(mktemp "${TMPDIR:-/tmp}/cmux-entitlements-summary.XXXXXX")"
-trap 'cmux_codesign_parallel_cleanup; rm -f "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 APP_PROFILE="$APP_PATH/Contents/embedded.provisionprofile"
 if [[ -f "$APP_PROFILE" ]]; then
   python3 "$SCRIPT_DIR/reconcile-entitlements-with-profile.py" \
@@ -188,7 +199,8 @@ if [[ "$SIGN_MODE" == "all" ]]; then
   tool_packs_dest=""
   if [[ "${CMUX_NEXT_TOOL_PACKS:-}" == 1 && ! -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
     tool_packs_dest="${CMUX_NEXT_LANGUAGE_PACKS_OUT:?CMUX_NEXT_TOOL_PACKS=1 needs CMUX_NEXT_LANGUAGE_PACKS_OUT}/tools"
-    tool_packs_stage="$WORK_DIR/tool-packs-out"
+    TOOL_PACKS_STAGE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tool-packs-stage.XXXXXX")"
+    tool_packs_stage="$TOOL_PACKS_STAGE_ROOT/tool-packs-out"
   fi
 
   # 0-1. The cmux server launchd plists, then the CLI, private helpers, SSH payloads, and tool packs.
@@ -297,12 +309,18 @@ if [[ "$SIGN_MODE" == "all" ]]; then
   # language-packs.py has finished (and log if the app was already split before this run).
   if [[ "${CMUX_NEXT_TOOL_PACKS:-}" == 1 ]]; then
     if [[ -n "$tool_packs_stage" ]]; then
+      if [[ ! -d "$tool_packs_stage" ]]; then
+        echo "error: tool packs stage directory missing: $tool_packs_stage" >&2
+        exit 1
+      fi
       mkdir -p "$(dirname "$tool_packs_dest")"
       if [[ -e "$tool_packs_dest" ]]; then
         echo "error: tool packs destination already exists: $tool_packs_dest" >&2
         exit 1
       fi
       mv "$tool_packs_stage" "$tool_packs_dest"
+      rmdir "$TOOL_PACKS_STAGE_ROOT" 2>/dev/null || true
+      TOOL_PACKS_STAGE_ROOT=""
     elif [[ -f "$APP_PATH/Contents/Resources/tool-packs.json" ]]; then
       echo "==> tool packs: already split (Contents/Resources/tool-packs.json)"
     fi
@@ -363,7 +381,6 @@ fi
 
 # Read signed app entitlements ONCE (was 3x codesign -d + plutil + 5x PlistBuddy + grep).
 SIGNED_ENTITLEMENTS="$(mktemp "${TMPDIR:-/tmp}/cmux-signed-entitlements.XXXXXX")"
-trap 'cmux_codesign_parallel_cleanup; rm -f "$SIGNED_ENTITLEMENTS" "$EFFECTIVE_APP_ENTITLEMENTS" "$RECONCILE_SUMMARY"' EXIT
 /usr/bin/codesign -d --entitlements :- "$APP_PATH" 2>/dev/null > "$SIGNED_ENTITLEMENTS" || {
   echo "error: unable to read signed app entitlements" >&2
   exit 1

@@ -8,6 +8,7 @@
 // stable handlers, so a focus, a scroll step or a reply that changes one row draws only that row.
 import { flushSync } from "react-dom";
 import { observeElementsResize } from "../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   memo,
   useCallback,
@@ -428,28 +429,48 @@ function WindowedList<T>({ scroller, list, size, kept, item }: WindowedListProps
   const [margin, setMargin] = useState(0);
   useLayoutEffect(() => {
     if (!scroller) return;
+    const doc = scroller.ownerDocument;
+    let active = true;
+    let pending = isPageHidden(doc);
     let lastMargin = -1;
     const read = (): number | undefined => {
       if (!space.current || scroller.clientHeight <= 0) return undefined;
       return space.current.offsetTop;
     };
-    const initial = read();
-    if (initial !== undefined) {
-      lastMargin = initial;
-      setMargin((previous) => (previous === initial ? previous : initial));
+    const applyMargin = (next: number) => {
+      if (!active) return;
+      lastMargin = next;
+      setMargin((previous) => (previous === next ? previous : next));
+    };
+    if (!pending) {
+      const initial = read();
+      if (initial !== undefined) applyMargin(initial);
     }
     let observing = false;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        const next = read();
+        if (next !== undefined && next !== lastMargin) applyMargin(next);
+      }
+    }, doc);
     const stop = observeElementsResize(Array.from(scroller.children), () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const next = read();
       if (next === undefined || next === lastMargin) return;
-      const commit = () => {
-        lastMargin = next;
-        setMargin((previous) => (previous === next ? previous : next));
-      };
+      const commit = () => applyMargin(next);
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
-    return stop;
+    return () => {
+      active = false;
+      stopVisibility();
+      stop();
+    };
   }, [scroller]);
   // One function per list: TanStack measures every item again when it changes.
   const itemKey = useCallback((index: number) => list.keys[index]!, [list]);
