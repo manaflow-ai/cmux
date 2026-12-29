@@ -383,15 +383,15 @@ describe("Wave 63 hidden-tab guards", () => {
 
       setPageHidden(true);
       expect(surface.candidate(dom.window.document)).toBeUndefined();
-      expect(surface.clip(dom.window.document)).toEqual({ top: 0, bottom: dom.window.innerHeight });
-      expect(surface.bounds(dom.window.document)).toEqual({ left: 0, right: dom.window.innerWidth });
+      expect(surface.clip(dom.window.document, p)).toEqual({ top: 0, bottom: dom.window.innerHeight });
+      expect(surface.bounds(dom.window.document, p)).toEqual({ left: 0, right: dom.window.innerWidth });
       expect(scrollerReads).toBe(0);
       expect(clientRectReads).toBe(0);
 
       setPageHidden(false);
       expect(surface.candidate(dom.window.document)?.text).toBe("Annotate");
-      expect(surface.clip(dom.window.document)).toEqual({ top: 30, bottom: 430 });
-      expect(surface.bounds(dom.window.document)).toEqual({ left: 20, right: 620 });
+      expect(surface.clip(dom.window.document, p)).toEqual({ top: 30, bottom: 430 });
+      expect(surface.bounds(dom.window.document, p)).toEqual({ left: 20, right: 620 });
       expect(scrollerReads).toBe(2);
       expect(clientRectReads).toBeGreaterThan(0);
     } finally {
