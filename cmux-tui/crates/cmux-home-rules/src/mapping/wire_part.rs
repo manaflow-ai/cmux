@@ -1,9 +1,13 @@
 //! Zero-DOM order-independent `Deserialize` and `Serialize` for [`super::wire::Part`].
 //!
 //! Handles both `"type"`-first JSON and sorted-key / out-of-order JSON (such as Foundation's
-//! `.sortedKeys` or `serde_json::Map` where `"text"`, `"session"`, `"title"`, `"hash"` precede
+//! `.sortedKeys` or `serde_json::Map` where `"text"`, `"session"`, `"title"`, `"url"` precede
 //! `"type"`) without allocating an intermediate `serde_json::Map<String, Value>` for any known
 //! variant (`text`, `work`, `attachment`, `link_preview`).
+//!
+//! Before `"type"` is observed, every pre-read field is accepted leniently via [`TypeValue`] (or
+//! falls back directly to a `Map<String, Value>`), so unknown future parts with colliding field
+//! names (e.g. `{"image": "https://...", "type": "image"}`) never fail to decode.
 
 use super::wire::{Attachment, DerivedImage, LinkPreview, Part, TextRun};
 use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
@@ -14,6 +18,7 @@ use std::borrow::Cow;
 
 enum TypeValue<'de> {
     Str(Cow<'de, str>),
+    Null,
     Other(Value),
 }
 
@@ -21,6 +26,7 @@ impl TypeValue<'_> {
     fn into_value(self) -> Value {
         match self {
             TypeValue::Str(s) => Value::String(s.into_owned()),
+            TypeValue::Null => Value::Null,
             TypeValue::Other(v) => v,
         }
     }
@@ -58,10 +64,10 @@ impl<'de> Deserialize<'de> for TypeValue<'de> {
                 ))
             }
             fn visit_unit<E: Error>(self) -> Result<Self::Value, E> {
-                Ok(TypeValue::Other(Value::Null))
+                Ok(TypeValue::Null)
             }
             fn visit_none<E: Error>(self) -> Result<Self::Value, E> {
-                Ok(TypeValue::Other(Value::Null))
+                Ok(TypeValue::Null)
             }
             fn visit_seq<A: serde::de::SeqAccess<'de>>(
                 self,
@@ -127,26 +133,18 @@ fn finish_map<'de, A: MapAccess<'de>>(
     decode_part_from_map(fields)
 }
 
-/// Fast path when `"runs"` or `"text"` arrives first (common in sorted-key JSON).
-fn read_text_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Result<Part, A::Error> {
+/// Fast path when `"text"` arrives first (common in sorted-key JSON).
+fn read_text_first<'de, A: MapAccess<'de>>(map: &mut A) -> Result<Part, A::Error> {
     let mut kind: Option<Cow<'de, str>> = None;
-    let mut text: Option<String> = None;
     let mut runs: Option<Vec<TextRun>> = None;
-    let mut saw_runs = false;
-
-    if first_key == "text" {
-        match map.next_value::<TypeValue<'de>>()? {
-            TypeValue::Str(s) => text = Some(s.into_owned()),
-            TypeValue::Other(v) => {
-                let mut fields = Map::new();
-                fields.insert("text".into(), v);
-                return finish_map(fields, map);
-            }
+    let mut text = match map.next_value::<TypeValue<'de>>()? {
+        TypeValue::Str(s) => Some(s.into_owned()),
+        other => {
+            let mut fields = Map::new();
+            fields.insert("text".into(), other.into_value());
+            return finish_map(fields, map);
         }
-    } else {
-        saw_runs = true;
-        runs = map.next_value()?;
-    }
+    };
 
     while let Some(k) = map.next_key::<Cow<'de, str>>()? {
         match k.as_ref() {
@@ -161,13 +159,6 @@ fn read_text_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
                         if let Some(t) = text {
                             fields.insert("text".into(), Value::String(t));
                         }
-                        if saw_runs {
-                            let val = match runs {
-                                Some(r) => serde_json::to_value(r).map_err(A::Error::custom)?,
-                                None => Value::Null,
-                            };
-                            fields.insert("runs".into(), val);
-                        }
                         fields.insert("type".into(), other.into_value());
                         return finish_map(fields, map);
                     }
@@ -175,25 +166,27 @@ fn read_text_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
             }
             "text" => match map.next_value::<TypeValue<'de>>()? {
                 TypeValue::Str(s) => text = Some(s.into_owned()),
-                TypeValue::Other(v) => {
+                other => {
                     let mut fields = Map::new();
                     if let Some(kd) = kind {
                         fields.insert("type".into(), Value::String(kd.into_owned()));
                     }
-                    if saw_runs {
-                        let val = match runs {
-                            Some(r) => serde_json::to_value(r).map_err(A::Error::custom)?,
-                            None => Value::Null,
-                        };
-                        fields.insert("runs".into(), val);
-                    }
-                    fields.insert("text".into(), v);
+                    fields.insert("text".into(), other.into_value());
                     return finish_map(fields, map);
                 }
             },
             "runs" => {
-                saw_runs = true;
-                runs = map.next_value()?;
+                if kind.is_some() {
+                    runs = map.next_value()?;
+                } else {
+                    let val = map.next_value::<Value>()?;
+                    let mut fields = Map::new();
+                    if let Some(t) = text {
+                        fields.insert("text".into(), Value::String(t));
+                    }
+                    fields.insert("runs".into(), val);
+                    return finish_map(fields, map);
+                }
             }
             other_key => {
                 if kind.is_some() {
@@ -203,13 +196,6 @@ fn read_text_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
                     let mut fields = Map::new();
                     if let Some(t) = text {
                         fields.insert("text".into(), Value::String(t));
-                    }
-                    if saw_runs {
-                        let rval = match runs {
-                            Some(r) => serde_json::to_value(r).map_err(A::Error::custom)?,
-                            None => Value::Null,
-                        };
-                        fields.insert("runs".into(), rval);
                     }
                     fields.insert(other_key.to_owned(), val);
                     return finish_map(fields, map);
@@ -225,6 +211,7 @@ fn read_text_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
 }
 
 /// Fast path when `"host"`, `"session"`, or `"status"` arrives first.
+/// Every pre-`"type"` value is read leniently via `TypeValue` so unknown parts never error.
 fn read_work_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Result<Part, A::Error> {
     let mut kind: Option<Cow<'de, str>> = None;
     let mut session: Option<String> = None;
@@ -263,21 +250,32 @@ fn read_work_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
     match first_key {
         "session" => match map.next_value::<TypeValue<'de>>()? {
             TypeValue::Str(s) => session = Some(s.into_owned()),
-            TypeValue::Other(v) => {
+            other => {
                 let mut f = Map::new();
-                f.insert("session".into(), v);
+                f.insert("session".into(), other.into_value());
                 return finish_map(f, map);
             }
         },
-        "host" => {
-            saw_host = true;
-            host = map.next_value()?;
-        }
+        "host" => match map.next_value::<TypeValue<'de>>()? {
+            TypeValue::Str(s) => {
+                saw_host = true;
+                host = Some(s.into_owned());
+            }
+            TypeValue::Null => {
+                saw_host = true;
+                host = None;
+            }
+            other => {
+                let mut f = Map::new();
+                f.insert("host".into(), other.into_value());
+                return finish_map(f, map);
+            }
+        },
         "status" => match map.next_value::<TypeValue<'de>>()? {
             TypeValue::Str(s) => status = Some(s.into_owned()),
-            TypeValue::Other(v) => {
+            other => {
                 let mut f = Map::new();
-                f.insert("status".into(), v);
+                f.insert("status".into(), other.into_value());
                 return finish_map(f, map);
             }
         },
@@ -302,30 +300,54 @@ fn read_work_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
             }
             "session" => match map.next_value::<TypeValue<'de>>()? {
                 TypeValue::Str(s) => session = Some(s.into_owned()),
-                TypeValue::Other(v) => {
+                other => {
                     let mut f =
                         rebuild(kind, session, host, saw_host, status, preview, saw_preview);
-                    f.insert("session".into(), v);
+                    f.insert("session".into(), other.into_value());
                     return finish_map(f, map);
                 }
             },
-            "host" => {
-                saw_host = true;
-                host = map.next_value()?;
-            }
+            "host" => match map.next_value::<TypeValue<'de>>()? {
+                TypeValue::Str(s) => {
+                    saw_host = true;
+                    host = Some(s.into_owned());
+                }
+                TypeValue::Null => {
+                    saw_host = true;
+                    host = None;
+                }
+                other => {
+                    let mut f =
+                        rebuild(kind, session, host, saw_host, status, preview, saw_preview);
+                    f.insert("host".into(), other.into_value());
+                    return finish_map(f, map);
+                }
+            },
             "status" => match map.next_value::<TypeValue<'de>>()? {
                 TypeValue::Str(s) => status = Some(s.into_owned()),
-                TypeValue::Other(v) => {
+                other => {
                     let mut f =
                         rebuild(kind, session, host, saw_host, status, preview, saw_preview);
-                    f.insert("status".into(), v);
+                    f.insert("status".into(), other.into_value());
                     return finish_map(f, map);
                 }
             },
-            "preview" => {
-                saw_preview = true;
-                preview = map.next_value()?;
-            }
+            "preview" => match map.next_value::<TypeValue<'de>>()? {
+                TypeValue::Str(s) => {
+                    saw_preview = true;
+                    preview = Some(s.into_owned());
+                }
+                TypeValue::Null => {
+                    saw_preview = true;
+                    preview = None;
+                }
+                other => {
+                    let mut f =
+                        rebuild(kind, session, host, saw_host, status, preview, saw_preview);
+                    f.insert("preview".into(), other.into_value());
+                    return finish_map(f, map);
+                }
+            },
             other_key => {
                 if kind.is_some() {
                     let _ = map.next_value::<IgnoredAny>()?;
@@ -350,7 +372,9 @@ fn read_work_first<'de, A: MapAccess<'de>>(first_key: &str, map: &mut A) -> Resu
     })
 }
 
-/// Fast path when `"image"`, `"site"`, `"title"`, or `"url"` arrives first.
+/// Fast path when `"site"`, `"title"`, or `"url"` arrives first.
+/// Every pre-`"type"` value is read leniently via `TypeValue` (and `"image"` before `"type"` falls
+/// back to the map), so unknown parts never fail to decode.
 fn read_link_preview_first<'de, A: MapAccess<'de>>(
     first_key: &str,
     map: &mut A,
@@ -362,17 +386,13 @@ fn read_link_preview_first<'de, A: MapAccess<'de>>(
     let mut image: Option<DerivedImage> = None;
     let mut saw_title = false;
     let mut saw_site = false;
-    let mut saw_image = false;
 
     let rebuild = |kind: Option<Cow<'de, str>>,
                    url: Option<String>,
                    title: Option<String>,
                    saw_title: bool,
                    site: Option<String>,
-                   saw_site: bool,
-                   image: Option<DerivedImage>,
-                   saw_image: bool|
-     -> Result<Map<String, Value>, A::Error> {
+                   saw_site: bool| {
         let mut fields = Map::new();
         if let Some(kd) = kind {
             fields.insert("type".into(), Value::String(kd.into_owned()));
@@ -386,37 +406,48 @@ fn read_link_preview_first<'de, A: MapAccess<'de>>(
         if saw_site {
             fields.insert("site".into(), site.map_or(Value::Null, Value::String));
         }
-        if saw_image {
-            let val = match image {
-                Some(im) => serde_json::to_value(im).map_err(A::Error::custom)?,
-                None => Value::Null,
-            };
-            fields.insert("image".into(), val);
-        }
-        Ok(fields)
+        fields
     };
 
     match first_key {
         "url" => match map.next_value::<TypeValue<'de>>()? {
             TypeValue::Str(s) => url = Some(s.into_owned()),
-            TypeValue::Other(v) => {
+            other => {
                 let mut f = Map::new();
-                f.insert("url".into(), v);
+                f.insert("url".into(), other.into_value());
                 return finish_map(f, map);
             }
         },
-        "title" => {
-            saw_title = true;
-            title = map.next_value()?;
-        }
-        "site" => {
-            saw_site = true;
-            site = map.next_value()?;
-        }
-        "image" => {
-            saw_image = true;
-            image = map.next_value()?;
-        }
+        "title" => match map.next_value::<TypeValue<'de>>()? {
+            TypeValue::Str(s) => {
+                saw_title = true;
+                title = Some(s.into_owned());
+            }
+            TypeValue::Null => {
+                saw_title = true;
+                title = None;
+            }
+            other => {
+                let mut f = Map::new();
+                f.insert("title".into(), other.into_value());
+                return finish_map(f, map);
+            }
+        },
+        "site" => match map.next_value::<TypeValue<'de>>()? {
+            TypeValue::Str(s) => {
+                saw_site = true;
+                site = Some(s.into_owned());
+            }
+            TypeValue::Null => {
+                saw_site = true;
+                site = None;
+            }
+            other => {
+                let mut f = Map::new();
+                f.insert("site".into(), other.into_value());
+                return finish_map(f, map);
+            }
+        },
         _ => {}
     }
 
@@ -429,8 +460,7 @@ fn read_link_preview_first<'de, A: MapAccess<'de>>(
                 match map.next_value::<TypeValue<'de>>()? {
                     TypeValue::Str(s) if s.as_ref() == "link_preview" => kind = Some(s),
                     other => {
-                        let mut f =
-                            rebuild(kind, url, title, saw_title, site, saw_site, image, saw_image)?;
+                        let mut f = rebuild(kind, url, title, saw_title, site, saw_site);
                         f.insert("type".into(), other.into_value());
                         return finish_map(f, map);
                     }
@@ -438,32 +468,58 @@ fn read_link_preview_first<'de, A: MapAccess<'de>>(
             }
             "url" => match map.next_value::<TypeValue<'de>>()? {
                 TypeValue::Str(s) => url = Some(s.into_owned()),
-                TypeValue::Other(v) => {
-                    let mut f =
-                        rebuild(kind, url, title, saw_title, site, saw_site, image, saw_image)?;
-                    f.insert("url".into(), v);
+                other => {
+                    let mut f = rebuild(kind, url, title, saw_title, site, saw_site);
+                    f.insert("url".into(), other.into_value());
                     return finish_map(f, map);
                 }
             },
-            "title" => {
-                saw_title = true;
-                title = map.next_value()?;
-            }
-            "site" => {
-                saw_site = true;
-                site = map.next_value()?;
-            }
+            "title" => match map.next_value::<TypeValue<'de>>()? {
+                TypeValue::Str(s) => {
+                    saw_title = true;
+                    title = Some(s.into_owned());
+                }
+                TypeValue::Null => {
+                    saw_title = true;
+                    title = None;
+                }
+                other => {
+                    let mut f = rebuild(kind, url, title, saw_title, site, saw_site);
+                    f.insert("title".into(), other.into_value());
+                    return finish_map(f, map);
+                }
+            },
+            "site" => match map.next_value::<TypeValue<'de>>()? {
+                TypeValue::Str(s) => {
+                    saw_site = true;
+                    site = Some(s.into_owned());
+                }
+                TypeValue::Null => {
+                    saw_site = true;
+                    site = None;
+                }
+                other => {
+                    let mut f = rebuild(kind, url, title, saw_title, site, saw_site);
+                    f.insert("site".into(), other.into_value());
+                    return finish_map(f, map);
+                }
+            },
             "image" => {
-                saw_image = true;
-                image = map.next_value()?;
+                if kind.is_some() {
+                    image = map.next_value()?;
+                } else {
+                    let val = map.next_value::<Value>()?;
+                    let mut f = rebuild(kind, url, title, saw_title, site, saw_site);
+                    f.insert("image".into(), val);
+                    return finish_map(f, map);
+                }
             }
             other_key => {
                 if kind.is_some() {
                     let _ = map.next_value::<IgnoredAny>()?;
                 } else {
                     let val = map.next_value::<Value>()?;
-                    let mut f =
-                        rebuild(kind, url, title, saw_title, site, saw_site, image, saw_image)?;
+                    let mut f = rebuild(kind, url, title, saw_title, site, saw_site);
                     f.insert(other_key.to_owned(), val);
                     return finish_map(f, map);
                 }
@@ -612,11 +668,9 @@ impl<'de> Visitor<'de> for PartVisitor {
                 fields.insert(first_key.into_owned(), first_val.into_value());
                 finish_map(fields, &mut map)
             }
-            "text" | "runs" => read_text_first(first_key.as_ref(), &mut map),
+            "text" => read_text_first(&mut map),
             "session" | "host" | "status" => read_work_first(first_key.as_ref(), &mut map),
-            "url" | "title" | "site" | "image" => {
-                read_link_preview_first(first_key.as_ref(), &mut map)
-            }
+            "url" | "title" | "site" => read_link_preview_first(first_key.as_ref(), &mut map),
             _ => {
                 let mut fields = Map::new();
                 fields.insert(first_key.into_owned(), map.next_value()?);

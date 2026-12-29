@@ -6,7 +6,7 @@ use super::types::{
     Contact, Draft, Membership, Participant, Recipient, Row, RowKind, Source, Token,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Why the draft cannot be sent yet (`sendBlocker`); the app words it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -193,7 +193,9 @@ impl Draft {
         if self.has_invalid_tokens() {
             return None;
         }
-        let mut wanted: Vec<WantedKey<'_>> = Vec::with_capacity(self.tokens.len());
+        let mut wanted_index: HashMap<WantedKey<'_>, usize> =
+            HashMap::with_capacity(self.tokens.len());
+        let mut first_key: Option<WantedKey<'_>> = None;
         for token in &self.tokens {
             let Some(recipient) = &token.recipient else {
                 continue;
@@ -202,15 +204,21 @@ impl Draft {
                 Recipient::Contact { contact } => WantedKey::Id(contact.id.as_str()),
                 Recipient::Address { address } => WantedKey::Address(address.value.as_str()),
             };
-            if !wanted.contains(&key) {
-                wanted.push(key);
-            }
+            let next_idx = wanted_index.len();
+            wanted_index.entry(key).or_insert_with(|| {
+                if first_key.is_none() {
+                    first_key = Some(key);
+                }
+                next_idx
+            });
         }
-        if wanted.is_empty() {
+        let wanted_len = wanted_index.len();
+        if wanted_len == 0 {
             return None;
         }
-        let one = wanted.len() == 1;
-        if let [single] = wanted.as_slice() {
+        if wanted_len == 1
+            && let Some(single) = first_key
+        {
             return rows
                 .iter()
                 .find(|row| {
@@ -227,7 +235,7 @@ impl Draft {
                         if count > 1 {
                             return false;
                         }
-                        matched = participant_matches_key(p, *single);
+                        matched = participant_matches_key(p, single);
                     }
                     count == 1 && matched
                 })
@@ -236,28 +244,27 @@ impl Draft {
         let mut seen_fallback: HashSet<usize> = HashSet::new();
         rows.iter()
             .find(|row| {
-                if one == (row.kind == RowKind::Group) {
+                if row.kind != RowKind::Group {
                     return false;
                 }
                 let mut count = 0usize;
-                if wanted.len() <= 64 {
+                if wanted_len <= 64 {
                     let mut mask = 0u64;
                     for p in &row.participants {
                         if Some(p.id.as_str()) == me {
                             continue;
                         }
                         count = count.saturating_add(1);
-                        if count > wanted.len() {
+                        if count > wanted_len {
                             return false;
                         }
-                        let Some(idx) = wanted.iter().position(|k| participant_matches_key(p, *k))
-                        else {
+                        let Some(idx) = lookup_participant_index(p, &wanted_index) else {
                             return false;
                         };
                         let bit = 1u64.checked_shl(u32::try_from(idx).unwrap_or(64)).unwrap_or(0);
                         mask |= bit;
                     }
-                    count == wanted.len() && mask.count_ones() as usize == wanted.len()
+                    count == wanted_len && mask.count_ones() as usize == wanted_len
                 } else {
                     seen_fallback.clear();
                     for p in &row.participants {
@@ -265,16 +272,15 @@ impl Draft {
                             continue;
                         }
                         count = count.saturating_add(1);
-                        if count > wanted.len() {
+                        if count > wanted_len {
                             return false;
                         }
-                        let Some(idx) = wanted.iter().position(|k| participant_matches_key(p, *k))
-                        else {
+                        let Some(idx) = lookup_participant_index(p, &wanted_index) else {
                             return false;
                         };
                         seen_fallback.insert(idx);
                     }
-                    count == wanted.len() && seen_fallback.len() == wanted.len()
+                    count == wanted_len && seen_fallback.len() == wanted_len
                 }
             })
             .map(|row| row.id.as_str())
@@ -289,7 +295,7 @@ impl Draft {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum WantedKey<'a> {
     Id(&'a str),
     Address(&'a str),
@@ -303,6 +309,19 @@ fn participant_matches_key(participant: &Participant, wanted: WantedKey<'_>) -> 
         return matches!(wanted, WantedKey::Address(v) if v == address.value);
     }
     matches!(wanted, WantedKey::Id(id) if id == participant.id)
+}
+
+#[inline]
+fn lookup_participant_index(
+    participant: &Participant,
+    wanted: &HashMap<WantedKey<'_>, usize>,
+) -> Option<usize> {
+    if participant.membership == Membership::Invited
+        && let Some(address) = participant.invited_contact.as_deref().and_then(text::address)
+    {
+        return wanted.get(&WantedKey::Address(address.value.as_str())).copied();
+    }
+    wanted.get(&WantedKey::Id(participant.id.as_str())).copied()
 }
 
 /// `HomeNewMessageDraft.resolve(_:contacts:)`: an address, else a contact by id or whole name, else the

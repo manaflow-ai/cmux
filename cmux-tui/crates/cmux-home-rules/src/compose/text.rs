@@ -114,14 +114,23 @@ fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// Pre-folded search needle so scanning a contact list folds the query once instead of per item.
 pub(crate) enum FoldedNeedle<'a> {
-    Ascii(&'a [u8]),
+    Ascii(std::borrow::Cow<'a, [u8]>),
     Unicode(String),
 }
 
 impl<'a> FoldedNeedle<'a> {
     #[inline]
     pub(crate) fn new(needle: &'a str) -> Self {
-        if needle.is_ascii() { Self::Ascii(needle.as_bytes()) } else { Self::Unicode(fold(needle)) }
+        if needle.is_ascii() {
+            Self::Ascii(std::borrow::Cow::Borrowed(needle.as_bytes()))
+        } else {
+            let folded = fold(needle);
+            if folded.is_ascii() {
+                Self::Ascii(std::borrow::Cow::Owned(folded.into_bytes()))
+            } else {
+                Self::Unicode(folded)
+            }
+        }
     }
 
     #[inline]
@@ -134,7 +143,7 @@ impl<'a> FoldedNeedle<'a> {
                     fold(candidate).as_bytes().eq_ignore_ascii_case(needle)
                 }
             }
-            Self::Unicode(needle) => !candidate.is_ascii() && fold(candidate) == *needle,
+            Self::Unicode(needle) => fold(candidate) == *needle,
         }
     }
 
@@ -155,12 +164,7 @@ impl<'a> FoldedNeedle<'a> {
                         .is_some_and(|head| head.eq_ignore_ascii_case(needle))
                 }
             }
-            Self::Unicode(needle) => {
-                if candidate.is_ascii() {
-                    return false;
-                }
-                fold(candidate).starts_with(needle.as_str())
-            }
+            Self::Unicode(needle) => fold(candidate).starts_with(needle.as_str()),
         }
     }
 
@@ -180,9 +184,6 @@ impl<'a> FoldedNeedle<'a> {
             Self::Unicode(needle) => {
                 if needle.is_empty() {
                     return true;
-                }
-                if candidate.is_ascii() {
-                    return false;
                 }
                 fold(candidate).contains(needle.as_str())
             }

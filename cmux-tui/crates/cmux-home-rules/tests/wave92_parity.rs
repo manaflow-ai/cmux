@@ -286,3 +286,93 @@ fn compose_draft_suggestions_and_existing_conversation_edge_cases() {
     assert!(draft.suggestions(&contacts, 0).is_empty());
     assert_eq!(draft.suggestions(&contacts, 1).len(), 1);
 }
+
+#[test]
+fn greptile_regressions_accents_greek_sigma_unknown_parts_and_large_groups() {
+    // 1. Accented query matching ASCII contact AND ASCII query matching accented contact
+    let contacts = vec![
+        compose::types::Contact {
+            id: "u_jose".into(),
+            name: "Jose Silva".into(),
+            source: compose::types::Source::Team,
+        },
+        compose::types::Contact {
+            id: "u_elodie".into(),
+            name: "Élodie Martin".into(),
+            source: compose::types::Source::Connection,
+        },
+    ];
+    let accented_draft = compose::types::Draft { tokens: Vec::new(), query: "José".into() };
+    let sugg = accented_draft.suggestions(&contacts, 8);
+    assert_eq!(sugg.len(), 1);
+    assert_eq!(sugg.first().map(compose::types::Recipient::label), Some("Jose Silva"));
+    assert_eq!(
+        compose::draft::resolve("José Silva", &contacts)
+            .as_ref()
+            .map(compose::types::Recipient::label),
+        Some("Jose Silva"),
+    );
+    assert_eq!(
+        compose::draft::resolve("José", &contacts).as_ref().map(compose::types::Recipient::label),
+        Some("Jose Silva"),
+    );
+    assert_eq!(
+        compose::draft::resolve("elodie", &contacts).as_ref().map(compose::types::Recipient::label),
+        Some("Élodie Martin"),
+    );
+
+    // 2. Greek final sigma in directory::chief_named (`ΝΊΚΟΣ` matches `Νίκος`)
+    let chiefs =
+        vec![compose::directory::Chief { id: "chief_nikos".into(), name: "Νίκος".into() }];
+    assert_eq!(compose::directory::chief_named(&chiefs, "ΝΊΚΟΣ"), Some("chief_nikos"));
+
+    // 3. Unknown future parts with colliding field names (`image`, `title`, `host`, `runs`) decode cleanly
+    for raw in [
+        r#"{"image":"https://example.com/a.png","type":"image"}"#,
+        r#"{"title":42,"type":"custom_card"}"#,
+        r#"{"host":{"nested":true},"type":"custom_host"}"#,
+        r#"{"runs":"fast","type":"custom_run"}"#,
+        r#"{"site":["a","b"],"type":"custom_site"}"#,
+    ] {
+        let parsed: mapping::wire::Part =
+            serde_json::from_str(raw).expect("unknown part must not error");
+        assert!(
+            matches!(parsed, mapping::wire::Part::Unknown { .. }),
+            "expected Unknown for {raw}"
+        );
+    }
+
+    // 4. Large group (>64 recipients) existing_conversation matching with O(1) index
+    let mut tokens = Vec::new();
+    let mut participants = vec![compose::types::Participant {
+        id: "me".into(),
+        display_name: "Me".into(),
+        ..Default::default()
+    }];
+    for i in 0..70u64 {
+        let id = format!("u_{i}");
+        tokens.push(compose::types::Token {
+            text: format!("User {i}"),
+            recipient: Some(compose::types::Recipient::Contact {
+                contact: compose::types::Contact {
+                    id: id.clone(),
+                    name: format!("User {i}"),
+                    source: compose::types::Source::Team,
+                },
+            }),
+        });
+        participants.push(compose::types::Participant {
+            id,
+            display_name: format!("User {i}"),
+            ..Default::default()
+        });
+    }
+    let big_draft = compose::types::Draft { tokens, query: String::new() };
+    let rows = vec![compose::types::Row {
+        id: "conv_big".into(),
+        kind: compose::types::RowKind::Group,
+        participants,
+        ..Default::default()
+    }];
+    assert_eq!(big_draft.existing_conversation(&rows, Some("me")), Some("conv_big"));
+}

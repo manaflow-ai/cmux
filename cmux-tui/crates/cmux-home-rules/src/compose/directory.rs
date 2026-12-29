@@ -28,9 +28,7 @@ fn name_key(text: &str) -> String {
                 out.push(b.to_ascii_lowercase() as char);
             }
         } else {
-            for c in word.chars() {
-                out.extend(c.to_lowercase());
-            }
+            out.push_str(&word.to_lowercase());
         }
     }
     out
