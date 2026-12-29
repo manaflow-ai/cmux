@@ -115,25 +115,64 @@ pub fn grant_site(input: &str) -> Result<String, GrantError> {
     } else {
         host_port.split(':').next().unwrap_or("")
     };
-    if host.is_empty()
-        || host.contains('*')
-        || host.chars().any(|c| c.is_whitespace() || c.is_control())
-        || host.starts_with('.')
-    {
+    let bad_host = if host.is_ascii() {
+        host.is_empty()
+            || host.starts_with('.')
+            || host.bytes().any(|b| b == b'*' || b.is_ascii_whitespace() || b.is_ascii_control())
+    } else {
+        host.is_empty()
+            || host.starts_with('.')
+            || host.contains('*')
+            || host.chars().any(|c| c.is_whitespace() || c.is_control())
+    };
+    if bad_host {
         return Err(refuse());
     }
     // The same spelling the browser host matches against (punycode, no
     // IPv6 brackets), so an accepted grant always matches its site.
-    let host = normalize_host(host).ok_or_else(refuse)?;
-    let ip = host.parse::<std::net::IpAddr>().is_ok();
-    if !ip && host != "localhost" && (!host.contains('.') || site::is_public_suffix(&host)) {
-        return Err(GrantError(format!("site: {host:?} is a public suffix, not one site")));
+    match site::normalize_host_classified(host).ok_or_else(refuse)? {
+        site::NormalizedHost::Ip(ip) => Ok(ip.into_owned()),
+        site::NormalizedHost::Domain { host: h, has_dot } => {
+            if !has_dot {
+                if h.as_ref() == "localhost" {
+                    return Ok(h.into_owned());
+                }
+                return Err(GrantError(format!(
+                    "site: {:?} is a public suffix, not one site",
+                    h.as_ref()
+                )));
+            }
+            if let Some(domain) = psl::domain(h.as_bytes()) {
+                if !domain.suffix().is_known() {
+                    return Ok(h.into_owned());
+                }
+                let d_len = domain.as_bytes().len();
+                let start = h.len().saturating_sub(d_len);
+                let result = if start == 0 {
+                    h.into_owned()
+                } else {
+                    match h {
+                        std::borrow::Cow::Borrowed(s) => s.get(start..).unwrap_or(s).to_owned(),
+                        std::borrow::Cow::Owned(mut s) => {
+                            if s.is_char_boundary(start) {
+                                s.drain(..start);
+                            }
+                            s
+                        }
+                    }
+                };
+                return Ok(result);
+            }
+            // `psl::domain` returned `None`: check whether `h` is a known public suffix.
+            if site::is_public_suffix(&h) {
+                return Err(GrantError(format!(
+                    "site: {:?} is a public suffix, not one site",
+                    h.as_ref()
+                )));
+            }
+            Ok(h.into_owned())
+        }
     }
-    let site = site_of(&host);
-    if !ip && site::is_public_suffix(&site) {
-        return Err(GrantError(format!("site: {site:?} is a public suffix, not one site")));
-    }
-    Ok(site)
 }
 
 /// Whether a scope may hold a tier: commit is never remembered, so only
@@ -198,19 +237,55 @@ impl Lease {
     }
 }
 
+#[inline]
+fn lease_matches_site(lease_site: &str, target_site: &str, target_plain_ascii: bool) -> bool {
+    // A stored row is matched in the same spelling as the host.
+    if lease_site == target_site {
+        return true;
+    }
+    if target_plain_ascii {
+        let trimmed = lease_site.trim().trim_end_matches('.');
+        let tb = trimmed.as_bytes();
+        let sb = target_site.as_bytes();
+        let suffix_matches = tb.len() >= sb.len()
+            && tb
+                .get(tb.len().saturating_sub(sb.len())..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(sb))
+            && (tb.len() == sb.len()
+                || tb.get(tb.len().saturating_sub(sb.len()).saturating_sub(1)) == Some(&b'.'));
+        if !suffix_matches && trimmed.is_ascii() && !tb.contains(&b'%') {
+            return false;
+        }
+    }
+    site::site_of_cow(lease_site).as_ref() == target_site
+}
+
 /// The leases of one agent session on one profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Leases(pub Vec<Lease>);
 
 impl Leases {
-    fn covering(&self, site: String, now_ms: u64) -> impl Iterator<Item = &Lease> {
-        // A stored row is matched in the same spelling as the host.
-        self.0.iter().filter(move |lease| lease.live_at(now_ms) && site_of(&lease.site) == site)
+    fn best_for_site(&self, target_site: &str, now_ms: u64) -> Option<&Lease> {
+        let target_plain_ascii = site::is_plain_ascii_lower_domain(target_site);
+        let mut best: Option<&Lease> = None;
+        for lease in self.0.iter().rev() {
+            if !lease.live_at(now_ms) {
+                continue;
+            }
+            if best.is_some_and(|b| lease.tier <= b.tier) {
+                continue;
+            }
+            if lease_matches_site(&lease.site, target_site, target_plain_ascii) {
+                best = Some(lease);
+            }
+        }
+        best
     }
 
     /// The strongest live lease covering `host`, if any.
     pub fn lease_for(&self, host: &str, now_ms: u64) -> Option<&Lease> {
-        self.covering(site_of(host), now_ms).max_by_key(|lease| lease.tier)
+        let target = site::site_of_cow(host);
+        self.best_for_site(target.as_ref(), now_ms)
     }
 
     /// Why `host` may not be read (reached, observed, captured), or `None`
@@ -222,8 +297,8 @@ impl Leases {
     /// Why an action that needs `needed` may not run on `host`, or `None`
     /// when a live lease of that tier or higher covers it.
     pub fn refusal_for(&self, host: &str, needed: Tier, now_ms: u64) -> Option<String> {
-        let site = site_of(host);
-        match self.lease_for(host, now_ms) {
+        let site = site::site_of_cow(host);
+        match self.best_for_site(site.as_ref(), now_ms) {
             None => Some(format!(
                 "{site} is not lent to this session (no live browser grant on the person's profile)"
             )),
@@ -246,20 +321,50 @@ impl Leases {
         needed: Tier,
         now_ms: u64,
     ) -> Result<Option<Lease>, String> {
-        if let Some(reason) = self.refusal_for(host, needed, now_ms) {
-            return Err(reason);
+        let site = site::site_of_cow(host);
+        let target_site = site.as_ref();
+        let target_plain_ascii = site::is_plain_ascii_lower_domain(target_site);
+        let mut best_tier: Option<Tier> = None;
+        let mut has_lasting = false;
+        let mut first_commit_idx: Option<usize> = None;
+
+        for (index, lease) in self.0.iter().enumerate() {
+            if !lease.live_at(now_ms) {
+                continue;
+            }
+            if !lease_matches_site(&lease.site, target_site, target_plain_ascii) {
+                continue;
+            }
+            if best_tier.is_none_or(|b| lease.tier > b) {
+                best_tier = Some(lease.tier);
+            }
+            if lease.tier != Tier::Commit && lease.tier >= needed {
+                has_lasting = true;
+            } else if lease.tier == Tier::Commit && first_commit_idx.is_none() {
+                first_commit_idx = Some(index);
+            }
         }
-        let site = site_of(host);
-        let lasting = self
-            .covering(site.clone(), now_ms)
-            .any(|lease| lease.tier != Tier::Commit && lease.tier >= needed);
-        if lasting || needed == Tier::Read {
+
+        match best_tier {
+            None => {
+                return Err(format!(
+                    "{target_site} is not lent to this session (no live browser grant on the person's profile)"
+                ));
+            }
+            Some(tier) if tier < needed => {
+                return Err(format!(
+                    "{target_site} is lent to this session for {} only; this needs a {} grant",
+                    tier.as_str(),
+                    needed.as_str()
+                ));
+            }
+            Some(_) => {}
+        }
+
+        if has_lasting || needed == Tier::Read {
             return Ok(None);
         }
-        let spent = self.0.iter().position(|lease| {
-            lease.tier == Tier::Commit && lease.live_at(now_ms) && site_of(&lease.site) == site
-        });
-        Ok(spent.map(|index| self.0.remove(index)))
+        Ok(first_commit_idx.map(|index| self.0.remove(index)))
     }
 
     /// The sites with a live lease, sorted, once each.
