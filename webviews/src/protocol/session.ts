@@ -117,7 +117,32 @@ interface PendingCall {
   op: string;
   resolve: (value: unknown) => void;
   reject: (error: ProtocolError) => void;
-  cleanup: () => void;
+  cleanup?: () => void;
+  sessionShaped?: boolean;
+}
+
+const EMPTY_PARAMS: Record<string, never> = Object.freeze({});
+const EMPTY_EVENT_META: EventMeta = Object.freeze({});
+
+function isValidOpId(opid: string): boolean {
+  const len = opid.length;
+  if (len < 1 || len > 128) return false;
+  for (let i = 0; i < len; i += 1) {
+    const c = opid.charCodeAt(i);
+    if (
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 46 ||
+      c === 95 ||
+      c === 58 ||
+      c === 45
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
 }
 
 interface ActiveSubscription {
@@ -234,39 +259,35 @@ export class Session {
 
   // Outgoing calls.
 
-  call(op: string, params: unknown, options: CallOptions = {}): Promise<unknown> {
+  call(op: string, params: unknown, options?: CallOptions): Promise<unknown> {
     if (this.closeError) return Promise.reject(this.closeError);
-    const { signal } = options;
+    const signal = options?.signal;
     if (signal?.aborted) return Promise.reject(cancelledError());
+    const opid = options?.opid;
     const id = this.nextCallId++;
+    if (opid !== undefined && !isValidOpId(opid)) {
+      return Promise.reject(
+        new ProtocolError(ProtocolErrorCode.badMessage, "opid must be 1 to 128 characters of [A-Za-z0-9._:-]"),
+      );
+    }
     return new Promise<unknown>((resolve, reject) => {
-      const onAbort = () => {
-        if (!this.pending.delete(id)) return;
-        this.trySend({ t: "cancel", id });
-        reject(cancelledError());
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.pending.set(id, {
-        op,
-        resolve,
-        reject,
-        cleanup: () => signal?.removeEventListener("abort", onAbort),
-      });
-      const msg: CallMessage = { t: "call", id, op, params: params ?? {} };
-      const cap = capId(options.cap);
-      if (cap !== undefined) msg.cap = cap;
-      if (options.opid !== undefined) {
-        if (!/^[A-Za-z0-9._:-]{1,128}$/.test(options.opid)) {
-          this.pending.delete(id);
-          signal?.removeEventListener("abort", onAbort);
-          reject(
-            new ProtocolError(ProtocolErrorCode.badMessage, "opid must be 1 to 128 characters of [A-Za-z0-9._:-]"),
-          );
-          return;
-        }
-        msg.opid = options.opid;
+      let cleanup: (() => void) | undefined;
+      if (signal) {
+        const onAbort = () => {
+          if (!this.pending.delete(id)) return;
+          this.trySend({ t: "cancel", id });
+          reject(cancelledError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        cleanup = () => signal.removeEventListener("abort", onAbort);
       }
-      this.sendOrFail(id, msg);
+      const pendingCall: PendingCall = { op, resolve, reject, cleanup };
+      this.pending.set(id, pendingCall);
+      const msg: CallMessage = { t: "call", id, op, params: params ?? EMPTY_PARAMS };
+      const cap = options ? capId(options.cap) : undefined;
+      if (cap !== undefined) msg.cap = cap;
+      if (opid !== undefined) msg.opid = opid;
+      this.sendOrFail(id, msg, pendingCall);
     });
   }
 
@@ -278,16 +299,21 @@ export class Session {
     if (signal?.aborted) return Promise.reject(cancelledError());
     const id = this.nextCallId++;
     return new Promise<Subscription>((resolve, reject) => {
-      const onAbort = () => {
-        if (!this.pending.delete(id)) return;
-        this.trySend({ t: "cancel", id });
-        reject(cancelledError());
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.pending.set(id, {
+      let cleanup: (() => void) | undefined;
+      if (signal) {
+        const onAbort = () => {
+          if (!this.pending.delete(id)) return;
+          this.trySend({ t: "cancel", id });
+          reject(cancelledError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        cleanup = () => signal.removeEventListener("abort", onAbort);
+      }
+      const pendingCall: PendingCall = {
         op: stream,
+        sessionShaped: true,
         resolve: (value) => {
-          signal?.removeEventListener("abort", onAbort);
+          cleanup?.();
           const subId = (value as { sub?: unknown } | null)?.sub;
           if (typeof subId !== "number" || !Number.isSafeInteger(subId) || subId < 1) {
             reject(new ProtocolError(ProtocolErrorCode.invalidResult, "subscribe result must be {sub:<id>}"));
@@ -295,17 +321,18 @@ export class Session {
           }
           this.subscriptions.set(subId, { stream, lastSeq: null, options: options as SubscribeOptions<unknown> });
           const subscription = new Subscription(this, subId, stream);
-          signal?.addEventListener("abort", () => subscription.unsubscribe(), { once: true });
+          if (signal) signal.addEventListener("abort", () => subscription.unsubscribe(), { once: true });
           resolve(subscription);
         },
         reject,
-        cleanup: () => signal?.removeEventListener("abort", onAbort),
-      });
+        cleanup,
+      };
+      this.pending.set(id, pendingCall);
       const msg: SubMessage = { t: "sub", id, stream };
       if (options.filter) msg.filter = options.filter;
       const cap = capId(options.cap);
       if (cap !== undefined) msg.cap = cap;
-      this.sendOrFail(id, msg);
+      this.sendOrFail(id, msg, pendingCall);
     });
   }
 
@@ -369,42 +396,48 @@ export class Session {
   // Byte streams.
 
   /** Opens a byte stream for `op`; resolves when the peer accepts it. */
-  openStream(op: string, params: unknown, options: ByteStreamOptions & CallOptions = {}): Promise<ByteStream> {
+  openStream(op: string, params: unknown, options?: ByteStreamOptions & CallOptions): Promise<ByteStream> {
     if (this.closeError) return Promise.reject(this.closeError);
     const id = this.nextCallId++;
     const streamId = this.nextStreamId;
     this.nextStreamId += 2;
     const stream = new ByteStream(this.streamHost, streamId, op, {
-      window: options.window,
-      maxFramePayload: options.maxFramePayload ?? this.options.maxFramePayload,
+      window: options?.window,
+      maxFramePayload: options?.maxFramePayload ?? this.options.maxFramePayload,
     });
     this.streams.set(streamId, stream);
     return new Promise<ByteStream>((resolve, reject) => {
-      const { signal } = options;
-      const onAbort = () => {
-        if (!this.pending.delete(id)) return;
-        this.trySend({ t: "cancel", id });
-        stream.abort(ProtocolErrorCode.cancelled, "cancelled");
-        reject(cancelledError());
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.pending.set(id, {
+      const signal = options?.signal;
+      let cleanup: (() => void) | undefined;
+      if (signal) {
+        const onAbort = () => {
+          if (!this.pending.delete(id)) return;
+          this.trySend({ t: "cancel", id });
+          stream.abort(ProtocolErrorCode.cancelled, "cancelled");
+          reject(cancelledError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        cleanup = () => signal.removeEventListener("abort", onAbort);
+      }
+      const pendingCall: PendingCall = {
         op,
+        sessionShaped: true,
         resolve: () => {
-          signal?.removeEventListener("abort", onAbort);
+          cleanup?.();
           resolve(stream);
         },
         reject: (error) => {
           stream.fail(error);
           reject(error);
         },
-        cleanup: () => signal?.removeEventListener("abort", onAbort),
-      });
+        cleanup,
+      };
+      this.pending.set(id, pendingCall);
       const msg: OpenMessage = { t: "open", id, stream: streamId, op };
       if (params !== undefined) msg.params = params;
-      const cap = capId(options.cap);
+      const cap = options ? capId(options.cap) : undefined;
       if (cap !== undefined) msg.cap = cap;
-      if (this.sendOrFail(id, msg)) stream.start();
+      if (this.sendOrFail(id, msg, pendingCall)) stream.start();
     });
   }
 
@@ -444,22 +477,25 @@ export class Session {
       return;
     }
     switch (envelope.t) {
-      case "ok":
-        this.settle(envelope.id, (call) => {
-          if (call.op && this.options.schema && !this.subscribeOrStream(call)) {
-            const issues = this.options.schema.validateResult(call.op, envelope.value);
-            const error = this.checkIssues(issues, ProtocolErrorCode.invalidResult, `result of ${call.op}`);
-            if (error) {
-              call.reject(error);
-              return;
-            }
+      case "ok": {
+        const call = this.takePending(envelope.id);
+        if (!call) return;
+        if (call.op && this.options.schema && !call.sessionShaped) {
+          const issues = this.options.schema.validateResult(call.op, envelope.value);
+          const error = this.checkIssues(issues, ProtocolErrorCode.invalidResult, `result of ${call.op}`);
+          if (error) {
+            call.reject(error);
+            return;
           }
-          call.resolve(envelope.value);
-        });
+        }
+        call.resolve(envelope.value);
         return;
-      case "err":
-        this.settle(envelope.id, (call) => call.reject(errorFromMessage(envelope)));
+      }
+      case "err": {
+        const call = this.takePending(envelope.id);
+        if (call) call.reject(errorFromMessage(envelope));
         return;
+      }
       case "ev":
         this.receiveEvent(envelope.sub, envelope.seq, envelope.data, envelope.gap === true, envelope.opid);
         return;
@@ -500,23 +536,16 @@ export class Session {
     }
   }
 
-  /** Subscribe and open results are session-shaped, not IR results. */
-  private readonly sessionShaped = new WeakSet<PendingCall>();
-
-  private subscribeOrStream(call: PendingCall): boolean {
-    return this.sessionShaped.has(call);
-  }
-
-  private settle(id: number, apply: (call: PendingCall) => void): void {
+  private takePending(id: number): PendingCall | undefined {
     const call = this.pending.get(id);
     if (!call) {
       // A result for a call we cancelled is expected; one for an id we never issued is not.
       if (id >= this.nextCallId) this.protocolError(new Error(`result for unknown call id ${id}`));
-      return;
+      return undefined;
     }
     this.pending.delete(id);
-    call.cleanup();
-    apply(call);
+    call.cleanup?.();
+    return call;
   }
 
   private receiveEvent(subId: number, seq: number, data: unknown, gap: boolean, opid: string | undefined): void {
@@ -535,7 +564,7 @@ export class Session {
         return;
       }
     }
-    sub.options.onEvent(data, seq, opid === undefined ? {} : { opid });
+    sub.options.onEvent(data, seq, opid === undefined ? EMPTY_EVENT_META : { opid });
   }
 
   private receiveCall(msg: CallMessage): void {
@@ -625,7 +654,7 @@ export class Session {
       return;
     }
     if (this.options.schema) {
-      const issues = this.options.schema.validateParams(msg.op, msg.params ?? {});
+      const issues = this.options.schema.validateParams(msg.op, msg.params ?? EMPTY_PARAMS);
       const error = this.checkIssues(issues, ProtocolErrorCode.invalidParams, `params of ${msg.op}`);
       if (error) {
         this.replyError(msg.id, error);
@@ -711,11 +740,25 @@ export class Session {
   private readonly flushTask = () => this.flush();
 
   private flush(): void {
-    if (this.outbox.length === 0 || this.closeError) return;
-    const batch = this.outbox.splice(0);
+    const len = this.outbox.length;
+    if (len === 0 || this.closeError) return;
+    if (len === 1) {
+      const msg = this.outbox[0]!;
+      this.outbox.length = 0;
+      try {
+        this.transport.send(msg);
+      } catch (error) {
+        this.protocolError(error as Error);
+        this.shutdown({ reason: `send failed: ${(error as Error)?.message ?? String(error)}` });
+        this.transport.close();
+      }
+      return;
+    }
+    const batch = this.outbox.slice();
+    this.outbox.length = 0;
     try {
-      if (batch.length > 1 && this.transport.sendBatch) this.transport.sendBatch(batch);
-      else for (const msg of batch) this.transport.send(msg);
+      if (this.transport.sendBatch) this.transport.sendBatch(batch);
+      else for (let i = 0; i < batch.length; i += 1) this.transport.send(batch[i]!);
     } catch (error) {
       // A transport that fails mid-batch has lost ordering; nothing after it can be trusted.
       this.protocolError(error as Error);
@@ -734,15 +777,13 @@ export class Session {
   }
 
   /** Sends a request message; on failure rejects the pending entry. Returns whether it was sent. */
-  private sendOrFail(id: number, msg: Envelope): boolean {
-    const call = this.pending.get(id);
-    if (call && (msg.t === "sub" || msg.t === "open")) this.sessionShaped.add(call);
+  private sendOrFail(id: number, msg: Envelope, call: PendingCall): boolean {
     try {
       this.send(msg);
       return true;
     } catch (error) {
-      if (call && this.pending.delete(id)) {
-        call.cleanup();
+      if (this.pending.delete(id)) {
+        call.cleanup?.();
         call.reject(
           error instanceof ProtocolError ? error : new ProtocolError(ProtocolErrorCode.closed, String(error)),
         );
@@ -764,29 +805,45 @@ export class Session {
     this.closeError = error;
     this.outbox.length = 0;
     for (const off of this.detach) off();
-    const pending = [...this.pending.values()];
-    this.pending.clear();
-    for (const call of pending) {
-      call.cleanup();
-      call.reject(error);
+    if (this.pending.size > 0) {
+      const pending = [...this.pending.values()];
+      this.pending.clear();
+      for (const call of pending) {
+        call.cleanup?.();
+        call.reject(error);
+      }
     }
-    const subs = [...this.subscriptions.values()];
-    this.subscriptions.clear();
-    for (const sub of subs) sub.options.onEnd?.(error);
-    for (const controller of this.running.values()) controller.abort();
-    this.running.clear();
-    for (const served of this.served.values()) served.controller.abort();
-    this.served.clear();
-    for (const stream of this.streams.values()) stream.fail(error);
-    this.streams.clear();
-    for (const handle of this.remoteHandles.values()) handle.release();
-    this.remoteHandles.clear();
-    const exported = [...this.exportedHandles.values()];
-    this.exportedHandles.clear();
-    for (const onRelease of exported) onRelease();
-    const listeners = [...this.closeListeners];
-    this.closeListeners.clear();
-    for (const cb of listeners) cb(error);
+    if (this.subscriptions.size > 0) {
+      const subs = [...this.subscriptions.values()];
+      this.subscriptions.clear();
+      for (const sub of subs) sub.options.onEnd?.(error);
+    }
+    if (this.running.size > 0) {
+      for (const controller of this.running.values()) controller.abort();
+      this.running.clear();
+    }
+    if (this.served.size > 0) {
+      for (const served of this.served.values()) served.controller.abort();
+      this.served.clear();
+    }
+    if (this.streams.size > 0) {
+      for (const stream of this.streams.values()) stream.fail(error);
+      this.streams.clear();
+    }
+    if (this.remoteHandles.size > 0) {
+      for (const handle of this.remoteHandles.values()) handle.release();
+      this.remoteHandles.clear();
+    }
+    if (this.exportedHandles.size > 0) {
+      const exported = [...this.exportedHandles.values()];
+      this.exportedHandles.clear();
+      for (const onRelease of exported) onRelease();
+    }
+    if (this.closeListeners.size > 0) {
+      const listeners = [...this.closeListeners];
+      this.closeListeners.clear();
+      for (const cb of listeners) cb(error);
+    }
   }
 }
 
