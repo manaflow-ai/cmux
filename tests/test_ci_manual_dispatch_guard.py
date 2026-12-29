@@ -163,6 +163,28 @@ class ManualDispatchGuard(unittest.TestCase):
         result = module.decide(event="workflow_dispatch", repository="manaflow-ai/cmux", ref_name="feat/custom-sidebar-templates", sha="7814d8f", pull_requests=[closed, other])
         self.assertFalse(result.cancel)
 
+    def test_normal_ci_runs_fetches_run_jobs_concurrently(self):
+        import threading
+
+        api = module.GitHub("test", "manaflow-ai/cmux")
+        barrier = threading.Barrier(3, timeout=5.0)
+        ok_jobs = [{"name": "changes", "status": "completed", "conclusion": "success",
+                    "steps": [{"name": "Mark full-suite coverage", "status": "completed", "conclusion": "success"}]}]
+
+        def fake_request(path, method="GET"):
+            if "/workflows/ci.yml/runs" in path:
+                return {"workflow_runs": [
+                    {"id": 1, "display_title": FP},
+                    {"id": 2, "display_title": FP},
+                    {"id": 3, "display_title": FP},
+                ]}
+            barrier.wait()
+            return {"jobs": ok_jobs if "/runs/2/" in path else []}
+
+        with patch.object(api, "_request", side_effect=fake_request):
+            runs = api.normal_ci_runs("6611c69")
+        self.assertEqual([(r["id"], r["full_suite"]) for r in runs], [(1, False), (2, True), (3, False)])
+
 
 if __name__ == "__main__":
     unittest.main()

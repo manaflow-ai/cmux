@@ -2,6 +2,7 @@
 """Stop manual CI dispatches superseded by an open pull-request run."""
 from __future__ import annotations
 
+import concurrent.futures
 import dataclasses
 import json
 import os
@@ -110,7 +111,8 @@ class GitHub:
             f"/repos/{self.repository}/actions/workflows/ci.yml/runs?{query}"
         )
         runs = body.get("workflow_runs", []) if isinstance(body, Mapping) else []
-        for run in runs:
+
+        def _annotate(run: dict[str, Any]) -> None:
             try:
                 jobs = self._request(
                     f"/repos/{self.repository}/actions/runs/{run['id']}/jobs?per_page=100"
@@ -154,6 +156,12 @@ class GitHub:
             except (KeyError, OSError, ValueError, TypeError):
                 run["full_suite"] = False
                 run["coverage_fingerprint"] = ""
+
+        if len(runs) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(runs))) as pool:
+                list(pool.map(_annotate, runs))
+        elif runs:
+            _annotate(runs[0])
         return runs
 
     def cancel(self, run_id: str) -> None:

@@ -79,16 +79,24 @@ def has_both(api: Api, run_id: int, prefix: str) -> bool:
 
 
 def tree_key(rev: str) -> str:
-    """REV's v2 tree key, fetching REV at depth 1 first when the checkout is shallow (the route job's), or ''."""
+    """REV's v2 tree key, fetching REV at depth 1 first when absent locally and the checkout is shallow, or ''."""
     try:
-        shallow = run_bounded(
-            ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
-            check=False, capture_output=True, text=True, timeout=30,
-        ).stdout.strip() == "true"
-        run_bounded(
-            ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
-            check=False, capture_output=True, timeout=30,
+        have_local = (
+            bool(SHA.match(rev))
+            and run_bounded(
+                ["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+                check=False, capture_output=True, text=True, timeout=30,
+            ).returncode == 0
         )
+        if not have_local:
+            shallow = run_bounded(
+                ["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                check=False, capture_output=True, text=True, timeout=30,
+            ).stdout.strip() == "true"
+            run_bounded(
+                ["git", "-C", str(ROOT), "fetch", "--no-tags", *(["--depth=1"] if shallow else []), "origin", rev],
+                check=False, capture_output=True, timeout=30,
+            )
         out = run_bounded(
             [sys.executable, "-I", str(ROOT / "scripts/ci/cmux_tui_tree_key.py"), "--version", "v2", rev],
             check=False, capture_output=True, text=True, timeout=30,
