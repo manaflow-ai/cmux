@@ -203,7 +203,13 @@ export type InlineReadOptions = { dropped?: InlineKnownIds };
 /// Ids placed in `text`, in order, each once (first place). Read against `known` so a person's U+FFFC before a word and a place stays text, as `placeInline` reads it. With no ids every token-shaped run counts, and `mark a mark b mark` is ambiguous.
 export function inlineTokenIds(text: string, known: InlineKnownIds = () => true): string[] {
   if (!text.includes(INLINE_ATTACHMENT_MARK)) return [];
-  return inlineRuns(text, known).flatMap((run) => (run.type === "token" ? [run.id] : []));
+  const runs = inlineRuns(text, known);
+  const ids: string[] = [];
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i]!;
+    if (run.type === "token") ids.push(run.id);
+  }
+  return ids;
 }
 
 /// A token-shaped run (`inlineTokenSpans`): `known` means an attachment's id; `place` its first token; otherwise its attachment is gone or it is a repeat of one id.
@@ -316,16 +322,32 @@ export function placeInline(
 
 /// `attachments` with the placed ones (`ids`, text order, first place) reordered into the slots they held, so the strip matches the prompt. Same array if already so.
 export function orderedByMarks<T extends { id: string }>(attachments: readonly T[], ids: readonly string[]): T[] {
+  if (ids.length < 2 || attachments.length < 2) return attachments as T[];
   const rank = new Map<string, number>();
-  for (const id of ids) if (!rank.has(id)) rank.set(id, rank.size);
-  const slots = attachments.flatMap((attachment, index) => (rank.has(attachment.id) ? [index] : []));
-  if (slots.length < 2) return attachments as T[];
-  const inOrder = slots.map((slot) => attachments[slot]!).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
-  if (inOrder.every((attachment, index) => attachment === attachments[slots[index]!])) return attachments as T[];
-  const next = [...attachments];
-  slots.forEach((slot, index) => {
-    next[slot] = inOrder[index]!;
-  });
+  for (let i = 0; i < ids.length; i += 1) {
+    const id = ids[i]!;
+    if (!rank.has(id)) rank.set(id, rank.size);
+  }
+  if (rank.size < 2) return attachments as T[];
+  const slots: number[] = [];
+  let prevRank = -1;
+  let sorted = true;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const r = rank.get(attachments[i]!.id);
+    if (r !== undefined) {
+      if (r < prevRank) sorted = false;
+      prevRank = r;
+      slots.push(i);
+    }
+  }
+  if (slots.length < 2 || sorted) return attachments as T[];
+  const inOrder: T[] = [];
+  for (let i = 0; i < slots.length; i += 1) inOrder.push(attachments[slots[i]!]!);
+  inOrder.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  const next = attachments.slice();
+  for (let i = 0; i < slots.length; i += 1) {
+    next[slots[i]!] = inOrder[i]!;
+  }
   return next;
 }
 
@@ -630,11 +652,18 @@ export type SourceKind = DroppedKind;
 /// order: absolute paths only, a folder only when the host says so.
 export function linkItems(value: unknown): LinkItem[] {
   const items = (value as { items?: unknown } | null | undefined)?.items;
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((item: unknown) => {
-    const { path, folder } = (item ?? {}) as { path?: unknown; folder?: unknown };
-    return typeof path === "string" && path.startsWith("/") ? [{ path, folder: folder === true }] : [];
-  });
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const out: LinkItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const raw = items[i];
+    if (raw && typeof raw === "object") {
+      const { path, folder } = raw as { path?: unknown; folder?: unknown };
+      if (typeof path === "string" && path.startsWith("/")) {
+        out.push({ path, folder: folder === true });
+      }
+    }
+  }
+  return out;
 }
 
 /// A link chip for a file or folder on this computer (chosen in the host's panel, `chat.attach.choose`,

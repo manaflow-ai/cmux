@@ -328,25 +328,30 @@ export function queuedInlineParts(
 /// The images of a prompt this pane sends, from the composer's attachments: its queue row shows
 /// them from the send on, before acpmux names them.
 export function attachedImages(attachments: readonly ComposerAttachment[]): QueuedPromptImage[] {
-  return attachments.flatMap((attachment) => {
-    if (attachment.kind !== "image" || !attachment.data) return [];
+  const images: QueuedPromptImage[] = [];
+  for (let i = 0; i < attachments.length; i += 1) {
+    const attachment = attachments[i]!;
+    if (attachment.kind !== "image" || !attachment.data) continue;
     const src = `data:${attachment.mimeType};base64,${attachment.data}`;
     // Its size from its header, so the row is laid out at the thumbnail's shape from the send
     // (inlinePrompt.ts does the same for a placed image).
     const size = knownImageSize(src);
-    return [
-      {
-        id: attachment.id,
-        attachmentId: attachment.id,
-        mimeType: attachment.mimeType,
-        name: attachment.name,
-        src,
-        ...(size ? { width: size.width, height: size.height } : {}),
-        local: true,
-        ...(attachment.source ? { source: attachment.source } : {}),
-      },
-    ];
-  });
+    const image: QueuedPromptImage = {
+      id: attachment.id,
+      attachmentId: attachment.id,
+      mimeType: attachment.mimeType,
+      name: attachment.name,
+      src,
+      local: true,
+    };
+    if (size) {
+      image.width = size.width;
+      image.height = size.height;
+    }
+    if (attachment.source) image.source = attachment.source;
+    images.push(image);
+  }
+  return images;
 }
 
 /// `images` named by acpmux, each keeping the bytes the pane already had for it.

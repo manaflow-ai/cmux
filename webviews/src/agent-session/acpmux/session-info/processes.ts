@@ -87,10 +87,13 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
 /// The chat's processes from a `process/list` reply, in start order.
 export function processesOf(reply: unknown, sessionId: string): SessionInfoProcess[] {
   const list = (reply as { processes?: unknown } | undefined)?.processes;
-  return (Array.isArray(list) ? list : []).flatMap((value) => {
-    const process = processOf(value, sessionId);
-    return process ? [process] : [];
-  });
+  if (!Array.isArray(list) || list.length === 0) return [];
+  const out: SessionInfoProcess[] = [];
+  for (let i = 0; i < list.length; i += 1) {
+    const process = processOf(list[i], sessionId);
+    if (process) out.push(process);
+  }
+  return out;
 }
 
 /// `processes` with the update's record replacing its old one or added last; the same array
@@ -588,10 +591,11 @@ export function useProcessRegistry(
     for (const call of unasked) book.calls.add(call);
     source.listProcessCalls(sessionId, unasked).then(
       (records) => {
-        const arrived = records.flatMap((value) => {
-          const process = processOf(value, sessionId);
-          return process ? [process] : [];
-        });
+        const arrived: SessionInfoProcess[] = [];
+        for (let i = 0; i < records.length; i += 1) {
+          const process = processOf(records[i], sessionId);
+          if (process) arrived.push(process);
+        }
         setState((known) => (known.sessionId === sessionId ? arriveProcesses(known, arrived) : known));
       },
       () => {
