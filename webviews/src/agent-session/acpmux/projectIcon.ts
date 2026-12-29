@@ -76,17 +76,23 @@ function load(cwd: string, root: string | undefined): Promise<ProjectIcon> {
     .then(
       (reply) => {
         const { src, glyph } = (reply ?? {}) as { src?: unknown; glyph?: unknown };
-        const icon: ProjectIcon = {
-          ...(typeof src === "string" && src.startsWith("data:image/") ? { src } : {}),
-          ...(PROJECT_GLYPHS.includes(glyph as ProjectGlyphName) ? { glyph: glyph as ProjectGlyphName } : {}),
-        };
-        if (Object.keys(icon).length > 0) {
+        const icon: ProjectIcon = {};
+        let hasIcon = false;
+        if (typeof src === "string" && src.startsWith("data:image/")) {
+          icon.src = src;
+          hasIcon = true;
+        }
+        if (PROJECT_GLYPHS.includes(glyph as ProjectGlyphName)) {
+          icon.glyph = glyph as ProjectGlyphName;
+          hasIcon = true;
+        }
+        if (hasIcon) {
           icons.set(cwd, icon);
-          if (root) repoIcons.set(root, icon);
-          // The folder menu draws a badge per folder row: scrolling hundreds of projects must not keep
-          // every one's image for the page's life. The oldest answers go first; a badge asks again.
-          for (const kept of [icons, repoIcons])
-            while (kept.size > MAX_KEPT_ICONS) kept.delete(kept.keys().next().value as string);
+          while (icons.size > MAX_KEPT_ICONS) icons.delete(icons.keys().next().value as string);
+          if (root) {
+            repoIcons.set(root, icon);
+            while (repoIcons.size > MAX_KEPT_ICONS) repoIcons.delete(repoIcons.keys().next().value as string);
+          }
         }
         return icon;
       },
