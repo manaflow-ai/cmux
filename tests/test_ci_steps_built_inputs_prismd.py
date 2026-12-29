@@ -191,6 +191,38 @@ class BuiltInputsPrismdCacheTest(unittest.TestCase):
             env3 = ci_steps.step_env({"PATH": "/usr/bin:/bin"}, tools)
             self.assertNotIn("RUNNER_TOOL_CACHE", env3)
 
+    def test_built_inputs_prismd_socket_rule0_and_opt_outs(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="bi-r0-") as td:
+            sock_path = Path(td) / "prismd.sock"
+            server = _FakePrismdServer(sock_path)
+            self.addCleanup(server.close)
+
+            # Explicit PRISM_DAEMON_SOCKET="" yields (Rule #0) and never falls through to CMUX_PRISMD_SOCKET.
+            self.assertIsNone(
+                ci_steps._built_inputs_prismd_socket({
+                    "PRISM_DAEMON_SOCKET": "",
+                    "CMUX_PRISMD_SOCKET": str(sock_path),
+                })
+            )
+            # CMUX_PRISMD_SOCKET resolves when PRISM_DAEMON_SOCKET is unset.
+            self.assertEqual(
+                ci_steps._built_inputs_prismd_socket({"CMUX_PRISMD_SOCKET": str(sock_path)}),
+                str(sock_path),
+            )
+            # Opt-outs disable prismd even when socket is explicitly set.
+            self.assertIsNone(
+                ci_steps._built_inputs_prismd_socket({
+                    "PRISM_DAEMON_SOCKET": str(sock_path),
+                    "CMUX_PRISMD_DISABLE": "1",
+                })
+            )
+            self.assertIsNone(
+                ci_steps._built_inputs_prismd_socket({
+                    "PRISM_DAEMON_SOCKET": str(sock_path),
+                    "CMUX_PRISM_DAEMON": "off",
+                })
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

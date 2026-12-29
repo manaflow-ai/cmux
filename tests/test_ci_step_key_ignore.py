@@ -517,6 +517,7 @@ class PrismActionCacheTest(unittest.TestCase):
         cloud_store = ci_steps.StepResults.from_env({
             "CI_PRISM_AC_URL": url,
             "PRISM_READ_TOKEN": "cloud-vm-ro-token",
+            "PRISM_DAEMON_SOCKET": "",
         })
         self.assertIsInstance(cloud_store, ci_steps.PrismActionCache)
         self.assertTrue(cloud_store.read_only)
@@ -544,6 +545,7 @@ class PrismActionCacheTest(unittest.TestCase):
             "CI_PRISM_AC_URL": url,
             "CI_PRISM_AC_TOKEN": "acme-token",
             "CI_PRISM_AC_TENANT": "acme",
+            "PRISM_DAEMON_SOCKET": "",
         })
         self.assertIsInstance(ext, ci_steps.PrismActionCache)
         self.assertIsNone(ext.lookup(k1, "web-typecheck"))
@@ -1443,9 +1445,288 @@ class StepResultsUrlNormalizationTest(unittest.TestCase):
         from_env_full = ci_steps.StepResults.from_env({
             "CI_STEP_RESULTS": "on",
             "CI_STEP_RESULTS_URL": "http://127.0.0.1:18765/v1/ci/step-results",
+            "PRISM_DAEMON_SOCKET": "",
         })
         self.assertIsInstance(from_env_full, ci_steps.StepResults)
         self.assertEqual(from_env_full.url, "http://127.0.0.1:18765/v1/ci/step-results")
+
+
+class LocalOnlyPrismDaemonActionCacheTest(unittest.TestCase):
+    """Wave 21: local-only prismd L1 AC discovery, Rule #0 Yield-If-Set, and controller backfill normalization."""
+
+    def _start_fake_prismd(self, sock_path: Path):
+        import json as _json
+        import socket as _socket
+        import threading as _threading
+
+        l1_store: dict[str, bytes] = {}
+        l1_reqs: list[tuple[str, str, dict[str, str]]] = []
+        req_lock = _threading.Lock()
+        stop = _threading.Event()
+        srv_sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        srv_sock.bind(str(sock_path))
+        srv_sock.listen(16)
+        srv_sock.settimeout(0.05)
+
+        def handle_uds(conn) -> None:
+            try:
+                conn.settimeout(1.0)
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        return
+                    buf += chunk
+                head, rest = buf.split(b"\r\n\r\n", 1)
+                hlines = head.decode("latin1").split("\r\n")
+                method, path, _ = hlines[0].split(" ", 2)
+                hdrs: dict[str, str] = {}
+                for hl in hlines[1:]:
+                    if ":" in hl:
+                        k, v = hl.split(":", 1)
+                        hdrs[k.strip().lower()] = v.strip()
+                clen = int(hdrs.get("content-length", "0"))
+                while len(rest) < clen:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    rest += chunk
+                body = rest[:clen]
+                with req_lock:
+                    l1_reqs.append((method, path, hdrs))
+                    if method == "POST" and path == "/v1/ac/has":
+                        req_keys = _json.loads(body.decode("utf-8")).get("keys", [])
+                        present = [k for k in req_keys if f"/v1/ac/{k}" in l1_store]
+                        out = _json.dumps({"present": present}).encode("utf-8")
+                        resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(out)}\r\nConnection: close\r\n\r\n".encode() + out
+                    elif method == "GET":
+                        val = l1_store.get(path)
+                        if val is not None:
+                            resp = f"HTTP/1.1 200 OK\r\nContent-Length: {len(val)}\r\nConnection: close\r\n\r\n".encode() + val
+                        else:
+                            resp = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    elif method == "PUT":
+                        l1_store[path] = body
+                        resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    elif method == "DELETE":
+                        l1_store.pop(path, None)
+                        resp = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                    else:
+                        resp = b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                conn.sendall(resp)
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+        def loop() -> None:
+            while not stop.is_set():
+                try:
+                    c, _ = srv_sock.accept()
+                except _socket.timeout:
+                    continue
+                except OSError:
+                    break
+                _threading.Thread(target=handle_uds, args=(c,), daemon=True).start()
+
+        thr = _threading.Thread(target=loop, daemon=True)
+        thr.start()
+
+        def close() -> None:
+            stop.set()
+            try:
+                srv_sock.close()
+            except OSError:
+                pass
+            thr.join(timeout=2.0)
+
+        self.addCleanup(close)
+        return l1_store, l1_reqs
+
+    def test_standalone_local_prismd_rule0_opt_outs_and_eviction(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="p21-") as td:
+            sock_path = Path(td) / "prismd.sock"
+            l1_store, l1_reqs = self._start_fake_prismd(sock_path)
+
+            # Bare env off Actions without explicit socket stays None (no silent host socket leak).
+            self.assertIsNone(ci_steps.StepResults.from_env({}))
+
+            # Rule #0 Yield-If-Set: explicit PRISM_DAEMON_SOCKET="" never falls through to CMUX_PRISMD_SOCKET.
+            self.assertIsNone(ci_steps._resolve_prismd_socket({
+                "PRISM_DAEMON_SOCKET": "",
+                "CMUX_PRISMD_SOCKET": str(sock_path),
+            }))
+            disabled_dual = ci_steps.StepResults.from_env({
+                "CI_STEP_RESULTS": "on",
+                "CI_STEP_RESULTS_URL": "http://127.0.0.1:18765",
+                "PRISM_DAEMON_SOCKET": "",
+                "CMUX_PRISMD_SOCKET": str(sock_path),
+            })
+            self.assertIsInstance(disabled_dual, ci_steps.StepResults)
+            self.assertIsNone(disabled_dual.prism_ac)
+
+            # Explicit disable env vars suppress local prismd even when socket is set and live.
+            self.assertIsNone(ci_steps.StepResults.from_env({
+                "PRISM_DAEMON_SOCKET": str(sock_path),
+                "CMUX_PRISMD_DISABLE": "1",
+            }))
+            self.assertIsNone(ci_steps.StepResults.from_env({
+                "PRISM_DAEMON_SOCKET": str(sock_path),
+                "CMUX_PRISM_DAEMON": "off",
+            }))
+
+            # Local dev / standalone run with PRISM_DAEMON_SOCKET or CMUX_PRISMD_SOCKET (no CI_PRISM_AC_URL).
+            local_ac = ci_steps.StepResults.from_env({
+                "PRISM_DAEMON_SOCKET": str(sock_path),
+                "CI_STEP_RESULTS_RUN_URL": "local://dev",
+            })
+            self.assertIsInstance(local_ac, ci_steps.PrismActionCache)
+            assert isinstance(local_ac, ci_steps.PrismActionCache)
+            self.assertEqual(local_ac.url, "")
+            self.assertTrue(local_ac.write)
+            self.assertEqual(local_ac.daemon_socket, str(sock_path))
+
+            cmux_sock_ac = ci_steps.StepResults.from_env({"CMUX_PRISMD_SOCKET": str(sock_path)})
+            self.assertIsInstance(cmux_sock_ac, ci_steps.PrismActionCache)
+
+            # Cold miss -> PUT -> 1-RTT POST /v1/ac/has + GET hit -> audited DELETE eviction.
+            k1 = "c" * 64
+            k2 = "d" * 64
+            self.assertEqual(local_ac.lookup_many([("land-gate-a", k1, False)]), {"land-gate-a": None})
+            local_ac.post(k1, "land-gate-a", "pass", 3.5)
+            self.assertEqual(local_ac.stored, 1)
+            scope1 = ci_steps.prism_ac_scope("land-gate-a")
+            self.assertIn(f"/v1/ac/{scope1}/{k1}", l1_store)
+
+            l1_reqs.clear()
+            hits = local_ac.lookup_many([("land-gate-a", k1, False), ("land-gate-b", k2, False)])
+            self.assertIsNotNone(hits["land-gate-a"])
+            self.assertEqual(hits["land-gate-a"]["run_url"], "local://dev")
+            self.assertIsNone(hits["land-gate-b"])
+            self.assertEqual([(m, p) for m, p, _ in l1_reqs], [
+                ("POST", "/v1/ac/has"),
+                ("GET", f"/v1/ac/{scope1}/{k1}"),
+            ])
+
+            # Read-only standalone mode reads L1 hits but never writes or deletes.
+            ro_ac = ci_steps.StepResults.from_env({
+                "PRISM_DAEMON_SOCKET": str(sock_path),
+                "CI_STEP_RESULTS_WRITE": "0",
+            })
+            self.assertIsInstance(ro_ac, ci_steps.PrismActionCache)
+            assert isinstance(ro_ac, ci_steps.PrismActionCache)
+            self.assertTrue(ro_ac.read_only)
+            self.assertIsNotNone(ro_ac.lookup(k1, "land-gate-a"))
+            ro_ac.post(k1, "land-gate-a", "fail", 1.0, audit=True)
+            self.assertIn(f"/v1/ac/{scope1}/{k1}", l1_store)
+
+            # Writable audited failure evicts locally.
+            local_ac.post(k1, "land-gate-a", "fail", 1.0, audit=True)
+            self.assertNotIn(f"/v1/ac/{scope1}/{k1}", l1_store)
+            self.assertIsNone(local_ac.lookup(k1, "land-gate-a"))
+
+    def test_dual_tier_step_results_attaches_local_prismd_without_remote_url_and_backfills_normalized(self) -> None:
+        import http.server
+        import json as _json
+        import threading as _threading
+
+        k_hit = "e" * 64
+        k_miss = "f" * 64
+        ctrl_reqs: list[tuple[str, str]] = []
+
+        class CtrlHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, fmt, *args):
+                return
+
+            def do_POST(self):
+                clen = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(clen) if clen else b""
+                ctrl_reqs.append(("POST", self.path))
+                if self.path.endswith("/batch"):
+                    items = _json.loads(body.decode("utf-8")).get("items", [])
+                    results = {}
+                    for it in items:
+                        if it["key"] == k_hit:
+                            # Controller payload intentionally omits `step` and `outcome` to test normalization.
+                            results[it["step"]] = {
+                                "key": k_hit,
+                                "run_url": "https://run/ctrl-1",
+                                "runner": "runner-1",
+                                "seconds": 14.0,
+                            }
+                    out = _json.dumps({"results": results}).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(out)))
+                    self.end_headers()
+                    self.wfile.write(out)
+                    return
+                out = b'{"ok":true}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                ctrl_reqs.append(("GET", self.path))
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), CtrlHandler)
+        thr = _threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thr.start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+
+        with tempfile.TemporaryDirectory(prefix="p21d-") as td:
+            sock_path = Path(td) / "prismd.sock"
+            l1_store, l1_reqs = self._start_fake_prismd(sock_path)
+            ctrl_url = f"http://127.0.0.1:{srv.server_address[1]}"
+
+            # Owned fleet worker path (land-gates / crate_results): CI_STEP_RESULTS=on, NO CI_PRISM_AC_URL.
+            store = ci_steps.StepResults.from_env({
+                "CI_STEP_RESULTS": "on",
+                "CI_STEP_RESULTS_URL": ctrl_url,
+                "CMUX_PRISMD_SOCKET": str(sock_path),
+            })
+            self.assertIsInstance(store, ci_steps.StepResults)
+            assert isinstance(store, ci_steps.StepResults)
+            self.assertIsNotNone(store.prism_ac)
+            assert store.prism_ac is not None
+            self.assertEqual(store.prism_ac.url, "")
+            self.assertEqual(store.prism_ac.daemon_socket, str(sock_path))
+
+            # 1. Cold L1 -> controller /batch hit for k_hit, miss for k_miss -> backfills normalized k_hit to L1
+            #    and does NOT double-probe L1 /v1/ac/has for k_miss.
+            found1 = store.lookup_many([("webviews-checks", k_hit, False), ("other-step", k_miss, False)])
+            self.assertIsNotNone(found1["webviews-checks"])
+            self.assertIsNone(found1["other-step"])
+            has_calls = [p for m, p, _ in l1_reqs if m == "POST" and p == "/v1/ac/has"]
+            self.assertEqual(len(has_calls), 1, "local-only prism_ac must not double-probe /v1/ac/has on miss")
+            scope_hit = ci_steps.prism_ac_scope("webviews-checks")
+            self.assertIn(f"/v1/ac/{scope_hit}/{k_hit}", l1_store)
+
+            # 2. Warm second lookup hits normalized backfilled L1 with ZERO controller HTTP calls!
+            ctrl_reqs.clear()
+            l1_reqs.clear()
+            found2 = store.lookup_many([("webviews-checks", k_hit, False)])
+            self.assertIsNotNone(found2["webviews-checks"])
+            self.assertEqual(found2["webviews-checks"]["run_url"], "https://run/ctrl-1")
+            self.assertEqual(ctrl_reqs, [], "L1 hit must avoid controller round-trip completely")
+            self.assertEqual([(m, p) for m, p, _ in l1_reqs], [
+                ("POST", "/v1/ac/has"),
+                ("GET", f"/v1/ac/{scope_hit}/{k_hit}"),
+            ])
+
+            # 3. Even when controller is down, warm L1 hit still succeeds.
+            store.down = True
+            found3 = store.lookup_many([("webviews-checks", k_hit, False)])
+            self.assertIsNotNone(found3["webviews-checks"])
 
 
 

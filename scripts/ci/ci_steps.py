@@ -135,6 +135,10 @@ import hashlib
 import json
 import os
 import platform
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 import re
 import shutil
 import signal
@@ -413,19 +417,90 @@ BUILT_INPUTS_PRISM_SCOPE = "built-inputs"
 BUILT_INPUTS_PRISM_TTL_S = 86400
 BUILT_INPUTS_PRISM_MAX_BYTES = 4 << 20
 DEFAULT_PRISMD_SOCKET = "/run/cmux-prismd/prismd.sock"
+_PRISMD_CONNECT_TIMEOUT_S = 0.5
+
+
+def _prismd_is_disabled(env: Mapping[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if (e.get("CMUX_PRISMD_DISABLE") or "").strip() == "1":
+        return True
+    if (e.get("CMUX_PRISM_DAEMON") or "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    return False
+
+
+def _prismd_socket_live(path: str, timeout_s: float = _PRISMD_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout_s)
+    try:
+        sock.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _resolve_prismd_socket(env: Mapping[str, str] | None = None, *, auto_discover: bool = True) -> str | None:
+    """Resolve a live local prismd AF_UNIX socket, honoring Rule #0 (Yield-If-Set) and opt-outs."""
+    if not hasattr(socket, "AF_UNIX"):
+        return None
+    e = os.environ if env is None else env
+    if _prismd_is_disabled(e):
+        return None
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "" as explicit disable.
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = (e.get("PRISM_DAEMON_SOCKET") or "").strip()
+        return explicit if (explicit and _prismd_socket_live(explicit)) else None
+    candidates: list[str] = []
+    cmux_sock = (e.get("CMUX_PRISMD_SOCKET") or "").strip()
+    if cmux_sock:
+        candidates.append(cmux_sock)
+    if auto_discover:
+        real_home = ""
+        if pwd is not None:
+            try:
+                real_home = pwd.getpwuid(os.getuid()).pw_dir
+            except KeyError:
+                real_home = ""
+        if real_home:
+            candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+        env_home = (e.get("HOME") or "").strip()
+        if env_home and env_home != real_home:
+            candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+        candidates.append(DEFAULT_PRISMD_SOCKET)
+        xdg_runtime = (e.get("XDG_RUNTIME_DIR") or "").strip()
+        if xdg_runtime:
+            candidates.append(os.path.join(xdg_runtime, "cmux-prismd", "prismd.sock"))
+    seen: set[str] = set()
+    for cand in candidates:
+        if not cand or cand in seen:
+            continue
+        seen.add(cand)
+        if _prismd_socket_live(cand):
+            return cand
+    return None
 
 
 def _built_inputs_shared_enabled() -> bool:
     return os.environ.get("CMUX_BUILT_INPUTS_SHARED_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-def _built_inputs_prismd_socket() -> str | None:
+def _built_inputs_prismd_socket(env: Mapping[str, str] | None = None) -> str | None:
     if not _built_inputs_shared_enabled():
         return None
-    explicit = (os.environ.get("PRISM_DAEMON_SOCKET") or os.environ.get("CMUX_PRISMD_SOCKET") or "").strip()
-    if explicit:
-        return explicit if os.path.exists(explicit) else None
-    return DEFAULT_PRISMD_SOCKET if os.path.exists(DEFAULT_PRISMD_SOCKET) else None
+    return _resolve_prismd_socket(env, auto_discover=True)
 
 
 def _built_inputs_shared_file(tree: str) -> Path | None:
@@ -2254,8 +2329,8 @@ class PrismActionCache:
 
     def __init__(
         self,
-        url: str,
-        token: str,
+        url: str = "",
+        token: str = "",
         *,
         write: bool = True,
         read_only: bool = False,
@@ -2266,7 +2341,7 @@ class PrismActionCache:
         daemon_socket: str | None = None,
         daemon_timeout: float = PRISM_DAEMON_TIMEOUT_S,
     ) -> None:
-        self.url = url.rstrip("/")
+        self.url = (url or "").rstrip("/")
         self.token = token
         self.write = bool(write) and not bool(read_only)
         self.read_only = bool(read_only) or not bool(write)
@@ -2294,10 +2369,25 @@ class PrismActionCache:
         *,
         meta: dict[str, str] | None = None,
         write_allowed: bool = True,
+        auto_discover_daemon: bool = True,
     ) -> "PrismActionCache | None":
         url = (env.get("CI_PRISM_AC_URL") or env.get("CMUX_PRISM_AC_URL") or "").strip()
-        if not url:
+        daemon_socket = _resolve_prismd_socket(env, auto_discover=auto_discover_daemon)
+        if not url and not daemon_socket:
             return None
+        ro_raw = (env.get("CI_PRISM_AC_READ_ONLY") or env.get("CMUX_PRISM_AC_READ_ONLY") or "").strip().lower()
+        tenant = (env.get("CI_PRISM_AC_TENANT") or env.get("CMUX_PRISM_AC_TENANT") or "").strip()
+        if not url:
+            read_only = ro_raw in ("1", "true", "on", "yes") or not write_allowed
+            return cls(
+                "",
+                "",
+                write=not read_only,
+                read_only=read_only,
+                tenant=tenant,
+                meta=meta,
+                daemon_socket=daemon_socket,
+            )
         token = ""
         inferred_ro = False
         for key_file in ("CI_PRISM_AC_TOKEN_FILE", "CMUX_PRISM_AC_TOKEN_FILE"):
@@ -2317,7 +2407,6 @@ class PrismActionCache:
                     token = val
                     inferred_ro = ro
                     break
-        ro_raw = (env.get("CI_PRISM_AC_READ_ONLY") or env.get("CMUX_PRISM_AC_READ_ONLY") or "").strip().lower()
         if ro_raw in ("1", "true", "on", "yes"):
             read_only = True
         elif ro_raw in ("0", "false", "off", "no"):
@@ -2326,7 +2415,6 @@ class PrismActionCache:
             read_only = inferred_ro
         if not write_allowed:
             read_only = True
-        tenant = (env.get("CI_PRISM_AC_TENANT") or env.get("CMUX_PRISM_AC_TENANT") or "").strip()
         guest_class = (env.get("CI_PRISM_AC_GUEST_CLASS") or env.get("CMUX_PRISM_AC_GUEST_CLASS") or "").strip()
         w_tok = ""
         for kf in ("CI_PRISM_AC_WRITE_TOKEN_FILE", "CMUX_PRISM_AC_WRITE_TOKEN_FILE"):
@@ -2340,7 +2428,6 @@ class PrismActionCache:
             if guest_class and w_tok
             else {}
         )
-        daemon_socket = (env.get("PRISM_DAEMON_SOCKET") or "").strip() or None
         return cls(
             url,
             token,
@@ -2378,7 +2465,7 @@ class PrismActionCache:
         max_bytes: int | None = None,
         is_write: bool = False,
     ) -> tuple[int | None, bytes]:
-        if (is_write and self.write_down) or (not is_write and self.down):
+        if not self.url or (is_write and self.write_down) or (not is_write and self.down):
             return None, b""
         hdrs = self._headers(extra_headers)
         url = f"{self.url}{path}"
@@ -2411,7 +2498,7 @@ class PrismActionCache:
 
     def has_many(self, items: list[tuple[str, str]]) -> set[tuple[str, str]]:
         """Batch-probe `POST /ac/has` for (key, step) pairs; returns the subset present in R2."""
-        if self.down or not items:
+        if not self.url or self.down or not items:
             return set()
         line_to_pairs: dict[str, list[tuple[str, str]]] = {}
         lines: list[str] = []
@@ -2565,7 +2652,7 @@ class PrismActionCache:
         )
 
     def _remote_lookup(self, key: str, step: str, *, backfill_sock: str | None = None) -> dict | None:
-        if self.down or "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
+        if not self.url or self.down or "@shadow-" in step or not PRISM_AC_HEX64_RE.match(key):
             return None
         scope = prism_ac_scope(step, tenant=self.tenant)
         status, raw = self._request(
@@ -2617,7 +2704,7 @@ class PrismActionCache:
                         results[name] = hit
 
         missed = [(name, key, is_audit) for name, key, is_audit in unique if results.get(name) is None]
-        if self.down or not missed:
+        if not self.url or self.down or not missed:
             return results
         present = self.has_many([(key, name) for name, key, _audit in missed])
         to_fetch = [(name, key, is_audit) for name, key, is_audit in missed if (key, name) in present]
@@ -2647,6 +2734,8 @@ class PrismActionCache:
             # Fail-closed eviction on audited mismatch (local L1 + remote L2).
             if sock:
                 self._daemon_delete(sock, key, step)
+            if not self.url:
+                return
             status, _ = self._request(
                 "DELETE",
                 f"/ac/{scope}/{key}",
@@ -2676,8 +2765,12 @@ class PrismActionCache:
         body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         if not body or len(body) > PRISM_AC_MAX_BYTES:
             return
-        if sock:
-            self._daemon_put(sock, key, step, body)
+        l1_ok = self._daemon_put(sock, key, step, body) if sock else False
+        if not self.url:
+            if l1_ok:
+                with self._state_lock:
+                    self.stored += 1
+            return
         extra = {"Content-Type": "application/json", **self.write_headers}
         status, _ = self._request(
             "PUT",
@@ -2811,9 +2904,18 @@ class StepResults:
                     "run_url": env.get("CI_STEP_RESULTS_RUN_URL", ""),
                     "runner": env.get("CI_STEP_RESULTS_RUNNER", "") or os.uname().nodename}
             write = env.get("CI_STEP_RESULTS_WRITE", "1").lower() not in ("off", "0", "false")
-            prism_ac = PrismActionCache.from_env(env, meta=meta, write_allowed=write)
-            # Off Actions: Cloud VMs with CI_PRISM_AC_URL / CMUX_PRISM_AC_URL hit prism-blobs /ac/ over plain HTTPS
-            # with zero Tailscale or controller dependency; fleet pool jobs with CI_STEP_RESULTS=on keep the controller.
+            auto_discover = switch in ("on", "1", "true") or bool(
+                (env.get("CI_PRISM_AC_URL") or env.get("CMUX_PRISM_AC_URL") or "").strip()
+            )
+            prism_ac = PrismActionCache.from_env(
+                env,
+                meta=meta,
+                write_allowed=write,
+                auto_discover_daemon=auto_discover,
+            )
+            # Off Actions: Cloud VMs with CI_PRISM_AC_URL / CMUX_PRISM_AC_URL (or local runs with an
+            # explicit PRISM_DAEMON_SOCKET / CMUX_PRISMD_SOCKET) use standalone PrismActionCache; fleet
+            # pool jobs with CI_STEP_RESULTS=on attach local prismd L1 beside the controller.
             if switch not in ("on", "1", "true"):
                 return prism_ac
             batch = env.get("CI_STEP_RESULTS_BATCH", "1").lower() not in ("0", "false", "off")
@@ -2993,11 +3095,17 @@ class StepResults:
                     hit = found.get(name)
                     if hit is not None:
                         try:
-                            raw_hit = json.dumps(hit, sort_keys=True, separators=(",", ":")).encode("utf-8")
+                            l1_doc = dict(hit)
+                            l1_doc.setdefault("v", 1)
+                            l1_doc.setdefault("key", key)
+                            l1_doc.setdefault("step", name)
+                            l1_doc.setdefault("outcome", "pass")
+                            l1_doc.setdefault("recorded_at", time.time())
+                            raw_hit = json.dumps(l1_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
                             self.prism_ac._daemon_put(l1_sock, key, name, raw_hit)
                         except (OSError, TypeError, ValueError):
                             pass
-        if self.prism_ac is not None:
+        if self.prism_ac is not None and (not l1_sock or getattr(self.prism_ac, "url", "")):
             missed = [it for it in unique if not found.get(it[0])]
             if missed:
                 for name, hit in self.prism_ac.lookup_many(missed).items():
