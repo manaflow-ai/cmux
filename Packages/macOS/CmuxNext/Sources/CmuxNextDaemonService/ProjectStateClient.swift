@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextDaemon
 
 /// The device's project list as protocol-v2 state operations
 /// (`project-list-v1`, plans/cmux-next/projects.md section 6). The daemon owns

@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesignTokens
+import CmuxNextDesign
 
 /// One theme's column of the Tooltip Gallery: a stand-in page in that theme, each ``TooltipGallerySample`` drawn
 /// under a stand-in control, then a live toolbar whose buttons carry real themed tooltips (hover one, then its

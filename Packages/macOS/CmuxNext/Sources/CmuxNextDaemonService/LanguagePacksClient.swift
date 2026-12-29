@@ -1,4 +1,5 @@
 public import Foundation
+public import CmuxNextDaemon
 
 /// The app's language on first use (`language-packs-v1`, CMUX-570): the home daemon downloads the
 /// pack the app pins for a language, checks its sha256 and unpacks it into the cache, and the app
@@ -21,7 +22,7 @@ public struct LanguagePacksClient: Sendable {
         case unavailable(code: String, message: String)
     }
 
-    private struct Reply: Decodable {
+    private nonisolated struct Reply: Decodable {
         var state: String
         var root: String?
         var chromiumPak: String?

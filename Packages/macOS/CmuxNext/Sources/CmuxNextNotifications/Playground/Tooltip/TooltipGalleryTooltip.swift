@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextDesign
+import CmuxNextDesignTokens
 
 /// A tooltip drawn in place for the Tooltip Gallery: the panel's own surface (``Glass/makeTooltipGlass(cornerRadius:interactive:)``)
 /// and content (``TooltipContentView``), sized as the panel sizes them, in the theme scope it sits in.

@@ -1,4 +1,6 @@
 import AppKit
+import CmuxNextDesign
+import CmuxNextDesignTokens
 
 /// The Tooltip Gallery's content: a line on what it shows, then one column per theme
 /// (``TooltipGallerySheet``), side by side, in one scrolling view.

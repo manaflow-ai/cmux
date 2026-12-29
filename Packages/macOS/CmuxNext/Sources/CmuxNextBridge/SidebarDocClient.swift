@@ -1,4 +1,5 @@
 import Foundation
+public import CmuxNextDaemon
 
 /// The sidebar document on the home session (`sidebar-doc-v1`,
 /// .cmux-scratch/sidebar-rewrite/CONTRACT.md "Wire"): `sidebar.get`, the
