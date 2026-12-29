@@ -645,3 +645,37 @@ fn sign_clone_plist_binary_ascii_utf16_and_xml_entity_keys() {
                          <key>Other</key><string>&bogus;</string></dict></plist>";
     assert_eq!(plist_string(xml_bad_other.as_bytes(), "CFBundleIdentifier"), None);
 }
+
+#[test]
+fn sign_clone_plist_deep_nesting_past_inline_stack_and_mismatch() {
+    // 22 nested levels exceeds the 16-entry inline stack in skip_nested and spills to Vec.
+    let mut deep = String::from("<plist><dict><key>Deep</key>");
+    for _ in 0..22 {
+        deep.push_str("<array>");
+    }
+    deep.push_str("<dict><key>CFBundleIdentifier</key><string>nested.wrong</string></dict>");
+    for _ in 0..22 {
+        deep.push_str("</array>");
+    }
+    deep.push_str(
+        "<key>CFBundleIdentifier</key><string>com.cmuxterm.app.deep</string></dict></plist>",
+    );
+    assert_eq!(
+        plist_string(deep.as_bytes(), "CFBundleIdentifier").as_deref(),
+        Some("com.cmuxterm.app.deep")
+    );
+
+    // Mismatched closing tag past depth 16 must reject the document.
+    let mut bad_deep = String::from("<plist><dict><key>Deep</key>");
+    for _ in 0..20 {
+        bad_deep.push_str("<array>");
+    }
+    bad_deep.push_str("</dict>");
+    for _ in 0..19 {
+        bad_deep.push_str("</array>");
+    }
+    bad_deep.push_str(
+        "<key>CFBundleIdentifier</key><string>com.cmuxterm.app.deep</string></dict></plist>",
+    );
+    assert_eq!(plist_string(bad_deep.as_bytes(), "CFBundleIdentifier"), None);
+}
