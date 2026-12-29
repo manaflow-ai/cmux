@@ -97,49 +97,57 @@ mod mac {
     /// The backtrace with the executable's frames named through `map` only.
     pub(super) fn with_map(map: &SymbolMap) -> String {
         let mut addresses = [std::ptr::null_mut::<libc::c_void>(); MAX_FRAMES];
+        let max_frames = libc::c_int::try_from(MAX_FRAMES).unwrap_or(256);
         // SAFETY: the buffer holds MAX_FRAMES pointers.
-        let count = unsafe { libc::backtrace(addresses.as_mut_ptr(), MAX_FRAMES as libc::c_int) };
+        let count = unsafe { libc::backtrace(addresses.as_mut_ptr(), max_frames) };
+        let frame_count = usize::try_from(count).unwrap_or(0);
         // SAFETY: image 0 is the main executable.
         let executable = unsafe { libc::_dyld_get_image_header(0) }.cast::<libc::c_void>();
-        let mut text = String::new();
-        for (index, address) in addresses.iter().take(count.max(0) as usize).enumerate() {
+        let mut text = String::with_capacity(frame_count.saturating_mul(80));
+        for (index, address) in addresses.iter().take(frame_count).enumerate() {
             let address = *address as usize;
             // A return address is the instruction after the call: name the call.
-            let lookup = if index == 0 || address == 0 { address } else { address - 1 };
+            let lookup = if index == 0 { address } else { address.saturating_sub(1) };
             // SAFETY: Dl_info is plain pointers, for which all zeros is valid.
             let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
             // SAFETY: dladdr only reads the loaded image list.
             let found = unsafe { libc::dladdr(lookup as *const libc::c_void, &mut info) } != 0;
             let base = if found { info.dli_fbase as usize } else { 0 };
-            let image = if found && !info.dli_fname.is_null() {
+            let image_cow = if found && !info.dli_fname.is_null() {
                 // SAFETY: dladdr's file name is a NUL-terminated C string.
-                let path = unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy();
-                path.rsplit('/').next().unwrap_or_default().to_string()
-            } else {
-                "???".to_string()
-            };
-            let name = if found && info.dli_fbase.cast_const() == executable {
-                // The executable has no symbol table: only the map names its frames.
-                map.function((lookup - base) as u64).map(|(name, _)| demangle(name))
-            } else if found && !info.dli_sname.is_null() {
-                // SAFETY: dladdr's symbol name is a NUL-terminated C string.
-                Some(demangle(
-                    &unsafe { std::ffi::CStr::from_ptr(info.dli_sname) }.to_string_lossy(),
-                ))
+                Some(unsafe { std::ffi::CStr::from_ptr(info.dli_fname) }.to_string_lossy())
             } else {
                 None
             };
-            // One line per frame, so the log's 16 KiB keeps as many as std's text did.
-            let name = name.as_deref().unwrap_or("<unknown>");
+            let image =
+                image_cow.as_deref().and_then(|path| path.rsplit('/').next()).unwrap_or("???");
             let offset = address.wrapping_sub(base);
-            let _ = writeln!(text, "{index:>4}: {name} ({image} + 0x{offset:x})");
+            // One line per frame, so the log's 16 KiB keeps as many as std's text did.
+            if found && info.dli_fbase.cast_const() == executable {
+                // The executable has no symbol table: only the map names its frames.
+                let rel = u64::try_from(lookup.saturating_sub(base)).unwrap_or(u64::MAX);
+                if let Some((mangled, _)) = map.function(rel) {
+                    let _ = writeln!(
+                        text,
+                        "{index:>4}: {:#} ({image} + 0x{offset:x})",
+                        rustc_demangle::demangle(mangled)
+                    );
+                } else {
+                    let _ = writeln!(text, "{index:>4}: <unknown> ({image} + 0x{offset:x})");
+                }
+            } else if found && !info.dli_sname.is_null() {
+                // SAFETY: dladdr's symbol name is a NUL-terminated C string.
+                let sname = unsafe { std::ffi::CStr::from_ptr(info.dli_sname) }.to_string_lossy();
+                let _ = writeln!(
+                    text,
+                    "{index:>4}: {:#} ({image} + 0x{offset:x})",
+                    rustc_demangle::demangle(&sname)
+                );
+            } else {
+                let _ = writeln!(text, "{index:>4}: <unknown> ({image} + 0x{offset:x})");
+            }
         }
         text
-    }
-
-    /// A Rust name as std prints it (no hash); any other name as it is.
-    fn demangle(name: &str) -> String {
-        format!("{:#}", rustc_demangle::demangle(name))
     }
 }
 

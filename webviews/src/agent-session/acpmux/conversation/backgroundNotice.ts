@@ -7,6 +7,7 @@
 // worked"). One short line above the composer, in the pane's notice slot (NoticeSlot.tsx), leaves
 // on the next key or click, after a few seconds, with a newer request, or when the chat changes.
 import { useCallback, useEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { StringKey } from "../i18n";
 import { useSessionScopedState } from "../useSessionScopedState";
 
@@ -116,12 +117,42 @@ export function useBackgroundNotice(sessionId: string | undefined): {
     const onKey = (event: KeyboardEvent) => {
       if (clearsNotice(event)) clear();
     };
-    const timer = setTimeout(clear, BACKGROUND_NOTICE_MS);
+    const deadline = Date.now() + BACKGROUND_NOTICE_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clearTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const arm = () => {
+      if (isPageHidden()) {
+        clearTimer();
+        return;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        clearTimer();
+        clear();
+        return;
+      }
+      clearTimer();
+      timer = setTimeout(() => {
+        timer = undefined;
+        clear();
+      }, remaining);
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearTimer();
+      else arm();
+    });
+    arm();
     // ui-allow: the notice leaves on the person's next key or click anywhere in the chat; no src/ui widget watches the page's input.
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("pointerdown", clear, true);
     return () => {
-      clearTimeout(timer);
+      clearTimer();
+      stopVisibility();
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("pointerdown", clear, true);
     };

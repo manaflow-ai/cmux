@@ -16,6 +16,7 @@ import {
   memo,
   useMemo,
   type ReactNode,
+  type ReactPortal,
   type RefObject,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -175,15 +176,20 @@ type Placed = {
 /** Whether a scroller lays its children out in flow (block): if it is not already a containing block,
  *  its layer is a zero-size positioned float at its content's top left. A flex or grid scroller would
  *  take that as an item (a gap), so it is made the layer's containing block instead (`ANCHOR_ATTR`). */
+const FLEX_OR_GRID_RE = /flex|grid/;
+const CONTAIN_BLOCK_RE = /strict|content|layout|paint/;
+const EMPTY_ELEMENTS: Element[] = [];
+const EMPTY_NODES: readonly ReactNode[] = [];
+
 function isInFlow(style: CSSStyleDeclaration): boolean {
-  return !/flex|grid/.test(style.display);
+  return !FLEX_OR_GRID_RE.test(style.display);
 }
 
 /** Whether `style` already establishes a containing block for `position: absolute` children. */
 function isContainingBlock(style: CSSStyleDeclaration): boolean {
   return (
     style.position !== "static" ||
-    /strict|content|layout|paint/.test(style.contain ?? "") ||
+    CONTAIN_BLOCK_RE.test(style.contain ?? "") ||
     Boolean(style.transform && style.transform !== "none")
   );
 }
@@ -197,8 +203,8 @@ function usesFlowLayer(style: CSSStyleDeclaration | undefined, scroller: Element
 
 /** The viewport place of a scroller's layer origin: its content's top left (the padding edge when it is
  *  its containing block), scrolled with it. */
-function layerOrigin(doc: Document, scroller: Element): { x: number; y: number } {
-  const box = scroller.getBoundingClientRect();
+function layerOrigin(doc: Document, scroller: Element, existingBox?: DOMRect): { x: number; y: number } {
+  const box = existingBox ?? scroller.getBoundingClientRect();
   const style = doc.defaultView?.getComputedStyle?.(scroller);
   const inFlow = usesFlowLayer(style, scroller);
   return {
@@ -243,43 +249,52 @@ function readPlacedMarkers<A extends OverlayAnnotation>(
   const width = view?.innerWidth ?? 0;
   const out: Placed[] & { fixed?: boolean } = [];
   const anchorsToMark = new Set<Element>();
-  const scrollers = new Map<Element, DOMRect>();
+  const scrollers = new Map<Element, { box: DOMRect; origin: { x: number; y: number } }>();
   const rows = surface.watched(doc).rows;
-  annotations.forEach((annotation, index) => {
+  for (let index = 0; index < annotations.length; index += 1) {
+    const annotation = annotations[index]!;
     const range = surface.range(doc, annotation);
-    if (!range) return;
+    if (!range) continue;
     const rects = visibleRects(range);
-    if (!rects.length) return;
+    if (!rects.length) continue;
     const clip = surface.clip(doc, range.startContainer);
     const scroller = anchorable(doc, surface.scroller?.(doc, range.startContainer), anchorsToMark);
-    const inBand = rects.some((rect) => rect.bottom > clip.top && rect.top < clip.bottom);
-    const top = Math.min(...rects.map((rect) => rect.top)) - HALF;
     // An anchored marker is kept out of view too: the scroller brings it in with its words, unmeasured.
-    if (scroller) {
-      let box = scrollers.get(scroller);
-      if (!box) scrollers.set(scroller, (box = scroller.getBoundingClientRect()));
-      const right = Math.min(width, box.left + scroller.clientLeft + scroller.clientWidth);
-      const end = Math.min(right - HALF, Math.max(...rects.map((rect) => rect.right)));
-      const near = textNear(range, scroller, rows);
-      const spot = markerSpot(near, rects, end, right - HALF);
-      const x = spot.x;
-      const shown = inBand && top >= clip.top && top <= clip.bottom;
-      const origin = layerOrigin(doc, scroller);
-      out.push({
-        id: annotation.id,
-        number: annotation.number ?? index + 1,
-        x,
-        y: spot.y,
-        selection: unionOf(rects),
-        range,
-        shown,
-        scroller,
-        near,
-        origin,
-      });
-      return;
+    if (!scroller) continue;
+    let inBand = false;
+    let minTop = Infinity;
+    let maxRight = -Infinity;
+    for (let i = 0; i < rects.length; i += 1) {
+      const rect = rects[i]!;
+      if (!inBand && rect.bottom > clip.top && rect.top < clip.bottom) inBand = true;
+      if (rect.top < minTop) minTop = rect.top;
+      if (rect.right > maxRight) maxRight = rect.right;
     }
-  });
+    const top = minTop - HALF;
+    let metrics = scrollers.get(scroller);
+    if (!metrics) {
+      const box = scroller.getBoundingClientRect();
+      metrics = { box, origin: layerOrigin(doc, scroller, box) };
+      scrollers.set(scroller, metrics);
+    }
+    const right = Math.min(width, metrics.box.left + scroller.clientLeft + scroller.clientWidth);
+    const end = Math.min(right - HALF, maxRight);
+    const near = textNear(range, scroller, rows);
+    const spot = markerSpot(near, rects, end, right - HALF);
+    const shown = inBand && top >= clip.top && top <= clip.bottom;
+    out.push({
+      id: annotation.id,
+      number: annotation.number ?? index + 1,
+      x: spot.x,
+      y: spot.y,
+      selection: unionOf(rects),
+      range,
+      shown,
+      scroller,
+      near,
+      origin: metrics.origin,
+    });
+  }
   spreadMarkers(out, width);
   return { placed: out, anchorsToMark };
 }
@@ -303,10 +318,12 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
   // or dropped) does not remake the layers of the markers already drawn.
   const kept = useRef(new Map<Element, HTMLElement>());
   useLayoutEffect(() => {
+    if (scrollers.length === 0 && kept.current.size === 0) return;
     const made = new Map<Element, HTMLElement>();
     const toCreate: { scroller: Element; prev: HTMLElement | undefined; flow: boolean }[] = [];
     // Read computed styles for every new scroller before mutating the DOM (no layout thrash in loop).
-    for (const scroller of scrollers) {
+    for (let i = 0; i < scrollers.length; i += 1) {
+      const scroller = scrollers[i]!;
       const prev = kept.current.get(scroller);
       if (prev && prev.parentNode === scroller && prev.ownerDocument === doc) {
         made.set(scroller, prev);
@@ -315,7 +332,8 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
         toCreate.push({ scroller, prev, flow: usesFlowLayer(style, scroller) });
       }
     }
-    for (const { scroller, prev, flow } of toCreate) {
+    for (let i = 0; i < toCreate.length; i += 1) {
+      const { scroller, prev, flow } = toCreate[i]!;
       prev?.remove();
       const layer = doc.createElement("div");
       layer.className = "cv-annotation-layer cv-annotation-markers cv-annotation-markers--anchored";
@@ -328,6 +346,7 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
       made.set(scroller, layer);
     }
     for (const [scroller, layer] of kept.current) if (made.get(scroller) !== layer) layer.remove();
+    if (toCreate.length === 0 && made.size === kept.current.size) return;
     kept.current = made;
     setLayers(made);
   }, [doc, scrollers]);
@@ -343,39 +362,43 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
 
 /** The scrollers markers (and a shown toolbar) are anchored in, the same array while the set stays the same. */
 function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: Element): Element[] {
-  const last = useRef<Element[]>([]);
+  const last = useRef<Element[]>(EMPTY_ELEMENTS);
   if (placed.length === 0 && !toolbar && !editor) {
-    if (last.current.length !== 0) last.current = [];
+    if (last.current.length > 0) last.current = EMPTY_ELEMENTS;
     return last.current;
   }
-  const seen = new Set<Element>();
   const next: Element[] = [];
-  for (let i = 0; i < placed.length; i += 1) {
-    const scroller = placed[i]!.scroller;
-    if (scroller && !seen.has(scroller)) {
+  let seen: Set<Element> | undefined;
+  const add = (scroller: Element | undefined) => {
+    if (!scroller) return;
+    if (seen) {
+      if (seen.has(scroller)) return;
       seen.add(scroller);
       next.push(scroller);
+      return;
     }
-  }
-  if (toolbar && !seen.has(toolbar)) {
-    seen.add(toolbar);
-    next.push(toolbar);
-  }
-  if (editor && !seen.has(editor)) {
-    seen.add(editor);
-    next.push(editor);
-  }
-  let same = next.length === last.current.length;
-  if (same) {
     for (let i = 0; i < next.length; i += 1) {
-      if (next[i] !== last.current[i]) {
+      if (next[i] === scroller) return;
+    }
+    next.push(scroller);
+    if (next.length >= 8) seen = new Set(next);
+  };
+  for (let i = 0; i < placed.length; i += 1) add(placed[i]!.scroller);
+  add(toolbar);
+  add(editor);
+  const prev = last.current;
+  if (next.length === prev.length) {
+    let same = true;
+    for (let i = 0; i < next.length; i += 1) {
+      if (next[i] !== prev[i]) {
         same = false;
         break;
       }
     }
+    if (same) return prev;
   }
-  if (!same) last.current = next;
-  return last.current;
+  last.current = next;
+  return next;
 }
 
 /** Updates marker placement when the page resizes or mounts or resizes watched rows. ResizeObserver
@@ -463,19 +486,13 @@ function useSurfaceChanges(
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
       const seen = new Map<Element, () => void>();
       const isLayer = (node: Node) => node instanceof view.Element && node.classList.contains("cv-annotation-layer");
-      const allLayers = (nodes: NodeList): boolean => {
-        for (let i = 0; i < nodes.length; i += 1) {
-          if (!isLayer(nodes[i]!)) return false;
-        }
-        return true;
-      };
-      const unwatchOne = (element: Element) => {
+      const unobserveElement = (element: Element) => {
         const stop = seen.get(element);
         if (!stop) return;
         seen.delete(element);
         stop();
       };
-      const watchOne = (element: Element) => {
+      const observeElement = (element: Element) => {
         if (seen.has(element)) return;
         seen.set(element, observeElementResize(element, onResize));
       };
@@ -483,24 +500,38 @@ function useSurfaceChanges(
         if (!view.ResizeObserver) return;
         if (records && records.length > 0) {
           let onlyLayers = true;
-          for (let i = 0; i < records.length; i += 1) {
-            const record = records[i]!;
-            if (!allLayers(record.addedNodes) || !allLayers(record.removedNodes)) {
-              onlyLayers = false;
-              break;
+          for (let r = 0; r < records.length; r += 1) {
+            const record = records[r]!;
+            const added = record.addedNodes;
+            for (let i = 0; i < added.length; i += 1) {
+              if (!isLayer(added[i]!)) {
+                onlyLayers = false;
+                break;
+              }
             }
+            if (!onlyLayers) break;
+            const removed = record.removedNodes;
+            for (let i = 0; i < removed.length; i += 1) {
+              if (!isLayer(removed[i]!)) {
+                onlyLayers = false;
+                break;
+              }
+            }
+            if (!onlyLayers) break;
           }
           if (onlyLayers) return;
-          // A row the page let go of is no longer watched (nor held).
-          for (let i = 0; i < records.length; i += 1) {
-            const removed = records[i]!.removedNodes;
-            for (let j = 0; j < removed.length; j += 1) {
-              const node = removed[j]!;
+        }
+        // A row the page let go of is no longer watched (nor held).
+        if (records) {
+          for (let r = 0; r < records.length; r += 1) {
+            const removed = records[r]!.removedNodes;
+            for (let i = 0; i < removed.length; i += 1) {
+              const node = removed[i]!;
               if (!(node instanceof view.Element)) continue;
-              unwatchOne(node);
+              unobserveElement(node);
               if (rows) {
                 const nested = node.querySelectorAll(rows);
-                for (let k = 0; k < nested.length; k += 1) unwatchOne(nested[k]!);
+                for (let j = 0; j < nested.length; j += 1) unobserveElement(nested[j]!);
               }
             }
           }
@@ -508,10 +539,10 @@ function useSurfaceChanges(
         const wasObserving = observing;
         observing = false;
         try {
-          watchOne(root);
+          observeElement(root);
           if (rows) {
-            const matched = root.querySelectorAll(rows);
-            for (let i = 0; i < matched.length; i += 1) watchOne(matched[i]!);
+            const currentRows = root.querySelectorAll(rows);
+            for (let i = 0; i < currentRows.length; i += 1) observeElement(currentRows[i]!);
           }
         } finally {
           observing = wasObserving;
@@ -822,14 +853,17 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   if (!enabled) return null;
   const view = doc.defaultView;
   const width = view?.innerWidth ?? 0;
+  let annotationsById: Map<string, A> | undefined;
+  if (annotations.length > 0) {
+    annotationsById = new Map();
+    for (let i = 0; i < annotations.length; i += 1) {
+      const item = annotations[i]!;
+      annotationsById.set(item.id, item);
+    }
+  }
   const keptPlace = lastPlace !== undefined && editing !== undefined && lastPlace.id === editing.id;
   const editingPlaced = shownPlace ?? (keptPlace ? lastPlace : undefined);
-  const annotationsById = new Map<string, A>();
-  for (let i = 0; i < annotations.length; i += 1) {
-    const item = annotations[i]!;
-    if (!annotationsById.has(item.id)) annotationsById.set(item.id, item);
-  }
-  const editingAnnotation = editing ? annotationsById.get(editing.id) : undefined;
+  const editingAnnotation = editing ? annotationsById?.get(editing.id) : undefined;
 
   const add = () => {
     if (!candidate) return;
@@ -879,7 +913,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
 
   const originOf = (marker: Placed) => (marker.scroller && layers.get(marker.scroller) ? marker.origin : undefined);
   const markerButton = (marker: Placed) => {
-    const annotation = annotationsById.get(marker.id);
+    const annotation = annotationsById?.get(marker.id);
     const selected = editing?.id === marker.id || hovered === marker.id;
     const origin = originOf(marker);
     return (
@@ -906,7 +940,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   };
   const previewOf = (marker: Placed) => {
     if (hovered !== marker.id || hovered === editing?.id) return null;
-    const comment = annotationsById.get(hovered)?.annotation;
+    const comment = annotationsById?.get(hovered)?.annotation;
     if (!comment) return null;
     return (
       <CommentPreview
@@ -919,28 +953,29 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
     );
   };
   const fixedNodes: ReactNode[] = [];
-  const anchoredByScroller = layers.size > 0 ? new Map<Element, ReactNode[]>() : undefined;
+  let anchoredByScroller: Map<Element, ReactNode[]> | undefined;
   for (let i = 0; i < placed.length; i += 1) {
     const marker = placed[i]!;
     const scroller = marker.scroller;
-    let target = fixedNodes;
-    if (scroller && anchoredByScroller && layers.has(scroller)) {
-      let list = anchoredByScroller.get(scroller);
-      if (!list) {
-        list = [];
-        anchoredByScroller.set(scroller, list);
+    let bucket: ReactNode[];
+    if (scroller && layers.has(scroller)) {
+      if (!anchoredByScroller) anchoredByScroller = new Map();
+      let existing = anchoredByScroller.get(scroller);
+      if (!existing) {
+        existing = [];
+        anchoredByScroller.set(scroller, existing);
       }
-      target = list;
+      bucket = existing;
+    } else {
+      bucket = fixedNodes;
     }
-    target.push(markerButton(marker));
+    bucket.push(markerButton(marker));
     const preview = previewOf(marker);
-    if (preview) target.push(preview);
+    if (preview) bucket.push(preview);
   }
-  const anchored: ReactNode[] = [];
-  if (anchoredByScroller) {
-    for (const [scroller, layer] of layers) {
-      anchored.push(createPortal(anchoredByScroller.get(scroller) ?? null, layer));
-    }
+  const anchored: ReactPortal[] = [];
+  for (const [scroller, layer] of layers) {
+    anchored.push(createPortal(anchoredByScroller?.get(scroller) ?? EMPTY_NODES, layer));
   }
 
   return createPortal(
@@ -1532,18 +1567,21 @@ const AttachmentRow = memo(function AttachmentRow({
 const PASTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MIN_PASTED_IMAGE_BYTES = 256;
 const IMG_TAG_TEST_RE = /<img[\s>]/i;
-const IMG_TAG_GLOBAL_RE = /<img\b[^<>]*>/gi;
+const IMG_TAG_RE = /<img\b[^<>]*>/gi;
 const IMG_SRC_RE = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
-const DATA_IMAGE_URI_RE = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,([a-z0-9+/=\s]+)$/i;
-const STRIP_WS_RE = /\s+/g;
+const DATA_URI_RE = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,([a-z0-9+/=\s]+)$/i;
+const WHITESPACE_RE = /\s+/g;
 
 function extractTransferFiles(transfer: DataTransfer | null | undefined): File[] {
   if (!transfer) return [];
-  const rawFiles = transfer.files;
-  if (rawFiles && rawFiles.length > 0) {
+  const fileList = transfer.files;
+  if (fileList && fileList.length > 0) {
     const direct: File[] = [];
-    for (let i = 0; i < rawFiles.length; i += 1) direct.push(rawFiles[i]!);
-    return direct;
+    for (let i = 0; i < fileList.length; i += 1) {
+      const file = fileList[i];
+      if (file) direct.push(file);
+    }
+    if (direct.length > 0) return direct;
   }
   const items = transfer.items;
   if (!items || items.length === 0) return [];
@@ -1560,19 +1598,19 @@ function extractTransferFiles(transfer: DataTransfer | null | undefined): File[]
 function extractPastedHtmlImages(html: string): File[] {
   if (!html || !IMG_TAG_TEST_RE.test(html)) return [];
   const files: File[] = [];
-  const tags = html.match(IMG_TAG_GLOBAL_RE);
+  const tags = html.match(IMG_TAG_RE);
   if (!tags) return files;
-  for (let i = 0; i < tags.length; i += 1) {
-    const source = IMG_SRC_RE.exec(tags[i]!);
-    const uri = DATA_IMAGE_URI_RE.exec((source?.[1] ?? source?.[2] ?? source?.[3] ?? "").trim());
+  for (let t = 0; t < tags.length; t += 1) {
+    const source = IMG_SRC_RE.exec(tags[t]!);
+    const uri = DATA_URI_RE.exec((source?.[1] ?? source?.[2] ?? source?.[3] ?? "").trim());
     if (!uri) continue;
     const mimeType = uri[1]!.toLowerCase();
     if (!PASTED_IMAGE_TYPES.has(mimeType)) continue;
     try {
-      const binary = atob(uri[2]!.replace(STRIP_WS_RE, ""));
+      const binary = atob(uri[2]!.replace(WHITESPACE_RE, ""));
       if (binary.length < MIN_PASTED_IMAGE_BYTES) continue;
       const bytes = new Uint8Array(binary.length);
-      for (let b = 0; b < binary.length; b += 1) bytes[b] = binary.charCodeAt(b);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
       files.push(
         new File([bytes], `image.${mimeType === "image/jpeg" ? "jpg" : mimeType.slice(6)}`, { type: mimeType }),
       );

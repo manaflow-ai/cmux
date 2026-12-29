@@ -16,8 +16,38 @@ final class PageInfoToggle: NSView {
         }
     }
 
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct StateKey: Equatable {
+        let size: CGSize
+        let isOn: Bool
+        let trackColor: ColorKey
+        let knobColor: ColorKey
+        let scale: CGFloat
+    }
+
     private let track = CALayer()
     private let knob = CALayer()
+    private var appliedStateKey: StateKey?
+    var onApplyState: (@MainActor () -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -51,21 +81,43 @@ final class PageInfoToggle: NSView {
 
     private func applyState() {
         let size = bounds.size == .zero ? PageInfoStyle.toggleSize : bounds.size
-        track.frame = CGRect(origin: .zero, size: size)
-        track.cornerRadius = size.height / 2
-        let inset: CGFloat = 2
-        let diameter = size.height - inset * 2
-        knob.frame = CGRect(x: isOn ? size.width - inset - diameter : inset, y: inset, width: diameter, height: diameter)
-        knob.cornerRadius = diameter / 2
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            track.backgroundColor = (isOn ? PageInfoStyle.text : PageInfoStyle.pressed).cgColor
-            knob.backgroundColor = (isOn ? PageInfoStyle.background : PageInfoStyle.secondaryText).cgColor
+            let trackColor = isOn ? PageInfoStyle.text : PageInfoStyle.pressed
+            let knobColor = isOn ? PageInfoStyle.background : PageInfoStyle.secondaryText
+            let key: StateKey?
+            if let tKey = ColorKey(trackColor, in: effectiveAppearance),
+               let kKey = ColorKey(knobColor, in: effectiveAppearance) {
+                key = StateKey(size: size, isOn: isOn, trackColor: tKey, knobColor: kKey, scale: scale)
+            } else {
+                key = nil
+            }
+            if let key, appliedStateKey == key { return }
+            track.frame = CGRect(origin: .zero, size: size)
+            track.cornerRadius = size.height / 2
+            let inset: CGFloat = 2
+            let diameter = size.height - inset * 2
+            knob.frame = CGRect(x: isOn ? size.width - inset - diameter : inset, y: inset, width: diameter, height: diameter)
+            knob.cornerRadius = diameter / 2
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                track.backgroundColor = trackColor.cgColor
+                knob.backgroundColor = knobColor.cgColor
+            }
+            appliedStateKey = key
+            onApplyState?()
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refresh(animated: false)
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refresh(animated: false)
+        needsDisplay = true
     }
 
     override func mouseDown(with event: NSEvent) {}
