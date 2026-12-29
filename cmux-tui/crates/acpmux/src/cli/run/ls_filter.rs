@@ -54,6 +54,39 @@ pub(super) fn status_matches(row: &Value, statuses: &[String]) -> bool {
     })
 }
 
+/// Parse repeatable / comma-separated filter values into normalized lowercase tokens.
+pub(super) fn parse_csv_filters(raw: &[String]) -> Vec<String> {
+    raw.iter()
+        .flat_map(|item| item.split(','))
+        .map(|part| part.trim().to_ascii_lowercase())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// True when row `s` is NOT excluded by any status in `excluded` (empty list excludes nothing).
+pub(super) fn status_not_excluded(row: &Value, excluded: &[String]) -> bool {
+    excluded.is_empty() || !status_matches(row, excluded)
+}
+
+/// True when row `s` matches `include` (if non-empty) and does NOT match `exclude` on `agent`/`harness`.
+pub(super) fn agent_matches(row: &Value, include: &[String], exclude: &[String]) -> bool {
+    if include.is_empty() && exclude.is_empty() {
+        return true;
+    }
+    let agent = row
+        .get("agent")
+        .or_else(|| row.get("harness"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let in_ok = include.is_empty()
+        || (!agent.is_empty() && include.iter().any(|want| agent.eq_ignore_ascii_case(want)));
+    let ex_ok = exclude.is_empty()
+        || agent.is_empty()
+        || !exclude.iter().any(|drop| agent.eq_ignore_ascii_case(drop));
+    in_ok && ex_ok
+}
+
 /// Case-insensitive substring match against a session row's `cwd` field.
 pub(super) fn cwd_matches(row: &Value, needle: Option<&str>) -> bool {
     let Some(raw) = needle.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -82,6 +115,17 @@ pub struct LsArgs {
     /// Only sessions in these states (comma-separated): running, ready, idle, closed, waiting, stuck.
     #[arg(long)]
     pub(super) status: Option<String>,
+    /// Exclude sessions in these states (repeatable or comma-separated): running, ready, idle,
+    /// closed, waiting, stuck.
+    #[arg(long = "exclude-status", value_name = "STATUS")]
+    pub(super) exclude_status: Vec<String>,
+    /// Only sessions using these agents/harnesses (repeatable or comma-separated, case-insensitive).
+    #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
+    pub(super) agents: Vec<String>,
+    /// Exclude sessions using these agents/harnesses (repeatable or comma-separated,
+    /// case-insensitive).
+    #[arg(long = "exclude-agent", alias = "exclude-harness", value_name = "AGENT")]
+    pub(super) exclude_agents: Vec<String>,
     /// Only sessions whose working directory contains this substring (case-insensitive).
     #[arg(long, alias = "folder", value_name = "SUBSTR")]
     pub(super) cwd: Option<String>,
@@ -160,7 +204,7 @@ pub struct LsArgs {
     /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
     /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
     #[arg(long, conflicts_with_all = [
-        "patterns", "name_patterns", "status", "cwd", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
+        "patterns", "name_patterns", "status", "exclude_status", "agents", "exclude_agents", "cwd", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
     ])]
     pub(super) leads: bool,
     /// Only the archived chats (the chat menu's Archive, `acpmux archive`, or the setting

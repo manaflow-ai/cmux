@@ -207,3 +207,36 @@ fn render_pending_summary_text_and_json() {
 
     assert_eq!(render_pending(&[], &[], &args, false), "total=0 pending=0 held=0\n");
 }
+
+#[test]
+fn parses_and_filters_pending_exclude_kind() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let parsed = Cli::try_parse_from([
+        "acpmux",
+        "pending",
+        "--exclude-kind",
+        "held,question",
+        "--exclude-kind",
+        "EDIT",
+    ])?;
+    let Some(Command::Pending(args)) = parsed.command else {
+        anyhow::bail!("expected Pending");
+    };
+    assert_eq!(parse_kind_filters(&args.exclude_kinds), vec!["held", "question", "edit"]);
+
+    let exec_item = json!({"kind": "execute", "question": false});
+    let q_item = json!({"kind": "other", "question": true});
+    let edit_item = json!({"kind": "edit", "question": false});
+    let exc = vec!["question".to_owned(), "edit".to_owned()];
+    assert!(matches_pending_kind_filters(&exec_item, &[], &exc));
+    assert!(!matches_pending_kind_filters(&q_item, &[], &exc));
+    assert!(!matches_pending_kind_filters(&edit_item, &[], &exc));
+    assert!(!matches_pending_kind_filters(
+        &exec_item,
+        &["execute".to_owned()],
+        &["execute".to_owned()]
+    ));
+    Ok(())
+}

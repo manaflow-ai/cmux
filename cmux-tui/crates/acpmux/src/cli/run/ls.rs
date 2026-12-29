@@ -275,6 +275,9 @@ async fn scoped_output_with_budget(
         mut patterns,
         name_patterns,
         status,
+        exclude_status,
+        agents,
+        exclude_agents,
         cwd,
         pending,
         tag,
@@ -306,6 +309,11 @@ async fn scoped_output_with_budget(
     // `--closed` is `--status closed` (clap refuses the two together).
     let status = if closed { Some("closed".to_owned()) } else { status };
     let statuses = super::ls_filter::parse_status_filters(status.as_deref());
+    let exclude_statuses = super::ls_filter::parse_csv_filters(&exclude_status);
+    let agents = super::ls_filter::parse_csv_filters(&agents);
+    let exclude_agents = super::ls_filter::parse_csv_filters(&exclude_agents);
+    let extra_client_filter =
+        !exclude_statuses.is_empty() || !agents.is_empty() || !exclude_agents.is_empty();
     let cwd = cwd.filter(|s| !s.trim().is_empty());
     // The leaders need every live row: the sessions that report are read with them.
     // `acpmux ls -q` hides closed sessions by default (matching compact text view) unless
@@ -323,6 +331,7 @@ async fn scoped_output_with_budget(
     // Any filter at all: the text view hides none of the rows it keeps (`ls_table.rs`).
     let filtered = rows.narrows()
         || !statuses.is_empty()
+        || extra_client_filter
         || cwd.is_some()
         || pending
         || tag.is_some()
@@ -372,7 +381,9 @@ async fn scoped_output_with_budget(
     if usage {
         params.set("usage", json!(true));
     }
-    if live || super::ls_filter::exclude_closed_for_statuses(&statuses) {
+    let exclude_closed = super::ls_filter::exclude_closed_for_statuses(&statuses)
+        || exclude_statuses.iter().any(|s| s == "closed");
+    if live || exclude_closed {
         params.set("excludeStatus", json!(["closed"]));
     }
     let daemon_status = super::ls_filter::daemon_status_filter(&statuses);
@@ -392,6 +403,7 @@ async fn scoped_output_with_budget(
         || leads
         || with_tools
         || custom_sort
+        || extra_client_filter
         || (!statuses.is_empty() && daemon_status.is_none());
     if let Some(fields) = fields.as_deref()
         && !reads_more
@@ -401,12 +413,15 @@ async fn scoped_output_with_budget(
     let cutoff = since_ms.map(|duration| crate::store::now_ms().saturating_sub(duration));
     let keeps = |s: &Value| {
         let pend = s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
-        let status_ok = super::ls_filter::status_matches(s, &statuses);
+        let status_ok = super::ls_filter::status_matches(s, &statuses)
+            && super::ls_filter::status_not_excluded(s, &exclude_statuses);
+        let agent_ok = super::ls_filter::agent_matches(s, &agents, &exclude_agents);
         let cwd_ok = super::ls_filter::cwd_matches(s, cwd.as_deref());
         let tag_ok = tag.as_deref().is_none_or(|t| select::tag_matches(s, t));
         let name_ok = !named || select::name_matches(s, &patterns);
         let archive_ok = !archived || super::ls_archived::archived(s);
         status_ok
+            && agent_ok
             && cwd_ok
             && (!pending || pend)
             && tag_ok
@@ -444,12 +459,13 @@ async fn scoped_output_with_budget(
             && tag.is_none()
             && cwd.is_none()
             && !pending
+            && !extra_client_filter
             && (statuses.is_empty() || daemon_status.is_some())
             && (host.is_none() || rows.local_only()),
     };
     let cursor = cursor.filter(|c| !c.is_empty());
     let one_page = cursor.is_some();
-    let live_status = super::ls_filter::exclude_closed_for_statuses(&statuses);
+    let live_status = exclude_closed;
     let only_closed = super::ls_filter::only_closed_statuses(&statuses);
     let only_waiting = super::ls_filter::only_waiting_statuses(&statuses);
     // The v1 list a `--limit` read's `nextCursor` speaks of holds closed rows unless a daemon

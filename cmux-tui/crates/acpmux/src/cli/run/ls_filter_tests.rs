@@ -224,3 +224,49 @@ fn summarizes_and_renders_sessions() -> Result<()> {
     assert!(Cli::try_parse_from(["acpmux", "ls", "--summary", "--fields", "name"]).is_err());
     Ok(())
 }
+
+#[test]
+fn filters_by_agent_exclude_agent_and_exclude_status() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let claude_run = json!({"sessionId": "s1", "status": "running", "agent": "claude"});
+    let codex_idle = json!({"sessionId": "s2", "status": "idle", "harness": "codex"});
+    let gemini_wait =
+        json!({"sessionId": "s3", "status": "ready", "agent": "gemini", "pendingPermissions": 1});
+
+    let inc_agents = parse_csv_filters(&["claude,codex".to_owned()]);
+    let exc_agents = parse_csv_filters(&["codex".to_owned()]);
+    assert!(agent_matches(&claude_run, &inc_agents, &[]));
+    assert!(agent_matches(&codex_idle, &inc_agents, &[]));
+    assert!(!agent_matches(&gemini_wait, &inc_agents, &[]));
+    assert!(agent_matches(&claude_run, &inc_agents, &exc_agents));
+    assert!(!agent_matches(&codex_idle, &inc_agents, &exc_agents));
+
+    let exc_status = parse_csv_filters(&["idle,waiting".to_owned()]);
+    assert!(status_not_excluded(&claude_run, &exc_status));
+    assert!(!status_not_excluded(&codex_idle, &exc_status));
+    assert!(!status_not_excluded(&gemini_wait, &exc_status));
+    assert!(status_not_excluded(&codex_idle, &[]));
+
+    let parsed = Cli::try_parse_from([
+        "acpmux",
+        "ls",
+        "--agent",
+        "claude,codex",
+        "--exclude-agent",
+        "codex",
+        "--exclude-status",
+        "closed,idle",
+    ])?;
+    let Some(Command::Ls(args)) = parsed.command else {
+        anyhow::bail!("expected Ls");
+    };
+    assert_eq!(parse_csv_filters(&args.agents), vec!["claude", "codex"]);
+    assert_eq!(parse_csv_filters(&args.exclude_agents), vec!["codex"]);
+    assert_eq!(parse_csv_filters(&args.exclude_status), vec!["closed", "idle"]);
+
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--leads", "--agent", "claude"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--leads", "--exclude-status", "idle"]).is_err());
+    Ok(())
+}

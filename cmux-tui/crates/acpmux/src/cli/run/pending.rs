@@ -21,6 +21,10 @@ pub struct PendingArgs {
     /// `execute`, `edit`, `question`, `held`).
     #[arg(long = "kind", value_name = "KIND")]
     pub kinds: Vec<String>,
+    /// Exclude pending items matching these kinds (repeatable or comma-separated,
+    /// case-insensitive; e.g. `execute`, `edit`, `question`, `held`).
+    #[arg(long = "exclude-kind", value_name = "KIND")]
+    pub exclude_kinds: Vec<String>,
     /// Concise single-line output per pending item (`session [kind] title id=PERMISSION_ID`),
     /// omitting verbose answer instructions.
     #[arg(long, conflicts_with_all = ["quiet", "count", "summary"])]
@@ -60,6 +64,16 @@ pub(crate) fn matches_pending_kind(item: &Value, kinds: &[String]) -> bool {
             !kind.is_empty() && kind.eq_ignore_ascii_case(want)
         }
     })
+}
+
+/// True when a pending permission item matches `include` (if non-empty) and is not excluded by `exclude`.
+pub(crate) fn matches_pending_kind_filters(
+    item: &Value,
+    include: &[String],
+    exclude: &[String],
+) -> bool {
+    matches_pending_kind(item, include)
+        && (exclude.is_empty() || !matches_pending_kind(item, exclude))
 }
 
 /// Strip a leading `<peer>/` prefix from `value` when `peer` is present (case-insensitive on the
@@ -159,7 +173,10 @@ pub(crate) async fn pending_output_with(
         sessions.into_iter().filter(|s| matches_session_filter(s, &filters)).collect();
 
     let kind_filters = parse_kind_filters(&args.kinds);
-    let want_held = kind_filters.is_empty() || kind_filters.iter().any(|k| k == "held");
+    let exclude_kind_filters = parse_kind_filters(&args.exclude_kinds);
+    let held_excluded = exclude_kind_filters.iter().any(|k| k == "held");
+    let want_held =
+        !held_excluded && (kind_filters.is_empty() || kind_filters.iter().any(|k| k == "held"));
     let only_held = !kind_filters.is_empty() && kind_filters.iter().all(|k| k == "held");
 
     let mut out = Vec::new();
@@ -192,7 +209,7 @@ pub(crate) async fn pending_output_with(
                 .and_then(Value::as_str)
                 .map(|pid| format!("cmux://needs-you/{pid}"));
             let item = json!({"session": name, "sessionId": id, "permissionId": p.get("permissionId"), "title": title, "kind": kind, "options": options, "question": is_question, "answer": hint, "needsYou": needs_you});
-            if matches_pending_kind(&item, &kind_filters) {
+            if matches_pending_kind_filters(&item, &kind_filters, &exclude_kind_filters) {
                 out.push(item);
             }
         }
