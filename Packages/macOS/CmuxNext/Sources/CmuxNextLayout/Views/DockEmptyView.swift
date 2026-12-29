@@ -7,8 +7,35 @@ import CmuxNextCompat
 /// or one whose last tab closed. It says what the Dock is and offers a first tab: New Chat (the composer, also Return)
 /// or New Terminal, plus the existing Chief when available. One quiet color throughout: no accent, no default-button blue (Austin: "more monotone"). The dock
 /// never closes by itself; the line under the buttons says which keys hide it.
+private struct DockColorKey: Equatable {
+    let red: CGFloat
+    let green: CGFloat
+    let blue: CGFloat
+    let alpha: CGFloat
+
+    @MainActor
+    init?(_ color: NSColor, in appearance: NSAppearance) {
+        var resolved: NSColor?
+        appearance.performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.extendedSRGB)
+        }
+        guard let resolved else { return nil }
+        red = resolved.redComponent
+        green = resolved.greenComponent
+        blue = resolved.blueComponent
+        alpha = resolved.alphaComponent
+    }
+}
+
 @MainActor
 public final class DockEmptyView: NSView {
+    private struct ColorRenderKey: Equatable {
+        let tone: DockColorKey
+        let groupFill: DockColorKey
+        let hoverFill: DockColorKey
+        let font: NSFont
+        let chiefTitle: String?
+    }
     /// A first tab: New Chat (false; also Return) opens the composer, New Terminal (true) a terminal.
     public var onNew: ((_ terminal: Bool) -> Void)?
     /// The window supplies its localized Chief name only for the right Dock.
@@ -88,6 +115,11 @@ public final class DockEmptyView: NSView {
     private lazy var starts = NSStackView(views: [chatButton, terminalButton])
     private lazy var chatButton = Self.button(LayoutStrings.dockEmptyNewChat, icon: .agentChat, action: #selector(newChat), target: self)
     private lazy var terminalButton = Self.button(LayoutStrings.dockEmptyNewTerminal, icon: .tabTerminal, action: #selector(newTerminal), target: self)
+    private var appliedColorKey: ColorRenderKey?
+    var makeButtonTitle: @MainActor (String, NSFont, NSColor) -> NSAttributedString = { title, font, color in
+        NSAttributedString(string: title, attributes: [.foregroundColor: color, .font: font])
+    }
+    var onApplyColors: (@MainActor () -> Void)?
 
     public init(onNew: ((_ terminal: Bool) -> Void)? = nil) {
         self.onNew = onNew
@@ -203,14 +235,33 @@ public final class DockEmptyView: NSView {
     private func applyColors() {
         performWithTheme {
             let tone = Palette.textSecondary
+            let groupFill = Palette.groupFill
+            let hoverFill = Palette.hoverFill
+            let font = Typography.body
+            let buttons = [chatButton, terminalButton, chiefButton].compactMap { $0 as? DockEmptyButton }
+            let key: ColorRenderKey?
+            if let toneKey = DockColorKey(tone, in: effectiveAppearance),
+               let groupKey = DockColorKey(groupFill, in: effectiveAppearance),
+               let hoverKey = DockColorKey(hoverFill, in: effectiveAppearance) {
+                key = ColorRenderKey(tone: toneKey, groupFill: groupKey, hoverFill: hoverKey, font: font, chiefTitle: chiefTitle)
+            } else {
+                key = nil
+            }
+            if let key, appliedColorKey == key, buttons.allSatisfy({ $0.attributedTitle.string == $0.title }) {
+                return
+            }
             for label in [titleLabel, subtitleLabel, hintLabel] { label.textColor = tone }
             iconView.contentTintColor = tone
-            let bodyFont = Typography.body
-            for case let button as DockEmptyButton in [chatButton, terminalButton, chiefButton] {
-                (button.fill, button.hover) = (Palette.groupFill, Palette.hoverFill)
-                if button.contentTintColor != tone { button.contentTintColor = tone }
-                button.applyStyledTitle(color: tone, font: bodyFont)
+            for button in buttons {
+                button.setPalette(
+                    fill: groupFill,
+                    hover: hoverFill,
+                    tint: tone,
+                    attributedTitle: makeButtonTitle(button.title, font, tone)
+                )
             }
+            appliedColorKey = key
+            onApplyColors?()
         }
     }
 
@@ -230,14 +281,30 @@ public final class DockEmptyView: NSView {
 /// pointer; no bezel and no accent.
 @MainActor
 final class DockEmptyButton: NSButton {
-    var fill: NSColor = .clear { didSet { if fill != oldValue || layer == nil { redraw() } } }
-    var hover: NSColor = .clear { didSet { if hover != oldValue { redraw() } } }
+    var fill: NSColor = .clear { didSet { if !isBatchingPalette, fill != oldValue || layer == nil { redraw() } } }
+    var hover: NSColor = .clear { didSet { if !isBatchingPalette, hover != oldValue { redraw() } } }
+    private var isBatchingPalette = false
     private var hovered = false { didSet { if hovered != oldValue { redraw() } } }
     private var tracking: NSTrackingArea?
+    private var appliedBackgroundKey: DockColorKey?
+    private var cachedBaseSize: NSSize?
     private(set) var cachedTitleKey: (title: String, font: NSFont, color: NSColor)?
+    var measureBaseSize: (@MainActor () -> NSSize)?
+    var onRedraw: (@MainActor () -> Void)?
 
     override var title: String {
-        didSet { cachedTitleKey = nil }
+        didSet {
+            cachedBaseSize = nil
+            cachedTitleKey = nil
+        }
+    }
+    override var attributedTitle: NSAttributedString { didSet { cachedBaseSize = nil } }
+    override var font: NSFont? { didSet { cachedBaseSize = nil } }
+    override var image: NSImage? { didSet { cachedBaseSize = nil } }
+
+    override func invalidateIntrinsicContentSize() {
+        cachedBaseSize = nil
+        super.invalidateIntrinsicContentSize()
     }
 
     func applyStyledTitle(color: NSColor, font: NSFont) {
@@ -249,9 +316,32 @@ final class DockEmptyButton: NSButton {
         attributedTitle = NSAttributedString(string: currentTitle, attributes: [.foregroundColor: color, .font: font])
     }
 
+    func setPalette(fill: NSColor, hover: NSColor, tint: NSColor, attributedTitle: NSAttributedString) {
+        isBatchingPalette = true
+        self.fill = fill
+        self.hover = hover
+        isBatchingPalette = false
+        if contentTintColor != tint { contentTintColor = tint }
+        cachedTitleKey = nil
+        self.attributedTitle = attributedTitle
+        redraw()
+    }
+
     override var intrinsicContentSize: NSSize {
-        let size = super.intrinsicContentSize
-        return NSSize(width: size.width + 2 * Metrics.space6, height: size.height)
+        let base: NSSize
+        if let cachedBaseSize {
+            base = cachedBaseSize
+        } else {
+            let measured = measureBaseSize?() ?? super.intrinsicContentSize
+            cachedBaseSize = measured
+            base = measured
+        }
+        return NSSize(width: base.width + 2 * Metrics.space6, height: base.height)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        redraw()
     }
 
     override func updateTrackingAreas() {
@@ -263,9 +353,16 @@ final class DockEmptyButton: NSButton {
     override func mouseExited(with event: NSEvent) { hovered = false }
 
     private func redraw() {
+        let active = hovered ? hover : fill
+        let key = DockColorKey(active, in: effectiveAppearance)
+        if wantsLayer, let key, appliedBackgroundKey == key { return }
         wantsLayer = true
         layer?.cornerRadius = 7
         layer?.cornerCurve = .continuous
-        layer?.backgroundColor = (hovered ? hover : fill).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = active.cgColor
+        }
+        appliedBackgroundKey = key
+        onRedraw?()
     }
 }
