@@ -1130,6 +1130,10 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
       document.removeEventListener("paste", paste);
     };
   }, [attach, showDrop, refused]);
+  /// The chips a send waits for: ones still reading, streaming to the session's machine, or whose
+  /// upload failed (retried on its own until made or removed by its x). A prompt never goes without a
+  /// file the person added (Leo, 2026-11-01: "oh i guess mp4 couldnt get sent").
+  /// A refused file (no images here, undecodable) holds none: retrying could never help.
   let shown: PendingAttachment[];
   let loading = 0;
   if (pending.length === 0) {
