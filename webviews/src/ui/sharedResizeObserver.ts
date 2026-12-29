@@ -59,20 +59,41 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
     observingTarget: null,
   };
   hub.observer = new ctor((entries?: ResizeObserverEntry[]) => {
-    const singleCalls: Array<{
-      set: Set<ListenerRecord>;
-      rec: Extract<ListenerRecord, { kind: "single" }>;
-      entry: ResizeObserverEntry | undefined;
-    }> = [];
-    const seenSingle = new Set<ElementResizeListener>();
-    const batchEntries = new Map<BatchResizeListener, ResizeObserverEntry[]>();
+    let firstSingleSet: Set<ListenerRecord> | undefined;
+    let firstSingleRec: Extract<ListenerRecord, { kind: "single" }> | undefined;
+    let firstSingleEntry: ResizeObserverEntry | undefined;
+    let singleCalls:
+      | Array<{
+          set: Set<ListenerRecord>;
+          rec: Extract<ListenerRecord, { kind: "single" }>;
+          entry: ResizeObserverEntry | undefined;
+        }>
+      | undefined;
+    let seenSingle: Set<ElementResizeListener> | undefined;
+    let batchEntries: Map<BatchResizeListener, ResizeObserverEntry[]> | undefined;
 
     const recordOne = (set: Set<ListenerRecord>, rec: ListenerRecord, entry: ResizeObserverEntry | undefined) => {
       if (rec.kind === "single") {
+        if (firstSingleRec === undefined) {
+          firstSingleSet = set;
+          firstSingleRec = rec;
+          firstSingleEntry = entry;
+          return;
+        }
+        if (seenSingle === undefined) {
+          if (rec.fn === firstSingleRec.fn) return;
+          seenSingle = new Set([firstSingleRec.fn, rec.fn]);
+          singleCalls = [
+            { set: firstSingleSet!, rec: firstSingleRec, entry: firstSingleEntry },
+            { set, rec, entry },
+          ];
+          return;
+        }
         if (seenSingle.has(rec.fn)) return;
         seenSingle.add(rec.fn);
-        singleCalls.push({ set, rec, entry });
+        singleCalls!.push({ set, rec, entry });
       } else {
+        batchEntries ??= new Map();
         let list = batchEntries.get(rec.fn);
         if (!list) {
           list = [];
@@ -82,13 +103,10 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
       }
     };
 
+    // During collection no user callback executes, so `set` and `byTarget` cannot mutate.
     const collect = (set: Set<ListenerRecord> | undefined, entry: ResizeObserverEntry | undefined) => {
       if (!set || set.size === 0) return;
-      if (set.size === 1) {
-        recordOne(set, set.values().next().value!, entry);
-        return;
-      }
-      for (const rec of Array.from(set)) recordOne(set, rec, entry);
+      for (const rec of set) recordOne(set, rec, entry);
     };
 
     if (!entries || entries.length === 0) {
@@ -96,9 +114,22 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
         deliveredTargets.add(hub.observingTarget);
         collect(byTarget.get(hub.observingTarget), undefined);
       } else {
-        for (const [target, set] of Array.from(byTarget.entries())) {
+        for (const [target, set] of byTarget) {
           deliveredTargets.add(target);
           collect(set, undefined);
+        }
+      }
+    } else if (entries.length === 1) {
+      const entry = entries[0];
+      if (entry) {
+        if (entry.target) {
+          deliveredTargets.add(entry.target);
+          collect(byTarget.get(entry.target), entry);
+        } else {
+          for (const [target, set] of byTarget) {
+            deliveredTargets.add(target);
+            collect(set, entry);
+          }
         }
       }
     } else {
@@ -120,7 +151,7 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
         collect(byTarget.get(target), entry);
       }
       if (hasUntargeted) {
-        for (const [target, set] of Array.from(byTarget.entries())) {
+        for (const [target, set] of byTarget) {
           deliveredTargets.add(target);
           collect(set, untargetedEntry);
         }
@@ -129,15 +160,33 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
 
     let firstError: unknown;
     let hasError = false;
-    const writes: Array<[ElementResizeListener | BatchResizeListener, () => void]> = [];
+    let writes: Array<[ElementResizeListener | BatchResizeListener, () => void]> | undefined;
 
     // Phase 1: run all listener reads before applying any deferred DOM writes.
-    for (let i = 0; i < singleCalls.length; i += 1) {
-      const { set, rec, entry } = singleCalls[i]!;
-      if (!set.has(rec)) continue;
+    if (singleCalls !== undefined) {
+      for (let i = 0; i < singleCalls.length; i += 1) {
+        const { set, rec, entry } = singleCalls[i]!;
+        if (!set.has(rec)) continue;
+        try {
+          const write = rec.fn(entry);
+          if (typeof write === "function") {
+            writes ??= [];
+            writes.push([rec.fn, write]);
+          }
+        } catch (error) {
+          if (!hasError) {
+            firstError = error;
+            hasError = true;
+          }
+        }
+      }
+    } else if (firstSingleRec !== undefined && firstSingleSet!.has(firstSingleRec)) {
       try {
-        const write = rec.fn(entry);
-        if (typeof write === "function") writes.push([rec.fn, write]);
+        const write = firstSingleRec.fn(firstSingleEntry);
+        if (typeof write === "function") {
+          writes ??= [];
+          writes.push([firstSingleRec.fn, write]);
+        }
       } catch (error) {
         if (!hasError) {
           firstError = error;
@@ -146,29 +195,36 @@ function getHub(ctor: typeof ResizeObserver): ResizeHub {
       }
     }
 
-    for (const [fn, matched] of batchEntries) {
-      if (!liveCounts.has(fn)) continue;
-      try {
-        const write = fn(matched);
-        if (typeof write === "function") writes.push([fn, write]);
-      } catch (error) {
-        if (!hasError) {
-          firstError = error;
-          hasError = true;
+    if (batchEntries !== undefined) {
+      for (const [fn, matched] of batchEntries) {
+        if (!liveCounts.has(fn)) continue;
+        try {
+          const write = fn(matched);
+          if (typeof write === "function") {
+            writes ??= [];
+            writes.push([fn, write]);
+          }
+        } catch (error) {
+          if (!hasError) {
+            firstError = error;
+            hasError = true;
+          }
         }
       }
     }
 
     // Phase 2: apply all deferred DOM writes in one batch after reads complete.
-    for (let i = 0; i < writes.length; i += 1) {
-      const [owner, write] = writes[i]!;
-      if (!liveCounts.has(owner)) continue;
-      try {
-        write();
-      } catch (error) {
-        if (!hasError) {
-          firstError = error;
-          hasError = true;
+    if (writes !== undefined) {
+      for (let i = 0; i < writes.length; i += 1) {
+        const [owner, write] = writes[i]!;
+        if (!liveCounts.has(owner)) continue;
+        try {
+          write();
+        } catch (error) {
+          if (!hasError) {
+            firstError = error;
+            hasError = true;
+          }
         }
       }
     }

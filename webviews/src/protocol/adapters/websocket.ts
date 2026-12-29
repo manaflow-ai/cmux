@@ -5,6 +5,7 @@
 
 import { ProtocolError, ProtocolErrorCode } from "../errors";
 import { BaseTransport, toUint8Array, type TransportMessage } from "../transport";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /** The subset of the DOM WebSocket the adapter uses, so tests can pass a fake. */
 export interface WebSocketLike {
@@ -130,19 +131,54 @@ export function connectWebSocket(options: WebSocketConnectOptions): Promise<WebS
   const awaitAck = options.authAck === "ok";
   return new Promise<WebSocketTransport>((resolve, reject) => {
     let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
     const settle = (error: ProtocolError | null) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      unsubscribe();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       if (error) reject(error);
       else resolve(transport);
     };
     const socket = create(options.url);
     const transport = new WebSocketTransport(socket, awaitAck, (error) => settle(error));
-    const timer = setTimeout(() => {
+    const timeoutMs = options.timeoutMs ?? 5000;
+    const start = Date.now();
+    const fireTimeout = () => {
+      if (settled) return;
       transport.close();
       settle(new ProtocolError(ProtocolErrorCode.closed, "websocket connect timed out", { retryable: true }));
-    }, options.timeoutMs ?? 5000);
+    };
+    const arm = (now = Date.now(), initial = false) => {
+      if (settled || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, timeoutMs - Math.max(0, now - start));
+      if (remaining === 0 && !initial) {
+        fireTimeout();
+        return;
+      }
+      // timeout: bound protocol websocket connect handshake while visible (hibernates while hidden).
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!settled && !isPageHidden()) fireTimeout();
+      }, remaining);
+    };
+    arm(start, true);
+    if (!settled) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
     socket.addEventListener("open", () => {
       socket.send(JSON.stringify({ t: "auth", token: options.token }));
       if (!awaitAck) settle(null);

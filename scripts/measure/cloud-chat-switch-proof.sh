@@ -10,6 +10,8 @@
 #     --script scripts/measure/cloud-chat-switch-proof.sh --ref <sha> [--arg=build=VERSION | --arg=dmg=URL] \
 #     --artifact .build/cloud-chat-switch-proof/report.tgz --timeout 3600
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-chat-switch-proof"
@@ -51,18 +53,18 @@ cleanup() {
   [[ -n "${app:-}" ]] && { python3 "$root/scripts/measure/cloud-mvp-nightly-readback.py" keychain-end --app "$app" \
     --config "${config:-$work}" --out "$out" || echo "CMR keychain: the copy's keychain was not put back" >&2; }
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "CMR FAIL rig: download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "CCSP" || { echo "CMR FAIL rig: download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud switch" --neutral-shell >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"

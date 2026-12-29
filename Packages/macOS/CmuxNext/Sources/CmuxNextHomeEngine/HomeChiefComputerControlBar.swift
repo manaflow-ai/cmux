@@ -11,7 +11,7 @@ import CmuxNextHomeModel
 /// the status at its leading edge and the button at its trailing edge (Lawrence's reference, 2026-11-04).
 @MainActor
 public final class HomeChiefComputerControlBar: NSStackView {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
@@ -26,7 +26,7 @@ public final class HomeChiefComputerControlBar: NSStackView {
         }
     }
 
-    private struct AppliedFillKey: Equatable {
+    struct AppliedFillKey: Equatable {
         let fill: ColorKey
         let border: ColorKey
         let borderWidth: CGFloat
@@ -98,8 +98,18 @@ public final class HomeChiefComputerControlBar: NSStackView {
     /// A Take Over or Give Back on its way.
     private var busy: Task<Void, Never>?
     private var token: AnyObject?
-    private var appliedFillKey: AppliedFillKey?
+    struct RedrawInputKey: Equatable {
+        let hasSource: Bool
+        let state: HomeChiefComputerControlState?
+        let chief: String
+        let failed: Bool
+        let isBusy: Bool
+        let language: String?
+        let takeOverTitle: String
+    }
+    private(set) var appliedFillKey: AppliedFillKey?
     private var appliedRedrawKey: AppliedRedrawKey?
+    private(set) var appliedRedrawInputKey: RedrawInputKey?
     var onApplyFill: (@MainActor () -> Void)?
     var onRedrawControls: (@MainActor () -> Void)?
 
@@ -152,9 +162,11 @@ public final class HomeChiefComputerControlBar: NSStackView {
             let key = AppliedFillKey(fill: ColorKey(fill), border: ColorKey(border), borderWidth: borderWidth)
             guard appliedFillKey != key else { return }
             appliedFillKey = key
-            layer?.backgroundColor = fill.cgColor
-            layer?.borderColor = border.cgColor
-            layer?.borderWidth = borderWidth
+            let bg = fill.cgColor
+            let bc = border.cgColor
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
             onApplyFill?()
         }
     }
@@ -185,8 +197,15 @@ public final class HomeChiefComputerControlBar: NSStackView {
 
     /// Shows the source's lease (a new name too).
     func redraw() {
-        let chiefName = chief()
-        let line = source == nil ? nil : Self.line(state, chief: chiefName)
+        let hasSource = source != nil
+        let currentState = hasSource ? state : nil
+        let chiefName = hasSource ? chief() : ""
+        let inputKey = RedrawInputKey(hasSource: hasSource, state: currentState, chief: chiefName,
+                                      failed: failed, isBusy: busy != nil, language: DesignSettings.shared.appLanguage,
+                                      takeOverTitle: HomeEngineStrings.computerTakeOver)
+        guard appliedRedrawInputKey != inputKey else { return }
+        appliedRedrawInputKey = inputKey
+        let line = hasSource ? Self.line(currentState, chief: chiefName) : nil
         shown = line
         let hidden = line == nil
         if isHidden != hidden { isHidden = hidden }
@@ -208,11 +227,12 @@ public final class HomeChiefComputerControlBar: NSStackView {
         )
         guard appliedRedrawKey != key else { return }
         appliedRedrawKey = key
-        status.stringValue = statusText
-        status.ink = failed ? .danger : .primary
-        button.isPrimary = isPrimary
-        button.title = buttonTitle
-        button.isEnabled = isEnabled
+        if status.stringValue != statusText { status.stringValue = statusText }
+        let nextInk: ThemeInk = failed ? .danger : .primary
+        if status.ink != nextInk { status.ink = nextInk }
+        if button.isPrimary != isPrimary { button.isPrimary = isPrimary }
+        if button.title != buttonTitle { button.title = buttonTitle }
+        if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
         onRedrawControls?()
     }
 

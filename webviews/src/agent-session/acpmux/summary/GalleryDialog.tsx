@@ -33,6 +33,18 @@ export function GalleryDialog({
   const t = useT();
   const close = useRef<HTMLButtonElement>(null);
   const items = useMemo(() => chatGallery(rows), [rows]);
+  const filterCounts = useMemo(() => {
+    let image = 0;
+    let tool = 0;
+    let render = 0;
+    for (let i = 0; i < items.length; i += 1) {
+      const kind = items[i]!.kind;
+      if (kind === "image") image += 1;
+      else if (kind === "tool") tool += 1;
+      else render += 1;
+    }
+    return { all: items.length, image, tool, render };
+  }, [items]);
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const shown = galleryItems(items, filter);
   // Below the pane's tab row, as the image viewer (header/tabRow.ts belowTabRowStyle).
@@ -52,18 +64,19 @@ export function GalleryDialog({
       <div className="acpmux-image-viewer-bar">
         <span className="acpmux-image-viewer-title">{t("gallery.title")}</span>
         <span className="acpmux-chat-gallery-filters">
-          {FILTERS.filter((kind) => kind !== "tool" || items.some((item) => item.kind === "tool")).map((kind) => (
-            <button
-              key={kind}
-              type="button"
-              className="acpmux-chat-gallery-filter"
-              aria-pressed={filter === kind}
-              onClick={() => setFilter(kind)}
-            >
-              {t(FILTER_LABEL[kind])}{" "}
-              <span className="acpmux-chat-gallery-count">{galleryItems(items, kind).length}</span>
-            </button>
-          ))}
+          {FILTERS.map((kind) =>
+            kind === "tool" && filterCounts.tool === 0 ? null : (
+              <button
+                key={kind}
+                type="button"
+                className="acpmux-chat-gallery-filter"
+                aria-pressed={filter === kind}
+                onClick={() => setFilter(kind)}
+              >
+                {t(FILTER_LABEL[kind])} <span className="acpmux-chat-gallery-count">{filterCounts[kind]}</span>
+              </button>
+            ),
+          )}
         </span>
         <button
           type="button"

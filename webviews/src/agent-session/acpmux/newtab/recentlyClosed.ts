@@ -15,31 +15,47 @@ export type ClosedItem = {
   available: boolean;
 };
 
-const KINDS: readonly ClosedItem["kind"][] = ["terminal", "browser", "agent", "screen", "workspace"];
-let items: ClosedItem[] = [];
+const EMPTY_ITEMS: ClosedItem[] = [];
+let items: ClosedItem[] = EMPTY_ITEMS;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function isClosedKind(value: unknown): value is ClosedItem["kind"] {
+  return (
+    value === "terminal" || value === "browser" || value === "agent" || value === "screen" || value === "workspace"
+  );
+}
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// Replaces the list from a host push; anything malformed is dropped.
 export function setRecentlyClosed(value: unknown): void {
-  items = Array.isArray(value)
-    ? value.flatMap((entry): ClosedItem[] => {
-        const item = entry as Partial<ClosedItem> | null;
-        if (!item || typeof item.id !== "string" || typeof item.title !== "string") return [];
-        if (!KINDS.includes(item.kind as ClosedItem["kind"])) return [];
-        return [
-          {
-            id: item.id,
-            kind: item.kind as ClosedItem["kind"],
-            title: item.title,
-            closedAt: typeof item.closedAt === "number" ? item.closedAt : 0,
-            available: item.available !== false,
-            ...(typeof item.detail === "string" && item.detail ? { detail: item.detail } : {}),
-            ...(typeof item.icon === "string" && item.icon ? { icon: item.icon } : {}),
-          },
-        ];
-      })
-    : [];
-  for (const listener of listeners) listener();
+  if (!Array.isArray(value) || value.length === 0) {
+    items = EMPTY_ITEMS;
+  } else {
+    const out: ClosedItem[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i] as Partial<ClosedItem> | null;
+      if (!item || typeof item.id !== "string" || typeof item.title !== "string" || !isClosedKind(item.kind)) continue;
+      const next: ClosedItem = {
+        id: item.id,
+        kind: item.kind,
+        title: item.title,
+        closedAt: typeof item.closedAt === "number" ? item.closedAt : 0,
+        available: item.available !== false,
+      };
+      if (typeof item.detail === "string" && item.detail) next.detail = item.detail;
+      if (typeof item.icon === "string" && item.icon) next.icon = item.icon;
+      out.push(next);
+    }
+    items = out.length > 0 ? out : EMPTY_ITEMS;
+  }
+  notifyListeners();
 }
 
 export function recentlyClosed(): ClosedItem[] {
@@ -48,7 +64,10 @@ export function recentlyClosed(): ClosedItem[] {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 export function useRecentlyClosed(): ClosedItem[] {

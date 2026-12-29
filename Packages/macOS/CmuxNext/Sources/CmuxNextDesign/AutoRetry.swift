@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import AppKit
 public import CmuxNextDesignTokens
 public import CmuxNextWakeups

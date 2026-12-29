@@ -16,6 +16,16 @@ export const MAX_PLACES = 4096;
 let places = new Map<string, CmuxLinkPlace>();
 let version = 0;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 function text(value: unknown): string {
   if (typeof value !== "string") return "";
@@ -96,7 +106,7 @@ export function parseLinkPlaces(value: unknown): Map<string, CmuxLinkPlace> {
 export function setLinkPlaces(value: unknown): void {
   places = parseLinkPlaces(value);
   version += 1;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Takes the renamed places of a `linkPlacesChanged` push: each place the list holds gets its new
@@ -177,7 +187,7 @@ export function updateLinkPlaces(value: unknown): void {
   }
   if (!changed) return;
   version += 1;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const samePlace = (a: CmuxLinkPlace, b: CmuxLinkPlace) =>
@@ -195,5 +205,9 @@ export function linkPlacesVersion(): number {
 
 export function subscribeLinkPlaces(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
