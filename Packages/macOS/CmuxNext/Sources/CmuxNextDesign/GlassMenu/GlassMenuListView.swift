@@ -38,22 +38,11 @@ final class GlassMenuListView: NSView {
     /// A one-line row's height: the look's, else the menu row token.
     private var rowHeight: CGFloat { look.rowHeight ?? GlassMenuMaterial.rowHeight }
     struct RowHeightsKey: Equatable {
-        let loadGeneration: Int
-        let rowHeight: CGFloat
-        let separatorHeight: CGFloat
-        let scale: CGFloat
+        let loadGeneration: Int; let rowHeight: CGFloat; let separatorHeight: CGFloat; let scale: CGFloat
     }
-
     struct LayoutKey: Equatable {
-        let width: CGFloat
-        let height: CGFloat
-        let hInset: CGFloat
-        let vPad: CGFloat
-        let sepHeight: CGFloat
-        let rowHeight: CGFloat
-        let isBrowserMore: Bool
-        let loadGeneration: Int
-        let scale: CGFloat
+        let width: CGFloat; let height: CGFloat; let hInset: CGFloat; let vPad: CGFloat
+        let sepHeight: CGFloat; let rowHeight: CGFloat; let isBrowserMore: Bool; let loadGeneration: Int; let scale: CGFloat
     }
 
     private var rows: [GlassMenuRow] = []
@@ -248,11 +237,7 @@ final class GlassMenuListView: NSView {
         var heights: [CGFloat] = []
         heights.reserveCapacity(views.count)
         for view in views {
-            if view is GlassMenuSeparatorView {
-                heights.append(sepHeight)
-            } else {
-                heights.append(max(view.fittingSize.height, rowHeight))
-            }
+            heights.append(view is GlassMenuSeparatorView ? sepHeight : max(view.fittingSize.height, rowHeight))
         }
         cachedRowHeights = (key, heights)
         return heights
@@ -295,17 +280,9 @@ final class GlassMenuListView: NSView {
         let minRowHeight = rowHeight
         let isBrowserMore = chromeStyle == .browserMore
         let scale = window?.backingScaleFactor ?? 2
-        let key = LayoutKey(
-            width: bounds.width,
-            height: bounds.height,
-            hInset: hInset,
-            vPad: vPad,
-            sepHeight: sepHeight,
-            rowHeight: minRowHeight,
-            isBrowserMore: isBrowserMore,
-            loadGeneration: loadGeneration,
-            scale: scale
-        )
+        let key = LayoutKey(width: bounds.width, height: bounds.height, hInset: hInset, vPad: vPad,
+                            sepHeight: sepHeight, rowHeight: minRowHeight, isBrowserMore: isBrowserMore,
+                            loadGeneration: loadGeneration, scale: scale)
         guard cachedLayoutKey != key else { return }
         cachedLayoutKey = key
         let heights = resolvedRowHeights(rowHeight: minRowHeight, sepHeight: sepHeight, scale: scale)
@@ -353,14 +330,8 @@ final class GlassMenuListView: NSView {
     /// Reads every stepper row's value and buttons again (its owner's state changed).
     func refreshControls() {
         var refreshed = false
-        for case let stepper as GlassMenuStepperRowView in views {
-            stepper.refresh()
-            refreshed = true
-        }
-        if refreshed {
-            cachedRowHeights = nil
-            cachedLayoutKey = nil
-        }
+        for case let stepper as GlassMenuStepperRowView in views { stepper.refresh(); refreshed = true }
+        if refreshed { cachedRowHeights = nil; cachedLayoutKey = nil }
     }
 
     /// The stepper row at `index`, if that row is one.
