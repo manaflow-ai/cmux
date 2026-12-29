@@ -25,10 +25,10 @@ const MAX_SEARCH_TEXT: usize = 1024;
 /// the daemon refuses longer search text, and a prefix still narrows.
 fn search_text(text: &str) -> &str {
     let mut end = text.len().min(MAX_SEARCH_TEXT);
-    while !text.is_char_boundary(end) {
-        end -= 1;
+    while end > 0 && !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
     }
-    &text[..end]
+    text.get(..end).unwrap_or("")
 }
 
 /// Whether `url`'s host is `site` or one of its subdomains.
@@ -68,7 +68,7 @@ impl Gate {
             "history.entries.list",
             json!({"kinds": ["page"], "text": text, "limit": limit}),
         )?;
-        Ok(listed["entries"].as_array().cloned().unwrap_or_default())
+        Ok(listed.get("entries").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
     pub(super) fn history_op(&self, op: &str, args: &Value) -> Result<Value, String> {
@@ -104,13 +104,13 @@ impl Gate {
                         site.as_deref().is_none_or(|site| on_site(url, site))
                             && since.is_none_or(|since| at.is_some_and(|at| at >= since))
                     })
-                    .take(limit as usize)
+                    .take(usize::try_from(limit).unwrap_or(usize::MAX))
                     .map(|entry| {
                         json!({
-                            "id": entry["id"],
-                            "url": entry["url"],
-                            "title": entry["title"],
-                            "at": entry["at_ms"].as_str().and_then(|at| at.parse::<u64>().ok()),
+                            "id": entry.get("id").cloned().unwrap_or(Value::Null),
+                            "url": entry.get("url").cloned().unwrap_or(Value::Null),
+                            "title": entry.get("title").cloned().unwrap_or(Value::Null),
+                            "at": entry.get("at_ms").and_then(Value::as_str).and_then(|at| at.parse::<u64>().ok()),
                         })
                     })
                     .collect();
@@ -173,10 +173,11 @@ impl Gate {
                         Value::Null,
                     ),
                 };
-                let answer =
-                    json!({"removed": removal["removed"], "restoreId": removal["restore_id"]});
+                let removed = removal.get("removed").cloned().unwrap_or(Value::Null);
+                let restore_id = removal.get("restore_id").cloned().unwrap_or(Value::Null);
+                let answer = json!({"removed": removed, "restoreId": restore_id});
                 self.record_private_data(
-                    json!({"op": "history.delete", "site": site, "visits": removal["removed"], "restoreId": removal["restore_id"]}),
+                    json!({"op": "history.delete", "site": site, "visits": removed, "restoreId": restore_id}),
                     None,
                 );
                 Ok(answer)
@@ -185,11 +186,12 @@ impl Gate {
                 let id = text("restoreId")
                     .ok_or("history.restore: restoreId must be a history:<id> restore id")?;
                 let restored = self.history_call("history.restore", json!({"restore_id": id}))?;
+                let count = restored.get("restored").cloned().unwrap_or(Value::Null);
                 self.record_private_data(
-                    json!({"op": "history.restore", "site": null, "visits": restored["restored"], "restoreId": id}),
+                    json!({"op": "history.restore", "site": null, "visits": count, "restoreId": id}),
                     None,
                 );
-                Ok(json!({"restored": restored["restored"]}))
+                Ok(json!({"restored": count}))
             }
             other => Err(format!("history: unknown operation {other:?}")),
         }

@@ -4,7 +4,6 @@
 use super::driver::Inner;
 use crate::protocol::{DriverError, timeout_of};
 use serde_json::{Value, json};
-use std::time::Instant;
 
 /// Paper sizes in inches (Playwright's `format` names).
 const FORMATS: &[(&str, f64, f64)] = &[
@@ -89,7 +88,12 @@ pub(super) fn print_args(params: &Value) -> Result<Value, DriverError> {
         ("left", "marginLeft"),
     ] {
         let value = margin.get(side).unwrap_or(&null);
-        args[key] = json!(inches(value, &format!("margin.{side}"))?.unwrap_or(0.0));
+        if let Some(map) = args.as_object_mut() {
+            map.insert(
+                key.to_owned(),
+                json!(inches(value, &format!("margin.{side}"))?.unwrap_or(0.0)),
+            );
+        }
     }
     Ok(args)
 }
@@ -97,13 +101,15 @@ pub(super) fn print_args(params: &Value) -> Result<Value, DriverError> {
 impl Inner {
     pub(super) fn pdf(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let args = print_args(params)?;
         // Printing changes the page's media while it runs: one capture of
         // the tab at a time (`capture.rs`).
         let _turn = self.capture_turn(&session.target_id, deadline)?;
         let printed = self.send_until(&session, "Page.printToPDF", args, deadline)?;
-        let data = printed["data"]
+        let data = printed
+            .get("data")
+            .unwrap_or(&Value::Null)
             .as_str()
             .ok_or_else(|| DriverError::invalid("Page.printToPDF returned no data"))?;
         Ok(json!({"base64": data}))

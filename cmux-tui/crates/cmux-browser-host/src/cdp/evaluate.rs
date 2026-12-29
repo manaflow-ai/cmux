@@ -108,7 +108,8 @@ impl Inner {
         // focus probe before the first typed input on every new document,
         // 500 ms each.
         let host = world == World::Host;
-        let grace = if host { Instant::now() } else { Instant::now() + CONTEXT_GRACE };
+        let grace =
+            if host { Instant::now() } else { crate::protocol::deadline_after(CONTEXT_GRACE) };
         let grace = grace.min(deadline);
         let known = self.wait_for(&session.target_id, grace, "the frame's script context", |tab| {
             tab.contexts
@@ -192,7 +193,7 @@ impl Inner {
             json!({"expression": AGENT_CURRENT, "contextId": context.id, "returnByValue": true}),
             deadline,
         )?;
-        if probe["result"]["value"].as_bool() != Some(true) {
+        if probe.get("result").and_then(|r| r.get("value")).and_then(Value::as_bool) != Some(true) {
             let installed = self.send_on(
                 &context.session,
                 "Runtime.evaluate",
@@ -232,14 +233,17 @@ impl Inner {
         if let Some(details) = resolved.get("exceptionDetails") {
             return Err(evaluation_error(details));
         }
-        resolved["result"].get("objectId").and_then(Value::as_str).map(str::to_owned).ok_or_else(
-            || {
+        resolved
+            .get("result")
+            .and_then(|r| r.get("objectId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
                 DriverError::new(
                     ErrorCode::Stale,
                     format!("Element handle {handle} is no longer attached"),
                 )
-            },
-        )
+            })
     }
 
     /// A script's value, parsed (internal callers read fields of it).
@@ -252,7 +256,7 @@ impl Inner {
     /// A script's value as the JSON text Chromium sent.
     pub(super) fn evaluate_raw(&self, params: &Value) -> Result<Box<RawValue>, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let frame_id = self.frame_or_main(&session, params)?;
         let world = World::parse(params.get("world").and_then(Value::as_str)).ok_or_else(|| {
             DriverError::invalid("world: expected \"agent\", \"page\" or \"host\"")
@@ -383,18 +387,32 @@ impl Inner {
                 json!({"objectId": object}),
                 deadline,
             )?;
-            let backend = node["node"]["backendNodeId"].as_i64().ok_or_else(|| {
-                DriverError::new(ErrorCode::Stale, format!("Element handle {handle} is detached"))
-            })?;
+            let backend = node
+                .get("node")
+                .and_then(|n| n.get("backendNodeId"))
+                .and_then(Value::as_i64)
+                .ok_or_else(|| {
+                    DriverError::new(
+                        ErrorCode::Stale,
+                        format!("Element handle {handle} is detached"),
+                    )
+                })?;
             let moved = self.send_on(
                 &page.session,
                 "DOM.resolveNode",
                 json!({"backendNodeId": backend, "executionContextId": page.id, "objectGroup": group}),
                 deadline,
             )?;
-            let object_id = moved["object"]["objectId"].as_str().ok_or_else(|| {
-                DriverError::new(ErrorCode::Stale, format!("Element handle {handle} is detached"))
-            })?;
+            let object_id = moved
+                .get("object")
+                .and_then(|o| o.get("objectId"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    DriverError::new(
+                        ErrorCode::Stale,
+                        format!("Element handle {handle} is detached"),
+                    )
+                })?;
             objects.push(object_id.to_owned());
         }
         Ok(objects)
@@ -412,7 +430,11 @@ impl Inner {
     /// The tab's whole frame tree: the main session's tree with every
     /// out-of-process frame's tree grafted under its parent frame.
     fn frame_tree(&self, session: &Session) -> Result<Value, DriverError> {
-        let mut tree = self.send(session, "Page.getFrameTree", json!({}))?["frameTree"].clone();
+        let mut tree = self
+            .send(session, "Page.getFrameTree", json!({}))?
+            .get("frameTree")
+            .cloned()
+            .unwrap_or(Value::Null);
         let children: Vec<String> = self
             .lock()
             .tabs
@@ -427,14 +449,19 @@ impl Inner {
                 json!({}),
                 super::driver::INTERNAL_TIMEOUT,
             ) {
-                pending.push(reply["frameTree"].clone());
+                pending.push(reply.get("frameTree").cloned().unwrap_or(Value::Null));
             }
         }
         // Graft until no subtree finds its parent (nested out-of-process frames).
         loop {
             let before = pending.len();
             pending.retain(|subtree| {
-                let parent = subtree["frame"]["parentId"].as_str().unwrap_or("").to_owned();
+                let parent = subtree
+                    .get("frame")
+                    .and_then(|f| f.get("parentId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
                 !graft(&mut tree, &parent, subtree)
             });
             if pending.is_empty() || pending.len() == before {
@@ -447,20 +474,25 @@ impl Inner {
     pub(super) fn frames_list(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
         let tree = self.frame_tree(&session)?;
-        let main_origin = tree["frame"]["securityOrigin"].as_str().unwrap_or("").to_owned();
+        let main_origin = tree
+            .get("frame")
+            .and_then(|f| f.get("securityOrigin"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
         let mut out = Vec::new();
         let mut queue = std::collections::VecDeque::from([(tree, Value::Null)]);
         while let Some((node, parent)) = queue.pop_front() {
-            let frame = &node["frame"];
-            let frame_id = frame["id"].clone();
+            let frame = node.get("frame").unwrap_or(&Value::Null);
+            let frame_id = frame.get("id").cloned().unwrap_or(Value::Null);
             out.push(json!({
                 "frameId": frame_id,
                 "parentFrameId": parent,
                 "url": super::state::frame_url(frame),
                 "name": frame.get("name").and_then(Value::as_str).unwrap_or(""),
-                "crossOrigin": frame["securityOrigin"].as_str().unwrap_or("") != main_origin,
+                "crossOrigin": frame.get("securityOrigin").and_then(Value::as_str).unwrap_or("") != main_origin,
             }));
-            for child in node["childFrames"].as_array().into_iter().flatten() {
+            for child in node.get("childFrames").and_then(Value::as_array).into_iter().flatten() {
                 queue.push_back((child.clone(), frame_id.clone()));
             }
         }
@@ -481,7 +513,7 @@ impl Inner {
             self.send_on(&agent.session, "DOM.describeNode", json!({"objectId": object}), deadline)
         });
         self.release_handles(&agent.session, &group);
-        Ok(match node?["node"].get("frameId").and_then(Value::as_str) {
+        Ok(match node?.get("node").and_then(|n| n.get("frameId")).and_then(Value::as_str) {
             Some(child) => json!({"frameId": child}),
             None => Value::Null,
         })
@@ -495,7 +527,7 @@ impl Inner {
     /// Page and agent script cannot change what this reports.
     pub(super) fn focused_frame(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let mut frame_id = self.frame_or_main(&session, params)?;
         for _ in 0..MAX_FOCUS_HOPS {
             let context = self.context(&session, &frame_id, World::Host, deadline)?;
@@ -515,8 +547,8 @@ impl Inner {
                 if let Some(details) = reply.get("exceptionDetails") {
                     return Err(evaluation_error(details));
                 }
-                let result = &reply["result"];
-                if let Some(url) = result["value"].as_str() {
+                let result = reply.get("result").unwrap_or(&Value::Null);
+                if let Some(url) = result.get("value").and_then(Value::as_str) {
                     return Ok(Err(json!({"frameId": frame_id, "url": url})));
                 }
                 let Some(object) = result["objectId"].as_str() else {
@@ -528,7 +560,7 @@ impl Inner {
                     json!({"objectId": object}),
                     deadline,
                 )?;
-                Ok(match node["node"]["frameId"].as_str() {
+                Ok(match node.get("node").and_then(|n| n.get("frameId")).and_then(Value::as_str) {
                     Some(child) => Ok(child.to_owned()),
                     None => Err(Value::Null),
                 })
@@ -544,7 +576,7 @@ impl Inner {
 
     pub(super) fn content_frame(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let frame_id = self.frame_or_main(&session, params)?;
         let element = required_str(params, "element")?;
         self.content_frame_of(&session, &frame_id, element, deadline)
@@ -552,7 +584,7 @@ impl Inner {
 
     pub(super) fn content_frames(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let frame_id = self.frame_or_main(&session, params)?;
         let elements =
             params.get("elements").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -571,7 +603,7 @@ impl Inner {
     /// The owner `<iframe>`'s content box in its parent frame's coordinates.
     pub(super) fn owner_box(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let frame_id = required_str(params, "frameId")?;
         let tree = self.frame_tree(&session)?;
         let parent = parent_of(&tree, frame_id, None).ok_or_else(|| {
@@ -584,7 +616,7 @@ impl Inner {
             json!({"frameId": frame_id}),
             deadline,
         )?;
-        let backend = owner["backendNodeId"].as_i64().ok_or_else(|| {
+        let backend = owner.get("backendNodeId").and_then(Value::as_i64).ok_or_else(|| {
             DriverError::not_found(format!("Frame {frame_id} has no owner element"))
         })?;
         let page = self.context(&session, &parent, World::Page, deadline)?;
@@ -595,7 +627,10 @@ impl Inner {
             json!({"backendNodeId": backend, "executionContextId": page.id, "objectGroup": group}),
             deadline,
         )?;
-        let object_id = resolved["object"]["objectId"]
+        let object_id = resolved
+            .get("object")
+            .and_then(|o| o.get("objectId"))
+            .unwrap_or(&Value::Null)
             .as_str()
             .ok_or_else(|| {
                 DriverError::new(ErrorCode::Stale, "The frame's owner element is detached")
@@ -619,18 +654,21 @@ impl Inner {
         if let Some(details) = reply.get("exceptionDetails") {
             return Err(evaluation_error(details));
         }
-        Ok(reply["result"].get("value").cloned().unwrap_or(Value::Null))
+        Ok(reply.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
     }
 }
 
 /// Appends `subtree` to the children of `parent_id` inside `node`.
 fn graft(node: &mut Value, parent_id: &str, subtree: &Value) -> bool {
-    if node["frame"]["id"].as_str() == Some(parent_id) {
-        if !node["childFrames"].is_array() {
-            node["childFrames"] = json!([]);
+    if node.get("frame").and_then(|f| f.get("id")).and_then(Value::as_str) == Some(parent_id) {
+        if !node.get("childFrames").is_some_and(Value::is_array)
+            && let Some(map) = node.as_object_mut()
+        {
+            map.insert("childFrames".to_owned(), json!([]));
         }
+        let sub_id = subtree.get("frame").and_then(|f| f.get("id"));
         if let Some(children) = node.get_mut("childFrames").and_then(Value::as_array_mut) {
-            children.retain(|child| child["frame"]["id"] != subtree["frame"]["id"]);
+            children.retain(|child| child.get("frame").and_then(|f| f.get("id")) != sub_id);
             children.push(subtree.clone());
         }
         return true;
@@ -648,11 +686,12 @@ fn is_stale_context(error: &DriverError) -> bool {
 }
 
 fn parent_of(node: &Value, frame_id: &str, parent: Option<&str>) -> Option<String> {
-    if node["frame"]["id"].as_str() == Some(frame_id) {
+    let id = node.get("frame").and_then(|f| f.get("id")).and_then(Value::as_str);
+    if id == Some(frame_id) {
         return parent.map(str::to_owned);
     }
-    let id = node["frame"]["id"].as_str();
-    node["childFrames"]
+    node.get("childFrames")
+        .unwrap_or(&Value::Null)
         .as_array()
         .into_iter()
         .flatten()

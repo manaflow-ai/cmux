@@ -162,7 +162,7 @@ impl CdpConnection {
             .into_iter()
             .map(|(method, params)| self.send(session_id, method, params))
             .collect();
-        let deadline = std::time::Instant::now() + timeout;
+        let deadline = crate::protocol::deadline_after(timeout);
         sent.into_iter()
             .map(|pending| {
                 let pending = pending?;

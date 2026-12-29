@@ -56,12 +56,12 @@ pub fn virtual_key_code(code: &str, key: &str) -> i64 {
         && let Ok(n) = digit.parse::<i64>()
         && (0..=9).contains(&n)
     {
-        return 48 + n;
+        return 48i64.saturating_add(n);
     }
     if let Some(n) = code.strip_prefix('F').and_then(|n| n.parse::<i64>().ok())
         && (1..=24).contains(&n)
     {
-        return 111 + n;
+        return 111i64.saturating_add(n);
     }
     match code {
         "Backspace" => 8,

@@ -15,7 +15,7 @@ const TOUCH_PROBE_WAIT: Duration = Duration::from_secs(2);
 impl Inner {
     pub(super) fn mouse(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let kind = required_str(params, "type")?;
         let modifiers = modifier_bits(params)?;
         let (button, bit) = mouse_button(params.get("button").and_then(Value::as_str))?;
@@ -128,7 +128,9 @@ impl Inner {
                 wait,
             )
             .ok()
-            .and_then(|reply| reply["result"]["value"].as_i64())
+            .and_then(|reply| {
+                reply.get("result").and_then(|r| r.get("value")).and_then(Value::as_i64)
+            })
             .is_some_and(|points| points > 0)
     }
 
@@ -161,7 +163,7 @@ impl Inner {
 
     pub(super) fn key(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let kind = required_str(params, "type")?;
         let key = required_str(params, "key")?;
         let code = params.get("code").and_then(Value::as_str).unwrap_or("");
@@ -241,7 +243,7 @@ impl Inner {
             return Ok(());
         }
         let session = self.session(&json!({"targetId": target_id}))?;
-        let deadline = Instant::now() + super::driver::INTERNAL_TIMEOUT;
+        let deadline = crate::protocol::deadline_after(super::driver::INTERNAL_TIMEOUT);
         let (x, y) = self.input_point((x, y));
         let modifier = |key: &str| match key {
             "Alt" => 1,
@@ -251,8 +253,12 @@ impl Inner {
             _ => 0,
         };
         for (i, (key, code, location)) in keys.iter().enumerate().rev() {
-            let modifiers: i64 =
-                keys[..i].iter().map(|held| modifier(&held.0)).fold(0, |a, b| a | b);
+            let modifiers: i64 = keys
+                .get(..i)
+                .unwrap_or_default()
+                .iter()
+                .map(|held| modifier(&held.0))
+                .fold(0, |a, b| a | b);
             let vk = virtual_key_code(code, key);
             let event = json!({
                 "type": "keyUp", "key": key, "code": code, "modifiers": modifiers,
@@ -291,7 +297,7 @@ impl Inner {
             &session,
             "Input.insertText",
             json!({"text": text}),
-            Instant::now() + timeout_of(params),
+            crate::protocol::deadline_after(timeout_of(params)),
         )?;
         Ok(Value::Null)
     }

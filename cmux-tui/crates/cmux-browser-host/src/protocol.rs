@@ -155,9 +155,40 @@ pub fn timeout_of(params: &Value) -> Duration {
     match params.get("timeoutMs").and_then(Value::as_f64).filter(|ms| ms.is_finite() && *ms >= 0.0)
     {
         Some(0.0) => NO_TIMEOUT,
-        Some(ms) => Duration::from_millis(ms as u64).min(NO_TIMEOUT),
+        Some(ms) => Duration::from_millis(f64_to_u64_trunc(ms, u64::MAX)).min(NO_TIMEOUT),
         None => DEFAULT_TIMEOUT,
     }
+}
+
+/// Truncates a finite, non-negative `f64` to `u64`, clamped to `max`, without
+/// an unchecked float-to-integer `as` cast.
+pub(crate) fn f64_to_u64_trunc(v: f64, max: u64) -> u64 {
+    if !v.is_finite() || v < 1.0 {
+        return 0;
+    }
+    let bits = v.to_bits();
+    let exp = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0).saturating_sub(1023);
+    if exp < 0 {
+        return 0;
+    }
+    if exp >= 64 {
+        return max;
+    }
+    let mantissa = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
+    let raw = if exp >= 52 {
+        let shift = u32::try_from(exp.saturating_sub(52)).unwrap_or(0);
+        mantissa.checked_shl(shift).unwrap_or(u64::MAX)
+    } else {
+        let shift = u32::try_from(52i32.saturating_sub(exp)).unwrap_or(0);
+        mantissa >> shift
+    };
+    raw.min(max)
+}
+
+/// `Instant::now() + duration` saturating safely if the platform clock overflows.
+pub(crate) fn deadline_after(duration: Duration) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    now.checked_add(duration).unwrap_or(now)
 }
 
 /// A required string parameter.

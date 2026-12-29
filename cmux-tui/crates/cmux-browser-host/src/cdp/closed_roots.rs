@@ -107,7 +107,7 @@ impl SessionRoots {
         if !self.dom_on {
             return false;
         }
-        self.events_since_read += 1;
+        self.events_since_read = self.events_since_read.saturating_add(1);
         let idle = self
             .last_read
             .is_none_or(|read| now.saturating_duration_since(read) > DOM_IDLE_AFTER_READ);
@@ -180,7 +180,7 @@ impl Inner {
         world: World,
     ) -> Result<(), DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + crate::protocol::timeout_of(params);
+        let deadline = crate::protocol::deadline_after(crate::protocol::timeout_of(params));
         let frame_id = self.frame_or_main(&session, params)?;
         self.sync_closed_roots(&session, &frame_id, world, deadline)
     }
@@ -272,7 +272,7 @@ impl Inner {
                     entry.last_count = count.map(|(nodes, _)| nodes).or(entry.last_count);
                 }
                 if count.is_some_and(|(_, none)| none) {
-                    tab.closed_root_stats.skips += 1;
+                    tab.closed_root_stats.skips = tab.closed_root_stats.skips.saturating_add(1);
                     tab.closed_root_stats.skip_ms += ms;
                     // Not fresh: without getDocument no node events come,
                     // so the next sync counts again.
@@ -288,14 +288,14 @@ impl Inner {
         let document =
             self.send_on(cdp, "DOM.getDocument", json!({"depth": -1, "pierce": true}), deadline)?;
         let mut by_frame = HashMap::new();
-        collect(&document["root"], &root_frame, &mut by_frame);
+        collect(document.get("root").unwrap_or(&Value::Null), &root_frame, &mut by_frame);
         let roots: usize = by_frame.values().map(Vec::len).sum();
         let mut state = self.lock();
         if let Some(tab) = state.tabs.get_mut(&session.target_id) {
             let stats = &mut tab.closed_root_stats;
-            stats.walks += 1;
+            stats.walks = stats.walks.saturating_add(1);
             stats.walk_ms += started.elapsed().as_secs_f64() * 1000.0;
-            stats.roots += roots as u64;
+            stats.roots = stats.roots.saturating_add(roots as u64);
             if let Some(entry) = tab.closed_roots.get_mut(cdp) {
                 entry.by_frame = by_frame;
                 entry.counted_ms = 0.0;
@@ -328,7 +328,7 @@ impl Inner {
                 deadline,
             )
             .ok()
-            .and_then(|reply| reply["result"]["value"].as_u64());
+            .and_then(|reply| reply.get("result").and_then(|r| r.get("value")).and_then(Value::as_u64));
         let reachable = reachable?;
         // performSearch needs the DOM domain (a walk turns it on too).
         if !dom_on {
@@ -342,11 +342,11 @@ impl Inner {
                 deadline,
             )
             .ok()?;
-        if let Some(id) = search["searchId"].as_str() {
+        if let Some(id) = search.get("searchId").and_then(Value::as_str) {
             let _ =
                 self.send_on(cdp, "DOM.discardSearchResults", json!({"searchId": id}), deadline);
         }
-        let nodes = search["resultCount"].as_u64()?;
+        let nodes = search.get("resultCount").and_then(Value::as_u64)?;
         Some((nodes, nodes == reachable))
     }
 
@@ -358,7 +358,7 @@ impl Inner {
         deadline: Instant,
     ) -> Result<(), DriverError> {
         let group = handle_group();
-        let mut arguments = Vec::with_capacity(pairs.len() * 2);
+        let mut arguments = Vec::with_capacity(pairs.len().saturating_mul(2));
         let mut resolved = Ok(());
         'pairs: for &(host, root) in pairs {
             let mut objects = Vec::with_capacity(2);
@@ -369,7 +369,7 @@ impl Inner {
                     json!({"backendNodeId": node, "executionContextId": context.id, "objectGroup": group}),
                     deadline,
                 ) {
-                    Ok(reply) => match reply["object"]["objectId"].as_str() {
+                    Ok(reply) => match reply.get("object").and_then(|o| o.get("objectId")).and_then(Value::as_str) {
                         Some(id) => objects.push(json!({"objectId": id})),
                         None => continue 'pairs,
                     },

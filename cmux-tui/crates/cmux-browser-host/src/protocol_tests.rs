@@ -41,3 +41,16 @@ fn timeout_defaults_and_reads_milliseconds() {
     assert_eq!(timeout_of(&json!({"timeoutMs": -1})), DEFAULT_TIMEOUT);
     assert_eq!(timeout_of(&json!({"timeoutMs": 0})), NO_TIMEOUT);
 }
+
+#[test]
+fn f64_to_u64_trunc_matches_checked_bounds() {
+    assert_eq!(f64_to_u64_trunc(0.0, u64::MAX), 0);
+    assert_eq!(f64_to_u64_trunc(0.99, u64::MAX), 0);
+    assert_eq!(f64_to_u64_trunc(-10.0, u64::MAX), 0);
+    assert_eq!(f64_to_u64_trunc(f64::NAN, u64::MAX), 0);
+    assert_eq!(f64_to_u64_trunc(f64::INFINITY, 500), 0);
+    assert_eq!(f64_to_u64_trunc(1.0, u64::MAX), 1);
+    assert_eq!(f64_to_u64_trunc(85.9, 100), 85);
+    assert_eq!(f64_to_u64_trunc(30_000.5, u64::MAX), 30_000);
+    assert_eq!(f64_to_u64_trunc(1e30, 12345), 12345);
+}

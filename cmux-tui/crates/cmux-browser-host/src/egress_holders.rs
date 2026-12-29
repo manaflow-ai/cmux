@@ -89,8 +89,9 @@ fn args_debug_ports<S: AsRef<str>>(args: &[S]) -> Option<DebugPorts> {
         }
         found = true;
         // A port flag may take its value as the next argument.
-        let value =
-            value.or_else(|| port_flag.then(|| args.get(at + 1).map(AsRef::as_ref)).flatten());
+        let value = value.or_else(|| {
+            port_flag.then(|| args.get(at.saturating_add(1)).map(AsRef::as_ref)).flatten()
+        });
         match value.map(value_port) {
             Some(Some(0)) => unknown = true,
             Some(Some(port)) => ports.push(port),
@@ -270,10 +271,10 @@ pub(crate) fn dir_is_chromium_family(path: &str) -> bool {
 pub(crate) fn parse_procargs2(data: &[u8]) -> Option<(Vec<String>, Vec<String>)> {
     let argc = i32::from_le_bytes(data.get(..4)?.try_into().ok()?);
     let argc = usize::try_from(argc).ok()?;
-    let rest = &data[4..];
+    let rest = data.get(4..)?;
     let path_end = rest.iter().position(|b| *b == 0)?;
-    let start = path_end + rest[path_end..].iter().position(|b| *b != 0)?;
-    let mut strings = rest[start..].split(|b| *b == 0);
+    let start = path_end.saturating_add(rest.get(path_end..)?.iter().position(|b| *b != 0)?);
+    let mut strings = rest.get(start..)?.split(|b| *b == 0);
     let args: Vec<String> =
         strings.by_ref().take(argc).map(|s| String::from_utf8_lossy(s).into_owned()).collect();
     if args.len() != argc {

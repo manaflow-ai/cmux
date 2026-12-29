@@ -32,7 +32,7 @@ impl Drop for IdleCall {
     fn drop(&mut self) {
         let mut state = self.0.lock();
         state.in_flight = state.in_flight.saturating_sub(1);
-        state.deadline = Instant::now() + self.0.timeout;
+        state.deadline = crate::protocol::deadline_after(self.0.timeout);
         self.0.wake.notify_all();
     }
 }
@@ -42,7 +42,7 @@ impl Idle {
         Arc::new(Idle {
             timeout,
             state: Mutex::new(State {
-                deadline: Instant::now() + timeout,
+                deadline: crate::protocol::deadline_after(timeout),
                 in_flight: 0,
                 done: false,
             }),
@@ -55,7 +55,8 @@ impl Idle {
     }
 
     pub(super) fn begin(self: &Arc<Self>) -> IdleCall {
-        self.lock().in_flight += 1;
+        let mut s = self.lock();
+        s.in_flight = s.in_flight.saturating_add(1);
         IdleCall(self.clone())
     }
 
@@ -88,7 +89,7 @@ impl Idle {
             if now >= state.deadline {
                 return true;
             }
-            let wait = state.deadline - now;
+            let wait = state.deadline.saturating_duration_since(now);
             state = self.wake.wait_timeout(state, wait).unwrap_or_else(PoisonError::into_inner).0;
         }
     }

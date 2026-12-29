@@ -91,7 +91,7 @@ impl FetchSlots {
 
     fn stop_waiting(&mut self, cell: u64) {
         if let Some(count) = self.waiting.get_mut(&cell) {
-            *count -= 1;
+            *count = count.saturating_sub(1);
             if *count == 0 {
                 self.waiting.remove(&cell);
             }
@@ -111,7 +111,8 @@ impl<'a> Fetching<'a> {
     /// Takes a slot, waiting until `deadline` while all are taken.
     fn start(gate: &'a Gate, deadline: Instant, cell: u64) -> Result<Fetching<'a>, DriverError> {
         let mut slots = gate.fetches.lock().unwrap_or_else(PoisonError::into_inner);
-        *slots.waiting.entry(cell).or_default() += 1;
+        let w = slots.waiting.entry(cell).or_default();
+        *w = w.saturating_add(1);
         let waited = loop {
             if let Some(refusal) = slots.refusal(cell) {
                 break Err(refusal);
@@ -133,8 +134,8 @@ impl<'a> Fetching<'a> {
         };
         slots.stop_waiting(cell);
         waited?;
-        slots.running += 1;
-        slots.next_id += 1;
+        slots.running = slots.running.saturating_add(1);
+        slots.next_id = slots.next_id.saturating_add(1);
         let id = format!("fetch-{}", slots.next_id);
         slots.live.insert(id.clone(), cell);
         drop(slots);
@@ -149,7 +150,7 @@ impl Drop for Fetching<'_> {
     fn drop(&mut self) {
         {
             let mut slots = self.gate.fetches.lock().unwrap_or_else(PoisonError::into_inner);
-            slots.running -= 1;
+            slots.running = slots.running.saturating_sub(1);
             slots.live.remove(&self.id);
             slots.forget_if_idle(self.cell);
         }
@@ -268,7 +269,8 @@ impl Gate {
         // one, a single deadline from the call that the wait for a slot and
         // every hop spend; the engine gets what is left.
         let limit = params.get("timeoutMs").map(|_| crate::protocol::timeout_of(params));
-        let deadline = Instant::now() + limit.unwrap_or(crate::protocol::NO_TIMEOUT);
+        let deadline =
+            crate::protocol::deadline_after(limit.unwrap_or(crate::protocol::NO_TIMEOUT));
         let (result, cancel) = {
             let fetching = Fetching::start(self, deadline, cell)?;
             let result = self.follow(params, &url, &fetching.id, limit.map(|_| deadline));
@@ -327,7 +329,7 @@ impl Gate {
         };
         let credentials = params.get("credentials").and_then(Value::as_str).unwrap_or("include");
         let page_origin = params.get("origin").and_then(Value::as_str);
-        let mut redirects = 0;
+        let mut redirects: usize = 0;
         loop {
             let start = self
                 .filtered
@@ -354,7 +356,10 @@ impl Gate {
             call.set(
                 "timeoutMs",
                 json!(deadline.map_or(0, |deadline| {
-                    deadline.saturating_duration_since(Instant::now()).as_millis().max(1) as u64
+                    u64::try_from(
+                        deadline.saturating_duration_since(Instant::now()).as_millis().max(1),
+                    )
+                    .unwrap_or(u64::MAX)
                 })),
             );
             let mut value = match self.driver.call("net.fetch", &call) {
@@ -377,7 +382,7 @@ impl Gate {
                 for entry in relaxed {
                     push_cors_log(
                         &self.cors_log,
-                        json!({"url": entry["url"], "what": entry["what"], "at": now_ms()}),
+                        json!({"url": entry.get("url").cloned().unwrap_or(Value::Null), "what": entry.get("what").cloned().unwrap_or(Value::Null), "at": now_ms()}),
                     );
                 }
             }
@@ -396,14 +401,16 @@ impl Gate {
                 value.set("redirected", json!(redirects > 0));
                 return Ok(value);
             };
-            redirects += 1;
+            redirects = redirects.saturating_add(1);
             if redirects > MAX_REDIRECTS {
                 return Err(DriverError::invalid(format!(
                     "fetch: {url} redirected more than {MAX_REDIRECTS} times"
                 )));
             }
-            let status = redirect["status"].as_u64().unwrap_or(302) as u16;
-            let location = redirect["location"].as_str().unwrap_or("");
+            let status =
+                u16::try_from(redirect.get("status").and_then(Value::as_u64).unwrap_or(302))
+                    .unwrap_or(302);
+            let location = redirect.get("location").and_then(Value::as_str).unwrap_or("");
             hop = redirects::next(&hop, status, location).map_err(DriverError::invalid)?;
             if let Some(reason) = self.url_refusal(&hop.url) {
                 let next = hop.url;

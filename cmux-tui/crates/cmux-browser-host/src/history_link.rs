@@ -131,16 +131,24 @@ impl HistoryLink {
             }
         };
         let reply: Value = serde_json::from_str(&reply).map_err(closed)?;
-        if reply["ok"] == true {
-            let result = &reply["result"];
-            return Ok(if mutation { result["value"].clone() } else { result.clone() });
+        if reply.get("ok").and_then(Value::as_bool) == Some(true) {
+            let result = reply.get("result").unwrap_or(&Value::Null);
+            return Ok(if mutation {
+                result.get("value").cloned().unwrap_or(Value::Null)
+            } else {
+                result.clone()
+            });
         }
-        let code = match reply["error"]["code"].as_str().unwrap_or("") {
+        let err_obj = reply.get("error");
+        let code = match err_obj.and_then(|e| e.get("code")).and_then(Value::as_str).unwrap_or("") {
             "origin.forbidden" => ErrorCode::Forbidden,
             "validation.invalid" | "idempotency.conflict" => ErrorCode::Invalid,
             _ => ErrorCode::Unsupported,
         };
-        let message = reply["error"]["message"].as_str().unwrap_or("the daemon refused it");
+        let message = err_obj
+            .and_then(|e| e.get("message"))
+            .and_then(Value::as_str)
+            .unwrap_or("the daemon refused it");
         Err(DriverError::new(code, format!("{operation}: {message}")))
     }
 }

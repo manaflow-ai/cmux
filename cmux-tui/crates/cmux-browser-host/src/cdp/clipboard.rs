@@ -117,7 +117,7 @@ impl Inner {
         params: &Value,
     ) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let focused = self.focused_frame(params)?;
         let frame_id = match focused.get("frameId").and_then(Value::as_str) {
             Some(frame) => frame.to_owned(),
@@ -143,7 +143,7 @@ impl Inner {
             host.id,
             RUN_COMMAND,
             json!([kind, items]),
-            Instant::now() + COMMAND_WAIT,
+            crate::protocol::deadline_after(COMMAND_WAIT),
         );
         if let Some(tab) = self.lock().tabs.get_mut(&session.target_id) {
             tab.clipboard_command = None;
@@ -161,12 +161,12 @@ impl Inner {
             return Ok(Value::Null);
         }
         if kind == "paste" {
-            if let Some(text) = result["insert"].as_str() {
+            if let Some(text) = result.get("insert").and_then(Value::as_str) {
                 self.send_until(&session, "Input.insertText", json!({"text": text}), deadline)?;
             }
             return Ok(Value::Null);
         }
-        let items: Vec<Value> = result["entries"]
+        let items: Vec<Value> = result.get("entries").unwrap_or(&Value::Null)
             .as_array()
             .into_iter()
             .flatten()
@@ -204,7 +204,7 @@ impl Inner {
         if let Some(details) = reply.get("exceptionDetails") {
             return Err(super::evaluate::evaluation_error(details));
         }
-        Ok(reply["result"].get("value").cloned().unwrap_or(Value::Null))
+        Ok(reply.get("result").and_then(|r| r.get("value")).cloned().unwrap_or(Value::Null))
     }
 }
 
@@ -293,7 +293,7 @@ pub(super) fn clipboard_items(items: Option<&Value>) -> Result<Vec<Value>, Drive
     let list = items
         .and_then(Value::as_array)
         .ok_or_else(|| DriverError::invalid("clipboard.write: items must be an array"))?;
-    let mut size = 0;
+    let mut size: usize = 0;
     let mut out = Vec::with_capacity(list.len());
     for item in list {
         let kind = item.get("type").and_then(Value::as_str);
@@ -303,7 +303,7 @@ pub(super) fn clipboard_items(items: Option<&Value>) -> Result<Vec<Value>, Drive
                 "clipboard.write: every item needs a type and base64",
             ));
         };
-        size += data.len();
+        size = size.saturating_add(data.len());
         if size > MAX_CLIPBOARD_BYTES {
             return Err(DriverError::invalid("clipboard.write: the items are larger than 32 MiB"));
         }

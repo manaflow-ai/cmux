@@ -51,7 +51,7 @@ impl Inner {
             }
             None => self.conn.call(None, "Storage.getCookies", store.clone(), INTERNAL_TIMEOUT)?,
         };
-        Ok(reply["cookies"].as_array().cloned().unwrap_or_default())
+        Ok(reply.get("cookies").and_then(Value::as_array).cloned().unwrap_or_default())
     }
 
     /// Sets `cookies` (`Storage.setCookies` params) in `store`; on a relayed
@@ -209,7 +209,7 @@ impl Inner {
         let record = backups
             .load(restore_id)
             .map_err(|message| DriverError::invalid(format!("cookies.restore: {message}")))?;
-        let store = match record["store"].as_str() {
+        let store = match record.get("store").and_then(Value::as_str) {
             Some(context) => {
                 let open = self
                     .proxy_contexts
@@ -239,13 +239,13 @@ impl Inner {
             ["name", "domain", "path"].map(|k| cookie[k].as_str().unwrap_or("").to_owned())
         };
         let existing: std::collections::HashSet<[String; 3]> = current.iter().map(key).collect();
-        let (mut kept, mut expired) = (0, 0);
+        let (mut kept, mut expired): (usize, usize) = (0, 0);
         let mut restore = Vec::new();
-        for cookie in record["cookies"].as_array().into_iter().flatten() {
+        for cookie in record.get("cookies").and_then(Value::as_array).into_iter().flatten() {
             if crate::cookie_backups::expired(cookie, now) {
-                expired += 1;
+                expired = expired.saturating_add(1);
             } else if existing.contains(&key(cookie)) {
-                kept += 1;
+                kept = kept.saturating_add(1);
             } else {
                 restore.push(cookie_param(cookie));
             }
@@ -317,8 +317,13 @@ pub(super) fn forget_store(inner: &Inner, context: &str) {
 /// Copies the profile's cookies into `context`, one way.
 fn copy_profile_cookies(inner: &Inner, context: &str) -> Result<(), DriverError> {
     let cookies = inner.conn.call(None, "Storage.getCookies", json!({}), INTERNAL_TIMEOUT)?;
-    let copies: Vec<Value> =
-        cookies["cookies"].as_array().into_iter().flatten().map(cookie_param).collect();
+    let copies: Vec<Value> = cookies
+        .get("cookies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(cookie_param)
+        .collect();
     if !copies.is_empty() {
         inner.conn.call(
             None,

@@ -44,7 +44,7 @@ impl ProviderDownloads {
     /// finished; its failure reason, or `timeout` at the call's deadline.
     pub fn path(&self, params: &Value) -> Result<Value, DriverError> {
         let id = required_str(params, "downloadId")?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let mut finished = self.finished.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some((_, outcome)) = finished.iter().find(|(known, _)| known == id) {
@@ -63,7 +63,7 @@ impl ProviderDownloads {
             }
             finished = self
                 .changed
-                .wait_timeout(finished, deadline - now)
+                .wait_timeout(finished, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }

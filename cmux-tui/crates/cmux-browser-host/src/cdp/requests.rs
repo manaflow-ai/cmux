@@ -68,7 +68,7 @@ fn decide(
     if let Some(headers) = &paused.response_headers {
         let relaxed = {
             let mut cors = cors.lock().unwrap_or_else(PoisonError::into_inner);
-            let status = paused.response_status.as_u64().unwrap_or(0) as u16;
+            let status = u16::try_from(paused.response_status.as_u64().unwrap_or(0)).unwrap_or(0);
             cors.note_redirect(&paused.network_id, status, headers);
             cors.on_response(&paused.network_id, &paused.url, headers)
         };
@@ -145,13 +145,19 @@ impl Inner {
             || params.get("responseErrorReason").is_some();
         let _ = self.paused.lock().unwrap_or_else(PoisonError::into_inner).send(PausedRequest {
             session,
-            request_id: text(&params["requestId"]),
+            request_id: text(params.get("requestId").unwrap_or(&Value::Null)),
             target,
-            url: text(&params["request"]["url"]),
-            method: text(&params["request"]["method"]),
-            headers: params["request"].get("headers").cloned().unwrap_or(json!({})),
-            network_id: text(&params["networkId"]),
-            kind: match params["resourceType"].as_str() {
+            url: text(params.get("request").and_then(|r| r.get("url")).unwrap_or(&Value::Null)),
+            method: text(
+                params.get("request").and_then(|r| r.get("method")).unwrap_or(&Value::Null),
+            ),
+            headers: params
+                .get("request")
+                .and_then(|r| r.get("headers"))
+                .cloned()
+                .unwrap_or(json!({})),
+            network_id: text(params.get("networkId").unwrap_or(&Value::Null)),
+            kind: match params.get("resourceType").and_then(Value::as_str) {
                 Some("Document") if params["frameId"].as_str() == main_frame.as_deref() => {
                     RequestKind::Document
                 }

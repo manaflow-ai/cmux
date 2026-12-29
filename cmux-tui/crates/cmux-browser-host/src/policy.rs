@@ -7,6 +7,7 @@
 //! (browser-use's `allowed_domains`).
 
 use cmux_browser_grants::Tier;
+use std::borrow::Cow;
 use std::fmt;
 use url::{Host, Url};
 
@@ -21,6 +22,13 @@ impl fmt::Display for PolicyError {
 
 impl std::error::Error for PolicyError {}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PortMatch {
+    Any,
+    Exact(u16),
+    Unmatchable,
+}
+
 /// `example.com`, `*.example.com`, `https://example.com`, `example.com:8443`, `*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DomainPattern {
@@ -28,6 +36,8 @@ pub struct DomainPattern {
     scheme: Option<String>,
     host: String,
     port: Option<String>,
+    port_match: PortMatch,
+    is_two_label: bool,
 }
 
 impl DomainPattern {
@@ -51,11 +61,18 @@ impl DomainPattern {
         };
         let mut host = rest.split('/').next().unwrap_or("").to_owned();
         let mut port = None;
+        let mut port_match = PortMatch::Any;
         if !host.starts_with('[')
             && let Some((h, p)) = host.rsplit_once(':')
-            && (p == "*" || (!p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+            && (p == "*" || (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         {
-            port = (p != "*").then(|| p.to_owned());
+            if p != "*" {
+                port = Some(p.to_owned());
+                port_match = match p.parse::<u16>() {
+                    Ok(num) => PortMatch::Exact(num),
+                    Err(_) => PortMatch::Unmatchable,
+                };
+            }
             host = h.to_owned();
         }
         if host != "*" {
@@ -81,7 +98,8 @@ impl DomainPattern {
                 None => normalize_host(raw, &host)?,
             };
         }
-        Ok(DomainPattern { raw: raw.to_owned(), scheme, host, port })
+        let is_two_label = host.bytes().filter(|&b| b == b'.').count() == 1;
+        Ok(DomainPattern { raw: raw.to_owned(), scheme, host, port, port_match, is_two_label })
     }
 
     /// `secure`: without a scheme, match https only (http on loopback), as
@@ -89,11 +107,10 @@ impl DomainPattern {
     pub fn matches(&self, url: &Url, secure: bool) -> bool {
         let scheme = url.scheme();
         // `evil.com.` is the same site as `evil.com` (fully qualified name).
-        let Some(host) =
-            url.host_str().map(|h| h.strip_suffix('.').unwrap_or(h).to_ascii_lowercase())
-        else {
+        let Some(raw_host) = url.host_str() else {
             return false;
         };
+        let host = raw_host.strip_suffix('.').unwrap_or(raw_host);
         let scheme_ok = match &self.scheme {
             Some(pattern) => glob_match(pattern, scheme),
             None if secure => scheme == "https" || (scheme == "http" && is_loopback(url)),
@@ -102,23 +119,37 @@ impl DomainPattern {
         if !scheme_ok {
             return false;
         }
-        if let Some(port) = &self.port {
-            let actual = url.port_or_known_default().map(|p| p.to_string()).unwrap_or_default();
-            if &actual != port {
-                return false;
+        match self.port_match {
+            PortMatch::Any => {}
+            PortMatch::Exact(want) => {
+                if url.port_or_known_default() != Some(want) {
+                    return false;
+                }
             }
+            PortMatch::Unmatchable => return false,
         }
         if self.host == "*" {
             return true;
         }
         if let Some(base) = self.host.strip_prefix("*.") {
-            return host == base || host.ends_with(&format!(".{base}"));
+            if host.eq_ignore_ascii_case(base) {
+                return true;
+            }
+            let prefix_len = host.len().checked_sub(base.len());
+            return prefix_len.is_some_and(|p| {
+                p > 0
+                    && host.as_bytes().get(p.saturating_sub(1)) == Some(&b'.')
+                    && host.get(p..).is_some_and(|tail| tail.eq_ignore_ascii_case(base))
+            });
         }
-        if host == self.host {
+        if host.eq_ignore_ascii_case(&self.host) {
             return true;
         }
         // A root domain also covers www.
-        self.host.split('.').count() == 2 && host == format!("www.{}", self.host)
+        self.is_two_label
+            && host.len() == self.host.len().saturating_add(4)
+            && host.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("www."))
+            && host.get(4..).is_some_and(|rest| rest.eq_ignore_ascii_case(&self.host))
     }
 }
 
@@ -147,7 +178,9 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == text,
         Some((head, tail)) => {
-            text.len() >= head.len() + tail.len() && text.starts_with(head) && text.ends_with(tail)
+            text.len() >= head.len().saturating_add(tail.len())
+                && text.starts_with(head)
+                && text.ends_with(tail)
         }
     }
 }
@@ -271,10 +304,16 @@ fn is_reserved_page_host(rest: &str) -> bool {
     if let Some((name, _)) = host.split_once(':') {
         host = name;
     }
-    let name = host.to_lowercase();
-    let name = name.trim_end_matches('.');
+    let name: Cow<'_, str> = if host.is_ascii() {
+        Cow::Borrowed(host.trim_end_matches('.'))
+    } else {
+        Cow::Owned(host.to_lowercase().trim_end_matches('.').to_owned())
+    };
     // A third-party app id always has a dot; a single label ("shell") is a shared first-party host.
-    name.is_empty() || name == "cmux" || name.starts_with("cmux.") || !name.contains('.')
+    name.is_empty()
+        || name.eq_ignore_ascii_case("cmux")
+        || name.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("cmux."))
+        || !name.contains('.')
 }
 
 /// More nested `blob:`/`filesystem:` wrappers than this are refused (fail
@@ -285,30 +324,45 @@ fn is_browser_page_within(text: &str, wrappers: usize) -> bool {
     if wrappers > MAX_WRAPPER_DEPTH {
         return true;
     }
-    let cleaned: String = text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let cleaned: Cow<'_, str> = if text.bytes().any(|b| matches!(b, b'\t' | b'\n' | b'\r')) {
+        Cow::Owned(text.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect())
+    } else {
+        Cow::Borrowed(text)
+    };
     let trimmed = cleaned.trim_start_matches(|c: char| (c as u32) <= 0x20);
-    let Some((scheme, rest)) = trimmed.split_once(':') else {
+    let Some((raw_scheme, rest)) = trimmed.split_once(':') else {
         return false;
     };
-    let scheme = scheme.to_lowercase();
-    let mut chars = scheme.chars();
-    if !chars.next().is_some_and(char::is_alphabetic)
-        || !chars.all(|c| c.is_alphanumeric() || "+-.".contains(c))
-    {
-        return false;
-    }
-    if BROWSER_PAGE_SCHEMES.contains(&scheme.as_str()) {
+    let scheme: Cow<'_, str> = if raw_scheme.is_ascii() {
+        let mut bytes = raw_scheme.bytes();
+        if !bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+            || !bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return false;
+        }
+        Cow::Borrowed(raw_scheme)
+    } else {
+        let lower = raw_scheme.to_lowercase();
+        let mut chars = lower.chars();
+        if !chars.next().is_some_and(char::is_alphabetic)
+            || !chars.all(|c| c.is_alphanumeric() || "+-.".contains(c))
+        {
+            return false;
+        }
+        Cow::Owned(lower)
+    };
+    if BROWSER_PAGE_SCHEMES.iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
         return true;
     }
-    if scheme == "cmux-page" {
+    if scheme.eq_ignore_ascii_case("cmux-page") {
         return is_reserved_page_host(rest);
     }
-    if matches!(scheme.as_str(), "blob" | "filesystem") {
-        return is_browser_page_within(rest, wrappers + 1);
+    if scheme.eq_ignore_ascii_case("blob") || scheme.eq_ignore_ascii_case("filesystem") {
+        return is_browser_page_within(rest, wrappers.saturating_add(1));
     }
-    if scheme == "about" {
-        let page = rest.split(['?', '#']).next().unwrap_or("").to_lowercase();
-        return !matches!(page.as_str(), "blank" | "srcdoc");
+    if scheme.eq_ignore_ascii_case("about") {
+        let page = rest.split(['?', '#']).next().unwrap_or("");
+        return !(page.eq_ignore_ascii_case("blank") || page.eq_ignore_ascii_case("srcdoc"));
     }
     false
 }

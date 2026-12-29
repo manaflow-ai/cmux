@@ -6,17 +6,26 @@
 //! the host. Passwords are not secrets here: agents use the Secure sign-in
 //! sheet and never see them (plans/cmux-next/browser-host.md section 4).
 
+#[path = "secrets_codec.rs"]
+mod codec;
+
+pub use codec::{base32_decode, totp};
+
 use crate::policy::{DomainPattern, PolicyError};
+use codec::{MaskIndex, find_bytes, mask_with_index, secret_variants};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 use url::Url;
 
 struct Entry {
     value: String,
+    variants: Vec<String>,
     domains: Vec<DomainPattern>,
     totp: bool,
+    totp_key: Option<Vec<u8>>,
     /// Set from agent code: the agent already knows the value; masking only.
     agent_known: bool,
 }
@@ -41,12 +50,28 @@ pub struct SecretInfo {
     pub agent_known: bool,
 }
 
+#[derive(Default)]
+struct MaskerCache(Mutex<Option<(Option<u64>, Masker)>>);
+
+impl fmt::Debug for MaskerCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<masker-cache>")
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Vault {
     entries: BTreeMap<String, Entry>,
+    has_totp: bool,
+    cache: MaskerCache,
 }
 
 impl Vault {
+    fn invalidate_cache(&mut self) {
+        self.has_totp = self.entries.values().any(|e| e.totp_key.is_some());
+        *self.cache.0.get_mut().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
     /// Adds or replaces a secret. `totp` values must be base32.
     pub fn set(
         &mut self,
@@ -58,7 +83,7 @@ impl Vault {
     ) -> Result<(), PolicyError> {
         let valid_name = !name.is_empty()
             && name.len() <= 64
-            && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c));
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
         if !valid_name {
             return Err(PolicyError(format!(
                 "name: expected letters, digits, _, . or - (at most 64), got {name:?}"
@@ -73,13 +98,22 @@ impl Vault {
             )));
         }
         let totp = totp || name.ends_with("bu_2fa_code");
-        if totp && base32_decode(value).is_none() {
-            return Err(PolicyError(format!("{name}: a TOTP secret must be base32")));
-        }
+        let totp_key = if totp {
+            let Some(key) = base32_decode(value) else {
+                return Err(PolicyError(format!("{name}: a TOTP secret must be base32")));
+            };
+            Some(key)
+        } else {
+            None
+        };
         let domains =
             domains.iter().map(|d| DomainPattern::parse(d)).collect::<Result<Vec<_>, _>>()?;
-        self.entries
-            .insert(name.to_owned(), Entry { value: value.to_owned(), domains, totp, agent_known });
+        let variants = secret_variants(value);
+        self.entries.insert(
+            name.to_owned(),
+            Entry { value: value.to_owned(), variants, domains, totp, totp_key, agent_known },
+        );
+        self.invalidate_cache();
         Ok(())
     }
 
@@ -89,11 +123,16 @@ impl Vault {
     }
 
     pub fn delete(&mut self, name: &str) -> bool {
-        self.entries.remove(name).is_some()
+        let removed = self.entries.remove(name).is_some();
+        if removed {
+            self.invalidate_cache();
+        }
+        removed
     }
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.invalidate_cache();
     }
 
     pub fn list(&self) -> Vec<SecretInfo> {
@@ -132,9 +171,11 @@ impl Vault {
             )));
         }
         if entry.totp {
-            let key = base32_decode(&entry.value)
+            let key = entry
+                .totp_key
+                .as_deref()
                 .ok_or_else(|| PolicyError("TOTP secret is not base32".into()))?;
-            return Ok(totp(&key, unix_ms, 6, 30));
+            return Ok(totp(key, unix_ms, 6, 30));
         }
         Ok(entry.value.clone())
     }
@@ -144,24 +185,46 @@ impl Vault {
     /// a TOTP seed included, and so is every code a server still accepts
     /// (the windows before, at and after now), as a whole number.
     pub fn masker(&self) -> Masker {
-        let mut masker = Masker::for_secrets(
-            self.entries.iter().map(|(name, entry)| (name.as_str(), entry.value.as_str())),
-        );
-        let now = now_ms();
-        for (name, entry) in self.entries.iter().filter(|(_, entry)| entry.totp) {
-            if let Some(key) = base32_decode(&entry.value) {
-                masker.add_totp_codes(name, &key, now);
+        if self.entries.is_empty() {
+            return Masker::default();
+        }
+        let now = self.has_totp.then(now_ms);
+        let bucket = now.map(|ts| ts / 30_000);
+        {
+            let guard = self.cache.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((cached_bucket, cached_masker)) = guard.as_ref()
+                && *cached_bucket == bucket
+            {
+                return cached_masker.clone();
             }
         }
+        let total_variants: usize = self.entries.values().map(|e| e.variants.len()).sum();
+        let mut pairs: Vec<(String, String)> = Vec::with_capacity(total_variants);
+        for (name, entry) in &self.entries {
+            let mask = format!("<secret:{name}>");
+            for variant in &entry.variants {
+                pairs.push((variant.clone(), mask.clone()));
+            }
+        }
+        pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
+        let mut inner = MaskerInner { pairs, numbers: Vec::new(), index: MaskIndex::default() };
+        if let Some(ts) = now {
+            for (name, entry) in &self.entries {
+                if let Some(key) = entry.totp_key.as_deref() {
+                    inner.add_totp_codes_unindexed(name, key, ts);
+                }
+            }
+        }
+        inner.rebuild_index();
+        let masker = Masker { inner: Some(Arc::new(inner)) };
+        *self.cache.0.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((bucket, masker.clone()));
         masker
     }
 
     /// The decoded key of a TOTP secret, for the per-tab record.
     pub fn totp_key(&self, name: &str) -> Option<Vec<u8>> {
-        self.entries
-            .get(name)
-            .filter(|entry| entry.totp)
-            .and_then(|entry| base32_decode(&entry.value))
+        self.entries.get(name).and_then(|entry| entry.totp_key.clone())
     }
 
     /// The value of a non-TOTP secret, for the per-tab record of typed
@@ -178,15 +241,15 @@ impl Vault {
 /// No `Debug`: it holds secret values.
 #[derive(Default)]
 pub struct TabSecrets {
-    typed: std::sync::Mutex<BTreeMap<String, BTreeMap<String, String>>>,
+    typed: Mutex<BTreeMap<String, BTreeMap<String, String>>>,
     /// TOTP secrets typed into tabs: tab -> name -> key; their current codes
     /// are masked for the tab like typed values.
-    totp: std::sync::Mutex<BTreeMap<String, BTreeMap<String, Vec<u8>>>>,
+    totp: Mutex<BTreeMap<String, BTreeMap<String, Vec<u8>>>>,
 }
 
 impl TabSecrets {
     fn typed(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, BTreeMap<String, String>>> {
-        self.typed.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.typed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn record(&self, target: &str, name: &str, value: &str) {
@@ -199,7 +262,7 @@ impl TabSecrets {
     pub fn record_totp(&self, target: &str, name: &str, key: Vec<u8>) {
         self.totp
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .entry(target.to_owned())
             .or_default()
             .insert(name.to_owned(), key);
@@ -207,22 +270,28 @@ impl TabSecrets {
 
     pub fn forget(&self, target: &str) {
         self.typed().remove(target);
-        self.totp.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(target);
+        self.totp.lock().unwrap_or_else(PoisonError::into_inner).remove(target);
     }
 
     /// The masker for one tab's typed secrets, `None` when it has none.
     pub fn masker(&self, target: &str) -> Option<Masker> {
         let typed = self.typed();
-        let totp = self.totp.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let totp = self.totp.lock().unwrap_or_else(PoisonError::into_inner);
         if !typed.contains_key(target) && !totp.contains_key(target) {
             return None;
         }
         let mut masker = Masker::for_secrets(
             typed.get(target).into_iter().flatten().map(|(n, v)| (n.as_str(), v.as_str())),
         );
-        let now = now_ms();
-        for (name, key) in totp.get(target).into_iter().flatten() {
-            masker.add_totp_codes(name, key, now);
+        if let Some(totp_map) = totp.get(target)
+            && !totp_map.is_empty()
+        {
+            let now = now_ms();
+            let inner = masker.inner_mut();
+            for (name, key) in totp_map {
+                inner.add_totp_codes_unindexed(name, key, now);
+            }
+            inner.rebuild_index();
         }
         Some(masker)
     }
@@ -233,36 +302,40 @@ impl TabSecrets {
         let typed = self.typed();
         let mut masker =
             Masker::for_secrets(typed.values().flatten().map(|(n, v)| (n.as_str(), v.as_str())));
-        let now = now_ms();
-        let totp = self.totp.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (name, key) in totp.values().flatten() {
-            masker.add_totp_codes(name, key, now);
+        let totp = self.totp.lock().unwrap_or_else(PoisonError::into_inner);
+        if totp.values().any(|m| !m.is_empty()) {
+            let now = now_ms();
+            let inner = masker.inner_mut();
+            for (name, key) in totp.values().flatten() {
+                inner.add_totp_codes_unindexed(name, key, now);
+            }
+            inner.rebuild_index();
         }
         masker
     }
 }
 
-impl Masker {
-    /// Masks each `(name, value)` secret's variants as `<secret:name>`.
-    pub fn for_secrets<'a>(secrets: impl Iterator<Item = (&'a str, &'a str)>) -> Masker {
-        let mut pairs: Vec<(String, String)> = Vec::new();
-        for (name, value) in secrets {
-            let mask = format!("<secret:{name}>");
-            let mut variants = vec![
-                value.to_owned(),
-                uri_component(value),
-                uri_component(value).replace("%20", "+"),
-                json_escaped(value),
-                html_escaped(value),
-            ];
-            variants.sort();
-            variants.dedup();
-            for variant in variants.into_iter().filter(|v| !v.is_empty()) {
-                pairs.push((variant, mask.clone()));
+#[derive(Debug, Clone, Default)]
+struct MaskerInner {
+    pairs: Vec<(String, String)>,
+    numbers: Vec<(String, String)>,
+    index: MaskIndex,
+}
+
+impl MaskerInner {
+    fn rebuild_index(&mut self) {
+        self.index.rebuild(&self.pairs, &self.numbers);
+    }
+
+    fn add_totp_codes_unindexed(&mut self, name: &str, key: &[u8], now_ms: u64) {
+        let mask = format!("<secret:{name}>");
+        for offset in [-30_000i64, 0, 30_000] {
+            let at = now_ms.saturating_add_signed(offset);
+            let code = totp(key, at, 6, 30);
+            if !self.numbers.iter().any(|(existing, _)| existing == &code) {
+                self.numbers.push((code, mask.clone()));
             }
         }
-        pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
-        Masker { pairs, numbers: Vec::new() }
     }
 }
 
@@ -270,68 +343,60 @@ impl Masker {
 /// TOTP codes as whole numbers.
 #[derive(Debug, Clone, Default)]
 pub struct Masker {
-    pairs: Vec<(String, String)>,
-    /// TOTP codes a server still accepts: masked only where no digit is
-    /// next to them (inside a longer number they are another number).
-    numbers: Vec<(String, String)>,
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// `text` with every whole-number occurrence of `code` replaced by `mask`.
-fn replace_number(text: &str, code: &str, mask: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut last = 0;
-    let mut changed = false;
-    let mut from = 0;
-    while let Some(found) = text[from..].find(code) {
-        let at = from + found;
-        let end = at + code.len();
-        let digit_before = at > 0 && bytes[at - 1].is_ascii_digit();
-        let digit_after = end < bytes.len() && bytes[end].is_ascii_digit();
-        if !digit_before && !digit_after {
-            out.push_str(&text[last..at]);
-            out.push_str(mask);
-            last = end;
-            changed = true;
-        }
-        from = at + 1;
-    }
-    changed.then(|| {
-        out.push_str(&text[last..]);
-        out
-    })
+    inner: Option<Arc<MaskerInner>>,
 }
 
 impl Masker {
-    pub fn is_empty(&self) -> bool {
-        self.pairs.is_empty() && self.numbers.is_empty()
+    fn inner_mut(&mut self) -> &mut MaskerInner {
+        Arc::make_mut(self.inner.get_or_insert_with(|| Arc::new(MaskerInner::default())))
     }
 
-    /// Adds the codes of a TOTP secret for the windows before, at and after
-    /// `now_ms` (30 s, 6 digits).
-    pub fn add_totp_codes(&mut self, name: &str, key: &[u8], now_ms: u64) {
-        let mask = format!("<secret:{name}>");
-        for at in [now_ms.saturating_sub(30_000), now_ms, now_ms.saturating_add(30_000)] {
-            let code = totp(key, at, 6, 30);
-            if !self.numbers.iter().any(|(c, _)| c == &code) {
-                self.numbers.push((code, mask.clone()));
+    /// Masks each `(name, value)` secret's variants as `<secret:name>`.
+    pub fn for_secrets<'a>(secrets: impl Iterator<Item = (&'a str, &'a str)>) -> Masker {
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        for (name, value) in secrets {
+            let variants = secret_variants(value);
+            if variants.is_empty() {
+                continue;
+            }
+            let mask = format!("<secret:{name}>");
+            for variant in variants {
+                pairs.push((variant, mask.clone()));
             }
         }
+        if pairs.is_empty() {
+            return Masker::default();
+        }
+        pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
+        let mut inner = MaskerInner { pairs, numbers: Vec::new(), index: MaskIndex::default() };
+        inner.rebuild_index();
+        Masker { inner: Some(Arc::new(inner)) }
     }
 
-    /// The texts a capture hides: every value variant and every TOTP code.
+    pub fn is_empty(&self) -> bool {
+        self.inner.as_ref().is_none_or(|i| i.pairs.is_empty() && i.numbers.is_empty())
+    }
+
+    /// Adds the TOTP codes around `now_ms` (previous, current and next 30 s
+    /// windows) as whole-number masks.
+    pub fn add_totp_codes(&mut self, name: &str, key: &[u8], now_ms: u64) {
+        let inner = self.inner_mut();
+        inner.add_totp_codes_unindexed(name, key, now_ms);
+        inner.rebuild_index();
+    }
+
+    /// Raw strings to search for in captures (screenshots, PDFs) so a secret
+    /// shown on screen is caught even when OCR splits words.
     pub fn capture_needles(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
+        let Some(inner) = self.inner.as_deref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = inner
             .pairs
             .iter()
-            .chain(self.numbers.iter())
-            .map(|(variant, _)| variant.clone())
+            .chain(inner.numbers.iter())
+            .map(|(value, _)| value.clone())
+            .filter(|value| value.len() >= 4)
             .collect();
         out.sort();
         out.dedup();
@@ -340,60 +405,98 @@ impl Masker {
 
     /// Adds another masker's values (a tab's typed secrets).
     pub fn merge(&mut self, other: &Masker) {
-        self.pairs.extend(other.pairs.iter().cloned());
-        self.pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
-        self.numbers.extend(other.numbers.iter().cloned());
+        let Some(other_inner) = other.inner.as_deref() else {
+            return;
+        };
+        if other_inner.pairs.is_empty() && other_inner.numbers.is_empty() {
+            return;
+        }
+        if self.is_empty() {
+            self.inner = other.inner.clone();
+            return;
+        }
+        let inner = self.inner_mut();
+        inner.pairs.extend(other_inner.pairs.iter().cloned());
+        inner.pairs.sort_by_key(|(variant, _)| std::cmp::Reverse(variant.len()));
+        inner.numbers.extend(other_inner.numbers.iter().cloned());
+        inner.rebuild_index();
     }
 
     fn longest(&self) -> usize {
-        let pairs = self.pairs.first().map(|(v, _)| v.len()).unwrap_or(0);
+        let Some(inner) = self.inner.as_deref() else {
+            return 0;
+        };
+        let pairs = inner.pairs.first().map_or(0, |(v, _)| v.len());
         // A code is whole only once the next character is known.
-        let numbers = self.numbers.iter().map(|(c, _)| c.len() + 1).max().unwrap_or(0);
+        let numbers =
+            inner.numbers.iter().map(|(c, _)| c.len().saturating_add(1)).max().unwrap_or(0);
         pairs.max(numbers)
     }
 
     pub fn mask<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        let mut out = Cow::Borrowed(text);
-        for (variant, mask) in &self.pairs {
-            if out.contains(variant.as_str()) {
-                out = Cow::Owned(out.replace(variant.as_str(), mask));
-            }
-        }
-        for (code, mask) in &self.numbers {
-            if let Some(replaced) = replace_number(&out, code, mask) {
-                out = Cow::Owned(replaced);
-            }
-        }
-        out
+        let Some(inner) = self.inner.as_deref() else {
+            return Cow::Borrowed(text);
+        };
+        mask_with_index(&inner.pairs, &inner.numbers, &inner.index, text)
     }
 
     /// Masks bytes: UTF-8 text as text; other bytes by each value
     /// variant's UTF-8 bytes (a value inside a binary body or file).
     pub fn mask_bytes(&self, bytes: &[u8]) -> Vec<u8> {
-        if self.is_empty() {
+        let Some(inner) = self.inner.as_deref() else {
+            return bytes.to_vec();
+        };
+        if inner.pairs.is_empty() && inner.numbers.is_empty() {
             return bytes.to_vec();
         }
         if let Ok(text) = std::str::from_utf8(bytes) {
-            return self.mask(text).into_owned().into_bytes();
+            return mask_with_index(&inner.pairs, &inner.numbers, &inner.index, text)
+                .into_owned()
+                .into_bytes();
+        }
+        let mut present = [false; 256];
+        for &b in bytes {
+            if let Some(slot) = present.get_mut(usize::from(b)) {
+                *slot = true;
+            }
         }
         let mut out = bytes.to_vec();
-        for (variant, mask) in self.pairs.iter().chain(self.numbers.iter()) {
+        let mut mutated = false;
+        for (variant, mask) in inner.pairs.iter().chain(inner.numbers.iter()) {
             let needle = variant.as_bytes();
-            if needle.is_empty() || !out.windows(needle.len()).any(|w| w == needle) {
+            let Some(&first) = needle.first() else {
+                continue;
+            };
+            if needle.len() > out.len() {
                 continue;
             }
+            if !mutated && !present.get(usize::from(first)).copied().unwrap_or(true) {
+                continue;
+            }
+            let Some(first_match) = find_bytes(&out, needle) else {
+                continue;
+            };
+            let mask_bytes = mask.as_bytes();
             let mut next = Vec::with_capacity(out.len());
-            let mut i = 0;
-            while i < out.len() {
-                if out[i..].starts_with(needle) {
-                    next.extend_from_slice(mask.as_bytes());
-                    i += needle.len();
-                } else {
-                    next.push(out[i]);
-                    i += 1;
+            let mut copied = 0usize;
+            let mut pos = first_match;
+            loop {
+                if let Some(chunk) = out.get(copied..pos) {
+                    next.extend_from_slice(chunk);
+                }
+                next.extend_from_slice(mask_bytes);
+                copied = pos.saturating_add(needle.len());
+                let Some(rest) = out.get(copied..) else { break };
+                match find_bytes(rest, needle) {
+                    Some(rel) => pos = copied.saturating_add(rel),
+                    None => break,
                 }
             }
+            if let Some(tail) = out.get(copied..) {
+                next.extend_from_slice(tail);
+            }
             out = next;
+            mutated = true;
         }
         out
     }
@@ -403,36 +506,91 @@ impl Masker {
     /// stay as the engine wrote them (a9 raw_value). Each string literal is
     /// decoded first, so a value behind a JSON escape is masked too.
     pub fn mask_json_text(&self, json: &str) -> String {
-        if self.is_empty() {
+        let Some(inner) = self.inner.as_deref() else {
+            return json.to_owned();
+        };
+        if inner.pairs.is_empty() && inner.numbers.is_empty() {
             return json.to_owned();
         }
+        let min_any = inner.index.min_any_len;
         let bytes = json.as_bytes();
-        let mut out = String::with_capacity(json.len());
-        let (mut copied, mut at) = (0, 0);
-        while at < bytes.len() {
-            if bytes[at] != b'"' {
-                at += 1;
-                continue;
+        let mut out: Option<String> = None;
+        let mut copied = 0usize;
+        let mut at = 0usize;
+        while let Some(rest) = bytes.get(at..) {
+            let Some(q_rel) = rest.iter().position(|&b| b == b'"') else {
+                break;
+            };
+            let start = at.saturating_add(q_rel);
+            let inner_start = start.saturating_add(1);
+            let mut scan = inner_start;
+            let mut has_escape = false;
+            let mut closed = false;
+            while let Some(tail) = bytes.get(scan..) {
+                let Some(rel) = tail.iter().position(|&b| b == b'"' || b == b'\\') else {
+                    scan = bytes.len();
+                    break;
+                };
+                let hit = scan.saturating_add(rel);
+                if bytes.get(hit) == Some(&b'\\') {
+                    has_escape = true;
+                    scan = hit.saturating_add(2);
+                } else {
+                    scan = hit;
+                    closed = true;
+                    break;
+                }
             }
-            // A string literal: up to the next unescaped quote. Quotes and
-            // backslashes are ASCII, so the slice bounds are char bounds.
-            let start = at;
-            at += 1;
-            while at < bytes.len() && bytes[at] != b'"' {
-                at += if bytes[at] == b'\\' { 2 } else { 1 };
-            }
-            let end = (at + 1).min(bytes.len());
+            let end = if closed { scan.saturating_add(1) } else { bytes.len() };
             at = end;
-            let literal = &json[start..end];
-            let Ok(text) = serde_json::from_str::<String>(literal) else { continue };
-            if let Cow::Owned(masked) = self.mask(&text) {
-                out.push_str(&json[copied..start]);
-                out.push_str(&Value::String(masked).to_string());
+            let masked_opt: Option<String> = if !has_escape && closed {
+                let raw_len = scan.saturating_sub(inner_start);
+                if raw_len < min_any {
+                    None
+                } else {
+                    let Some(raw) = json.get(inner_start..scan) else { continue };
+                    if raw.bytes().any(|b| b < 0x20) {
+                        let Some(literal) = json.get(start..end) else { continue };
+                        let Ok(text) = serde_json::from_str::<String>(literal) else { continue };
+                        match mask_with_index(&inner.pairs, &inner.numbers, &inner.index, &text) {
+                            Cow::Owned(masked) => Some(masked),
+                            Cow::Borrowed(_) => None,
+                        }
+                    } else {
+                        match mask_with_index(&inner.pairs, &inner.numbers, &inner.index, raw) {
+                            Cow::Owned(masked) => Some(masked),
+                            Cow::Borrowed(_) => None,
+                        }
+                    }
+                }
+            } else {
+                let Some(literal) = json.get(start..end) else { continue };
+                let Ok(text) = serde_json::from_str::<String>(literal) else { continue };
+                match mask_with_index(&inner.pairs, &inner.numbers, &inner.index, &text) {
+                    Cow::Owned(masked) => Some(masked),
+                    Cow::Borrowed(_) => None,
+                }
+            };
+            if let Some(masked) = masked_opt {
+                let buf = out.get_or_insert_with(|| String::with_capacity(json.len()));
+                if let Some(prefix) = json.get(copied..start) {
+                    buf.push_str(prefix);
+                }
+                if let Ok(encoded) = serde_json::to_string(&masked) {
+                    buf.push_str(&encoded);
+                }
                 copied = end;
             }
         }
-        out.push_str(&json[copied..]);
-        out
+        match out {
+            Some(mut buf) => {
+                if let Some(tail) = json.get(copied..) {
+                    buf.push_str(tail);
+                }
+                buf
+            }
+            None => json.to_owned(),
+        }
     }
 
     /// Masks every string inside a JSON value (keys included).
@@ -450,15 +608,19 @@ impl Masker {
         }
     }
 
-    /// A masker for a text stream written in pieces (REPL print output), so a
-    /// value split across two writes is still masked.
+    /// A streaming masker for incremental output (logs, SSE chunks) that
+    /// keeps a tail buffer so a secret split across chunks is still masked.
     pub fn stream(&self) -> StreamMasker {
         StreamMasker { masker: self.clone(), pending: String::new() }
     }
 }
 
-/// Holds back the tail that could start a secret until the next write.
-#[derive(Debug)]
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 pub struct StreamMasker {
     masker: Masker,
     pending: String,
@@ -483,18 +645,19 @@ impl StreamMasker {
             }
             return String::new();
         }
-        let mut cut = masked.len() - keep;
-        while !masked.is_char_boundary(cut) {
-            cut -= 1;
+        let mut cut = masked.len().saturating_sub(keep);
+        while cut > 0 && !masked.is_char_boundary(cut) {
+            cut = cut.saturating_sub(1);
         }
         // Never split inside a mask that was just inserted.
-        if let Some(open) = masked[..cut].rfind("<secret:")
-            && !masked[open..cut].contains('>')
+        if let Some(head) = masked.get(..cut)
+            && let Some(open) = head.rfind("<secret:")
+            && masked.get(open..cut).is_some_and(|s| !s.contains('>'))
         {
             cut = open;
         }
-        let emit = masked[..cut].to_owned();
-        self.pending = masked[cut..].to_owned();
+        let emit = masked.get(..cut).unwrap_or("").to_owned();
+        self.pending = masked.get(cut..).unwrap_or("").to_owned();
         emit
     }
 
@@ -504,66 +667,6 @@ impl StreamMasker {
         self.pending.clear();
         rest
     }
-}
-
-fn uri_component(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
-
-fn json_escaped(text: &str) -> String {
-    let quoted = serde_json::to_string(text).unwrap_or_default();
-    quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or("").to_owned()
-}
-
-fn html_escaped(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// RFC 4648 base32 (no padding needed, case-insensitive, spaces ignored).
-pub fn base32_decode(text: &str) -> Option<Vec<u8>> {
-    let mut bits: u64 = 0;
-    let mut count = 0;
-    let mut out = Vec::new();
-    for c in text.chars().filter(|c| !c.is_whitespace() && *c != '=') {
-        let v = match c.to_ascii_uppercase() {
-            c @ 'A'..='Z' => u64::from(u32::from(c) - u32::from('A')),
-            c @ '2'..='7' => u64::from(u32::from(c) - u32::from('2')) + 26,
-            _ => return None,
-        };
-        bits = (bits << 5) | v;
-        count += 5;
-        if count >= 8 {
-            count -= 8;
-            out.push((bits >> count) as u8);
-            bits &= (1 << count) - 1;
-        }
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-/// RFC 6238 TOTP with HMAC-SHA1.
-pub fn totp(key: &[u8], unix_ms: u64, digits: u32, period_s: u64) -> String {
-    use hmac::{Hmac, Mac};
-    let counter = (unix_ms / 1000) / period_s;
-    let mut mac =
-        <Hmac<sha1::Sha1> as Mac>::new_from_slice(key).expect("HMAC takes any key length");
-    mac.update(&counter.to_be_bytes());
-    let hash = mac.finalize().into_bytes();
-    let offset = (hash[hash.len() - 1] & 0x0f) as usize;
-    let code = (u32::from(hash[offset] & 0x7f) << 24)
-        | (u32::from(hash[offset + 1]) << 16)
-        | (u32::from(hash[offset + 2]) << 8)
-        | u32::from(hash[offset + 3]);
-    let modulus = 10u32.pow(digits);
-    format!("{:0width$}", code % modulus, width = digits as usize)
 }
 
 #[cfg(test)]

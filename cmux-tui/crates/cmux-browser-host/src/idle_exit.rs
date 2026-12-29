@@ -146,7 +146,11 @@ impl IdleExit {
                     if idle_for >= self.delay {
                         return true;
                     }
-                    self.clock.wait_timeout(&self.changed, state, self.delay - idle_for)
+                    self.clock.wait_timeout(
+                        &self.changed,
+                        state,
+                        self.delay.saturating_sub(idle_for),
+                    )
                 }
             };
         }

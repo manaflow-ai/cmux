@@ -294,7 +294,7 @@ impl ProviderEngine {
                 };
                 open.insert("engine".into(), Value::String(self.engine.clone()));
                 // One deadline for the open and its navigation.
-                let deadline = std::time::Instant::now() + crate::protocol::timeout_of(params);
+                let deadline = crate::protocol::deadline_after(crate::protocol::timeout_of(params));
                 announce();
                 if app_store {
                     // Set before the open: an open that failed half way may
@@ -333,7 +333,7 @@ impl ProviderEngine {
                             "targetId": target,
                             "url": url,
                             "waitUntil": "commit",
-                            "timeoutMs": left.as_millis().max(1) as u64,
+                            "timeoutMs": u64::try_from(left.as_millis().max(1)).unwrap_or(u64::MAX),
                         });
                         self.call_with("tab.navigate", &go, &mut || {}, false)?;
                     }

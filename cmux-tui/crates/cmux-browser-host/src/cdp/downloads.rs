@@ -41,7 +41,7 @@ impl Downloads {
         let mut finished = self.entries.iter().filter(|(_, d)| d.outcome.is_some()).count();
         self.entries.retain(|(_, d)| {
             if d.outcome.is_some() && finished > KEPT_FINISHED {
-                finished -= 1;
+                finished = finished.saturating_sub(1);
                 return false;
             }
             true
@@ -126,7 +126,7 @@ impl Inner {
     /// completed (waits for it until the call's deadline).
     pub(super) fn download_path(&self, params: &Value) -> Result<Value, DriverError> {
         let guid = required_str(params, "downloadId")?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let mut state = self.lock();
         loop {
             match state.downloads.get(guid) {
@@ -148,7 +148,7 @@ impl Inner {
             }
             state = self
                 .changed
-                .wait_timeout(state, deadline - now)
+                .wait_timeout(state, deadline.saturating_duration_since(now))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }

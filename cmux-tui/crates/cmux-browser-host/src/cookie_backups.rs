@@ -71,8 +71,16 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(bytes)
 }
 
+const HEX_LOWER: [char; 16] =
+    ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        out.push(HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or('0'));
+        out.push(HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or('0'));
+    }
+    out
 }
 
 /// A new `host:<32 hex>` restore id (128 bits from the OS random source).
@@ -81,10 +89,13 @@ pub fn new_restore_id() -> Result<String, String> {
 }
 
 /// A restore id's file stem, if it is one of ours.
+fn is_valid_stem(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 fn stem(restore_id: &str) -> Option<&str> {
     let id = restore_id.strip_prefix(RESTORE_PREFIX)?;
-    (id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
-        .then_some(id)
+    is_valid_stem(id).then_some(id)
 }
 
 #[cfg(unix)]
@@ -165,24 +176,34 @@ impl CookieBackups {
     /// Why one more backup of `plain_len` bytes of JSON does not fit (the
     /// bound), or None. Expired backups are not pruned here.
     pub fn full(&self, plain_len: usize) -> Option<String> {
-        let ids = self.ids();
-        let used: u64 = ids
-            .iter()
-            .filter_map(|id| fs::metadata(self.path(stem(id)?)).ok())
-            .map(|meta| meta.len())
-            .sum();
+        let mut count = 0usize;
+        let mut used = 0u64;
+        if let Ok(entries) = fs::read_dir(self.dir.join(BACKUPS)) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(name_str) = name.to_str() else { continue };
+                let Some(file_stem) = name_str.strip_suffix(".bin") else { continue };
+                if !is_valid_stem(file_stem) {
+                    continue;
+                }
+                count = count.saturating_add(1);
+                if let Ok(meta) = entry.metadata() {
+                    used = used.saturating_add(meta.len());
+                }
+            }
+        }
         // The file: magic, nonce, the sealed JSON and its 16-byte tag.
-        let file_len = (MAGIC.len() + NONCE_LEN + plain_len + 16) as u64;
-        if ids.len() < self.max_backups && used.saturating_add(file_len) <= self.max_bytes {
+        let file_len =
+            MAGIC.len().saturating_add(NONCE_LEN).saturating_add(plain_len).saturating_add(16)
+                as u64;
+        if count < self.max_backups && used.saturating_add(file_len) <= self.max_bytes {
             return None;
         }
         Some(format!(
-            "cookie backups are full ({} of {} backups, {used} of {} bytes), so nothing was cleared; \
+            "cookie backups are full ({count} of {} backups, {used} of {} bytes), so nothing was cleared; \
              restore a backup (context.restoreCookies(restoreId)) or ask the person to purge backups \
              (browser.cookieBackups.purge) first",
-            ids.len(),
-            self.max_backups,
-            self.max_bytes,
+            self.max_backups, self.max_bytes,
         ))
     }
 
@@ -205,12 +226,13 @@ impl CookieBackups {
             .encrypt(XNonce::from_slice(&nonce), Payload { msg: &plain, aad: stem.as_bytes() })
             .map_err(|_| "cookie backup: encryption failed".to_owned())?;
         let path = self.path(&stem);
+        let mut frame =
+            Vec::with_capacity(MAGIC.len().saturating_add(NONCE_LEN).saturating_add(sealed.len()));
+        frame.extend_from_slice(MAGIC);
+        frame.extend_from_slice(&nonce);
+        frame.extend_from_slice(&sealed);
         let mut file = create_private(&path).map_err(|e| format!("cookie backup: {e}"))?;
-        let written = file
-            .write_all(MAGIC)
-            .and_then(|()| file.write_all(&nonce))
-            .and_then(|()| file.write_all(&sealed))
-            .and_then(|()| file.sync_all());
+        let written = file.write_all(&frame).and_then(|()| file.sync_all());
         if let Err(error) = written {
             let _ = fs::remove_file(&path);
             return Err(format!("cookie backup: {error}"));
@@ -218,8 +240,11 @@ impl CookieBackups {
         Ok(format!("{RESTORE_PREFIX}{stem}"))
     }
 
-    /// The record of `restore_id`.
-    pub fn load(&self, restore_id: &str) -> Result<Value, String> {
+    fn load_with_cipher(
+        &self,
+        cipher: &XChaCha20Poly1305,
+        restore_id: &str,
+    ) -> Result<Value, String> {
         let stem = stem(restore_id).ok_or_else(|| format!("{restore_id:?} is not a restore id"))?;
         let bytes = match fs::read(self.path(stem)) {
             Ok(bytes) => bytes,
@@ -234,10 +259,38 @@ impl CookieBackups {
             .strip_prefix(MAGIC)
             .filter(|body| body.len() > NONCE_LEN)
             .ok_or("cookie backup: the file is damaged")?;
-        let (nonce, sealed) = body.split_at(NONCE_LEN);
+        let Some((nonce, sealed)) = body.split_at_checked(NONCE_LEN) else {
+            return Err("cookie backup: the file is damaged".to_owned());
+        };
+        let plain = cipher
+            .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: stem.as_bytes() })
+            .map_err(|_| "cookie backup: the file does not open with this host's key".to_owned())?;
+        serde_json::from_slice(&plain).map_err(|e| format!("cookie backup: {e}"))
+    }
+
+    /// The record of `restore_id`.
+    pub fn load(&self, restore_id: &str) -> Result<Value, String> {
+        let stem_str =
+            stem(restore_id).ok_or_else(|| format!("{restore_id:?} is not a restore id"))?;
+        let bytes = match fs::read(self.path(stem_str)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(format!(
+                    "no cookie backup {restore_id} (it was restored, deleted or expired)"
+                ));
+            }
+            Err(error) => return Err(format!("cookie backup: {error}")),
+        };
+        let body = bytes
+            .strip_prefix(MAGIC)
+            .filter(|body| body.len() > NONCE_LEN)
+            .ok_or("cookie backup: the file is damaged")?;
+        let Some((nonce, sealed)) = body.split_at_checked(NONCE_LEN) else {
+            return Err("cookie backup: the file is damaged".to_owned());
+        };
         let plain = self
             .cipher()?
-            .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: stem.as_bytes() })
+            .decrypt(XNonce::from_slice(nonce), Payload { msg: sealed, aad: stem_str.as_bytes() })
             .map_err(|_| "cookie backup: the file does not open with this host's key".to_owned())?;
         serde_json::from_slice(&plain).map_err(|e| format!("cookie backup: {e}"))
     }
@@ -257,9 +310,10 @@ impl CookieBackups {
         let mut ids: Vec<String> = entries
             .flatten()
             .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                let id = format!("{RESTORE_PREFIX}{}", name.strip_suffix(".bin")?);
-                stem(&id).is_some().then_some(id)
+                let name = entry.file_name();
+                let name_str = name.to_str()?;
+                let file_stem = name_str.strip_suffix(".bin")?;
+                is_valid_stem(file_stem).then(|| format!("{RESTORE_PREFIX}{file_stem}"))
             })
             .collect();
         ids.sort();
@@ -269,30 +323,48 @@ impl CookieBackups {
     /// What each backup holds, without a cookie value: `{restoreId, site,
     /// cookies, createdAt}`. Expired backups are removed first.
     pub fn list(&self, now_secs: f64) -> Vec<Value> {
-        self.prune_expired(now_secs);
-        self.ids()
-            .into_iter()
-            .filter_map(|id| {
-                let record = self.load(&id).ok()?;
-                Some(json!({
-                    "restoreId": id,
-                    "site": record["site"],
-                    "cookies": record["cookies"].as_array().map_or(0, Vec::len),
-                    "createdAt": record["createdAt"],
-                }))
-            })
-            .collect()
+        let ids = self.ids();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let Ok(cipher) = self.cipher() else { return Vec::new() };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let Ok(record) = self.load_with_cipher(&cipher, &id) else { continue };
+            let cookies = record.get("cookies").and_then(Value::as_array);
+            let all_expired =
+                cookies.is_none_or(|list| list.iter().all(|cookie| expired(cookie, now_secs)));
+            if all_expired {
+                let _ = self.remove(&id);
+                continue;
+            }
+            out.push(json!({
+                "restoreId": id,
+                "site": record.get("site").cloned().unwrap_or(Value::Null),
+                "cookies": cookies.map_or(0, Vec::len),
+                "createdAt": record.get("createdAt").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        out
     }
 
     /// Removes every backup whose cookies have all passed their own expiry
     /// (a session cookie never does); the number removed.
     pub fn prune_expired(&self, now_secs: f64) -> usize {
-        let mut removed = 0;
-        for id in self.ids() {
-            let Ok(record) = self.load(&id) else { continue };
-            let cookies = record["cookies"].as_array().cloned().unwrap_or_default();
-            if cookies.iter().all(|cookie| expired(cookie, now_secs)) && self.remove(&id).is_ok() {
-                removed += 1;
+        let ids = self.ids();
+        if ids.is_empty() {
+            return 0;
+        }
+        let Ok(cipher) = self.cipher() else { return 0 };
+        let mut removed = 0usize;
+        for id in ids {
+            let Ok(record) = self.load_with_cipher(&cipher, &id) else { continue };
+            let all_expired = record
+                .get("cookies")
+                .and_then(Value::as_array)
+                .is_none_or(|list| list.iter().all(|cookie| expired(cookie, now_secs)));
+            if all_expired && self.remove(&id).is_ok() {
+                removed = removed.saturating_add(1);
             }
         }
         removed
@@ -301,8 +373,11 @@ impl CookieBackups {
 
 /// Whether a `Storage.getCookies` cookie has passed its own expiry.
 pub fn expired(cookie: &Value, now_secs: f64) -> bool {
-    cookie["session"] != json!(true)
-        && cookie["expires"].as_f64().is_some_and(|expires| expires > 0.0 && expires <= now_secs)
+    cookie.get("session").and_then(Value::as_bool) != Some(true)
+        && cookie
+            .get("expires")
+            .and_then(Value::as_f64)
+            .is_some_and(|expires| expires > 0.0 && expires <= now_secs)
 }
 
 /// This machine's host state directory.

@@ -36,7 +36,9 @@ impl Inner {
             json!({"expression": "document.readyState", "returnByValue": true}),
             INTERNAL_TIMEOUT,
         );
-        let value = ready.ok().and_then(|r| r["result"]["value"].as_str().map(str::to_owned));
+        let value = ready.ok().and_then(|r| {
+            r.get("result").and_then(|v| v.get("value")).and_then(Value::as_str).map(str::to_owned)
+        });
         let reached: &[&str] = match value.as_deref() {
             Some("complete") => &["DOMContentLoaded", "load"],
             Some("interactive") => &["DOMContentLoaded"],
@@ -56,7 +58,7 @@ impl Inner {
         let session = self.session(params)?;
         let url = required_str(params, "url")?;
         let wait_until = WaitUntil::parse(params.get("waitUntil").and_then(Value::as_str))?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let (_, downloads) = self.begin_navigation(&session.target_id);
         let before = self.lock().tabs.get(&session.target_id).map_or(0, |tab| tab.doc_seq);
         let result = self.send_until(&session, "Page.navigate", json!({"url": url}), deadline)?;
@@ -131,7 +133,11 @@ impl Inner {
             Duration::from_secs(2),
         );
         if let Ok(reply) = reply
-            && let Some(status) = reply["result"]["value"].as_u64().filter(|s| *s > 0)
+            && let Some(status) = reply
+                .get("result")
+                .and_then(|r| r.get("value"))
+                .and_then(Value::as_u64)
+                .filter(|s| *s > 0)
         {
             answer.set("status", json!(status));
         }
@@ -170,7 +176,7 @@ impl Inner {
     pub(super) fn reload(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
         let wait_until = WaitUntil::parse(params.get("waitUntil").and_then(Value::as_str))?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let (before, _) = self.begin_navigation(&session.target_id);
         self.send_until(&session, "Page.reload", json!({}), deadline)?;
         self.wait_for_next_load(&session.target_id, before, wait_until, deadline)?;
@@ -179,32 +185,47 @@ impl Inner {
 
     pub(super) fn history(&self, params: &Value) -> Result<Value, DriverError> {
         let session = self.session(params)?;
-        let delta = required_f64(params, "delta")? as i64;
-        if delta != -1 && delta != 1 {
+        let raw_delta = required_f64(params, "delta")?.trunc();
+        let delta: i64 = if raw_delta == -1.0 {
+            -1
+        } else if raw_delta == 1.0 {
+            1
+        } else {
             return Err(DriverError::invalid("delta: expected -1 or 1"));
-        }
+        };
         let wait_until = WaitUntil::parse(params.get("waitUntil").and_then(Value::as_str))?;
-        let deadline = Instant::now() + timeout_of(params);
+        let deadline = crate::protocol::deadline_after(timeout_of(params));
         let history = self.send(&session, "Page.getNavigationHistory", json!({}))?;
-        let entries = history["entries"].as_array().cloned().unwrap_or_default();
-        let current = history["currentIndex"].as_i64().unwrap_or(0);
-        let index = current + delta;
-        if index < 0 || index as usize >= entries.len() {
+        let entries = history.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+        let current = history.get("currentIndex").and_then(Value::as_i64).unwrap_or(0);
+        let index = current.saturating_add(delta);
+        let Ok(idx) = usize::try_from(index) else {
             return Ok(Value::Null);
-        }
-        let entry = &entries[index as usize];
+        };
+        let Some(entry) = entries.get(idx) else {
+            return Ok(Value::Null);
+        };
         // The blank page a tab opened on is not an entry (driver-protocol.md).
-        if index == 0 && delta < 0 && entry["url"].as_str() == Some("about:blank") {
+        if index == 0
+            && delta < 0
+            && entry.get("url").and_then(Value::as_str) == Some("about:blank")
+        {
             return Ok(Value::Null);
         }
-        if let Some(url) = entry["url"].as_str().filter(|url| crate::policy::is_browser_page(url)) {
+        if let Some(url) = entry
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|url| crate::policy::is_browser_page(url))
+        {
             return Err(DriverError::new(
                 crate::protocol::ErrorCode::Forbidden,
                 format!("tab.history: {url} is a browser page, not available to agents"),
             ));
         }
-        let entry_id =
-            entry["id"].as_i64().ok_or_else(|| DriverError::invalid("history entry has no id"))?;
+        let entry_id = entry
+            .get("id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| DriverError::invalid("history entry has no id"))?;
         let (before, _) = self.begin_navigation(&session.target_id);
         self.send_until(
             &session,
@@ -227,13 +248,17 @@ impl Inner {
                 Duration::from_secs(2).min(INTERNAL_TIMEOUT),
             )
         {
-            let css = &metrics["cssLayoutViewport"];
-            let device = &metrics["layoutViewport"];
-            if let (Some(width), Some(height)) =
-                (css["clientWidth"].as_f64(), css["clientHeight"].as_f64())
-            {
-                let scale =
-                    device["clientWidth"].as_f64().filter(|_| width > 0.0).map(|d| d / width);
+            let css = metrics.get("cssLayoutViewport").unwrap_or(&Value::Null);
+            let device = metrics.get("layoutViewport").unwrap_or(&Value::Null);
+            if let (Some(width), Some(height)) = (
+                css.get("clientWidth").and_then(Value::as_f64),
+                css.get("clientHeight").and_then(Value::as_f64),
+            ) {
+                let scale = device
+                    .get("clientWidth")
+                    .and_then(Value::as_f64)
+                    .filter(|_| width > 0.0)
+                    .map(|d| d / width);
                 if let Some(tab) = self.lock().tabs.get_mut(&session.target_id) {
                     tab.viewport = (width, height);
                     if let Some(scale) = scale.filter(|s| s.is_finite() && *s > 0.0) {
@@ -286,7 +311,12 @@ impl Inner {
         self.send(
             &session,
             "Emulation.setDeviceMetricsOverride",
-            json!({"width": width as i64, "height": height as i64, "deviceScaleFactor": 0, "mobile": false}),
+            json!({
+                "width": crate::protocol::f64_to_u64_trunc(width, i64::MAX as u64),
+                "height": crate::protocol::f64_to_u64_trunc(height, i64::MAX as u64),
+                "deviceScaleFactor": 0,
+                "mobile": false,
+            }),
         )?;
         Ok(Value::Null)
     }
@@ -303,7 +333,7 @@ impl Inner {
     /// (runs 44974954089 and 45252519852). A present event ends the wait.
     fn sign_in_error(&self, target_id: &str, url: &str, deadline: Instant) -> DriverError {
         let base = url.split(['?', '#']).next().unwrap_or(url);
-        let wait = (Instant::now() + Duration::from_secs(2)).min(deadline);
+        let wait = crate::protocol::deadline_after(Duration::from_secs(2)).min(deadline);
         let realm = self
             .wait_for(target_id, wait, "the sign-in challenge", |tab| {
                 tab.auth_challenges
@@ -346,7 +376,8 @@ impl Inner {
             Duration::from_secs(2),
         );
         if let Ok(reply) = reply
-            && let Some(title) = reply["result"]["value"].as_str()
+            && let Some(title) =
+                reply.get("result").and_then(|r| r.get("value")).and_then(Value::as_str)
             && let Some(tab) = self.lock().tabs.get_mut(&session.target_id)
         {
             tab.title = title.to_owned();

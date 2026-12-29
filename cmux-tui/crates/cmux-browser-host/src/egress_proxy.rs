@@ -124,7 +124,7 @@ impl Live {
         if *count >= MAX_CONNECTIONS {
             return false;
         }
-        *count += 1;
+        *count = count.saturating_add(1);
         true
     }
 
@@ -327,7 +327,7 @@ fn keepalive(stream: &TcpStream) {
                 level,
                 name,
                 (&raw const value).cast(),
-                size_of::<libc::c_int>() as libc::socklen_t,
+                libc::socklen_t::try_from(size_of::<libc::c_int>()).unwrap_or(0),
             );
         }
     }
