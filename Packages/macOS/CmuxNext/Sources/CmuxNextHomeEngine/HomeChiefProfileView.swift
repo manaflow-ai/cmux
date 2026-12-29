@@ -159,10 +159,18 @@ public final class HomeChiefProfileView: NSView {
     let inputs = HomeChiefComputerInputQueue()
     /// The popover or page is on screen: the computer and the card's sections read.
     private(set) var isOpen = false
+    struct ControlKey: Equatable {
+        let agent: String?
+        let machine: String?
+    }
+    enum ShapeKey: Equatable {
+        case popover(settingsHidden: Bool)
+        case expanded(tab: HomeChiefProfileTab, gate: Gate?, controlHidden: Bool)
+    }
     /// The computer the control bar changes now (``follow(agent:machine:make:)``).
-    private var controlKey: [String?]?
+    private(set) var controlKey: ControlKey?
     /// What the last refresh showed that sizes the profile (``onResize``).
-    private var shownShape = ""
+    private(set) var shownShape: ShapeKey?
 
     public init(settings: HomeChiefSettingsView? = nil) {
         self.settings = settings
@@ -255,7 +263,7 @@ public final class HomeChiefProfileView: NSView {
     /// the Cloud machine a Chief of this Mac uses (`machine`), else none. `make` builds the source; a new
     /// one only when the computer changed, and again while the app had none to give.
     public func follow(agent: String?, machine: String?, make: (String?, String?) -> HomeChiefComputerControlSource?) {
-        let key = [agent, machine]
+        let key = ControlKey(agent: agent, machine: machine)
         guard key != controlKey else { return }
         let source = agent == nil && machine == nil ? nil : make(agent, machine)
         if source != nil || control != nil { control = source }
@@ -316,19 +324,21 @@ public final class HomeChiefProfileView: NSView {
 
     /// Shows the selected tab and, on the expanded page's Computer tab, the screen or why there is none.
     public func refresh() {
-        nameLabel.stringValue = name()
-        placeLabel.stringValue = place()
+        let nextName = name()
+        if nameLabel.stringValue != nextName { nameLabel.stringValue = nextName }
+        let nextPlace = place()
+        if placeLabel.stringValue != nextPlace { placeLabel.stringValue = nextPlace }
         if let settings {
-            details.isHidden = true
-            computerPane.isHidden = true
-            computer.watchesScreen = false
-            gateBox.isHidden = true
-            controlBar.isHidden = true
+            if !details.isHidden { details.isHidden = true }
+            if !computerPane.isHidden { computerPane.isHidden = true }
+            if computer.watchesScreen { computer.watchesScreen = false }
+            if !gateBox.isHidden { gateBox.isHidden = true }
+            if !controlBar.isHidden { controlBar.isHidden = true }
             shownGate = nil
             planRetry.succeeded()
             settings.showSection(.settings)
             syncSettingsVisibility()
-            let shape = "popover-controls \(settings.isHidden)"
+            let shape = ShapeKey.popover(settingsHidden: settings.isHidden)
             if shape != shownShape {
                 shownShape = shape
                 onResize()
@@ -336,20 +346,24 @@ public final class HomeChiefProfileView: NSView {
             return
         }
         let tab = tabs.selected
-        details.isHidden = tab != .details
-        computerPane.isHidden = tab != .computer
-        computer.watchesScreen = tab == .computer
+        let hideDetails = tab != .details
+        if details.isHidden != hideDetails { details.isHidden = hideDetails }
+        let hideComputer = tab != .computer
+        if computerPane.isHidden != hideComputer { computerPane.isHidden = hideComputer }
+        let watch = tab == .computer
+        if computer.watchesScreen != watch { computer.watchesScreen = watch }
         // The app's plan read, or the Cloud service's own answer for this Chief (it holds before the app's read answers).
         let gate = Self.gate(paid: paid() || computer.entitled, cloudChief: cloudChief(), hasComputer: computer.shown != nil,
                              machine: false, setsUp: setsUpLocally,
                              planUnreadable: !computer.entitled && planError() != nil)
         shownGate = gate
-        gateBox.isHidden = gate == nil
+        let hideGate = gate == nil
+        if gateBox.isHidden != hideGate { gateBox.isHidden = hideGate }
         showGate(gate)
         followPlanRead(gate)
         controlBar.redraw()
         followControl()
-        let shape = "\(tab.rawValue) \(String(describing: gate)) \(controlBar.isHidden) true"
+        let shape = ShapeKey.expanded(tab: tab, gate: gate, controlHidden: controlBar.isHidden)
         if shape != shownShape {
             shownShape = shape
             onResize()

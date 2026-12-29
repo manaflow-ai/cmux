@@ -64,9 +64,24 @@ public final class HomeChiefComputerControlBar: NSStackView {
     private(set) var shown: Line?
     /// Why the last Take Over or Give Back did not go through; cleared by the next lease change.
     private var failed = false
+    struct FillState: Equatable {
+        let backgroundColor: CGColor
+        let borderColor: CGColor
+        let borderWidth: CGFloat
+    }
+    struct RedrawKey: Equatable {
+        let hasSource: Bool
+        let state: HomeChiefComputerControlState?
+        let chief: String
+        let failed: Bool
+        let isBusy: Bool
+        let language: String?
+    }
     /// A Take Over or Give Back on its way.
     private var busy: Task<Void, Never>?
     private var token: AnyObject?
+    private(set) var appliedFillState: FillState?
+    private(set) var appliedRedrawKey: RedrawKey?
 
     public init() {
         super.init(frame: .zero)
@@ -109,11 +124,16 @@ public final class HomeChiefComputerControlBar: NSStackView {
 
     /// The bar's V3 surface (`Palette.groupFill` + hairline border), in its view's theme.
     private func applyFill() {
-        let scale = window?.backingScaleFactor ?? 2
+        let borderWidth = Metrics.lineWidth(1 / (window?.backingScaleFactor ?? 2))
         performWithTheme {
-            layer?.backgroundColor = Palette.groupFill.cgColor
-            layer?.borderColor = Palette.paneBorder.cgColor
-            layer?.borderWidth = Metrics.lineWidth(1 / scale)
+            let bg = Palette.groupFill.cgColor
+            let border = Palette.paneBorder.cgColor
+            let state = FillState(backgroundColor: bg, borderColor: border, borderWidth: borderWidth)
+            guard appliedFillState != state else { return }
+            appliedFillState = state
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderColor != border { layer?.borderColor = border }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
         }
     }
 
@@ -143,15 +163,28 @@ public final class HomeChiefComputerControlBar: NSStackView {
 
     /// Shows the source's lease (a new name too).
     func redraw() {
-        let line = source == nil ? nil : Self.line(state, chief: chief())
+        let hasSource = source != nil
+        let currentState = hasSource ? state : nil
+        let chiefName = hasSource ? chief() : ""
+        let key = RedrawKey(hasSource: hasSource, state: currentState, chief: chiefName,
+                            failed: failed, isBusy: busy != nil, language: DesignSettings.shared.appLanguage)
+        guard appliedRedrawKey != key else { return }
+        appliedRedrawKey = key
+        let line = hasSource ? Self.line(currentState, chief: chiefName) : nil
         shown = line
-        isHidden = line == nil
+        let hidden = line == nil
+        if isHidden != hidden { isHidden = hidden }
         guard let line else { return }
-        status.stringValue = failed ? HomeEngineStrings.computerControlFailed(chief()) : line.status
-        status.ink = failed ? .danger : .primary
-        button.isPrimary = line.action == .giveBack
-        button.title = line.action == .takeOver ? HomeEngineStrings.computerTakeOver : HomeEngineStrings.computerGiveBack(chief())
-        button.isEnabled = busy == nil
+        let nextStatus = failed ? HomeEngineStrings.computerControlFailed(chiefName) : line.status
+        if status.stringValue != nextStatus { status.stringValue = nextStatus }
+        let nextInk: ThemeInk = failed ? .danger : .primary
+        if status.ink != nextInk { status.ink = nextInk }
+        let nextPrimary = line.action == .giveBack
+        if button.isPrimary != nextPrimary { button.isPrimary = nextPrimary }
+        let nextTitle = line.action == .takeOver ? HomeEngineStrings.computerTakeOver : HomeEngineStrings.computerGiveBack(chiefName)
+        if button.title != nextTitle { button.title = nextTitle }
+        let nextEnabled = busy == nil
+        if button.isEnabled != nextEnabled { button.isEnabled = nextEnabled }
     }
 
     /// Take Over (a Cloud machine's desktop opens to drive it) or Give Back. The lease's own change

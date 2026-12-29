@@ -4,6 +4,14 @@ import CmuxNextDesign
 /// Settings Phase 1 grouped card container with 1-device-pixel hairline dividers between rows.
 @MainActor
 final class AddDeviceActionCard: NSView {
+    struct LayerState: Equatable {
+        let cornerRadius: CGFloat
+        let backgroundColor: CGColor
+        let borderWidth: CGFloat
+        let borderColor: CGColor
+    }
+    private(set) var appliedLayerState: LayerState?
+
     init(rows: [NSView], width: CGFloat) {
         super.init(frame: .zero)
         wantsLayer = true
@@ -57,14 +65,21 @@ final class AddDeviceActionCard: NSView {
     private func applyTheme() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let isDark = themeTokens.isDark
+        let radius = Metrics.insetCornerRadius // radius-allow: grouped action card container, not a button
+        let borderWidth = contrast ? 1 : addDeviceHairline(in: window)
         performWithTheme {
             let ink = Palette.sheetText(.primary)
-            layer?.cornerRadius = Metrics.insetCornerRadius // radius-allow: grouped action card container, not a button
-            layer?.cornerCurve = .continuous
-            layer?.masksToBounds = true
-            layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
-            layer?.borderWidth = contrast ? 1 : addDeviceHairline(in: window)
-            layer?.borderColor = contrast ? ink.withAlphaComponent(0.4).cgColor : Palette.separator.cgColor
+            let bg = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
+            let border = contrast ? ink.withAlphaComponent(0.4).cgColor : Palette.separator.cgColor
+            let state = LayerState(cornerRadius: radius, backgroundColor: bg, borderWidth: borderWidth, borderColor: border)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
+            if layer?.masksToBounds != true { layer?.masksToBounds = true }
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            if layer?.borderColor != border { layer?.borderColor = border }
         }
     }
 }
@@ -72,9 +87,15 @@ final class AddDeviceActionCard: NSView {
 /// Clean single-line interactive row with a trailing disclosure chevron for "Other ways".
 @MainActor
 final class AddDeviceActionRow: ClickableButton {
+    struct LayerState: Equatable {
+        let backgroundColor: CGColor
+        let borderWidth: CGFloat
+        let borderColor: CGColor?
+    }
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }
     private var hasFocus = false { didSet { if hasFocus != oldValue { applyTheme() } } }
     private var tracking: NSTrackingArea?
+    private(set) var appliedLayerState: LayerState?
 
     init(title: String, accessibilityID: String, target: AnyObject?, action: Selector) {
         super.init(frame: .zero)
@@ -124,7 +145,7 @@ final class AddDeviceActionRow: ClickableButton {
 
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
-    override var isHighlighted: Bool { didSet { applyTheme() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyTheme() } } }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -166,9 +187,15 @@ final class AddDeviceActionRow: ClickableButton {
 
     private func applyTheme() {
         performWithTheme {
-            layer?.backgroundColor = (isHighlighted ? Palette.pressedFill : hovering ? Palette.hoverFill : .clear).cgColor
-            layer?.borderWidth = hasFocus ? 1.5 : 0
-            layer?.borderColor = hasFocus ? Palette.focusRing.cgColor : nil
+            let bg = (isHighlighted ? Palette.pressedFill : hovering ? Palette.hoverFill : .clear).cgColor
+            let bw: CGFloat = hasFocus ? 1.5 : 0
+            let bc = hasFocus ? Palette.focusRing.cgColor : nil
+            let state = LayerState(backgroundColor: bg, borderWidth: bw, borderColor: bc)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderWidth != bw { layer?.borderWidth = bw }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
         }
     }
 }
@@ -178,8 +205,16 @@ final class AddDeviceActionRow: ClickableButton {
 final class AddDeviceStatusBanner: NSView {
     enum Tone { case neutral, success, danger }
 
+    struct LayerState: Equatable {
+        let cornerRadius: CGFloat
+        let borderWidth: CGFloat
+        let backgroundColor: CGColor
+        let borderColor: CGColor
+        let dotColor: CGColor
+    }
     private let tone: Tone
     private let dot = NSView()
+    private(set) var appliedLayerState: LayerState?
 
     init(text: String, tone: Tone, width: CGFloat) {
         self.tone = tone
@@ -234,26 +269,37 @@ final class AddDeviceStatusBanner: NSView {
 
     private func applyTheme() {
         let isDark = themeTokens.isDark
+        let radius = Metrics.insetCornerRadius // radius-allow: status banner container, not a button
+        let borderWidth = addDeviceHairline(in: window)
         performWithTheme {
             let ink = Palette.sheetText(.primary)
-            layer?.cornerRadius = Metrics.insetCornerRadius // radius-allow: status banner container, not a button
-            layer?.cornerCurve = .continuous
-            layer?.borderWidth = addDeviceHairline(in: window)
-            dot.layer?.cornerRadius = 3.5 // radius-allow: circular status indicator dot, not a button
+            let bg: CGColor
+            let border: CGColor
+            let dotColor: CGColor
             switch tone {
             case .danger:
-                layer?.backgroundColor = Palette.danger.withAlphaComponent(isDark ? 0.12 : 0.08).cgColor
-                layer?.borderColor = Palette.danger.withAlphaComponent(isDark ? 0.30 : 0.24).cgColor
-                dot.layer?.backgroundColor = Palette.danger.cgColor
+                bg = Palette.danger.withAlphaComponent(isDark ? 0.12 : 0.08).cgColor
+                border = Palette.danger.withAlphaComponent(isDark ? 0.30 : 0.24).cgColor
+                dotColor = Palette.danger.cgColor
             case .success:
-                layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
-                layer?.borderColor = Palette.separator.cgColor
-                dot.layer?.backgroundColor = Palette.success.cgColor
+                bg = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
+                border = Palette.separator.cgColor
+                dotColor = Palette.success.cgColor
             case .neutral:
-                layer?.backgroundColor = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
-                layer?.borderColor = Palette.separator.cgColor
-                dot.layer?.backgroundColor = Palette.sheetText(.tertiary).cgColor
+                bg = ink.withAlphaComponent(isDark ? 0.03 : 0.022).cgColor
+                border = Palette.separator.cgColor
+                dotColor = Palette.sheetText(.tertiary).cgColor
             }
+            let state = LayerState(cornerRadius: radius, borderWidth: borderWidth, backgroundColor: bg, borderColor: border, dotColor: dotColor)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
+            if layer?.cornerCurve != .continuous { layer?.cornerCurve = .continuous }
+            if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
+            if dot.layer?.cornerRadius != 3.5 { dot.layer?.cornerRadius = 3.5 } // radius-allow: circular status indicator dot, not a button
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderColor != border { layer?.borderColor = border }
+            if dot.layer?.backgroundColor != dotColor { dot.layer?.backgroundColor = dotColor }
         }
     }
 }
