@@ -14,6 +14,7 @@ import { needsYouItems, type NeedsYouAnswer, type NeedsYouItem } from "./model";
 import { findSession } from "../sessionIndex";
 import { needsYouMode, type NeedsYouActions, type NeedsYouMode, type NeedsYouPlace } from "./needsYouModel";
 import { focusRoute } from "../../../ui/focusRoute";
+import { isPageHidden } from "../../../ui/visibleInterval";
 
 type CallNative = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
@@ -133,16 +134,18 @@ export function useNeedsYou({
     const reveal = () => {
       if (item.turnId) void revealTurnWhenShown(item.turnId);
       else if (item.promptId) {
+        if (isPageHidden(document)) return;
         // The held card itself, focused, so Return approves it once the owner has read it.
         const card = [...document.querySelectorAll<HTMLElement>(".cv-held[data-held]")].find(
           (each) => each.getAttribute("data-queued-message") === item.promptId,
         );
         card?.scrollIntoView({ block: "center" });
         focusRoute(card, "system", "a Needs You card revealed", { preventScroll: true });
-      } else
+      } else if (!isPageHidden(document)) {
         document
           .querySelector(item.kind === "held" ? ".cv-agent-pair" : ".acpmux-permission")
           ?.scrollIntoView({ block: "nearest" });
+      }
     };
     if (item.sessionId === sessionId) return reveal();
     // Another chat's ask: that chat's pane scrolls to the asking turn once it shows.
