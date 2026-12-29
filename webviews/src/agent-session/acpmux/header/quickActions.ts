@@ -149,7 +149,7 @@ export function withMode(
   for (let i = 0; i < list.length; i += 1) {
     const action = list[i]!;
     if (action.id === id && action.mode !== mode) {
-      next ??= [...list];
+      if (!next) next = [...list];
       next[i] = { id, mode };
     }
   }
