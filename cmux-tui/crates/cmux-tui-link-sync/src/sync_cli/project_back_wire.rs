@@ -23,7 +23,7 @@ pub(crate) fn expected_here(root: &Dir, relative: &str) -> anyhow::Result<Expect
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    super::super::base::hex_lower(bytes)
 }
 
 /// Applies the plan's files as one transaction (module docs), then its modes and the conflicts'
