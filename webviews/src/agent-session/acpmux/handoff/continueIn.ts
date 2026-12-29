@@ -8,7 +8,7 @@ export function reviewingHandoff(snapshot: AcpmuxSnapshot): boolean {
   return (
     !!handoff &&
     handoff.target.sessionId === snapshot.sessionId &&
-    ["draft", "starting"].includes(handoff.state) &&
+    (handoff.state === "draft" || handoff.state === "starting") &&
     !snapshot.handoff?.receipt
   );
 }

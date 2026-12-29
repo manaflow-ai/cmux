@@ -67,7 +67,11 @@ export function keepsSwipe(target: Element | null, direction: SwipeDirection, ti
     if (overscroll && overscroll !== "auto") return true;
     if (scrolls(el, style, direction)) return true;
   }
-  const hidden = (el: Element | null) => !!el && ["hidden", "clip"].includes(view.getComputedStyle(el).overflowX);
+  const hidden = (el: Element | null) => {
+    if (!el) return false;
+    const overflowX = view.getComputedStyle(el).overflowX;
+    return overflowX === "hidden" || overflowX === "clip";
+  };
   const root = doc.scrollingElement ?? doc.documentElement;
   if (hidden(doc.documentElement) || hidden(doc.body)) return false;
   return scrolls(root, view.getComputedStyle(root), direction);

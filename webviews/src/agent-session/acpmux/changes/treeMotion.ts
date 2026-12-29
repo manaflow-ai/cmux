@@ -142,20 +142,41 @@ export type RowVisual = { y: number; clipTop: number; clipBottom: number; opacit
  * A row's look at `time` under every running folder motion. `top` is its layout top (a ghost's
  * is where it would be in the open layout).
  */
+function isSortedByTop(folders: readonly FolderMotion[]): boolean {
+  for (let i = 1; i < folders.length; i += 1) {
+    if (folders[i - 1]!.top > folders[i]!.top) return false;
+  }
+  return true;
+}
+
 export function rowVisual(
   row: { path: string; top: number; height: number },
   folders: readonly FolderMotion[],
   arm: ArmMotion,
   time: number,
 ): RowVisual {
+  // Folders in layout order, so an outer folder's offset applies before an inner folder's band.
+  const ordered =
+    folders.length <= 1 || isSortedByTop(folders) ? folders : folders.slice().sort((a, b) => a.top - b.top);
+  return rowVisualOrdered(row, ordered, arm, time);
+}
+
+function rowVisualOrdered(
+  row: { path: string; top: number; height: number },
+  ordered: readonly FolderMotion[],
+  arm: ArmMotion,
+  time: number,
+  skipOne?: FolderMotion,
+  skipSet?: ReadonlySet<FolderMotion>,
+): RowVisual {
   let y = 0;
   let clipTop = Number.NEGATIVE_INFINITY;
   let clipBottom = Number.POSITIVE_INFINITY;
   let opacity = 1;
   let rotate = 0;
-  // Folders in layout order, so an outer folder's offset applies before an inner folder's band.
-  const ordered = [...folders].sort((a, b) => a.top - b.top);
-  for (const folder of ordered) {
+  for (let i = 0; i < ordered.length; i += 1) {
+    const folder = ordered[i]!;
+    if (folder === skipOne || (skipSet !== undefined && skipSet.has(folder))) continue;
     const q = openness(folder, time);
     const rel = relation(row.path, row.top, folder);
     if (rel === "self") {
@@ -164,11 +185,24 @@ export function rowVisual(
       y += folder.open ? -folder.height + q * folder.travel : q * folder.travel;
     } else if (rel === "descendant") {
       // The folder row's own offset: from the folders around it.
-      const own = rowVisual(
+      let nextSkipOne = skipOne;
+      let nextSkipSet = skipSet;
+      if (skipOne === undefined && skipSet === undefined) {
+        nextSkipOne = folder;
+      } else {
+        const merged = new Set<FolderMotion>(skipSet);
+        if (skipOne !== undefined) merged.add(skipOne);
+        merged.add(folder);
+        nextSkipOne = undefined;
+        nextSkipSet = merged;
+      }
+      const own = rowVisualOrdered(
         { path: folder.path, top: folder.top, height: folder.rowHeight },
-        ordered.filter((other) => other !== folder),
+        ordered,
         arm,
         time,
+        nextSkipOne,
+        nextSkipSet,
       ).y;
       const bottom = folder.top + folder.rowHeight + own;
       const index = Math.max(0, Math.round((row.top - folder.top - folder.rowHeight) / folder.rowHeight));

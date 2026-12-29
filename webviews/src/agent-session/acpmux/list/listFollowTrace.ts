@@ -25,7 +25,11 @@ export function downInputOf(
     const key = event as KeyboardEvent;
     return !key.shiftKey &&
       !editableTarget(key.target) &&
-      ["ArrowDown", "PageDown", "End", " ", "Spacebar"].includes(key.key)
+      (key.key === "ArrowDown" ||
+        key.key === "PageDown" ||
+        key.key === "End" ||
+        key.key === " " ||
+        key.key === "Spacebar")
       ? `keydown ${key.metaKey ? "Meta+" : ""}${key.key}`
       : undefined;
   }
@@ -36,7 +40,10 @@ export function downInputOf(
 /// Whether `event` is the reader on the way up: it ends the down input a later arm would name.
 function goesUp(event: Event, drag: DragWay | undefined): boolean {
   if (event.type === "wheel") return (event as WheelEvent).deltaY < 0;
-  if (event.type === "keydown") return ["ArrowUp", "PageUp", "Home"].includes((event as KeyboardEvent).key);
+  if (event.type === "keydown") {
+    const k = (event as KeyboardEvent).key;
+    return k === "ArrowUp" || k === "PageUp" || k === "Home";
+  }
   return drag === "up";
 }
 

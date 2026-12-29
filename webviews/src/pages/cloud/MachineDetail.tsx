@@ -275,7 +275,13 @@ export function MachineDetailView({
         {machine.image && (
           <>
             <dt>{t(L.fieldImage)}</dt>
-            <dd>{[machine.image.id, machine.image.daemon_version].filter(Boolean).join(" ")}</dd>
+            <dd>
+              {machine.image.id
+                ? machine.image.daemon_version
+                  ? `${machine.image.id} ${machine.image.daemon_version}`
+                  : machine.image.id
+                : (machine.image.daemon_version ?? "")}
+            </dd>
           </>
         )}
         {!!machine.created_at && (

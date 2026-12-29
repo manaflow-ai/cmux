@@ -108,11 +108,11 @@ export class NativePopupEventFence {
       case "pick":
         return row?.kind === "action";
       case "highlight":
-        return row !== undefined && !["separator", "section", "text"].includes(row.kind);
+        return row !== undefined && row.kind !== "separator" && row.kind !== "section" && row.kind !== "text";
       case "change":
         if (row?.kind === "choice")
           return row.options?.some((option) => option.id === event.value && !option.disabled) === true;
-        return row !== undefined && ["toggle", "slider", "textField"].includes(row.kind);
+        return row !== undefined && (row.kind === "toggle" || row.kind === "slider" || row.kind === "textField");
       case "navigate":
         return this.railed && event.id === undefined && (event.value === "next" || event.value === "previous");
       case "dismiss":

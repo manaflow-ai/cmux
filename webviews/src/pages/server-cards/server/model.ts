@@ -99,7 +99,9 @@ export const HealthOrdering = {
 
   /** Every alert, newest event first (a resolve counts at its resolve time). */
   timeline(alerts: readonly HealthAlert[]): HealthAlert[] {
-    return [...alerts].sort((a, b) => {
+    const out = alerts.slice();
+    if (out.length <= 1) return out;
+    return out.sort((a, b) => {
       const ta = a.resolvedAt ?? a.raisedAt;
       const tb = b.resolvedAt ?? b.raisedAt;
       return ta !== tb ? tb - ta : byCheck(a, b);

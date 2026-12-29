@@ -86,7 +86,14 @@ export function SubagentsTab({
   const t = useT();
   const active: Subagent[] = [];
   const done: Subagent[] = [];
-  const newest = agents.length > 1 ? [...agents].sort((a, b) => b.startedAt - a.startedAt) : agents;
+  let alreadySorted = true;
+  for (let i = 1; i < agents.length; i += 1) {
+    if (agents[i - 1]!.startedAt < agents[i]!.startedAt) {
+      alreadySorted = false;
+      break;
+    }
+  }
+  const newest = alreadySorted ? agents : agents.slice().sort((a, b) => b.startedAt - a.startedAt);
   for (let i = 0; i < newest.length; i += 1) {
     const agent = newest[i]!;
     const status = subagentStatus(agent, waiting);

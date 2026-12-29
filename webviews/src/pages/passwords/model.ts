@@ -157,13 +157,17 @@ export function groupBySite(rows: SavedPassword[], sort: SortMode): SiteGroup[] 
 }
 
 export function sortPasskeys(rows: SavedPasskey[]): SavedPasskey[] {
+  const out = rows.slice();
+  if (out.length <= 1) return out;
   const bySite = siteCollator();
-  return [...rows].sort((a, b) => bySite.compare(a.rp_id, b.rp_id) || bySite.compare(a.user_name, b.user_name));
+  return out.sort((a, b) => bySite.compare(a.rp_id, b.rp_id) || bySite.compare(a.user_name, b.user_name));
 }
 
 export function sortExceptions(rows: PasswordException[]): PasswordException[] {
+  const out = rows.slice();
+  if (out.length <= 1) return out;
   const bySite = siteCollator();
-  return [...rows].sort((a, b) => bySite.compare(a.site, b.site));
+  return out.sort((a, b) => bySite.compare(a.site, b.site));
 }
 
 /** The first letter of a site for its badge ("github.com" -> "G"). */
