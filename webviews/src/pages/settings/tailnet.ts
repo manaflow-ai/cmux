@@ -13,9 +13,26 @@ export type TailnetView =
   | { kind: "signedIn"; address: string }
   | { kind: "error"; message: string };
 
+const HTTPS_SCHEME_RE = /^https:/i;
+// Punycode-safe fast path for clean ASCII https sign-in URLs without allocating `new URL()`.
+const FAST_HTTPS_SIGNIN_RE =
+  /^https:\/\/(?:(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*)(?::(\d{1,5}))?(?:\/[A-Za-z0-9\-._~!$&'()*+,;=:@/%]*)?(?:\?[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*)?(?:#[A-Za-z0-9\-._~!$&'()*+,;=:@/?%]*)?$/i;
+
 /** Only an https page from acpmux is offered as the sign-in link. */
 function signInURL(url: string | undefined): string | null {
   if (!url) return null;
+  const fast = FAST_HTTPS_SIGNIN_RE.exec(url);
+  if (fast && (fast[1] === undefined || Number(fast[1]) <= 65_535)) return url;
+  let start = 0;
+  while (start < url.length && url.charCodeAt(start) <= 32) start += 1;
+  if (
+    !HTTPS_SCHEME_RE.test(start > 0 ? url.slice(start) : url) &&
+    !url.includes("\t") &&
+    !url.includes("\n") &&
+    !url.includes("\r")
+  ) {
+    return null;
+  }
   try {
     return new URL(url).protocol === "https:" ? url : null;
   } catch {

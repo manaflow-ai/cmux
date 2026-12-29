@@ -2,14 +2,20 @@ import { DataUrlCache, IMAGE_CACHE_MAX_CHARS, IMAGE_CACHE_MAX_ENTRIES } from "./
 import { type ReplyPolicy } from "./linkStore";
 import { isTemplatePath, linkPath } from "./paths";
 
+const SCHEME_PREFIX_RE = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
 /// A local image: an absolute path, a `file://` URL or a relative path (from the session's folder).
 export function localImageSource(src: string): string | undefined {
   if (isTemplatePath(src)) return undefined;
   const path = linkPath(src);
   if (path) return path;
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(src) || src.startsWith("//") || src.startsWith("#") || src.startsWith("?"))
+  if (SCHEME_PREFIX_RE.test(src) || src.startsWith("//") || src.startsWith("#") || src.startsWith("?"))
     return undefined;
-  return src.split(/[?#]/)[0] || undefined;
+  const q = src.indexOf("?");
+  const h = src.indexOf("#");
+  const cut = q < 0 ? h : h < 0 ? q : Math.min(q, h);
+  const head = cut < 0 ? src : src.slice(0, cut);
+  return head || undefined;
 }
 
 const FAST_HTTPS_HOST_RE =
@@ -32,7 +38,13 @@ export function remoteImageHost(src: string): string | undefined {
 /// the path), the same test the host makes on the same string, so the two never disagree.
 export function loadsWithoutClick(src: string, policy: ReplyPolicy): boolean {
   if (policy.remoteImages !== "click" || !Array.isArray(policy.clickFreeImageHosts)) return false;
-  return policy.clickFreeImageHosts.some((host) => typeof host === "string" && src.startsWith(`https://${host}/`));
+  if (!src.startsWith("https://")) return false;
+  const hosts = policy.clickFreeImageHosts;
+  for (let i = 0; i < hosts.length; i += 1) {
+    const host = hosts[i];
+    if (typeof host === "string" && src.startsWith(host, 8) && src.charCodeAt(8 + host.length) === 47) return true;
+  }
+  return false;
 }
 
 /// Sources an automatic load started for, so a render twice in a row asks the host once.

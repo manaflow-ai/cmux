@@ -5,6 +5,7 @@
 // main.tsx boots it; tests and the gallery mount it directly.
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { isPageError, type PageClient } from "../shared/pageClient";
 import {
   answers,
@@ -51,8 +52,40 @@ function animationFrame(run: () => void): () => void {
     const timer = setTimeout(run, 0);
     return () => clearTimeout(timer);
   }
-  const frame = requestAnimationFrame(run);
-  return () => cancelAnimationFrame(frame);
+  const doc = typeof document !== "undefined" && typeof document.addEventListener === "function" ? document : undefined;
+  let frame: number | undefined;
+  let stopVisibility: (() => void) | undefined;
+  let active = true;
+  const clearVisibility = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
+  const cancelQueued = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+  };
+  const schedule = () => {
+    if (!active || frame !== undefined) return;
+    frame = requestAnimationFrame(() => {
+      frame = undefined;
+      active = false;
+      clearVisibility();
+      run();
+    });
+  };
+  if (doc) {
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!active) return;
+      if (hidden) cancelQueued();
+      else schedule();
+    }, doc);
+  }
+  if (!doc || !isPageHidden(doc)) schedule();
+  return () => {
+    active = false;
+    cancelQueued();
+    clearVisibility();
+  };
 }
 
 export function mountSidebarChats(
