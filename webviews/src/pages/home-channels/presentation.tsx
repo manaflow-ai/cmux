@@ -16,6 +16,17 @@ const LIMIT = 200;
 const DEFAULT_DETAIL: ChatDetail = "messages";
 
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
+
 /// Choices storage refused: this page keeps them for its lifetime, bounded to `LIMIT` in LRU order.
 const fallback = new Map<string, ChatDetail>();
 let storedCache: { raw: string | null; map: Record<string, unknown> } | undefined;
@@ -49,7 +60,8 @@ export function readDetail(conversation?: string): ChatDetail {
   }
   try {
     if (typeof window === "undefined") return DEFAULT_DETAIL;
-    const own = storedMap()[conversation];
+    const map = storedMap();
+    const own = Object.hasOwn(map, conversation) ? map[conversation] : undefined;
     if (isChatDetail(own)) return own;
     return window.localStorage.getItem(LEGACY_PREFIX + conversation) === "transcript" ? "normal" : DEFAULT_DETAIL;
   } catch {
@@ -64,12 +76,12 @@ export function setDetail(conversation: string, level: ChatDetail): void {
     map[conversation] = level;
     let count = 0;
     for (const key in map) {
-      if (Object.prototype.hasOwnProperty.call(map, key)) count += 1;
+      if (Object.hasOwn(map, key)) count += 1;
     }
     if (count > LIMIT) {
       let excess = count - LIMIT;
       for (const key in map) {
-        if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+        if (!Object.hasOwn(map, key)) continue;
         delete map[key];
         excess -= 1;
         if (excess === 0) break;
@@ -86,7 +98,7 @@ export function setDetail(conversation: string, level: ChatDetail): void {
     // Storage can be unavailable; the choice still works for this page's lifetime.
     rememberFallback(conversation, level);
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Test reset: every conversation starts at Messages again.
@@ -98,13 +110,13 @@ export function resetDetails(): void {
   } catch {
     // Nothing stored.
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const onStorage = (event: StorageEvent) => {
   if (event.key === null || event.key === STORAGE_KEY || event.key.startsWith(LEGACY_PREFIX)) {
     storedCache = undefined;
-    for (const listener of listeners) listener();
+    notifyListeners();
   }
 };
 
@@ -113,8 +125,10 @@ function subscribe(listener: () => void): () => void {
     window.addEventListener("storage", onStorage);
   }
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
     listeners.delete(listener);
+    listenersSnapshot = null;
     if (listeners.size === 0 && typeof window !== "undefined") {
       window.removeEventListener("storage", onStorage);
     }
