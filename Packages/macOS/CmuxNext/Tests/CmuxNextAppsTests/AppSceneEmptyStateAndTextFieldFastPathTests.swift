@@ -10,6 +10,7 @@ import Testing
             "message": .string("Items will appear once synced."),
         ])
         let view = AppSceneEmptyStateNSView(id: "empty-1", node: node)
+        view.configure(node)
         #expect(view.appliedSymbol?.symbol == "tray")
 
         view.paint()
@@ -39,6 +40,7 @@ import Testing
             "disabled": .bool(false),
         ])
         let view = AppSceneTextFieldNSView(id: "field-1", node: node)
+        view.configure(node)
         let rect = CGRect(x: 0, y: 0, width: 220, height: 30)
         view.layoutContent(in: rect)
         let firstFrames = view.subviews.map(\.frame)
