@@ -20,6 +20,7 @@
 // the page, when the next send starts, or after ROW_MS with no sent row to land on.
 import { MOTION_EASE_SEND, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { entranceAllowed } from "../../shared/pageReveal";
 import { cssTimeMs } from "./fold";
@@ -366,6 +367,7 @@ class Flight {
   fade?: Animation;
   frame = 0;
   timer: ReturnType<typeof setTimeout>;
+  stopVisibility?: () => void;
   ended = false;
   done = false;
 
@@ -407,13 +409,19 @@ class Flight {
       this.pieces.set(key, piece);
     }
     this.timer = setTimeout(() => this.land(), ROW_MS);
+    this.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) this.land();
+    }, doc);
     // The sent row draws in the send's commit or the next: a prompt queued behind a running turn
     // draws none (the queue shows it over the composer), so its copies fade where they are.
     const view = doc.defaultView;
     if (view)
       this.frame = view.requestAnimationFrame(() => {
+        if (this.done) return;
+        if (isPageHidden(doc)) return this.land();
         this.frame = view.requestAnimationFrame(() => {
           if (this.row || this.done) return;
+          if (isPageHidden(doc)) return this.land();
           this.fade = this.layer.animate([{ opacity: 1 }, { opacity: 0 }], {
             duration: this.duration,
             easing: "ease-out",
@@ -456,6 +464,10 @@ class Flight {
     const doc = row.ownerDocument;
     const view = doc.defaultView;
     if (!view || this.done) return false;
+    if (isPageHidden(doc)) {
+      this.land();
+      return false;
+    }
     this.row = row;
     clearTimeout(this.timer);
     view.cancelAnimationFrame(this.frame);
@@ -540,7 +552,7 @@ class Flight {
     // drawn one frame at the row after the clock ended: the row then shows where they were.
     const step = () => {
       if (this.done) return;
-      if (!row.isConnected || this.ended) return this.land();
+      if (!row.isConnected || this.ended || isPageHidden(doc)) return this.land();
       this.ended = this.clock!.playState === "finished";
       this.draw(this.ended ? 1 : (this.clock!.effect?.getComputedTiming().progress ?? 1));
       this.frame = view.requestAnimationFrame(step);
@@ -620,6 +632,8 @@ class Flight {
   land(): void {
     if (this.done) return;
     this.done = true;
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     clearTimeout(this.timer);
     this.layer.ownerDocument.defaultView?.cancelAnimationFrame(this.frame);
     if (this.clock) this.clock.oncancel = null;

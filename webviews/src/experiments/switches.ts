@@ -13,6 +13,25 @@ export type ExperimentSwitches = Readonly<Record<string, boolean>>;
 
 let current: ExperimentSwitches = {};
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  const size = listeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    listeners.values().next().value!();
+    return;
+  }
+  let snapshot = listenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...listeners];
+    listenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (listeners.has(listener)) listener();
+  }
+}
 
 /// The host's `experiments` object: each `true` value is on, anything else (or a missing key) is off.
 /// A `false` the host sent is kept apart from a missing key (`experimentSwitchOff`), so a switch that is
@@ -20,28 +39,30 @@ const listeners = new Set<() => void>();
 export function setExperimentSwitches(value: unknown): void {
   const next: Record<string, boolean> = {};
   let nextCount = 0;
-  let same = true;
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    const raw = value as Record<string, unknown>;
-    for (const name in raw) {
-      if (!Object.hasOwn(raw, name)) continue;
-      const on = raw[name];
+    const record = value as Record<string, unknown>;
+    for (const name in record) {
+      if (!Object.hasOwn(record, name)) continue;
+      const on = record[name];
       if (typeof on === "boolean") {
         next[name] = on;
         nextCount += 1;
-        if (same && (!Object.hasOwn(current, name) || current[name] !== on)) same = false;
       }
     }
   }
-  if (same) {
-    let currentCount = 0;
-    for (const name in current) {
-      if (Object.hasOwn(current, name)) currentCount += 1;
+  let currentCount = 0;
+  let same = true;
+  for (const name in current) {
+    if (!Object.hasOwn(current, name)) continue;
+    currentCount += 1;
+    if (next[name] !== current[name]) {
+      same = false;
+      break;
     }
-    if (currentCount === nextCount) return;
   }
+  if (same && currentCount === nextCount) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// The switches object as it is now. A change swaps in a new object (never mutates this one), so a
@@ -64,7 +85,10 @@ export function experimentSwitchOff(name: string): boolean {
 /// is not a component (ui/hoverLook.ts sets a root attribute from its switch).
 export function subscribeExperimentSwitches(listener: () => void): () => void {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 const subscribe = subscribeExperimentSwitches;

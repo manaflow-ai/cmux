@@ -314,7 +314,8 @@ impl<W: Write> Write for LineWriter<W> {
         }
         let mut line;
         if self.binary {
-            line = Vec::with_capacity(chunk.len() + chunk.len() / 64 + 2);
+            line =
+                Vec::with_capacity(chunk.len().saturating_add(chunk.len() >> 6).saturating_add(2));
             line.push(BINARY_MARK);
             for &byte in chunk {
                 match byte {
@@ -324,7 +325,9 @@ impl<W: Write> Write for LineWriter<W> {
                 }
             }
         } else {
-            line = Vec::with_capacity(chunk.len() / 3 * 4 + 6);
+            line = Vec::with_capacity(
+                chunk.len().checked_div(3).unwrap_or(0).saturating_mul(4).saturating_add(6),
+            );
             line.push(LINE_MARK);
             line.extend_from_slice(
                 base64::engine::general_purpose::STANDARD.encode(chunk).as_bytes(),
@@ -383,7 +386,7 @@ impl<R: std::io::BufRead> Read for LineReader<R> {
         out.get_mut(..count)
             .unwrap_or_default()
             .copy_from_slice(rest.get(..count).unwrap_or_default());
-        self.at += count;
+        self.at = self.at.saturating_add(count);
         Ok(count)
     }
 }

@@ -224,9 +224,10 @@ fn split(args: &[String], log_aliases: bool) -> (Vec<String>, Vec<(String, Optio
             only_positional = true;
             continue;
         }
-        let (name, inline) = match arg[2..].split_once('=') {
+        let flag = arg.strip_prefix("--").unwrap_or(arg);
+        let (name, inline) = match flag.split_once('=') {
             Some((n, v)) => (n.to_owned(), Some(v.to_owned())),
-            None => (arg[2..].to_owned(), None),
+            None => (flag.to_owned(), None),
         };
         // A value for a flag that takes one may be the following word.
         let inline = match inline {
@@ -280,7 +281,7 @@ pub fn parse(args: &[String]) -> Result<Args> {
             )));
         }
     }
-    if words.is_empty() || words[0] == "help" {
+    if words.first().is_none_or(|w| w == "help") {
         out.help = true;
         return Ok(out);
     }
@@ -291,7 +292,7 @@ pub fn parse(args: &[String]) -> Result<Args> {
         ))
     })?;
     out.verb = spec.path.iter().map(|s| (*s).to_owned()).collect();
-    out.positionals = words[spec.path.len()..].to_vec();
+    out.positionals = words.get(spec.path.len()..).unwrap_or_default().to_vec();
     check_spec(spec, &out)?;
     Ok(out)
 }

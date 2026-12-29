@@ -16,8 +16,8 @@
 //! This module is the reader's pure part (the plan, the caps, the stop reason, the report), unit
 //! tested on any OS; `main.rs` is the few system calls.
 
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// The default byte cap: the measured cold read is about 79 MB, so 160 MiB covers it twice over
@@ -127,26 +127,45 @@ fn number(text: &str, flag: &str) -> Result<u64, String> {
 /// The app bundle that holds `exe`: the innermost ancestor named `*.app` that `exe` sits under the
 /// `Contents` folder of (the reader is `<app>/Contents/Resources/bin/cmux-launch-preread`).
 pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
-    exe.ancestors().skip(1).find_map(|dir| {
-        let name = dir.file_name()?.to_str()?;
-        let is_app = name.len() > ".app".len() && name.ends_with(".app");
-        (is_app && exe.starts_with(dir.join("Contents"))).then(|| dir.to_path_buf())
-    })
+    let mut comps = exe.components();
+    while let Some(comp) = comps.next_back() {
+        if comp == Component::Normal(OsStr::new("Contents")) {
+            let dir = comps.as_path();
+            if let Some(name) = dir.file_name().and_then(OsStr::to_str)
+                && name.len() > ".app".len()
+                && name.ends_with(".app")
+            {
+                return Some(dir.to_path_buf());
+            }
+        }
+    }
+    None
 }
 
 /// The files to read, relative to the bundle, in order: each of `macos_files` (the regular files of
 /// `Contents/MacOS`, any order; read in name order), then [`FRAMEWORK_FILES`]. A file that turns out
 /// missing is skipped at read time.
 pub fn plan(macos_files: &[String]) -> Vec<String> {
-    let mut names: Vec<&String> =
-        macos_files.iter().filter(|n| !n.is_empty() && !n.contains('/')).collect();
-    names.sort();
+    let mut names: Vec<&str> = macos_files
+        .iter()
+        .map(String::as_str)
+        .filter(|n| !n.is_empty() && !n.as_bytes().contains(&b'/'))
+        .collect();
+    names.sort_unstable();
     names.dedup();
-    names
-        .into_iter()
-        .map(|n| format!("{MACOS_DIR}/{n}"))
-        .chain(FRAMEWORK_FILES.iter().map(|f| (*f).to_owned()))
-        .collect()
+    let mut out = Vec::with_capacity(names.len().saturating_add(FRAMEWORK_FILES.len()));
+    let prefix_len = MACOS_DIR.len().saturating_add(1);
+    for n in names {
+        let mut entry = String::with_capacity(prefix_len.saturating_add(n.len()));
+        entry.push_str(MACOS_DIR);
+        entry.push('/');
+        entry.push_str(n);
+        out.push(entry);
+    }
+    for &framework in &FRAMEWORK_FILES {
+        out.push(framework.to_owned());
+    }
+    out
 }
 
 /// The running count against the caps.
@@ -271,39 +290,46 @@ pub struct Report {
 impl Report {
     /// One JSON object, no newline.
     pub fn to_json(&self) -> String {
-        let mut out = String::from("{\"event\":\"cmux-launch-preread\"");
-        out.push_str(",\"bundle\":");
+        let files_cap = self
+            .files
+            .iter()
+            .fold(0usize, |acc, f| acc.saturating_add(f.file.len()).saturating_add(64));
+        let cap = 160usize
+            .saturating_add(self.bundle.as_ref().map_or(4, |b| b.len().saturating_add(4)))
+            .saturating_add(self.error.as_ref().map_or(0, |e| e.len().saturating_add(16)))
+            .saturating_add(files_cap);
+        let mut out = String::with_capacity(cap);
+        out.push_str("{\"event\":\"cmux-launch-preread\",\"bundle\":");
         match &self.bundle {
             Some(b) => push_string(&mut out, b),
             None => out.push_str("null"),
         }
-        let _ = write!(
-            out,
-            ",\"caps\":{{\"max_bytes\":{},\"max_ms\":{}}},\"files\":[",
-            self.caps.max_bytes,
-            millis(self.caps.max_wall)
-        );
+        out.push_str(",\"caps\":{\"max_bytes\":");
+        push_u64(&mut out, self.caps.max_bytes);
+        out.push_str(",\"max_ms\":");
+        push_u64(&mut out, millis(self.caps.max_wall));
+        out.push_str("},\"files\":[");
         for (i, f) in self.files.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
             out.push_str("{\"file\":");
             push_string(&mut out, &f.file);
-            let _ = write!(
-                out,
-                ",\"bytes\":{},\"wall_ms\":{},\"status\":\"{}\"}}",
-                f.bytes,
-                f.wall_ms,
-                f.status.as_str()
-            );
+            out.push_str(",\"bytes\":");
+            push_u64(&mut out, f.bytes);
+            out.push_str(",\"wall_ms\":");
+            push_u64(&mut out, f.wall_ms);
+            out.push_str(",\"status\":\"");
+            out.push_str(f.status.as_str());
+            out.push_str("\"}");
         }
-        let _ = write!(
-            out,
-            "],\"total_bytes\":{},\"wall_ms\":{},\"stop\":\"{}\"",
-            self.total_bytes,
-            self.wall_ms,
-            self.stop.as_str()
-        );
+        out.push_str("],\"total_bytes\":");
+        push_u64(&mut out, self.total_bytes);
+        out.push_str(",\"wall_ms\":");
+        push_u64(&mut out, self.wall_ms);
+        out.push_str(",\"stop\":\"");
+        out.push_str(self.stop.as_str());
+        out.push('"');
         if let Some(error) = &self.error {
             out.push_str(",\"error\":");
             push_string(&mut out, error);
@@ -318,20 +344,112 @@ pub fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
+const DEC_PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
+
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+#[inline]
+fn push_u64(out: &mut String, mut value: u64) {
+    let mut buf = [0_u8; 20];
+    let mut pos = buf.len();
+    while value >= 100 {
+        let pair = usize::try_from(value.wrapping_rem(100)).unwrap_or(0).saturating_mul(2);
+        value = value.wrapping_div(100);
+        pos = pos.saturating_sub(2);
+        if let (Some(dst), Some(src)) =
+            (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(pair..pair.saturating_add(2)))
+        {
+            dst.copy_from_slice(src);
+        }
+    }
+    if value >= 10 {
+        let pair = usize::try_from(value).unwrap_or(0).saturating_mul(2);
+        pos = pos.saturating_sub(2);
+        if let (Some(dst), Some(src)) =
+            (buf.get_mut(pos..pos.saturating_add(2)), DEC_PAIRS.get(pair..pair.saturating_add(2)))
+        {
+            dst.copy_from_slice(src);
+        }
+    } else {
+        pos = pos.saturating_sub(1);
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0'.saturating_add(u8::try_from(value).unwrap_or(0));
+        }
+    }
+    if let Some(digits) = buf.get(pos..).and_then(|s| std::str::from_utf8(s).ok()) {
+        out.push_str(digits);
+    }
+}
+
+#[inline]
+fn word_needs_json_escape(word: u64) -> bool {
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    let has_ctrl = word.wrapping_sub(0x2020_2020_2020_2020) & !word & HIGH;
+    let xq = word ^ 0x2222_2222_2222_2222;
+    let has_quote = xq.wrapping_sub(ONES) & !xq & HIGH;
+    let xb = word ^ 0x5C5C_5C5C_5C5C_5C5C;
+    let has_backslash = xb.wrapping_sub(ONES) & !xb & HIGH;
+    (has_ctrl | has_quote | has_backslash) != 0
+}
+
 fn push_string(out: &mut String, s: &str) {
     out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
+    let bytes = s.as_bytes();
+    let len = bytes.len();
+    let mut chunk_start: usize = 0;
+    let mut i: usize = 0;
+    while i < len {
+        while i.saturating_add(8) <= len {
+            let Some(window) = bytes.get(i..i.saturating_add(8)) else {
+                break;
+            };
+            let Ok(arr) = <[u8; 8]>::try_from(window) else {
+                break;
+            };
+            if word_needs_json_escape(u64::from_ne_bytes(arr)) {
+                break;
             }
-            c => out.push(c),
+            i = i.saturating_add(8);
         }
+        let Some(&b) = bytes.get(i) else {
+            break;
+        };
+        if b >= 0x20 && b != b'"' && b != b'\\' {
+            i = i.saturating_add(1);
+            continue;
+        }
+        if chunk_start < i
+            && let Some(clean) = s.get(chunk_start..i)
+        {
+            out.push_str(clean);
+        }
+        match b {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            _ => {
+                let hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
+                let lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
+                let seq = [b'\\', b'u', b'0', b'0', hi, lo];
+                if let Ok(text) = std::str::from_utf8(&seq) {
+                    out.push_str(text);
+                }
+            }
+        }
+        i = i.saturating_add(1);
+        chunk_start = i;
+    }
+    if chunk_start < len
+        && let Some(tail) = s.get(chunk_start..)
+    {
+        out.push_str(tail);
     }
     out.push('"');
 }
@@ -503,5 +621,88 @@ mod tests {
         let none = Report { bundle: None, files: vec![], error: None, stop: Stop::NoBundle, ..r };
         assert!(none.to_json().contains("\"bundle\":null"));
         assert!(none.to_json().ends_with("\"stop\":\"no_bundle\"}"));
+    }
+
+    #[test]
+    fn report_json_escapes_control_chars_and_formats_u64_extremes() {
+        let r = Report {
+            bundle: Some("/Applications/cmux\\NEXT.app".into()),
+            caps: Caps { max_bytes: 0, max_wall: Duration::from_millis(9) },
+            files: vec![FileReport {
+                file: "a\x00\x07\x1f\t\r\nb".into(),
+                bytes: u64::MAX,
+                wall_ms: 100,
+                status: FileStatus::Partial,
+            }],
+            total_bytes: 12_345_678_901,
+            wall_ms: 0,
+            stop: Stop::ByteCap,
+            error: Some("err:\x01\x1b".into()),
+        };
+        let json = r.to_json();
+        assert_eq!(
+            json,
+            format!(
+                "{{\"event\":\"cmux-launch-preread\",\"bundle\":\"/Applications/cmux\\\\NEXT.app\",\
+                 \"caps\":{{\"max_bytes\":0,\"max_ms\":9}},\
+                 \"files\":[{{\"file\":\"a\\u0000\\u0007\\u001f\\t\\r\\nb\",\"bytes\":{},\"wall_ms\":100,\"status\":\"partial\"}}],\
+                 \"total_bytes\":12345678901,\"wall_ms\":0,\"stop\":\"byte_cap\",\"error\":\"err:\\u0001\\u001b\"}}",
+                u64::MAX
+            )
+        );
+        // Exact Contents path still matches bundle_of.
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux.app/Contents")).as_deref(),
+            Some(Path::new("/Applications/cmux.app"))
+        );
+    }
+
+    #[test]
+    fn report_to_json_escapes_all_control_chars_and_formats_u64_bounds() {
+        let mut ctrl = String::from("0123456789abcdef");
+        for b in 0u8..0x20 {
+            ctrl.push(char::from(b));
+        }
+        ctrl.push_str("\"\\—ünïcode-tail-0123456789");
+        let r = Report {
+            bundle: Some(ctrl),
+            caps: Caps { max_bytes: u64::MAX, max_wall: Duration::from_millis(99) },
+            files: vec![
+                FileReport { file: "a".into(), bytes: 0, wall_ms: 9, status: FileStatus::Read },
+                FileReport { file: "b".into(), bytes: 10, wall_ms: 100, status: FileStatus::Error },
+            ],
+            total_bytes: 1_000_000_000,
+            wall_ms: 0,
+            stop: Stop::Done,
+            error: None,
+        };
+        let json = r.to_json();
+        assert!(json.contains("\\u0000"));
+        assert!(json.contains("\\u0007"));
+        assert!(json.contains("\\u001f"));
+        assert!(json.contains("\\n"));
+        assert!(json.contains("\\r"));
+        assert!(json.contains("\\t"));
+        assert!(json.contains("\\\"\\\\—ünïcode-tail-0123456789"));
+        assert!(json.contains(&format!("\"max_bytes\":{}", u64::MAX)));
+        assert!(json.contains("\"max_ms\":99"));
+        assert!(json.contains("\"bytes\":0,\"wall_ms\":9"));
+        assert!(json.contains("\"bytes\":10,\"wall_ms\":100"));
+    }
+
+    #[test]
+    fn bundle_of_handles_contents_edge_paths() {
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux NEXT.app/Contents")).as_deref(),
+            Some(Path::new("/Applications/cmux NEXT.app"))
+        );
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux NEXT.app/Contents/")).as_deref(),
+            Some(Path::new("/Applications/cmux NEXT.app"))
+        );
+        assert_eq!(
+            bundle_of(Path::new("/Applications/cmux NEXT.app/./Contents/MacOS/cmux")).as_deref(),
+            Some(Path::new("/Applications/cmux NEXT.app"))
+        );
     }
 }

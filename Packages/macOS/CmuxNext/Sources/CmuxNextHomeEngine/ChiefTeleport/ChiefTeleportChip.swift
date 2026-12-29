@@ -29,7 +29,22 @@ public final class ChiefTeleportChip: NSView {
         let scale: Int
         let pointSize: CGFloat
     }
+    struct LayoutKey: Equatable {
+        let boundsSize: NSSize, chip: ChiefTeleportChipLook, labelSize: NSSize
+        let glyphSize: NSSize?, chevronSize: NSSize?
+    }
+    struct ShowState: Equatable {
+        let style: ChiefTeleportChipStyle, chip: ChiefTeleportChipLook, text: String
+        let glyphImageID: ObjectIdentifier?, accessibilityLabel: String, accessibilityHelp: String
+    }
+    struct LayerState: Equatable {
+        let backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor, dotColor: CGColor
+    }
     private var cachedSymbols: [SymbolKey: NSImage] = [:]
+    private(set) var cachedLabelNaturalSize: (text: String, font: NSFont?, size: NSSize)?
+    private(set) var cachedLayoutKey: LayoutKey?
+    private(set) var appliedShowState: ShowState?
+    private(set) var appliedLayerState: LayerState?
     var resolveSymbol: @MainActor (String, NSImage.SymbolScale, CGFloat) -> NSImage? = ChiefTeleportChip.symbol
 
     static let height: CGFloat = 20
@@ -105,20 +120,28 @@ public final class ChiefTeleportChip: NSView {
         case .place: place
         case .withFork: ChiefTeleportStrings.withFork(place)
         }
-        if label.stringValue != text { label.stringValue = text }
-        label.ink = chip.labelInk.theme
         let glyphImage = cachedSymbol(chip.symbol, scale: .medium)
+        let a11yLabel = ChiefTeleportStrings.label(text)
+        let a11yHelp = ChiefTeleportStrings.help
+        let showState = ShowState(style: style, chip: chip, text: text, glyphImageID: glyphImage.map(ObjectIdentifier.init),
+                                  accessibilityLabel: a11yLabel, accessibilityHelp: a11yHelp)
+        guard appliedShowState != showState else { return }
+        appliedShowState = showState
+        if label.stringValue != text { label.stringValue = text; cachedLabelNaturalSize = nil }
+        if label.ink != chip.labelInk.theme { label.ink = chip.labelInk.theme }
         if glyph.image !== glyphImage { glyph.image = glyphImage }
-        glyph.ink = chip.glyphInk.theme
-        chevron.ink = chip.chevronInk.theme  // a field's arrows read like the pop-ups beside it
-        glyph.isHidden = !chip.showsGlyph
-        label.isHidden = !chip.showsText
-        chevron.isHidden = !chip.showsChevron
-        dot.isHidden = !chip.showsDot
-        setAccessibilityLabel(ChiefTeleportStrings.label(text))
+        if glyph.ink != chip.glyphInk.theme { glyph.ink = chip.glyphInk.theme }
+        if chevron.ink != chip.chevronInk.theme { chevron.ink = chip.chevronInk.theme }  // a field's arrows read like the pop-ups beside it
+        if glyph.isHidden != !chip.showsGlyph { glyph.isHidden = !chip.showsGlyph }
+        if label.isHidden != !chip.showsText { label.isHidden = !chip.showsText }
+        if chevron.isHidden != !chip.showsChevron { chevron.isHidden = !chip.showsChevron }
+        if dot.isHidden != !chip.showsDot { dot.isHidden = !chip.showsDot }
+        setAccessibilityLabel(a11yLabel)
         // With its words shown it needs no tooltip (a1315's cut 2); a glyph alone is named by it.
-        themedToolTip = chip.tooltip ? text : nil
-        setAccessibilityHelp(ChiefTeleportStrings.help)
+        let tip = chip.tooltip ? text : nil
+        if themedToolTip != tip { themedToolTip = tip }
+        setAccessibilityHelp(a11yHelp)
+        cachedLayoutKey = nil
         invalidateIntrinsicContentSize()
         needsLayout = true
         needsDisplay = true
@@ -139,10 +162,17 @@ public final class ChiefTeleportChip: NSView {
 
     override public func updateLayer() {
         performWithTheme {
-            layer?.backgroundColor = chip.fill.map { $0 == .selection ? Palette.selectionFill : Palette.hoverFill }?.cgColor
-            layer?.borderWidth = CGFloat(chip.borderWidth)
-            layer?.borderColor = Palette.separator.cgColor
-            dot.layer?.backgroundColor = chip.dotInk.color.cgColor
+            let bg = chip.fill.map { $0 == .selection ? Palette.selectionFill : Palette.hoverFill }?.cgColor
+            let bw = CGFloat(chip.borderWidth)
+            let bc = Palette.separator.cgColor
+            let dc = chip.dotInk.color.cgColor
+            let state = LayerState(backgroundColor: bg, borderWidth: bw, borderColor: bc, dotColor: dc)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderWidth != bw { layer?.borderWidth = bw }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
+            if dot.layer?.backgroundColor != dc { dot.layer?.backgroundColor = dc }
         }
     }
 
@@ -154,14 +184,24 @@ public final class ChiefTeleportChip: NSView {
     private var padding: CGFloat { CGFloat(chip.padding) }
     private var chipHeight: CGFloat { chip.fieldShape ? Metrics.controlHeight : Self.height }
 
+    private func measuredLabelNaturalSize() -> NSSize {
+        let text = label.stringValue
+        let font = label.font
+        if let cached = cachedLabelNaturalSize, cached.text == text, cached.font == font { return cached.size }
+        let size = label.naturalSize
+        cachedLabelNaturalSize = (text, font, size)
+        return size
+    }
+
     /// Height, corners, text and chevron for the style: a field is as tall as the pickers beside it.
     private func applyShape() {
         let field = style == .field
-        layer?.cornerRadius = field ? Metrics.controlCornerRadius : Self.height / 2
+        let radius = field ? Metrics.controlCornerRadius : Self.height / 2
+        if let layer, layer.cornerRadius != radius { layer.cornerRadius = radius }
         let font = field ? Typography.body : Typography.caption
-        if label.font != font { label.font = font }
+        if label.font != font { label.font = font; cachedLabelNaturalSize = nil; cachedLayoutKey = nil }
         let chevronImage = field ? cachedSymbol("chevron.up.chevron.down", scale: .medium) : cachedSymbol("chevron.down", scale: .small)
-        if chevron.image !== chevronImage { chevron.image = chevronImage }
+        if chevron.image !== chevronImage { chevron.image = chevronImage; cachedLayoutKey = nil }
     }
 
     override public var intrinsicContentSize: NSSize {
@@ -169,7 +209,7 @@ public final class ChiefTeleportChip: NSView {
         var partCount = 0
         if chip.showsDot { width += Self.dotSize; partCount += 1 }
         if chip.showsGlyph { width += glyph.image?.size.width ?? 0; partCount += 1 }
-        if chip.showsText { width += ceil(label.naturalSize.width); partCount += 1 }
+        if chip.showsText { width += ceil(measuredLabelNaturalSize().width); partCount += 1 }
         if chip.showsChevron { width += chevron.image?.size.width ?? 0; partCount += 1 }
         width += Self.gap * CGFloat(max(partCount - 1, 0))
         if chip.showsText, chip.showsChevron { width += Self.afterLabel - Self.gap }
@@ -178,20 +218,26 @@ public final class ChiefTeleportChip: NSView {
 
     override public func layout() {
         super.layout()
+        let labelSize = chip.showsText ? measuredLabelNaturalSize() : .zero
+        let glyphSize = chip.showsGlyph ? glyph.image?.size : nil
+        let chevronSize = chip.showsChevron ? chevron.image?.size : nil
+        let key = LayoutKey(boundsSize: bounds.size, chip: chip, labelSize: labelSize, glyphSize: glyphSize, chevronSize: chevronSize)
+        guard cachedLayoutKey != key else { return }
+        cachedLayoutKey = key
         var x = padding
         let midY = bounds.midY
         func place(_ view: NSView, width: CGFloat, height: CGFloat) {
-            view.frame = NSRect(x: x, y: (midY - height / 2).rounded(), width: width, height: height)
+            let frame = NSRect(x: x, y: (midY - height / 2).rounded(), width: width, height: height)
+            if view.frame != frame { view.frame = frame }
             x += width + (view === label && chip.showsChevron ? Self.afterLabel : Self.gap)
         }
         if chip.showsDot { place(dot, width: Self.dotSize, height: Self.dotSize) }
-        if chip.showsGlyph, let size = glyph.image?.size { place(glyph, width: size.width, height: size.height) }
+        if let size = glyphSize { place(glyph, width: size.width, height: size.height) }
         if chip.showsText {
-            let size = label.naturalSize  // the frame the text needs, its 2 pt side padding included
-            let chevronWidth = chip.showsChevron ? (chevron.image?.size.width ?? 0) + Self.afterLabel : 0
-            place(label, width: max(0, min(ceil(size.width), bounds.width - x - padding - chevronWidth)), height: ceil(size.height))
+            let chevronWidth = chip.showsChevron ? (chevronSize?.width ?? 0) + Self.afterLabel : 0
+            place(label, width: max(0, min(ceil(labelSize.width), bounds.width - x - padding - chevronWidth)), height: ceil(labelSize.height))
         }
-        if chip.showsChevron, let size = chevron.image?.size {
+        if let size = chevronSize {
             if chip.fieldShape { x = bounds.width - padding - size.width }
             place(chevron, width: size.width, height: size.height)
         }

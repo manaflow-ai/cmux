@@ -34,7 +34,7 @@ export function SessionInfoFold({
   return (
     <button
       type="button"
-      className={["acpmux-session-info-fold", className].filter(Boolean).join(" ")}
+      className={className ? `acpmux-session-info-fold ${className}` : "acpmux-session-info-fold"}
       aria-expanded={open}
       onClick={onToggle}
     >
@@ -47,7 +47,14 @@ export function SessionInfoFold({
 /// 1.5px dots, the reference panel's size, in the gutter left of the head's title, ending one grid gap
 /// before it (sessionInfo.css; Leo, 2026-11-06: "I do not like the layout and proportion of the dragger";
 /// Lawrence, 2026-11-15: "move the grabber dots to left, we have space on the left of the text").
-const GRIP_DOTS = [0.75, 4.75, 8.75].flatMap((y) => [0.75, 4.75].map((x) => ({ x, y })));
+const GRIP_DOTS = [
+  { x: 0.75, y: 0.75 },
+  { x: 4.75, y: 0.75 },
+  { x: 0.75, y: 4.75 },
+  { x: 4.75, y: 4.75 },
+  { x: 0.75, y: 8.75 },
+  { x: 4.75, y: 8.75 },
+] as const;
 
 function ReorderHandle({ id, title }: { id: SessionInfoSectionId; title: string }) {
   const reorder = useReorder();

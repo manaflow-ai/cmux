@@ -20,6 +20,7 @@ async fn spawned(dir: &Path, spec: &SpawnSpec) -> (HostRecord, bool) {
 
 #[tokio::test]
 async fn a_hosted_claude_gates_its_tools_and_a_hosted_acp_agent_does_not() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("claude-record");
     let mut claude = spec(&dir, "s-claude");
     claude.args = vec![FAKE_CLAUDE.into()];
@@ -52,6 +53,7 @@ async fn a_hosted_claude_gates_its_tools_and_a_hosted_acp_agent_does_not() {
 /// checkout, as before.
 #[test]
 fn an_older_hosts_record_reads_as_no_translator() {
+    let _env = crate::env_guard::read_blocking();
     let old = json!({
         "record_version": acpmux::agent_host::RECORD_VERSION,
         "session_id": "s", "incarnation": "i", "host_pid": 1, "start_nonce": "00",

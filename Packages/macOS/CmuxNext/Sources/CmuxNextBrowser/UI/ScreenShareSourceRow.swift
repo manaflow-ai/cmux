@@ -3,13 +3,46 @@ import CmuxNextDesign
 
 /// One display or window of the list picker: its name, its size, the selection fill when picked.
 final class ScreenShareSourceRow: ClickableButton {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedLookKey: Equatable {
+        let isSelected: Bool
+        let isHovering: Bool
+        let titleFont: NSFont
+        let detailFont: NSFont
+        let titleColor: ColorKey
+        let detailColor: ColorKey
+        let fillColor: ColorKey
+        let cornerRadius: CGFloat
+    }
+
     var id = ""
-    var isSelected = false { didSet { updateLook() } }
+    var isSelected = false {
+        didSet {
+            guard isSelected != oldValue else { return }
+            updateLook()
+        }
+    }
     /// Set by the picker (its rows' pixel-aligned height).
     private(set) lazy var height = heightAnchor.constraint(equalToConstant: 0)
     private let titleLabel = ChromeLabel(labelWithString: "")
     private let detailLabel = ChromeLabel(labelWithString: "")
     private var hover: PointerHover?
+    private var appliedLookKey: AppliedLookKey?
+    var onUpdateLook: (@MainActor () -> Void)?
 
     init(title: String, detail: String, height rowHeight: CGFloat) {
         super.init(frame: .zero)
@@ -51,17 +84,36 @@ final class ScreenShareSourceRow: ClickableButton {
     }
 
     private func updateLook() {
+        let hovering = hover?.isHovering ?? false
+        let titleFont = isSelected ? BrowserMetrics.emphasizedFont : BrowserMetrics.bodyFont
+        let detailFont = BrowserMetrics.captionFont
+        let cornerRadius = Metrics.buttonCornerRadius
         performWithTheme {
-            titleLabel.font = isSelected ? BrowserMetrics.emphasizedFont : BrowserMetrics.bodyFont
-            detailLabel.font = BrowserMetrics.captionFont
-            titleLabel.textColor = Palette.textPrimary
+            let primary = Palette.textPrimary
             // On the selection fill the size reads in the row's own text color; the secondary gray nearly vanished there.
-            detailLabel.textColor = isSelected ? Palette.textPrimary : Palette.textSecondary
-            let fill = isSelected ? Palette.selectionFill : (hover?.isHovering ?? false) ? Palette.hoverFill : .clear
+            let detailColor = isSelected ? primary : Palette.textSecondary
+            let fill: NSColor = isSelected ? Palette.selectionFill : hovering ? Palette.hoverFill : .clear
+            let key = AppliedLookKey(
+                isSelected: isSelected,
+                isHovering: hovering,
+                titleFont: titleFont,
+                detailFont: detailFont,
+                titleColor: ColorKey(primary),
+                detailColor: ColorKey(detailColor),
+                fillColor: ColorKey(fill),
+                cornerRadius: cornerRadius
+            )
+            guard appliedLookKey != key else { return }
+            appliedLookKey = key
+            titleLabel.font = titleFont
+            detailLabel.font = detailFont
+            titleLabel.textColor = primary
+            detailLabel.textColor = detailColor
             layer?.backgroundColor = fill.cgColor
-            layer?.cornerRadius = Metrics.buttonCornerRadius
+            layer?.cornerRadius = cornerRadius
+            setAccessibilityValue(isSelected)
+            onUpdateLook?()
         }
-        setAccessibilityValue(isSelected)
     }
 }
 

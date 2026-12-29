@@ -6,6 +6,36 @@ import CmuxNextDesign
 /// same hover, press and menu as the shipped control. A press on a + opens a tab in its row's strip;
 /// a menu lists the kinds of tab.
 final class TabBarPlaygroundNewTabControl: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(_ color: NSColor) {
+            let resolved = color.usingColorSpace(.sRGB) ?? color
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let fill: ColorKey
+        let cornerRadius: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let side: CGFloat
+        let space1: CGFloat
+        let space2: CGFloat
+        let space5: CGFloat
+        let smallIconSize: CGFloat
+        let plusPreferredWidth: CGFloat
+    }
+
     enum Style: CaseIterable {
         /// A plain +; the kinds of tab on right-click or hold.
         case plusOnly
@@ -32,6 +62,10 @@ final class TabBarPlaygroundNewTabControl: NSView {
     private let plus: TitlebarBandButton
     private var chevron: TitlebarBandButton?
     private var tracking: NSTrackingArea?
+    private var appliedColorKey: AppliedColorKey?
+    private var lastLayoutKey: LayoutKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onLayoutFrames: (@MainActor () -> Void)?
 
     init(style: Style, model: TabStripModel) {
         self.style = style
@@ -52,10 +86,7 @@ final class TabBarPlaygroundNewTabControl: NSView {
             addSubview(chevron)
             self.chevron = chevron
         }
-        if style == .filledPlus || style == .segmented {
-            layer?.cornerRadius = Metrics.tabCornerRadius
-            layer?.backgroundColor = performWithTheme { Palette.secondarySelectionFill.cgColor }
-        }
+        applyColors()
         if style == .largePlus { plus.symbolPointSize = { Metrics.iconSize + Metrics.space1 } }
     }
 
@@ -74,30 +105,72 @@ final class TabBarPlaygroundNewTabControl: NSView {
         }
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    private func applyColors() {
+        guard style == .filledPlus || style == .segmented else { return }
+        let cornerRadius = Metrics.tabCornerRadius
+        performWithTheme {
+            let fill = Palette.secondarySelectionFill
+            let key = AppliedColorKey(fill: ColorKey(fill), cornerRadius: cornerRadius)
+            guard appliedColorKey != key else { return }
+            appliedColorKey = key
+            layer?.cornerRadius = cornerRadius
+            layer?.backgroundColor = fill.cgColor
+            onApplyColors?()
+        }
+    }
+
+    private func place(_ view: NSView?, _ rect: NSRect) { if let view, view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
         let side = TitlebarBandButton.side
+        let space1 = Metrics.space1
+        let space2 = Metrics.space2
+        let space5 = Metrics.space5
+        let smallIconSize = Metrics.smallIconSize
+        let plusWidth = style == .labeled ? plus.preferredWidth : 0
+        let key = LayoutKey(
+            bounds: bounds,
+            side: side,
+            space1: space1,
+            space2: space2,
+            space5: space5,
+            smallIconSize: smallIconSize,
+            plusPreferredWidth: plusWidth
+        )
+        guard lastLayoutKey != key else { return }
+        lastLayoutKey = key
         let y = ((bounds.height - side) / 2).rounded()
-        let chevronWidth = Metrics.smallIconSize + Metrics.space2
+        let chevronWidth = smallIconSize + space2
         switch style {
         case .chevronFirst:
-            chevron?.frame = NSRect(x: Metrics.space1, y: y, width: chevronWidth, height: side)
-            plus.frame = NSRect(x: Metrics.space1 + chevronWidth, y: y, width: side, height: side)
+            place(chevron, NSRect(x: space1, y: y, width: chevronWidth, height: side))
+            place(plus, NSRect(x: space1 + chevronWidth, y: y, width: side, height: side))
         case .chevronOnHover, .segmented:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: side, height: side)
-            chevron?.frame = NSRect(x: Metrics.space1 + side, y: y, width: chevronWidth, height: side)
+            place(plus, NSRect(x: space1, y: y, width: side, height: side))
+            place(chevron, NSRect(x: space1 + side, y: y, width: chevronWidth, height: side))
         case .cornerBadge:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: side, height: side)
-            let badge = Metrics.space5
-            chevron?.frame = NSRect(x: plus.frame.maxX - badge + Metrics.space1, y: y, width: badge, height: badge)
+            place(plus, NSRect(x: space1, y: y, width: side, height: side))
+            place(chevron, NSRect(x: plus.frame.maxX - space5 + space1, y: y, width: space5, height: space5))
         case .labeled:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: plus.preferredWidth, height: side)
+            place(plus, NSRect(x: space1, y: y, width: plusWidth, height: side))
         case .largePlus:
-            let large = side + Metrics.space2
-            plus.frame = NSRect(x: Metrics.space1, y: ((bounds.height - large) / 2).rounded(), width: large, height: large)
+            let large = side + space2
+            place(plus, NSRect(x: space1, y: ((bounds.height - large) / 2).rounded(), width: large, height: large))
         case .plusOnly, .plusOpensMenu, .filledPlus:
-            plus.frame = NSRect(x: Metrics.space1, y: y, width: side, height: side)
+            place(plus, NSRect(x: space1, y: y, width: side, height: side))
         }
+        onLayoutFrames?()
     }
 
     override func updateTrackingAreas() {
@@ -105,8 +178,8 @@ final class TabBarPlaygroundNewTabControl: NSView {
         keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow], enabled: style == .chevronOnHover)
     }
 
-    override func mouseEntered(with event: NSEvent) { chevron?.alphaValue = 1 }
-    override func mouseExited(with event: NSEvent) { chevron?.alphaValue = 0 }
+    override func mouseEntered(with event: NSEvent) { if let chevron, chevron.alphaValue != 1 { chevron.alphaValue = 1 } }
+    override func mouseExited(with event: NSEvent) { if let chevron, chevron.alphaValue != 0 { chevron.alphaValue = 0 } }
 
     @objc private func newTab() { model.send(.newTab(after: model.selectedID)) }
 

@@ -1,8 +1,7 @@
 import AppKit
-public import CmuxNextDaemon
+public import CmuxNextWakeups
 public import CmuxNextPageContract
 public import CmuxNextUpdater
-import CmuxNextWakeups
 public import Foundation
 import Observation
 

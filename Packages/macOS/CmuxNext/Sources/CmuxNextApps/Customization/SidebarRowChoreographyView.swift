@@ -16,6 +16,32 @@ import CmuxNextWakeups
 /// on screen, row shown, loops on); otherwise they hold where they are.
 @MainActor
 final class SidebarRowChoreographyView: NSView, SidebarRowGlyphPlayer {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct LayoutKey: Equatable {
+        let glyphID: ObjectIdentifier
+        let center: CGPoint
+        let size: CGFloat
+    }
+
+    private struct PaintKey: Equatable {
+        let glyphID: ObjectIdentifier
+        let color: ColorKey
+    }
+
     var view: NSView { self }
     private var glyph: AppSceneChoreographyGlyph?
     /// The document text the running glyph plays, so a refresh with the same one parses nothing.
@@ -23,6 +49,10 @@ final class SidebarRowChoreographyView: NSView, SidebarRowGlyphPlayer {
     /// The indicator's gate: whether the dots may run (window on screen, row shown, loops on).
     private var runs = false
     private weak var followedWindow: NSWindow?
+    private var appliedLayoutKey: LayoutKey?
+    private var appliedPaintKey: PaintKey?
+    var layoutApplyCount = 0
+    var paintApplyCount = 0
 
     init() {
         super.init(frame: .zero)
@@ -59,6 +89,8 @@ final class SidebarRowChoreographyView: NSView, SidebarRowGlyphPlayer {
         glyph?.host.removeFromSuperlayer()
         glyph = nil
         playingText = nil
+        appliedLayoutKey = nil
+        appliedPaintKey = nil
     }
 
     /// Runs the dots while the indicator animates; otherwise they hold.
@@ -70,8 +102,15 @@ final class SidebarRowChoreographyView: NSView, SidebarRowGlyphPlayer {
     override func layout() {
         super.layout()
         guard let glyph else { return }
-        // Rows use the document's own size (only Jump to latest takes glyphSize).
-        glyph.layout(center: CGPoint(x: bounds.midX, y: bounds.midY), size: CGFloat(glyph.choreography.size))
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let size = CGFloat(glyph.choreography.size)
+        let key = LayoutKey(glyphID: ObjectIdentifier(glyph), center: center, size: size)
+        if appliedLayoutKey != key {
+            appliedLayoutKey = key
+            layoutApplyCount += 1
+            // Rows use the document's own size (only Jump to latest takes glyphSize).
+            glyph.layout(center: center, size: size)
+        }
         paint()
     }
 
@@ -83,6 +122,7 @@ final class SidebarRowChoreographyView: NSView, SidebarRowGlyphPlayer {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         observeSight()
+        paint()
         updateClock()
     }
 
@@ -91,6 +131,10 @@ final class SidebarRowChoreographyView: NSView, SidebarRowGlyphPlayer {
         guard let glyph else { return }
         performWithTheme {
             let color = AppJSON.string(glyph.choreography.color).sceneColor ?? Palette.accentFill
+            let key = PaintKey(glyphID: ObjectIdentifier(glyph), color: ColorKey(color))
+            guard appliedPaintKey != key else { return }
+            appliedPaintKey = key
+            paintApplyCount += 1
             glyph.paint(color: color.cgColor)
         }
     }

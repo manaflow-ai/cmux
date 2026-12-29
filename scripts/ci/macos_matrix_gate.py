@@ -214,9 +214,20 @@ def failed(matrix: Path) -> list[str]:
 def last_rows(directory: Path, wanted: list[str]) -> dict[str, dict]:
     """Each major's row from the last attempt that ran it."""
     rows: dict[str, dict] = {}
-    for attempt in sorted(directory.glob("attempt-*/matrix.json"), key=lambda p: int(p.parent.name.split("-")[1])):
+    attempts: list[tuple[int, str, Path]] = []
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name.startswith("attempt-") and entry.is_dir():
+                    matrix_path = Path(entry.path) / "matrix.json"
+                    if matrix_path.is_file():
+                        attempts.append((int(entry.name.split("-")[1]), entry.name, matrix_path))
+    except OSError:
+        pass
+    attempts.sort(key=lambda item: (item[0], item[1]))
+    for _, name, attempt in attempts:
         for major, row in json.loads(attempt.read_text()).items():
-            rows[major] = {**row, "attempt": attempt.parent.name}
+            rows[major] = {**row, "attempt": name}
     return {m: rows.get(m, {"verdict": "NO-VERDICT", "failure": "never ran"}) for m in wanted}
 
 
@@ -333,8 +344,23 @@ RETRYABLE = ("noroom", "cannot-run")
 
 def read_legs(directory: Path) -> list[dict]:
     """Every leg.json under directory (one per downloaded leg artifact)."""
+    found: list[Path] = []
+    if directory.is_dir():
+        stack = [str(directory)]
+        while stack:
+            cur = stack.pop()
+            try:
+                with os.scandir(cur) as entries:
+                    for entry in entries:
+                        if entry.name == "leg.json" and entry.is_file():
+                            found.append(Path(entry.path))
+                        elif entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+            except OSError:
+                continue
+    found.sort()
     legs = []
-    for path in sorted(directory.glob("**/leg.json")):
+    for path in found:
         try:
             leg = json.loads(path.read_text())
         except (OSError, ValueError):

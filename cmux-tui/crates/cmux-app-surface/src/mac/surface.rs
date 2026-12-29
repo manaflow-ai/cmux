@@ -36,7 +36,7 @@ impl Surface {
                 (kIOSurfaceWidth, number(w)),
                 (kIOSurfaceHeight, number(h)),
                 (kIOSurfaceBytesPerElement, number(4)),
-                (kIOSurfaceBytesPerRow, number(w * 4)),
+                (kIOSurfaceBytesPerRow, number(w.saturating_mul(4))),
                 (kIOSurfacePixelFormat, number(PIXEL_FORMAT_BGRA)),
             ];
             for (key, value) in values {
@@ -69,12 +69,12 @@ impl Surface {
 
     pub fn width(&self) -> u32 {
         // SAFETY: valid surface.
-        unsafe { IOSurfaceGetWidth(self.0) as u32 }
+        u32::try_from(unsafe { IOSurfaceGetWidth(self.0) }).unwrap_or(u32::MAX)
     }
 
     pub fn height(&self) -> u32 {
         // SAFETY: valid surface.
-        unsafe { IOSurfaceGetHeight(self.0) as u32 }
+        u32::try_from(unsafe { IOSurfaceGetHeight(self.0) }).unwrap_or(u32::MAX)
     }
 
     pub fn bytes_per_row(&self) -> usize {

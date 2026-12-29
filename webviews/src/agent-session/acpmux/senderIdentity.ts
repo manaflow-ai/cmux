@@ -48,15 +48,16 @@ export function resolveSenderIdentity(
   // Older session summaries omitted hostKind. Keep their host as remote evidence, while an
   // explicitly local entry remains unlabeled (the same rule as sessionList.cloudHost).
   const host = entry?.peer ?? (entry?.hostKind === "local" ? undefined : entry?.host);
-  return {
+  const out: SenderIdentity = {
     name,
     known: entry !== undefined || sender.sessionId !== undefined,
-    ...(sender.sessionId && { sessionId: sender.sessionId }),
-    ...(entry?.sessionId && { sessionId: entry.sessionId }),
-    ...(entry?.harness && { harness: entry.harness }),
-    ...(entry?.icon && { icon: entry.icon }),
-    ...(entry?.formerNames?.length && { formerNames: entry.formerNames }),
-    ...(host && { host }),
-    ...(relation && { relation }),
   };
+  const sessionId = entry?.sessionId || sender.sessionId;
+  if (sessionId) out.sessionId = sessionId;
+  if (entry?.harness) out.harness = entry.harness;
+  if (entry?.icon) out.icon = entry.icon;
+  if (entry?.formerNames?.length) out.formerNames = entry.formerNames;
+  if (host) out.host = host;
+  if (relation) out.relation = relation;
+  return out;
 }

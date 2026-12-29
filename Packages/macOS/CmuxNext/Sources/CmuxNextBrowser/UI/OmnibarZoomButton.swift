@@ -20,8 +20,42 @@ final class OmnibarZoomButton: NSView, PointerHoverReporting, GlassMenuAnchorCon
         }
     }
 
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        @MainActor
+        init?(_ color: NSColor, in appearance: NSAppearance) {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = color.usingColorSpace(.extendedSRGB)
+            }
+            guard let resolved else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct TextColorKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
+    private struct FillKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
     private let density = DensityBinding()
     private(set) var zoomPercent = 100
+    private var appliedTextColorKey: TextColorKey?
+    private var appliedFillKey: FillKey?
+    var onApplyTextColor: (@MainActor () -> Void)?
+    var onPaintFill: (@MainActor () -> Void)?
 
     /// The text shown now (tests).
     var shownText: String { label.stringValue }
@@ -58,11 +92,14 @@ final class OmnibarZoomButton: NSView, PointerHoverReporting, GlassMenuAnchorCon
 
         hover = PointerHover(self) { [weak self] _ in self?.paintFill(animated: true) }
         density.update { [weak self] in
-            self?.label.font = Typography.system(.monospacedDigit, size: Typography.caption.pointSize, weight: .medium)
-            self?.needsDisplay = true
+            guard let self else { return }
+            let nextFont = Typography.system(.monospacedDigit, size: Typography.caption.pointSize, weight: .medium)
+            if self.label.font != nextFont { self.label.font = nextFont }
+            self.needsDisplay = true
         }
         density.start()
         setZoom(1)
+        applyTextColor()
     }
 
     @available(*, unavailable)
@@ -83,7 +120,8 @@ final class OmnibarZoomButton: NSView, PointerHoverReporting, GlassMenuAnchorCon
 
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: bounds.height)
+        let radius = Metrics.buttonCornerRadius(proportionalTo: bounds.height)
+        if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
     }
 
     /// The whole pill takes the press, and the first click in a window that is not key acts (as the star).
@@ -116,6 +154,7 @@ final class OmnibarZoomButton: NSView, PointerHoverReporting, GlassMenuAnchorCon
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         hover?.refresh()
+        applyTextColor()
         if window != nil { needsDisplay = true }
     }
 
@@ -123,21 +162,43 @@ final class OmnibarZoomButton: NSView, PointerHoverReporting, GlassMenuAnchorCon
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        repaintInk()
+    }
+
+    func repaintInk() {
+        applyTextColor()
         needsDisplay = true
+    }
+
+    private func applyTextColor() {
+        performWithTheme {
+            let textColor = OmnibarStyle.textPrimary
+            let scale = window?.backingScaleFactor ?? 2
+            let key = ColorKey(textColor, in: effectiveAppearance).map { TextColorKey(color: $0, scale: scale) }
+            if key == nil || appliedTextColorKey != key {
+                label.textColor = textColor
+                appliedTextColorKey = key
+                onApplyTextColor?()
+            }
+        }
     }
 
     override func updateLayer() {
         if layer?.animation(forKey: "backgroundColor") == nil { paintFill(animated: false) }
-        performWithTheme {
-            label.textColor = OmnibarStyle.textPrimary
-        }
     }
 
     private func paintFill(animated: Bool) {
         guard let layer else { return }
         performWithTheme {
             let fill = (isHovered || isMenuOpen) ? Palette.pressedFill : ChromeHover.raisedHoverFill
+            let scale = window?.backingScaleFactor ?? 2
+            let fillKey = ColorKey(fill, in: effectiveAppearance).map { FillKey(color: $0, scale: scale) }
+            if !animated, layer.animation(forKey: "backgroundColor") == nil, let fillKey, appliedFillKey == fillKey {
+                return
+            }
             ChromeHover.paint(layer, fill, animated: animated && window != nil)
+            appliedFillKey = fillKey
+            onPaintFill?()
         }
     }
 }

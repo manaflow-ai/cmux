@@ -4,6 +4,24 @@ import CmuxNextIcons
 
 /// A view whose layer fill is a theme color, read again in its scope on every theme change.
 class AppStoreSurfaceView: NSView {
+    struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private var appliedFillColor: ColorKey??
+    var surfacePaintCount = 0
+
     /// The fill, read inside `performWithTheme`; nil draws none.
     var fill: () -> NSColor? = { nil } {
         didSet { needsDisplay = true }
@@ -25,7 +43,14 @@ class AppStoreSurfaceView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        performWithTheme { layer?.backgroundColor = fill()?.cgColor }
+        performWithTheme {
+            let resolved = fill()
+            let key = resolved.map(ColorKey.init)
+            guard appliedFillColor != .some(key) else { return }
+            appliedFillColor = .some(key)
+            surfacePaintCount += 1
+            layer?.backgroundColor = resolved?.cgColor
+        }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -55,22 +80,26 @@ final class AppStoreClickableView: AppStoreSurfaceView {
         setAccessibilityRole(.button)
         setAccessibilityLabel(label)
         pointerHover = PointerHover(self) { [weak self] hovering in
-            self?.isHovered = hovering
-            self?.needsDisplay = true
+            guard let self, self.isHovered != hovering else { return }
+            self.isHovered = hovering
+            self.needsDisplay = true
         }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
+        guard !isHeld else { return }
         isHeld = true
         needsDisplay = true
     }
 
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        isHeld = false
-        needsDisplay = true
+        if isHeld {
+            isHeld = false
+            needsDisplay = true
+        }
         if inside { handler() }
     }
 
@@ -88,6 +117,8 @@ final class AppStoreIconView: AppStoreSurfaceView {
     private let side: CGFloat
     /// The symbol glyph draws in the on-accent ink.
     private var tintsGlyph = false
+    private var appliedGlyphTint: ColorKey?
+    var glyphTintApplyCount = 0
 
     init(item: AppStoreItem?, name: String, image loaded: NSImage?, side: CGFloat) {
         self.side = side
@@ -116,6 +147,7 @@ final class AppStoreIconView: AppStoreSurfaceView {
             tintsGlyph = true
             fill = { Palette.accentFill }
             pin(image, inset: 0)
+            applyGlyphTint()
         } else {
             initial.stringValue = name.first.map { String($0).uppercased() } ?? ""
             initial.font = Typography.system(size: side >= 64 ? TypeScale.heading : TypeScale.title, weight: TypeScale.emphasis)
@@ -125,10 +157,26 @@ final class AppStoreIconView: AppStoreSurfaceView {
         setAccessibilityElement(false)
     }
 
-    override func updateLayer() {
-        super.updateLayer()
+    private func applyGlyphTint() {
         guard tintsGlyph else { return }
-        performWithTheme { image.contentTintColor = Palette.onAccent }
+        performWithTheme {
+            let tint = Palette.onAccent
+            let key = ColorKey(tint)
+            guard appliedGlyphTint != key else { return }
+            appliedGlyphTint = key
+            glyphTintApplyCount += 1
+            image.contentTintColor = tint
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyGlyphTint()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyGlyphTint()
     }
 
     private func pin(_ view: NSView, inset: CGFloat) {
@@ -143,6 +191,9 @@ final class AppStoreIconView: AppStoreSurfaceView {
 
 /// A screenshot with a hairline and the content's corner.
 final class AppStoreShotView: AppStoreSurfaceView {
+    private var appliedBorderColor: ColorKey?
+    var borderPaintCount = 0
+
     init(image: NSImage, width: CGFloat, label: String) {
         super.init(frame: .zero)
         corner = Metrics.insetCornerRadius
@@ -168,7 +219,14 @@ final class AppStoreShotView: AppStoreSurfaceView {
 
     override func updateLayer() {
         super.updateLayer()
-        performWithTheme { layer?.borderColor = Palette.separator.cgColor }
+        performWithTheme {
+            let separator = Palette.separator
+            let key = ColorKey(separator)
+            guard appliedBorderColor != key else { return }
+            appliedBorderColor = key
+            borderPaintCount += 1
+            layer?.borderColor = separator.cgColor
+        }
     }
 }
 

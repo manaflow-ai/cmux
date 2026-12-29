@@ -38,12 +38,12 @@ pub const SHORTCUT_ACTIONS: &[&str] = &[
 
 /// `ChiefWelcome.typingTime(for:)` in milliseconds.
 pub fn typing_time(text: &str) -> u64 {
-    (1000 + 4 * grapheme_count(text) as u64).clamp(1200, 2000)
+    1000u64.saturating_add(4u64.saturating_mul(grapheme_count(text) as u64)).clamp(1200, 2000)
 }
 
 /// `ChiefWelcome.readingPause(after:)` in milliseconds.
 pub fn reading_pause(text: &str) -> u64 {
-    (400 + 3 * grapheme_count(text) as u64).clamp(600, 1000)
+    400u64.saturating_add(3u64.saturating_mul(grapheme_count(text) as u64)).clamp(600, 1000)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
