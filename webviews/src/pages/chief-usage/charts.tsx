@@ -69,7 +69,7 @@ function useWidth(fallback = 640) {
       const next = Math.round(node.clientWidth);
       if (next > 0 && next !== lastWidth) {
         lastWidth = next;
-        setWidth(next);
+        flushSync(() => setWidth(next));
       }
     }, doc);
     return () => {

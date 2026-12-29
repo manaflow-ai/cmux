@@ -325,17 +325,22 @@ export function NoticeDeck({
     observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (hidden || !active) return;
+      let nextWidth: number | undefined;
       if (pendingWidth) {
         pendingWidth = false;
         const next = Math.round(element.clientWidth);
         if (next > 0 && next !== lastWidth) {
           lastWidth = next;
-          setWidth(next);
+          nextWidth = next;
         }
       }
-      if (pendingMeasure.current) {
-        pendingMeasure.current = false;
-        setRevealTick((n) => n + 1);
+      const needsMeasure = pendingMeasure.current;
+      if (needsMeasure) pendingMeasure.current = false;
+      if (nextWidth !== undefined || needsMeasure) {
+        flushSync(() => {
+          if (nextWidth !== undefined) setWidth(nextWidth);
+          if (needsMeasure) setRevealTick((n) => n + 1);
+        });
       }
     }, doc);
     return () => {

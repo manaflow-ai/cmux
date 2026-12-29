@@ -394,7 +394,7 @@ function useColumns(list: RefObject<HTMLElement | null>, drawn: boolean): number
       const next = countTracks();
       if (next !== lastColumns) {
         lastColumns = next;
-        setColumns(next);
+        flushSync(() => setColumns(next));
       }
     }, doc);
     return () => {
@@ -465,7 +465,7 @@ function useDashboardWindow(list: RefObject<HTMLElement | null>, items: readonly
       const next = readTop();
       if (next !== lastTop) {
         lastTop = next;
-        setTop(next);
+        flushSync(() => setTop(next));
       }
     }, doc);
     return () => {
