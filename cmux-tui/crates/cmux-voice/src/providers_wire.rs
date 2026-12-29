@@ -62,13 +62,24 @@ pub fn keychain_account(provider: ProviderId, endpoint: &Url) -> String {
         }
         return out;
     }
-    let origin = endpoint.origin().ascii_serialization();
-    let mut out =
-        String::with_capacity(prefix.len().saturating_add(1).saturating_add(origin.len()));
-    out.push_str(prefix);
-    out.push('@');
-    out.push_str(&origin);
-    out
+    match endpoint.origin() {
+        url::Origin::Opaque(_) => {
+            let mut out = String::with_capacity(prefix.len().saturating_add(5));
+            out.push_str(prefix);
+            out.push_str("@null");
+            out
+        }
+        origin => {
+            let serialized = origin.ascii_serialization();
+            let mut out = String::with_capacity(
+                prefix.len().saturating_add(1).saturating_add(serialized.len()),
+            );
+            out.push_str(prefix);
+            out.push('@');
+            out.push_str(&serialized);
+            out
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]

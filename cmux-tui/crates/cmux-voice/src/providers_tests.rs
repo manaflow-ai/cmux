@@ -249,3 +249,20 @@ fn build_request_handles_long_paths_above_stack_cap() {
         format!("https://voice.example.test/{long_seg}/audio/transcriptions")
     );
 }
+
+#[test]
+fn keychain_account_matches_origin_ascii_serialization_across_schemes_ports_and_hosts() {
+    for raw in [
+        "https://api.openai.com/v1",
+        "https://api.openai.com:443/v1",
+        "https://api.openai.com:8443/v1",
+        "http://127.0.0.1:8000/v1",
+        "http://127.0.0.1:80/v1",
+        "http://[::1]:8080/inference",
+        "data:text/plain,opaque",
+    ] {
+        let url = Url::parse(raw).expect("valid test url");
+        let expected = format!("openai@{}", url.origin().ascii_serialization());
+        assert_eq!(keychain_account(ProviderId::OpenAi, &url), expected, "{raw}");
+    }
+}

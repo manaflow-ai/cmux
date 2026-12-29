@@ -5,15 +5,16 @@ export type InternalPromptHead = PromptHead & { steer?: true };
 /// Deduplicates prompt heads that share a `promptId` (such as a carried steer and its re-logged
 /// turn opener), keeping the newest seq and preserving an earlier reply if the newest lacks one.
 export function dedupPromptHeadsByPromptId(heads: readonly InternalPromptHead[]): InternalPromptHead[] {
-  const lastIndex = new Map<string, number>();
+  let lastIndex: Map<string, number> | undefined;
   let hasDup = false;
   for (let i = 0; i < heads.length; i += 1) {
     const pid = heads[i]!.promptId;
     if (!pid) continue;
-    if (lastIndex.has(pid)) hasDup = true;
+    if (!lastIndex) lastIndex = new Map();
+    else if (lastIndex.has(pid)) hasDup = true;
     lastIndex.set(pid, i);
   }
-  if (!hasDup) return heads as InternalPromptHead[];
+  if (!hasDup || !lastIndex) return heads as InternalPromptHead[];
   const carriedReplies = new Map<string, string>();
   for (let i = 0; i < heads.length; i += 1) {
     const head = heads[i]!;
@@ -35,7 +36,10 @@ export function omitPromptSeqs(list: PromptHeads, omitSeqs: ReadonlySet<number>)
   let omit: Set<number> | undefined;
   for (const seq of omitSeqs) {
     const at = PromptHeads.indexOfSeq(list, seq);
-    if (at >= 0) (omit ??= new Set()).add(at);
+    if (at >= 0) {
+      if (!omit) omit = new Set();
+      omit.add(at);
+    }
   }
   if (!omit) return list;
   const kept: PromptHead[] = [];
@@ -48,7 +52,10 @@ export function omitPromptIds(list: PromptHeads, ids: ReadonlySet<string>): Prom
   let omit: Set<number> | undefined;
   for (const pid of ids) {
     const at = PromptHeads.indexOfPromptId(list, pid);
-    if (at >= 0) (omit ??= new Set()).add(at);
+    if (at >= 0) {
+      if (!omit) omit = new Set();
+      omit.add(at);
+    }
   }
   if (!omit) return list;
   const kept: PromptHead[] = [];

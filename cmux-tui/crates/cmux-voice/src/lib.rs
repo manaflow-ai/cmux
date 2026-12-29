@@ -78,7 +78,7 @@ pub enum VoiceEffect {
 pub struct VoiceSession {
     state: VoiceState,
     response: String,
-    unread_response: String,
+    has_unread: bool,
     error: Option<VoiceError>,
 }
 
@@ -102,12 +102,7 @@ fn has_non_whitespace(text: &str) -> bool {
 
 impl VoiceSession {
     pub fn new() -> Self {
-        Self {
-            state: VoiceState::Idle,
-            response: String::new(),
-            unread_response: String::new(),
-            error: None,
-        }
+        Self { state: VoiceState::Idle, response: String::new(), has_unread: false, error: None }
     }
 
     pub fn state(&self) -> VoiceState {
@@ -136,27 +131,40 @@ impl VoiceSession {
                     && has_non_whitespace(&transcript) =>
             {
                 self.response.clear();
-                self.unread_response.clear();
+                self.has_unread = false;
                 self.state = VoiceState::Thinking;
                 vec![VoiceEffect::SendPrompt(transcript)]
             }
             VoiceEvent::AgentText { text } if self.state == VoiceState::Thinking => {
-                self.response.push_str(&text);
-                self.unread_response.push_str(&text);
+                if !text.is_empty() {
+                    self.response.push_str(&text);
+                    self.has_unread = true;
+                }
                 Vec::new()
             }
             VoiceEvent::AgentFinished
                 if self.state == VoiceState::Thinking && !self.response.is_empty() =>
             {
                 self.state = VoiceState::Speaking;
-                vec![VoiceEffect::Speak(self.unread_response.clone())]
+                vec![VoiceEffect::Speak(if self.has_unread {
+                    self.response.clone()
+                } else {
+                    String::new()
+                })]
             }
             VoiceEvent::BargeIn { noise } if self.state == VoiceState::Speaking && noise => {
-                vec![VoiceEffect::StopSpeaking, VoiceEffect::Speak(self.unread_response.clone())]
+                vec![
+                    VoiceEffect::StopSpeaking,
+                    VoiceEffect::Speak(if self.has_unread {
+                        self.response.clone()
+                    } else {
+                        String::new()
+                    }),
+                ]
             }
             VoiceEvent::BargeIn { noise: false } if self.state == VoiceState::Speaking => {
                 self.state = VoiceState::Interrupted;
-                self.unread_response.clear();
+                self.has_unread = false;
                 vec![VoiceEffect::StopSpeaking]
             }
             VoiceEvent::ProviderChanged if self.state != VoiceState::Idle => {
@@ -172,7 +180,7 @@ impl VoiceSession {
                 self.state = VoiceState::Idle;
                 self.error = None;
                 self.response.clear();
-                self.unread_response.clear();
+                self.has_unread = false;
                 vec![VoiceEffect::StopSpeaking]
             }
             _ => Vec::new(),
@@ -182,7 +190,7 @@ impl VoiceSession {
     fn fail(&mut self, error: VoiceError) -> Vec<VoiceEffect> {
         self.state = VoiceState::Error;
         self.error = Some(error);
-        self.unread_response.clear();
+        self.has_unread = false;
         vec![VoiceEffect::StopSpeaking]
     }
 }

@@ -99,7 +99,7 @@ final class AppWidgetGalleryView: NSView {
 
     override func layout() {
         super.layout()
-        scroll.frame = bounds
+        if scroll.frame != bounds { scroll.frame = bounds }
     }
 }
 
@@ -124,6 +124,7 @@ final class AppWidgetPreviewButton: NSView {
         wantsLayer = true
         addSubview(tile)
         press.cornerCurve = .continuous
+        press.zPosition = 1
         press.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(press)
         let label = AppWidgetStrings.addSized(title, AppWidgetStrings.size(preview.size))
@@ -141,13 +142,15 @@ final class AppWidgetPreviewButton: NSView {
 
     override func layout() {
         super.layout()
-        tile.frame = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        press.frame = bounds
-        press.cornerRadius = AppWidgetTileView.cornerRadius
-        press.zPosition = 1
-        CATransaction.commit()
+        if tile.frame != bounds { tile.frame = bounds }
+        let radius = AppWidgetTileView.cornerRadius
+        if press.frame != bounds || press.cornerRadius != radius {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if press.frame != bounds { press.frame = bounds }
+            if press.cornerRadius != radius { press.cornerRadius = radius }
+            CATransaction.commit()
+        }
     }
 
     override func updateLayer() {

@@ -13,14 +13,23 @@ import Observation
 /// selected tab's right-click (``PaneMoreMenuContributing``), not buttons of their own (Lawrence
 /// 2026-10-22: "fix it so it's simple, like tf are these buttons for").
 public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
+    private struct LayoutKey: Equatable {
+        let height: CGFloat
+        let slot: CGFloat
+        let mark: CGFloat
+    }
+
     public let indicator = StatusIndicatorView()
     /// What Chief Actions lists, in this order (each runs on the shown Chief, as from the palette).
     /// Undock Chief is there too (cmux#37372: "Chief needs an obvious way to undock"); it refuses when not docked.
     public static let actions: [ActionID] = ["home.stopChief", "home.stopAllAgents", "home.toggleChiefSettings",
                                              "chief.openMemoryInspector", "home.undockChief", "home.newChief"]
+    private static let subagentsIcon = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
     private let chief: ChiefSidebar
     private weak var registry: ActionRegistry?
     private var watch: Task<Void, Never>?
+    private var appliedLayoutKey: LayoutKey?
+    var layoutApplyCount = 0
     /// The Chief has a subagent now (the Subagents row is enabled).
     public private(set) var hasSubagents = false
 
@@ -58,14 +67,23 @@ public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
 
     override public func layout() {
         super.layout()
-        let side = Self.slot, mark = Metrics.smallIconSize, y = max(0, (bounds.height - side) / 2)
-        indicator.frame = NSRect(x: (side - mark) / 2, y: y + (side - mark) / 2, width: mark, height: mark)
+        let side = Self.slot
+        let mark = Metrics.smallIconSize
+        let key = LayoutKey(height: bounds.height, slot: side, mark: mark)
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        layoutApplyCount += 1
+
+        let y = max(0, (bounds.height - side) / 2)
+        let frame = NSRect(x: (side - mark) / 2, y: y + (side - mark) / 2, width: mark, height: mark)
+        if indicator.frame != frame { indicator.frame = frame }
     }
 
     /// The Chief's status on the mark (hidden while idle, its slot kept) and whether it has subagents.
     func show(_ status: ChiefSidebar.Status, subagents: Int) {
         if indicator.state != status.activity { indicator.configure(status.activity) }
-        hasSubagents = subagents > 0
+        let nextHasSubagents = subagents > 0
+        if hasSubagents != nextHasSubagents { hasSubagents = nextHasSubagents }
     }
 
     /// The pane's more menu's first rows: Chief Actions, then Subagents (a submenu of every
@@ -75,7 +93,7 @@ public final class ChiefPaneTools: NSView, PaneMoreMenuContributing {
         items.forEach { $0.menu?.removeItem($0) }
         let subagents = NSMenuItem(title: ChiefToolStrings.subagents, action: nil, keyEquivalent: "")
         subagents.identifier = NSUserInterfaceItemIdentifier("cmux.chief.paneTools.subagents")
-        subagents.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
+        subagents.image = Self.subagentsIcon
         let menu = subagentsMenu()
         subagents.submenu = menu
         subagents.isEnabled = !menu.items.isEmpty

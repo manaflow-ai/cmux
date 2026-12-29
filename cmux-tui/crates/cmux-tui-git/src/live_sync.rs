@@ -182,7 +182,7 @@ pub fn serve_io(
         }
     };
     let (follower, root) = follower;
-    let end = Instant::now() + TAKEOVER_WAIT;
+    let end = Instant::now().checked_add(TAKEOVER_WAIT).unwrap_or_else(Instant::now);
     let mut held = loop {
         match follower.try_lock() {
             Ok(held) => break held,
