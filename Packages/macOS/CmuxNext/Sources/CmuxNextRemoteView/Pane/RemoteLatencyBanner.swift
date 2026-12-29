@@ -10,8 +10,24 @@ final class RemoteLatencyBanner: NSView {
     private let icon = RemoteChrome.symbol("exclamationmark.triangle.fill", size: 15)
     private let title = RemoteChrome.label(RemoteViewStrings.latencyTitle, size: 12.5, weight: .semibold)
     private let detail = RemoteChrome.label("", size: 11.5)
+    struct DetailKey: Equatable {
+        let rtt: Int
+        let path: String
+        let limit: Int
+    }
+
+    struct PaintKey: Equatable {
+        let primary: CGColor
+        let secondary: CGColor
+        let attention: CGColor
+        let selection: CGColor
+        let hover: CGColor
+    }
+
     private let button = RemoteChromeButton(title: RemoteViewStrings.controlAnyway)
     private let row: NSStackView
+    private(set) var appliedDetailKey: DetailKey?
+    private(set) var appliedPaintKey: PaintKey?
 
     override init(frame: NSRect) {
         let text = NSStackView(views: [title, detail])
@@ -41,17 +57,35 @@ final class RemoteLatencyBanner: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
-        surface.cornerRadius = Metrics.buttonContainer(padding: 10).outerRadius
+        if surface.frame != bounds { surface.frame = bounds }
+        if surface.cornerRadius != Metrics.buttonContainer(padding: 10).outerRadius {
+            surface.cornerRadius = Metrics.buttonContainer(padding: 10).outerRadius
+        }
     }
 
     func update(state: RemotePaneState, colors: RemotePaneColors) {
         let rtt = state.status?.rttMs ?? 0
         let path = state.status.map { RemoteViewStrings.path($0.path) } ?? ""
-        detail.stringValue = RemoteViewStrings.latencyDetail(rtt: rtt, path: path, limit: state.interactiveMaxRttMs)
-        title.textColor = colors.textPrimary
-        detail.textColor = colors.textSecondary
-        icon.contentTintColor = colors.attention
-        button.apply(text: colors.textPrimary, hover: colors.selectionFill, fill: colors.hoverFill)
+        let detailKey = DetailKey(rtt: rtt, path: path, limit: state.interactiveMaxRttMs)
+        if appliedDetailKey != detailKey {
+            detail.stringValue = RemoteViewStrings.latencyDetail(rtt: rtt, path: path, limit: state.interactiveMaxRttMs)
+            appliedDetailKey = detailKey
+        }
+        performWithTheme {
+            let paintKey = PaintKey(
+                primary: colors.textPrimary.cgColor,
+                secondary: colors.textSecondary.cgColor,
+                attention: colors.attention.cgColor,
+                selection: colors.selectionFill.cgColor,
+                hover: colors.hoverFill.cgColor
+            )
+            if appliedPaintKey != paintKey {
+                title.textColor = colors.textPrimary
+                detail.textColor = colors.textSecondary
+                icon.contentTintColor = colors.attention
+                button.apply(text: colors.textPrimary, hover: colors.selectionFill, fill: colors.hoverFill)
+                appliedPaintKey = paintKey
+            }
+        }
     }
 }
