@@ -44,9 +44,21 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/web-cas-readback.XXXXXX")"
 mkdir -p "$work/side"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="webcas"
+detach_dmg() {
+  local target="$1" attempt=1 delay=0.5
+  while (( attempt <= 4 )); do
+    if hdiutil detach "$target" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$delay"
+    delay=$(( attempt ))
+    attempt=$(( attempt + 1 ))
+  done
+  hdiutil detach -force "$target" >/dev/null 2>&1
+}
 cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && detach_dmg "$mnt" || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -57,7 +69,7 @@ curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" 
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux web cas" >&2 || exit 3
 config="$CMUX_SIDE_ROOT/$name/config"
 python3 scripts/measure/web-cas-readback.py prepare --config "$config" --channel "$channel" || exit 3
