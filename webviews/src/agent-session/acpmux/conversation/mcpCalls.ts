@@ -279,7 +279,13 @@ export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames
 /// The last maps `mcpNames` handed out, newest first: one per row whose calls change at a time.
 const RECENT_NAMES = 8;
 const recentNames: McpNames[] = [];
-const sameNames = (a: McpNames, b: McpNames) => a.size === b.size && [...a].every(([id, title]) => b.get(id) === title);
+function sameNames(a: McpNames, b: McpNames): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, title] of a) {
+    if (b.get(id) !== title) return false;
+  }
+  return true;
+}
 
 /// What a call acts on: a name among its arguments, or an id the run's names resolve.
 export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
@@ -289,8 +295,11 @@ export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
     const value = args[key];
     if (typeof value === "string" && value.trim() && value.length <= 200) return value.trim();
   }
-  for (const [key, value] of Object.entries(args))
+  for (const key in args) {
+    if (!Object.hasOwn(args, key)) continue;
+    const value = args[key];
     if (ID_KEY.test(key) && typeof value === "string" && names.has(value)) return names.get(value);
+  }
   return undefined;
 }
 
@@ -302,14 +311,17 @@ export function mcpRawName(tool: Tool, call: McpCall): string {
 }
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".
+const SERVER_UNDERSCORES_RE = /_+/g;
+const EMPTY_MCP_NAMES: McpNames = new Map();
+
 function serverWords(server: string): string {
-  return server.replace(/_+/g, " ").trim() || server;
+  return server.replace(SERVER_UNDERSCORES_RE, " ").trim() || server;
 }
 
 /// A call in plain words where no translation is at hand (the running line, a permission's
 /// subject): the server, then the tool's words and what it acts on, as in
 /// "cmux-subsessions · start session sidebar-drag-bugs" or "cmux · list workspaces".
-export function mcpPlainName(call: McpCall, names: McpNames = new Map()): string {
+export function mcpPlainName(call: McpCall, names: McpNames = EMPTY_MCP_NAMES): string {
   const target = mcpTarget(call, names);
   const action = words(call.tool).join(" ") || call.tool;
   return `${serverWords(call.server)} · ${action}${target ? ` ${target}` : ""}`;
@@ -409,8 +421,13 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
   const first = calls[0]!;
   const plain = mcpPlainLine(t, calls, names, running);
   if (plain) return plain;
-  const targets = new Set(calls.map((call) => mcpTarget(call, names)));
-  const target = targets.size === 1 ? [...targets][0] : undefined;
+  let target = mcpTarget(calls[0]!, names);
+  for (let i = 1; i < calls.length; i += 1) {
+    if (mcpTarget(calls[i]!, names) !== target) {
+      target = undefined;
+      break;
+    }
+  }
   const n = calls.length;
   const action = mcpAction(first);
   if (action === "message") {

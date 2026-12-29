@@ -748,13 +748,30 @@ pub fn fsname_for(from: Option<&str>) -> String {
     }) else {
         return FSNAME.to_owned();
     };
-    let mut name = format!("{FSNAME}:");
-    for byte in from.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/._~+-".contains(&byte) {
-            name.push(char::from(byte));
-        } else {
-            name.push_str(&format!("%{byte:02X}"));
+    #[inline]
+    fn hex_upper(nibble: u8) -> u8 {
+        if nibble < 10 { b'0' + nibble } else { b'A' + (nibble - 10) }
+    }
+    let mut name = String::with_capacity(FSNAME.len() + 1 + from.len());
+    name.push_str(FSNAME);
+    name.push(':');
+    let mut run_start = 0usize;
+    for (idx, &byte) in from.as_bytes().iter().enumerate() {
+        if !(byte.is_ascii_alphanumeric()
+            || matches!(byte, b'/' | b'.' | b'_' | b'~' | b'+' | b'-'))
+        {
+            if let Some(plain) = from.get(run_start..idx) {
+                name.push_str(plain);
+            }
+            let enc = [b'%', hex_upper(byte >> 4), hex_upper(byte & 0x0f)];
+            if let Ok(text) = std::str::from_utf8(&enc) {
+                name.push_str(text);
+            }
+            run_start = idx + 1;
         }
+    }
+    if let Some(tail) = from.get(run_start..) {
+        name.push_str(tail);
     }
     name
 }

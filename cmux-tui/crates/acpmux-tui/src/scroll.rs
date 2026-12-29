@@ -17,15 +17,23 @@ pub fn thumb_geometry(
     if track_height == 0 || total_rows <= visible_rows {
         return (0, 0);
     }
-    let numerator = visible_rows.max(1) as u128 * track_height as u128;
-    let thumb_height = numerator.div_ceil(total_rows as u128).clamp(1, track_height as u128) as u16;
+    let numerator = (visible_rows.max(1) as u128).saturating_mul(u128::from(track_height));
+    let thumb_height =
+        u16::try_from(numerator.div_ceil(total_rows as u128).clamp(1, u128::from(track_height)))
+            .unwrap_or(track_height);
     let max_scroll = total_rows.saturating_sub(visible_rows);
     let travel = track_height.saturating_sub(thumb_height);
     let thumb_y = if max_scroll == 0 {
         0
     } else {
-        let numerator = offset.min(max_scroll) as u128 * travel as u128;
-        ((numerator + max_scroll as u128 / 2) / max_scroll as u128) as u16
+        let numerator = (offset.min(max_scroll) as u128).saturating_mul(u128::from(travel));
+        u16::try_from(
+            numerator
+                .saturating_add((max_scroll as u128) / 2)
+                .checked_div(max_scroll as u128)
+                .unwrap_or(0),
+        )
+        .unwrap_or(0)
     };
     (thumb_y, thumb_height)
 }
@@ -45,10 +53,17 @@ pub fn jump_offset(
     if travel == 0 {
         return 0;
     }
-    let relative_y = relative_y.min(track_height - 1);
+    let relative_y = relative_y.min(track_height.saturating_sub(1));
     let centered = relative_y.saturating_sub(thumb_height / 2).min(travel);
     let max_scroll = total_rows.saturating_sub(visible_rows);
-    (centered as u128 * max_scroll as u128 + travel as u128 / 2).div_euclid(travel as u128) as usize
+    usize::try_from(
+        u128::from(centered)
+            .saturating_mul(max_scroll as u128)
+            .saturating_add(u128::from(travel) / 2)
+            .checked_div(u128::from(travel))
+            .unwrap_or(0),
+    )
+    .unwrap_or(max_scroll)
 }
 
 /// Viewport offset produced by moving an anchored scrollbar thumb.
@@ -60,10 +75,10 @@ pub fn drag_offset(
     delta_y: i128,
 ) -> usize {
     let (_, thumb_height) = thumb_geometry(total_rows, visible_rows, anchor_offset, track_height);
-    let travel = track_height.saturating_sub(thumb_height).max(1) as i128;
+    let travel = i128::from(track_height.saturating_sub(thumb_height).max(1));
     let max_scroll = total_rows.saturating_sub(visible_rows) as i128;
-    let delta = delta_y * max_scroll / travel;
-    (anchor_offset as i128 + delta).clamp(0, max_scroll) as usize
+    let delta = delta_y.saturating_mul(max_scroll).checked_div(travel).unwrap_or(0);
+    usize::try_from((anchor_offset as i128).saturating_add(delta).clamp(0, max_scroll)).unwrap_or(0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +105,7 @@ pub fn draw_thumb(
     let glyph = if state == ThumbState::Expanded { "▐" } else { "▕" };
     let color = if state == ThumbState::Idle { idle } else { active };
     for row in thumb_y..thumb_y.saturating_add(thumb_height).min(track.height) {
-        if let Some(cell) = buf.cell_mut((track.x, track.y + row)) {
+        if let Some(cell) = buf.cell_mut((track.x, track.y.saturating_add(row))) {
             cell.set_symbol(glyph).set_style(Style::default().fg(color));
         }
     }
@@ -162,10 +177,10 @@ impl Viewport {
     }
 
     pub fn page_up(&mut self) {
-        self.scroll_by(-(self.visible.max(1) as isize));
+        self.scroll_by(isize::try_from(self.visible.max(1)).unwrap_or(isize::MAX).saturating_neg());
     }
     pub fn page_down(&mut self) {
-        self.scroll_by(self.visible.max(1) as isize);
+        self.scroll_by(isize::try_from(self.visible.max(1)).unwrap_or(isize::MAX));
     }
     pub fn to_top(&mut self) {
         self.offset = 0;
@@ -191,14 +206,11 @@ impl Viewport {
 
     pub fn thumb_rect(&self) -> Rect {
         let (y, h) = self.thumb();
-        Rect { x: self.track.x, y: self.track.y + y, width: 1, height: h }
+        Rect { x: self.track.x, y: self.track.y.saturating_add(y), width: 1, height: h }
     }
 
     pub fn track_contains(&self, x: u16, y: u16) -> bool {
-        self.has_scrollbar()
-            && x == self.track.x
-            && y >= self.track.y
-            && y < self.track.y + self.track.height
+        self.has_scrollbar() && x == self.track.x && y >= self.track.y && y < self.track.bottom()
     }
 
     /// Mouse press on the track column. Track click jumps, thumb click anchors.
@@ -222,7 +234,7 @@ impl Viewport {
             self.visible,
             self.track.height,
             anchor_offset,
-            y as i128 - anchor_y as i128,
+            i128::from(y).saturating_sub(i128::from(anchor_y)),
         );
         self.follow = self.offset >= self.max_offset();
     }

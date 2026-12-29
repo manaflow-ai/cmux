@@ -18,11 +18,11 @@ impl App {
                         self.overlay = Overlay::Menu(m);
                     }
                     KeyCode::Down | KeyCode::Char('j') => {
-                        m.cursor = (m.cursor + 1).min(m.items.len().saturating_sub(1));
+                        m.cursor = m.cursor.saturating_add(1).min(m.items.len().saturating_sub(1));
                         self.overlay = Overlay::Menu(m);
                     }
                     KeyCode::Char('n') if ctrl => {
-                        m.cursor = (m.cursor + 1).min(m.items.len().saturating_sub(1));
+                        m.cursor = m.cursor.saturating_add(1).min(m.items.len().saturating_sub(1));
                         self.overlay = Overlay::Menu(m);
                     }
                     KeyCode::Char('p') if ctrl => {
@@ -216,11 +216,11 @@ impl App {
                 match key.code {
                     KeyCode::Esc => self.status = DEFAULT_STATUS.into(),
                     KeyCode::Tab | KeyCode::Down => {
-                        f.field = (f.field + 1) % 5;
+                        f.field = f.field.saturating_add(1).rem_euclid(5);
                         self.overlay = Overlay::NewSession(f);
                     }
                     KeyCode::BackTab | KeyCode::Up => {
-                        f.field = (f.field + 4) % 5;
+                        f.field = f.field.saturating_add(4).rem_euclid(5);
                         self.overlay = Overlay::NewSession(f);
                     }
                     KeyCode::Enter => {
@@ -252,18 +252,27 @@ impl App {
                     KeyCode::Left | KeyCode::Right if f.field == 0 => {
                         if !f.harnesses.is_empty() {
                             f.agent = if key.code == KeyCode::Right {
-                                (f.agent + 1) % f.harnesses.len()
+                                f.agent
+                                    .saturating_add(1)
+                                    .checked_rem(f.harnesses.len())
+                                    .unwrap_or(0)
                             } else {
-                                (f.agent + f.harnesses.len() - 1) % f.harnesses.len()
+                                f.agent
+                                    .saturating_add(f.harnesses.len().saturating_sub(1))
+                                    .checked_rem(f.harnesses.len())
+                                    .unwrap_or(0)
                             };
                         }
                         self.overlay = Overlay::NewSession(f);
                     }
                     KeyCode::Left | KeyCode::Right if f.field == 3 => {
                         f.policy = if key.code == KeyCode::Right {
-                            (f.policy + 1) % POLICIES.len()
+                            f.policy.saturating_add(1).checked_rem(POLICIES.len()).unwrap_or(0)
                         } else {
-                            (f.policy + POLICIES.len() - 1) % POLICIES.len()
+                            f.policy
+                                .saturating_add(POLICIES.len().saturating_sub(1))
+                                .checked_rem(POLICIES.len())
+                                .unwrap_or(0)
                         };
                         self.overlay = Overlay::NewSession(f);
                     }
@@ -454,7 +463,7 @@ impl App {
                     .editor()
                     .text()
                     .chars()
-                    .nth(self.editor().cursor() - 1)
+                    .nth(self.editor().cursor().saturating_sub(1))
                     .map(char::is_whitespace)
                     .unwrap_or(false))
         {
@@ -585,8 +594,9 @@ impl App {
                         KeyCode::Char('y') => return self.answer_permission(PermChoice::Allow),
                         KeyCode::Char('n') => return self.answer_permission(PermChoice::Deny),
                         KeyCode::Char(c) if c.is_ascii_digit() && c != '0' => {
-                            return self
-                                .answer_permission(PermChoice::Index(c as usize - '1' as usize));
+                            return self.answer_permission(PermChoice::Index(
+                                (c as usize).saturating_sub('1' as usize),
+                            ));
                         }
                         _ => {}
                     }
