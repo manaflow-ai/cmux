@@ -70,7 +70,7 @@ fn random_hex() -> Result<String, DriverError> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes)
         .map_err(|e| DriverError::new(ErrorCode::Unsupported, format!("history: {e}")))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::hex_lower(&bytes))
 }
 
 fn closed(error: impl std::fmt::Display) -> DriverError {

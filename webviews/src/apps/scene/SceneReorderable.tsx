@@ -1,4 +1,5 @@
-import { useRef, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, type DragEvent, type ReactNode } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { SceneDispatch } from "./SceneRenderer";
 import type { SceneNode, SceneStore } from "./store";
 
@@ -25,8 +26,21 @@ export function SceneReorderable({
     source.current = null;
   };
 
+  useEffect(() => {
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (!doc) return finish;
+    const stop = onPageVisibilityChange((hidden) => {
+      if (hidden) finish();
+    }, doc);
+    if (isPageHidden(doc)) finish();
+    return () => {
+      stop();
+      finish();
+    };
+  }, []);
+
   function dropAt(event: DragEvent<HTMLDivElement>, target: string) {
-    if (source.current === null) return null;
+    if (source.current === null || isPageHidden(event.currentTarget.ownerDocument)) return null;
     const from = node.children.indexOf(source.current);
     const to = node.children.indexOf(target);
     if (from < 0 || to < 0) return null;
@@ -50,6 +64,7 @@ export function SceneReorderable({
         onDragStart={(event) => {
           if (
             !draggable ||
+            isPageHidden(event.currentTarget.ownerDocument) ||
             store.getNode(id)?.props.disabled === true ||
             (event.target instanceof Element && event.target.closest("input,textarea,[contenteditable=true]"))
           ) {
@@ -62,6 +77,10 @@ export function SceneReorderable({
           event.dataTransfer.setData("application/x-cmux-scene-row", id);
         }}
         onDragOver={(event) => {
+          if (isPageHidden(event.currentTarget.ownerDocument)) {
+            finish();
+            return;
+          }
           const place = dropAt(event, id);
           clear();
           if (place) {
@@ -76,6 +95,10 @@ export function SceneReorderable({
           finish();
         }}
         onDrop={(event) => {
+          if (isPageHidden(event.currentTarget.ownerDocument)) {
+            finish();
+            return;
+          }
           const place = dropAt(event, id);
           const key = source.current === null ? null : store.getNode(source.current)?.props.reorderKey;
           finish();

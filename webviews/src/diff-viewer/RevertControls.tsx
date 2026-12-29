@@ -9,6 +9,7 @@ import { fileName, type DiffItem } from "../diff-stream";
 import { Icon } from "../icons";
 import type { DiffViewerLabelKey, DiffViewerLabelResolver } from "../labels";
 import { isPageError } from "../pages/shared/pageClient";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import {
   allPaths,
   chunked,
@@ -372,6 +373,17 @@ export function HunkHoverActions({
     onPill.current = false;
     setHover(undefined);
   };
+  useEffect(() => {
+    if (!hover) return;
+    const doc = viewer.current?.ownerDocument ?? document;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        cancelHide();
+        onPill.current = false;
+        setHover(undefined);
+      }
+    }, doc);
+  }, [hover, viewer]);
   const scheduleHide = () => {
     cancelHide();
     timer.current = setTimeout(hide, HUNK_HOVER_GRACE_MS);
@@ -381,6 +393,8 @@ export function HunkHoverActions({
   };
   useImperativeHandle(handle, () => ({
     enter: (line, item) => {
+      const doc = viewer.current?.ownerDocument ?? line.lineElement.ownerDocument;
+      if (isPageHidden(doc)) return;
       const index =
         line.lineType === "context-expanded" || !item.fileDiff?.hunks
           ? undefined

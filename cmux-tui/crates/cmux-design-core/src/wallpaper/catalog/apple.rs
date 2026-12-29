@@ -207,9 +207,27 @@ pub fn has_cuts(path: &str) -> bool {
 /// `AppleWallpapers.cut`: the light or dark cut's path, swapped in the file name only.
 pub fn cut(path: &str, dark: bool) -> String {
     let name = last_component(path);
-    let swapped =
-        if dark { name.replace(" Light ", " Dark ") } else { name.replace(" Dark ", " Light ") };
-    join(parent(path), &swapped)
+    let (needle, replacement) = if dark { (" Light ", " Dark ") } else { (" Dark ", " Light ") };
+    if !name.contains(needle) {
+        return join(parent(path), name);
+    }
+    let dir = parent(path);
+    let base = dir.trim_end_matches('/');
+    let mut out = String::with_capacity(base.len() + 1 + name.len() + 4);
+    if !(base.is_empty() && dir.starts_with('/')) {
+        out.push_str(base);
+    }
+    out.push('/');
+    let mut rest = name;
+    while let Some(pos) = rest.find(needle) {
+        if let Some(head) = rest.get(..pos) {
+            out.push_str(head);
+        }
+        out.push_str(replacement);
+        rest = rest.get(pos + needle.len()..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `AppleWallpapers.file(for:dark:)`: the appearance's cut when it is there, else the movie.
@@ -248,51 +266,59 @@ pub fn is_apple_wallpaper_path(path: &str) -> bool {
 /// numbers, exact text breaking a tie (as cmux-phone-core's `natural::compare`, which that crate
 /// keeps private).
 pub fn standard_compare(lhs: &str, rhs: &str) -> Ordering {
-    let (left, right) = (chunks(lhs), chunks(rhs));
-    for (l, r) in left.iter().zip(right.iter()) {
-        let order = match (l, r) {
-            (Chunk::Digits(a), Chunk::Digits(b)) => {
-                let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
-                a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+    let mut l_rest = lhs;
+    let mut r_rest = rhs;
+    loop {
+        match (next_chunk(l_rest), next_chunk(r_rest)) {
+            (Some((l_digits, l_part, l_next)), Some((r_digits, r_part, r_next))) => {
+                let order = match (l_digits, r_digits) {
+                    (true, true) => {
+                        let a = l_part.trim_start_matches('0');
+                        let b = r_part.trim_start_matches('0');
+                        a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+                    }
+                    (false, false) => cmp_text_lowercase(l_part, r_part),
+                    (true, false) => Ordering::Less,
+                    (false, true) => Ordering::Greater,
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+                l_rest = l_next;
+                r_rest = r_next;
             }
-            (Chunk::Text(a), Chunk::Text(b)) => a.cmp(b),
-            (Chunk::Digits(_), Chunk::Text(_)) => Ordering::Less,
-            (Chunk::Text(_), Chunk::Digits(_)) => Ordering::Greater,
-        };
-        if order != Ordering::Equal {
-            return order;
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (None, None) => return lhs.cmp(rhs),
         }
     }
-    left.len().cmp(&right.len()).then_with(|| lhs.cmp(rhs))
 }
 
-enum Chunk<'a> {
-    Digits(&'a str),
-    Text(String),
+/// Next contiguous run of either ASCII digits (`true`) or non-digits (`false`).
+/// ASCII digit bytes never appear inside multi-byte UTF-8 sequences, so scanning bytes
+/// always lands on valid UTF-8 character boundaries.
+#[inline]
+fn next_chunk(text: &str) -> Option<(bool, &str, &str)> {
+    let bytes = text.as_bytes();
+    let &first = bytes.first()?;
+    let is_digit = first.is_ascii_digit();
+    let split = bytes.iter().position(|b| b.is_ascii_digit() != is_digit).unwrap_or(bytes.len());
+    let (head, tail) = text.split_at_checked(split)?;
+    Some((is_digit, head, tail))
 }
 
-fn chunk(part: &str, digits: bool) -> Chunk<'_> {
-    if digits { Chunk::Digits(part) } else { Chunk::Text(part.to_lowercase()) }
-}
-
-fn chunks(text: &str) -> Vec<Chunk<'_>> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut digits: Option<bool> = None;
-    for (index, ch) in text.char_indices() {
-        let is_digit = ch.is_ascii_digit();
-        if let Some(previous) = digits
-            && previous != is_digit
-        {
-            out.push(chunk(text.get(start..index).unwrap_or(""), previous));
-            start = index;
+#[inline]
+fn cmp_text_lowercase(lhs: &str, rhs: &str) -> Ordering {
+    if lhs.is_ascii() && rhs.is_ascii() {
+        for (&a, &b) in lhs.as_bytes().iter().zip(rhs.as_bytes().iter()) {
+            let ord = a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase());
+            if ord != Ordering::Equal {
+                return ord;
+            }
         }
-        digits = Some(is_digit);
+        return lhs.len().cmp(&rhs.len());
     }
-    if let Some(previous) = digits {
-        out.push(chunk(text.get(start..).unwrap_or(""), previous));
-    }
-    out
+    lhs.chars().flat_map(char::to_lowercase).cmp(rhs.chars().flat_map(char::to_lowercase))
 }
 
 /// `standardizedFileURL.pathComponents` without the leading `/`: `.` dropped, `..` taking the
@@ -344,15 +370,43 @@ fn as_bool(value: &plist::Value) -> Option<bool> {
 
 /// The `<stem> <suffix>.<ext>` beside `base` when it exists (`AppleWallpaper.init`'s `variant`).
 fn variant(base: &str, suffix: &str, exists: &BTreeSet<String>) -> Option<String> {
-    let file = join(parent(base), &format!("{} {suffix}.{}", stem(base), path_extension(base)));
+    let file = join_variant(base, suffix);
     exists.contains(&file).then_some(file)
+}
+
+fn join_variant(base: &str, suffix: &str) -> String {
+    let dir = parent(base);
+    let trimmed = dir.trim_end_matches('/');
+    let name = stem(base);
+    let ext = path_extension(base);
+    let mut out = String::with_capacity(trimmed.len() + name.len() + suffix.len() + ext.len() + 3);
+    if !(trimmed.is_empty() && dir.starts_with('/')) {
+        out.push_str(trimmed);
+    }
+    out.push('/');
+    out.push_str(&name);
+    out.push(' ');
+    out.push_str(suffix);
+    out.push('.');
+    out.push_str(ext);
+    out
+}
+
+#[inline]
+fn is_madesktop_ext(path: &str) -> bool {
+    let ext = path_extension(path);
+    if ext.is_ascii() {
+        ext.eq_ignore_ascii_case("madesktop")
+    } else {
+        ext.to_lowercase() == "madesktop"
+    }
 }
 
 /// `AppleWallpaper(path:assets:)`: none when the file is neither a picture nor a description
 /// whose `thumbnailPath` is absolute.
 pub fn wallpaper(path: &str, disk: &Disk<'_>) -> Option<Wallpaper> {
     let name = stem(path);
-    if path_extension(path).to_lowercase() == "madesktop" {
+    if is_madesktop_ext(path) {
         let plist = read_plist(disk.descriptions.get(path)?)?;
         let dict = plist.as_dictionary()?;
         let thumbnail = dict.get("thumbnailPath")?.as_string()?;
@@ -394,15 +448,14 @@ pub fn wallpaper(path: &str, disk: &Disk<'_>) -> Option<Wallpaper> {
 /// The files whose existence [`wallpaper`] reads for `path` (with its description's bytes for a
 /// `.madesktop`), so the app checks only those.
 pub fn probes(path: &str, description: Option<&[u8]>) -> Vec<String> {
-    if path_extension(path).to_lowercase() == "madesktop" {
+    if is_madesktop_ext(path) {
         let thumbnail = description
             .and_then(read_plist)
             .and_then(|p| p.as_dictionary()?.get("thumbnailPath")?.as_string().map(str::to_string));
         return match thumbnail {
-            Some(t) if t.starts_with('/') => ["Light", "Dark"]
-                .iter()
-                .map(|s| join(parent(&t), &format!("{} {s}.{}", stem(&t), path_extension(&t))))
-                .collect(),
+            Some(t) if t.starts_with('/') => {
+                vec![join_variant(&t, "Light"), join_variant(&t, "Dark")]
+            }
             _ => Vec::new(),
         };
     }
@@ -462,9 +515,7 @@ pub fn pictures(
         let base = join(&shipped, &folder.name);
         files.extend(
             visible(folder.listing())
-                .filter(|e| {
-                    matches!(path_extension(&e.name).to_lowercase().as_str(), "heic" | "heif")
-                })
+                .filter(|e| ext_in(path_extension(&e.name), &["heic", "heif"]))
                 .map(|e| join(&base, &e.name)),
         );
     }
