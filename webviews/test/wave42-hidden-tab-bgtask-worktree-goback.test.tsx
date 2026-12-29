@@ -160,7 +160,6 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
       run: {
         state: "running",
         startedMs: Date.now() - 1000,
-        script: "bun install",
       },
       output,
       truncated: false,
@@ -247,7 +246,7 @@ describe("Wave 42: hidden-tab streaming scroll and overflow-flash guards", () =>
       root.render(
         <GoBack
           look="list"
-          fixedBuilds={builds}
+          builds={builds}
           goBack={{ build: "101", label: "nightly 101", kept: true, title: "Go Back" }}
           running={false}
           strings={strings}
