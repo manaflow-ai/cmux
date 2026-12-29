@@ -33,6 +33,7 @@ export const openSessionAttributes = (sessionId: string, sender = false): OpenSe
   sender ? { "data-open-session": sessionId, "data-open-session-sender": "" } : { "data-open-session": sessionId };
 
 const parts = new WeakMap<Element, MenuPart>();
+const HTTP_LINK_RE = /^https?:\/\//i;
 
 /// A ref callback that registers `part` on the element it is set on.
 export function menuPartRef(part: MenuPart) {
@@ -52,15 +53,13 @@ export function menuPartAt(target: Element | null): MenuPart | undefined {
     const session = element.getAttribute("data-open-session");
     if (session) {
       // An agent link that opens the reader's chat keeps its link rows (Open Link, Copy Link) too.
-      const link =
-        element instanceof HTMLAnchorElement && /^https?:\/\//i.test(element.href) ? element.href : undefined;
-      return {
-        session,
-        ...(element.hasAttribute("data-open-session-sender") ? { sender: true as const } : {}),
-        ...(link ? { link } : {}),
-      };
+      const link = element instanceof HTMLAnchorElement && HTTP_LINK_RE.test(element.href) ? element.href : undefined;
+      const result: MenuPart = { session };
+      if (element.hasAttribute("data-open-session-sender")) result.sender = true;
+      if (link) result.link = link;
+      return result;
     }
-    if (element instanceof HTMLAnchorElement && /^https?:\/\//i.test(element.href)) return { link: element.href };
+    if (element instanceof HTMLAnchorElement && HTTP_LINK_RE.test(element.href)) return { link: element.href };
   }
   return undefined;
 }

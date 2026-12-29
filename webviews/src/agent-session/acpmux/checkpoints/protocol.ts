@@ -59,9 +59,21 @@ function nonnegative(value: unknown, field: string): number {
     throw invalidReply("error.invalid.checkpointField", { field });
   return value;
 }
+function isValidRevision(value: string): boolean {
+  const len = value.length;
+  if (len === 0) return false;
+  const first = value.charCodeAt(0);
+  if (first === 48) return len === 1;
+  if (first < 49 || first > 57) return false;
+  for (let i = 1; i < len; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 48 || code > 57) return false;
+  }
+  return true;
+}
+
 function revision(value: unknown): string {
-  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)$/.test(value))
-    throw invalidReply("error.invalid.checkpointRevision");
+  if (typeof value !== "string" || !isValidRevision(value)) throw invalidReply("error.invalid.checkpointRevision");
   return value;
 }
 function limits(value: unknown): CheckpointLimits {
@@ -86,51 +98,72 @@ function checkpoint(value: unknown): Checkpoint {
     throw invalidReply("error.invalid.checkpointResponse");
   if (base.head !== null && typeof base.head !== "string") throw invalidReply("error.invalid.checkpointBase");
   if (base.branch !== null && typeof base.branch !== "string") throw invalidReply("error.invalid.checkpointBase");
-  if (!Array.isArray(raw.skipped) || raw.skipped.length > nonnegative(raw.skipped_total, "skipped_total"))
-    throw invalidReply("error.invalid.checkpointSkipAccounting");
-  const skipped = raw.skipped.map((entry) => {
-    const item = object(entry);
-    const result = { path: text(item.path, "skip"), code: text(item.code, "skip") } as {
-      path: string;
-      code: string;
-      bytes?: number;
-    };
-    if (item.bytes !== undefined) result.bytes = nonnegative(item.bytes, "skip bytes");
-    return result;
-  });
+  if (!Array.isArray(raw.skipped)) throw invalidReply("error.invalid.checkpointSkipAccounting");
+  const skippedTotal = nonnegative(raw.skipped_total, "skipped_total");
+  const rawSkipped = raw.skipped;
+  const skippedLen = rawSkipped.length;
+  if (skippedLen > skippedTotal) throw invalidReply("error.invalid.checkpointSkipAccounting");
+  const skipped: Array<{ path: string; code: string; bytes?: number }> = [];
+  for (let i = 0; i < skippedLen; i += 1) {
+    const item = object(rawSkipped[i]);
+    const skipPath = text(item.path, "skip");
+    const skipCode = text(item.code, "skip");
+    skipped.push(
+      item.bytes !== undefined
+        ? { path: skipPath, code: skipCode, bytes: nonnegative(item.bytes, "skip bytes") }
+        : { path: skipPath, code: skipCode },
+    );
+  }
+  const checkpointId = text(raw.checkpoint_id, "id");
+  const repositoryId = text(raw.repository_id, "repository");
+  const worktreeId = text(raw.worktree_id, "worktree");
+  const ref = text(raw.ref, "ref");
+  const objectId = text(raw.object_id, "object");
+  const rev = revision(raw.revision);
+  const createdAt = text(raw.created_at, "created_at");
+  const covIncluded = nonnegative(coverage.included, "coverage");
+  const covOmitted = nonnegative(coverage.omitted, "coverage");
+  const covUnavailable = nonnegative(coverage.unavailable, "coverage");
+  const incTracked = nonnegative(included.tracked, "included");
+  const incUntracked = nonnegative(included.untracked, "included");
+  const incStaged = nonnegative(included.staged_entries, "included");
+  const bytesLogical = nonnegative(bytes.logical, "bytes");
+  const bytesStored = nonnegative(bytes.newly_stored, "bytes");
+  const parsedLimits = limits(raw.limits);
+  if (!Array.isArray(raw.pins)) throw invalidReply("error.invalid.checkpointPins");
+  const rawPins = raw.pins;
+  const pinsLen = rawPins.length;
+  const pins: Array<{ pin_id: string; reason: string }> = [];
+  for (let i = 0; i < pinsLen; i += 1) {
+    const item = object(rawPins[i]);
+    pins.push({ pin_id: text(item.pin_id, "pin"), reason: text(item.reason, "pin") });
+  }
   return {
-    checkpoint_id: text(raw.checkpoint_id, "id"),
-    repository_id: text(raw.repository_id, "repository"),
-    worktree_id: text(raw.worktree_id, "worktree"),
-    ref: text(raw.ref, "ref"),
-    object_id: text(raw.object_id, "object"),
-    revision: revision(raw.revision),
+    checkpoint_id: checkpointId,
+    repository_id: repositoryId,
+    worktree_id: worktreeId,
+    ref,
+    object_id: objectId,
+    revision: rev,
     complete: raw.complete,
     skipped,
-    skipped_total: nonnegative(raw.skipped_total, "skipped_total"),
-    created_at: text(raw.created_at, "created_at"),
+    skipped_total: skippedTotal,
+    created_at: createdAt,
     expires_at: raw.expires_at,
     base: { head: base.head as string | null, branch: base.branch as string | null, detached: base.detached },
     coverage: {
-      included: nonnegative(coverage.included, "coverage"),
-      omitted: nonnegative(coverage.omitted, "coverage"),
-      unavailable: nonnegative(coverage.unavailable, "coverage"),
+      included: covIncluded,
+      omitted: covOmitted,
+      unavailable: covUnavailable,
     },
     included: {
-      tracked: nonnegative(included.tracked, "included"),
-      untracked: nonnegative(included.untracked, "included"),
-      staged_entries: nonnegative(included.staged_entries, "included"),
+      tracked: incTracked,
+      untracked: incUntracked,
+      staged_entries: incStaged,
     },
-    bytes: { logical: nonnegative(bytes.logical, "bytes"), newly_stored: nonnegative(bytes.newly_stored, "bytes") },
-    limits: limits(raw.limits),
-    pins: Array.isArray(raw.pins)
-      ? raw.pins.map((pin) => {
-          const item = object(pin);
-          return { pin_id: text(item.pin_id, "pin"), reason: text(item.reason, "pin") };
-        })
-      : (() => {
-          throw invalidReply("error.invalid.checkpointPins");
-        })(),
+    bytes: { logical: bytesLogical, newly_stored: bytesStored },
+    limits: parsedLimits,
+    pins,
   };
 }
 
@@ -146,26 +179,36 @@ export function checkpointList(value: unknown): CheckpointList {
   const raw = object(value);
   if (!Array.isArray(raw.checkpoints) || (raw.next_cursor !== null && typeof raw.next_cursor !== "string"))
     throw invalidReply("error.invalid.checkpointList");
+  const repositoryId = text(raw.repository_id, "repository");
+  const worktreeId = text(raw.worktree_id, "worktree");
+  const rawCheckpoints = raw.checkpoints;
+  const cpLen = rawCheckpoints.length;
+  const checkpoints: Checkpoint[] = [];
+  for (let i = 0; i < cpLen; i += 1) checkpoints.push(checkpoint(rawCheckpoints[i]));
   const result: CheckpointList = {
-    repository_id: text(raw.repository_id, "repository"),
-    worktree_id: text(raw.worktree_id, "worktree"),
-    checkpoints: raw.checkpoints.map(checkpoint),
+    repository_id: repositoryId,
+    worktree_id: worktreeId,
+    checkpoints,
     next_cursor: raw.next_cursor as string | null,
     limits: limits(raw.limits),
   };
   if (raw.candidates !== undefined) {
     if (!Array.isArray(raw.candidates)) throw invalidReply("error.invalid.checkpointCandidates");
-    result.candidates = raw.candidates.map((candidate) => {
-      const item = object(candidate);
+    const rawCandidates = raw.candidates;
+    const candLen = rawCandidates.length;
+    const candidates: CheckpointCandidate[] = [];
+    for (let i = 0; i < candLen; i += 1) {
+      const item = object(rawCandidates[i]);
       if (typeof item.eligible !== "boolean") throw invalidReply("error.invalid.checkpointCandidate");
-      const value = {
-        path: text(item.path, "candidate"),
-        bytes: nonnegative(item.bytes, "candidate bytes"),
-        eligible: item.eligible,
-      } as CheckpointCandidate;
-      if (item.reason !== undefined) value.reason = text(item.reason, "candidate reason");
-      return value;
-    });
+      const candPath = text(item.path, "candidate");
+      const candBytes = nonnegative(item.bytes, "candidate bytes");
+      candidates.push(
+        item.reason !== undefined
+          ? { path: candPath, bytes: candBytes, eligible: item.eligible, reason: text(item.reason, "candidate reason") }
+          : { path: candPath, bytes: candBytes, eligible: item.eligible },
+      );
+    }
+    result.candidates = candidates;
   }
   return result;
 }
@@ -197,27 +240,27 @@ export class CheckpointRpcError extends Error {
     message?: string,
     reason?: string,
   ) {
-    const reply =
-      typeof input === "string"
-        ? { code: input, userMessage: message, details: undefined, retryable: undefined, origin: undefined }
-        : input;
+    const isCode = typeof input === "string";
+    const rawCode = isCode ? input : input.code;
+    const rawUserMessage = isCode ? message : input.userMessage;
+    const rawDetails = isCode ? undefined : input.details;
+    const rawRetryable = isCode ? undefined : input.retryable;
+    const rawOrigin = isCode ? undefined : input.origin;
     super(
-      typeof reply.userMessage === "string"
-        ? reply.userMessage
-        : (message ?? String(reply.code ?? translate("error.requestFailed"))),
+      typeof rawUserMessage === "string"
+        ? rawUserMessage
+        : (message ?? String(rawCode ?? translate("error.requestFailed"))),
     );
     this.name = "CheckpointRpcError";
-    this.code = typeof reply.code === "string" ? reply.code : "operation.failed";
+    this.code = typeof rawCode === "string" ? rawCode : "operation.failed";
     this.reason =
       reason ??
-      (reply.details &&
-      typeof reply.details === "object" &&
-      typeof (reply.details as { reason?: unknown }).reason === "string"
-        ? (reply.details as { reason: string }).reason
+      (rawDetails && typeof rawDetails === "object" && typeof (rawDetails as { reason?: unknown }).reason === "string"
+        ? (rawDetails as { reason: string }).reason
         : undefined);
-    this.details = reply.details;
-    this.retryable = typeof reply.retryable === "boolean" ? reply.retryable : undefined;
-    this.origin = reply.origin === "native" || reply.origin === "session_host" ? reply.origin : undefined;
+    this.details = rawDetails;
+    this.retryable = typeof rawRetryable === "boolean" ? rawRetryable : undefined;
+    this.origin = rawOrigin === "native" || rawOrigin === "session_host" ? rawOrigin : undefined;
     this.uncertain =
       this.code === "mutation.indeterminate" ||
       (this.origin === "native" ? this.code === "native.timed_out" : this.origin === undefined);

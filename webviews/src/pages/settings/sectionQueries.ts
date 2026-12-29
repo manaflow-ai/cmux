@@ -348,9 +348,17 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
   const category = categoryById(section);
   const phase1 = PHASE1_CARDS[category.id];
   // A card behind a closed release flag draws nothing, so its data is not read (releaseCards.ts).
-  const cards = new Set(
-    [...(phase1 ? phase1.lead : category.lead), ...(phase1 ? phase1.trail : category.trail)].filter(releasedCardNow),
-  );
+  const cards = new Set<CategoryCard>();
+  const lead = phase1 ? phase1.lead : category.lead;
+  const trail = phase1 ? phase1.trail : category.trail;
+  for (let i = 0; i < lead.length; i += 1) {
+    const card = lead[i]!;
+    if (releasedCardNow(card)) cards.add(card);
+  }
+  for (let i = 0; i < trail.length; i += 1) {
+    const card = trail[i]!;
+    if (releasedCardNow(card)) cards.add(card);
+  }
   const actions = phase1 ? phase1.actions : category.actions;
   const reads: SectionRead[] = [];
   // The store's own keys (theme colors, accounts, harnesses) read through its query defaults and
@@ -435,11 +443,12 @@ export function sectionCards(section: string): CategoryCard[] {
  * its card's own empty state, never as a route error.
  */
 export async function ensureSection(queryClient: QueryClient, store: SettingsStore, section: string): Promise<void> {
-  await Promise.all([
-    loadCards(sectionCards(section)),
-    ...sectionReads(store, section).map(({ options, revalidate, paintWhileLoading }) => {
-      const read = queryClient.ensureQueryData({ ...options, revalidateIfStale: revalidate }).catch(() => undefined);
-      if (!paintWhileLoading) return read;
-    }),
-  ]);
+  const reads = sectionReads(store, section);
+  const pending: Promise<unknown>[] = [loadCards(sectionCards(section))];
+  for (let i = 0; i < reads.length; i += 1) {
+    const { options, revalidate, paintWhileLoading } = reads[i]!;
+    const read = queryClient.ensureQueryData({ ...options, revalidateIfStale: revalidate }).catch(() => undefined);
+    if (!paintWhileLoading) pending.push(read);
+  }
+  await Promise.all(pending);
 }

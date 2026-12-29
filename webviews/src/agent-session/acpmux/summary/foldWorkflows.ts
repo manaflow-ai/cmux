@@ -282,5 +282,10 @@ export function workflowSignals(workflows: readonly WorkflowSummary[], now: numb
 
 export function workflowDraft(launch: WorkflowLaunch | undefined, runId?: string): string | undefined {
   if (!launch?.scriptPath || (runId !== undefined && !runId)) return undefined;
-  return `Workflow(${JSON.stringify({ scriptPath: launch.scriptPath, ...(runId ? { resumeFromRunId: runId } : {}), ...(launch.args !== undefined ? { args: launch.args } : {}) })})`;
+  const payload: { scriptPath: string; resumeFromRunId?: string; args?: unknown } = {
+    scriptPath: launch.scriptPath,
+  };
+  if (runId) payload.resumeFromRunId = runId;
+  if (launch.args !== undefined) payload.args = launch.args;
+  return `Workflow(${JSON.stringify(payload)})`;
 }

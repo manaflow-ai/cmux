@@ -61,14 +61,14 @@ export type DiffFindController = {
 export function useDiffFind(options: UseDiffFindOptions): DiffFindController {
   const { items, open, query, dispatch, codeViewRef, viewerContainerRef, revealItem } = options;
   const itemsRef = useRef(items);
-  itemsRef.current = items;
+  useLayoutEffect(() => {
+    itemsRef.current = items;
+  });
 
   const normalizedQuery = open ? foldFind(query) : "";
   // Kept across renders: a streamed batch scans only its new lines and an extending keystroke only
   // the previous matches (RFD 0199 section 11); the answer is `collectFindMatches`'s.
-  const finderRef = useRef<IncrementalDiffFind | null>(null);
-  finderRef.current ??= new IncrementalDiffFind();
-  const finder = finderRef.current;
+  const [finder] = useState(() => new IncrementalDiffFind());
   const matches = useMemo(
     () => finder.update(normalizedQuery === "" ? [] : items.filter(isSearchableItem), normalizedQuery),
     [finder, items, normalizedQuery],

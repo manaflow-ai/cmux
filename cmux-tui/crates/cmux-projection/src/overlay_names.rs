@@ -36,7 +36,7 @@ impl Overlay {
             }
         }
         let ino = inner.next;
-        inner.next += 1;
+        inner.next = inner.next.saturating_add(1);
         inner.paths.insert(ino, path.to_owned());
         inner.inos.insert(path.to_owned(), ino);
         ino
@@ -65,7 +65,7 @@ impl Overlay {
         let Ok(now) = self.upper.stat(path) else {
             // Gone: a number nothing keeps, for the caller's answer about the file it saw.
             let ino = inner.next;
-            inner.next += 1;
+            inner.next = inner.next.saturating_add(1);
             return ino;
         };
         let stat = if (now.dev, now.ino) == (stat.dev, stat.ino) { stat } else { &now };
@@ -344,7 +344,7 @@ impl Overlay {
         entries.push(b'/');
         entries.extend_from_slice(path.as_bytes());
         entries.push(0);
-        if self.append_whiteouts(&inner, &entries, added.len() + 1) {
+        if self.append_whiteouts(&inner, &entries, added.len().saturating_add(1)) {
             return Ok(());
         }
         let written = self.write_whiteouts(&inner);

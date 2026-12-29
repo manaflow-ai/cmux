@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../../ui/visibleInterval";
 // Stop an agent preview between rendered lines and atomic chips/code, never under a fade.
 
 /// A message cut short (ClampedText.tsx) shows this many lines; model.ts estimates the row from the
@@ -61,6 +62,7 @@ export function cutBetween(spans: readonly Span[], limit: number): number {
 }
 
 export function wholeLineCut(box: HTMLElement, limit: number): number {
+  if (isPageHidden(box.ownerDocument)) return limit;
   const bounds = box.getBoundingClientRect();
   // DOM rectangles include CSS zoom; max-height and line-height are unzoomed CSS pixels.
   const width = parseFloat(box.ownerDocument.defaultView!.getComputedStyle(box).width);

@@ -15,7 +15,7 @@
 use crate::Result;
 use crate::manifest::Manifest;
 use crate::read::Pack;
-use crate::store::{Id, MAX_STORED_CHUNK_BYTES, Store, hex};
+use crate::store::{Blake3BuildHasher, Id, IdMap, IdSet, MAX_STORED_CHUNK_BYTES, Store, hex};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 
@@ -46,8 +46,8 @@ pub fn bundle(
     out: &mut dyn Write,
 ) -> Result<ShipStats> {
     let manifest = load(store, name)?;
-    let ids = manifest.chunk_ids()?;
-    write_bundle(store, Some(&manifest), &manifest, &ids, have, out)
+    let session_ids = manifest.chunk_ids()?;
+    write_bundle(store, Some(&manifest), &session_ids, &session_ids, have, out)
 }
 
 /// Writes session `name`'s manifest and only the chunks a read of `range` needs
@@ -62,8 +62,9 @@ pub fn bundle_range(
     out: &mut dyn Write,
 ) -> Result<ShipStats> {
     let manifest = load(store, name)?;
+    let session_ids = manifest.chunk_ids()?;
     let ids = Pack::with_manifest(store, manifest.clone()).needed(range)?;
-    write_bundle(store, Some(&manifest), &manifest, &ids, have, out)
+    write_bundle(store, Some(&manifest), &session_ids, &ids, have, out)
 }
 
 /// Writes the chunks `ids` of session `name` and no manifest: the answer to a store that asked
@@ -75,11 +76,13 @@ pub fn bundle_chunks(
     out: &mut dyn Write,
 ) -> Result<ShipStats> {
     let manifest = load(store, name)?;
-    let of_session: HashSet<Id> = manifest.chunk_ids()?.into_iter().collect();
+    let session_ids = manifest.chunk_ids()?;
+    let mut of_session = IdSet::with_capacity_and_hasher(session_ids.len(), Blake3BuildHasher);
+    of_session.extend(session_ids.iter().copied());
     if let Some(id) = ids.iter().find(|id| !of_session.contains(*id)) {
         return Err(format!("chunk {} is not one of {name:?}", hex(id)).into());
     }
-    write_bundle(store, None, &manifest, ids, &HashSet::new(), out)
+    write_bundle(store, None, &session_ids, ids, &HashSet::new(), out)
 }
 
 fn load(store: &Store, name: &str) -> Result<Manifest> {
@@ -90,7 +93,7 @@ fn load(store: &Store, name: &str) -> Result<Manifest> {
 fn write_bundle(
     store: &Store,
     send_manifest: Option<&Manifest>,
-    manifest: &Manifest,
+    session_ids: &[Id],
     ids: &[Id],
     have: &HashSet<Id>,
     out: &mut dyn Write,
@@ -99,26 +102,51 @@ fn write_bundle(
         Some(m) => m.to_json()?,
         None => Vec::new(),
     };
-    out.write_all(MAGIC)?;
-    out.write_all(&(json.len() as u32).to_le_bytes())?;
-    out.write_all(&json)?;
-    let mut stats =
-        ShipStats { bytes: (MAGIC.len() + 4 + json.len()) as u64, ..Default::default() };
-    for id in manifest.chunk_ids()? {
-        stats.session_chunks += 1;
-        stats.session_bytes += store.stored_len(&id)?;
+    let json_len = u32::try_from(json.len())
+        .map_err(|_| format!("manifest of {} bytes exceeds u32 length", json.len()))?;
+    let mut preamble = [0u8; 10];
+    if let Some(dst) = preamble.get_mut(..6) {
+        dst.copy_from_slice(MAGIC);
     }
-    let mut sent = HashSet::new();
+    if let Some(dst) = preamble.get_mut(6..10) {
+        dst.copy_from_slice(&json_len.to_le_bytes());
+    }
+    out.write_all(&preamble)?;
+    if !json.is_empty() {
+        out.write_all(&json)?;
+    }
+    let header_bytes =
+        u64::try_from(MAGIC.len().saturating_add(4).saturating_add(json.len())).unwrap_or(u64::MAX);
+    let mut stats = ShipStats { bytes: header_bytes, ..Default::default() };
+    let mut sent_lens = IdMap::with_capacity_and_hasher(ids.len(), Blake3BuildHasher);
+    let mut chunk_hdr = [0u8; 36];
     for id in ids {
-        if have.contains(id) || !sent.insert(*id) {
+        if have.contains(id) || sent_lens.contains_key(id) {
             continue;
         }
         let file = store.stored(id)?;
-        out.write_all(id)?;
-        out.write_all(&(file.len() as u32).to_le_bytes())?;
+        let file_len_u32 = u32::try_from(file.len())
+            .map_err(|_| format!("stored chunk of {} bytes exceeds u32 length", file.len()))?;
+        let file_len_u64 = u64::from(file_len_u32);
+        sent_lens.insert(*id, file_len_u64);
+        if let Some(dst) = chunk_hdr.get_mut(..32) {
+            dst.copy_from_slice(id);
+        }
+        if let Some(dst) = chunk_hdr.get_mut(32..36) {
+            dst.copy_from_slice(&file_len_u32.to_le_bytes());
+        }
+        out.write_all(&chunk_hdr)?;
         out.write_all(&file)?;
-        stats.chunks += 1;
-        stats.bytes += 36 + file.len() as u64;
+        stats.chunks = stats.chunks.saturating_add(1);
+        stats.bytes = stats.bytes.saturating_add(36u64.saturating_add(file_len_u64));
+    }
+    for id in session_ids {
+        stats.session_chunks = stats.session_chunks.saturating_add(1);
+        let len = match sent_lens.get(id) {
+            Some(&n) => n,
+            None => store.stored_len(id)?,
+        };
+        stats.session_bytes = stats.session_bytes.saturating_add(len);
     }
     Ok(stats)
 }
@@ -144,6 +172,19 @@ pub fn unbundle(store: &Store, input: &mut dyn Read, lacking: Lacking) -> Result
     input.read_exact(&mut len)?;
     let json = read_bounded(input, u32::from_le_bytes(len), MAX_MANIFEST_BYTES, "manifest")?;
     let manifest = if json.is_empty() { None } else { Some(Manifest::parse(&json)?) };
+    // Only track manifest-referenced chunks when `Lacking::Refuse` will check completeness,
+    // so chunk-only backfills and `Lacking::Allow` imports retain zero IDs.
+    let (manifest_ids, mut needed) = match (&manifest, lacking) {
+        (Some(m), Lacking::Refuse) => {
+            let ids = m.chunk_ids()?;
+            let mut set = IdSet::with_capacity_and_hasher(ids.len(), Blake3BuildHasher);
+            set.extend(ids.iter().copied());
+            (ids, set)
+        }
+        _ => (Vec::new(), IdSet::with_hasher(Blake3BuildHasher)),
+    };
+    let mut read_buf = [0u8; 64 << 10];
+    let mut chunk_buf = Vec::new();
     loop {
         let mut id: Id = [0u8; 32];
         match input.read(&mut id[..1])? {
@@ -151,15 +192,28 @@ pub fn unbundle(store: &Store, input: &mut dyn Read, lacking: Lacking) -> Result
             _ => input.read_exact(&mut id[1..])?,
         }
         input.read_exact(&mut len)?;
-        let file =
-            read_bounded(input, u32::from_le_bytes(len), MAX_STORED_CHUNK_BYTES, "stored chunk")?;
-        store.receive(&id, &file)?;
+        read_bounded_into(
+            input,
+            u32::from_le_bytes(len),
+            MAX_STORED_CHUNK_BYTES,
+            "stored chunk",
+            &mut read_buf,
+            &mut chunk_buf,
+        )?;
+        store.receive(&id, &chunk_buf)?;
+        if !needed.is_empty() {
+            needed.remove(&id);
+        }
     }
     let Some(manifest) = manifest else { return Ok(None) };
-    if lacking == Lacking::Refuse
-        && let Some(id) = want(store, &manifest)?.first()
-    {
-        return Err(format!("the bundle and this store together lack chunk {}", hex(id)).into());
+    if lacking == Lacking::Refuse {
+        for id in manifest_ids {
+            if needed.contains(&id) && !store.has(&id) {
+                return Err(
+                    format!("the bundle and this store together lack chunk {}", hex(&id)).into()
+                );
+            }
+        }
     }
     manifest.save(store)?;
     Ok(Some(manifest))
@@ -171,14 +225,28 @@ pub(crate) fn read_bounded(
     max: usize,
     what: &str,
 ) -> Result<Vec<u8>> {
-    let len = len as usize;
+    let mut buffer = [0u8; 64 << 10];
+    let mut bytes = Vec::new();
+    read_bounded_into(input, len, max, what, &mut buffer, &mut bytes)?;
+    Ok(bytes)
+}
+
+fn read_bounded_into(
+    input: &mut dyn Read,
+    len: u32,
+    max: usize,
+    what: &str,
+    buffer: &mut [u8],
+    bytes: &mut Vec<u8>,
+) -> Result<()> {
+    let len = usize::try_from(len)
+        .map_err(|_| format!("a {what} of {len} bytes is over the {max} byte limit"))?;
     if len > max {
         return Err(format!("a {what} of {len} bytes is over the {max} byte limit").into());
     }
     // The stream may end immediately after its header. Grow only for bytes it
     // supplies, never for its claimed length, including claims below the cap.
-    let mut bytes = Vec::new();
-    let mut buffer = [0u8; 64 << 10];
+    bytes.clear();
     while bytes.len() < len {
         let n = len.saturating_sub(bytes.len()).min(buffer.len());
         let chunk = buffer.get_mut(..n).ok_or_else(|| {
@@ -208,5 +276,5 @@ pub(crate) fn read_bounded(
         }
         bytes.extend_from_slice(chunk);
     }
-    Ok(bytes)
+    Ok(())
 }

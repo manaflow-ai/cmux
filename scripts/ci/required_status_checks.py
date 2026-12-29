@@ -40,6 +40,7 @@ source would reintroduce exactly the silence this exists to break.
 
 from __future__ import annotations
 
+import concurrent.futures
 import dataclasses
 import json
 import os
@@ -51,8 +52,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402  (a 403 rate limit, 429, 5xx or network error is asked again)
+
 
 API = "https://api.github.com"
+# How long one read may wait out a rate limit that names its end (the job's timeout-minutes is 10).
+RATE_LIMIT_WAIT_S = 420.0
 BRANCH = "main"
 
 # A mirror of the `required_status_checks` rule on BRANCH. Regenerate with:
@@ -318,30 +324,77 @@ def _excerpt(payload: Any) -> str:
     return text if len(text) <= 300 else text[:300] + "..."
 
 
-class GitHub:
-    """Fetch only. A failed request raises rather than returning a default."""
+def rate_limit_refusal(status: int, headers: Any, body: bytes) -> str | None:
+    """"rate limited until HH:MMZ" when answer STATUS is GitHub's rate limit, never a permission refusal.
 
-    def __init__(self, repo: str, token: str | None) -> None:
+    cmux run 48988833293 (PR #81339, 2026-12-12 15:02Z) failed on "GET .../check-runs failed with HTTP 403":
+    an installation limit worded like a permission 403, so it was read as the PR's own red. A real 403
+    returns None and stays "failed with HTTP 403"."""
+    if status not in (403, 429):
+        return None
+    until = gh_http.limited_until(headers)
+    if until:
+        return f"rate limited until {until}"
+    lowered = body.lower()
+    if status == 429 or b"rate limit" in lowered or b"abuse" in lowered:
+        return "rate limited (GitHub named no reset)"
+    return None
+
+
+class GitHub:
+    """Fetch only. A failed request raises rather than returning a default.
+
+    `token` is the cmux-bot App's, with its own budget; a refused read (401, 403, 429) is asked once more as
+    `fallback_token` (github.token), so the repository's shared GITHUB_TOKEN pool is only the fallback. The
+    read token gives up on a named rate limit at once (rate_budget_s 0); only the last token waits it out."""
+
+    REFUSED = (401, 403, 429)
+
+    def __init__(self, repo: str, token: str | None, fallback_token: str | None = None) -> None:
         self.repo = repo
         self.token = token
+        self.fallback_token = fallback_token if fallback_token and fallback_token != token else None
 
     def get(self, path: str) -> Any:
+        tokens = [self.token] + ([self.fallback_token] if self.fallback_token else [])
+        for index, token in enumerate(tokens):
+            last = index == len(tokens) - 1
+            status, body, resp_headers = self._read(path, token, RATE_LIMIT_WAIT_S if last else 0.0)
+            if status < 400:
+                try:
+                    return json.loads(body.decode("utf-8"))
+                except json.JSONDecodeError as error:
+                    raise DriftCheckError(f"GET {path} failed: {error}") from error
+            text = body.decode("utf-8", "replace")[:300]
+            if not last and status in self.REFUSED:
+                print(f"GET {path} refused on the read token (HTTP {status}); asking again with the workflow token")
+                continue
+            limited = rate_limit_refusal(status, resp_headers, body)
+            if limited:
+                raise DriftCheckError(
+                    f"GET {path} {limited} (HTTP {status}): GitHub never served this read, so nothing was "
+                    f"reconciled; rerun after the reset. Not a permission refusal: {text}"
+                )
+            raise DriftCheckError(f"GET {path} failed with HTTP {status}: {text}")
+        raise AssertionError("unreachable")
+
+    def _read(self, path: str, token: str | None, rate_budget_s: float) -> tuple[int, bytes, Any]:
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "cmux-required-checks-drift",
         }
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         request = urllib.request.Request(API + path, headers=headers, method="GET")
+        # Through gh_http: cmux#79672's PR run (48976409048) went red on one 403 "API rate limit exceeded for
+        # installation" that reset 5 min later. A rate limit that names its end is waited out within
+        # RATE_LIMIT_WAIT_S (the job's timeout-minutes is 10); only a refusal that outlasts it is a failure.
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", "replace")[:300]
-            raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
-        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
+            status, body, resp_headers = gh_http.request(request, 30, rate_budget_s=rate_budget_s)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
+        return status, body, resp_headers
 
     def branch_rules(self, branch: str) -> Any:
         return self.get(f"/repos/{self.repo}/rules/branches/{urllib.parse.quote(branch)}")
@@ -381,12 +434,21 @@ class GitHub:
         return heads
 
     def reported_on(self, sha: str) -> frozenset[str]:
-        runs = [run for page in self._pages(
-            f"/repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "check_runs"
-        ) for run in page]
-        statuses = [status for page in self._pages(
-            f"/repos/{self.repo}/commits/{sha}/status?per_page=100", "statuses"
-        ) for status in page]
+        def fetch_runs() -> list[Any]:
+            return [run for page in self._pages(
+                f"/repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "check_runs"
+            ) for run in page]
+
+        def fetch_statuses() -> list[Any]:
+            return [status for page in self._pages(
+                f"/repos/{self.repo}/commits/{sha}/status?per_page=100", "statuses"
+            ) for status in page]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            runs_fut = executor.submit(fetch_runs)
+            statuses_fut = executor.submit(fetch_statuses)
+            runs = runs_fut.result()
+            statuses = statuses_fut.result()
         return reported_contexts({"check_runs": runs}, {"statuses": statuses})
 
 
@@ -403,10 +465,21 @@ def main() -> int:
     if not repo:
         print("FAIL: set GH_REPO (or GITHUB_REPOSITORY) to the owner/name to reconcile")
         return 1
-    github = GitHub(repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+    github = GitHub(
+        repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"), os.environ.get("GH_FALLBACK_TOKEN")
+    )
     try:
-        live = contexts_from_rules(github.branch_rules(BRANCH))
-        reported = {sha: github.reported_on(sha) for sha in github.merged_heads(BRANCH, MERGED_PULL_SAMPLE)}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            rules_fut = executor.submit(github.branch_rules, BRANCH)
+            heads_fut = executor.submit(github.merged_heads, BRANCH, MERGED_PULL_SAMPLE)
+            live = contexts_from_rules(rules_fut.result())
+            heads = heads_fut.result()
+        if len(heads) <= 1:
+            reported = {sha: github.reported_on(sha) for sha in heads}
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(heads))) as executor:
+                results = list(executor.map(github.reported_on, heads))
+            reported = dict(zip(heads, results))
         drift = findings(live=live, committed=REQUIRED_CHECKS, reported_by_commit=reported)
     except DriftCheckError as error:
         report = (

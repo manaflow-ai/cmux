@@ -42,7 +42,8 @@ export function SessionHoverContent({
   const changed = info.changedAt
     ? t("prCard.updated", { ago: relativeTime(info.changedAt, Date.now(), language) })
     : undefined;
-  const meta = [...(info.meta ?? []), ...(changed ? [changed] : [])];
+  const baseMeta = info.meta?.length ? info.meta.join(" · ") : "";
+  const metaText = baseMeta && changed ? `${baseMeta} · ${changed}` : baseMeta || changed || "";
   return (
     <button
       ref={(element) => {
@@ -82,7 +83,7 @@ export function SessionHoverContent({
           {now}
         </span>
       )}
-      {meta.length > 0 && <span className="acpmux-session-hover-meta">{meta.join(" · ")}</span>}
+      {metaText && <span className="acpmux-session-hover-meta">{metaText}</span>}
     </button>
   );
 }

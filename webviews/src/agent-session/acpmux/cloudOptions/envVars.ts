@@ -69,18 +69,23 @@ export function withFolder(
   variable: FolderEnvVariable,
   on: boolean,
 ): CloudEnvVar[] {
-  const rest = (vars ?? []).filter((v) => !(v.scope === "folder" && v.name === variable.name));
+  const rest: CloudEnvVar[] = [];
+  if (vars) {
+    for (let i = 0; i < vars.length; i += 1) {
+      const v = vars[i]!;
+      if (!(v.scope === "folder" && v.name === variable.name)) rest.push(v);
+    }
+  }
   if (!on || !folderSendable(variable)) return rest;
-  return [
-    ...rest,
-    {
-      name: variable.name,
-      scope: "folder",
-      secretRef: folderRef(variable.file, variable.name),
-      // Kept with the pick: a start with no vault must leave a secret out, whatever its name looks like.
-      ...(isFolderSecret(variable) ? { secret: true as const } : {}),
-    },
-  ];
+  const entry: CloudEnvVar = {
+    name: variable.name,
+    scope: "folder",
+    secretRef: folderRef(variable.file, variable.name),
+  };
+  // Kept with the pick: a start with no vault must leave a secret out, whatever its name looks like.
+  if (isFolderSecret(variable)) entry.secret = true;
+  rest.push(entry);
+  return rest;
 }
 
 /// Whether `variable` can reach a Cloud machine: a plain value, or a secret with a host to send it to.
@@ -94,7 +99,7 @@ export function withAllFolder(
   variables: readonly FolderEnvVariable[],
   on: boolean,
 ): CloudEnvVar[] {
-  if (variables.length === 0) return vars ? [...vars] : [];
+  if (variables.length === 0) return vars ? vars.slice() : [];
   const seen = new Set<string>();
   const latestByName = on ? new Map<string, FolderEnvVariable>() : undefined;
   for (let i = 0; i < variables.length; i += 1) {
@@ -115,12 +120,13 @@ export function withAllFolder(
   if (latestByName) {
     for (const variable of latestByName.values()) {
       if (!folderSendable(variable)) continue;
-      out.push({
+      const entry: CloudEnvVar = {
         name: variable.name,
         scope: "folder",
         secretRef: folderRef(variable.file, variable.name),
-        ...(isFolderSecret(variable) ? { secret: true as const } : {}),
-      });
+      };
+      if (isFolderSecret(variable)) entry.secret = true;
+      out.push(entry);
     }
   }
   return out;

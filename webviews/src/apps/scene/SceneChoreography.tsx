@@ -4,8 +4,17 @@ import { mountChoreographyGlyph } from "./choreographyGlyph";
 import { sceneColor, sceneNumber } from "./sceneStyle";
 import type { SceneNode } from "./store";
 
-const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 import { choreographyDocKey } from "./choreographyDocKey";
+
+const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+
+function parseChoreographyByKey(docKey: string) {
+  try {
+    return parseChoreography(JSON.parse(docKey));
+  } catch {
+    return null;
+  }
+}
 
 /**
  * `Particles {choreography}`: the glyph centred in the node's frame (choreographyGlyph.ts). A new
@@ -16,8 +25,7 @@ export function SceneChoreography({ node }: { node: SceneNode }) {
   const hostRef = useRef<HTMLSpanElement>(null);
   const controls = useRef<ReturnType<typeof mountChoreographyGlyph> | null>(null);
   const docKey = choreographyDocKey(node.props.choreography);
-  // oxlint-disable-next-line react-hooks/exhaustive-deps -- `docKey` is the document's value; a new object with the same document changes nothing
-  const doc = useMemo(() => parseChoreography(node.props.choreography), [docKey]);
+  const doc = useMemo(() => parseChoreographyByKey(docKey), [docKey]);
   const request: ChoreoRequest = { trigger: text(node.props.trigger), phase: text(node.props.phase) };
   const size = sceneNumber(node.props.size);
   const colors = node.props.colors;

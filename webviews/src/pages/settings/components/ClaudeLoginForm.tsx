@@ -112,7 +112,7 @@ export function ClaudeLoginForm({
           void run({ action: "finishClaudeLogin", cloud, code: value });
         } else {
           attempt.current = { requested: true, sawActive: false, previous: completion };
-          void run({ action: "connectClaude", cloud, ...(replace ? { replace } : {}) });
+          void run(replace ? { action: "connectClaude", cloud, replace } : { action: "connectClaude", cloud });
         }
       }}
     >

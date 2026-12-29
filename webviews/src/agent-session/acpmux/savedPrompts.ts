@@ -47,12 +47,13 @@ export function promptsFrom(value: unknown): SavedPrompt[] {
     if (!entry || typeof entry !== "object") continue;
     const { name, text, source, updatedAt } = entry as Record<string, unknown>;
     if (typeof name !== "string" || !name.trim() || typeof text !== "string" || !text.trim()) continue;
-    rows.push({
+    const row: SavedPrompt = {
       name: name.trim(),
       text,
       source: source === "settings" ? "settings" : "saved",
-      ...(typeof updatedAt === "number" ? { updatedAt } : {}),
-    });
+    };
+    if (typeof updatedAt === "number") row.updatedAt = updatedAt;
+    rows.push(row);
   }
   return rows;
 }
@@ -178,7 +179,7 @@ export function useSavedPrompts(menuOpen: boolean): readonly SavedPrompt[] {
 }
 /// Tests and galleries: the list as if acpmux had answered it.
 export function seedSavedPrompts(next: readonly SavedPrompt[]): void {
-  prompts = [...next];
+  prompts = next.slice();
   emit();
 }
 

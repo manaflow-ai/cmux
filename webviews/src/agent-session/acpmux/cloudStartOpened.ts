@@ -153,11 +153,9 @@ export function cloudStartClockFor(
   if (!view.sessionId || !cloudChatFirstPage(view)) return undefined;
   // A first turn that already ended before the page drew needs no clock and must not leak onto the next turn.
   if (!view.isWorking && view.rows.some((row) => row.kind === "turnSummary")) return undefined;
-  return {
-    sessionId: view.sessionId,
-    startedAt: start.startedAt,
-    ...(view.isWorking ? { worked: true } : {}),
-  };
+  const clock: CloudStartClock = { sessionId: view.sessionId, startedAt: start.startedAt };
+  if (view.isWorking) clock.worked = true;
+  return clock;
 }
 
 type ClockedRow = { kind: string; at: number; pending?: boolean; failed?: boolean };

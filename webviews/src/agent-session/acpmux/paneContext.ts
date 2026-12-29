@@ -79,5 +79,6 @@ export function workingURLs(rows: AcpmuxRow[], limit = 20): string[] {
 /** The selected session's cwd and the transcript's working URLs. */
 export function paneContext(snapshot: Pick<AcpmuxSnapshot, "rows" | "sessions" | "sessionId">): PaneContext {
   const cwd = snapshot.sessions.find((session) => session.sessionId === snapshot.sessionId)?.cwd;
-  return { ...(cwd ? { cwd } : {}), urls: workingURLs(snapshot.rows) };
+  const urls = workingURLs(snapshot.rows);
+  return cwd ? { cwd, urls } : { urls };
 }
