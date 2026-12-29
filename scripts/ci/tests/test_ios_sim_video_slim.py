@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -41,6 +42,35 @@ def _extract_helpers_and_blocks(script_text: str) -> tuple[str, str, str, str]:
     )
 
 
+_EXTRACTED_BLOCKS: tuple[str, str, str, str] | None = None
+_GIT_ENV_ON = False
+_GIT_ENV = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def _get_blocks() -> tuple[str, str, str, str]:
+    global _EXTRACTED_BLOCKS
+    if _EXTRACTED_BLOCKS is None:
+        _EXTRACTED_BLOCKS = _extract_helpers_and_blocks(SCRIPT.read_text(encoding="utf-8"))
+    return _EXTRACTED_BLOCKS
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV.start()
+    _get_blocks()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV.stop()
+
+
 class IosSimVideoSlimTests(unittest.TestCase):
     def _run_harness(
         self,
@@ -52,8 +82,7 @@ class IosSimVideoSlimTests(unittest.TestCase):
         simulate_cleanup_exit: int | None = None,
         extra_out_files: dict[str, bytes] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], list[dict], Path]:
-        script_text = SCRIPT.read_text(encoding="utf-8")
-        helper_block, video_block, pack_block, cleanup_pack_block = _extract_helpers_and_blocks(script_text)
+        helper_block, video_block, pack_block, cleanup_pack_block = _get_blocks()
 
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
@@ -389,5 +418,63 @@ print("| `" + sys.argv[1] + "` | 10 | 0 | 0 | 0 | 0 | 0 | - | 0.1s |")
         self.assertIn("UI test video, layout shifts: timed out after 1 s", summary)
 
 
+def _run_pool_case(item: tuple[str, str]):
+    cls_name, method_name = item
+    case = globals()[cls_name](method_name)
+    result = unittest.TestResult()
+    case.run(result)
+    return (
+        cls_name,
+        method_name,
+        result.testsRun,
+        [(str(t), tb) for t, tb in result.failures],
+        [(str(t), tb) for t, tb in result.errors],
+        [(str(t), r) for t, r in result.skipped],
+    )
+
+
+def _maybe_run_parallel() -> None:
+    import multiprocessing as mp  # noqa: PLC0415
+    import sys as _sys  # noqa: PLC0415
+    import threading as _th  # noqa: PLC0415
+    if (
+        len(_sys.argv) > 1
+        or os.environ.get("TEST_IOS_SIM_VIDEO_SLIM_SERIAL") == "1"
+        or _sys.platform == "win32"
+        or _th.active_count() != 1
+        or mp.current_process().daemon
+        or "fork" not in mp.get_all_start_methods()
+    ):
+        return
+    loader = unittest.defaultTestLoader
+    items = [(IosSimVideoSlimTests.__name__, m) for m in loader.getTestCaseNames(IosSimVideoSlimTests)]
+    workers = min(8, os.cpu_count() or 1, len(items))
+    if workers <= 1:
+        return
+    t0 = time.monotonic()
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
+    dt = time.monotonic() - t0
+    total = sum(r[2] for r in rows)
+    fails = [f for r in rows for f in r[3]]
+    errs = [e for r in rows for e in r[4]]
+    skips = [s for r in rows for s in r[5]]
+    for label, tb in fails + errs:
+        _sys.stderr.write(f"FAIL/ERROR: {label}\n{tb}\n")
+    _sys.stderr.write(f"Ran {total} tests in {dt:.3f}s\n\n")
+    if fails or errs:
+        _sys.stderr.write(f"FAILED (failures={len(fails)}, errors={len(errs)})\n")
+        _sys.exit(1)
+    suffix = f" (skipped={len(skips)})" if skips else ""
+    _sys.stderr.write(f"OK{suffix}\n")
+    _sys.exit(0)
+
+
 if __name__ == "__main__":
+    _maybe_run_parallel()
     unittest.main()

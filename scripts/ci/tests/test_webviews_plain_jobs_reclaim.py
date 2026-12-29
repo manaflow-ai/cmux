@@ -15,8 +15,10 @@ This test verifies:
 """
 from __future__ import annotations
 
+import multiprocessing.util
 import os
 import pathlib
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -26,6 +28,7 @@ import threading
 import time
 import sys
 import unittest
+from unittest import mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "run-webviews-tests.sh"
 
@@ -83,6 +86,52 @@ def _clean_git_env() -> dict[str, str]:
     return env
 
 
+_WPJR_TPL: pathlib.Path | None = None
+_GIT_ENV_ON = False
+_GIT_ENV = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def _ensure_wpjr_tpl() -> pathlib.Path:
+    global _WPJR_TPL
+    if _WPJR_TPL is not None and _WPJR_TPL.exists():
+        return _WPJR_TPL
+    tpl = pathlib.Path(tempfile.mkdtemp(prefix="wpjr-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
+    repo = tpl / "repo"
+    (repo / "webviews").mkdir(parents=True)
+    fake_bin = tpl / "bin"
+    fake_bin.mkdir()
+    bun_path = fake_bin / "bun"
+    bun_path.write_text(FAKE_BUN, encoding="utf-8")
+    bun_path.chmod(bun_path.stat().st_mode | stat.S_IXUSR)
+    git_env = _clean_git_env()
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", "-b", "main"], cwd=repo, env=git_env, check=True)
+    subprocess.run(["git", "config", "gc.auto", "0"], cwd=repo, env=git_env, check=True)
+    subprocess.run(["git", "config", "maintenance.auto", "false"], cwd=repo, env=git_env, check=True)
+    _WPJR_TPL = tpl
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV.start()
+    _ensure_wpjr_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV.stop()
+
+
 class WebviewsPlainJobsReclaimTests(unittest.TestCase):
     def _run(
         self,
@@ -91,22 +140,16 @@ class WebviewsPlainJobsReclaimTests(unittest.TestCase):
     ) -> tuple[subprocess.CompletedProcess[str], dict[str, int]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
+            tpl = _ensure_wpjr_tpl()
             repo = root / "repo"
+            shutil.copytree(tpl / "repo", repo)
             webviews = repo / "webviews"
-            webviews.mkdir(parents=True)
-            fake_bin = root / "bin"
-            fake_bin.mkdir()
-            bun_path = fake_bin / "bun"
-            bun_path.write_text(FAKE_BUN, encoding="utf-8")
-            bun_path.chmod(bun_path.stat().st_mode | stat.S_IXUSR)
+            fake_bin = tpl / "bin"
 
             conc = root / "conc"
             conc.mkdir()
 
             git_env = _clean_git_env()
-            subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, env=git_env, check=True)
-            subprocess.run(["git", "config", "gc.auto", "0"], cwd=repo, env=git_env, check=True)
-            subprocess.run(["git", "config", "maintenance.auto", "false"], cwd=repo, env=git_env, check=True)
 
             for rel, content in files.items():
                 dest = webviews / rel
@@ -303,6 +346,7 @@ def _maybe_run_parallel() -> None:
     except ValueError:
         return
     started = time.monotonic()
+    setUpModule()
     pool = ctx.Pool(processes=workers)
     try:
         results = pool.map(_run_test_worker, names, chunksize=1)
@@ -313,6 +357,8 @@ def _maybe_run_parallel() -> None:
     else:
         pool.close()
         pool.join()  # bounded: all map tasks completed and pool closed
+    finally:
+        tearDownModule()
     failed = [(name, output) for name, ok, output in results if not ok]
     elapsed = time.monotonic() - started
     for name, output in failed:

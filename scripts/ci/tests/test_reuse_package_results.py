@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import multiprocessing.util
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -102,19 +104,31 @@ class _FakePrismd:
         self._thread.join(timeout=2.0)
 
 
-def _init_clean_repo(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
-    (path / "Package.swift").write_text("// swift\n", encoding="utf-8")
+_RPR_TPL: Path | None = None
+_GIT_ENV_ON = False
+_GIT_ENV = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def _ensure_rpr_tpl() -> Path:
+    global _RPR_TPL
+    if _RPR_TPL is not None and _RPR_TPL.exists():
+        return _RPR_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="rpr-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
+    (tpl / "Package.swift").write_text("// swift\n", encoding="utf-8")
     git_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(path), "init", "-q"], check=True, env=git_env)
-    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(path), "add", "-A"], check=True, env=git_env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(tpl), "init", "-q"], check=True, env=git_env)
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(tpl), "add", "-A"], check=True, env=git_env)
     subprocess.run(
         [
             "git",
             "-c",
             "core.hooksPath=/dev/null",
             "-C",
-            str(path),
+            str(tpl),
             "-c",
             "user.name=Test",
             "-c",
@@ -126,6 +140,30 @@ def _init_clean_repo(path: Path) -> Path:
         check=True,
         env=git_env,
     )
+    subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(tpl), "repack", "-adq"], check=True, env=git_env)
+    _RPR_TPL = tpl
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV.start()
+    _ensure_rpr_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV.stop()
+
+
+def _init_clean_repo(path: Path) -> Path:
+    shutil.copytree(_ensure_rpr_tpl(), path, dirs_exist_ok=True)
     return path
 
 

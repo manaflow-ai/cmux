@@ -8,7 +8,9 @@ ci/steps.toml ios-kit; pr-router.yml passes it to pr-pipeline.yml (cmux tests/te
 """
 from __future__ import annotations
 
+import multiprocessing.util
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -122,17 +124,30 @@ def _write(repo: Path, rel: str, content: str) -> None:
     target.write_text(content, encoding="utf-8")
 
 
-def _make_ffi_repo(root: Path) -> None:
-    _git(root, "init", "-q")
-    _write(root, "cmux-next-ios/rust/Cargo.toml", "[workspace]\nmembers = [\"crates/cmux-mobile-link-ffi\"]\n")
+_PRKG_TPL: Path | None = None
+_GIT_ENV_ON = False
+_GIT_ENV = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def _ensure_prkg_tpl() -> Path:
+    global _PRKG_TPL
+    if _PRKG_TPL is not None and _PRKG_TPL.exists():
+        return _PRKG_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="prkg-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
+    _git(tpl, "init", "-q")
+    _write(tpl, "cmux-next-ios/rust/Cargo.toml", "[workspace]\nmembers = [\"crates/cmux-mobile-link-ffi\"]\n")
     _write(
-        root,
+        tpl,
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml",
         "[package]\nname = \"cmux-mobile-link-ffi\"\nversion = \"0.1.0\"\n"
         "[dependencies]\ncmux-rd-proto = { path = \"../../../../cmux-tui/crates/cmux-rd-proto\" }\n",
     )
     _write(
-        root,
+        tpl,
         "cmux-tui/Cargo.toml",
         "[workspace]\nmembers = [\"crates/cmux-rd-proto\", \"crates/cmux-tui\"]\n"
         "default-members = [\"crates/cmux-rd-proto\"]\n"
@@ -141,20 +156,44 @@ def _make_ffi_repo(root: Path) -> None:
         "[workspace.dependencies]\nserde = \"1.0\"\nratatui = \"0.29\"\n",
     )
     _write(
-        root,
+        tpl,
         "cmux-tui/crates/cmux-rd-proto/Cargo.toml",
         "[package]\nname = \"cmux-rd-proto\"\nversion = \"0.1.0\"\nedition.workspace = true\n"
         "[lints]\nworkspace = true\n"
         "[dependencies]\nserde = { workspace = true }\n",
     )
     _write(
-        root,
+        tpl,
         "cmux-tui/crates/cmux-rd-proto/src/lib.rs",
         "#[cfg(feature = \"serde\")]\npub mod app_line;\n#[cfg(feature = \"serde\")]\npub mod control;\n"
         "pub mod input;\npub const OVERLAY_PORT: u16 = 4103;\n",
     )
-    _git(root, "add", "-A")
-    _git(root, "commit", "-qm", "base")
+    _git(tpl, "add", "-A")
+    _git(tpl, "commit", "-qm", "base")
+    _git(tpl, "repack", "-adq")
+    _PRKG_TPL = tpl
+    return tpl
+
+
+def setUpModule() -> None:
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV.start()
+    _ensure_prkg_tpl()
+
+
+def tearDownModule() -> None:
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV.stop()
+
+
+def _make_ffi_repo(root: Path) -> None:
+    shutil.copytree(_ensure_prkg_tpl(), root, dirs_exist_ok=True)
 
 
 def _ios_kit_table(files: list[str]) -> router.RoutingTable:
@@ -362,9 +401,13 @@ def _maybe_run_parallel():
     if workers <= 1:
         return
     t0 = _time.monotonic()
-    ctx = mp.get_context("fork")
-    with ctx.Pool(processes=workers) as pool:
-        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
     dt = _time.monotonic() - t0
     total = sum(r[2] for r in rows)
     fails = [f for r in rows for f in r[3]]

@@ -31,6 +31,26 @@ def git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, env=env)
 
 
+_GIT_ENV_ON = False
+_GIT_ENV = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+
+
+def setUpModule():
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV.start()
+
+
+def tearDownModule():
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV.stop()
+
+
 class RouterGitEnvTests(unittest.TestCase):
     def test_sparse_worktree_widens_with_a_leaked_relative_index(self):
         with tempfile.TemporaryDirectory() as scratch:

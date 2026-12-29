@@ -10,7 +10,9 @@ Covers the cmux-infra CI scripts laid onto ci-infra/stable:
 """
 from __future__ import annotations
 
+import multiprocessing.util
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -49,27 +51,52 @@ def clean_git_env() -> dict[str, str]:
     return env
 
 
+_SMB_TPL_ROOT: Path | None = None
+_SMB_TPL_CACHE: dict[tuple[int, int, bool], tuple[Path, str, str, str, str]] = {}
 _GIT_ENV_ON = False
 _GIT_ENV_PATCH = None
+
+
+def _ensure_smb_tpl(base_commits: int, newer_tip_commits: int, conflict: bool) -> tuple[Path, str, str, str, str]:
+    global _SMB_TPL_ROOT
+    key = (base_commits, newer_tip_commits, conflict)
+    hit = _SMB_TPL_CACHE.get(key)
+    if hit is not None and hit[0].is_dir():
+        return hit
+    if _SMB_TPL_ROOT is None or not _SMB_TPL_ROOT.is_dir():
+        root = Path(tempfile.mkdtemp(prefix="smb-tpl-"))
+        owner_pid = os.getpid()
+        multiprocessing.util.Finalize(
+            None, lambda p=root, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+        )
+        _SMB_TPL_ROOT = root
+    slot = _SMB_TPL_ROOT / f"b{base_commits}_n{newer_tip_commits}_c{int(conflict)}"
+    slot.mkdir(parents=True, exist_ok=True)
+    res = _build_diverged_origin_uncached(slot, base_commits=base_commits, newer_tip_commits=newer_tip_commits, conflict=conflict)
+    git(res[0], "repack", "-adq")
+    _SMB_TPL_CACHE[key] = res
+    return res
 
 
 def setUpModule():
     global _GIT_ENV_ON, _GIT_ENV_PATCH
     if _GIT_ENV_ON:
         return
+    _GIT_ENV_ON = True
     _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     _GIT_ENV_PATCH.start()
-    _GIT_ENV_ON = True
+    for key in ((10, 0, False), (10, 0, True), (28, 3, False)):
+        _ensure_smb_tpl(*key)
 
 
 def tearDownModule():
     global _GIT_ENV_ON, _GIT_ENV_PATCH
     if not _GIT_ENV_ON:
         return
+    _GIT_ENV_ON = False
     if _GIT_ENV_PATCH is not None:
         _GIT_ENV_PATCH.stop()
         _GIT_ENV_PATCH = None
-    _GIT_ENV_ON = False
 
 
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -113,6 +140,21 @@ def _fi_commit(
 
 
 def build_diverged_origin(
+    tmp: Path,
+    *,
+    base_commits: int = 10,
+    newer_tip_commits: int = 0,
+    conflict: bool = False,
+) -> tuple[Path, str, str, str, str]:
+    tpl_origin, fork_sha, head_sha, recorded_sha, tip_sha = _ensure_smb_tpl(
+        base_commits, newer_tip_commits, conflict
+    )
+    origin = tmp / "origin.git"
+    shutil.copytree(tpl_origin, origin)
+    return origin, fork_sha, head_sha, recorded_sha, tip_sha
+
+
+def _build_diverged_origin_uncached(
     tmp: Path,
     *,
     base_commits: int = 10,

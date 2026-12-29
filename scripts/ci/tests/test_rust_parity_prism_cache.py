@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import multiprocessing.util
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -105,23 +107,51 @@ _GIT_ENV_ON = False
 _GIT_ENV_PATCH = None
 
 
+_RPPC_TPL: tuple[Path, str, str] | None = None
+
+
+def _ensure_rppc_tpl() -> tuple[Path, str, str]:
+    global _RPPC_TPL
+    if _RPPC_TPL is not None and _RPPC_TPL[0].exists():
+        return _RPPC_TPL
+    tpl = Path(tempfile.mkdtemp(prefix="rppc-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
+    (tpl / "cmux-tui" / "src").mkdir(parents=True)
+    (tpl / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 1 }\n", encoding="utf-8")
+    (tpl / "scripts" / "ci").mkdir(parents=True)
+    (tpl / "scripts" / "ci" / "feat-parity-check.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (tpl / "docs").mkdir(parents=True)
+    (tpl / "docs" / "note.md").write_text("v1\n", encoding="utf-8")
+    _git(tpl, "init", "-q")
+    base1 = _commit(tpl, "base1")
+    (tpl / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 2 }\n", encoding="utf-8")
+    head1 = _commit(tpl, "head1")
+    _git(tpl, "repack", "-adq")
+    _RPPC_TPL = (tpl, base1, head1)
+    return _RPPC_TPL
+
+
 def setUpModule():
     global _GIT_ENV_ON, _GIT_ENV_PATCH
     if _GIT_ENV_ON:
         return
+    _GIT_ENV_ON = True
     _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     _GIT_ENV_PATCH.start()
-    _GIT_ENV_ON = True
+    _ensure_rppc_tpl()
 
 
 def tearDownModule():
     global _GIT_ENV_ON, _GIT_ENV_PATCH
     if not _GIT_ENV_ON:
         return
+    _GIT_ENV_ON = False
     if _GIT_ENV_PATCH is not None:
         _GIT_ENV_PATCH.stop()
         _GIT_ENV_PATCH = None
-    _GIT_ENV_ON = False
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -143,17 +173,8 @@ def _commit(repo: Path, msg: str) -> str:
 
 class RustParityPrismCacheTests(unittest.TestCase):
     def _init_repo(self, path: Path) -> tuple[Path, str, str]:
-        path.mkdir(parents=True, exist_ok=True)
-        (path / "cmux-tui" / "src").mkdir(parents=True)
-        (path / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 1 }\n", encoding="utf-8")
-        (path / "scripts" / "ci").mkdir(parents=True)
-        (path / "scripts" / "ci" / "feat-parity-check.sh").write_text("#!/bin/bash\n", encoding="utf-8")
-        (path / "docs").mkdir(parents=True)
-        (path / "docs" / "note.md").write_text("v1\n", encoding="utf-8")
-        _git(path, "init", "-q")
-        base1 = _commit(path, "base1")
-        (path / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 2 }\n", encoding="utf-8")
-        head1 = _commit(path, "head1")
+        tpl, base1, head1 = _ensure_rppc_tpl()
+        shutil.copytree(tpl, path, dirs_exist_ok=True)
         return path, base1, head1
 
     def test_cross_commit_hit_verdict_replay_and_invalidation(self) -> None:

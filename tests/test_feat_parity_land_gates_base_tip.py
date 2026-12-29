@@ -8,6 +8,7 @@ re-read at the tip; only a red there is the PR's.
 """
 from __future__ import annotations
 
+import multiprocessing.util
 import os
 import shutil
 import subprocess
@@ -38,6 +39,8 @@ def git(cwd, *args):
 
 _TEMPLATE_DIR: Path | None = None
 _TEMPLATE_RECORDED: str = ""
+_GIT_ENV_ON = False
+_GIT_ENV = unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
 
 
 def _ensure_template() -> tuple[Path, str]:
@@ -45,6 +48,10 @@ def _ensure_template() -> tuple[Path, str]:
     if _TEMPLATE_DIR is not None and _TEMPLATE_DIR.is_dir():
         return _TEMPLATE_DIR, _TEMPLATE_RECORDED
     root = Path(tempfile.mkdtemp(prefix="land-gates-tip-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=root, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
     origin = root / "origin.git"
     git(root, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
     work = root / "work"
@@ -57,21 +64,28 @@ def _ensure_template() -> tuple[Path, str]:
     git(work, "commit", "-qm", "base with a stale list")
     recorded = git(work, "rev-parse", "HEAD")
     git(work, "push", "-q", "origin", "HEAD:feat-cmux-next")
+    git(origin, "repack", "-adq")
+    git(work, "repack", "-adq")
     _TEMPLATE_DIR = root
     _TEMPLATE_RECORDED = recorded
     return root, recorded
 
 
 def setUpModule():
+    global _GIT_ENV_ON
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = True
+    _GIT_ENV.start()
     _ensure_template()
 
 
 def tearDownModule():
-    global _TEMPLATE_DIR, _TEMPLATE_RECORDED
-    if _TEMPLATE_DIR is not None:
-        shutil.rmtree(_TEMPLATE_DIR, ignore_errors=True)
-        _TEMPLATE_DIR = None
-        _TEMPLATE_RECORDED = ""
+    global _GIT_ENV_ON
+    if not _GIT_ENV_ON:
+        return
+    _GIT_ENV_ON = False
+    _GIT_ENV.stop()
 
 
 class LandGatesReadAtTheTip(unittest.TestCase):
@@ -86,7 +100,8 @@ class LandGatesReadAtTheTip(unittest.TestCase):
         self.work = self.dir / "work"
         shutil.copytree(tpl / "origin.git", self.origin)
         shutil.copytree(tpl / "work", self.work)
-        git(self.work, "remote", "set-url", "origin", str(self.origin))
+        cfg = self.work / ".git" / "config"
+        cfg.write_text(cfg.read_text(encoding="utf-8").replace(str(tpl / "origin.git"), str(self.origin)), encoding="utf-8")
         self.recorded = recorded
 
     def fix_on_base(self):

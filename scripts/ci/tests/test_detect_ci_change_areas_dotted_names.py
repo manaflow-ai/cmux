@@ -7,8 +7,10 @@ could not place a Swift file, and answered every area for scripts/ci/owned_build
 sim.py (cmux tests/test_ci_change_areas.py, test_repository_helpers_route_by_where_they_run, 2026-12-12).
 """
 import ast  # the walk's parser, now in ci_source_refs.py; patched on the stdlib module
+import multiprocessing.util
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,28 +24,61 @@ import detect_ci_change_areas as module  # noqa: E402
 
 CI_YML = "name: CI\non: pull_request\njobs:\n  noop:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n"
 
+HELPER = "scripts/nightly-sim/sim.py"
+_DN_TPL = None
 _GIT_ENV_ON = False
 _GIT_ENV_PATCH = None
 
 
-def setUpModule():
+def _ensure_dn_tpl():
+    global _DN_TPL
+    if _DN_TPL is not None and _DN_TPL.exists():
+        return _DN_TPL
+    tpl = pathlib.Path(tempfile.mkdtemp(prefix="dn-tpl-"))
+    owner_pid = os.getpid()
+    multiprocessing.util.Finalize(
+        None, lambda p=tpl, pid=owner_pid: os.getpid() == pid and shutil.rmtree(p, ignore_errors=True), exitpriority=0
+    )
+    for path, text in {".github/workflows/ci.yml": CI_YML, HELPER: "print('sim')\n"}.items():
+        (tpl / path).parent.mkdir(parents=True, exist_ok=True)
+        (tpl / path).write_text(text, encoding="utf-8")
+    env = {**module._git_env(), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    for args in (["init", "-q", "--template="], ["add", "-A"]):
+        subprocess.run(["git", "-C", str(tpl), "-c", "core.hooksPath=/dev/null", *args], check=True, env=env)
+    _DN_TPL = tpl
+    return tpl
+
+
+def _setup_module_env():
     global _GIT_ENV_ON, _GIT_ENV_PATCH
     if _GIT_ENV_ON:
         return
+    _GIT_ENV_ON = True
     _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
     _GIT_ENV_PATCH.start()
-    _GIT_ENV_ON = True
+    _ensure_dn_tpl()
 
 
-def tearDownModule():
+def _teardown_module_env():
     global _GIT_ENV_ON, _GIT_ENV_PATCH
     if not _GIT_ENV_ON:
         return
+    _GIT_ENV_ON = False
     if _GIT_ENV_PATCH is not None:
         _GIT_ENV_PATCH.stop()
         _GIT_ENV_PATCH = None
-    _GIT_ENV_ON = False
-HELPER = "scripts/nightly-sim/sim.py"
+
+
+def setUpModule():
+    if _GIT_ENV_ON:
+        return
+    _setup_module_env()
+
+
+def tearDownModule():
+    if not _GIT_ENV_ON:
+        return
+    _teardown_module_env()
 SWIFT = "Packages/Shared/Core/Tests/CoreTests/AppLogTests.swift"
 
 
@@ -51,11 +86,12 @@ class DottedNames(unittest.TestCase):
     def walk(self, files: dict[str, str]):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            for path, text in {".github/workflows/ci.yml": CI_YML, HELPER: "print('sim')\n", **files}.items():
-                (root / path).parent.mkdir(parents=True, exist_ok=True)
-                (root / path).write_text(text, encoding="utf-8")
-            for args in (["init", "-q"], ["add", "-A"]):
-                subprocess.run(["git", "-C", tmp, "-c", "core.hooksPath=/dev/null", *args], check=True, env=module._git_env())
+            shutil.copytree(_ensure_dn_tpl(), root, dirs_exist_ok=True)
+            if files:
+                for path, text in files.items():
+                    (root / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / path).write_text(text, encoding="utf-8")
+                subprocess.run(["git", "-C", tmp, "-c", "core.hooksPath=/dev/null", "add", "-A"], check=True, env=module._git_env())
             why: list[str] = []
             with module._helper_walk_scope():
                 areas = module.ci_helper_areas(HELPER, root, None, why=why)
@@ -411,6 +447,7 @@ def _run_parallel_main():
     total_xfail = 0
     total_xpass = 0
 
+    _setup_module_env()
     ctx = multiprocessing.get_context("fork")
     pool = ctx.Pool(processes=workers)
     try:
@@ -428,6 +465,8 @@ def _run_parallel_main():
     else:
         pool.close()
         pool.join()  # bounded: fork workers run finite test methods
+    finally:
+        _teardown_module_env()
 
     elapsed = time.monotonic() - t0
     out = sys.stderr
