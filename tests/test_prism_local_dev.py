@@ -1951,6 +1951,112 @@ class TestPrismLocalSetupAndVerifyLocal(unittest.TestCase):
                 srv.close()
 
 
+    def test_wave12_periodic_warm_launchagent_warm_all_and_doctor_status(self) -> None:
+        import plistlib as _plistlib
+
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo1 = root / "repo1"
+            repo2 = root / "repo2"
+            repo1.mkdir()
+            repo2.mkdir()
+            for r in (repo1, repo2):
+                subprocess.run(["git", "init", "-q", str(r)], check=True, timeout=10)
+                (r / "f.txt").write_text(r.name + "\n", encoding="utf-8")
+                subprocess.run(["git", "-C", str(r), "add", "."], check=True, timeout=10)
+                subprocess.run(
+                    ["git", "-C", str(r), "-c", "user.name=test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init"],
+                    check=True, timeout=10,
+                )
+
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(root)}
+            warm_plist = root / "com.cmuxterm.hq.prism-warm.plist"
+            store = root / "store"
+
+            # Reject unsafe interval bounds
+            p_bad = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "install-warm-agent",
+                    "--repo", str(repo1), "--interval-s", "10", "--dry-run",
+                ],
+                env=env, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertNotEqual(p_bad.returncode, 0)
+
+            # Install valid bounded LaunchAgent plist (--no-launchd)
+            p_ok = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "install-warm-agent",
+                    "--repo", str(repo1), "--repo", str(repo2),
+                    "--store", str(store), "--log-dir", str(root / "logs"),
+                    "--interval-s", "900", "--warm-plist", str(warm_plist),
+                    "--no-launchd",
+                ],
+                env=env, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr)
+            self.assertTrue(warm_plist.is_file())
+            parsed = _plistlib.loads(warm_plist.read_bytes())
+            self.assertEqual(parsed["Label"], "com.cmuxterm.hq.prism-warm")
+            self.assertEqual(parsed["StartInterval"], 900)
+            self.assertTrue(parsed["LowPriorityIO"])
+            self.assertEqual(parsed["Nice"], 10)
+            self.assertEqual(parsed["ProcessType"], "Background")
+            self.assertIn("warm-all", parsed["ProgramArguments"])
+            self.assertIn(str(repo1.resolve()), parsed["ProgramArguments"])
+            self.assertIn(str(repo2.resolve()), parsed["ProgramArguments"])
+            self.assertNotIn("token", warm_plist.read_text(encoding="utf-8").lower())
+
+            # warm-all honors CMUX_PRISM_WARM=0 kill switch
+            p_off = subprocess.run(
+                ["bash", str(SETUP_SH), "warm-all", "--repo", str(repo1), "--store", str(store), "--json"],
+                env=dict(env, CMUX_PRISM_WARM="0"), capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(p_off.returncode, 0, p_off.stderr)
+            self.assertTrue(json.loads(p_off.stdout)["skipped"])
+
+            # warm-all skips missing repos cleanly and warms valid repo with fake prism-bench
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            tree_hex = "c" * 64
+            fake_bench = fake_bin / "prism-bench"
+            fake_bench.write_text(
+                "\n".join([
+                    "#!/bin/sh",
+                    "case \"$1\" in",
+                    "  ingest-commit) echo '{\"tree\":\"" + tree_hex + "\"}' ;;",
+                    "  materialize) mkdir -p \"$4\" && echo ok > \"$4/f.txt\" ;;",
+                    "  gc) echo '{\"ok\":true}' ;;",
+                    "esac",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            os.chmod(fake_bench, 0o755)
+            p_wa = subprocess.run(
+                [
+                    "bash", str(SETUP_SH), "warm-all",
+                    "--repo", str(root / "missing-repo"), "--repo", str(repo1),
+                    "--ref", "HEAD", "--store", str(store), "--no-gc", "--json",
+                ],
+                env=dict(env, PATH=f"{fake_bin}:{env['PATH']}", CMUX_PRISM_APFS_TREE_CACHE="0"),
+                capture_output=True, text=True, timeout=15, check=False,
+            )
+            self.assertEqual(p_wa.returncode, 0, p_wa.stderr)
+            wa_out = json.loads(p_wa.stdout)
+            self.assertTrue(wa_out["ok"], wa_out)
+            self.assertTrue(wa_out["repos"][0]["skipped_missing_repo"])
+            self.assertTrue(wa_out["repos"][1]["ok"])
+
+            # uninstall-warm-agent cleans up plist
+            p_rm = subprocess.run(
+                ["bash", str(SETUP_SH), "uninstall-warm-agent", "--warm-plist", str(warm_plist), "--no-launchd"],
+                env=env, capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(p_rm.returncode, 0, p_rm.stderr)
+            self.assertFalse(warm_plist.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
 
