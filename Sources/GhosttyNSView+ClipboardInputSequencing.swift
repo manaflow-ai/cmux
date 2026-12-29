@@ -3,7 +3,7 @@ import CmuxTerminalCore
 
 extension GhosttyNSView {
     enum ClipboardDeferredInput {
-        case appKitEvent(NSEvent)
+        case appKitEvent(NSEvent, retry: GhosttySurfaceCallbackContext.PasteRetry?)
         case runtimeMutation(() -> Void)
     }
 
@@ -108,9 +108,12 @@ extension GhosttyNSView {
         reconcileGhosttyMouseButtons(reason: "clipboardInputDrained")
     }
 
-    func routeInputDuringClipboardRead(_ event: NSEvent) -> Bool {
+    func routeInputDuringClipboardRead(
+        _ event: NSEvent,
+        retry: GhosttySurfaceCallbackContext.PasteRetry? = nil
+    ) -> Bool {
         terminalClipboardInputSequencer.shouldDefer(
-            .appKitEvent(event),
+            .appKitEvent(event, retry: retry),
             epoch: terminalSurface?.runtimeSurfaceGeneration ?? .max,
             discardWhenFull: event.cmuxCanDiscardDuringClipboardRead
         )
@@ -148,17 +151,17 @@ extension GhosttyNSView {
         _ deferredInput: ClipboardDeferredInput
     ) {
         switch deferredInput {
-        case .appKitEvent(let event):
-            replayClipboardDeferredEvent(event)
+        case .appKitEvent(let event, let retry):
+            replayClipboardDeferredEvent(event, retry: retry)
         case .runtimeMutation(let replay):
             replay()
         }
     }
 
-    private func replayClipboardDeferredEvent(_ event: NSEvent) {
+    private func replayClipboardDeferredEvent(_ event: NSEvent, retry: GhosttySurfaceCallbackContext.PasteRetry?) {
         switch event.type {
         case .keyDown:
-            processTerminalKeyDown(event)
+            processTerminalKeyDown(event, retry: retry)
         case .keyUp:
             keyUp(with: event)
         case .flagsChanged:

@@ -7383,18 +7383,17 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     override func keyDown(with event: NSEvent) {
-        terminalAccessibilityText.beginInput()
-        processTerminalKeyDown(event)
+        processTerminalKeyDown(event, retry: pasteRetry(for: event))
     }
 
     /// Replayed keys already interrupted the insertion current at arrival.
-    func processTerminalKeyDown(_ event: NSEvent) {
+    func processTerminalKeyDown(_ event: NSEvent, retry: GhosttySurfaceCallbackContext.PasteRetry? = nil) {
         // A fresh press invalidates the gesture's alternate-screen answer before
         // any early return, so a later repeat never reuses one from another key.
         if !event.isARepeat { textEditingGestureAlternateScreenAtPress = nil }
         // A disconnected shared-terminal view sends nothing until Reattach.
         if terminalSurface?.sharingViewDetached == true { return }
-        if routeInputDuringClipboardRead(event) { return }
+        if routeInputDuringClipboardRead(event, retry: retry) { return }
         let cancelledDeferredAdmission = terminalSurface?.didReceiveExplicitInput() == true
 #if DEBUG
         let typingTimingStart = CmuxTypingTiming.start()
@@ -7810,13 +7809,13 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
                         #if DEBUG
                         handled = sendTimedGhosttyKey(
                             surface,
-                            keyEvent,
+                            keyEvent, retry: retry,
                             path: "terminal.keyDown.ghosttySend",
                             event: event,
                             extra: "textBytes=\(text.utf8.count)"
                         )
                         #else
-                        handled = sendGhosttyKey(surface, keyEvent)
+                        handled = sendGhosttyKey(surface, keyEvent, retry: retry)
                         #endif
                     }
                     if handled {
@@ -7838,13 +7837,13 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
                     let ghosttySendStart = ProcessInfo.processInfo.systemUptime
                     _ = sendTimedGhosttyKey(
                         surface,
-                        keyEvent,
+                        keyEvent, retry: retry,
                         path: "terminal.keyDown.ghosttySend",
                         event: event
                     )
                     ghosttySendMs += (ProcessInfo.processInfo.systemUptime - ghosttySendStart) * 1000.0
                     #else
-                    _ = sendGhosttyKey(surface, keyEvent)
+                    _ = sendGhosttyKey(surface, keyEvent, retry: retry)
                     #endif
                 }
             } else {
@@ -7854,13 +7853,13 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
                 let ghosttySendStart = ProcessInfo.processInfo.systemUptime
                 _ = sendTimedGhosttyKey(
                     surface,
-                    keyEvent,
+                    keyEvent, retry: retry,
                     path: "terminal.keyDown.ghosttySend",
                     event: event
                 )
                 ghosttySendMs += (ProcessInfo.processInfo.systemUptime - ghosttySendStart) * 1000.0
                 #else
-                _ = sendGhosttyKey(surface, keyEvent)
+                _ = sendGhosttyKey(surface, keyEvent, retry: retry)
                 #endif
             }
         }
@@ -7869,7 +7868,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     }
 
     @discardableResult
-    private func sendGhosttyKey(_ surface: ghostty_surface_t, _ keyEvent: ghostty_input_key_s) -> Bool {
+    private func sendGhosttyKey(_ surface: ghostty_surface_t, _ keyEvent: ghostty_input_key_s, retry: GhosttySurfaceCallbackContext.PasteRetry? = nil) -> Bool {
 #if DEBUG
         Self.debugGhosttySurfaceKeyEventObserver?(keyEvent)
 #endif
@@ -7916,7 +7915,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         let isLineErase = predictsInput
             && !isBoundForPrediction
             && Self.isLineErase(keyEvent)
-        let handled = withPotentialClipboardPasteIntent {
+        let handled = withPotentialClipboardPasteIntent(retry: retry) {
             ghostty_surface_key(surface, keyEvent)
         }
         if handled, keyEvent.action != GHOSTTY_ACTION_RELEASE {
@@ -7971,12 +7970,13 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private func sendTimedGhosttyKey(
         _ surface: ghostty_surface_t,
         _ keyEvent: ghostty_input_key_s,
+        retry: GhosttySurfaceCallbackContext.PasteRetry? = nil,
         path: String,
         event: NSEvent? = nil,
         extra: String? = nil
     ) -> Bool {
         let timingStart = CmuxTypingTiming.start()
-        let handled = sendGhosttyKey(surface, keyEvent)
+        let handled = sendGhosttyKey(surface, keyEvent, retry: retry)
         let baseExtra = "handled=\(handled ? 1 : 0)"
         let mergedExtra: String
         if let extra, !extra.isEmpty {
