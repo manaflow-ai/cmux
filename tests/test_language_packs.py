@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import plistlib
 import shutil
 import subprocess
@@ -199,6 +200,94 @@ class LanguagePacksTests(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("invalid raw-deflate web locale", r.stderr)
             self.assertTrue(corrupt.is_file())
+
+
+    def test_zstd_cache_warm_hit_is_byte_identical_invalidates_on_change_and_self_heals(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cache = tmp / "zstd-cache"
+            env = {**os.environ, "CMUX_LANGUAGE_PACKS_CACHE": str(cache)}
+
+            # 1. Cold run populates cache
+            app1 = make_app(tmp / "r1")
+            out1 = tmp / "out1"
+            r1 = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "split", str(app1), str(out1),
+                 "--base-url", "https://files-next.cmux.com/language-packs"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertIn("zstd cache 0/2 hits", r1.stdout)
+            entries = sorted(cache.rglob("*.tar.zst"))
+            self.assertEqual(len(entries), 2)
+
+            # 2. Warm run hits 2/2 and produces bit-for-bit identical packs & pin
+            app2 = make_app(tmp / "r2")
+            out2 = tmp / "out2"
+            r2 = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "split", str(app2), str(out2),
+                 "--base-url", "https://files-next.cmux.com/language-packs"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            self.assertIn("zstd cache 2/2 hits", r2.stdout)
+            self.assertEqual((out1 / "language-packs.json").read_bytes(), (out2 / "language-packs.json").read_bytes())
+            for lang in ("de", "ja"):
+                self.assertEqual((out1 / f"{lang}.tar.zst").read_bytes(), (out2 / f"{lang}.tar.zst").read_bytes())
+
+            # 3. 1-byte change in de invalidates ONLY de (1/2 hits); ja stays cached and bit-identical
+            app3 = make_app(tmp / "r3")
+            de_strings = (
+                app3 / "Contents/Resources/CmuxNext_CmuxNextSettings.bundle/Contents/Resources/de.lproj/Localizable.strings"
+            )
+            de_strings.write_text(de_strings.read_text(encoding="utf-8") + '"extra" = "1";\n', encoding="utf-8")
+            out3 = tmp / "out3"
+            r3 = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "split", str(app3), str(out3),
+                 "--base-url", "https://files-next.cmux.com/language-packs"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+            self.assertIn("zstd cache 1/2 hits", r3.stdout)
+            self.assertEqual((out1 / "ja.tar.zst").read_bytes(), (out3 / "ja.tar.zst").read_bytes())
+            self.assertNotEqual((out1 / "de.tar.zst").read_bytes(), (out3 / "de.tar.zst").read_bytes())
+
+            # 4. Corrupt cache entry (bad zstd magic) self-heals cleanly
+            for e in cache.rglob("*.tar.zst"):
+                e.write_bytes(b"corrupt")
+            app4 = make_app(tmp / "r4")
+            out4 = tmp / "out4"
+            r4 = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "split", str(app4), str(out4),
+                 "--base-url", "https://files-next.cmux.com/language-packs"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r4.returncode, 0, r4.stderr)
+            self.assertIn("zstd cache 0/2 hits", r4.stdout)
+            for lang in ("de", "ja"):
+                self.assertEqual((out1 / f"{lang}.tar.zst").read_bytes(), (out4 / f"{lang}.tar.zst").read_bytes())
+
+            # 5. CMUX_LANGUAGE_PACKS_CACHE=0 disables cache cleanly
+            app5 = make_app(tmp / "r5")
+            out5 = tmp / "out5"
+            r5 = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "split", str(app5), str(out5),
+                 "--base-url", "https://files-next.cmux.com/language-packs"],
+                env={**os.environ, "CMUX_LANGUAGE_PACKS_CACHE": "0"},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r5.returncode, 0, r5.stderr)
+            self.assertNotIn("zstd cache", r5.stdout)
+            for lang in ("de", "ja"):
+                self.assertEqual((out1 / f"{lang}.tar.zst").read_bytes(), (out5 / f"{lang}.tar.zst").read_bytes())
+
+    def test_sign_cmux_bundle_runs_language_packs_in_parallel_before_wait(self) -> None:
+        sign = (ROOT / "scripts/sign-cmux-bundle.sh").read_text(encoding="utf-8")
+        lp_idx = sign.index('cmux_codesign_parallel_run "language-packs"')
+        wait_idx = sign.index("cmux_codesign_parallel_wait")
+        tp_idx = sign.index('tool-packs.py" split')
+        self.assertLess(lp_idx, wait_idx, "language-packs should overlap with inner signing before parallel_wait")
+        self.assertGreater(tp_idx, wait_idx, "tool-packs must stay after parallel_wait because it packs signed helpers")
 
 
 if __name__ == "__main__":
