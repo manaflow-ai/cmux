@@ -17,7 +17,7 @@ import Testing
         view.onLayoutPass = { layoutPasses += 1 }
         view.onUpdateLayer = { layerUpdates += 1 }
 
-        view.configure(icon: .symbol("terminal", nil))
+        view.configure(icon: .symbol("terminal", tint: nil))
         view.layout()
         #expect(layoutPasses == 1)
 
