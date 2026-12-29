@@ -62,19 +62,40 @@ export function sendPromptAgainMenu(state: SendPromptAgainState, t: Translate): 
   const target = sendPromptAgainTarget(state);
   if (!target) return undefined;
   const sections = retryModelSections(state.models, state.currentModel, state.harness, state.top);
-  const models = [...sections.latest, ...sections.more];
-  const current = models.find((model) => model.id === state.currentModel || model.release === state.currentModel);
+  let current: RetryModel | undefined;
+  if (state.currentModel) {
+    for (let i = 0; i < sections.latest.length; i += 1) {
+      const model = sections.latest[i]!;
+      if (model.id === state.currentModel || model.release === state.currentModel) {
+        current = model;
+        break;
+      }
+    }
+    if (!current) {
+      for (let i = 0; i < sections.more.length; i += 1) {
+        const model = sections.more[i]!;
+        if (model.id === state.currentModel || model.release === state.currentModel) {
+          current = model;
+          break;
+        }
+      }
+    }
+  }
   const rows = (items: readonly RetryModel[]) => items.map(({ id, name }) => ({ id, name }));
-  return {
+  const menu: { -readonly [K in keyof SendPromptAgainMenu]: SendPromptAgainMenu[K] } = {
     sessionId: target.sessionId,
     rowId: target.footerId,
     // retry-prompt-ok: sends the prompt again, a paid model request.
     label: t("turn.retryLabel"),
     modelsLabel: t("turn.retryWith"),
     moreModelsLabel: t("picker.moreModels"),
-    ...(state.currentModel ? { currentModel: current?.id ?? state.currentModel } : {}),
-    ...(models.length > 1 ? { latestModels: rows(sections.latest), moreModels: rows(sections.more) } : {}),
   };
+  if (state.currentModel) menu.currentModel = current?.id ?? state.currentModel;
+  if (sections.latest.length + sections.more.length > 1) {
+    menu.latestModels = rows(sections.latest);
+    menu.moreModels = rows(sections.more);
+  }
+  return menu;
 }
 
 export type SendPromptAgainRequest = { sessionId: string; rowId: string; model?: string };

@@ -298,20 +298,37 @@ pub fn require_all(schema: &mut schemars::Schema) {
     object.insert("required".into(), Value::Array(names));
 }
 
-/// Lowercase hex SHA-256 of `text`.
-pub fn digest_text(text: &str) -> String {
+fn hex_encode_digest(digest: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let digest = Sha256::digest(text.as_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        if let (Some(&hi), Some(&lo)) =
-            (HEX.get(usize::from(byte >> 4)), HEX.get(usize::from(byte & 0x0f)))
+    let mut buf = [0u8; 64];
+    for (pair, &byte) in buf.chunks_exact_mut(2).zip(digest.iter()) {
+        if let ([dst_hi, dst_lo], Some(&hi), Some(&lo)) =
+            (pair, HEX.get(usize::from(byte >> 4)), HEX.get(usize::from(byte & 0x0f)))
         {
-            out.push(char::from(hi));
-            out.push(char::from(lo));
+            *dst_hi = hi;
+            *dst_lo = lo;
         }
     }
-    out
+    String::from_utf8(buf.to_vec()).unwrap_or_default()
+}
+
+/// Lowercase hex SHA-256 of `text`.
+pub fn digest_text(text: &str) -> String {
+    hex_encode_digest(&Sha256::digest(text.as_bytes()))
+}
+
+#[inline]
+fn map_keys_sorted(map: &Map<String, Value>) -> bool {
+    let mut prev: Option<&str> = None;
+    for key in map.keys() {
+        if let Some(p) = prev
+            && p > key.as_str()
+        {
+            return false;
+        }
+        prev = Some(key.as_str());
+    }
+    true
 }
 
 /// `value` with every object's keys in sorted order, so the output does not
@@ -319,12 +336,16 @@ pub fn digest_text(text: &str) -> String {
 pub fn canonical(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
+            if map.len() <= 1 || map_keys_sorted(map) {
+                let mut out = Map::with_capacity(map.len());
+                for (key, val) in map {
+                    out.insert(key.clone(), canonical(val));
+                }
+                return Value::Object(out);
+            }
             let mut entries: Vec<(&str, &Value)> =
                 map.iter().map(|(k, v)| (k.as_str(), v)).collect();
-            if !entries.windows(2).all(|w| w.first().zip(w.get(1)).is_none_or(|(a, b)| a.0 <= b.0))
-            {
-                entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
-            }
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
             let mut out = Map::with_capacity(entries.len());
             for (key, val) in entries {
                 out.insert(key.to_owned(), canonical(val));
@@ -339,12 +360,16 @@ pub fn canonical(value: &Value) -> Value {
 /// Like [`canonical`], consuming `value` to avoid deep-cloning every node.
 pub(crate) fn canonical_owned(value: Value) -> Value {
     match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
-            if !entries.windows(2).all(|w| w.first().zip(w.get(1)).is_none_or(|(a, b)| a.0 <= b.0))
-            {
-                entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        Value::Object(mut map) => {
+            if map.len() <= 1 || map_keys_sorted(&map) {
+                for val in map.values_mut() {
+                    let taken = std::mem::take(val);
+                    *val = canonical_owned(taken);
+                }
+                return Value::Object(map);
             }
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
             let mut out = Map::with_capacity(entries.len());
             for (key, val) in entries {
                 out.insert(key, canonical_owned(val));

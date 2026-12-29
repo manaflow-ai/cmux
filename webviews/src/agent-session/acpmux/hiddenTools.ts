@@ -4,6 +4,8 @@
 
 /// Discovery tools that only load deferred schemas, by their adapter name.
 const PLUMBING_TOOLS: ReadonlySet<string> = new Set(["ToolSearch", "tool_search", "load_tools"]);
+const PLUMBING_ERROR_RE =
+  /(?:"(?:isError|error)"\s*:\s*(?!(?:false|null|0)\s*[,}])\S|"(?:success|ok)"\s*:\s*(?:false|0)\b|"(?:status|state)"\s*:\s*"(?:error|failed|cancelled|canceled)"|^\s*(?:error|failed|unable|unavailable|cancelled|canceled)(?:\s+by\s+user)?\b)/im;
 
 /// Whether an ACP `tool_call` is discovery plumbing the transcript hides when it completes. Only a
 /// call named as Claude Code's own tool counts (acpmux's `_meta.claude.tool`, the ACP adapter's
@@ -28,13 +30,9 @@ export function isCompletedPlumbingTool(tool: any): boolean {
     return false;
   if (tool.command || tool.diffs?.length || tool.images?.length || tool.background || tool.approved) return false;
   // A discovery call that reports an error remains visible and counts as work.
-  if (
-    (tool.exitCode ?? 0) !== 0 ||
-    /(?:"(?:isError|error)"\s*:\s*(?!(?:false|null|0)\s*[,}])\S|"(?:success|ok)"\s*:\s*(?:false|0)\b|"(?:status|state)"\s*:\s*"(?:error|failed|cancelled|canceled)"|^\s*(?:error|failed|unable|unavailable|cancelled|canceled)(?:\s+by\s+user)?\b)/im.test(
-      tool.output ?? "",
-    )
-  )
-    return false;
+  if ((tool.exitCode ?? 0) !== 0) return false;
+  const output = tool.output;
+  if (output && PLUMBING_ERROR_RE.test(output)) return false;
   return true;
 }
 
@@ -84,7 +82,7 @@ export function hiddenCall(hidden: Set<string>, key: string, update: any): boole
 
 /// Whether a tool name (Claude's `last_tool_name` in a subagent's progress) is plumbing.
 export function isPlumbingName(name: unknown): boolean {
-  return typeof name === "string" && PLUMBING_TOOLS.has(name.trim());
+  return typeof name === "string" && (PLUMBING_TOOLS.has(name) || PLUMBING_TOOLS.has(name.trim()));
 }
 
 /// Whether a `tool_call_update` for a call this view never saw has nothing a row could stand on:
@@ -99,12 +97,17 @@ export function showsNothing(update: any): boolean {
   if (Array.isArray(update?.locations) && update.locations.length) return false;
   const content = update?.content;
   if (!Array.isArray(content)) return true;
-  return !content.some((part: any) => part?.type === "diff" || part?.content?.type === "image");
+  for (let i = 0; i < content.length; i += 1) {
+    const part = content[i];
+    if (part?.type === "diff" || part?.content?.type === "image") return false;
+  }
+  return true;
 }
 
 /// The tool with its `awaitingCall` mark set or cleared (model.ts).
 export function withAwaitingCall<T extends { awaitingCall?: true }>(tool: T, awaiting: boolean): T {
-  if (awaiting) return { ...tool, awaitingCall: true };
+  if (awaiting) return tool.awaitingCall === true ? tool : { ...tool, awaitingCall: true };
+  if (!Object.hasOwn(tool, "awaitingCall")) return tool;
   const { awaitingCall: _awaiting, ...rest } = tool;
   return rest as T;
 }

@@ -75,7 +75,7 @@ import Testing
         window.orderFrontRegardless()
         defer { window.close() }
         if window.isVisible {
-            #expect(IPhoneHostService.pairScope(window: window)?.kind == "window")
+            #expect(IPhoneHostService.pairScope(window: window) === window)
             window.miniaturize(nil)
             if window.isMiniaturized { #expect(IPhoneHostService.pairScope(window: window) == nil) }
         }

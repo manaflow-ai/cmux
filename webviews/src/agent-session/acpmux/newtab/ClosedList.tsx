@@ -38,7 +38,7 @@ export function ClosedList({ items, onReopen }: { items: ClosedItem[]; onReopen(
             disabled={!item.available}
             {...pressToOpen(() => onReopen(item.id))}
           >
-            <RowGlyph kind={item.kind} {...(item.icon ? { icon: item.icon } : {})} />
+            <RowGlyph kind={item.kind} icon={item.icon || undefined} />
             <span className="nt-row-title">{item.title}</span>
             {item.detail && <span className="nt-row-detail">{item.detail}</span>}
             <span className="nt-row-action">{nt("reopen")}</span>

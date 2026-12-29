@@ -506,14 +506,30 @@ impl StreamMasker {
     }
 }
 
-fn uri_component(text: &str) -> String {
+#[inline]
+fn hex_digit_upper(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'A' + (nibble - 10) }
+}
+
+pub(crate) fn uri_component(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
+    let mut run_start = 0usize;
+    for (idx, &byte) in text.as_bytes().iter().enumerate() {
+        let unreserved = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')');
+        if !unreserved {
+            if let Some(plain) = text.get(run_start..idx) {
+                out.push_str(plain);
+            }
+            let enc = [b'%', hex_digit_upper(byte >> 4), hex_digit_upper(byte & 0x0f)];
+            if let Ok(escaped) = std::str::from_utf8(&enc) {
+                out.push_str(escaped);
+            }
+            run_start = idx + 1;
         }
+    }
+    if let Some(tail) = text.get(run_start..) {
+        out.push_str(tail);
     }
     out
 }
@@ -523,8 +539,34 @@ fn json_escaped(text: &str) -> String {
     quoted.get(1..quoted.len().saturating_sub(1)).unwrap_or("").to_owned()
 }
 
-fn html_escaped(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+pub(crate) fn html_escaped(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let Some(first) = bytes.iter().position(|&b| matches!(b, b'&' | b'<' | b'>' | b'"')) else {
+        return text.to_owned();
+    };
+    let mut out = String::with_capacity(text.len() + 16);
+    if let Some(head) = text.get(..first) {
+        out.push_str(head);
+    }
+    let mut run_start = first;
+    for (idx, &b) in bytes.iter().enumerate().skip(first) {
+        let replacement = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            _ => continue,
+        };
+        if let Some(plain) = text.get(run_start..idx) {
+            out.push_str(plain);
+        }
+        out.push_str(replacement);
+        run_start = idx + 1;
+    }
+    if let Some(tail) = text.get(run_start..) {
+        out.push_str(tail);
+    }
+    out
 }
 
 /// RFC 4648 base32 (no padding needed, case-insensitive, spaces ignored).

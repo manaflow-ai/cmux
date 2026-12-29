@@ -16,7 +16,7 @@ export function PastChat({ turns, githubRepository }: { turns: PastTurn[]; githu
             <div className="ui-glass cv-user__bubble selectable">{turn.prompt}</div>
           </div>
           {turn.answer && (
-            <Markdown className="selectable" {...(githubRepository ? { githubRepository } : {})}>
+            <Markdown className="selectable" githubRepository={githubRepository || undefined}>
               {turn.answer}
             </Markdown>
           )}

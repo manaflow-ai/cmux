@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import re
 import json
 import signal
@@ -46,19 +47,21 @@ def test_startup_deadline() -> None:
         "print('2026-09-25 15:57:32.533062-0700 cmux DEV[1:2] [Connection] noise',flush=True);"
         "time.sleep(30)"
     )
-    result = subprocess.run([sys.executable, str(HELPER), sys.executable, "-c", hung],
-                            env=env, capture_output=True, text=True, timeout=12)
-    assert result.returncode == STARTUP_HANG_EXIT_CODE, (result.returncode, result.stderr)
-    assert "Startup hang: no test started within 0.5s" in result.stderr, result.stderr
     # Once a suite starts, a slow test is the idle timeout's business, not this one.
     connected = (
         "import time;print('Testing started',flush=True);"
         "print(\"Test Suite 'Selected tests' started at 2026-09-25\",flush=True);"
         "time.sleep(1.2);print('done',flush=True)"
     )
-    result = subprocess.run([sys.executable, str(HELPER), sys.executable, "-c", connected],
-                            env=env, capture_output=True, text=True, timeout=12)
-    assert result.returncode == 0, (result.returncode, result.stderr)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        hung_res, conn_res = pool.map(
+            lambda code: subprocess.run([sys.executable, str(HELPER), sys.executable, "-c", code],
+                                        env=env, capture_output=True, text=True, timeout=12, stdin=subprocess.DEVNULL),
+            (hung, connected),
+        )
+    assert hung_res.returncode == STARTUP_HANG_EXIT_CODE, (hung_res.returncode, hung_res.stderr)
+    assert "Startup hang: no test started within 0.5s" in hung_res.stderr, hung_res.stderr
+    assert conn_res.returncode == 0, (conn_res.returncode, conn_res.stderr)
 
 
 def test_sigterm_cleans_up_detached_test_descendant() -> None:
@@ -132,7 +135,7 @@ def test_compiler_timeout_evidence() -> None:
                    CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS="0.15",  # short knob: the idle deadline under test: the child sleeps 60 s after one line, so its firing is the behaviour
                    CMUX_XCODEBUILD_NONINTERACTIVE_LOG_PATH=str(root / "timeout.log"))
         result = subprocess.run([sys.executable, str(HELPER), sys.executable, "-c", child],
-                                env=env, capture_output=True, text=True, timeout=12)
+                                env=env, capture_output=True, text=True, timeout=12, stdin=subprocess.DEVNULL)
         assert result.returncode == 124, result.stderr
         assert "[idle timeout] compiler process snapshot" in result.stdout, result.stdout
         assert "swift-frontend" in result.stdout and "0:08.12" in result.stdout
@@ -142,13 +145,37 @@ def test_compiler_timeout_evidence() -> None:
         assert "compiler stack fixture" in (root / "timeout.log").read_text()
         assert "compiler stack fixture" in result.stdout
         assert calls.read_text().split()[0] == str(int(child_pid.read_text()) + 1000000)
-        for stalled_tool in ("STALL_PS", "STALL_SAMPLE"):
-            result = subprocess.run([sys.executable, str(HELPER), sys.executable, "-c", child],
-                                    env={**env, stalled_tool: "1"}, capture_output=True, text=True, timeout=10)
-            assert result.returncode == 124, (stalled_tool, result.stderr)
+
+        def run_stalled(stalled_tool: str):
+            sub_pid = root / f"child-pid-{stalled_tool}"
+            sub_calls = root / f"sample-calls-{stalled_tool}"
+            sub_log = root / f"timeout-{stalled_tool}.log"
+            return stalled_tool, subprocess.run(
+                [sys.executable, str(HELPER), sys.executable, "-c", child],
+                env={**env, stalled_tool: "1", "TEST_CHILD_PID_FILE": str(sub_pid),
+                     "TEST_SAMPLE_CALLS": str(sub_calls),
+                     "CMUX_XCODEBUILD_NONINTERACTIVE_LOG_PATH": str(sub_log)},
+                capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL,
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for stalled_tool, res in pool.map(run_stalled, ("STALL_PS", "STALL_SAMPLE")):
+                assert res.returncode == 124, (stalled_tool, res.stderr)
 
 
 def main() -> int:
+    def _run(code: str, *, env: dict[str, str] | None = None, timeout: float = 30) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(HELPER), sys.executable, "-c", code],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+            env=env,
+            stdin=subprocess.DEVNULL,
+        )
+
     child = textwrap.dedent(
         f"""
         import sys
@@ -170,23 +197,6 @@ def main() -> int:
         raise SystemExit(7)
         """
     )
-    result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False, stdin=subprocess.DEVNULL
-    )
-
-    if result.returncode != 7:
-        print(result.stdout, end="")
-        print(result.stderr, end="", file=sys.stderr)
-        print(f"FAIL: expected wrapped command exit 7, got {result.returncode}")
-        return 1
-    if result.stdout.count("received=q") != 2:
-        print(result.stdout, end="")
-        print("FAIL: helper did not answer each crash prompt with q")
-        return 1
 
     timeout_child = textwrap.dedent(
         """
@@ -200,25 +210,6 @@ def main() -> int:
         **os.environ,
         "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "0.2",  # short knob: the idle deadline under test against a fake child that goes quiet; the test wants exit 124
     }
-    timeout_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", timeout_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env=timeout_env,
-    )
-    if timeout_result.returncode != 124:
-        print(timeout_result.stdout, end="")
-        print(timeout_result.stderr, end="", file=sys.stderr)
-        print(f"FAIL: expected timeout exit 124, got {timeout_result.returncode}")
-        return 1
-    if "Idle timed out after 0.2s" not in timeout_result.stderr:
-        print(timeout_result.stdout, end="")
-        print(timeout_result.stderr, end="", file=sys.stderr)
-        print("FAIL: helper did not report idle timeout")
-        return 1
 
     # App-host log lines (NSLog-style prefix) are background noise: a stalled
     # test host that keeps polling must still idle-time out.
@@ -236,23 +227,6 @@ def main() -> int:
         **os.environ,
         "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "0.5",  # short knob: the idle deadline under test: noise without test progress must still end at it (exit 124)
     }
-    noisy_idle_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", noisy_idle_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=10,
-        env=noisy_idle_env,
-    )
-    if noisy_idle_result.returncode != 124 or "no test progress" not in noisy_idle_result.stderr:
-        print(noisy_idle_result.stdout, end="")
-        print(noisy_idle_result.stderr, end="", file=sys.stderr)
-        print(
-            "FAIL: app-host log noise kept the idle timeout from firing "
-            f"(exit {noisy_idle_result.returncode})"
-        )
-        return 1
 
     # Real test progress interleaved with the same noise keeps the run alive.
     progressing_child = textwrap.dedent(
@@ -273,23 +247,6 @@ def main() -> int:
         **os.environ,
         "CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS": "3",
     }
-    progressing_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", progressing_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=20,
-        env=progressing_env,
-    )
-    if progressing_result.returncode != 3:
-        print(progressing_result.stdout, end="")
-        print(progressing_result.stderr, end="", file=sys.stderr)
-        print(
-            "FAIL: test progress should reset the idle timeout "
-            f"(expected exit 3, got {progressing_result.returncode})"
-        )
-        return 1
 
     # A crash-looping app host restarts and resumes forever. Every restart
     # already makes the run non-ratchetable (run_is_complete in
@@ -311,17 +268,228 @@ def main() -> int:
         **os.environ,
         "CMUX_XCODEBUILD_NONINTERACTIVE_RESTART_BUDGET": "2",
     }
-    try:
-        crash_loop_result = subprocess.run(
-            [sys.executable, str(HELPER), sys.executable, "-c", crash_loop_child],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=30,
-            env=crash_loop_env,
+
+    # A shard that spends its restart headroom and still finishes keeps its own
+    # verdict. Padding straddles the helper's 4096-byte reads so a marker split
+    # across two reads is counted once, and never twice.
+    within_budget_child = textwrap.dedent(
+        f"""
+        for _ in range(2):
+            print("x" * 5000, flush=True)
+            print({RESTART!r}, flush=True)
+        print("** TEST SUCCEEDED **", flush=True)
+        """
+    )
+
+    # A slow-but-healthy shard never restarts, so the budget must not bound it.
+    slow_healthy_child = textwrap.dedent(
+        """
+        import time
+
+        for index in range(6):
+            print(f"◇ Test example{index}() started.", flush=True)
+            time.sleep(0.25)
+        print("** TEST SUCCEEDED **", flush=True)
+        """
+    )
+
+    post_test_env = {
+        **os.environ,
+        "CMUX_XCODEBUILD_NONINTERACTIVE_POST_TEST_TIMEOUT_SECONDS": "0.2",  # short knob: the post-test deadline under test against a fake child; no real xcodebuild runs
+    }
+    passing_post_test_child = textwrap.dedent(
+        """
+        import time
+
+        print("Test Suite 'Selected tests' passed at now", flush=True)
+        print("\\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds", flush=True)
+        time.sleep(10)
+        """
+    )
+    failing_post_test_child = textwrap.dedent(
+        """
+        import time
+
+        print("Test Suite 'Selected tests' failed at now", flush=True)
+        print("\\t Executed 1 test, with 1 failure (1 unexpected) in 0.001 seconds", flush=True)
+        time.sleep(10)
+        """
+    )
+    mixed_framework_child = textwrap.dedent(
+        """
+        import time
+
+        print("Test Suite 'Selected tests' passed at now", flush=True)
+        print("\\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds", flush=True)
+        print("Test run started.", flush=True)
+        time.sleep(0.35)
+        print("Test run with 1 test in 1 suite passed after 0.350 seconds.", flush=True)
+        time.sleep(10)
+        """
+    )
+    failing_mixed_framework_child = textwrap.dedent(
+        """
+        import time
+
+        print("Test Suite 'Selected tests' passed at now", flush=True)
+        print("\\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds", flush=True)
+        print("Test run started.", flush=True)
+        time.sleep(0.35)
+        print("Test run with 1 test in 1 suite failed after 0.350 seconds.", flush=True)
+        time.sleep(10)
+        """
+    )
+    direct_output_child = "import sys; sys.stdout.write('x' * 262144); sys.stdout.flush()"
+
+    def _run_sigterm():
+        # An outer timeout terminates the wrapper; the wrapped process group must
+        # go with it instead of surviving to hold the batch's output pipe open.
+        with tempfile.TemporaryDirectory() as sigterm_dir:
+            pid_file = Path(sigterm_dir) / "child.pid"
+            sigterm_child = textwrap.dedent(
+                f"""
+                import os
+                import time
+
+                open({str(pid_file)!r}, "w").write(str(os.getpid()))
+                print("ready", flush=True)
+                time.sleep(30)
+                """
+            )
+            wrapper = subprocess.Popen(
+                [sys.executable, str(HELPER), sys.executable, "-c", sigterm_child],
+                cwd=ROOT,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+            )
+            deadline = time.monotonic() + 10
+            while not pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            wrapper.send_signal(15)
+            try:
+                wrapper_stdout, wrapper_stderr = wrapper.communicate(timeout=10)
+            except subprocess.TimeoutExpired:
+                wrapper.kill()
+                return ("timeout", None, "", "", None)
+            child_pid = int(pid_file.read_text())
+            died = process_gone.died(child_pid, within=6)
+            if not died:
+                os.kill(child_pid, 9)
+            return ("ok", wrapper.returncode, wrapper_stdout, wrapper_stderr, died)
+
+    def _run_finalizing():
+        # xcodebuild's own verdict line means it is writing the result bundle;
+        # the post-test deadline restarts once there instead of cutting the write.
+        with tempfile.TemporaryDirectory() as finalize_dir:
+            finalized = Path(finalize_dir) / "Info.plist"
+            finalizing_child = textwrap.dedent(
+                f"""
+                import time
+                from pathlib import Path
+
+                print("Test Suite 'Selected tests' passed at now", flush=True)
+                time.sleep(1.4)
+                print("** TEST EXECUTE SUCCEEDED **", flush=True)
+                time.sleep(1.4)
+                Path({str(finalized)!r}).write_text("finalized")
+                """
+            )
+            res = _run(
+                finalizing_child,
+                timeout=15,
+                env={
+                    **os.environ,
+                    "CMUX_XCODEBUILD_NONINTERACTIVE_POST_TEST_TIMEOUT_SECONDS": "2",
+                },
+            )
+            return res, finalized.exists()
+
+    def _run_log():
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "helper.log"
+            res = _run(
+                "print('child-log-line', flush=True)",
+                env={**os.environ, "CMUX_XCODEBUILD_NONINTERACTIVE_LOG_PATH": str(log_path)},
+            )
+            return res, log_path.read_text() if log_path.exists() else ""
+
+    def _run_crash_loop():
+        try:
+            return ("ok", _run(crash_loop_child, env=crash_loop_env, timeout=30))
+        except subprocess.TimeoutExpired:
+            return ("timeout", None)
+
+    workers = min(8, max(4, os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        f_prompt = pool.submit(_run, child)
+        f_timeout = pool.submit(_run, timeout_child, env=timeout_env, timeout=5)
+        f_noisy_idle = pool.submit(_run, noisy_idle_child, env=noisy_idle_env, timeout=10)
+        f_progressing = pool.submit(_run, progressing_child, env=progressing_env, timeout=20)
+        f_crash_loop = pool.submit(_run_crash_loop)
+        f_within_budget = pool.submit(_run, within_budget_child, env=crash_loop_env, timeout=30)
+        f_slow_healthy = pool.submit(_run, slow_healthy_child, env=crash_loop_env, timeout=30)
+        f_sigterm = pool.submit(_run_sigterm)
+        f_heartbeat = pool.submit(
+            _run,
+            "import os, time; os.close(1); os.close(2); time.sleep(0.35)",
+            env={**os.environ, "CMUX_XCODEBUILD_NONINTERACTIVE_HEARTBEAT_SECONDS": "0.1"},
+            timeout=5,
         )
-    except subprocess.TimeoutExpired:
+        f_passing_post = pool.submit(_run, passing_post_test_child, env=post_test_env, timeout=5)
+        f_failing_post = pool.submit(_run, failing_post_test_child, env=post_test_env, timeout=5)
+        f_finalizing = pool.submit(_run_finalizing)
+        f_mixed = pool.submit(_run, mixed_framework_child, env=post_test_env, timeout=5)
+        f_failing_mixed = pool.submit(_run, failing_mixed_framework_child, env=post_test_env, timeout=5)
+        f_direct = pool.submit(_run, direct_output_child, timeout=5)
+        f_log = pool.submit(_run_log)
+
+    result = f_prompt.result()
+    if result.returncode != 7:
+        print(result.stdout, end="")
+        print(result.stderr, end="", file=sys.stderr)
+        print(f"FAIL: expected wrapped command exit 7, got {result.returncode}")
+        return 1
+    if result.stdout.count("received=q") != 2:
+        print(result.stdout, end="")
+        print("FAIL: helper did not answer each crash prompt with q")
+        return 1
+
+    timeout_result = f_timeout.result()
+    if timeout_result.returncode != 124:
+        print(timeout_result.stdout, end="")
+        print(timeout_result.stderr, end="", file=sys.stderr)
+        print(f"FAIL: expected timeout exit 124, got {timeout_result.returncode}")
+        return 1
+    if "Idle timed out after 0.2s" not in timeout_result.stderr:
+        print(timeout_result.stdout, end="")
+        print(timeout_result.stderr, end="", file=sys.stderr)
+        print("FAIL: helper did not report idle timeout")
+        return 1
+
+    noisy_idle_result = f_noisy_idle.result()
+    if noisy_idle_result.returncode != 124 or "no test progress" not in noisy_idle_result.stderr:
+        print(noisy_idle_result.stdout, end="")
+        print(noisy_idle_result.stderr, end="", file=sys.stderr)
+        print(
+            "FAIL: app-host log noise kept the idle timeout from firing "
+            f"(exit {noisy_idle_result.returncode})"
+        )
+        return 1
+
+    progressing_result = f_progressing.result()
+    if progressing_result.returncode != 3:
+        print(progressing_result.stdout, end="")
+        print(progressing_result.stderr, end="", file=sys.stderr)
+        print(
+            "FAIL: test progress should reset the idle timeout "
+            f"(expected exit 3, got {progressing_result.returncode})"
+        )
+        return 1
+
+    crash_loop_state, crash_loop_result = f_crash_loop.result()
+    if crash_loop_state == "timeout":
         print(
             "FAIL: the helper resumed a restarting app host instead of "
             "aborting it once the restart budget was spent"
@@ -347,29 +515,7 @@ def main() -> int:
         print("FAIL: restart-budget abort did not report the observed restart count")
         return 1
 
-    # A shard that spends its restart headroom and still finishes keeps its own
-    # verdict. Padding straddles the helper's 4096-byte reads so a marker split
-    # across two reads is counted once, and never twice.
-    within_budget_child = textwrap.dedent(
-        f"""
-        for _ in range(2):
-            print("x" * 5000, flush=True)
-            print({RESTART!r}, flush=True)
-        print("** TEST SUCCEEDED **", flush=True)
-        """
-    )
-    within_budget_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", within_budget_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=30,
-        env={
-            **os.environ,
-            "CMUX_XCODEBUILD_NONINTERACTIVE_RESTART_BUDGET": "2",
-        },
-    )
+    within_budget_result = f_within_budget.result()
     if within_budget_result.returncode != 0:
         print(within_budget_result.stderr, end="", file=sys.stderr)
         print(
@@ -378,29 +524,7 @@ def main() -> int:
         )
         return 1
 
-    # A slow-but-healthy shard never restarts, so the budget must not bound it.
-    slow_healthy_child = textwrap.dedent(
-        """
-        import time
-
-        for index in range(6):
-            print(f"◇ Test example{index}() started.", flush=True)
-            time.sleep(0.25)
-        print("** TEST SUCCEEDED **", flush=True)
-        """
-    )
-    slow_healthy_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", slow_healthy_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=30,
-        env={
-            **os.environ,
-            "CMUX_XCODEBUILD_NONINTERACTIVE_RESTART_BUDGET": "2",
-        },
-    )
+    slow_healthy_result = f_slow_healthy.result()
     if slow_healthy_result.returncode != 0:
         print(slow_healthy_result.stderr, end="", file=sys.stderr)
         print(
@@ -409,66 +533,20 @@ def main() -> int:
         )
         return 1
 
-    # An outer timeout terminates the wrapper; the wrapped process group must
-    # go with it instead of surviving to hold the batch's output pipe open.
-    with tempfile.TemporaryDirectory() as sigterm_dir:
-        pid_file = Path(sigterm_dir) / "child.pid"
-        sigterm_child = textwrap.dedent(
-            f"""
-            import os
-            import time
+    sig_state, sig_rc, wrapper_stdout, wrapper_stderr, child_died = f_sigterm.result()
+    if sig_state == "timeout":
+        print("FAIL: helper did not exit after SIGTERM")
+        return 1
+    if sig_rc != 124 or "Terminated by signal 15" not in wrapper_stdout:
+        print(wrapper_stdout, end="")
+        print(wrapper_stderr, end="", file=sys.stderr)
+        print(f"FAIL: expected SIGTERM to exit 124, got {sig_rc}")
+        return 1
+    if not child_died:
+        print("FAIL: wrapped child survived the helper's SIGTERM")
+        return 1
 
-            open({str(pid_file)!r}, "w").write(str(os.getpid()))
-            print("ready", flush=True)
-            time.sleep(30)
-            """
-        )
-        wrapper = subprocess.Popen(
-            [sys.executable, str(HELPER), sys.executable, "-c", sigterm_child],
-            cwd=ROOT,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, stdin=subprocess.DEVNULL
-        )
-        deadline = time.monotonic() + 10
-        while not pid_file.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        wrapper.send_signal(15)
-        try:
-            wrapper_stdout, wrapper_stderr = wrapper.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            wrapper.kill()
-            print("FAIL: helper did not exit after SIGTERM")
-            return 1
-        if wrapper.returncode != 124 or "Terminated by signal 15" not in wrapper_stdout:
-            print(wrapper_stdout, end="")
-            print(wrapper_stderr, end="", file=sys.stderr)
-            print(f"FAIL: expected SIGTERM to exit 124, got {wrapper.returncode}")
-            return 1
-        child_pid = int(pid_file.read_text())
-        if not process_gone.died(child_pid, within=6):
-            os.kill(child_pid, 9)
-            print("FAIL: wrapped child survived the helper's SIGTERM")
-            return 1
-
-    heartbeat_result = subprocess.run(
-        [
-            sys.executable,
-            str(HELPER),
-            sys.executable,
-            "-c",
-            "import os, time; os.close(1); os.close(2); time.sleep(0.35)",
-        ],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env={
-            **os.environ,
-            "CMUX_XCODEBUILD_NONINTERACTIVE_HEARTBEAT_SECONDS": "0.1",
-        },
-    )
+    heartbeat_result = f_heartbeat.result()
     if heartbeat_result.returncode != 0 or heartbeat_result.stdout.count(
         "[xcodebuild still running after"
     ) < 2:
@@ -477,28 +555,7 @@ def main() -> int:
         print("FAIL: helper did not emit recurring heartbeats for a quiet child")
         return 1
 
-    post_test_env = {
-        **os.environ,
-        "CMUX_XCODEBUILD_NONINTERACTIVE_POST_TEST_TIMEOUT_SECONDS": "0.2",  # short knob: the post-test deadline under test against a fake child; no real xcodebuild runs
-    }
-    passing_post_test_child = textwrap.dedent(
-        """
-        import time
-
-        print("Test Suite 'Selected tests' passed at now", flush=True)
-        print("\\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds", flush=True)
-        time.sleep(10)
-        """
-    )
-    passing_post_test_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", passing_post_test_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env=post_test_env,
-    )
+    passing_post_test_result = f_passing_post.result()
     if passing_post_test_result.returncode != 0:
         print(passing_post_test_result.stdout, end="")
         print(passing_post_test_result.stderr, end="", file=sys.stderr)
@@ -508,6 +565,7 @@ def main() -> int:
         )
         return 1
 
+    # Run the wall-clock bounded check outside the parallel pool so scheduler jitter never affects noisy_elapsed.
     noisy_post_test_child = textwrap.dedent(
         """
         import time
@@ -520,15 +578,7 @@ def main() -> int:
         """
     )
     noisy_started = time.monotonic()
-    noisy_post_test_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", noisy_post_test_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env=post_test_env,
-    )
+    noisy_post_test_result = _run(noisy_post_test_child, env=post_test_env, timeout=5)
     noisy_elapsed = time.monotonic() - noisy_started
     if noisy_post_test_result.returncode != 0:
         print(noisy_post_test_result.stdout, end="")
@@ -544,24 +594,7 @@ def main() -> int:
         print(f"FAIL: noisy post-test timeout was rearmed; elapsed {noisy_elapsed:.2f}s")
         return 1
 
-    failing_post_test_child = textwrap.dedent(
-        """
-        import time
-
-        print("Test Suite 'Selected tests' failed at now", flush=True)
-        print("\\t Executed 1 test, with 1 failure (1 unexpected) in 0.001 seconds", flush=True)
-        time.sleep(10)
-        """
-    )
-    failing_post_test_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", failing_post_test_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env=post_test_env,
-    )
+    failing_post_test_result = f_failing_post.result()
     if failing_post_test_result.returncode != 125:
         print(failing_post_test_result.stdout, end="")
         print(failing_post_test_result.stderr, end="", file=sys.stderr)
@@ -571,68 +604,21 @@ def main() -> int:
         )
         return 1
 
-    # xcodebuild's own verdict line means it is writing the result bundle;
-    # the post-test deadline restarts once there instead of cutting the write.
-    with tempfile.TemporaryDirectory() as finalize_dir:
-        finalized = Path(finalize_dir) / "Info.plist"
-        finalizing_child = textwrap.dedent(
-            f"""
-            import time
-            from pathlib import Path
-
-            print("Test Suite 'Selected tests' passed at now", flush=True)
-            time.sleep(1.4)
-            print("** TEST EXECUTE SUCCEEDED **", flush=True)
-            time.sleep(1.4)
-            Path({str(finalized)!r}).write_text("finalized")
-            """
+    finalizing_result, finalized_exists = f_finalizing.result()
+    if (
+        finalizing_result.returncode != 0
+        or not finalized_exists
+        or "printed its verdict" not in finalizing_result.stdout
+    ):
+        print(finalizing_result.stdout, end="")
+        print(finalizing_result.stderr, end="", file=sys.stderr)
+        print(
+            "FAIL: post-test timeout stopped xcodebuild while it finalized the result bundle "
+            f"(exit {finalizing_result.returncode})"
         )
-        finalizing_result = subprocess.run(
-            [sys.executable, str(HELPER), sys.executable, "-c", finalizing_child],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-            timeout=15,
-            env={
-                **os.environ,
-                "CMUX_XCODEBUILD_NONINTERACTIVE_POST_TEST_TIMEOUT_SECONDS": "2",
-            },
-        )
-        if (
-            finalizing_result.returncode != 0
-            or not finalized.exists()
-            or "printed its verdict" not in finalizing_result.stdout
-        ):
-            print(finalizing_result.stdout, end="")
-            print(finalizing_result.stderr, end="", file=sys.stderr)
-            print(
-                "FAIL: post-test timeout stopped xcodebuild while it finalized the result bundle "
-                f"(exit {finalizing_result.returncode})"
-            )
-            return 1
+        return 1
 
-    mixed_framework_child = textwrap.dedent(
-        """
-        import time
-
-        print("Test Suite 'Selected tests' passed at now", flush=True)
-        print("\\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds", flush=True)
-        print("Test run started.", flush=True)
-        time.sleep(0.35)
-        print("Test run with 1 test in 1 suite passed after 0.350 seconds.", flush=True)
-        time.sleep(10)
-        """
-    )
-    mixed_framework_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", mixed_framework_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env=post_test_env,
-    )
+    mixed_framework_result = f_mixed.result()
     if mixed_framework_result.returncode != 0:
         print(mixed_framework_result.stdout, end="")
         print(mixed_framework_result.stderr, end="", file=sys.stderr)
@@ -647,33 +633,7 @@ def main() -> int:
         print("FAIL: helper killed Swift Testing after the XCTest summary")
         return 1
 
-    failing_mixed_framework_child = textwrap.dedent(
-        """
-        import time
-
-        print("Test Suite 'Selected tests' passed at now", flush=True)
-        print("\\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 seconds", flush=True)
-        print("Test run started.", flush=True)
-        time.sleep(0.35)
-        print("Test run with 1 test in 1 suite failed after 0.350 seconds.", flush=True)
-        time.sleep(10)
-        """
-    )
-    failing_mixed_framework_result = subprocess.run(
-        [
-            sys.executable,
-            str(HELPER),
-            sys.executable,
-            "-c",
-            failing_mixed_framework_child,
-        ],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-        env=post_test_env,
-    )
+    failing_mixed_framework_result = f_failing_mixed.result()
     if failing_mixed_framework_result.returncode != 125:
         print(failing_mixed_framework_result.stdout, end="")
         print(failing_mixed_framework_result.stderr, end="", file=sys.stderr)
@@ -683,15 +643,7 @@ def main() -> int:
         )
         return 1
 
-    direct_output_child = "import sys; sys.stdout.write('x' * 262144); sys.stdout.flush()"
-    direct_output_result = subprocess.run(
-        [sys.executable, str(HELPER), sys.executable, "-c", direct_output_child],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-        timeout=5,
-    )
+    direct_output_result = f_direct.result()
     if direct_output_result.returncode != 0:
         print(direct_output_result.stdout, end="")
         print(direct_output_result.stderr, end="", file=sys.stderr)
@@ -704,30 +656,17 @@ def main() -> int:
         )
         return 1
 
-    with tempfile.TemporaryDirectory() as tmp:
-        log_path = Path(tmp) / "helper.log"
-        log_child = "print('child-log-line', flush=True)"
-        log_result = subprocess.run(
-            [sys.executable, str(HELPER), sys.executable, "-c", log_child],
-            cwd=ROOT,
-            text=True,
-            capture_output=True,
-            check=False,
-            env={
-                **os.environ,
-                "CMUX_XCODEBUILD_NONINTERACTIVE_LOG_PATH": str(log_path),
-            }, stdin=subprocess.DEVNULL
-        )
-        if log_result.returncode != 0:
-            print(log_result.stdout, end="")
-            print(log_result.stderr, end="", file=sys.stderr)
-            print(f"FAIL: expected log child exit 0, got {log_result.returncode}")
-            return 1
-        if "child-log-line" not in log_path.read_text():
-            print(log_result.stdout, end="")
-            print(log_result.stderr, end="", file=sys.stderr)
-            print("FAIL: helper did not write child output to log path")
-            return 1
+    log_result, log_text = f_log.result()
+    if log_result.returncode != 0:
+        print(log_result.stdout, end="")
+        print(log_result.stderr, end="", file=sys.stderr)
+        print(f"FAIL: expected log child exit 0, got {log_result.returncode}")
+        return 1
+    if "child-log-line" not in log_text:
+        print(log_result.stdout, end="")
+        print(log_result.stderr, end="", file=sys.stderr)
+        print("FAIL: helper did not write child output to log path")
+        return 1
 
     print(
         "PASS: xcodebuild noninteractive helper dismisses crash prompts, "

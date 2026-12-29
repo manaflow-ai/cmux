@@ -48,6 +48,7 @@
 // they are drawn, with and without the glides). A streamed token reads the same however many rows
 // are in view (60 in a chat of short turns, against 31; Leo, 2026-11-04: "never ... acceptable ...
 // linear time growth degradation").
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_MS, MOTION_SETTLE, MOTION_SETTLE_MS } from "../../../motion/scale.generated";
 import { cssTimeMs, foldMs } from "./fold";
 import { ARRIVAL_EASE, arrivalStepMs } from "./followChase";
@@ -199,6 +200,7 @@ export type TailGlide = {
 
 /// How far `row` is drawn below its place by `translate` (negative: above), from computed style.
 function drawnY(row: HTMLElement): number {
+  if (isPageHidden(row.ownerDocument)) return 0;
   const value = row.ownerDocument.defaultView?.getComputedStyle(row).translate ?? "";
   if (!value || value === "none") return 0;
   const y = Number.parseFloat(value.split(" ")[1] ?? "");
@@ -229,6 +231,16 @@ export function createTailGlide(): TailGlide {
   let lastTracked = false;
   let activePass: { anchor: string; pinned?: string; view?: () => DOMRect | undefined } | undefined;
   let refreshing = false;
+  const pendingFrames = new Set<{ view: Window; id: number }>();
+  let stopVisibility: (() => void) | undefined;
+  const cancelPendingFrames = () => {
+    for (const frame of pendingFrames) frame.view.cancelAnimationFrame?.(frame.id);
+    pendingFrames.clear();
+  };
+  const clearVisibility = () => {
+    stopVisibility?.();
+    stopVisibility = undefined;
+  };
   const playing = new Set<Animation>();
   let rested: (() => void) | undefined;
   /// The glide and the clip playing on each row.
@@ -259,7 +271,10 @@ export function createTailGlide(): TailGlide {
     else onRow.set(row, [animation]);
     const done = () => {
       const ended = playing.delete(animation) && playing.size === 0;
-      if (ended) clearance = [];
+      if (ended) {
+        clearance = [];
+        clearVisibility();
+      }
       const current = onRow.get(row);
       if (current) {
         if (current.length === 1 && current[0] === animation) {
@@ -380,9 +395,12 @@ export function createTailGlide(): TailGlide {
     }
   };
   const stop = () => {
-    const had = playing.size > 0;
-    for (const animation of playing) animation.cancel();
+    cancelPendingFrames();
+    clearVisibility();
+    const active = [...playing];
     playing.clear();
+    const had = active.length > 0;
+    for (const animation of active) animation.cancel();
     onRow.clear();
     guards.clear();
     clips.clear();
@@ -395,7 +413,12 @@ export function createTailGlide(): TailGlide {
   const api: TailGlide = {
     stop,
     refresh(thread, view) {
-      if (!thread || !last || !activePass || !clearance.length || refreshing) return;
+      if (!thread) return;
+      if (isPageHidden(thread.ownerDocument)) {
+        stop();
+        return;
+      }
+      if (!last || !activePass || !clearance.length || refreshing) return;
       let hasLiveGlide = false;
       let held = false;
       for (const animation of playing) {
@@ -441,7 +464,7 @@ export function createTailGlide(): TailGlide {
       let view: DOMRect | undefined;
       for (const animation of playing) {
         const row = glides.get(animation);
-        if (!row || animation.playState !== "paused") continue;
+        if (!row || animation.playState !== "paused" || isPageHidden(row.ownerDocument)) continue;
         view ??= readView();
         const box = row.getBoundingClientRect();
         if (box.bottom <= view.top || box.top >= view.bottom) cancelOn(row);
@@ -456,6 +479,10 @@ export function createTailGlide(): TailGlide {
       }
       // Taking the view holds the current glides; their clips still guard live content. Forgetting
       // placement here left later DOM growth unable to refresh while glides stayed held.
+      if (thread && isPageHidden(thread.ownerDocument)) {
+        stop();
+        return;
+      }
       if (!thread || (!track && !clearance.length) || foldMs(thread) <= 0) {
         last = undefined;
         lastTracked = false;
@@ -737,28 +764,44 @@ export function createTailGlide(): TailGlide {
       // The scroller can move before the first frame (follow chase, same-frame scroll): then a glide
       // whose remaining path misses the view ends drawn at its place with its clips, and a clip on a
       // row out of the view ends. Once: one view read and a box read per animated row.
-      if (readView && (slides.size || passClips.length))
-        thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
-          // Layout can grow a row after this pass read it but before the glide paints. Refresh only this
-          // active clearance span; unchanged boxes start no new pass or frame.
-          let anyLive = false;
-          for (const slide of slides.values()) {
-            if (live(slide)) {
-              anyLive = true;
-              break;
+      if (playing.size > 0 && !stopVisibility && typeof thread.ownerDocument?.addEventListener === "function") {
+        stopVisibility = onPageVisibilityChange((hidden) => {
+          if (hidden) stop();
+        }, thread.ownerDocument);
+      }
+      if (readView && (slides.size || passClips.length)) {
+        const view = thread.ownerDocument.defaultView;
+        if (view?.requestAnimationFrame) {
+          const entry = { view, id: 0 };
+          entry.id = view.requestAnimationFrame(() => {
+            pendingFrames.delete(entry);
+            if (isPageHidden(thread.ownerDocument)) {
+              stop();
+              return;
             }
-          }
-          if (!anyLive) {
-            for (let i = 0; i < passClips.length; i += 1) {
-              if (live(passClips[i]!.clip)) {
+            // Layout can grow a row after this pass read it but before the glide paints. Refresh only this
+            // active clearance span; unchanged boxes start no new pass or frame.
+            let anyLive = false;
+            for (const slide of slides.values()) {
+              if (live(slide)) {
                 anyLive = true;
                 break;
               }
             }
-          }
-          if (anyLive) api.refresh(thread, readView);
-          finishUnseen(readView, slides, passClips);
-        });
+            if (!anyLive) {
+              for (let i = 0; i < passClips.length; i += 1) {
+                if (live(passClips[i]!.clip)) {
+                  anyLive = true;
+                  break;
+                }
+              }
+            }
+            if (anyLive) api.refresh(thread, readView);
+            finishUnseen(readView, slides, passClips);
+          });
+          pendingFrames.add(entry);
+        }
+      }
       if (heldBeforeRefresh) api.hold();
     },
   };

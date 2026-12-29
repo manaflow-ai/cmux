@@ -31,6 +31,8 @@ import { pastedSize } from "./textAttachmentCardModel";
 import { RemoveGlyph } from "./RemoveGlyph";
 import { chipRef } from "../conversation/sendMorph";
 
+const EMPTY_PENDING: Partial<PendingAttachment> = {};
+
 /// An attachment as the text shows it: the strip's own chip (attachmentIntake.tsx AttachmentChip), with
 /// its preview, open, play and × (which takes it out of the prompt); a file still being read spins
 /// (its × cancels it); one that could not be read says why, with Retry. Memoized: a keystroke
@@ -61,7 +63,7 @@ export const InlineChip = memo(function InlineChip({
   const look = usePasteLoadingLook();
   // A loading tile whose upload is asked again on its own: its quiet words once that lasts.
   const still = useStillUploading(
-    pending ?? {},
+    pending ?? EMPTY_PENDING,
     pending?.image ? imageLabel(t, { name: pending.name }) : (pending?.name ?? ""),
   );
   const ratio = useDraftRatio(attachment?.[localDraftShape] ?? pending?.[localDraftShape]);
@@ -100,24 +102,31 @@ export const InlineChip = memo(function InlineChip({
       <RemoveGlyph />
     </button>
   );
-  if (!attachment)
+  if (!attachment) {
+    const failed = Boolean(pending!.failed);
+    const sized = !failed && Boolean(pending!.image) && Boolean(ratio || pending!.size);
+    const isVideo = Boolean(pending!.video);
+    const chipStyle = isVideo
+      ? videoShapeStyle(ratio ?? pending!.videoShape)
+      : sized
+        ? imageShape(ratio ? { width: ratio, height: 1 } : pending!.size)
+        : undefined;
     return (
       <span
-        className={pending!.failed ? "acpmux-md-inline-chip" : `acpmux-md-inline-chip ${PASTE_LOADING_CLASS}`}
-        data-state={pending!.failed ? "failed" : "loading"}
-        {...(pending!.failed ? {} : { "data-paste-look": look })}
+        className={failed ? "acpmux-md-inline-chip" : `acpmux-md-inline-chip ${PASTE_LOADING_CLASS}`}
+        data-state={failed ? "failed" : "loading"}
+        data-paste-look={failed ? undefined : look}
         // A loading image is the shape its thumbnail will be (its header's size), so the picture
         // arriving moves nothing.
-        {...(!pending!.failed && pending!.image && (ratio || pending!.size)
-          ? { "data-sized": "", style: imageShape(ratio ? { width: ratio, height: 1 } : pending!.size) }
-          : {})}
+        data-sized={sized ? "" : undefined}
         // A video is the box its chip, poster and sent tile keep (videoShape.ts), loading or failed.
-        {...(pending!.video ? { "data-video-shape": "", style: videoShapeStyle(ratio ?? pending!.videoShape) } : {})}
-        {...(!pending!.failed && pending!.sizing ? { "data-sizing": "" } : {})}
-        {...(!pending!.failed && pending!.image && pending!.preview ? { "data-instant": "" } : {})}
-        aria-busy={pending!.failed ? undefined : "true"}
+        data-video-shape={isVideo ? "" : undefined}
+        style={chipStyle}
+        data-sizing={!failed && pending!.sizing ? "" : undefined}
+        data-instant={!failed && pending!.image && pending!.preview ? "" : undefined}
+        aria-busy={failed ? undefined : "true"}
         aria-label={name}
-        {...(still ? { "data-still-trying": "" } : {})}
+        data-still-trying={still ? "" : undefined}
         /* tooltip-allow: the tile is cut to its size; the tooltip has why it failed or is still trying */
         title={pending!.failed ?? still}
       >
@@ -147,6 +156,7 @@ export const InlineChip = memo(function InlineChip({
         {remove}
       </span>
     );
+  }
   // A huge paste: the compact chip that opens its whole text (PastedTextChip.tsx), Edit in Prompt
   // and Keep as .txt in the opened view.
   if (attachment.kind === "pasted") {
@@ -154,16 +164,18 @@ export const InlineChip = memo(function InlineChip({
     const label = `${t("composer.pastedText")} · ${pastedSize(t, language, text)}`;
     // Its right-click menu has what the strip's has (attachmentIntake.tsx `menu`): Edit in Prompt,
     // Keep as .txt and Remove.
-    const items = [
+    const items: Array<{ id: string; label: string; separatorBefore?: boolean; onSelect: () => void }> = [
       { id: "open", label: t("composer.pastedText.edit"), onSelect: () => onExpand(id) },
-      ...(onKeepFile ? [{ id: "keep", label: t("composer.pastedText.keepFile"), onSelect: () => onKeepFile(id) }] : []),
-      {
-        id: "remove",
-        label: t("composer.removeAttachment", { name }),
-        separatorBefore: true,
-        onSelect: () => onRemove(id),
-      },
     ];
+    if (onKeepFile) {
+      items.push({ id: "keep", label: t("composer.pastedText.keepFile"), onSelect: () => onKeepFile(id) });
+    }
+    items.push({
+      id: "remove",
+      label: t("composer.removeAttachment", { name }),
+      separatorBefore: true,
+      onSelect: () => onRemove(id),
+    });
     return (
       <ContextMenu className="acpmux-attachment-menu" items={items}>
         <PastedTextChip
@@ -173,7 +185,7 @@ export const InlineChip = memo(function InlineChip({
           accessibleName={`${attachment.name || pasteName(text)}, ${label}`}
           remove={remove}
           onEdit={() => onExpand(id)}
-          {...(onKeepFile ? { onKeep: () => onKeepFile(id) } : {})}
+          onKeep={onKeepFile ? () => onKeepFile(id) : undefined}
         />
       </ContextMenu>
     );
@@ -207,13 +219,13 @@ export const InlineChip = memo(function InlineChip({
       data-state="ready"
       data-chip="strip"
       ref={chipRef(id)}
-      {...(loaded && !pictured ? { "data-loaded": "" } : {})}
+      data-loaded={loaded && !pictured ? "" : undefined}
     >
       <AttachmentChip
         attachment={attachment}
         codex={codex}
         onRemove={onRemove}
-        {...(originalFailed ? { originalFailed } : {})}
+        originalFailed={originalFailed || undefined}
       />
     </span>
   );

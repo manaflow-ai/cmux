@@ -47,10 +47,12 @@ export type SubagentChipInput = {
 
 /// A Claude alias (`sonnet`) as its family's name ("Sonnet"); a release by its catalog name, else
 /// read off its id.
+const LOWER_ALPHA_RE = /^[a-z]+$/;
+
 function modelName(id: string, models: SubagentChipInput["models"], t: Translate): string {
   const listed = models.find((model) => model.id === id);
   if (listed) return listed.name;
-  if (/^[a-z]+$/.test(id)) return `${id[0]!.toUpperCase()}${id.slice(1)}`;
+  if (LOWER_ALPHA_RE.test(id)) return `${id[0]!.toUpperCase()}${id.slice(1)}`;
   return modelIdName(id, t);
 }
 
@@ -70,10 +72,9 @@ export function subagentChipFacts(input: SubagentChipInput, t: Translate): Subag
           (menu ? harnessModeName(input.family, input.harness, input.modeId) : input.modeId),
       }
     : undefined;
-  return {
+  const facts: SubagentChipFacts = {
     model,
     modelTip: own ? t("subagents.fork.modelTipOwn") : t("subagents.fork.modelTip", { chat: input.chat }),
-    ...(current ? { mode: current } : {}),
     modeTip: claude
       ? t("subagents.fork.modeFollowsTip", { chat: input.chat })
       : t("subagents.fork.modeFixedTip", { chat: input.chat }),
@@ -81,4 +82,6 @@ export function subagentChipFacts(input: SubagentChipInput, t: Translate): Subag
     forkModels: input.canFork ? input.models.map(({ id, name }) => ({ id, name })) : [],
     forkModes: input.canFork ? modes.map(({ id, name }) => ({ id, name })) : [],
   };
+  if (current) facts.mode = current;
+  return facts;
 }

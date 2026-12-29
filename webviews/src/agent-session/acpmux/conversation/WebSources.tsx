@@ -49,14 +49,16 @@ function PageLink({ url, className, children }: { url: string; className: string
           {...facts}
           href={url}
           className={className}
-          {...(readOnly
-            ? { target: "_blank", rel: "noopener noreferrer" }
-            : {
-                onClick: (event: MouseEvent<HTMLAnchorElement>) => {
+          target={readOnly ? "_blank" : undefined}
+          rel={readOnly ? "noopener noreferrer" : undefined}
+          onClick={
+            readOnly
+              ? undefined
+              : (event: MouseEvent<HTMLAnchorElement>) => {
                   event.preventDefault();
                   open(url);
-                },
-              })}
+                }
+          }
         >
           {children}
         </a>
@@ -95,6 +97,11 @@ export const WebSources = memo(function WebSources({
   if (fetched) return <WebPageCard page={fetched} />;
   if (!sources.length) return null;
   const { named, more } = sourcesLine(sources, NAMED);
+  const hostUrls = new Map<string, string>();
+  for (let i = 0; i < sources.length && hostUrls.size < named.length; i += 1) {
+    const source = sources[i]!;
+    if (!hostUrls.has(source.host)) hostUrls.set(source.host, source.url);
+  }
   return (
     <div className="cv-web-sources">
       <button
@@ -108,7 +115,7 @@ export const WebSources = memo(function WebSources({
         <span className="cv-web-sources__hosts">
           {named.map((host) => (
             <span key={host} className="cv-web-sources__named">
-              <SiteMark url={sources.find((source) => source.host === host)!.url} />
+              <SiteMark url={hostUrls.get(host)!} />
               <span className="cv-web-sources__host">{host}</span>
             </span>
           ))}

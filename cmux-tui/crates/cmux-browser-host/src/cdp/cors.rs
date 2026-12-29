@@ -270,12 +270,24 @@ impl Cors {
         headers: &[Value],
     ) -> Option<Vec<Value>> {
         let (origin, token) = self.relaxed.get(network_id)?.clone();
-        let cors = |name: &str| name.to_ascii_lowercase().starts_with("access-control-");
-        let mut out: Vec<Value> =
-            headers.iter().filter(|h| !cors(h["name"].as_str().unwrap_or(""))).cloned().collect();
-        let exposed: Vec<&str> =
-            headers.iter().filter_map(|h| h["name"].as_str()).filter(|n| !cors(n)).collect();
-        let exposed = exposed.join(", ");
+        let is_cors = |name: &str| {
+            name.get(..15).is_some_and(|head| head.eq_ignore_ascii_case("access-control-"))
+        };
+        let mut out = Vec::with_capacity(headers.len() + 3);
+        let mut exposed = String::new();
+        for header in headers {
+            let name = header.get("name").and_then(Value::as_str);
+            if name.is_some_and(is_cors) {
+                continue;
+            }
+            if let Some(name) = name {
+                if !exposed.is_empty() {
+                    exposed.push_str(", ");
+                }
+                exposed.push_str(name);
+            }
+            out.push(header.clone());
+        }
         out.push(json!({"name": "Access-Control-Allow-Origin", "value": origin}));
         out.push(json!({"name": "Access-Control-Allow-Credentials", "value": "true"}));
         out.push(json!({"name": "Access-Control-Expose-Headers", "value": exposed}));
@@ -307,7 +319,7 @@ pub fn fresh_token() -> String {
             bytes[half * 8..half * 8 + 8].copy_from_slice(&hasher.finish().to_le_bytes());
         }
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex_lower(&bytes)
 }
 
 #[cfg(test)]

@@ -81,7 +81,7 @@ impl PageFirstKeyOffer {
     pub fn offer(&mut self, key: OfferedKey, held: u64, tab: u64) {
         self.entries.push(Entry { event: key.event, signature: key.signature.masked(), held, tab });
         if self.entries.len() > LIMIT {
-            let extra = self.entries.len() - LIMIT;
+            let extra = self.entries.len().saturating_sub(LIMIT);
             self.entries.drain(..extra);
         }
     }

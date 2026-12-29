@@ -5,10 +5,14 @@ use crate::codec::{BlobIndex, Events, encode_segment};
 use crate::manifest::{Manifest, Params, SCHEMA, Segment, TURN_RULE, check_name};
 use crate::read::par_map;
 use crate::store::{
-    KIND_BLOBS, KIND_EVENTS, KIND_TABLE, Store, chunk_id, encode_chunk, hex, unhex,
+    Id, KIND_BLOBS, KIND_EVENTS, KIND_TABLE, Store, chunk_id, encode_chunk, hex, unhex,
 };
 use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
+
+/// Maximum number of input log files kept open simultaneously for `pread` segment verification.
+/// Beyond this count, files are opened on demand to stay well under tight `RLIMIT_NOFILE` caps.
+const MAX_PINNED_FILES: usize = 32;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -71,21 +75,138 @@ pub fn encode_workers(tasks: usize) -> usize {
 /// A written chunk: its id, its file's size, and whether this pack wrote it.
 type Written = Result<(String, u64, bool)>;
 
-fn read_span(files: &[PathBuf], lens: &[u64], start: u64, end: u64) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity((end - start) as usize);
-    let mut base = 0u64;
-    for (path, len) in files.iter().zip(lens) {
-        let (lo, hi) = (start.max(base), end.min(base + len));
-        if lo < hi {
-            let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            f.seek(SeekFrom::Start(lo - base))?;
-            let before = out.len();
-            f.take(hi - lo).read_to_end(&mut out)?;
-            if (out.len() - before) as u64 != hi - lo {
+#[cfg(unix)]
+fn read_exact_at(
+    f: &File,
+    path: &std::path::Path,
+    mut offset: u64,
+    mut dst: &mut [u8],
+) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    while !dst.is_empty() {
+        match f.read_at(dst, offset) {
+            Ok(0) => {
                 return Err(format!("{}: shorter than when it was measured", path.display()).into());
             }
+            Ok(n) => {
+                offset = offset.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+                dst = dst.get_mut(n..).unwrap_or_default();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display()).into()),
         }
-        base += len;
+    }
+    Ok(())
+}
+
+/// Streams `[start, end)` from already-opened `files` directly into a BLAKE3 hasher using a
+/// stack buffer (zero multi-MiB heap allocation and zero per-segment `open`/`seek`/`close` on Unix).
+fn hash_span(
+    paths: &[PathBuf],
+    opened: &[File],
+    lens: &[u64],
+    start: u64,
+    end: u64,
+) -> Result<[u8; 32]> {
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = [0u8; 64 << 10];
+    let mut base = 0u64;
+    for (idx, (path, &len)) in paths.iter().zip(lens).enumerate() {
+        let file_end = base.saturating_add(len);
+        let (lo, hi) = (start.max(base), end.min(file_end));
+        if lo < hi {
+            let mut rem = hi.saturating_sub(lo);
+            let mut off = lo.saturating_sub(base);
+            #[cfg(unix)]
+            let pinned = opened.get(idx);
+            #[cfg(not(unix))]
+            let pinned: Option<&File> = {
+                let _ = (idx, opened);
+                None
+            };
+            if let Some(f) = pinned {
+                #[cfg(unix)]
+                while rem > 0 {
+                    let want = usize::try_from(rem).unwrap_or(usize::MAX).min(buf.len());
+                    let Some(chunk) = buf.get_mut(..want) else { break };
+                    read_exact_at(f, path, off, chunk)?;
+                    hasher.update(chunk);
+                    let got = u64::try_from(want).unwrap_or(u64::MAX);
+                    off = off.saturating_add(got);
+                    rem = rem.saturating_sub(got);
+                }
+                #[cfg(not(unix))]
+                let _ = f;
+            } else {
+                let mut f2 = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                f2.seek(SeekFrom::Start(off))?;
+                while rem > 0 {
+                    let want = usize::try_from(rem).unwrap_or(usize::MAX).min(buf.len());
+                    let Some(chunk) = buf.get_mut(..want) else { break };
+                    f2.read_exact(chunk).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                            format!("{}: shorter than when it was measured", path.display())
+                        } else {
+                            format!("{}: {e}", path.display())
+                        }
+                    })?;
+                    hasher.update(chunk);
+                    rem = rem.saturating_sub(u64::try_from(want).unwrap_or(u64::MAX));
+                }
+            }
+        }
+        base = file_end;
+    }
+    Ok(*hasher.finalize().as_bytes())
+}
+
+fn read_span(
+    paths: &[PathBuf],
+    opened: &[File],
+    lens: &[u64],
+    start: u64,
+    end: u64,
+) -> Result<Vec<u8>> {
+    let span_len = usize::try_from(end.saturating_sub(start))
+        .map_err(|_| "segment span exceeds addressable memory")?;
+    let mut out = vec![0u8; span_len];
+    let mut written = 0usize;
+    let mut base = 0u64;
+    for (idx, (path, &len)) in paths.iter().zip(lens).enumerate() {
+        let file_end = base.saturating_add(len);
+        let (lo, hi) = (start.max(base), end.min(file_end));
+        if lo < hi {
+            let need = usize::try_from(hi.saturating_sub(lo))
+                .map_err(|_| "segment slice exceeds addressable memory")?;
+            let dst_end = written.saturating_add(need);
+            let dst = out.get_mut(written..dst_end).ok_or("segment slice out of bounds")?;
+            let off = lo.saturating_sub(base);
+            #[cfg(unix)]
+            let pinned = opened.get(idx);
+            #[cfg(not(unix))]
+            let pinned: Option<&File> = {
+                let _ = (idx, opened);
+                None
+            };
+            if let Some(f) = pinned {
+                #[cfg(unix)]
+                read_exact_at(f, path, off, dst)?;
+                #[cfg(not(unix))]
+                let _ = f;
+            } else {
+                let mut f2 = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                f2.seek(SeekFrom::Start(off))?;
+                f2.read_exact(dst).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                        format!("{}: shorter than when it was measured", path.display())
+                    } else {
+                        format!("{}: {e}", path.display())
+                    }
+                })?;
+            }
+            written = dst_end;
+        }
+        base = file_end;
     }
     Ok(out)
 }
@@ -103,11 +224,22 @@ pub fn pack(
     full: bool,
 ) -> Result<(Manifest, PackStats)> {
     check_name(name)?;
+    let pin_handles = cfg!(unix) && files.len() <= MAX_PINNED_FILES;
+    let mut opened = Vec::with_capacity(if pin_handles { files.len() } else { 0 });
     let mut lens = Vec::with_capacity(files.len());
     for path in files {
-        lens.push(std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len());
+        if pin_handles {
+            let f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let len = f.metadata().map_err(|e| format!("{}: {e}", path.display()))?.len();
+            opened.push(f);
+            lens.push(len);
+        } else {
+            let len =
+                std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
+            lens.push(len);
+        }
     }
-    let total: u64 = lens.iter().sum();
+    let total: u64 = lens.iter().copied().fold(0u64, u64::saturating_add);
 
     let mut kept: Vec<Segment> = Vec::new();
     if !full
@@ -122,7 +254,7 @@ pub fn pack(
         let mut spans = Vec::new();
         let mut offset = 0u64;
         for s in old.segments.into_iter().take_while(|s| s.sealed) {
-            let end = offset + s.raw;
+            let Some(end) = offset.checked_add(s.raw) else { break };
             if end > total {
                 break;
             }
@@ -130,8 +262,10 @@ pub fn pack(
             offset = end;
         }
         let same = par_map(&spans, |(start, end, s)| {
-            Ok(blake3::hash(&read_span(files, &lens, *start, *end)?).to_hex().as_str()
-                == s.raw_hash)
+            let Ok(want) = unhex(&s.raw_hash) else {
+                return Ok(false);
+            };
+            Ok(hash_span(files, &opened, &lens, *start, *end)? == want)
         })?;
         let n = same.iter().take_while(|ok| **ok).count();
         spans.truncate(n);
@@ -147,8 +281,8 @@ pub fn pack(
         }
         kept.extend(spans.into_iter().map(|(_, _, s)| s));
     }
-    let offset: u64 = kept.iter().map(|s| s.raw).sum();
-    let data = read_span(files, &lens, offset, total)?;
+    let offset: u64 = kept.iter().map(|s| s.raw).fold(0u64, u64::saturating_add);
+    let data = read_span(files, &opened, &lens, offset, total)?;
     encode_after(store, name, kept, &data, params)
 }
 
@@ -173,14 +307,10 @@ pub fn pack_after(
         return Ok(None);
     }
     let kept: Vec<Segment> = old.segments.into_iter().take_while(|s| s.sealed).collect();
-    if kept.last().map_or(0, |s| s.line + s.lines) != after || kept.is_empty() {
+    if kept.last().map_or(0, |s| s.line.saturating_add(s.lines)) != after || kept.is_empty() {
         return Ok(None);
     }
-    let mut data = Vec::new();
-    for path in files {
-        let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        f.read_to_end(&mut data)?;
-    }
+    let data = read_files_concat(files)?;
     encode_after(store, name, kept, &data, params).map(Some)
 }
 
@@ -209,12 +339,36 @@ pub fn pack_kept(
     if kept.len() != keep {
         return Ok(None);
     }
+    let data = read_files_concat(files)?;
+    encode_after(store, name, kept, &data, params).map(Some)
+}
+
+fn read_files_concat(files: &[PathBuf]) -> Result<Vec<u8>> {
+    if files.len() <= MAX_PINNED_FILES {
+        let mut opened = Vec::with_capacity(files.len());
+        let mut total = 0usize;
+        for path in files {
+            let f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if let Ok(meta) = f.metadata()
+                && meta.is_file()
+                && let Ok(len) = usize::try_from(meta.len())
+            {
+                total = total.saturating_add(len);
+            }
+            opened.push(f);
+        }
+        let mut data = Vec::with_capacity(total);
+        for mut f in opened {
+            f.read_to_end(&mut data)?;
+        }
+        return Ok(data);
+    }
     let mut data = Vec::new();
     for path in files {
         let mut f = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         f.read_to_end(&mut data)?;
     }
-    encode_after(store, name, kept, &data, params).map(Some)
+    Ok(data)
 }
 
 /// Encodes `data`, the log after the segments `kept`, into `store` and saves the manifest.
@@ -225,40 +379,49 @@ fn encode_after(
     data: &[u8],
     params: &Params,
 ) -> Result<(Manifest, PackStats)> {
-    let offset: u64 = kept.iter().map(|s| s.raw).sum();
-    let total = offset + data.len() as u64;
+    let offset: u64 = kept.iter().map(|s| s.raw).fold(0u64, u64::saturating_add);
+    let data_len_u64 = u64::try_from(data.len()).unwrap_or(u64::MAX);
+    let total = offset.saturating_add(data_len_u64);
     let with_blobs: Vec<&Segment> = kept.iter().filter(|s| s.blob_chunks.is_some()).collect();
     // The index a pack of this session left, when the kept segments start with the ones it was
     // made from: only the tables sealed since are read (`kept_index`).
-    let (mut index, have) = kept_index::take(store.root(), name, &kept_index::tables(&with_blobs));
+    let (mut index, have) = kept_index::take(store.root(), name, &with_blobs);
     let unread = with_blobs.get(have..).unwrap_or_default();
     let tables = par_map(unread, |s| match &s.blob_chunks {
         Some((_, table)) => store.get(&unhex(table)?),
         None => Ok(Vec::new()),
     })?;
-    index.reserve(unread.iter().map(|s| usize::try_from(s.blobs).unwrap_or(0)).sum());
+    index.reserve(
+        unread
+            .iter()
+            .map(|s| usize::try_from(s.blobs).unwrap_or(0))
+            .fold(0usize, usize::saturating_add),
+    );
     for (s, table) in unread.iter().zip(&tables) {
         index.add_table(s.blob, table)?;
     }
-    let tables_read = tables.len() as u64;
+    let tables_read = u64::try_from(tables.len()).unwrap_or(u64::MAX);
     drop(tables);
 
     // Cut into segments and encode, in order (a blob's number depends on what came before).
-    let mut line_no = kept.last().map_or(0, |s| s.line + s.lines);
+    let mut line_no = kept.last().map_or(0, |s| s.line.saturating_add(s.lines));
     let mut segments = kept.clone();
     let mut tasks: Vec<(u8, Vec<u8>)> = Vec::new();
     let mut owners: Vec<(usize, u8)> = Vec::new();
+    let mut lines: Vec<&[u8]> = Vec::new();
     let mut at = 0usize;
     while at < data.len() {
-        let mut lines: Vec<&[u8]> = Vec::new();
+        lines.clear();
         let (start, mut sealed) = (at, false);
         while at < data.len() {
             let Some(tail) = data.get(at..) else { break };
             match memchr::memchr(b'\n', tail).and_then(|p| tail.get(..p)) {
                 Some(line) => {
                     lines.push(line);
-                    at += line.len() + 1;
-                    if (at - start) as u64 >= params.segment_bytes {
+                    at = at.saturating_add(line.len()).saturating_add(1);
+                    if u64::try_from(at.saturating_sub(start)).unwrap_or(u64::MAX)
+                        >= params.segment_bytes
+                    {
                         sealed = true;
                         break;
                     }
@@ -273,23 +436,25 @@ fn encode_after(
         let enc = encode_segment(&lines, line_no, params, &mut index);
         let has_blobs = index.next > blob;
         let seg = segments.len();
+        let seg_lines = u64::try_from(lines.len()).unwrap_or(u64::MAX);
+        let seg_raw = u64::try_from(at.saturating_sub(start)).unwrap_or(u64::MAX);
         segments.push(Segment {
             line: line_no,
-            lines: lines.len() as u64,
-            raw: (at - start) as u64,
+            lines: seg_lines,
+            raw: seg_raw,
             raw_hash: blake3::hash(data.get(start..at).ok_or("a segment past the log's end")?)
                 .to_hex()
                 .to_string(),
             seq: enc.seq,
             blob,
-            blobs: index.next - blob,
+            blobs: index.next.saturating_sub(blob),
             events: String::new(),
             blob_chunks: has_blobs.then(|| (String::new(), String::new())),
             sealed,
             stored: 0,
             marks: enc.marks,
         });
-        line_no += lines.len() as u64;
+        line_no = line_no.saturating_add(seg_lines);
         tasks.push((KIND_EVENTS, enc.events));
         owners.push((seg, KIND_EVENTS));
         if has_blobs {
@@ -315,7 +480,7 @@ fn encode_after(
                 }
                 let file = encode_chunk(*kind, payload, params.level)?;
                 store.put_stored_new(&id, &file)?;
-                Ok((hex(&id), file.len() as u64, true))
+                Ok((hex(&id), u64::try_from(file.len()).unwrap_or(u64::MAX), true))
             };
             let r = one();
             if let Ok(mut d) = done.lock()
@@ -337,8 +502,8 @@ fn encode_after(
     }
     let mut stats = PackStats {
         raw_bytes: total,
-        encoded_bytes: data.len() as u64,
-        kept_segments: kept.len() as u64,
+        encoded_bytes: data_len_u64,
+        kept_segments: u64::try_from(kept.len()).unwrap_or(u64::MAX),
         tables_read,
         ..Default::default()
     };
@@ -346,11 +511,11 @@ fn encode_after(
     for (r, (seg, kind)) in done.into_iter().zip(owners) {
         let (id, len, new) = r.ok_or("a pack worker stopped early")??;
         if new {
-            stats.new_chunks += 1;
-            stats.new_bytes += len;
+            stats.new_chunks = stats.new_chunks.saturating_add(1);
+            stats.new_bytes = stats.new_bytes.saturating_add(len);
         }
         let s = segments.get_mut(seg).ok_or("a chunk for no segment")?;
-        s.stored += len;
+        s.stored = s.stored.saturating_add(len);
         match (kind, &mut s.blob_chunks) {
             (KIND_EVENTS, _) => s.events = id,
             (KIND_BLOBS, Some(b)) => b.0 = id,
@@ -379,7 +544,7 @@ fn encode_after(
         .filter(|s| s.blob_chunks.is_some())
         .collect();
     let sealed = kept_index::tables(&sealed);
-    index.cut_at(sealed.last().map_or(0, |t| t.first + t.count));
+    index.cut_at(sealed.last().map_or(0, |t| t.first.saturating_add(t.count)));
     kept_index::put(store.root(), name, sealed, index);
     stats.stored_bytes = manifest.stored_bytes();
     stats.manifest_bytes = manifest_bytes;
@@ -449,9 +614,15 @@ pub(crate) mod kept_index {
     static KEPT: Mutex<std::collections::VecDeque<Entry>> =
         Mutex::new(std::collections::VecDeque::new());
 
-    /// The kept index of session `name` in the store at `root` and how many of `tables` (the
-    /// kept segments', in order) it holds; an empty index and 0 when none fits.
-    pub fn take(root: &Path, name: &str, tables: &[Table]) -> (BlobIndex, usize) {
+    fn table_matches_seg(t: &Table, s: &Segment) -> bool {
+        t.first == s.blob
+            && t.count == s.blobs
+            && s.blob_chunks.as_ref().is_some_and(|(_, id)| *id == t.id)
+    }
+
+    /// The kept index of session `name` in the store at `root` and how many of `segments` (the
+    /// kept segments with blobs, in order) it holds; an empty index and 0 when none fits.
+    pub fn take(root: &Path, name: &str, segments: &[&Segment]) -> (BlobIndex, usize) {
         let entry = {
             let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
             match kept
@@ -464,12 +635,16 @@ pub(crate) mod kept_index {
             }
         };
         let Entry { tables: made_from, mut index, .. } = entry;
-        if tables.starts_with(&made_from) {
+        if segments.len() >= made_from.len()
+            && made_from.iter().zip(segments).all(|(t, s)| table_matches_seg(t, s))
+        {
             return (index, made_from.len());
         }
-        if made_from.starts_with(tables) {
-            index.cut_at(tables.last().map_or(0, |t| t.first + t.count));
-            return (index, tables.len());
+        if made_from.len() >= segments.len()
+            && segments.iter().zip(&made_from).all(|(s, t)| table_matches_seg(t, s))
+        {
+            index.cut_at(segments.last().map_or(0, |s| s.blob.saturating_add(s.blobs)));
+            return (index, segments.len());
         }
         (BlobIndex::default(), 0)
     }
@@ -494,7 +669,7 @@ pub(crate) mod kept_index {
 /// BLAKE3 of its `raw` bytes against its `raw_hash`, in order, nothing written anywhere. The
 /// first that differs stops the lines ([`std::io::Write`] fails, `diverged` set).
 pub struct SegmentCheck {
-    want: Vec<(u64, String)>,
+    want: Vec<(u64, Option<Id>)>,
     at: usize,
     filled: u64,
     hasher: blake3::Hasher,
@@ -505,7 +680,7 @@ impl SegmentCheck {
     /// A check of `segments`, the first of a pack and in order, against lines from the log's start.
     pub fn new(segments: &[&Segment]) -> Self {
         Self {
-            want: segments.iter().map(|s| (s.raw, s.raw_hash.clone())).collect(),
+            want: segments.iter().map(|s| (s.raw, unhex(&s.raw_hash).ok())).collect(),
             at: 0,
             filled: 0,
             hasher: blake3::Hasher::new(),
@@ -540,14 +715,14 @@ impl std::io::Write for SegmentCheck {
             let room = usize::try_from(raw.saturating_sub(self.filled)).unwrap_or(usize::MAX);
             let (now, rest) = buf.split_at(room.min(buf.len()));
             self.hasher.update(now);
-            self.filled += now.len() as u64;
+            self.filled = self.filled.saturating_add(u64::try_from(now.len()).unwrap_or(u64::MAX));
             buf = rest;
             if self.filled >= raw {
                 let hash = self.hasher.finalize();
-                if self.want.get(self.at).is_none_or(|(_, want)| hash.to_hex().as_str() != want) {
+                if self.want.get(self.at).is_none_or(|(_, want)| *want != Some(*hash.as_bytes())) {
                     return Err(self.diverge());
                 }
-                self.at += 1;
+                self.at = self.at.saturating_add(1);
                 self.filled = 0;
                 self.hasher.reset();
             }
