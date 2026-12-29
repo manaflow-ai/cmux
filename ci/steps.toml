@@ -1572,6 +1572,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -5099,6 +5100,9 @@ job = "linux"
 tier = "push"
 timeout = 900
 alone = true
+# reads_diff = false: pure-tree rustfmt, clippy, cargo test, and musl build of cmux-cloud-cli and cmux-cloud-wire;
+# never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux cloud CLI"
 about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
 needs = ["rust"]
@@ -5110,6 +5114,7 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/action.yml",
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
@@ -5235,6 +5240,9 @@ job = "linux"
 tier = "push"
 timeout = 1800
 alone = true
+# reads_diff = false: pure-tree toolchain parity, provider grep, clippy, cargo test, and openapi regenerate check
+# over the standalone workers/cmux-vm/cli workspace; never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux VM Rust clients"
 about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
 needs = ["rust"]
@@ -5243,6 +5251,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
