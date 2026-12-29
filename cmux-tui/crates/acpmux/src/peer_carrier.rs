@@ -33,7 +33,19 @@ impl LinkFacts {
         reason: Option<OfflineReason>,
         now: u64,
     ) -> (MachineLink, u64) {
-        let link = whole(state, self.refused, reason);
+        self.observe_paused(state, reason, false, now)
+    }
+
+    /// Like [`Self::observe`], classifying a down Cloud machine whose last dial reported a pause
+    /// as [`MachineLink::Paused`] (unless its token was refused, which stays `authFailed`).
+    pub fn observe_paused(
+        &mut self,
+        state: PeerState,
+        reason: Option<OfflineReason>,
+        paused: bool,
+        now: u64,
+    ) -> (MachineLink, u64) {
+        let link = whole_link(state, self.refused, reason, paused);
         match self.since {
             Some((was, at)) if was == link => (link, at),
             _ => {
@@ -83,7 +95,9 @@ impl super::Peer {
         // The reason is always reported; a down link turns `offline` for it only with the
         // preview switch on (default off). Read only when a reason is named, which is rare.
         let offline_for = reason.filter(|_| reasons_turn_offline());
-        let (whole, since) = facts.observe(state, offline_for, crate::store::now_ms());
+        let paused = paused_error(error.as_deref());
+        let (whole, since) =
+            facts.observe_paused(state, offline_for, paused, crate::store::now_ms());
         crate::peer_states::Observed {
             link: whole,
             carrier: facts.live_carrier(state),
@@ -192,11 +206,35 @@ pub(crate) fn connect_fail<'a>(
 /// `offline`, never `reconnecting`: retrying alone will not heal it, and the reason says what
 /// will (attempts still go on behind it).
 pub(crate) fn whole(state: PeerState, refused: bool, reason: Option<OfflineReason>) -> MachineLink {
+    whole_link(state, refused, reason, false)
+}
+
+/// Like [`whole`], marking a paused Cloud machine as [`MachineLink::Paused`] while down (auth
+/// refusal still takes precedence as [`MachineLink::AuthFailed`]).
+pub(crate) fn whole_link(
+    state: PeerState,
+    refused: bool,
+    reason: Option<OfflineReason>,
+    paused: bool,
+) -> MachineLink {
     match state {
         PeerState::Reconnecting | PeerState::Offline if refused => MachineLink::AuthFailed,
+        PeerState::Reconnecting | PeerState::Offline if paused => MachineLink::Paused,
         PeerState::Reconnecting | PeerState::Offline if reason.is_some() => MachineLink::Offline,
         other => other.wire(),
     }
+}
+
+/// Whether a down link's dial error reports that the Cloud machine is paused (`host_paused`,
+/// `machine_paused`, or `machine is paused`).
+pub(crate) fn paused_error(error: Option<&str>) -> bool {
+    let Some(error) = error else {
+        return false;
+    };
+    let lower = error.to_ascii_lowercase();
+    ["host_paused", "machine_paused", "machine is paused"]
+        .iter()
+        .any(|needle| lower.contains(needle))
 }
 
 /// Why a down link will not heal by retrying alone, from what acpmux knows: a refused token

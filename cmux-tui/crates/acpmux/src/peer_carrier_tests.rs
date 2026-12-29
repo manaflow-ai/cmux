@@ -146,3 +146,26 @@ fn a_failed_connect_names_its_most_telling_kind() {
     ranks.dedup();
     assert_eq!(ranks.len(), DialFail::ALL.len());
 }
+
+#[test]
+fn a_down_link_whose_error_names_a_paused_cloud_machine_is_paused() {
+    for error in [
+        "cloud link refused: host_paused",
+        "machine_paused: start it to reconnect",
+        "ticket refused: the machine is paused",
+    ] {
+        assert!(paused_error(Some(error)), "{error}");
+        for state in [PeerState::Reconnecting, PeerState::Offline] {
+            assert_eq!(whole_link(state, false, None, true), MachineLink::Paused, "{error}");
+            // Auth refusal takes precedence over a paused error.
+            assert_eq!(whole_link(state, true, None, true), MachineLink::AuthFailed, "{error}");
+        }
+        assert_eq!(cause(MachineLink::Paused, Some(error)), None);
+    }
+    assert!(!paused_error(Some("connect timed out after 5s")));
+    assert!(!paused_error(Some("relay refused: vm.agent_stopping")));
+    assert!(!paused_error(None));
+    for up in [PeerState::Connected, PeerState::Degraded, PeerState::Connecting] {
+        assert_ne!(whole_link(up, false, None, true), MachineLink::Paused);
+    }
+}

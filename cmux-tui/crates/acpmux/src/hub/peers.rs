@@ -644,7 +644,7 @@ impl Hub {
             let listed = peers
                 .values()
                 .map(|p| {
-                    let mut s = p.summary();
+                    let mut s = self.peer_summary(p, registry.as_deref());
                     if p.leased {
                         s.set("leased", Value::Bool(true));
                         if let Some(id) = self.listed_cloud_registry_id(p) {
