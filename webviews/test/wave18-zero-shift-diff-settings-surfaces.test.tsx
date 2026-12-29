@@ -151,7 +151,7 @@ describe("Wave 18 zero-shift diff popovers, update scroll edges, RunElsewhere sc
     Object.defineProperty(window, "innerWidth", { value: 1200, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: 800, configurable: true });
 
-    let buttonRect = makeRect(120, 40, 28, 24);
+    let buttonRect = makeRect(120, 40, 22, 22);
     const origRect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.getBoundingClientRect = function () {
       if (this.classList.contains("file-header-menu-button")) return buttonRect;
@@ -190,7 +190,7 @@ describe("Wave 18 zero-shift diff popovers, update scroll edges, RunElsewhere sc
     const menu = document.body.querySelector<HTMLElement>(".file-header-menu");
     expect(menu).not.toBeNull();
     expect(menu!.style.left).toBe("120px");
-    expect(menu!.style.top).toBe("70px");
+    expect(menu!.style.top).toBe("68px");
 
     // Split-pane resize moves the anchor without firing window.resize: Phase 1 must NOT mutate menu.style.left yet.
     const probe = document.createElement("div");
@@ -200,9 +200,10 @@ describe("Wave 18 zero-shift diff popovers, update scroll edges, RunElsewhere sc
       leftInPhase1 = document.body.querySelector<HTMLElement>(".file-header-menu")?.style.left ?? "";
     });
 
-    buttonRect = makeRect(340, 40, 28, 24);
+    // Files sidebar resize changes the enclosing container width while the 22x22 button itself stays fixed size.
+    buttonRect = makeRect(340, 40, 22, 22);
     act(() => {
-      harness.trigger([button, probe]);
+      harness.trigger([mount, probe]);
     });
     expect(leftInPhase1).toBe("120px");
     expect(document.body.querySelector<HTMLElement>(".file-header-menu")?.style.left).toBe("340px");
@@ -210,10 +211,10 @@ describe("Wave 18 zero-shift diff popovers, update scroll edges, RunElsewhere sc
     // Hidden-tab 0x0 collapse from ResizeObserver must NOT snap popover to (8px, 6px).
     buttonRect = makeRect(0, 0, 0, 0);
     act(() => {
-      harness.trigger([button]);
+      harness.trigger([mount]);
     });
     expect(document.body.querySelector<HTMLElement>(".file-header-menu")?.style.left).toBe("340px");
-    expect(document.body.querySelector<HTMLElement>(".file-header-menu")?.style.top).toBe("70px");
+    expect(document.body.querySelector<HTMLElement>(".file-header-menu")?.style.top).toBe("68px");
 
     stopProbe();
   });

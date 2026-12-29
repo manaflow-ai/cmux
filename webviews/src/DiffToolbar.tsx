@@ -2,9 +2,9 @@
 // floating toolbar pill and its "..." options menu. State lives in App; the
 // models (what each control shows and does) are in toolbar-model.ts.
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { observeElementResize } from "./ui/sharedResizeObserver";
+import { observeElementsResize } from "./ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useInPlaceGlassBlur } from "./ui/glass/pageGlassBlur";
 import { useScrollEdges } from "./ui/scrollEdges";
 import { VirtualList } from "./ui/VirtualList";
@@ -86,11 +86,19 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
     };
     const reposition = () => applyStyle(readStyle(false));
     reposition();
-    const stopResize = observeElementResize(anchor, () => {
+    const resizeTargets: Element[] = [];
+    for (let el: Element | null = anchor; el && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
+      resizeTargets.push(el);
+    }
+    if (resizeTargets.length === 0) resizeTargets.push(anchor);
+    let observing = false;
+    const stopResize = observeElementsResize(resizeTargets, () => {
       const next = readStyle(true);
       if (!next) return;
-      return () => applyStyle(next);
+      const apply = () => applyStyle(next);
+      return observing ? () => flushSync(apply) : apply;
     });
+    observing = true;
     const stopVisibility = onPageVisibilityChange((hidden) => {
       if (!hidden && pending) {
         pending = false;
