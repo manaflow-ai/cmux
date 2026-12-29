@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { openStatusIslandSession } from "../src/agent-session/acpmux/pane/PaneBody";
 import { SceneContextMenu } from "../src/apps/scene/sceneMenus";
-import { useFocusScroll } from "../src/pages/changelog/SheetPage";
+import { useFocusScroll } from "../src/pages/changelog/useFocusScroll";
 import type { ChangelogFocus } from "../src/pages/changelog/store";
 import { MachineList } from "../src/pages/cloud/MachineList";
 import { createStrings } from "../src/pages/shared/i18n";
