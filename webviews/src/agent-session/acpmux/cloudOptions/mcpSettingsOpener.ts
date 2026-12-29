@@ -9,20 +9,23 @@ let listenersSnapshot: (() => void)[] | null = null;
 
 function notifyListeners(): void {
   if (listeners.size === 0) return;
-  listenersSnapshot ??= Array.from(listeners);
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
   const snapshot = listenersSnapshot;
   for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 }
 
-function subscribe(listener: () => void): () => void {
+const subscribeOpener = (listener: () => void) => {
   listeners.add(listener);
   listenersSnapshot = null;
   return () => {
-    if (listeners.delete(listener)) listenersSnapshot = null;
+    listeners.delete(listener);
+    listenersSnapshot = null;
   };
-}
+};
 
-const getSnapshot = (): Opener => opener;
+const readOpener = (): Opener => opener;
 
 /** Sets (or, with `undefined`, clears) the opener; every shown section follows. */
 export function setMcpSettingsOpener(open: Opener): void {
@@ -32,5 +35,5 @@ export function setMcpSettingsOpener(open: Opener): void {
 }
 
 export function useMcpSettingsOpener(): Opener {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeOpener, readOpener);
 }

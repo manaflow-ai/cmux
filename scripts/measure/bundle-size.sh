@@ -26,7 +26,7 @@ mkdir -p "$out"
 work="$(mktemp -d "${TMPDIR:-/tmp}/bundle-size.XXXXXX")"
 mnt=""
 cleanup() {
-  if [[ -n "$mnt" ]]; then hdiutil detach "$mnt" >/dev/null 2>&1 || true; fi
+  if [[ -n "$mnt" ]]; then if declare -F measure_detach_dmg >/dev/null 2>&1; then measure_detach_dmg "$mnt" || true; else hdiutil detach "$mnt" >/dev/null 2>&1 || true; fi; fi
   rm -rf "$work"
 }
 trap cleanup EXIT

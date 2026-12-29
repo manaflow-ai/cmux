@@ -100,12 +100,25 @@ export const ORDER_KEY = "cmux.agentPane.inspector.order";
 
 type Order = readonly SessionInfoSectionId[];
 
-let page: Order = [];
+const EMPTY_ORDER: Order = Object.freeze([]);
+let page: Order = EMPTY_ORDER;
 /// The storage text `page` was read from (undefined: not read yet).
 let pageRaw: string | null | undefined;
 /// The page's order is newer than storage's: storage is missing or refused the last write.
 let unsaved = false;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners() {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
+}
 
 function storage(): Storage | undefined {
   try {
@@ -223,14 +236,15 @@ function read(): Order {
 function onStorage(event: StorageEvent) {
   if (event.key !== ORDER_KEY && event.key !== null) return;
   unsaved = false;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 function subscribe(listener: () => void) {
   if (listeners.size === 0) globalThis.addEventListener?.("storage", onStorage);
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
+    if (listeners.delete(listener)) listenersSnapshot = null;
     if (listeners.size === 0) globalThis.removeEventListener?.("storage", onStorage);
   };
 }
@@ -324,9 +338,27 @@ export function setSectionOrder(
   // A pointer drag can outlive a catalog refresh or another pane's storage write. Read that
   // write now, including uninstalled app IDs, and fill in every app the latest rendered list
   // knows (or the drop itself shows). Never let a drag-start snapshot erase a newer saved slot.
-  const latest = sectionOrder(read(), [...full, ...shown].filter(isAppId));
+  const apps: SessionInfoSectionId[] = [];
+  for (let i = 0; i < full.length; i += 1) {
+    const id = full[i]!;
+    if (isAppId(id)) apps.push(id);
+  }
+  for (let i = 0; i < shown.length; i += 1) {
+    const id = shown[i]!;
+    if (isAppId(id)) apps.push(id);
+  }
+  const latest = sectionOrder(read(), apps);
   const next = mergeShown(latest, shown);
-  if (next.every((id, at) => id === latest[at])) return;
+  let identical = next.length === latest.length;
+  if (identical) {
+    for (let i = 0; i < next.length; i += 1) {
+      if (next[i] !== latest[i]) {
+        identical = false;
+        break;
+      }
+    }
+  }
+  if (identical) return;
   page = next;
   const store = storage();
   try {
@@ -338,12 +370,12 @@ export function setSectionOrder(
     // Full or blocked storage: the page's copy holds it.
     unsaved = true;
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Tests: forget the page's copy, so the next read is storage's.
 export function resetSectionOrderForTests() {
-  page = [];
+  page = EMPTY_ORDER;
   pageRaw = undefined;
   unsaved = false;
 }
