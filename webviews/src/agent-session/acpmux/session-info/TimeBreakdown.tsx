@@ -20,6 +20,7 @@ const COLORS: Record<string, string> = {
   model: "var(--agent-muted)",
 };
 const EMPTY_SPANS: readonly AcpmuxTimeSpan[] = [];
+const EMPTY_SPAN_MAP: ReadonlyMap<string, readonly AcpmuxTimeSpan[]> = new Map();
 
 const LABEL_KEYS: Record<string, Parameters<ReturnType<typeof useT>>[0]> = {
   read: "timeBreakdown.read",
@@ -58,6 +59,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
   const safePage = Math.min(page, pages - 1);
   const spans = useMemo(() => timeSpanPage(normalized.spans, safePage), [normalized.spans, safePage]);
   const spansByCategory = useMemo(() => {
+    if (look === "stacked" || spans.length === 0) return EMPTY_SPAN_MAP;
     const map = new Map<string, AcpmuxTimeSpan[]>();
     for (let i = 0; i < spans.length; i += 1) {
       const span = spans[i]!;
@@ -65,11 +67,13 @@ export const TimeBreakdown = memo(function TimeBreakdown({
       if (!list) {
         list = [];
         map.set(span.category, list);
+      } else if (look === "totals") {
+        continue;
       }
       list.push(span);
     }
     return map;
-  }, [spans]);
+  }, [look, spans]);
   const categories = normalized.categories;
   if (!spans.length && !categories.length) return null;
   const totalMs = normalized.totalMs;
