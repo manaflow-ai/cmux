@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52569908188",
+  "recorded_at": "2026-12-29T17:21:30Z",
+  "reason": "cmux-tui 4c0091e7cb39 changes the image's cmux-tui (pinned c613d6ddcfaf)",
+  "dry_run": false,
+  "cmux_tui": "4c0091e7cb39a523c08f84b3d8828e699b2e0302",
+  "fixes": [
+    {
+      "sha": "4c0091e7cb39a523c08f84b3d8828e699b2e0302",
+      "mergedAt": "2026-12-29T15:33:11Z",
+      "subject": "perf(cmux-host): single-pass /proc pressure parsing and single-alloc hostname/hosts formatting (#91232)"
+    },
+    {
+      "sha": "5c2dd1de942e7815430910c7f0414a9f9356e0a2",
+      "mergedAt": "2026-12-29T07:32:22-08:00",
+      "subject": "perf(cmux-remote-browser): zero-clone Session::apply, zero-alloc cookie tie-break & Select validation, branchless rp_modifiers/UTF-16 fast path, and 4->0 panic-ratchet (#90971)"
+    },
+    {
+      "sha": "7ef4a2113b53e80cdae0b447736b34c107a9a853",
+      "mergedAt": "2026-12-29T15:28:13Z",
+      "subject": "perf(cmux-server): cut store/fsx syscalls 28%, single-pass keys/hex LUT, and 109->0 panic-ratchet (Wave 93) (#91214)"
+    },
+    {
+      "sha": "b3cfc26feb94b5bbdf8c9114f8cd6bcba03a4817",
+      "mergedAt": "2026-12-29T15:22:53Z",
+      "subject": "perf(cmux-tui-link-sync): sliding-window CDC chunking, typed plan JSON, zero-clone retries, and single-alloc hex in sync_cli/store (#91228)"
+    },
+    {
+      "sha": "436b818db2b936542ef07cee0328c6ec497fd858",
+      "mergedAt": "2026-12-29T15:20:49Z",
+      "subject": "perf(cmux-host): zero-alloc streaming /proc parsers, fast-path chat_agents, and reusable tick maps in cloud/workload (#91225)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T17:21:30Z",
+    "snapshot_id": "sh-54c94a361e5b4ad6b91ac7e122ee8f2a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52569908188): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "cd6bc7987eaaf9b3e088661e77faa1ef0ee6ba8c",
+    "image": "cloud-native-auto-4c0091e7-52569908188-1",
+    "revision": "ci-52569908188-1",
+    "at": "2026-12-29T17:21:30Z"
+  },
+  "rolled_back": false
+}
