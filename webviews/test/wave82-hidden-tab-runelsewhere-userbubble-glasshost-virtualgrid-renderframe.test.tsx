@@ -124,7 +124,6 @@ describe("Wave 82: pre-paint terminal follow and hidden-tab layout guards", () =
     });
     const runs: Runs = {
       store,
-      machines: () => [],
       client: {
         plan: async () => {
           throw new Error("unused");
@@ -132,10 +131,9 @@ describe("Wave 82: pre-paint terminal follow and hidden-tab layout guards", () =
         start: async () => {
           throw new Error("unused");
         },
-        read: async () => ({ chunk: "", eof: true }),
+        output: async () => ({ data: "", nextByte: 0, state: "exited", exitCode: 0 }),
         stop: async () => {},
       },
-      openMachines: () => {},
     };
 
     host = document.createElement("div");
@@ -292,10 +290,7 @@ describe("Wave 82: pre-paint terminal follow and hidden-tab layout guards", () =
   test("icon-picker GridViewport defers reveal while hidden, replays on visible return, and clears on scrollTo", () => {
     const layout = layoutGrid([{ id: "all", title: "All", items: Array.from({ length: 40 }, (_, i) => i) }], 4, {
       cell: 32,
-      gap: 4,
       header: 24,
-      padTop: 8,
-      padBottom: 8,
     });
 
     const scroller = document.createElement("div");
