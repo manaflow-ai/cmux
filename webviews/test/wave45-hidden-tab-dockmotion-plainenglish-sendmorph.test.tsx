@@ -8,6 +8,7 @@ import { watchDockMotion } from "../src/agent-session/acpmux/list/listDockMotion
 import { PlainEnglishView, type PlainEnglishFile } from "../src/diff-viewer/PlainEnglishView";
 import { SummaryStore, type SummaryFileDiff } from "../src/diff-viewer/hunkSummaries";
 import type { DiffViewerLabelResolver } from "../src/diff-viewer/labels";
+import { MOTION_SETTLE_MS } from "../src/motion/scale.generated";
 import { noteSendFromLatest, noteSendOrigins, playSendMorph } from "../src/agent-session/acpmux/conversation/sendMorph";
 import { settleReact } from "./support/domTeardown";
 import { installVirtualSizes } from "./support/virtualSizes";
@@ -259,7 +260,7 @@ describe("Wave 45: hidden-tab guards in listDockMotion, PlainEnglishView, and se
 
   test("sendMorph lands immediately and restores hidden elements if the page hides during flight", () => {
     const env = setupEnv(false);
-    env.doc.documentElement.style.setProperty("--agent-motion-send", "200ms");
+    env.doc.documentElement.style.setProperty("--agent-motion-send", `${MOTION_SETTLE_MS}ms`);
     const shell = env.doc.createElement("div");
     shell.className = "acpmux-shell";
     const scroller = env.doc.createElement("div");
