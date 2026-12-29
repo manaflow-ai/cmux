@@ -7,7 +7,7 @@ import { pack } from "../../tools/pack.ts"
 import { FakeHost } from "./fake-host.ts"
 
 const root = join(import.meta.dir, "../../../../..")
-const template = join(root, "cmux-tui/crates/cmux-tui/src/cli/ext/templates/widget")
+const template = join(root, "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/widget")
 const sdk = join(root, "cmux-tui/crates/cmux-extension-sdk/typescript/src/index.ts")
 
 let built = ""

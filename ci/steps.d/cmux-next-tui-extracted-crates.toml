@@ -8,7 +8,7 @@ tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio)"
+title = "Extracted leaf crate unit tests (cmux-tui-customize-cli, cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio)"
 about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core, cmux-tui, or acpmux"
 # cmux-tui-hosts embeds ghostty-next/src/shell-integration/* via packed_str!, which requires the
 # ghostty-next submodule initialized by the zig tool setup (same as wire-lockstep-peers).
@@ -48,6 +48,68 @@ inputs = [
   "cmux-tui/crates/cmux-tui-hosts/src/shell_integration/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/project_sources/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/agent_config/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/community/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/customize/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/build-status/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/next-meeting/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/pomodoro/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/todo/src/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/dist/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/preview/*",
+  "cmux-tui/crates/cmux-tui/src/cli/ext/cold_model/weather/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/dev/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/command/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/command/dist/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/command/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/common/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/newtab/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/newtab/dist/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/newtab/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/pane/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/pane/dist/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/pane/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/section/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/section/dist/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/section/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/session-info/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/session-info/dist/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/session-info/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/widget/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/widget/dist/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/widget/src/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/pack/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/theme_file/*",
+  "cmux-tui/crates/cmux-tui-customize-cli/src/wallpaper/*",
+  "schemas/type-scale/scene-type.json",
+  "webviews/src/apps/scene/fixtures/design-check-scenes.json",
+  "skills/cmux-extension-author/*",
+  "skills/cmux-extension-author/recipes/*",
+  "skills/cmux-extension-author/prompts/*",
+  "examples/extensions/web-pane/*",
+  "examples/extensions/web-pane/src/*",
+  "examples/extensions/web-pane/dist/*",
+  "cmux-tui/crates/cmux-extension-sdk/*",
+  "cmux-tui/crates/cmux-extension-sdk/typescript/*",
+  "cmux-tui/crates/cmux-extension-sdk/typescript/src/*",
+  "cmux-tui/crates/cmux-app-host/tools/pack.ts",
+  "cmux-tui/crates/cmux-app-host/schema/v2/events.json",
   "cmux-tui/crates/cmux-tui-link-sync/*",
   "cmux-tui/crates/cmux-tui-link-sync/src/*",
   "cmux-tui/crates/cmux-tui-link-sync/src/seed/*",
@@ -132,6 +194,9 @@ run_crate_lib_tests() {
 run_crate_lib_tests cmux-tui-git
 if [ -f crates/cmux-tui-hosts/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-hosts
+fi
+if [ -f crates/cmux-tui-customize-cli/Cargo.toml ]; then
+  run_crate_lib_tests cmux-tui-customize-cli
 fi
 if [ -f crates/cmux-tui-link-sync/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-link-sync

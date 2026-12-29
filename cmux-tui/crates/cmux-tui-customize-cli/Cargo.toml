@@ -1,0 +1,52 @@
+[package]
+name = "cmux-tui-customize-cli"
+autotests = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Extensions, customization, community packs, themes, wallpaper, pack, and agent-config CLIs extracted from cmux-tui"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64.workspace = true
+cmux-action-catalog.workspace = true
+cmux-agent-customize.workspace = true
+cmux-app-host = { workspace = true, features = ["engine"] }
+cmux-app-manifest.workspace = true
+cmux-cloud-start-core.workspace = true
+cmux-config.workspace = true
+cmux-customize.workspace = true
+cmux-customize-recipes.workspace = true
+cmux-egress.workspace = true
+cmux-embed.workspace = true
+cmux-json.workspace = true
+cmux-process.workspace = true
+cmux-theme-pack.workspace = true
+cmux-theme-tokens.workspace = true
+cmux-tui-platform.workspace = true
+cmux-tui-util = { path = "../cmux-tui-util", default-features = false }
+cmux-unix-socket.workspace = true
+flate2.workspace = true
+libc.workspace = true
+notify.workspace = true
+plist = { version = "1.10", default-features = false }
+png.workspace = true
+regex.workspace = true
+rustls.workspace = true
+reqwest = { workspace = true, features = ["stream", "form"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+tar.workspace = true
+tempfile = "3"
+tokio.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+cmux-egress = { path = "../cmux-egress", default-features = false, features = ["capture"] }
+cmux-tui-platform = { workspace = true, features = ["test-support"] }
+cmux-unix-socket = { workspace = true, features = ["test-support"] }

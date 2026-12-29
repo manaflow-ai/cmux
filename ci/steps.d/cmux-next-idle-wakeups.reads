@@ -439,6 +439,8 @@ cmux-tui/crates/cmux-tui-cdp/src/**
 cmux-tui/crates/cmux-tui-cloud-conversations/Cargo.toml
 cmux-tui/crates/cmux-tui-cloud-conversations/src/**
 cmux-tui/crates/cmux-tui-core/**
+cmux-tui/crates/cmux-tui-customize-cli/Cargo.toml
+cmux-tui/crates/cmux-tui-customize-cli/src/**
 cmux-tui/crates/cmux-tui-git/Cargo.toml
 cmux-tui/crates/cmux-tui-git/src/**
 cmux-tui/crates/cmux-tui-hooks/**
@@ -564,7 +566,6 @@ docs/mdm/com.manaflow.cmux.json
 docs/mdm/com.manaflow.cmux.plist
 docs/mdm/managed-preferences.md
 docs/remote-agents-and-cloud.md
-examples/extensions/web-pane/**
 examples/looks/bottom-deck/cmux-setup.json
 examples/looks/claude-code/notification-levels/cmux-setup.json
 examples/looks/hairline/agent-pane/theme.css
@@ -656,7 +657,21 @@ skills/cmux-customization/templates/clock-weather/cmux-app.json
 skills/cmux-customization/templates/clock-weather/main.js
 skills/cmux-customization/templates/my-prs/cmux-app.json
 skills/cmux-customization/templates/my-prs/main.js
-skills/cmux-extension-author/**
+skills/cmux-extension-author/prompts/add-animation.md
+skills/cmux-extension-author/prompts/clone-app-flow.md
+skills/cmux-extension-author/prompts/composer-slash-command.md
+skills/cmux-extension-author/prompts/new-tab-page.md
+skills/cmux-extension-author/prompts/palette-command.md
+skills/cmux-extension-author/prompts/sidebar-show.md
+skills/cmux-extension-author/recipes/command.md
+skills/cmux-extension-author/recipes/composer-command.md
+skills/cmux-extension-author/recipes/composer-mention.md
+skills/cmux-extension-author/recipes/live-section.md
+skills/cmux-extension-author/recipes/newtab.md
+skills/cmux-extension-author/recipes/pane.md
+skills/cmux-extension-author/recipes/section.md
+skills/cmux-extension-author/recipes/session-info.md
+skills/cmux-extension-author/recipes/widget.md
 skills/cmux-native-pane/SKILL.md
 skills/cmux/SKILL.md
 tests/fixtures/classic-to-next/session-groups.json
@@ -667,7 +682,6 @@ webviews/src/agent-session/acpmux/rows/parity/parity.changes.jsonl
 webviews/src/agent-session/acpmux/rows/parity/r1-reply-1.changes.jsonl
 webviews/src/agent-session/acpmux/rows/parity/r1-reply-2.changes.jsonl
 webviews/src/agent-session/acpmux/rows/parity/seed-turn.changes.jsonl
-webviews/src/apps/scene/extTemplateScenes.json
 webviews/src/apps/scene/fixtures/design-check-scenes.json
 webviews/test/fixtures/adopted-codex-turn.events.json
 webviews/test/fixtures/picker-parity/**

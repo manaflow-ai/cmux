@@ -9,7 +9,7 @@ mod account_limit;
 #[cfg(unix)]
 mod action_hint;
 #[cfg(unix)]
-mod agent_config;
+pub(crate) use cmux_tui_customize_cli::agent_config;
 mod agent_input_hint;
 mod agent_message;
 #[cfg(unix)]
@@ -174,9 +174,9 @@ pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
 mod autocloud;
 #[cfg(unix)]
-mod community;
+pub(crate) use cmux_tui_customize_cli::community;
 #[cfg(unix)]
-mod customize;
+pub(crate) use cmux_tui_customize_cli::customize;
 #[cfg(unix)]
 mod debug_perf;
 #[cfg(unix)]
@@ -185,7 +185,7 @@ mod docs;
 mod egress_status;
 mod event_match;
 #[cfg(unix)]
-mod ext;
+pub(crate) use cmux_tui_customize_cli::ext;
 mod extra_help;
 mod federation;
 mod fix_command;
@@ -364,7 +364,7 @@ mod older_daemon;
 mod own_options;
 // `cmux pack`: theme packs (a whole look as one folder), swap, undo, redo, live edit.
 #[cfg(unix)]
-mod pack;
+pub(crate) use cmux_tui_customize_cli::pack;
 mod pane_context;
 #[cfg(unix)]
 mod pane_identify;
@@ -409,9 +409,7 @@ mod terminal_lifecycle;
 #[cfg(unix)]
 mod terminal_talk;
 #[cfg(unix)]
-mod theme_file;
-#[cfg(unix)]
-mod theme_scheme;
+pub(crate) use cmux_tui_customize_cli::theme_scheme;
 // `cmux tmux attach`: one tmux pane in this terminal through control mode (experiment).
 #[cfg(unix)]
 mod tmux_attach;
@@ -422,7 +420,7 @@ mod usage_insights;
 #[cfg(unix)]
 mod video;
 #[cfg(unix)]
-mod wallpaper;
+pub(crate) use cmux_tui_customize_cli::wallpaper;
 mod welcome;
 mod wire;
 #[cfg(unix)]
@@ -602,30 +600,12 @@ fn unknown_remote_action(args: &[String]) -> Option<i32> {
     ))
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum OutputMode {
-    #[default]
-    Human,
-    Json,
-    JsonLines,
-    Quiet,
-}
+pub(super) use cmux_tui_customize_cli::{GlobalArgs, OutputMode};
 
-#[derive(Clone, Debug, Default)]
-pub(super) struct GlobalArgs {
-    pub socket: Option<PathBuf>,
-    pub session: Option<String>,
-    pub machine: Option<String>,
-    /// The cmux app's control socket, for the scopes the app owns.
-    pub app_socket: Option<PathBuf>,
-    /// A GUI chat's daemon socket, read from its selected app and pinned for this call.
-    pub paired_daemon_socket: Option<PathBuf>,
-    /// `--idempotency-key`: the key a failed mutation printed, reused so a
-    /// retry cannot apply the change twice.
-    pub idempotency_key: Option<String>,
-    /// `--all-sessions`: a list runs on every local session (cli/federation.rs).
-    pub all_sessions: bool,
-    pub output: OutputMode,
+mod customize_host;
+
+pub(crate) fn install_customize_hooks() {
+    customize_host::install();
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -946,6 +926,7 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
 }
 
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
+    install_customize_hooks();
     if let Ok((_, command)) = parse_globals(args) {
         vm_words::activate_for(&command);
         match command::hook_emit_budget(&command) {

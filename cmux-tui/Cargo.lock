@@ -4187,6 +4187,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-tui-customize-cli"
+version = "2.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "cmux-action-catalog",
+ "cmux-agent-customize",
+ "cmux-app-host",
+ "cmux-app-manifest",
+ "cmux-cloud-start-core",
+ "cmux-config",
+ "cmux-customize",
+ "cmux-customize-recipes",
+ "cmux-egress",
+ "cmux-embed",
+ "cmux-json",
+ "cmux-process",
+ "cmux-theme-pack",
+ "cmux-theme-tokens",
+ "cmux-tui-platform",
+ "cmux-tui-util",
+ "cmux-unix-socket",
+ "flate2",
+ "libc",
+ "notify",
+ "plist",
+ "png",
+ "regex",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "cmux-tui-git"
 version = "0.1.0"
 dependencies = [
@@ -4404,6 +4443,7 @@ dependencies = [
  "cmux-theme-tokens",
  "cmux-tui-cdp",
  "cmux-tui-core",
+ "cmux-tui-customize-cli",
  "cmux-tui-hooks",
  "cmux-tui-link-sync",
  "cmux-tui-machine-agent-protocol",

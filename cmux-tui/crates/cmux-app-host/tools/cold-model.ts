@@ -27,7 +27,7 @@ import { pack } from "./pack.ts"
 
 const root = join(import.meta.dir, "../../../..")
 const page = join(root, "skills/cmux-customization/references/extension-design.md")
-const template = join(root, "cmux-tui/crates/cmux-tui/src/cli/ext/templates/widget")
+const template = join(root, "cmux-tui/crates/cmux-tui-customize-cli/src/ext/templates/widget")
 const sdk = join(root, "cmux-tui/crates/cmux-extension-sdk/typescript/src/index.ts")
 const SIZES = ["small", "medium"] as const
 /** The clock every scene is drawn at: 2026-11-16 09:41 local time. */
