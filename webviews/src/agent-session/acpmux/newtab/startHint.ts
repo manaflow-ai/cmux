@@ -13,7 +13,9 @@ export type StartState = { newSession: boolean; projectDraft?: string; chooseFol
 /// handshake decides, as before.
 export function startFromContext(start: NewTabStart | undefined): StartState | undefined {
   if (!start) return undefined;
-  return { newSession: true, ...(start.cwd ? { projectDraft: start.cwd } : {}), chooseFolder: start.chooseFolder };
+  return start.cwd
+    ? { newSession: true, projectDraft: start.cwd, chooseFolder: start.chooseFolder }
+    : { newSession: true, chooseFolder: start.chooseFolder };
 }
 
 /// The project folder after the handshake's start folder (`answered`) for a new chat: the store's

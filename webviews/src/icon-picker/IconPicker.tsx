@@ -429,11 +429,19 @@ function CategoryMenu({
   onChoose: (id: string) => void;
 }) {
   const { t } = strings;
-  const top = categories.filter((option) => option.kind === "all" || option.kind === "recent");
-  const emoji = categories.filter((option) => option.kind === "emoji");
-  const symbols = categories.filter((option) => option.kind === "symbols");
-  const symbolCategories = categories.filter((option) => option.kind === "symbol");
-  const count = (option: CategoryOption) => intl.NumberFormat(strings.language).format(option.count);
+  const top: CategoryOption[] = [];
+  const emoji: CategoryOption[] = [];
+  const symbols: CategoryOption[] = [];
+  const symbolCategories: CategoryOption[] = [];
+  for (let i = 0; i < categories.length; i += 1) {
+    const option = categories[i]!;
+    if (option.kind === "all" || option.kind === "recent") top.push(option);
+    else if (option.kind === "emoji") emoji.push(option);
+    else if (option.kind === "symbols") symbols.push(option);
+    else if (option.kind === "symbol") symbolCategories.push(option);
+  }
+  const numberFormat = intl.NumberFormat(strings.language);
+  const count = (option: CategoryOption) => numberFormat.format(option.count);
   const item = (option: CategoryOption) => (
     <MenuRadioItem key={option.id} value={option.id} trailing={count(option)}>
       {option.glyph ? (
@@ -483,13 +491,25 @@ function ChevronIcon({ direction }: { direction: "left" | "down" }) {
   );
 }
 
+const GRID_DOT_COORDS: readonly (readonly [number, number])[] = [
+  [5.5, 5.5],
+  [8, 5.5],
+  [10.5, 5.5],
+  [5.5, 8],
+  [8, 8],
+  [10.5, 8],
+  [5.5, 10.5],
+  [8, 10.5],
+  [10.5, 10.5],
+];
+
 function GridIcon() {
   return (
     <svg className="icon-grid-glyph" viewBox="0 0 16 16" aria-hidden>
       <rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      {[5.5, 8, 10.5].flatMap((y) =>
-        [5.5, 8, 10.5].map((x) => <circle key={`${x}:${y}`} cx={x} cy={y} r="0.85" fill="currentColor" />),
-      )}
+      {GRID_DOT_COORDS.map(([x, y]) => (
+        <circle key={`${x}:${y}`} cx={x} cy={y} r="0.85" fill="currentColor" />
+      ))}
     </svg>
   );
 }

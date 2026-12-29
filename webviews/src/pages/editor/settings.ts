@@ -225,34 +225,50 @@ const enabled = (value: unknown): boolean | undefined =>
  * `autoSave`, `autoSaveDelay`, `largeFileThreshold`, `accessibilitySupport`, `toolbar`, `statusBar`,
  * `vimMode`, `keybindings`, `languages.<id>`.
  */
+const LANGUAGE_ID_RE = /^[a-z0-9][a-z0-9+#._-]{0,63}$/i;
+const FONT_WEIGHT_OPTIONS = ["normal", "bold", "100", "200", "300", "400", "500", "600", "700", "800", "900"] as const;
+const LINE_NUMBERS_OPTIONS = ["on", "off", "relative", "interval"] as const;
+const RENDER_WHITESPACE_OPTIONS = ["none", "boundary", "selection", "trailing", "all"] as const;
+const CURSOR_STYLE_OPTIONS = ["line", "block", "underline", "line-thin", "block-outline", "underline-thin"] as const;
+const CURSOR_BLINKING_OPTIONS = ["blink", "smooth", "phase", "expand", "solid"] as const;
+const RENDER_LINE_HIGHLIGHT_OPTIONS = ["none", "gutter", "line", "all"] as const;
+const MATCH_BRACKETS_OPTIONS = ["always", "near", "never"] as const;
+const CARET_ANIMATION_OPTIONS = ["off", "explicit", "on"] as const;
+const MULTI_CURSOR_OPTIONS = ["alt", "ctrlCmd"] as const;
+const ACCEPT_SUGGESTION_OPTIONS = ["on", "smart", "off"] as const;
+const FIND_SEED_OPTIONS = ["always", "selection", "never"] as const;
+const AUTO_SAVE_OPTIONS = ["off", "afterDelay"] as const;
+const ACCESSIBILITY_OPTIONS = ["auto", "on", "off"] as const;
+
+function hasQuickSuggestionOn(value: Record<string, unknown>): boolean {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const entry = value[key];
+    if (entry === true || entry === "on") return true;
+  }
+  return false;
+}
+
 export function resolveEditorSettings(section: unknown): EditorSettings {
   const root = object(section);
   const base = override(root);
   const languages: Record<string, LanguageOverride> = {};
-  for (const [id, value] of Object.entries(object(root.languages))) {
-    if (/^[a-z0-9][a-z0-9+#._-]{0,63}$/i.test(id)) languages[id.toLowerCase()] = override(value);
+  const rawLanguages = object(root.languages);
+  for (const id in rawLanguages) {
+    if (Object.hasOwn(rawLanguages, id) && LANGUAGE_ID_RE.test(id)) {
+      languages[id.toLowerCase()] = override(rawLanguages[id]);
+    }
   }
   const d = EDITOR_DEFAULTS;
   const closing = root.autoClosingBrackets;
+  const guides = object(root.guides);
   return {
     fontFamily: fontFamilyValue(root.fontFamily) ?? d.fontFamily,
     fontSize: num(root.fontSize, 6, 72) ?? d.fontSize,
     fontWeight:
       typeof root.fontWeight === "number" && int(root.fontWeight, 100, 900) !== undefined
         ? String(root.fontWeight)
-        : (oneOf(root.fontWeight, [
-            "normal",
-            "bold",
-            "100",
-            "200",
-            "300",
-            "400",
-            "500",
-            "600",
-            "700",
-            "800",
-            "900",
-          ] as const) ?? d.fontWeight),
+        : (oneOf(root.fontWeight, FONT_WEIGHT_OPTIONS) ?? d.fontWeight),
     fontLigatures: bool(root.fontLigatures) ?? d.fontLigatures,
     lineHeight: num(root.lineHeight, 0, 150) ?? d.lineHeight,
     tabSize: base.tabSize ?? d.tabSize,
@@ -261,27 +277,16 @@ export function resolveEditorSettings(section: unknown): EditorSettings {
     wordWrap: base.wordWrap ?? d.wordWrap,
     wordWrapColumn: int(root.wordWrapColumn, 10, 1000) ?? d.wordWrapColumn,
     minimap: enabled(root.minimap) ?? d.minimap,
-    lineNumbers: oneOf(root.lineNumbers, ["on", "off", "relative", "interval"] as const) ?? d.lineNumbers,
+    lineNumbers: oneOf(root.lineNumbers, LINE_NUMBERS_OPTIONS) ?? d.lineNumbers,
     rulers: base.rulers ?? d.rulers,
-    renderWhitespace:
-      oneOf(root.renderWhitespace, ["none", "boundary", "selection", "trailing", "all"] as const) ?? d.renderWhitespace,
-    cursorStyle:
-      oneOf(root.cursorStyle, [
-        "line",
-        "block",
-        "underline",
-        "line-thin",
-        "block-outline",
-        "underline-thin",
-      ] as const) ?? d.cursorStyle,
-    cursorBlinking:
-      oneOf(root.cursorBlinking, ["blink", "smooth", "phase", "expand", "solid"] as const) ?? d.cursorBlinking,
+    renderWhitespace: oneOf(root.renderWhitespace, RENDER_WHITESPACE_OPTIONS) ?? d.renderWhitespace,
+    cursorStyle: oneOf(root.cursorStyle, CURSOR_STYLE_OPTIONS) ?? d.cursorStyle,
+    cursorBlinking: oneOf(root.cursorBlinking, CURSOR_BLINKING_OPTIONS) ?? d.cursorBlinking,
     smoothScrolling: bool(root.smoothScrolling) ?? d.smoothScrolling,
     bracketPairColorization: enabled(root.bracketPairColorization) ?? d.bracketPairColorization,
     stickyScroll: enabled(root.stickyScroll) ?? d.stickyScroll,
     folding: bool(root.folding) ?? d.folding,
-    renderLineHighlight:
-      oneOf(root.renderLineHighlight, ["none", "gutter", "line", "all"] as const) ?? d.renderLineHighlight,
+    renderLineHighlight: oneOf(root.renderLineHighlight, RENDER_LINE_HIGHLIGHT_OPTIONS) ?? d.renderLineHighlight,
     scrollBeyondLastLine: bool(root.scrollBeyondLastLine) ?? d.scrollBeyondLastLine,
     autoClosingBrackets:
       bool(closing) ?? (typeof closing === "string" ? closing !== "never" : undefined) ?? d.autoClosingBrackets,
@@ -292,14 +297,14 @@ export function resolveEditorSettings(section: unknown): EditorSettings {
       bool(closing) ??
       (typeof closing === "string" ? closing !== "never" : undefined) ??
       d.autoClosingQuotes,
-    indentGuides: bool(object(root.guides).indentation) ?? d.indentGuides,
-    bracketPairGuides: bool(object(root.guides).bracketPairs) ?? d.bracketPairGuides,
+    indentGuides: bool(guides.indentation) ?? d.indentGuides,
+    bracketPairGuides: bool(guides.bracketPairs) ?? d.bracketPairGuides,
     letterSpacing: num(root.letterSpacing, -5, 20) ?? d.letterSpacing,
     renderControlCharacters: bool(root.renderControlCharacters) ?? d.renderControlCharacters,
-    matchBrackets: oneOf(root.matchBrackets, ["always", "near", "never"] as const) ?? d.matchBrackets,
+    matchBrackets: oneOf(root.matchBrackets, MATCH_BRACKETS_OPTIONS) ?? d.matchBrackets,
     mouseWheelZoom: bool(root.mouseWheelZoom) ?? d.mouseWheelZoom,
     cursorSmoothCaretAnimation:
-      oneOf(root.cursorSmoothCaretAnimation, ["off", "explicit", "on"] as const) ??
+      oneOf(root.cursorSmoothCaretAnimation, CARET_ANIMATION_OPTIONS) ??
       (bool(root.cursorSmoothCaretAnimation) === undefined
         ? undefined
         : root.cursorSmoothCaretAnimation
@@ -307,15 +312,13 @@ export function resolveEditorSettings(section: unknown): EditorSettings {
           : "off") ??
       d.cursorSmoothCaretAnimation,
     cursorSurroundingLines: int(root.cursorSurroundingLines, 0, 50) ?? d.cursorSurroundingLines,
-    multiCursorModifier: oneOf(root.multiCursorModifier, ["alt", "ctrlCmd"] as const) ?? d.multiCursorModifier,
+    multiCursorModifier: oneOf(root.multiCursorModifier, MULTI_CURSOR_OPTIONS) ?? d.multiCursorModifier,
     linkedEditing: bool(root.linkedEditing) ?? d.linkedEditing,
     // VS Code also takes `{other, comments, strings}`: on when any is on.
     quickSuggestions:
       bool(root.quickSuggestions) ??
       (root.quickSuggestions && typeof root.quickSuggestions === "object"
-        ? Object.values(root.quickSuggestions as Record<string, unknown>).some(
-            (value) => value === true || value === "on",
-          )
+        ? hasQuickSuggestionOn(root.quickSuggestions as Record<string, unknown>)
         : undefined) ??
       d.quickSuggestions,
     // VS Code's values are "off", "currentDocument", "matchingDocuments", "allDocuments".
@@ -324,18 +327,17 @@ export function resolveEditorSettings(section: unknown): EditorSettings {
       (typeof root.wordBasedSuggestions === "string" ? root.wordBasedSuggestions !== "off" : undefined) ??
       d.wordBasedSuggestions,
     acceptSuggestionOnEnter:
-      oneOf(root.acceptSuggestionOnEnter, ["on", "smart", "off"] as const) ?? d.acceptSuggestionOnEnter,
+      oneOf(root.acceptSuggestionOnEnter, ACCEPT_SUGGESTION_OPTIONS) ?? d.acceptSuggestionOnEnter,
     emptySelectionClipboard: bool(root.emptySelectionClipboard) ?? d.emptySelectionClipboard,
-    findSeed:
-      oneOf(object(root.find).seedSearchStringFromSelection, ["always", "selection", "never"] as const) ?? d.findSeed,
+    findSeed: oneOf(object(root.find).seedSearchStringFromSelection, FIND_SEED_OPTIONS) ?? d.findSeed,
     trimTrailingWhitespace: bool(root.trimTrailingWhitespace) ?? d.trimTrailingWhitespace,
     insertFinalNewline: bool(root.insertFinalNewline) ?? d.insertFinalNewline,
     keybindings: keybindingEntries(root.keybindings),
     formatOnSave: base.formatOnSave ?? d.formatOnSave,
-    autoSave: oneOf(root.autoSave, ["off", "afterDelay"] as const) ?? d.autoSave,
+    autoSave: oneOf(root.autoSave, AUTO_SAVE_OPTIONS) ?? d.autoSave,
     autoSaveDelay: int(root.autoSaveDelay, 100, 60_000) ?? d.autoSaveDelay,
     largeFileThreshold: int(root.largeFileThreshold, 0, 2 ** 31) ?? d.largeFileThreshold,
-    accessibilitySupport: oneOf(root.accessibilitySupport, ["auto", "on", "off"] as const) ?? d.accessibilitySupport,
+    accessibilitySupport: oneOf(root.accessibilitySupport, ACCESSIBILITY_OPTIONS) ?? d.accessibilitySupport,
     toolbar: bool(root.toolbar) ?? d.toolbar,
     statusBar: bool(root.statusBar) ?? d.statusBar,
     vimMode: bool(root.vimMode) ?? d.vimMode,
@@ -347,13 +349,19 @@ export function resolveEditorSettings(section: unknown): EditorSettings {
 export function settingsForLanguage(settings: EditorSettings, language: string, section?: unknown): EditorSettings {
   const id = language.toLowerCase();
   // A language default applies only where the user did not set the key at the top level.
+  const builtIn = LANGUAGE_DEFAULTS[id];
+  const langOverride = settings.languages[id];
+  if (!builtIn && !langOverride) return settings;
   const top = object(section);
-  const builtIn = LANGUAGE_DEFAULTS[id] ?? {};
   const fromBuiltIn: LanguageOverride = {};
-  for (const [key, value] of Object.entries(builtIn) as Array<[keyof LanguageOverride, never]>) {
-    if (top[key] === undefined) (fromBuiltIn as Record<string, unknown>)[key] = value;
+  if (builtIn) {
+    for (const key in builtIn) {
+      if (Object.hasOwn(builtIn, key) && top[key] === undefined) {
+        (fromBuiltIn as Record<string, unknown>)[key] = (builtIn as Record<string, unknown>)[key];
+      }
+    }
   }
-  return { ...settings, ...fromBuiltIn, ...settings.languages[id] };
+  return { ...settings, ...fromBuiltIn, ...langOverride };
 }
 
 /** Whether a file is large enough that the editor turns its costly features off. */

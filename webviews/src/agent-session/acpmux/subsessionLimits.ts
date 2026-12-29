@@ -8,13 +8,18 @@ import type { StartedSession } from "./started/startedSessions";
 /// The range acpmux takes for `maxRunning`.
 export const MAX_RUNNING = { min: 1, max: 1000 } as const;
 
-const SOURCES: ReadonlySet<string> = new Set<SubsessionLimitSource>([
-  "session",
-  "inherited",
-  "workspace",
-  "settings",
-  "default",
-]);
+function asLimitSource(value: unknown): SubsessionLimitSource | undefined {
+  switch (value) {
+    case "session":
+    case "inherited":
+    case "workspace":
+    case "settings":
+    case "default":
+      return value;
+    default:
+      return undefined;
+  }
+}
 
 const count = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
@@ -29,15 +34,21 @@ export function subsessionLimits(value: unknown): SubsessionLimits | undefined {
   const limits = value as Record<string, unknown>;
   const max = count(limits.maxRunning);
   if (max === undefined || max < MAX_RUNNING.min) return undefined;
-  const rawSource = limits.maxRunningSource;
-  const source =
-    typeof rawSource === "string" && SOURCES.has(rawSource) ? (rawSource as SubsessionLimitSource) : undefined;
-  const running = count(limits.running);
-  const queued = count(limits.queued);
-  const out: SubsessionLimits = { maxRunning: Math.min(MAX_RUNNING.max, max) };
-  if (source) out.maxRunningSource = source;
-  if (running !== undefined) out.running = running;
-  if (queued !== undefined) out.queued = queued;
+  const out: SubsessionLimits = {
+    maxRunning: max > MAX_RUNNING.max ? MAX_RUNNING.max : max,
+  };
+  if (limits.maxRunningSource !== undefined) {
+    const source = asLimitSource(limits.maxRunningSource);
+    if (source !== undefined) out.maxRunningSource = source;
+  }
+  if (limits.running !== undefined) {
+    const running = count(limits.running);
+    if (running !== undefined) out.running = running;
+  }
+  if (limits.queued !== undefined) {
+    const queued = count(limits.queued);
+    if (queued !== undefined) out.queued = queued;
+  }
   return out;
 }
 
@@ -48,10 +59,12 @@ export function slotCounts(
   limits: SubsessionLimits,
   sessions: readonly StartedSession[],
 ): { running: number; queued: number } {
-  if (sessions.length === 0) return { running: limits.running ?? 0, queued: limits.queued ?? 0 };
+  const len = sessions.length;
+  if (len === 0) return { running: limits.running ?? 0, queued: limits.queued ?? 0 };
   let running = 0;
   let queued = 0;
-  for (const child of sessions) {
+  for (let i = 0; i < len; i += 1) {
+    const child = sessions[i]!;
     if (child.waitsForSlot) queued += 1;
     else if (child.state === "running" || child.state === "waiting") running += 1;
   }

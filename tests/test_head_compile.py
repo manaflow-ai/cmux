@@ -628,8 +628,8 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         head_check = head_check[:head_check.index("\nfi\n") + 1]
         self.assertIn("first_rc=1", head_check)
         self.assertIn("  finish\n", head_check)
-        self.assertIn('step "every Cargo.lock matches its manifests"', head_check)
-        self.assertIn('step "cargo check --workspace --all-targets --locked (cmux-tui)"', head_check)
+        self.assertIn('"every Cargo.lock matches its manifests"', head_check)
+        self.assertIn('"cargo check --workspace --all-targets --locked (cmux-tui)"', head_check)
         self.assertIn("/^feat-parity-check: RED /", reader)
         self.assertIn("/^stale: ([^ ]*\\/)?Cargo\\.lock: does not match its manifests/", reader)
         # A lock-only red outside HEAD_COMPILE_LOCKS passes only when every other row of finish's summary passed.

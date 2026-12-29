@@ -34,7 +34,7 @@ export function CloudSetupSteps({ current, look = "rail" }: { current: CloudSetu
             <span className="acpmux-cloud-steps__mark" aria-hidden>
               {state === "done" ? <Check size={12} /> : index + 1}
             </span>
-            <span className="acpmux-cloud-steps__label" {...(state === "current" ? { "aria-current": "step" } : {})}>
+            <span className="acpmux-cloud-steps__label" aria-current={state === "current" ? "step" : undefined}>
               {t(LABELS[id])}
             </span>
           </li>
