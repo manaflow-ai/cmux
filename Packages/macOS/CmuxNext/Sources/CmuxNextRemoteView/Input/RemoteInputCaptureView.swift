@@ -16,14 +16,15 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
     /// A mouse button went down on the surface (before it is sent).
     var onMouseDown: (() -> Void)?
     var controlMode = false {
-        didSet { updateActive() }
+        didSet { if controlMode != oldValue { updateActive() } }
     }
     /// False: clicks and scrolls pass through to what is under the surface
     /// (a state card over the picture), never to the host.
     var acceptsPointer = true
 
     private var isFirstResponder = false
-    private var markedText = NSAttributedString()
+    private static let emptyMarkedText = NSAttributedString()
+    private var markedText = emptyMarkedText
     /// The key event being interpreted by the input method.
     private var interpretingEvent: NSEvent?
     private var tracking: NSTrackingArea?
@@ -48,8 +49,10 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
     override func resignFirstResponder() -> Bool {
         isFirstResponder = false
         updateActive()
-        inputContext?.discardMarkedText()
-        markedText = NSAttributedString()
+        if markedText.length > 0 {
+            inputContext?.discardMarkedText()
+            markedText = Self.emptyMarkedText
+        }
         onFocusChange?(false)
         return true
     }
@@ -70,11 +73,9 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
         isFirstResponder = window?.firstResponder === self
         if let window {
             // A window that stops being key takes the keyboard with it: release held keys.
-            keyObservers = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification].map { name in
-                MainActorObservation(name, object: window) { [weak self] in
-                    self?.updateActive()
-                }
-            }
+            keyObservers.reserveCapacity(2)
+            keyObservers.append(MainActorObservation(NSWindow.didBecomeKeyNotification, object: window) { [weak self] in self?.updateActive() })
+            keyObservers.append(MainActorObservation(NSWindow.didResignKeyNotification, object: window) { [weak self] in self?.updateActive() })
         }
         updateActive()
     }
@@ -218,7 +219,7 @@ final class RemoteInputCaptureView: NSView, MouseButtonForwarding {
 extension RemoteInputCaptureView: @MainActor NSTextInputClient {
     func insertText(_ string: Any, replacementRange: NSRange) {
         let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
-        markedText = NSAttributedString()
+        if markedText.length > 0 { markedText = Self.emptyMarkedText }
         controller.commitText(text)
     }
 
@@ -231,7 +232,7 @@ extension RemoteInputCaptureView: @MainActor NSTextInputClient {
         markedText = (string as? NSAttributedString) ?? NSAttributedString(string: (string as? String) ?? "")
     }
 
-    func unmarkText() { markedText = NSAttributedString() }
+    func unmarkText() { if markedText.length > 0 { markedText = Self.emptyMarkedText } }
     func selectedRange() -> NSRange { NSRange(location: markedText.length, length: 0) }
     func markedRange() -> NSRange {
         markedText.length > 0 ? NSRange(location: 0, length: markedText.length) : NSRange(location: NSNotFound, length: 0)

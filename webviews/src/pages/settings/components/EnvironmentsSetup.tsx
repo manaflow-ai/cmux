@@ -323,7 +323,7 @@ function createPendingEnvironmentStore(client: EnvironmentClient): { editor: Env
         const active = pending;
         const created = await client.create!({ name: active.name, setup_script: null });
         const fullPatch = active.repo && patch.repo === undefined ? { ...patch, repo: active.repo } : patch;
-        const updated = Object.keys(fullPatch).length > 0 ? await client.update(created.id, fullPatch) : created;
+        const updated = hasOwnKeys(fullPatch) ? await client.update(created.id, fullPatch) : created;
         onCreated?.(updated);
         return updated;
       }
@@ -557,8 +557,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
   }, [editor, editorState.open, editorState.saving, fresh, shownId, subpageOpen]);
 
   const { draft, original } = editorState;
-  const patchKeys = draft && original ? Object.keys(environmentPatch(original, draft)) : [];
-  const changed = patchKeys.length > 0;
+  const changed = Boolean(draft && original && hasOwnKeys(environmentPatch(original, draft)));
 
   // Scroll to a targeted section (e.g. Cloud options > Environment variables / Setup script / Network secrets) once loaded.
   const sectionRootRef = useRef<HTMLElement>(null);
@@ -2368,4 +2367,11 @@ function DirectoryEnvironmentValues({
       </div>
     </>
   );
+}
+
+function hasOwnKeys(obj: object): boolean {
+  for (const key in obj) {
+    if (Object.hasOwn(obj, key)) return true;
+  }
+  return false;
 }

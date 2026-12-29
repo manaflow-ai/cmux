@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBridge
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextSidebar
 

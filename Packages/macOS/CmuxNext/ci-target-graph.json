@@ -6,7 +6,6 @@
     "CmuxAgentCursor": "Packages/Shared/CmuxAgentCursor",
     "CmuxAgentCursorKit": "Packages/Shared/CmuxAgentCursorKit",
     "CmuxAgentQuestion": "Packages/Shared/CmuxAgentQuestion",
-    "CmuxAppAttest": "Packages/Shared/CmuxAppAttest",
     "CmuxAuthRuntime": "Packages/Shared/CmuxAuthRuntime",
     "CmuxChiefList": "Packages/Shared/CmuxChiefList",
     "CmuxEgress": "Packages/Shared/CmuxEgress",
@@ -55,8 +54,7 @@
       "targets": [
         "CmuxNextActions",
         "CmuxNextAgentPane",
-        "CmuxNextBrowser",
-        "CmuxNextBrowserImport",
+        "CmuxNextBrowserCore",
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -66,7 +64,6 @@
         "CmuxNextIcons",
         "CmuxNextPageContract",
         "CmuxNextPages",
-        "CmuxNextPopups",
         "CmuxNextProcessEnvironment",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -136,9 +133,7 @@
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
-      "packages": [
-        "CmuxAgentBrands"
-      ]
+      "packages": []
     },
     "CmuxNextAgentActivityTests": {
       "kind": "test",
@@ -193,8 +188,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextAgentIntegrations",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextPageContract",
-        "CmuxNextProcessEnvironment"
+        "CmuxNextPageContract"
       ],
       "packages": []
     },
@@ -280,7 +274,6 @@
         "CCmuxAppFFI",
         "CmuxNextActions",
         "CmuxNextAgentGit",
-        "CmuxNextAgentList",
         "CmuxNextAgentPanePlacement",
         "CmuxNextCloud",
         "CmuxNextCompat",
@@ -288,18 +281,15 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextDictation",
-        "CmuxNextErrorCapture",
         "CmuxNextIcons",
         "CmuxNextPageContract",
         "CmuxNextPages",
         "CmuxNextRemoteFetch",
-        "CmuxNextResources",
         "CmuxNextSettings",
         "CmuxNextWakeups",
         "CmuxNextWindowRules"
       ],
       "packages": [
-        "CmuxAppAttest",
         "CmuxEgress",
         "CmuxPagePushBound"
       ]
@@ -411,6 +401,7 @@
         "CmuxNextAgentCursorVisibility",
         "CmuxNextAgentIntegrations",
         "CmuxNextAgentLanes",
+        "CmuxNextAgentList",
         "CmuxNextAgentPane",
         "CmuxNextAgentPermissions",
         "CmuxNextAgentUpdates",
@@ -534,11 +525,9 @@
         "CmuxAgentBrands",
         "CmuxAgentCursor",
         "CmuxAgentQuestion",
-        "CmuxAppAttest",
         "CmuxEgress",
         "CmuxHomeCore",
-        "CmuxHomeRender",
-        "CmuxVisibleRows"
+        "CmuxHomeRender"
       ]
     },
     "CmuxNextAppCore": {
@@ -573,10 +562,10 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextAppHealth",
       "targets": [
+        "CCmuxAppFFI",
         "CmuxNextCompat",
-        "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextPages",
+        "CmuxNextPageContract",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -603,8 +592,6 @@
         "CmuxNextAgentUpdates",
         "CmuxNextApp",
         "CmuxNextAppCore",
-        "CmuxNextAppHealth",
-        "CmuxNextAppTry",
         "CmuxNextApps",
         "CmuxNextBridge",
         "CmuxNextBrowserCore",
@@ -618,8 +605,6 @@
         "CmuxNextCloudUI",
         "CmuxNextCompat",
         "CmuxNextComputerUse",
-        "CmuxNextComputerUsePreview",
-        "CmuxNextCookieImport",
         "CmuxNextCrashReporting",
         "CmuxNextDaemon",
         "CmuxNextDaemonRecovery",
@@ -689,14 +674,11 @@
       ],
       "packages": [
         "CMUXAuthCore",
-        "CmuxAgentQuestion",
         "CmuxGhosttyKit",
         "CmuxHomeCore",
-        "CmuxHomeRender",
         "CmuxMessagesLab",
         "CmuxTheme",
         "CmuxUpdater",
-        "CmuxVNC",
         "CmuxVisibleRows"
       ],
       "reads": [
@@ -743,10 +725,7 @@
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
-      "packages": [
-        "CmuxHomeCore",
-        "CmuxHomeRender"
-      ]
+      "packages": []
     },
     "CmuxNextAppsTests": {
       "kind": "test",
@@ -767,9 +746,7 @@
         "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
       ],
-      "packages": [
-        "CmuxHomeRender"
-      ],
+      "packages": [],
       "reads": [
         "samples/apps/"
       ]
@@ -780,12 +757,10 @@
       "targets": [
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPageContract",
-        "CmuxNextWakeups",
-        "CmuxNextWindowRules"
+        "CmuxNextWakeups"
       ],
       "packages": []
     },
@@ -810,13 +785,10 @@
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextLayout",
-        "CmuxNextSettings",
         "CmuxNextSidebar",
         "CmuxNextTabs"
       ],
-      "packages": [
-        "CmuxAgentBrands"
-      ]
+      "packages": []
     },
     "CmuxNextBridgeTests": {
       "kind": "test",
@@ -889,18 +861,14 @@
         "CmuxNextCompat",
         "CmuxNextWakeups"
       ],
-      "packages": [
-        "CmuxEgress"
-      ]
+      "packages": []
     },
     "CmuxNextBrowserHistory": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserHistory",
       "targets": [
         "CmuxNextBrowserCore",
-        "CmuxNextCompat",
-        "CmuxNextDaemon",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -910,8 +878,7 @@
       "targets": [
         "CmuxNextBrowserAutomation",
         "CmuxNextBrowserCore",
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -933,8 +900,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport",
       "targets": [
         "CCmuxAppFFI",
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -951,7 +917,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserTabs",
       "targets": [
-        "CmuxNextActions",
         "CmuxNextBrowserCore",
         "CmuxNextCompat"
       ],
@@ -994,6 +959,7 @@
       "reads": [
         "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/",
         "Resources/Info.plist",
+        "Resources/en.lproj/",
         "scripts/cmux-next/cef-manifest.json",
         "scripts/cmux-next/safe-storage-keys.json",
         "webviews/test/fixtures/new-tab-intents.json"
@@ -1048,7 +1014,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextChiefViews",
       "targets": [
-        "CmuxNextActions",
         "CmuxNextAgentActivity",
         "CmuxNextCompat",
         "CmuxNextDaemon",
@@ -1131,8 +1096,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextChromiumWarmup",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -1157,8 +1121,7 @@
       ],
       "packages": [
         "CMUXAuthCore",
-        "CmuxAuthRuntime",
-        "CmuxEgress"
+        "CmuxAuthRuntime"
       ]
     },
     "CmuxNextCloudTests": {
@@ -1293,7 +1256,6 @@
         "CmuxNextActions",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextProcessEnvironment",
         "CmuxNextSettings",
         "CmuxNextSignposts",
         "CmuxNextWakeups"
@@ -1331,8 +1293,7 @@
         "CmuxNextActions",
         "CmuxNextBrowserImport",
         "CmuxNextCompat",
-        "CmuxNextDesign",
-        "CmuxNextWakeups"
+        "CmuxNextDesign"
       ],
       "packages": []
     },
@@ -1359,8 +1320,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextCrashReporting",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": [
         "CmuxSentryTelemetry"
@@ -1383,7 +1343,6 @@
       "targets": [
         "CCmuxAppFFI",
         "CmuxNextCompat",
-        "CmuxNextProcessEnvironment",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -1393,7 +1352,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonRecovery",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextWakeups"
       ],
@@ -1409,7 +1367,6 @@
         "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDaemon",
-        "CmuxNextFiles",
         "CmuxNextFirstPartyPages",
         "CmuxNextLayout",
         "CmuxNextTerminalFind",
@@ -1434,7 +1391,8 @@
         "CmuxNextDaemonService",
         "CmuxNextLayout",
         "CmuxNextWakeups",
-        "CmuxNextWakeupsTestSupport"
+        "CmuxNextWakeupsTestSupport",
+        "CmuxNextWindowRules"
       ],
       "packages": [
         "CmuxUpdater"
@@ -1572,8 +1530,7 @@
       "targets": [
         "CmuxNextAgentGit",
         "CmuxNextCompat",
-        "CmuxNextPageContract",
-        "CmuxNextWakeups"
+        "CmuxNextPageContract"
       ],
       "packages": []
     },
@@ -1600,8 +1557,8 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextErrorJournal",
       "targets": [
-        "CmuxNextErrorCapture",
-        "CmuxNextWakeups"
+        "CmuxNextCompat",
+        "CmuxNextErrorCapture"
       ],
       "packages": []
     },
@@ -1618,9 +1575,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFavicons",
       "targets": [
-        "CmuxNextBrowserCore",
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -1632,6 +1587,7 @@
         "CmuxNextAgentPane",
         "CmuxNextAppHealth",
         "CmuxNextAppTry",
+        "CmuxNextCompat",
         "CmuxNextControl",
         "CmuxNextDesign",
         "CmuxNextDevices",
@@ -1653,7 +1609,6 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFeedClient",
       "targets": [
         "CCmuxAppFFI",
-        "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDaemon",
         "CmuxNextWakeups"
@@ -1746,9 +1701,9 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextFloating",
       "targets": [
+        "CCmuxAppFFI",
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextHomeModel",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -1885,10 +1840,9 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHistoryDaemon",
       "targets": [
-        "CmuxNextBrowserCore",
+        "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextHistory",
-        "CmuxNextWakeups"
+        "CmuxNextHistory"
       ],
       "packages": []
     },
@@ -1899,8 +1853,7 @@
         "CmuxNextCompat",
         "CmuxNextDesignTokens",
         "CmuxNextHistory",
-        "CmuxNextPageContract",
-        "CmuxNextWakeups"
+        "CmuxNextPageContract"
       ],
       "packages": []
     },
@@ -1947,6 +1900,7 @@
         "CmuxNextDesign",
         "CmuxNextHome",
         "CmuxNextHomeModel",
+        "CmuxNextHostedChief",
         "CmuxNextIcons",
         "CmuxNextPageContract",
         "CmuxNextWakeups",
@@ -1970,6 +1924,7 @@
         "CmuxNextHome",
         "CmuxNextHomeEngine",
         "CmuxNextHomeModel",
+        "CmuxNextHostedChief",
         "CmuxNextSettings",
         "CmuxNextTestSupport",
         "CmuxNextWakeupsTestSupport"
@@ -2070,8 +2025,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHostPressureUI",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextHostPressure",
-        "CmuxNextHostPressureTunables"
+        "CmuxNextHostPressure"
       ],
       "packages": []
     },
@@ -2079,11 +2033,10 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief",
       "targets": [
+        "CCmuxAppFFI",
         "CmuxNextActions",
-        "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextHomeEngine",
         "CmuxNextRemote"
       ],
       "packages": [
@@ -2108,9 +2061,8 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextImportSuggestions",
-        "CmuxNextProcessEnvironment",
-        "CmuxNextSettings",
-        "CmuxNextWakeups"
+        "CmuxNextPageContract",
+        "CmuxNextProcessEnvironment"
       ],
       "packages": []
     },
@@ -2152,8 +2104,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextKeepAwake",
       "targets": [
         "CCmuxAppFFI",
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -2171,8 +2122,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextKeys",
       "targets": [
         "CmuxNextCompat",
-        "CmuxNextPageContract",
-        "CmuxNextWakeups"
+        "CmuxNextPageContract"
       ],
       "packages": []
     },
@@ -2235,9 +2185,7 @@
     "CmuxNextLiveCode": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextLiveCode",
-      "targets": [
-        "CmuxNextCompat"
-      ],
+      "targets": [],
       "packages": [
         "CmuxLiveCode"
       ]
@@ -2249,7 +2197,6 @@
         "CCmuxAppFFI",
         "CmuxNextActions",
         "CmuxNextAgentActivity",
-        "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextComputerUse",
         "CmuxNextControl",
@@ -2257,7 +2204,6 @@
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
         "CmuxNextDevices",
-        "CmuxNextPhone",
         "CmuxNextRemoteView",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -2319,12 +2265,11 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost",
       "targets": [
-        "CmuxNextAgentPane",
         "CmuxNextBrowserCore",
         "CmuxNextCloud",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextKeepAwake",
         "CmuxNextMobile",
         "CmuxNextPageContract",
@@ -2377,6 +2322,7 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextIcons",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -2402,7 +2348,6 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextNowPlaying",
       "targets": [
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextWakeups"
       ],
@@ -2420,7 +2365,6 @@
         "CmuxNextDaemon",
         "CmuxNextDesign",
         "CmuxNextIcons",
-        "CmuxNextImportSuggestions",
         "CmuxNextPageContract",
         "CmuxNextPages",
         "CmuxNextSettings",
@@ -2465,7 +2409,6 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextErrorCapture",
-        "CmuxNextFirstPartyPages",
         "CmuxNextPageContract",
         "CmuxNextSettings",
         "CmuxNextWakeups"
@@ -2612,6 +2555,7 @@
         "CmuxNextBrowser",
         "CmuxNextCompat",
         "CmuxNextDesign",
+        "CmuxNextPageContract",
         "CmuxNextWakeups"
       ],
       "packages": []
@@ -2656,9 +2600,7 @@
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextMobile",
-        "CmuxNextRemoteView",
-        "CmuxNextWakeups"
+        "CmuxNextRemoteView"
       ],
       "packages": []
     },
@@ -2695,7 +2637,6 @@
         "CmuxNextDesign",
         "CmuxNextDevices",
         "CmuxNextRemoteLayer",
-        "CmuxNextScreenshots",
         "CmuxNextSettings",
         "CmuxNextWakeups"
       ],
@@ -2726,8 +2667,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": [
         "CmuxEgress"
@@ -2737,12 +2677,10 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhostService",
       "targets": [
-        "CmuxNextActions",
         "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextRemoteLocalhost",
-        "CmuxNextWakeups"
+        "CmuxNextRemoteLocalhost"
       ],
       "packages": []
     },
@@ -2790,9 +2728,7 @@
         "CmuxNextDesign",
         "CmuxNextIcons",
         "CmuxNextPageContract",
-        "CmuxNextRemoteBrowser",
-        "CmuxNextRemoteView",
-        "CmuxNextWakeups"
+        "CmuxNextRemoteView"
       ],
       "packages": [
         "CmuxVNC"
@@ -2827,8 +2763,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextResources",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -2840,8 +2775,7 @@
         "CCmuxScreenshots",
         "CmuxNextCompat",
         "CmuxNextFileGrid",
-        "CmuxNextFiles",
-        "CmuxNextWakeups"
+        "CmuxNextFiles"
       ],
       "packages": []
     },
@@ -2872,16 +2806,13 @@
         "CmuxNextWakeups"
       ],
       "packages": [
-        "CMUXAuthCore",
-        "CmuxEgress"
+        "CMUXAuthCore"
       ]
     },
     "CmuxNextServerHelper": {
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextServerHelper",
-      "targets": [
-        "CmuxNextCompat"
-      ],
+      "targets": [],
       "packages": []
     },
     "CmuxNextServerHelperDaemon": {
@@ -3019,10 +2950,9 @@
         "CmuxNextCompat",
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
-        "CmuxNextPages",
+        "CmuxNextPageContract",
         "CmuxNextPalette",
         "CmuxNextSettings",
-        "CmuxNextSettingsWindow",
         "CmuxNextSidebar"
       ],
       "packages": []
@@ -3091,8 +3021,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextStash",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextDaemon"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -3146,9 +3075,7 @@
         "CmuxNextCopyMode",
         "CmuxNextDesign",
         "CmuxNextDesignTokens",
-        "CmuxNextDictation",
         "CmuxNextIcons",
-        "CmuxNextProcessEnvironment",
         "CmuxNextTerminalFind",
         "CmuxNextTerminalGeometry",
         "CmuxNextWakeups"
@@ -3278,8 +3205,7 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextDesign",
-        "CmuxNextDesignTokens",
-        "CmuxNextWakeups"
+        "CmuxNextDesignTokens"
       ],
       "packages": []
     },
@@ -3324,8 +3250,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextVSCodeServer",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -3351,8 +3276,7 @@
       "kind": "regular",
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWakeupsTestSupport",
       "targets": [
-        "CmuxNextCompat",
-        "CmuxNextWakeups"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -3371,7 +3295,6 @@
       "targets": [
         "CmuxNextCompat",
         "CmuxNextControl",
-        "CmuxNextDaemon",
         "CmuxNextPageContract",
         "CmuxNextUpdater",
         "CmuxNextWakeups"
@@ -3398,8 +3321,7 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules",
       "targets": [
         "CCmuxAppFFI",
-        "CmuxNextCompat",
-        "CmuxNextDaemon"
+        "CmuxNextCompat"
       ],
       "packages": []
     },
@@ -3418,10 +3340,10 @@
       "path": "Packages/macOS/CmuxNext/Sources/CmuxNextWorkspaceNaming",
       "targets": [
         "CmuxNextActions",
-        "CmuxNextBrowserCore",
         "CmuxNextCompat",
         "CmuxNextDaemon",
-        "CmuxNextDesignTokens"
+        "CmuxNextDesignTokens",
+        "CmuxNextWakeups"
       ],
       "packages": []
     },

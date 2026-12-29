@@ -4,17 +4,24 @@
 export type ThemeSpec = { kind: "single"; name: string } | { kind: "pair"; light: string; dark: string };
 
 export function parseThemeSpec(value: unknown): ThemeSpec | null {
-  if (typeof value !== "string" || value.trim() === "") return null;
-  const parts = value.split(",").map((part) => part.trim());
-  const side = (prefix: string) =>
-    parts
-      .find((part) => part.toLowerCase().startsWith(`${prefix}:`))
-      ?.slice(prefix.length + 1)
-      .trim();
-  const light = side("light");
-  const dark = side("dark");
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  let light: string | undefined;
+  let dark: string | undefined;
+  let start = 0;
+  while (start <= trimmed.length) {
+    const comma = trimmed.indexOf(",", start);
+    const end = comma < 0 ? trimmed.length : comma;
+    const part = trimmed.slice(start, end).trim();
+    const lower = part.toLowerCase();
+    if (light === undefined && lower.startsWith("light:")) light = part.slice(6).trim();
+    if (dark === undefined && lower.startsWith("dark:")) dark = part.slice(5).trim();
+    if (comma < 0) break;
+    start = comma + 1;
+  }
   if (light !== undefined || dark !== undefined) return { kind: "pair", light: light ?? dark!, dark: dark ?? light! };
-  return { kind: "single", name: value.trim() };
+  return { kind: "single", name: trimmed };
 }
 
 export function formatThemeSpec(spec: ThemeSpec): string {

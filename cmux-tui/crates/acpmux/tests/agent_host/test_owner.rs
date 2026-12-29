@@ -24,6 +24,7 @@ fn group_gone(pgid: u32) -> bool {
 
 #[tokio::test]
 async fn a_host_ends_with_the_test_process_that_started_it() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("towner");
     // Stands in for the test process: killed as a test is, with no teardown.
     let mut owner = std::process::Command::new("sleep").arg("600").spawn().expect("sleep");
@@ -79,6 +80,7 @@ async fn a_host_ends_with_the_test_process_that_started_it() {
 /// running `sleep` stands in for the unrelated process; the start time 1 names no process.
 #[tokio::test]
 async fn a_host_ignores_a_process_that_reused_its_test_processs_pid() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("treuse");
     let mut other = std::process::Command::new("sleep").arg("600").spawn().expect("sleep");
     let mut host = daemon_env::tokio_command(&dir, daemon_env::Agents::StandIn)

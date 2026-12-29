@@ -20,6 +20,7 @@ import "./updateDoodle.css";
 
 /** How long the doodle waits for its face before it draws in the fallback one. */
 const FONT_WAIT_MS = 400;
+const loadDoodleFontModule = () => import("./doodleFont");
 
 /** `waiting`: laid out, not yet drawn; `drawing`: the draw-on runs; `drawn`: all there, no motion
  *  (Reduce Motion, a still). */
@@ -38,7 +39,7 @@ function useDrawPhase(animate: boolean): Phase {
   useEffect(() => {
     if (phase === "drawn") {
       // Drawn from the start (a still, Reduce Motion): the face replaces the fallback when it loads.
-      void import("./doodleFont").then(({ loadDoodleFont }) => loadDoodleFont());
+      void loadDoodleFontModule().then(({ loadDoodleFont }) => loadDoodleFont());
       return undefined;
     }
     if (phase === "drawing") return undefined;
@@ -53,7 +54,9 @@ function useDrawPhase(animate: boolean): Phase {
       start();
     };
     const timer = setTimeout(ready, FONT_WAIT_MS);
-    void import("./doodleFont").then(({ loadDoodleFont }) => loadDoodleFont()).then(ready, ready);
+    void loadDoodleFontModule()
+      .then(({ loadDoodleFont }) => loadDoodleFont())
+      .then(ready, ready);
     const stopVisibility = onPageVisibilityChange(start);
     return () => {
       cancelled = true;
@@ -81,15 +84,10 @@ function MarkerFilter() {
 
 /** One stroke that draws on (`--wn-doodle-at`: when it starts, in the sequence). */
 function Stroke({ d, at, width }: { d: string; at: number; width?: number }) {
-  return (
-    <path
-      className="wn-doodle-stroke"
-      d={d}
-      pathLength={1}
-      vectorEffect="non-scaling-stroke"
-      style={{ "--wn-doodle-at": `${at}ms`, ...(width ? { strokeWidth: width } : {}) } as CSSProperties}
-    />
-  );
+  const style: CSSProperties = width
+    ? ({ "--wn-doodle-at": `${at}ms`, strokeWidth: width } as CSSProperties)
+    : ({ "--wn-doodle-at": `${at}ms` } as CSSProperties);
+  return <path className="wn-doodle-stroke" d={d} pathLength={1} vectorEffect="non-scaling-stroke" style={style} />;
 }
 
 /** Handwritten words that write in from the start of the line. */

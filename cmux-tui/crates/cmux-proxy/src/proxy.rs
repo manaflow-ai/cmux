@@ -14,9 +14,10 @@
 //! [`crate::EgressError::ProxyAuthUnsupported`], which says so: the link has no
 //! NTLM or Kerberos client (PROTOCOL.md "Corporate networks" has why).
 
+use std::borrow::Cow;
 #[cfg(feature = "net")]
 use std::collections::HashMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::net::IpAddr;
 #[cfg(feature = "net")]
 use std::sync::Mutex;
@@ -89,18 +90,32 @@ impl ProxyServer {
     /// `http://[user:password@]host:port`, percent-encoded (an HTTP client's
     /// proxy URL).
     pub fn http_url(&self) -> String {
-        let auth = self
-            .credentials
-            .as_ref()
-            .map(|c| format!("{}:{}@", percent_encode(&c.username), percent_encode(&c.password)))
-            .unwrap_or_default();
-        format!("http://{auth}{}", authority(&self.host, self.port))
+        let extra = self.credentials.as_ref().map_or(0, |c| {
+            percent_encoded_len(&c.username)
+                .saturating_add(percent_encoded_len(&c.password))
+                .saturating_add(2)
+        });
+        let mut out =
+            String::with_capacity(self.host.len().saturating_add(extra).saturating_add(16));
+        out.push_str("http://");
+        if let Some(c) = &self.credentials {
+            push_percent_encoded(&mut out, &c.username);
+            out.push(':');
+            push_percent_encoded(&mut out, &c.password);
+            out.push('@');
+        }
+        push_authority(&mut out, &self.host, self.port);
+        out
     }
 }
 
 impl fmt::Display for ProxyServer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&authority(&self.host, self.port))
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
     }
 }
 
@@ -128,39 +143,94 @@ impl fmt::Debug for Credentials {
     }
 }
 
+#[inline]
+fn push_authority(out: &mut String, host: &str, port: u16) {
+    if host.contains(':') {
+        out.push('[');
+        out.push_str(host);
+        out.push_str("]:");
+    } else {
+        out.push_str(host);
+        out.push(':');
+    }
+    let _ = write!(out, "{port}");
+}
+
 /// `host:port`, with brackets around an IPv6 host.
+#[cfg(feature = "net")]
 pub(crate) fn authority(host: &str, port: u16) -> String {
-    if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
+    let mut out = String::with_capacity(host.len().saturating_add(8));
+    push_authority(&mut out, host, port);
+    out
 }
 
-fn percent_encode(text: &str) -> String {
-    text.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+#[inline]
+fn is_unreserved_uri_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
 }
 
-fn percent_decode(text: &str) -> String {
+#[inline]
+fn percent_encoded_len(text: &str) -> usize {
+    let escaped = text.bytes().filter(|&b| !is_unreserved_uri_byte(b)).count();
+    text.len().saturating_add(escaped.saturating_mul(2))
+}
+
+#[inline]
+fn push_percent_encoded(out: &mut String, text: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let bytes = text.as_bytes();
+    let mut start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            continue;
+        }
+        if let Some(chunk) = text.get(start..i) {
+            out.push_str(chunk);
+        }
+        out.push('%');
+        out.push(char::from(HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0')));
+        out.push(char::from(HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0')));
+        start = i.saturating_add(1);
+    }
+    if let Some(tail) = text.get(start..) {
+        out.push_str(tail);
+    }
+}
+
+#[inline]
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b.saturating_sub(b'0')),
+        b'a'..=b'f' => Some(b.saturating_sub(b'a').saturating_add(10)),
+        b'A'..=b'F' => Some(b.saturating_sub(b'A').saturating_add(10)),
+        _ => None,
+    }
+}
+
+fn percent_decode(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    if !bytes.contains(&b'%') {
+        return Cow::Borrowed(text);
+    }
     let mut out = Vec::with_capacity(bytes.len());
-    let mut at = 0;
+    let mut at = 0usize;
     while let Some(&current) = bytes.get(at) {
         if current == b'%'
-            && let Some(byte) =
-                text.get(at + 1..at + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            && let (Some(&hi), Some(&lo)) =
+                (bytes.get(at.saturating_add(1)), bytes.get(at.saturating_add(2)))
+            && let (Some(h), Some(l)) = (hex_nibble(hi), hex_nibble(lo))
         {
-            out.push(byte);
-            at += 3;
+            out.push((h << 4) | l);
+            at = at.saturating_add(3);
             continue;
         }
         out.push(current);
-        at += 1;
+        at = at.saturating_add(1);
     }
-    String::from_utf8_lossy(&out).into_owned()
+    Cow::Owned(match String::from_utf8(out) {
+        Ok(valid) => valid,
+        Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+    })
 }
 
 /// A proxy URL (`http://user:pass@host:8080`, `socks5://host:1080`, or a
@@ -171,7 +241,11 @@ pub fn parse_proxy_url(text: &str) -> Option<Hop> {
     if text.is_empty() {
         return None;
     }
-    let with_scheme = if text.contains("://") { text.to_owned() } else { format!("http://{text}") };
+    let with_scheme: Cow<'_, str> = if text.contains("://") {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(format!("http://{text}"))
+    };
     let url = url::Url::parse(&with_scheme).ok()?;
     let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']').to_owned();
     if host.is_empty() {
@@ -185,10 +259,9 @@ pub fn parse_proxy_url(text: &str) -> Option<Hop> {
     let port = port.unwrap_or(1080);
     let mut server = ProxyServer::new(host, port);
     if !url.username().is_empty() {
-        server = server.with_credentials(
-            &percent_decode(url.username()),
-            &percent_decode(url.password().unwrap_or("")),
-        );
+        let user = percent_decode(url.username());
+        let pass = percent_decode(url.password().unwrap_or(""));
+        server = server.with_credentials(&user, &pass);
     }
     match url.scheme() {
         "http" => Some(Hop::Http(server)),
@@ -261,11 +334,11 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
         }
         let entry = entry.trim_start_matches("*.").trim_start_matches('.');
         host.eq_ignore_ascii_case(entry)
-            || host.len().checked_sub(entry.len() + 1).is_some_and(|dot| {
+            || host.len().checked_sub(entry.len().saturating_add(1)).is_some_and(|dot| {
                 host.as_bytes().get(dot) == Some(&b'.')
                     && host
                         .as_bytes()
-                        .get(dot + 1..)
+                        .get(dot.saturating_add(1)..)
                         .is_some_and(|tail| tail.eq_ignore_ascii_case(entry.as_bytes()))
             })
     })
@@ -274,11 +347,11 @@ pub fn no_proxy_matches(list: &str, host: &str) -> bool {
 fn in_network(ip: IpAddr, net: IpAddr, bits: u32) -> bool {
     match (ip, net) {
         (IpAddr::V4(ip), IpAddr::V4(net)) if bits <= 32 => {
-            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+            let mask = if bits == 0 { 0 } else { u32::MAX << 32u32.saturating_sub(bits) };
             u32::from(ip) & mask == u32::from(net) & mask
         }
         (IpAddr::V6(ip), IpAddr::V6(net)) if bits <= 128 => {
-            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+            let mask = if bits == 0 { 0 } else { u128::MAX << 128u32.saturating_sub(bits) };
             u128::from(ip) & mask == u128::from(net) & mask
         }
         _ => false,
@@ -396,11 +469,11 @@ mod net_lookup {
         CACHE.get_or_init(|| Mutex::new(HashMap::new()))
     }
 
-    fn lower_host(host: &str) -> std::borrow::Cow<'_, str> {
+    fn lower_host(host: &str) -> Cow<'_, str> {
         if host.bytes().any(|b| b.is_ascii_uppercase()) {
-            std::borrow::Cow::Owned(host.to_ascii_lowercase())
+            Cow::Owned(host.to_ascii_lowercase())
         } else {
-            std::borrow::Cow::Borrowed(host)
+            Cow::Borrowed(host)
         }
     }
 
@@ -412,9 +485,11 @@ mod net_lookup {
 
     fn cached_for(host: &str, port: u16, secure: bool) -> Option<Vec<Hop>> {
         let host = lower_host(host);
+        let now = Instant::now();
         let cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         cache.get(host.as_ref())?.iter().find_map(|(p, s, at, hops)| {
-            (*p == port && *s == secure && at.elapsed() < CACHE_FOR).then(|| hops.clone())
+            (*p == port && *s == secure && now.saturating_duration_since(*at) < CACHE_FOR)
+                .then(|| hops.clone())
         })
     }
 
@@ -423,7 +498,7 @@ mod net_lookup {
         let now = Instant::now();
         let mut cache = cache().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         cache.retain(|_, entries| {
-            entries.retain(|(_, _, at, _)| at.elapsed() < CACHE_FOR);
+            entries.retain(|(_, _, at, _)| now.saturating_duration_since(*at) < CACHE_FOR);
             !entries.is_empty()
         });
         if !cache.contains_key(&host)
@@ -591,7 +666,8 @@ mod net_lookup {
                     "the proxy closed the connection before it answered",
                 ));
             }
-            head.push(byte[0]);
+            let [b] = byte;
+            head.push(b);
             if head.len() > MAX_HEAD {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -660,25 +736,40 @@ pub(crate) async fn http_connect(
     if host.is_empty() || host.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) {
         return Err(EgressError::Io(format!("not a host name to tunnel to: {host:?}")));
     }
-    let target = authority(host, port);
     if !is_plain_host(host) {
+        let target = authority(host, port);
         return Err(EgressError::Io(format!(
             "HTTP proxy {proxy}: the destination {target:?} is not a plain host name or address"
         )));
     }
-    let mut request = format!(
-        "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: cmux-mobile-link\r\nProxy-Connection: Keep-Alive\r\n"
+    let auth_extra = proxy.credentials.as_ref().map_or(0, |c| {
+        let raw_len = c.username.len().saturating_add(c.password.len()).saturating_add(1);
+        raw_len.div_ceil(3).saturating_mul(4).saturating_add(32)
+    });
+    let mut request = String::with_capacity(
+        host.len().saturating_mul(2).saturating_add(auth_extra).saturating_add(112),
     );
+    request.push_str("CONNECT ");
+    push_authority(&mut request, host, port);
+    request.push_str(" HTTP/1.1\r\nHost: ");
+    push_authority(&mut request, host, port);
+    request.push_str("\r\nUser-Agent: cmux-mobile-link\r\nProxy-Connection: Keep-Alive\r\n");
     if let Some(credentials) = &proxy.credentials {
-        let token = base64::engine::general_purpose::STANDARD
-            .encode(format!("{}:{}", credentials.username, credentials.password));
-        request.push_str(&format!("Proxy-Authorization: Basic {token}\r\n"));
+        let raw_len =
+            credentials.username.len().saturating_add(credentials.password.len()).saturating_add(1);
+        let mut raw = Vec::with_capacity(raw_len);
+        raw.extend_from_slice(credentials.username.as_bytes());
+        raw.push(b':');
+        raw.extend_from_slice(credentials.password.as_bytes());
+        request.push_str("Proxy-Authorization: Basic ");
+        base64::engine::general_purpose::STANDARD.encode_string(&raw, &mut request);
+        request.push_str("\r\n");
     }
     request.push_str("\r\n");
     let io = |error: std::io::Error| EgressError::Io(format!("HTTP proxy {proxy}: {error}"));
     stream.write_all(request.as_bytes()).await.map_err(io)?;
     let head = read_head(&mut stream).await.map_err(io)?;
-    let status_line = head.lines().next().unwrap_or("").trim().to_owned();
+    let status_line = head.lines().next().unwrap_or("").trim();
     let code = status_line
         .split_whitespace()
         .nth(1)
@@ -700,7 +791,7 @@ pub(crate) async fn http_connect(
                 (None, true) => EgressError::ProxyAuthMissing { proxy: proxy.to_string() },
                 _ => EgressError::ProxyAuthUnsupported {
                     proxy: proxy.to_string(),
-                    target,
+                    target: authority(host, port),
                     schemes: if schemes.is_empty() {
                         "an unnamed".to_owned()
                     } else {
@@ -709,9 +800,11 @@ pub(crate) async fn http_connect(
                 },
             })
         }
-        _ => {
-            Err(EgressError::ProxyRefused { proxy: proxy.to_string(), target, status: status_line })
-        }
+        _ => Err(EgressError::ProxyRefused {
+            proxy: proxy.to_string(),
+            target: authority(host, port),
+            status: status_line.to_owned(),
+        }),
     }
 }
 
@@ -725,34 +818,37 @@ pub(crate) async fn socks5_connect(
     host: &str,
     port: u16,
 ) -> Result<TcpStream, EgressError> {
-    let target = authority(host, port);
     let io = |error: std::io::Error| EgressError::Io(format!("SOCKS proxy {proxy}: {error}"));
     let refused = |status: String| EgressError::ProxyRefused {
         proxy: proxy.to_string(),
-        target: target.clone(),
+        target: authority(host, port),
         status,
     };
-    let methods: &[u8] = if proxy.credentials.is_some() { &[0x00, 0x02] } else { &[0x00] };
-    let mut hello = vec![0x05, methods.len() as u8];
-    hello.extend_from_slice(methods);
-    stream.write_all(&hello).await.map_err(io)?;
+    let hello: &[u8] =
+        if proxy.credentials.is_some() { &[0x05, 0x02, 0x00, 0x02] } else { &[0x05, 0x01, 0x00] };
+    stream.write_all(hello).await.map_err(io)?;
     let mut choice = [0u8; 2];
     stream.read_exact(&mut choice).await.map_err(io)?;
     match (choice, &proxy.credentials) {
         ([0x05, 0x00], _) => {}
         ([0x05, 0x02], Some(credentials)) => {
             let (user, pass) = (credentials.username.as_bytes(), credentials.password.as_bytes());
-            if user.len() > 255 || pass.len() > 255 {
+            let (Ok(user_len), Ok(pass_len)) = (u8::try_from(user.len()), u8::try_from(pass.len()))
+            else {
                 return Err(refused("credentials too long for SOCKS5".into()));
-            }
-            let mut auth = vec![0x01, user.len() as u8];
+            };
+            let mut auth =
+                Vec::with_capacity(user.len().saturating_add(pass.len()).saturating_add(3));
+            auth.push(0x01);
+            auth.push(user_len);
             auth.extend_from_slice(user);
-            auth.push(pass.len() as u8);
+            auth.push(pass_len);
             auth.extend_from_slice(pass);
             stream.write_all(&auth).await.map_err(io)?;
             let mut answer = [0u8; 2];
             stream.read_exact(&mut answer).await.map_err(io)?;
-            if answer[1] != 0x00 {
+            let [_, status] = answer;
+            if status != 0x00 {
                 return Err(EgressError::ProxyAuthRefused { proxy: proxy.to_string() });
             }
         }
@@ -762,221 +858,74 @@ pub(crate) async fn socks5_connect(
         ([0x05, method], _) => {
             return Err(EgressError::ProxyAuthUnsupported {
                 proxy: proxy.to_string(),
-                target: target.clone(),
+                target: authority(host, port),
                 schemes: format!("SOCKS method {method:#04x}"),
             });
         }
         _ => return Err(refused("not a SOCKS5 proxy".into())),
     }
     let host_bytes = host.trim_start_matches('[').trim_end_matches(']');
-    let mut request = vec![0x05, 0x01, 0x00];
+    let mut req_buf = [0u8; 263];
+    let mut req_len = 0usize;
+    let mut push_bytes = |bytes: &[u8]| -> Result<(), EgressError> {
+        let end = req_len
+            .checked_add(bytes.len())
+            .ok_or_else(|| refused("SOCKS5 request framing overflow".into()))?;
+        let dst = req_buf
+            .get_mut(req_len..end)
+            .ok_or_else(|| refused("SOCKS5 request framing overflow".into()))?;
+        dst.copy_from_slice(bytes);
+        req_len = end;
+        Ok(())
+    };
+    push_bytes(&[0x05, 0x01, 0x00])?;
     match host_bytes.parse::<IpAddr>() {
         Ok(IpAddr::V4(ip)) => {
-            request.push(0x01);
-            request.extend_from_slice(&ip.octets());
+            push_bytes(&[0x01])?;
+            push_bytes(&ip.octets())?;
         }
         Ok(IpAddr::V6(ip)) => {
-            request.push(0x04);
-            request.extend_from_slice(&ip.octets());
+            push_bytes(&[0x04])?;
+            push_bytes(&ip.octets())?;
         }
-        Err(_) if host_bytes.len() <= 255 => {
-            request.push(0x03);
-            request.push(host_bytes.len() as u8);
-            request.extend_from_slice(host_bytes.as_bytes());
+        Err(_) => {
+            let Ok(name_len) = u8::try_from(host_bytes.len()) else {
+                return Err(refused("host name too long for SOCKS5".into()));
+            };
+            push_bytes(&[0x03, name_len])?;
+            push_bytes(host_bytes.as_bytes())?;
         }
-        Err(_) => return Err(refused("host name too long for SOCKS5".into())),
     }
-    request.extend_from_slice(&port.to_be_bytes());
-    stream.write_all(&request).await.map_err(io)?;
+    push_bytes(&port.to_be_bytes())?;
+    let frame =
+        req_buf.get(..req_len).ok_or_else(|| refused("SOCKS5 request framing overflow".into()))?;
+    stream.write_all(frame).await.map_err(io)?;
     let mut reply = [0u8; 4];
     stream.read_exact(&mut reply).await.map_err(io)?;
-    if reply[1] != 0x00 {
-        return Err(refused(format!("SOCKS5 reply {}", reply[1])));
+    let [_, rep, _, atyp] = reply;
+    if rep != 0x00 {
+        return Err(refused(format!("SOCKS5 reply {rep}")));
     }
     // The bound address that follows: IPv4, a name, or IPv6, then the port.
-    let rest = match reply[3] {
+    let rest = match atyp {
         0x01 => 4 + 2,
         0x04 => 16 + 2,
         0x03 => {
             let mut len = [0u8; 1];
             stream.read_exact(&mut len).await.map_err(io)?;
-            usize::from(len[0]) + 2
+            let [name_len] = len;
+            usize::from(name_len).saturating_add(2)
         }
         _ => return Err(refused("SOCKS5 reply with an unknown address type".into())),
     };
-    let mut skip = vec![0u8; rest];
-    stream.read_exact(&mut skip).await.map_err(io)?;
+    let mut skip = [0u8; 257];
+    let dst = skip
+        .get_mut(..rest)
+        .ok_or_else(|| refused("SOCKS5 reply bound address too long".into()))?;
+    stream.read_exact(dst).await.map_err(io)?;
     Ok(stream)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn http(host: &str, port: u16) -> Hop {
-        Hop::Http(ProxyServer::new(host, port))
-    }
-
-    /// A destination name with a line break or a space never reaches the
-    /// proxy: it would end the CONNECT line and smuggle headers in.
-    #[cfg(feature = "net")]
-    #[tokio::test]
-    async fn a_connect_target_that_would_inject_headers_is_refused() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = ProxyServer::new("127.0.0.1", address.port());
-        for host in ["evil\r\nX-Injected: 1", "a b", "", "tab\there"] {
-            let stream = TcpStream::connect(address).await.unwrap();
-            let error = http_connect(stream, &server, host, 443).await.expect_err(host);
-            assert!(
-                matches!(error, EgressError::Io(ref message) if message.contains("not a host name")),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn proxy_urls_parse_with_credentials_and_defaults() {
-        assert_eq!(parse_proxy_url("proxy.corp:8080"), Some(http("proxy.corp", 8080)));
-        assert_eq!(
-            parse_proxy_url("http://ann%40corp:p%3Ass@proxy.corp:3128"),
-            Some(Hop::Http(
-                ProxyServer::new("proxy.corp", 3128).with_credentials("ann@corp", "p:ss")
-            ))
-        );
-        assert_eq!(
-            parse_proxy_url("socks5h://10.0.0.1"),
-            Some(Hop::Socks5(ProxyServer::new("10.0.0.1", 1080)))
-        );
-        assert_eq!(parse_proxy_url("http://[2001:db8::1]:8080"), Some(http("2001:db8::1", 8080)));
-        // The scheme's own port, written out, is kept; none is 1080.
-        assert_eq!(parse_proxy_url("http://proxy.corp:80"), Some(http("proxy.corp", 80)));
-        assert_eq!(parse_proxy_url("http://proxy.corp"), Some(http("proxy.corp", 1080)));
-        assert_eq!(parse_proxy_url("http://[::1]"), Some(http("::1", 1080)));
-        // TLS to the proxy itself is not something the link speaks.
-        assert_eq!(parse_proxy_url("https://proxy.corp:443"), None);
-        assert_eq!(parse_proxy_url(""), None);
-        // The URL form keeps the credentials, encoded.
-        let server = ProxyServer::new("p", 1).with_credentials("a b", "c@d");
-        assert_eq!(server.http_url(), "http://a%20b:c%40d@p:1");
-        // Debug never shows the password.
-        assert!(!format!("{server:?}").contains("c@d"));
-    }
-
-    #[test]
-    fn no_proxy_lists_match_names_suffixes_and_networks() {
-        let list = "localhost, .corp.example, intranet, 10.0.0.0/8, ::1";
-        assert!(no_proxy_matches(list, "wiki.corp.example"));
-        assert!(no_proxy_matches(list, "corp.example"));
-        assert!(no_proxy_matches(list, "INTRANET"));
-        assert!(no_proxy_matches(list, "10.20.30.40"));
-        assert!(no_proxy_matches(list, "[::1]"));
-        assert!(!no_proxy_matches(list, "turn.cloudflare.com"));
-        assert!(!no_proxy_matches(list, "11.0.0.1"));
-        assert!(!no_proxy_matches(list, "notcorp.example"));
-        assert!(no_proxy_matches("*", "anything"));
-    }
-
-    #[test]
-    fn the_environment_picks_by_scheme_then_all_proxy() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                pairs.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).to_owned())
-            }
-        };
-        let vars = env(&[("https_proxy", "http://secure:8443"), ("http_proxy", "plain:8080")]);
-        assert_eq!(env_hops("turn.cloudflare.com", true, vars), vec![http("secure", 8443)]);
-        assert_eq!(env_hops("turn.cloudflare.com", false, vars), vec![http("plain", 8080)]);
-        let vars = env(&[("ALL_PROXY", "socks5://s:1080"), ("NO_PROXY", ".internal")]);
-        assert_eq!(env_hops("a.internal", true, vars), vec![Hop::Direct]);
-        assert_eq!(
-            env_hops("x.example", true, vars),
-            vec![Hop::Socks5(ProxyServer::new("s", 1080))]
-        );
-        assert_eq!(env_hops("x.example", true, env(&[])), vec![Hop::Direct]);
-    }
-
-    /// A PAC entry is replaced by its answer, in order; an unusable kind is
-    /// skipped; a PAC file that cannot run is direct; repeats collapse.
-    #[test]
-    fn system_entries_become_hops_with_pac_run_in_place() {
-        let pac = SystemEntry::PacUrl("http://wpad/wpad.dat".into());
-        let entries = vec![
-            SystemEntry::Other("FTP".into()),
-            pac.clone(),
-            SystemEntry::Http(ProxyServer::new("b", 8080)),
-            SystemEntry::Direct,
-        ];
-        let hops = hops_from_entries(entries, |entry| {
-            assert_eq!(entry, &pac);
-            Some(vec![
-                SystemEntry::Http(ProxyServer::new("a", 3128)),
-                SystemEntry::PacUrl("nested".into()),
-                SystemEntry::Http(ProxyServer::new("b", 8080)),
-            ])
-        });
-        assert_eq!(hops, vec![http("a", 3128), http("b", 8080), Hop::Direct]);
-        assert_eq!(
-            hops_from_entries(vec![SystemEntry::PacScript("bad".into())], |_| None),
-            vec![Hop::Direct]
-        );
-        assert_eq!(hops_from_entries(Vec::new(), |_| None), vec![Hop::Direct]);
-    }
-
-    #[test]
-    fn loopback_link_local_and_tailnet_hosts_are_never_proxied() {
-        for host in [
-            "localhost",
-            "a.localhost",
-            "127.0.0.1",
-            "[::1]",
-            "::1",
-            "169.254.1.2",
-            "fe80::1",
-            "100.64.0.1",
-            "100.127.255.254",
-            "fd7a:115c:a1e0::10",
-            "[fd7a:115c:a1e0:ab12::1]",
-            "::ffff:127.0.0.1",
-        ] {
-            assert!(never_proxied(host), "{host}");
-        }
-        for host in
-            ["cmux.dev", "100.128.0.1", "10.0.0.1", "8.8.8.8", "2001:db8::1", "fd7a:115d::1"]
-        {
-            assert!(!never_proxied(host), "{host}");
-        }
-    }
-
-    #[test]
-    fn a_connect_target_is_a_plain_host() {
-        for host in [
-            "cmux.dev",
-            "relay.cmux.dev",
-            "10.0.0.1",
-            "[2001:db8::1]",
-            "2001:db8::1",
-            "fe80::1%en0",
-        ] {
-            assert!(is_plain_host(host), "{host}");
-        }
-        for host in ["", "a b", "evil\r\nX-Injected: 1", "a\nb", "user@host", "host/path", "[]"] {
-            assert!(!is_plain_host(host), "{host:?}");
-        }
-    }
-
-    #[cfg(feature = "net")]
-    #[test]
-    fn forget_clears_cached_answers() {
-        remember(("forget.example".into(), 443, true), &[http("p", 1)]);
-        assert_eq!(cached_hops("FORGET.example", 443, true), Some(vec![http("p", 1)]));
-        forget();
-        assert_eq!(cached_hops("forget.example", 443, true), None);
-    }
-
-    #[test]
-    fn a_407_names_its_schemes() {
-        let head = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate\r\nproxy-authenticate: NTLM\r\nProxy-Authenticate: Basic realm=\"corp\", Digest realm=\"corp\", nonce=\"x\"\r\n\r\n";
-        assert_eq!(auth_schemes(head), vec!["Negotiate", "NTLM", "Basic", "Digest"]);
-    }
-}
+#[path = "proxy_tests.rs"]
+mod tests;

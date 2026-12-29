@@ -4,6 +4,7 @@
 // create popover, the inline editor, the keyboard's current message and a short notice.
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Strings } from "../shared/i18n";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AttachmentContext } from "./AttachmentViews";
 import { AvatarContext } from "./avatars";
 import { Avatar, ChannelMark, PicturesContext } from "./Avatar";
@@ -159,7 +160,14 @@ export function HomeChannelsPage({
     [renameChiefs, snap.conversations, channels, me, sheetState.chiefs],
   );
   const open = snap.selected ? conversations.get(snap.selected) : undefined;
-  const pendingByKey = useMemo(() => new Map(snap.pending.map((entry) => [entry.key, entry])), [snap.pending]);
+  const pendingByKey = useMemo(() => {
+    const map = new Map<string, (typeof snap.pending)[number]>();
+    for (let i = 0; i < snap.pending.length; i += 1) {
+      const entry = snap.pending[i]!;
+      map.set(entry.key, entry);
+    }
+    return map;
+  }, [snap.pending]);
   const pendingState = (key: string) => {
     const entry = pendingByKey.get(key);
     return entry ? (entry.failed ? "failed" : "sending") : undefined;
@@ -205,33 +213,54 @@ export function HomeChannelsPage({
   // Threads of the open conversation (loaded roots), newest first.
   const threads = useMemo(() => {
     const summaries = threadSummaries(shown, snap.unseen, me, snap.threadsSeen, snap.threadStats);
-    return shown
-      .filter((m) => summaries.has(m.id))
-      .map((m) => ({
-        object: threadObject(m, snap.threadStats.get(m.id), newestReply.get(m.id)),
-        summary: summaries.get(m.id)!,
-        root: m,
-      }))
-      .reverse();
+    const out: { object: ThreadObject; summary: NonNullable<ReturnType<typeof summaries.get>>; root: HomeMessage }[] =
+      [];
+    for (let i = shown.length - 1; i >= 0; i -= 1) {
+      const m = shown[i]!;
+      const summary = summaries.get(m.id);
+      if (summary) {
+        out.push({
+          object: threadObject(m, snap.threadStats.get(m.id), newestReply.get(m.id)),
+          summary,
+          root: m,
+        });
+      }
+    }
+    return out;
   }, [shown, snap.unseen, me, snap.threadsSeen, snap.threadStats, newestReply]);
-  const openThreads = threads.filter((entry) => entry.object.status === "open").length;
+  let openThreads = 0;
+  for (let i = 0; i < threads.length; i += 1) {
+    if (threads[i]!.object.status === "open") openThreads += 1;
+  }
   const sheetRoot = snap.thread ? threadSource.find((m) => m.id === snap.thread) : undefined;
   const sheetThread = sheetRoot ? threadFor(sheetRoot) : undefined;
   // What j/k walk: the timeline's messages and thread rows (not my pending sends).
-  const walk = useMemo(
-    () =>
-      rows.flatMap((row) => (row.kind === "message" && !row.message.id.startsWith("pending:") ? [row.message] : [])),
-    [rows],
-  );
+  const walk = useMemo(() => {
+    const out: HomeMessage[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (row.kind === "message" && !row.message.id.startsWith("pending:")) out.push(row.message);
+    }
+    return out;
+  }, [rows]);
   // The people here and typing, as the agent chat shows them (multiplayer/chiefAdapter.ts): only
   // this conversation's members, so a stray id never draws someone from another conversation.
-  const presence = useMemo(
-    () => chiefPresence(new Map(open?.participants.map((p) => [p.id, p])), me ?? "", snap.typing, snap.viewing),
-    [open?.participants, me, snap.typing, snap.viewing],
-  );
-  const typingNames = snap.typing
-    .filter((id) => id !== me && id !== snap.draft?.participant)
-    .map((id) => people.get(id)?.name ?? id);
+  const presence = useMemo(() => {
+    const members = new Map<string, HomeParticipant>();
+    const participants = open?.participants;
+    if (participants) {
+      for (let i = 0; i < participants.length; i += 1) {
+        const p = participants[i]!;
+        members.set(p.id, p);
+      }
+    }
+    return chiefPresence(members, me ?? "", snap.typing, snap.viewing);
+  }, [open?.participants, me, snap.typing, snap.viewing]);
+  const typingNames: string[] = [];
+  for (let i = 0; i < snap.typing.length; i += 1) {
+    const id = snap.typing[i]!;
+    if (id !== me && id !== snap.draft?.participant) typingNames.push(people.get(id)?.name ?? id);
+  }
 
   const say = (text: string) => {
     if (!mountedRef.current) return;
@@ -312,10 +341,35 @@ export function HomeChannelsPage({
     setEditing(undefined);
     void store.openThread(root);
   };
-  const focusComposer = (scope: string) =>
-    window.requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`${scope} [contenteditable="true"], ${scope} textarea`)?.focus(),
-    );
+  const focusComposerFrame = useRef<number | null>(null);
+  const focusComposerStopVis = useRef<(() => void) | null>(null);
+  const cancelFocusComposer = () => {
+    if (focusComposerFrame.current !== null) {
+      window.cancelAnimationFrame(focusComposerFrame.current);
+      focusComposerFrame.current = null;
+    }
+    focusComposerStopVis.current?.();
+    focusComposerStopVis.current = null;
+  };
+  useEffect(() => cancelFocusComposer, []);
+  const focusComposer = (scope: string) => {
+    cancelFocusComposer();
+    const doc = typeof document === "undefined" ? undefined : document;
+    if (isPageHidden(doc)) return;
+    if (doc && typeof doc.addEventListener === "function") {
+      focusComposerStopVis.current = onPageVisibilityChange((hidden) => {
+        if (hidden) cancelFocusComposer();
+      }, doc);
+    }
+    focusComposerFrame.current = window.requestAnimationFrame(() => {
+      focusComposerFrame.current = null;
+      focusComposerStopVis.current?.();
+      focusComposerStopVis.current = null;
+      if (!isPageHidden(doc)) {
+        document.querySelector<HTMLElement>(`${scope} [contenteditable="true"], ${scope} textarea`)?.focus();
+      }
+    });
+  };
   /** Resolves or reopens a thread on its owner (`thread.update`); the root's event shows it. */
   const toggleStatus = (rootId: string) => {
     const root = threadSource.find((m) => m.id === rootId) ?? shown.find((m) => m.id === rootId);
@@ -352,7 +406,9 @@ export function HomeChannelsPage({
   const listed = useMemo(() => {
     const { pinned, rest } = listOrder(snap.conversations.values());
     const order = [...pinned, ...rest];
-    return { order, place: new Map(order.map((c, index) => [c.id, index])) };
+    const place = new Map<string, number>();
+    for (let index = 0; index < order.length; index += 1) place.set(order[index]!.id, index);
+    return { order, place };
   }, [snap.conversations]);
   const moveList = (delta: 1 | -1, unreadOnly: boolean): boolean => {
     const { order } = listed;
@@ -780,11 +836,9 @@ export function HomeChannelsPage({
                             held={!online}
                             people={mentionable}
                             onEditLast={() => {
-                              const last = lastEditable(
-                                snap.messages,
-                                me,
-                                new Set(threads.map((entry) => entry.root.id)),
-                              );
+                              const threadRoots = new Set<string>();
+                              for (let i = 0; i < threads.length; i += 1) threadRoots.add(threads[i]!.root.id);
+                              const last = lastEditable(snap.messages, me, threadRoots);
                               if (last) setEditing({ id: last.id, surface: "main" });
                             }}
                             attachments={uploads}

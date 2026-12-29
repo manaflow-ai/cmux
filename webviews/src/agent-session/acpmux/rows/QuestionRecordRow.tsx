@@ -8,13 +8,15 @@ let questionCardLoad: Promise<QuestionCardModule> | undefined;
 
 /** Fetches the interactive question card chunk once. */
 const loadQuestionCard = lazyChunk((): Promise<QuestionCardModule> => {
-  questionCardLoad ??= import("../question/QuestionCard").then(
-    (module) => (questionCardModule = module),
-    (error: unknown) => {
-      questionCardLoad = undefined;
-      throw error;
-    },
-  );
+  if (!questionCardLoad) {
+    questionCardLoad = import("../question/QuestionCard").then(
+      (module) => (questionCardModule = module),
+      (error: unknown) => {
+        questionCardLoad = undefined;
+        throw error;
+      },
+    );
+  }
   return questionCardLoad;
 });
 

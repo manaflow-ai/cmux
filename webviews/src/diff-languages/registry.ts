@@ -65,14 +65,24 @@ export function createDiffLanguageRegistry(dependencies: RegistryDependencies = 
     // Internal ids carry the grammar's content hash: an edited grammar gets a fresh id, so no
     // cached copy of the old one (main thread or worker) is ever reused, and a user grammar
     // named like a bundled one ("swift") replaces it only through the detector's mapping.
-    const internalIdByUserId = new Map(
-      parsed.languages.map((language) => [language.id.toLowerCase(), internalLanguageId(language)]),
-    );
+    const internalIdByUserId = new Map<string, string>();
+    const lowerIds: string[] = [];
+    const languages: string[] = [];
+    for (let i = 0; i < parsed.languages.length; i += 1) {
+      const language = parsed.languages[i]!;
+      const lowerId = language.id.toLowerCase();
+      internalIdByUserId.set(lowerId, `cmux-user-${lowerId}-${language.fingerprint}`);
+      lowerIds.push(lowerId);
+      languages.push(language.id);
+    }
     const mappings: CustomLanguageMapping[] = [];
-    for (const language of parsed.languages) {
-      const internalId = internalIdByUserId.get(language.id.toLowerCase())!;
+    const active = new Set<string>();
+    for (let i = 0; i < parsed.languages.length; i += 1) {
+      const language = parsed.languages[i]!;
+      const internalId = internalIdByUserId.get(lowerIds[i]!)!;
       const embedded: string[] = [];
-      for (const name of language.embeddedLanguages) {
+      for (let e = 0; e < language.embeddedLanguages.length; e += 1) {
+        const name = language.embeddedLanguages[e]!;
         const resolved = internalIdByUserId.get(name.toLowerCase()) ?? (dependencies.isBundled(name) ? name : null);
         if (resolved == null) {
           warnings.push(`${language.id}: embedded language "${name}" is unknown; ignored`);
@@ -87,6 +97,7 @@ export function createDiffLanguageRegistry(dependencies: RegistryDependencies = 
         dependencies.register(internalId, () => loadGrammar(language, internalId, embedded));
       }
       userLanguageIds.add(internalId);
+      active.add(internalId);
       mappings.push({
         id: internalId,
         aliases: [language.id, ...language.aliases],
@@ -94,25 +105,30 @@ export function createDiffLanguageRegistry(dependencies: RegistryDependencies = 
         filenames: language.filenames,
       });
     }
-    const active = new Set(mappings.map((mapping) => mapping.id));
     detector = createLanguageDetector({
       isLoadable: (language) => active.has(language) || dependencies.isBundled(language),
       extensionMap: dependencies.extensionMap,
       custom: mappings,
       overrides: parsed.overrides,
     });
-    for (const warning of warnings) dependencies.warn(warning);
+    for (let i = 0; i < warnings.length; i += 1) dependencies.warn(warnings[i]!);
     version += 1;
     for (const listener of listeners) listener();
-    const languages = parsed.languages.map((language) => language.id);
     return reloadRequired ? { languages, warnings, reloadRequired } : { languages, warnings };
   }
 
   async function loadGrammar(language: CustomGrammar, internalId: string, embedded: string[]) {
-    const embeddedData = embedded.length > 0 ? await dependencies.resolveEmbedded(embedded) : [];
     const registration = { ...language.grammar, name: internalId, scopeName: language.scopeName };
     delete (registration as { aliases?: unknown }).aliases;
-    return { default: [...embeddedData.flatMap((resolved) => resolved.data), registration] };
+    if (embedded.length === 0) return { default: [registration] };
+    const embeddedData = await dependencies.resolveEmbedded(embedded);
+    const out: unknown[] = [];
+    for (let i = 0; i < embeddedData.length; i += 1) {
+      const items = embeddedData[i]!.data;
+      for (let j = 0; j < items.length; j += 1) out.push(items[j]);
+    }
+    out.push(registration);
+    return { default: out };
   }
 
   return {
@@ -131,12 +147,12 @@ export function createDiffLanguageRegistry(dependencies: RegistryDependencies = 
 
 export type DiffLanguageRegistry = ReturnType<typeof createDiffLanguageRegistry>;
 
-function internalLanguageId(language: CustomGrammar): string {
-  return `cmux-user-${language.id.toLowerCase()}-${language.fingerprint}`;
-}
-
 /// The page's registry. Kept on `globalThis` so a Vite hot update of this module does not lose
 /// languages the host already installed.
-export const diffLanguages: DiffLanguageRegistry = ((
-  globalThis as { __cmuxDiffLanguages?: DiffLanguageRegistry }
-).__cmuxDiffLanguages ??= createDiffLanguageRegistry());
+function getOrCreateDiffLanguages(): DiffLanguageRegistry {
+  const holder = globalThis as { __cmuxDiffLanguages?: DiffLanguageRegistry };
+  if (!holder.__cmuxDiffLanguages) holder.__cmuxDiffLanguages = createDiffLanguageRegistry();
+  return holder.__cmuxDiffLanguages;
+}
+
+export const diffLanguages: DiffLanguageRegistry = getOrCreateDiffLanguages();

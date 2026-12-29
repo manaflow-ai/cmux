@@ -292,7 +292,7 @@ fn report(
         let mut budget = MAX_UNTRACKED_COUNT_BYTES;
         for name in names {
             let file = untracked(tree.as_mut(), name, &mut budget);
-            untracked_uncounted += u64::from(file.uncounted);
+            untracked_uncounted = untracked_uncounted.saturating_add(u64::from(file.uncounted));
             files.push(file);
         }
     }
@@ -309,7 +309,7 @@ fn report(
     let untracked_skipped =
         files.iter().skip(max_files).filter(|file| file.status == "untracked").count();
     files.truncate(max_files);
-    let files_omitted = page_files - files.len();
+    let files_omitted = page_files.saturating_sub(files.len());
     let wants_patch = include_patch && page_offset.is_none() && comparison.revisions.is_some();
     if wants_patch && files.iter().any(|file| file.status != "untracked") {
         let batches = if files_omitted == 0 && !fields.contains_key("after_path") {
@@ -429,13 +429,61 @@ fn patch_page(
 /// page zero with the same bytes but a different listing (say `complete`
 /// changed) is a different revision and can never lend its listing to an
 /// earlier reader's continuation, or the reverse.
+struct Sha256BufWriter {
+    hasher: sha2::Sha256,
+    buf: [u8; 512],
+    len: usize,
+}
+
+impl Sha256BufWriter {
+    fn new(hasher: sha2::Sha256) -> Self {
+        Self { hasher, buf: [0u8; 512], len: 0 }
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        use sha2::Digest as _;
+        if let Some(filled) = self.buf.get(..self.len) {
+            self.hasher.update(filled);
+        }
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::io::Write for Sha256BufWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        use sha2::Digest as _;
+        if self.len.saturating_add(bytes.len()) > self.buf.len() {
+            if let Some(filled) = self.buf.get(..self.len) {
+                self.hasher.update(filled);
+            }
+            self.len = 0;
+            if bytes.len() >= self.buf.len() {
+                self.hasher.update(bytes);
+                return Ok(bytes.len());
+            }
+        }
+        let end = self.len.saturating_add(bytes.len());
+        if let Some(dst) = self.buf.get_mut(self.len..end) {
+            dst.copy_from_slice(bytes);
+            self.len = end;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn page_revision(window: &GitWindow, metadata: &Value) -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(window.sha256.as_bytes());
     hash.update([0]);
-    hash.update(metadata.to_string().as_bytes());
-    hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    let mut writer = Sha256BufWriter::new(hash);
+    let _ = serde_json::to_writer(&mut writer, metadata);
+    let digest = writer.finish();
+    crate::hex_lower(&digest)
 }
 
 fn page_value(
@@ -450,7 +498,7 @@ fn page_value(
             "patch_offset is past the end of the patch",
         ));
     }
-    let next = offset + bytes.len() as u64;
+    let next = offset.saturating_add(bytes.len() as u64);
     Ok(json!({
         "offset": WireDecimal::new(offset),
         "next_offset": WireDecimal::new(next),
@@ -574,18 +622,19 @@ fn attach_patches(
             incomplete = true;
             cut.extend(sections.last().map(|(path, _)| path.clone()));
         }
-        collected += sections.iter().map(|(_, patch)| patch.len()).sum::<usize>();
+        collected =
+            collected.saturating_add(sections.iter().map(|(_, patch)| patch.len()).sum::<usize>());
         patches.extend(sections);
     }
     let mut budget = MAX_REPLY_PATCH_BYTES;
     for file in files.iter_mut().filter(|file| file.has_patch()) {
         let Some(mut patch) = patches.remove(&file.path) else {
-            file.patch_truncated = incomplete && file.additions + file.deletions > 0;
+            file.patch_truncated = incomplete && file.additions.saturating_add(file.deletions) > 0;
             continue;
         };
         let cut_here = parse::truncate_patch(&mut patch, max_patch_bytes.min(budget));
         file.patch_truncated = cut_here || cut.contains(&file.path);
-        budget -= patch.len();
+        budget = budget.saturating_sub(patch.len());
         if !patch.is_empty() {
             file.patch = Some(patch);
         }
@@ -616,7 +665,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
     let mut last = None;
     let fits = length <= *budget;
     if fits {
-        *budget -= length;
+        *budget = budget.saturating_sub(length);
     }
     loop {
         // Past the budget, read only the probe.
@@ -637,7 +686,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
             file.binary = true;
             return file;
         }
-        probe_remaining -= probe;
+        probe_remaining = probe_remaining.saturating_sub(probe);
         newlines = newlines.saturating_add(count_newlines(bytes));
         last = bytes.last().copied();
     }
@@ -645,7 +694,7 @@ fn untracked(tree: Option<&mut Tree>, path: String, budget: &mut u64) -> Changed
         file.uncounted = true;
         return file;
     }
-    file.additions = newlines + u64::from(last.is_some_and(|byte| byte != b'\n'));
+    file.additions = newlines.saturating_add(u64::from(last.is_some_and(|byte| byte != b'\n')));
     file
 }
 
@@ -758,6 +807,50 @@ mod count_newlines_tests {
                 let expected = word.iter().filter(|&&x| x == b'\n').count() as u64;
                 assert_eq!(count_newlines(&word), expected, "pair ({a:#x}, {b:#x})");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod sha256_buf_writer_tests {
+    use super::*;
+
+    #[test]
+    fn sha256_buf_writer_matches_reference_across_buffer_boundaries_and_unicode() {
+        use sha2::{Digest, Sha256};
+
+        let reference = |prefix: &str, metadata: &Value| -> String {
+            let mut hash = Sha256::new();
+            hash.update(prefix.as_bytes());
+            hash.update([0]);
+            hash.update(metadata.to_string().as_bytes());
+            format!("{:x}", hash.finalize())
+        };
+        let streaming = |prefix: &str, metadata: &Value| -> String {
+            let mut hash = Sha256::new();
+            hash.update(prefix.as_bytes());
+            hash.update([0]);
+            let mut writer = Sha256BufWriter::new(hash);
+            serde_json::to_writer(&mut writer, metadata).unwrap();
+            crate::hex_lower(&writer.finish())
+        };
+
+        let prefix = "0123456789abcdef".repeat(4);
+        for v in [serde_json::json!({}), serde_json::json!({"complete": true, "files": 3})] {
+            assert_eq!(streaming(&prefix, &v), reference(&prefix, &v));
+        }
+        // Sweep across the 512-byte Sha256BufWriter flush boundary + multi-flush + Unicode
+        for pad in [490usize, 498, 500, 501, 502, 512, 600, 1400] {
+            let meta = serde_json::json!({
+                "complete": true,
+                "note": "x".repeat(pad),
+                "unicode": "über 🚀 日本語",
+            });
+            assert_eq!(
+                streaming(&prefix, &meta),
+                reference(&prefix, &meta),
+                "mismatch at pad={pad}"
+            );
         }
     }
 }

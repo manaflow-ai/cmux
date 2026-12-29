@@ -65,14 +65,40 @@ pub fn pending_session_reset_kind(rest: &str) -> Option<PendingSessionResetKind>
 }
 
 pub fn is_canonical_reset_uuid_v4(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && bytes[8] == b'-'
-        && bytes[13] == b'-'
-        && bytes[18] == b'-'
-        && bytes[23] == b'-'
-        && bytes[14] == b'4'
-        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
+    let Ok(bytes): Result<&[u8; 36], _> = value.as_bytes().try_into() else {
+        return false;
+    };
+    let [
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        b'-',
+        _,
+        _,
+        _,
+        _,
+        b'-',
+        b'4',
+        _,
+        _,
+        _,
+        b'-',
+        variant,
+        _,
+        _,
+        _,
+        b'-',
+        ..,
+    ] = *bytes
+    else {
+        return false;
+    };
+    matches!(variant, b'8' | b'9' | b'a' | b'b')
         && bytes.iter().enumerate().all(|(index, byte)| {
             matches!(index, 8 | 13 | 18 | 23) || matches!(*byte, b'0'..=b'9' | b'a'..=b'f')
         })
@@ -118,10 +144,11 @@ pub fn pending_session_reset_dirs(
         let Some(file_name) = file_name.to_str() else {
             continue;
         };
-        if !file_name.starts_with(&prefix) || !file_name.ends_with(RESET_DIR_TAIL) {
+        let Some(rest) =
+            file_name.strip_prefix(&prefix).and_then(|s| s.strip_suffix(RESET_DIR_TAIL))
+        else {
             continue;
-        }
-        let rest = &file_name[prefix.len()..file_name.len() - RESET_DIR_TAIL.len()];
+        };
         let Some(kind) = pending_session_reset_kind(rest) else {
             continue;
         };
@@ -326,7 +353,7 @@ pub fn reset_confirmation_snapshot(
     }
     let digest = hash.finalize();
     Ok(ResetConfirmationSnapshot {
-        confirm_reset: digest[..12].iter().map(|byte| format!("{byte:02x}")).collect(),
+        confirm_reset: crate::sqlite_open::hex_lower(digest.get(..12).unwrap_or_default()),
         session_fingerprint,
         terminal_host_fingerprint,
         pending_reset_dir_fingerprints,
@@ -347,7 +374,11 @@ pub fn canonical_reset_path_token(path: &Path) -> String {
 pub fn reset_path_token(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
 
-    format!("unix-hex:{}", hex_bytes(path.as_os_str().as_bytes()))
+    let bytes = path.as_os_str().as_bytes();
+    let mut out = String::with_capacity("unix-hex:".len() + bytes.len().saturating_mul(2));
+    out.push_str("unix-hex:");
+    crate::sqlite_open::push_hex_lower(&mut out, bytes);
+    out
 }
 
 #[cfg(windows)]
@@ -367,13 +398,7 @@ pub fn reset_path_token(path: &Path) -> String {
 }
 
 pub fn hex_bytes(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
+    crate::sqlite_open::hex_lower(bytes)
 }
 
 pub fn reset_manifest_path_key(relative_path: &Path) -> String {

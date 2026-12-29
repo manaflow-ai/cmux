@@ -25,7 +25,7 @@ public struct CmuxToastPlaygroundThemes {
     }
 
     /// The light or dark sheet's theme name and colors; nil when its file was not found.
-    func theme(isDark: Bool) -> (spec: ThemeSpec?, input: ThemeInput)? {
+    package func theme(isDark: Bool) -> (spec: ThemeSpec?, input: ThemeInput)? {
         inputs[isDark].map { (ThemeSpec(isDark ? Self.darkName : Self.lightName), $0) }
     }
 }

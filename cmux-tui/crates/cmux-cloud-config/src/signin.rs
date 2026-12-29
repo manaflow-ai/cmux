@@ -107,7 +107,7 @@ pub fn lease(facts: &LeaseFacts) -> Decision {
     let usable =
         facts.held.as_ref().filter(|h| now.saturating_add(millis(EXPIRY_MARGIN)) < h.expires_ms);
     if let Some(held) = usable {
-        let expires_in_ms = held.expires_ms - now;
+        let expires_in_ms = held.expires_ms.saturating_sub(now);
         // A clock that went back before the mint can't place the token in its life: renew.
         let due = now >= renew_at_ms(held.minted_ms, held.expires_ms) || now < held.minted_ms;
         if !due && facts.mint.is_none() {

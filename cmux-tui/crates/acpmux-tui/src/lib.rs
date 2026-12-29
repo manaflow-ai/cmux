@@ -332,8 +332,7 @@ impl App {
     /// Move the selection by `delta` rows of the drawn sidebar order.
     pub(crate) fn select_step(&mut self, delta: isize) {
         if self.sidebar_nav.is_empty() {
-            let next = if delta > 0 { self.selected + 1 } else { self.selected.saturating_sub(1) };
-            self.select(next);
+            self.select(self.selected.saturating_add_signed(if delta > 0 { 1 } else { -1 }));
             return;
         }
         let current = self
@@ -341,8 +340,7 @@ impl App {
             .iter()
             .position(|item| matches!(item, SidebarNav::Session(i) if *i == self.selected))
             .unwrap_or(self.sidebar_nav_pos);
-        let next =
-            (current as isize + delta).clamp(0, self.sidebar_nav.len() as isize - 1) as usize;
+        let next = render::clamp_delta(current, delta, self.sidebar_nav.len());
         self.sidebar_nav_pos = next;
         let Some(item) = self.sidebar_nav.get(next).cloned() else { return };
         match item {
@@ -355,7 +353,7 @@ impl App {
     }
 
     pub(crate) fn row_count(&self) -> usize {
-        self.sessions.len() + self.drafts.len()
+        self.sessions.len().saturating_add(self.drafts.len())
     }
     /// True when a session (or draft peer) belongs to the filtered host.
     pub fn host_matches(&self, peer: Option<&str>) -> bool {
@@ -379,7 +377,7 @@ impl App {
             self.host_matches(draft.peer.as_deref())
         } else {
             self.sessions
-                .get(i - self.drafts.len())
+                .get(i.saturating_sub(self.drafts.len()))
                 .map(|s| self.host_matches(s.get("peer").and_then(Value::as_str)))
                 .unwrap_or(false)
         }
@@ -412,7 +410,7 @@ impl App {
     }
 
     fn prompt_blocks(text: &str, images: &[PromptImage]) -> Vec<Value> {
-        let mut blocks = Vec::with_capacity(images.len() + usize::from(!text.is_empty()));
+        let mut blocks = Vec::with_capacity(images.len().saturating_add(1));
         if !text.is_empty() {
             blocks.push(json!({"type": "text", "text": text}));
         }
@@ -494,7 +492,7 @@ impl App {
             return;
         }
         let left = self.selected_id();
-        self.selected = idx.min(self.row_count() - 1);
+        self.selected = idx.min(self.row_count().saturating_sub(1));
         let now = self.selected_id();
         if now != left {
             self.note_return(left, now.as_deref());

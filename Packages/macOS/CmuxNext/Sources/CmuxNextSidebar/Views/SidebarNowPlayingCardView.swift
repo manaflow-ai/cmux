@@ -214,93 +214,86 @@ final class SidebarNowPlayingCardView: NSView {
     override func layout() {
         super.layout()
         let b = bounds, pad = Self.padding
-        surface.frame = b
+        place(surface, b)
         surface.cornerRadius = Metrics.cardCornerRadius
-        siteLabel.font = Typography.cardBody
-        titleLabel.font = Typography.cardTitle
-        artistLabel.font = Typography.cardBody
+        let bodyFont = Typography.cardBody, titleFont = Typography.cardTitle
+        if siteLabel.font != bodyFont { siteLabel.font = bodyFont }
+        if titleLabel.font != titleFont { titleLabel.font = titleFont }
+        if artistLabel.font != bodyFont { artistLabel.font = bodyFont }
         let close = Self.closeSide
         // Top-trailing dismiss x, concentric with the card's corner and clear of the left artwork.
         let corner = Metrics.cornerControl(outerRadius: surface.cornerRadius, side: close)
-        closeButton.frame = corner.topTrailingFrame(side: close, in: b, flipped: true)
+        place(closeButton, corner.topTrailingFrame(side: close, in: b, flipped: true))
         let closeFrame = closeButton.frame
-        closeButton.concentricRadius = corner.childRadius
+        if closeButton.concentricRadius != corner.childRadius { closeButton.concentricRadius = corner.childRadius }
 
         let site = !siteLabel.isHidden, artist = !artistLabel.isHidden
-        let header = max(Self.headerMinimum, Self.textHeight(site: site, artist: artist))
+        let textH = Self.textHeight(site: site, artist: artist)
+        let header = max(Self.headerMinimum, textH)
         // Crisp square artwork on the leading (left) side, inset by cardPadding with concentric radius.
         let art = artworkView.isHidden ? 0 : min(header, max(0, (b.width - 2 * pad) / 3))
         if art > 0 {
             let artY = pad + max(0, (header - art) / 2).rounded()
-            artworkView.frame = NSRect(x: pad, y: artY, width: art, height: art)
-            artworkView.layer?.cornerRadius = max(Metrics.space1, surface.cornerRadius - pad)
-            artworkView.layer?.borderWidth = Metrics.lineWidth(1)
+            place(artworkView, NSRect(x: pad, y: artY, width: art, height: art))
+            let artRadius = max(Metrics.space1, surface.cornerRadius - pad)
+            if artworkView.layer?.cornerRadius != artRadius { artworkView.layer?.cornerRadius = artRadius }
+            let bw = Metrics.lineWidth(1)
+            if artworkView.layer?.borderWidth != bw { artworkView.layer?.borderWidth = bw }
         } else {
-            artworkView.frame = .zero
+            place(artworkView, .zero)
         }
         let textX = art > 0 ? pad + art + Metrics.space2 : pad
-        let fullTextWidth = max(0, b.width - textX - pad)
-        let topClearWidth = max(0, closeFrame.minX - Metrics.space1 - textX)
-        let caption = ceil(Typography.cardBody.boundingRectForFont.height)
-        let title = ceil(Typography.cardTitle.boundingRectForFont.height)
-        var y = pad + max(0, (header - Self.textHeight(site: site, artist: artist)) / 2)
+        let fullTextWidth = max(0, b.width - textX - pad), topClearWidth = max(0, closeFrame.minX - Metrics.space1 - textX)
+        let caption = ceil(bodyFont.boundingRectForFont.height), title = ceil(titleFont.boundingRectForFont.height)
+        var y = pad + max(0, (header - textH) / 2)
         if site {
             let showIcon = !revealIconView.isHidden
             let iconSpace = showIcon ? Self.revealIconSide + Metrics.space1 : 0
-            let maxSiteWidth = max(0, topClearWidth - iconSpace)
-            let measuredSite = min(maxSiteWidth, ceil(siteLabel.fittingSize.width))
-            siteLabel.frame = NSRect(x: textX, y: y, width: measuredSite, height: caption)
+            let measuredSite = min(max(0, topClearWidth - iconSpace), ceil(siteLabel.fittingSize.width))
+            place(siteLabel, NSRect(x: textX, y: y, width: measuredSite, height: caption))
             if showIcon {
                 let iconY = y + ((caption - Self.revealIconSide) / 2).rounded()
-                revealIconView.frame = NSRect(x: siteLabel.frame.maxX + Metrics.space1, y: iconY,
-                                              width: Self.revealIconSide, height: Self.revealIconSide)
+                place(revealIconView, NSRect(x: siteLabel.frame.maxX + Metrics.space1, y: iconY, width: Self.revealIconSide, height: Self.revealIconSide))
             } else {
-                revealIconView.frame = .zero
+                place(revealIconView, .zero)
             }
             y += caption + Metrics.space1
-            titleLabel.frame = NSRect(x: textX, y: y, width: fullTextWidth, height: title)
+            place(titleLabel, NSRect(x: textX, y: y, width: fullTextWidth, height: title))
         } else {
-            siteLabel.frame = .zero
-            revealIconView.frame = .zero
-            titleLabel.frame = NSRect(x: textX, y: y, width: topClearWidth, height: title)
+            place(siteLabel, .zero); place(revealIconView, .zero)
+            place(titleLabel, NSRect(x: textX, y: y, width: topClearWidth, height: title))
         }
-        artistLabel.frame = NSRect(x: textX, y: titleLabel.frame.maxY, width: fullTextWidth, height: caption)
-        if !revealButton.isHidden {
-            let revealWidth = max(0, closeFrame.minX - Metrics.space1 - pad)
-            revealButton.frame = NSRect(x: pad, y: pad, width: revealWidth, height: header)
-        } else {
-            revealButton.frame = .zero
-        }
+        place(artistLabel, NSRect(x: textX, y: titleLabel.frame.maxY, width: fullTextWidth, height: caption))
+        place(revealButton, revealButton.isHidden ? .zero : NSRect(x: pad, y: pad, width: max(0, closeFrame.minX - Metrics.space1 - pad), height: header))
 
         y = pad + header + Metrics.space2
         if nowPlaying?.canSeek == true {
-            scrubber.frame = NSRect(x: pad, y: y, width: max(0, b.width - 2 * pad), height: SidebarNowPlayingScrubber.height)
+            place(scrubber, NSRect(x: pad, y: y, width: max(0, b.width - 2 * pad), height: SidebarNowPlayingScrubber.height))
             y += SidebarNowPlayingScrubber.height + Metrics.space1
         } else {
-            scrubber.frame = .zero
+            place(scrubber, .zero)
         }
         // Previous, Play or Pause and Next centered on the card, so Play keeps its place for every
         // source; the divider and Picture in Picture follow Next, and the level bars close the row.
-        let glyph = Self.glyphSide, control = Self.controlSide(glyph: glyph), gap = Metrics.space2.rounded(.up)
-        let wide = Metrics.space3.rounded(.up)
-        let row = Self.rowHeight, center = y + row / 2
-        let controlY = (center - control / 2).rounded(), inset = (control - glyph) / 2
+        let glyph = Self.glyphSide, control = Self.controlSide(glyph: glyph), gap = Metrics.space2.rounded(.up), wide = Metrics.space3.rounded(.up)
+        let row = Self.rowHeight, center = y + row / 2, controlY = (center - control / 2).rounded(), inset = (control - glyph) / 2
         var x = max(0, ((b.width - (3 * control + 2 * gap)) / 2).rounded())
         for button in [previousButton, playPauseButton, nextButton] {
-            button.frame = NSRect(x: x, y: controlY, width: control, height: control)
+            place(button, NSRect(x: x, y: controlY, width: control, height: control))
             x += control + gap
         }
         x += wide - gap
         let line = Metrics.lineWidth(1)
-        controlsDivider.frame = NSRect(x: x.rounded(), y: controlY + inset, width: line, height: glyph)
+        place(controlsDivider, NSRect(x: x.rounded(), y: controlY + inset, width: line, height: glyph))
         x = x.rounded() + line + wide
-        pictureInPictureButton.frame = NSRect(x: x.rounded(), y: controlY, width: control, height: control)
+        place(pictureInPictureButton, NSRect(x: x.rounded(), y: controlY, width: control, height: control))
         let levelsWidth = SidebarNowPlayingLevels.width, levelsX = (b.width - pad - levelsWidth).rounded()
         let controlsEnd = (pictureInPictureButton.isHidden ? nextButton : pictureInPictureButton).frame.maxX + gap
-        levels.frame = levelsX < controlsEnd ? .zero : NSRect(x: levelsX, y: controlY + inset, width: levelsWidth, height: glyph)
+        place(levels, levelsX < controlsEnd ? .zero : NSRect(x: levelsX, y: controlY + inset, width: levelsWidth, height: glyph))
     }
 
     private static let closeSide: CGFloat = 18
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
 
     private func applyColors() {
         performWithTheme {
@@ -311,8 +304,7 @@ final class SidebarNowPlayingCardView: NSView {
             artworkView.layer?.borderColor = Palette.separator.cgColor
             controlsDivider.layer?.backgroundColor = Palette.separator.cgColor
             if !revealIconView.isHidden {
-                let image = NSImage.icon(.linkExternal, size: Self.revealIconSide)
-                revealIconView.image = image
+                if revealIconView.image == nil { revealIconView.image = NSImage.icon(.linkExternal, size: Self.revealIconSide) }
                 revealIconView.contentTintColor = linkHighlight ? Palette.textPrimary : Palette.textSecondary
             }
             // A floating video lights its button in the accent, as a toggle that is on.

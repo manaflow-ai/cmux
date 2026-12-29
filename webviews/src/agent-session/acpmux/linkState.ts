@@ -66,45 +66,106 @@ export const ACPMUX_LINKS: ReadonlySet<string> = new Set<AcpmuxLink>([
   "paused",
   "idle",
 ]);
-const CAUSES: ReadonlySet<string> = new Set<LinkCause>(["localNetwork", "hubDown", "peerDown", "auth"]);
-const DOWN_REASONS: ReadonlySet<string> = new Set<LinkDownReason>([
-  "timeout",
-  "refused",
-  "auth",
-  "pathChanged",
-  "unreachable",
-]);
-const OFFLINE_REASONS: ReadonlySet<string> = new Set<LinkOfflineReason>([
-  "credential-unavailable",
-  "machine-stopped",
-  "login-needed",
-  "restart-budget-exceeded",
-  "disk-full",
-]);
-const CARRIERS: ReadonlySet<string> = new Set<LinkCarrier>(["direct", "ssh", "hub", "cloud"]);
 
-const time = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
+function asAcpmuxLink(word: unknown): AcpmuxLink | undefined {
+  switch (word) {
+    case "connected":
+    case "connecting":
+    case "reconnecting":
+    case "restarting":
+    case "degraded":
+    case "offline":
+    case "authFailed":
+    case "updateRequired":
+    case "paused":
+    case "idle":
+      return word;
+    default:
+      return undefined;
+  }
+}
+
+function asCarrier(value: unknown): LinkCarrier | undefined {
+  switch (value) {
+    case "direct":
+    case "ssh":
+    case "hub":
+    case "cloud":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function asCause(value: unknown): LinkCause | undefined {
+  switch (value) {
+    case "localNetwork":
+    case "hubDown":
+    case "peerDown":
+    case "auth":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function asDownReason(value: unknown): LinkDownReason | undefined {
+  switch (value) {
+    case "timeout":
+    case "refused":
+    case "auth":
+    case "pathChanged":
+    case "unreachable":
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function asOfflineReason(value: unknown): LinkOfflineReason | undefined {
+  switch (value) {
+    case "credential-unavailable":
+    case "machine-stopped":
+    case "login-needed":
+    case "restart-budget-exceeded":
+    case "disk-full":
+      return value;
+    default:
+      return undefined;
+  }
+}
 
 /// A note's or a peer row's link (`link`, else its `state` word from an older daemon), or undefined
 /// when it names none acpmux sends.
 export function readPeerLinkDetail(value: unknown): PeerLinkDetail | undefined {
   if (!value || typeof value !== "object") return undefined;
   const raw = value as Record<string, unknown>;
-  const sent = (word: unknown) => (typeof word === "string" && ACPMUX_LINKS.has(word) ? word : undefined);
-  const word = sent(raw.link) ?? sent(raw.state);
+  const word = asAcpmuxLink(raw.link) ?? asAcpmuxLink(raw.state);
   if (word === undefined) return undefined;
-  const detail: PeerLinkDetail = { link: word as AcpmuxLink };
-  if (typeof raw.carrier === "string" && CARRIERS.has(raw.carrier)) detail.carrier = raw.carrier as LinkCarrier;
-  if (typeof raw.cause === "string" && CAUSES.has(raw.cause)) detail.cause = raw.cause as LinkCause;
-  if (typeof raw.downReason === "string" && DOWN_REASONS.has(raw.downReason))
-    detail.downReason = raw.downReason as LinkDownReason;
-  if (typeof raw.reason === "string" && OFFLINE_REASONS.has(raw.reason))
-    detail.reason = raw.reason as LinkOfflineReason;
-  const since = time(raw.since);
-  if (since !== undefined) detail.since = since;
-  const nextRetryAt = time(raw.nextRetryAt);
-  if (nextRetryAt !== undefined) detail.nextRetryAt = nextRetryAt;
-  const status = readStatusItem(raw.status);
-  if (status !== undefined) detail.status = status;
+  const detail: PeerLinkDetail = { link: word };
+  if (raw.carrier !== undefined) {
+    const carrier = asCarrier(raw.carrier);
+    if (carrier !== undefined) detail.carrier = carrier;
+  }
+  if (raw.cause !== undefined) {
+    const cause = asCause(raw.cause);
+    if (cause !== undefined) detail.cause = cause;
+  }
+  if (raw.downReason !== undefined) {
+    const downReason = asDownReason(raw.downReason);
+    if (downReason !== undefined) detail.downReason = downReason;
+  }
+  if (raw.reason !== undefined) {
+    const reason = asOfflineReason(raw.reason);
+    if (reason !== undefined) detail.reason = reason;
+  }
+  const since = raw.since;
+  if (typeof since === "number" && Number.isFinite(since)) detail.since = since;
+  const nextRetryAt = raw.nextRetryAt;
+  if (typeof nextRetryAt === "number" && Number.isFinite(nextRetryAt)) detail.nextRetryAt = nextRetryAt;
+  if (raw.status !== undefined && raw.status !== null) {
+    const status = readStatusItem(raw.status);
+    if (status !== undefined) detail.status = status;
+  }
   return detail;
 }

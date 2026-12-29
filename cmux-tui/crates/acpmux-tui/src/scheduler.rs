@@ -33,7 +33,7 @@ impl FrameSchedule {
     }
     pub fn presented(&mut self, now: Instant) {
         self.dirty = false;
-        self.deadline = now + FRAME_INTERVAL;
+        self.deadline = now.checked_add(FRAME_INTERVAL).unwrap_or(now);
     }
 }
 

@@ -268,3 +268,175 @@ fn literal_fast_paths_match_regex_on_overlapping_case_and_unicode_folding() {
         );
     }
 }
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+#[test]
+fn whole_word_and_rare_byte_literal_fast_paths_match_regex_parity() {
+    let queries = [
+        "a", "e", "error", "export", "https://", "needle", "foo_bar", "--", "-foo", "foo-", "a-b",
+        "a b", "aa", "zz", "123", "k", "s", "caf", "Error:42",
+    ];
+    let haystacks = [
+        "error ERROR Error_1 _error error-code (error) [ERROR] error",
+        "export default const foo_bar foo_bar2 _foo_bar foo-bar -foo a-foo a-foo-b",
+        "aaaaa aa aA AA a_a_a a-b-a-b -- a--b  --  123 0123 1234",
+        "https://example.com HTTPS://LOCALHOST/error:42 Error:42",
+        "k K \u{212A} kelvin s S \u{017F} long-s caf\u{00E9} caf CAF",
+        "compiling crate needle ok\t\x0B\x0C\r\n   NEEDLE  ",
+        "",
+    ];
+    let mut got_digest = 0xcbf2_9ce4_8422_2325u64;
+    let mut ref_digest = 0xcbf2_9ce4_8422_2325u64;
+    for &query in &queries {
+        for case_sensitive in [false, true] {
+            for whole_word in [false, true] {
+                let opts = FindOptions { case_sensitive, whole_word, regex: false };
+                let m = matcher(query, opts);
+                let escaped = regex::escape(query);
+                let pat = if whole_word { format!(r"\b(?:{escaped})\b") } else { escaped };
+                let re = regex::RegexBuilder::new(&pat)
+                    .case_insensitive(!case_sensitive)
+                    .build()
+                    .unwrap();
+                for &hay in &haystacks {
+                    let got: Vec<(usize, usize)> = m.ranges(hay).collect();
+                    let expected: Vec<(usize, usize)> = re
+                        .find_iter(hay)
+                        .filter(|f| !f.is_empty())
+                        .map(|f| (f.start(), f.end()))
+                        .collect();
+                    assert_eq!(
+                        got, expected,
+                        "mismatch query={query:?} cs={case_sensitive} ww={whole_word} hay={hay:?}"
+                    );
+                    for (s, e) in &got {
+                        got_digest ^= fnv1a_64(&s.to_le_bytes());
+                        got_digest = got_digest.wrapping_mul(0x0100_0000_01b3);
+                        got_digest ^= fnv1a_64(&e.to_le_bytes());
+                        got_digest = got_digest.wrapping_mul(0x0100_0000_01b3);
+                    }
+                    for (s, e) in &expected {
+                        ref_digest ^= fnv1a_64(&s.to_le_bytes());
+                        ref_digest = ref_digest.wrapping_mul(0x0100_0000_01b3);
+                        ref_digest ^= fnv1a_64(&e.to_le_bytes());
+                        ref_digest = ref_digest.wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(got_digest, ref_digest);
+}
+
+#[test]
+fn snippet_ascii_fast_path_matches_general_path_including_vertical_tab() {
+    let cases = [
+        ("  \t\x0B\x0C\r\nhello world\x0B\t  ", 8, 13),
+        ("prefix needle suffix", 7, 13),
+        (&format!("{}needle{}", " ".repeat(80), " ".repeat(140)), 80, 86),
+        ("a\x0Bmatch\x0Bb", 2, 7),
+    ];
+    for (line, start, end) in cases {
+        assert!(line.is_ascii());
+        let fast = lines::snippet_with_ascii(line, start, end, true);
+        let slow = lines::snippet(line, start, end);
+        assert_eq!(fast, slow, "line={line:?} range={start}..{end}");
+    }
+}
+
+#[test]
+fn mapped_spans_and_single_row_fast_path_match_across_chunk_sizes() {
+    let text = "\
+first line with foo and foo\n\
+second wrapped line that is long enough to span multiple terminal rows with foo and 中foo文 and foo\n\
+\n\
+plain foo row\n\
+another FOO row\n\
+wide 中文字 foo 漢字 foo end";
+    let rows = screen(text, 20);
+    let m = matcher("foo", FindOptions { case_sensitive: false, whole_word: true, regex: false });
+    let mut all_pages = Vec::new();
+    for chunk in [1u64, 2, 3, 7, 64] {
+        let mut before = Some(rows.len() as u64);
+        let mut collected = Vec::new();
+        while let Some(at) = before {
+            let page = scan_page(&m, at, 3, MATCH_CAP, chunk, fetcher(&rows));
+            collected.extend(page.matches);
+            before = page.next_before;
+        }
+        all_pages.push(collected);
+    }
+    for (i, matches) in all_pages.iter().enumerate().skip(1) {
+        assert_eq!(matches, &all_pages[0], "chunk variant {i} diverged");
+    }
+    assert!(!all_pages[0].is_empty());
+}
+
+#[test]
+fn utf8_safe_ascii_case_insensitive_fast_path_matches_regex_over_all_unicode_scalars() {
+    // Exhaustively verify that across every non-ASCII Unicode scalar value, the ONLY ASCII
+    // letters with simple case-folding partners in `regex` are 'k'/'K' (U+212A) and 's'/'S'
+    // (U+017F). This guarantees our `utf8_safe` literal fast path is mathematically exact on
+    // arbitrary UTF-8 terminal output (box-drawing, spinners, emoji, CJK, accents).
+    let mut non_ascii_all = String::new();
+    for cp in 0x80u32..=0x10_FFFF {
+        if let Some(ch) = char::from_u32(cp) {
+            non_ascii_all.push(ch);
+        }
+    }
+    for byte in 0u8..128 {
+        if matches!(byte, b'k' | b'K' | b's' | b'S') {
+            continue;
+        }
+        let ch = byte as char;
+        let escaped = regex::escape(&ch.to_string());
+        let re = regex::RegexBuilder::new(&escaped).case_insensitive(true).build().unwrap();
+        assert!(
+            re.find(&non_ascii_all).is_none(),
+            "unexpected non-ASCII simple case-fold match for ASCII byte {ch:?}"
+        );
+    }
+
+    // Verify UTF-8 agnostic fast paths on realistic box-drawing / emoji / CJK terminal lines.
+    let hay = "│ ⠋ compiling ✓ ERROR: 404 → 🚀 caf\u{00E9} Error:404 \u{212A}elvin \u{017F}ignal │";
+    for query in ["error", "404", "2026", "Error:404", "k", "s", "elvin", "ignal"] {
+        let m =
+            matcher(query, FindOptions { case_sensitive: false, whole_word: false, regex: false });
+        let re =
+            regex::RegexBuilder::new(&regex::escape(query)).case_insensitive(true).build().unwrap();
+        let expected: Vec<(usize, usize)> =
+            re.find_iter(hay).map(|f| (f.start(), f.end())).collect();
+        let got: Vec<(usize, usize)> = m.ranges(hay).collect();
+        assert_eq!(got, expected, "query={query:?}");
+    }
+}
+
+#[test]
+fn utf16_len_and_find_in_lines_zero_cap_parity() {
+    let samples = [
+        "",
+        "plain ascii 123",
+        "caf\u{00E9} na\u{00EF}ve",
+        "box │ ─ ╭ ╯ ✓ ✗",
+        "emoji 🚀🔥🧪👨‍👩‍👧‍👦 end",
+        "CJK 中文字 漢字 + \u{10000}\u{10FFFF}",
+    ];
+    for s in samples {
+        assert_eq!(lines::utf16_len(s), u32::try_from(s.encode_utf16().count()).unwrap());
+    }
+    let m = matcher("needle", FindOptions::default());
+    let (hits, truncated) = find_in_lines(&m, &["no match", "has NEEDLE here"], 0);
+    assert!(hits.is_empty());
+    assert!(truncated);
+    let (hits_none, truncated_none) = find_in_lines(&m, &["alpha", "beta"], 0);
+    assert!(hits_none.is_empty());
+    assert!(!truncated_none);
+}

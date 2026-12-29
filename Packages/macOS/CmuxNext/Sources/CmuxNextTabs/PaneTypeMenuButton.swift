@@ -13,7 +13,25 @@ final class PaneTypeMenuButton: NSView {
     /// (every pane's strip has a chooser, and the other styles draw the chevron as a layer).
     private var glyph: TitlebarBandButton?
     let fillLayer = CALayer()
-    private let chevronLayer = CAShapeLayer()
+    let chevronLayer = CAShapeLayer()
+    private struct LayoutKey: Equatable {
+        let bounds: CGRect
+        let style: TabTrailingButtons
+        let inline: Bool
+        let scale: CGFloat
+        let splitCornerRadius: CGFloat
+        let tabCornerCurve: CALayerCornerCurve
+        let lean: CGFloat
+        let chevronHalfWidth: CGFloat
+        let chevronRise: CGFloat
+    }
+    struct AppliedColors: Equatable {
+        let stroke: CGColor
+        let fill: CGColor?
+        let lineWidth: CGFloat
+    }
+    private var lastLayoutKey: LayoutKey?
+    private(set) var appliedColors: AppliedColors?
     private lazy var pointer = PointerHover(self) { [weak self] hovering in
         self?.updateColors()
         self?.onHoverChange?(hovering)
@@ -29,6 +47,7 @@ final class PaneTypeMenuButton: NSView {
     var onAccessibilityFocus: ((Bool) -> Void)?
     var isHighlighted = false {
         didSet {
+            guard isHighlighted != oldValue else { return }
             glyph?.isHighlighted = isHighlighted
             glyph?.hover.state.pressed = isHighlighted
             updateColors()
@@ -100,39 +119,50 @@ final class PaneTypeMenuButton: NSView {
             addSubview(made)
             glyph = made
         }
-        glyph?.isHidden = !plates || inline
-        glyph?.frame = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        chevronLayer.isHidden = plates && !inline
-        // In `.split` compact mode, ⌄ still paints its trailing half-rounded fill while `+` trims its trailing fill to meet it.
-        fillLayer.isHidden = plates || (inline && style != .split)
-        let scale = window?.backingScaleFactor ?? 2
-        chevronLayer.contentsScale = scale
-        chevronLayer.frame = bounds
-        // Circles: one diameter for the +, the ⌄ and the ⋮ (the +'s square side), centered on the glyph. Split: the
-        // whole segment, with the group's trailing corners rounded (the + rounds the leading ones).
-        let side = min(bounds.width, bounds.height)
-        if style == .split {
-            fillLayer.frame = bounds
-            fillLayer.cornerRadius = PlusButtonLook.splitCornerRadius // the +'s corner: one control, a tab's roundness
-            fillLayer.cornerCurve = Metrics.tabCornerCurve
-            fillLayer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
-        } else {
-            fillLayer.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-            fillLayer.cornerRadius = side / 2 // radius-allow: the opt-in circle hover look (ChromeHoverStyle.circle)
-            fillLayer.maskedCorners = PlusButtonLook.allCorners
+        if let glyph {
+            let hideGlyph = !plates || inline
+            if glyph.isHidden != hideGlyph { glyph.isHidden = hideGlyph }
+            if glyph.frame != bounds { glyph.frame = bounds }
         }
+        let scale = window?.backingScaleFactor ?? 2
         // The split look's ⌄ leans half a step toward its + (NewTabButtonView leans the + back).
         let lean = style == .split && !inline ? Metrics.space1 / 2 : 0
-        let center = CGPoint(x: ((bounds.midX - lean) * scale).rounded() / scale, y: (bounds.midY * scale).rounded() / scale)
         let half = PlusButtonLook.chevronHalfWidth, rise = PlusButtonLook.chevronRise
-        let path = CGMutablePath()
-        path.move(to: CGPoint(x: center.x - half, y: center.y - rise / 2))
-        path.addLine(to: CGPoint(x: center.x, y: center.y + rise / 2))
-        path.addLine(to: CGPoint(x: center.x + half, y: center.y - rise / 2))
-        chevronLayer.path = path
-        CATransaction.commit()
+        let splitCornerRadius = style == .split ? PlusButtonLook.splitCornerRadius : 0
+        let tabCornerCurve = style == .split ? Metrics.tabCornerCurve : .circular
+        let layoutKey = LayoutKey(bounds: bounds, style: style, inline: inline, scale: scale,
+                                  splitCornerRadius: splitCornerRadius, tabCornerCurve: tabCornerCurve,
+                                  lean: lean, chevronHalfWidth: half, chevronRise: rise)
+        if lastLayoutKey != layoutKey || chevronLayer.path == nil {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            chevronLayer.isHidden = plates && !inline
+            // In `.split` compact mode, ⌄ still paints its trailing half-rounded fill while `+` trims its trailing fill to meet it.
+            fillLayer.isHidden = plates || (inline && style != .split)
+            chevronLayer.contentsScale = scale
+            chevronLayer.frame = bounds
+            // Circles: one diameter for the +, the ⌄ and the ⋮ (the +'s square side), centered on the glyph. Split: the
+            // whole segment, with the group's trailing corners rounded (the + rounds the leading ones).
+            let side = min(bounds.width, bounds.height)
+            if style == .split {
+                fillLayer.frame = bounds
+                fillLayer.cornerRadius = splitCornerRadius // the +'s corner: one control, a tab's roundness
+                fillLayer.cornerCurve = tabCornerCurve
+                fillLayer.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+            } else {
+                fillLayer.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+                fillLayer.cornerRadius = side / 2 // radius-allow: the opt-in circle hover look (ChromeHoverStyle.circle)
+                fillLayer.maskedCorners = PlusButtonLook.allCorners
+            }
+            let center = CGPoint(x: ((bounds.midX - lean) * scale).rounded() / scale, y: (bounds.midY * scale).rounded() / scale)
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: center.x - half, y: center.y - rise / 2))
+            path.addLine(to: CGPoint(x: center.x, y: center.y + rise / 2))
+            path.addLine(to: CGPoint(x: center.x + half, y: center.y - rise / 2))
+            chevronLayer.path = path
+            CATransaction.commit()
+            lastLayoutKey = layoutKey
+        }
         updateColors()
     }
 
@@ -148,19 +178,24 @@ final class PaneTypeMenuButton: NSView {
 
     private func updateColors() {
         let hovering = isHovered, pressed = isHighlighted
+        let next: AppliedColors = performWithTheme {
+            let stroke = PlusButtonLook.glyphInk(hovering: hovering, pressed: pressed).cgColor
+            let fill: CGColor? = switch style {
+            case .circles: ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))?.cgColor
+            case .split:
+                PlusButtonLook.fill(.init(hovering: hovering, pressed: pressed, siblingHovered: siblingHovered),
+                                    hoverStyle: .plate, segment: .leading)?.cgColor
+            case .plates, .glyphs, .merged: nil
+            }
+            return AppliedColors(stroke: stroke, fill: fill, lineWidth: Metrics.addGlyphLineWidth)
+        }
+        guard appliedColors != next else { return }
+        appliedColors = next
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        performWithTheme {
-            chevronLayer.strokeColor = PlusButtonLook.glyphInk(hovering: hovering, pressed: pressed).cgColor
-            chevronLayer.lineWidth = Metrics.addGlyphLineWidth
-            switch style {
-            case .circles: fillLayer.backgroundColor = ChromeHover.fillColor(.init(hovering: hovering, pressed: pressed))?.cgColor
-            case .split:
-                fillLayer.backgroundColor = PlusButtonLook.fill(.init(hovering: hovering, pressed: pressed, siblingHovered: siblingHovered),
-                                                                hoverStyle: .plate, segment: .leading)?.cgColor
-            case .plates, .glyphs, .merged: fillLayer.backgroundColor = nil
-            }
-        }
+        chevronLayer.strokeColor = next.stroke
+        chevronLayer.lineWidth = next.lineWidth
+        fillLayer.backgroundColor = next.fill
         CATransaction.commit()
     }
 

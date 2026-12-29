@@ -403,17 +403,20 @@ pub(super) fn to_value(value: impl Serialize) -> Result<Value, ApiError> {
 }
 
 /// The en text of a manifest string or `{en: ...}` object.
-pub(super) fn text(value: &Value) -> String {
+pub(super) fn text_str(value: &Value) -> &str {
     match value {
-        Value::String(s) => s.clone(),
+        Value::String(s) => s.as_str(),
         Value::Object(map) => map
             .get("en")
             .or_else(|| map.values().next())
             .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
-        _ => String::new(),
+            .unwrap_or_default(),
+        _ => "",
     }
+}
+
+pub(super) fn text(value: &Value) -> String {
+    text_str(value).to_string()
 }
 
 fn state(record: &Record, package: Option<&Package>) -> InstallState {
@@ -527,11 +530,14 @@ pub(super) fn risk(scope: &str) -> &'static str {
 fn matches(package: &Package, query: &str) -> bool {
     let query = query.to_lowercase();
     let m = &package.manifest;
-    let keywords = m["keywords"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    [package.id.clone(), text(&m["name"]), text(&m["description"])]
+    let name = m.get("name").map_or("", text_str);
+    let description = m.get("description").map_or("", text_str);
+    let keywords =
+        m.get("keywords").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    [package.id.as_str(), name, description]
         .into_iter()
-        .chain(keywords.map(str::to_string))
-        .any(|field| field.to_lowercase().contains(&query))
+        .chain(keywords)
+        .any(|field| super::contains_ignore_case_lower(field, &query))
 }
 
 /// Whether App Store op `op` changes the install mirror (`set`, `install`, `update`,

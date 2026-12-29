@@ -102,3 +102,11 @@ fn reclaim_counters_sum_their_zones_and_need_an_allocstall_line() {
     );
     assert_eq!(parse_vmstat_reclaim("oom_kill 0\n"), None);
 }
+
+#[test]
+fn parse_meminfo_ram_and_swap_extracts_both_in_one_pass() {
+    let sample = "MemTotal:       16000000 kB\nMemAvailable:    4000000 kB\nSwapTotal:       2000000 kB\nSwapFree:         500000 kB\n";
+    let (avail, swap_used) = parse_meminfo_ram_and_swap(sample);
+    assert_eq!(avail, Some(0.25));
+    assert_eq!(swap_used, Some(1_500_000 * 1024));
+}

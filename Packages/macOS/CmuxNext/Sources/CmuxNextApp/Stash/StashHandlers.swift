@@ -40,7 +40,7 @@ enum StashHandlers {
         for (id, scope) in tabScopes {
             registry.bind(id, unavailable: { stash.unavailableReason() }, run: { invocation in
                 guard let tabs = try pages(scope, invocation, context) else { return }
-                let ids = tabs.compactMap(\.resourceID)
+                let ids = tabs.compactMap { $0.resourceID?.rawValue }
                 guard !ids.isEmpty else { throw ActionFailure.invalidTarget(StashHandlerStrings.noPage) }
                 save(invocation, services, workspaces: false, toastIn: services.windows.active?.window) { try await stash.stash(tabs: ids) }
             })
@@ -54,7 +54,7 @@ enum StashHandlers {
         for id in workspaceActions {
             registry.bind(id, unavailable: { stash.unavailableReason(workspaces: true) }, run: { invocation in
                 let (members, name) = try workspaces(id, invocation, context)
-                let ids = members.compactMap(\.0.resourceID)
+                let ids = members.compactMap { $0.0.resourceID?.rawValue }
                 guard !ids.isEmpty else { throw ActionFailure.invalidTarget(StashHandlerStrings.noWorkspace) }
                 // The window that keeps a workspace shows the toast; none when every window closes.
                 let window = WorkspaceBulkClose.survivor(closing: members.map(\.0.id), context)

@@ -11,6 +11,7 @@
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import { MOTION_EASE_OUT, MOTION_MS } from "../motion/scale.generated";
 import { motionMode } from "./motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 /** While the box moves the card carries this; one-line text holds its line (notice.css). */
 export const NOTICE_MORPHING_ATTRIBUTE = "data-morphing";
@@ -20,6 +21,12 @@ export function useNoticeMorph(ref: RefObject<HTMLElement | null>, key: string |
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || key === undefined) return;
+    const doc = element.ownerDocument;
+    if (isPageHidden(doc)) {
+      last.current = undefined;
+      element.removeAttribute(NOTICE_MORPHING_ATTRIBUTE);
+      return;
+    }
     const box = element.getBoundingClientRect();
     const before = last.current;
     last.current = { key, width: box.width, height: box.height };
@@ -28,7 +35,7 @@ export function useNoticeMorph(ref: RefObject<HTMLElement | null>, key: string |
     const widthMoves = Math.abs(before.width - box.width) >= 0.5;
     const heightMoves = !inDeck && Math.abs(before.height - box.height) >= 0.5;
     if (!widthMoves && !heightMoves) return;
-    if (motionMode(element.ownerDocument, element) !== "full" || typeof element.animate !== "function") return;
+    if (motionMode(doc, element) !== "full" || typeof element.animate !== "function") return;
     const from: Keyframe = {};
     const to: Keyframe = {};
     if (widthMoves) {
@@ -42,12 +49,27 @@ export function useNoticeMorph(ref: RefObject<HTMLElement | null>, key: string |
     // A one-line toast stays one line while its box moves; one whose height changes clips instead.
     element.setAttribute(NOTICE_MORPHING_ATTRIBUTE, heightMoves ? "clip" : "line");
     const animation = element.animate([from, to], { duration: MOTION_MS.standard, easing: MOTION_EASE_OUT });
-    const done = () => element.removeAttribute(NOTICE_MORPHING_ATTRIBUTE);
-    animation.addEventListener("finish", done);
-    return () => {
+    let stopVisibility: (() => void) | undefined;
+    const done = () => {
+      stopVisibility?.();
+      stopVisibility = undefined;
       animation.removeEventListener("finish", done);
-      animation.cancel();
+      animation.removeEventListener("cancel", done);
+      element.removeAttribute(NOTICE_MORPHING_ATTRIBUTE);
+    };
+    animation.addEventListener("finish", done);
+    animation.addEventListener("cancel", done);
+    if (typeof doc?.addEventListener === "function") {
+      stopVisibility = onPageVisibilityChange((hidden) => {
+        if (!hidden) return;
+        last.current = undefined;
+        done();
+        animation.cancel();
+      }, doc);
+    }
+    return () => {
       done();
+      animation.cancel();
     };
   }, [ref, key]);
 }

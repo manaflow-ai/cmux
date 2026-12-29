@@ -14,10 +14,31 @@ final class HomeFirstRunSwitchCard: NSView {
     let openSettings = NSButton(title: HomeStrings.switchKeysOpenSettings, target: nil, action: nil)
     private let surface = NSView()
     private(set) var lineViews: [(label: ChromeLabel, keys: ChromeLabel)] = []
+    struct AppliedColorState: Equatable {
+        let primaryColor: CGColor
+        let tertiaryColor: CGColor
+        let fillColor: CGColor
+        let borderColor: CGColor
+        let scale: CGFloat
+        let lineCount: Int
+    }
+
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let scale: CGFloat
+        let lineCount: Int
+        let noteHidden: Bool
+    }
+
     private(set) var keys: HomeSwitchKeys?
+    private var hasAppliedKeys = false
     private var scale: CGFloat = 1
     private var primary = NSColor.labelColor
     private var tertiary = NSColor.tertiaryLabelColor
+    private(set) var appliedColorState: AppliedColorState?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var cachedHideTitleKey: (title: String, font: NSFont, color: NSColor)?
+    private(set) var cachedSettingsTitleKey: (title: String, font: NSFont, color: NSColor)?
     /// Hide: the host records it so the card never shows again.
     var onHide: () -> Void = {}
     /// The note's button: the host opens Keyboard Shortcuts settings.
@@ -60,7 +81,11 @@ final class HomeFirstRunSwitchCard: NSView {
 
     /// Shows `keys` (nil or no lines hides the card).
     func apply(_ keys: HomeSwitchKeys?) {
+        if hasAppliedKeys, self.keys == keys { return }
+        hasAppliedKeys = true
         self.keys = keys
+        appliedColorState = nil
+        appliedLayoutKey = nil
         for line in lineViews { line.label.removeFromSuperview(); line.keys.removeFromSuperview() }
         lineViews = (keys?.lines ?? []).map { line in
             let label = ChromeLabel(labelWithString: line.label), caps = ChromeLabel(labelWithString: line.keys)
@@ -74,9 +99,10 @@ final class HomeFirstRunSwitchCard: NSView {
             return (label, caps)
         }
         let conflict = keys?.desktopConflict ?? false
-        note.isHidden = !conflict
-        openSettings.isHidden = !conflict
-        isHidden = lineViews.isEmpty
+        if note.isHidden != !conflict { note.isHidden = !conflict }
+        if openSettings.isHidden != !conflict { openSettings.isHidden = !conflict }
+        let hideSelf = lineViews.isEmpty
+        if isHidden != hideSelf { isHidden = hideSelf }
         applyFonts()
         applyColors()
         invalidateIntrinsicContentSize()
@@ -86,6 +112,8 @@ final class HomeFirstRunSwitchCard: NSView {
     func applyScale(_ scale: CGFloat) {
         guard self.scale != scale else { return }
         self.scale = scale
+        appliedColorState = nil
+        appliedLayoutKey = nil
         surface.layer?.cornerRadius = HomeFirstRunRow.cornerRadius * scale
         applyFonts()
         invalidateIntrinsicContentSize()
@@ -94,11 +122,27 @@ final class HomeFirstRunSwitchCard: NSView {
 
     /// Colours from the theme (caller runs inside `performWithTheme`).
     func applyColors(primary: NSColor, tertiary: NSColor, fill: NSColor, border: NSColor) { // theme-scoped
+        let fillCG = fill.cgColor
+        let borderCG = border.cgColor
+        let nextState = AppliedColorState(
+            primaryColor: primary.cgColor,
+            tertiaryColor: tertiary.cgColor,
+            fillColor: fillCG,
+            borderColor: borderCG,
+            scale: scale,
+            lineCount: lineViews.count
+        )
+        if appliedColorState == nextState,
+           surface.layer?.backgroundColor == fillCG,
+           surface.layer?.borderColor == borderCG {
+            return
+        }
         self.primary = primary
         self.tertiary = tertiary
-        surface.layer?.backgroundColor = fill.cgColor
-        surface.layer?.borderColor = border.cgColor
+        if surface.layer?.backgroundColor != fillCG { surface.layer?.backgroundColor = fillCG }
+        if surface.layer?.borderColor != borderCG { surface.layer?.borderColor = borderCG }
         applyColors()
+        appliedColorState = nextState
     }
 
     private func applyFonts() {
@@ -117,11 +161,19 @@ final class HomeFirstRunSwitchCard: NSView {
             line.label.textColor = primary
             line.keys.textColor = tertiary
         }
-        for button in [hide, openSettings] {
-            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                .foregroundColor: button === hide ? tertiary : primary, .font: NSFont.systemFont(ofSize: TypeScale.Base.caption * scale),
-            ])
+        let buttonFont = NSFont.systemFont(ofSize: TypeScale.Base.caption * scale)
+        applyStyledTitle(hide, color: tertiary, font: buttonFont, cache: &cachedHideTitleKey)
+        applyStyledTitle(openSettings, color: primary, font: buttonFont, cache: &cachedSettingsTitleKey)
+    }
+
+    private func applyStyledTitle(_ button: NSButton, color: NSColor, font: NSFont,
+                                  cache: inout (title: String, font: NSFont, color: NSColor)?) {
+        let text = button.title
+        if cache?.title == text, cache?.font == font, cache?.color == color, button.attributedTitle.string == text {
+            return
         }
+        cache = (text, font, color)
+        button.attributedTitle = NSAttributedString(string: text, attributes: [.foregroundColor: color, .font: font])
     }
 
     /// The card's height at `width`.
@@ -138,12 +190,16 @@ final class HomeFirstRunSwitchCard: NSView {
 
     override func layout() {
         super.layout()
-        surface.frame = bounds
+        let key = LayoutKey(bounds: bounds, scale: scale, lineCount: lineViews.count, noteHidden: note.isHidden)
+        if appliedLayoutKey == key, surface.frame == bounds { return }
+        appliedLayoutKey = key
+        if surface.frame != bounds { surface.frame = bounds }
         let inset = Self.inset * scale, line = Self.lineHeight * scale
         let inner = max(0, bounds.width - 2 * inset)
         func place(_ view: NSView, x: CGFloat, y: CGFloat, width: CGFloat) {
             let h = ceil(view.fittingSize.height)
-            view.frame = CGRect(x: x, y: y + (line - h) / 2, width: width, height: h)
+            let nextFrame = CGRect(x: x, y: y + (line - h) / 2, width: width, height: h)
+            if view.frame != nextFrame { view.frame = nextFrame }
         }
         var y = inset - 4 * scale
         let hideWidth = ceil(hide.fittingSize.width)
@@ -157,9 +213,10 @@ final class HomeFirstRunSwitchCard: NSView {
             y += line
         }
         if !note.isHidden {
-            note.preferredMaxLayoutWidth = inner
+            if note.preferredMaxLayoutWidth != inner { note.preferredMaxLayoutWidth = inner }
             let h = ceil(note.fittingSize.height)
-            note.frame = CGRect(x: inset, y: y + 4 * scale, width: inner, height: h)
+            let noteFrame = CGRect(x: inset, y: y + 4 * scale, width: inner, height: h)
+            if note.frame != noteFrame { note.frame = noteFrame }
             y += 4 * scale + h
             let buttonWidth = min(inner, ceil(openSettings.fittingSize.width))
             place(openSettings, x: inset, y: y, width: buttonWidth)

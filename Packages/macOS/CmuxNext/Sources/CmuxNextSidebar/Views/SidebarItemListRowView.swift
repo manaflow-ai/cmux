@@ -27,8 +27,29 @@ final class SidebarItemListRowView: SidebarRowView {
         var item: SidebarListItem
         var favicon: SidebarFavicon?
         var info: SidebarItemInfo?
-        var fontSize: CGFloat
+        var font: NSFont
     }
+
+    struct LayoutKey: Equatable {
+        let bounds: NSRect
+        let scale: CGFloat
+        let lead: CGFloat
+        let textX: CGFloat
+        let hasIcon: Bool
+        let leadsWithInk: Bool
+        let iconColumnBox: CGFloat
+        let badgeHidden: Bool
+        let badgeWidth: CGFloat
+        let badgeState: UnreadState
+        let badgeHeight: CGFloat
+        let showsGlyph: Bool
+        let indicatorSize: CGFloat
+        let horizontalInset: CGFloat
+        let font: NSFont?
+        let title: String
+    }
+
+    private(set) var appliedLayoutKey: LayoutKey?
 
     required init(key: SidebarRowKey) {
         super.init(key: key)
@@ -45,13 +66,15 @@ final class SidebarItemListRowView: SidebarRowView {
     override func prepareForReuse(key: SidebarRowKey) {
         super.prepareForReuse(key: key)
         onSelect = nil
+        appliedLayoutKey = nil
     }
 
     /// `info`: a built-in's band look (its picture, status and badge), nil for a link, a tab or an app.
     func configure(_ item: SidebarListItem, favicon: SidebarFavicon?, info: SidebarItemInfo? = nil, row: SidebarRow) {
-        guard needsConfigure(Content(item: item, favicon: favicon, info: info, fontSize: SidebarStyle.titleFont.pointSize)) else { return }
+        let font = SidebarStyle.titleFont
+        guard needsConfigure(Content(item: item, favicon: favicon, info: info, font: font)) else { return }
         title.stringValue = item.title
-        title.font = SidebarStyle.titleFont
+        title.font = font
         let picture = info?.favicon ?? favicon
         hasIcon = picture != nil
         iconAddress = item.iconAddress
@@ -67,6 +90,7 @@ final class SidebarItemListRowView: SidebarRowView {
         setAccessibilityRole(.row)
         setAccessibilityIdentifier("cmux.sidebar.item.\(item.id)")
         setAccessibilityLabel(item.title)
+        appliedLayoutKey = nil
         needsLayout = true
         needsDisplay = true
     }
@@ -91,26 +115,61 @@ final class SidebarItemListRowView: SidebarRowView {
         }
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let b = layoutBounds
         // The workspace row's geometry: the icon in the leading slot, else the title at the leading inset.
         let columns = SidebarStyle.columns(rowWidth: b.width)
         let leading = columns.lead
-        let side: CGFloat = hasIcon ? SidebarStyle.iconColumnBox : 0
-        icon.leadsWithInk = SidebarStyle.leadingColumnLook != .centered
-        icon.frame = NSRect(x: leading, y: (b.height - side) / 2, width: side, height: side)
+        let leadsWithInk = SidebarStyle.leadingColumnLook != .centered
+        let iconColumnBox = SidebarStyle.iconColumnBox
         let textX = columns.text(hasLeadingMark: hasIcon || SidebarStyle.textOnlyKeepsIconSlot) - WorkspaceRowView.labelInset
-        // The badge and the status trail it, as on the item's band row.
-        let badgeWidth = badge.isHidden ? 0 : badge.preferredWidth
-        let badgeHeight = badge.state == .dot ? badgeWidth : SidebarStyle.badgeHeight
-        let badgeX = b.width - SidebarStyle.horizontalInset - badgeWidth
-        badge.frame = NSRect(x: badgeX, y: (b.height - badgeHeight) / 2, width: badgeWidth, height: badgeHeight)
+        let badgeHidden = badge.isHidden
+        let badgeWidth = badgeHidden ? 0 : badge.preferredWidth
+        let badgeState = badge.state
+        let badgeHeight = badgeState == .dot ? badgeWidth : SidebarStyle.badgeHeight
+        let showsGlyph = activity.showsGlyph
         let indicator = SidebarStyle.indicatorSize
-        let activityX = badgeX - (activity.showsGlyph ? indicator + (badge.isHidden ? 0 : Metrics.space2) : 0)
-        activity.frame = activity.showsGlyph ? NSRect(x: activityX, y: (b.height - indicator) / 2, width: indicator, height: indicator) : .zero
+        let horizontalInset = SidebarStyle.horizontalInset
+        let key = LayoutKey(
+            bounds: b,
+            scale: window?.backingScaleFactor ?? 2,
+            lead: leading,
+            textX: textX,
+            hasIcon: hasIcon,
+            leadsWithInk: leadsWithInk,
+            iconColumnBox: iconColumnBox,
+            badgeHidden: badgeHidden,
+            badgeWidth: badgeWidth,
+            badgeState: badgeState,
+            badgeHeight: badgeHeight,
+            showsGlyph: showsGlyph,
+            indicatorSize: indicator,
+            horizontalInset: horizontalInset,
+            font: title.font,
+            title: title.stringValue
+        )
+        guard appliedLayoutKey != key else { return }
+        appliedLayoutKey = key
+        let side: CGFloat = hasIcon ? iconColumnBox : 0
+        if icon.leadsWithInk != leadsWithInk { icon.leadsWithInk = leadsWithInk }
+        let iconFrame = NSRect(x: leading, y: (b.height - side) / 2, width: side, height: side)
+        if icon.frame != iconFrame { icon.frame = iconFrame }
+        // The badge and the status trail it, as on the item's band row.
+        let badgeX = b.width - horizontalInset - badgeWidth
+        let badgeFrame = NSRect(x: badgeX, y: (b.height - badgeHeight) / 2, width: badgeWidth, height: badgeHeight)
+        if badge.frame != badgeFrame { badge.frame = badgeFrame }
+        let activityX = badgeX - (showsGlyph ? indicator + (badgeHidden ? 0 : Metrics.space2) : 0)
+        let activityFrame = showsGlyph ? NSRect(x: activityX, y: (b.height - indicator) / 2, width: indicator, height: indicator) : .zero
+        if activity.frame != activityFrame { activity.frame = activityFrame }
         let height = ceil(title.intrinsicContentSize.height)
-        let textEnd = activity.showsGlyph || !badge.isHidden ? activityX - Metrics.space2 : b.width - SidebarStyle.horizontalInset
-        title.frame = NSRect(x: textX, y: SidebarStyle.textY(title, centerY: b.midY), width: max(0, textEnd - textX), height: height)
+        let textEnd = showsGlyph || !badgeHidden ? activityX - Metrics.space2 : b.width - horizontalInset
+        let titleFrame = NSRect(x: textX, y: SidebarStyle.textY(title, centerY: b.midY), width: max(0, textEnd - textX), height: height)
+        if title.frame != titleFrame { title.frame = titleFrame }
     }
 }

@@ -43,10 +43,10 @@ final class PaletteRailView: NSView {
         }
         for (index, row) in rowViews.enumerated() {
             guard entries.indices.contains(index) else {
-                row.isHidden = true
+                if !row.isHidden { row.isHidden = true }
                 continue
             }
-            row.isHidden = false
+            if row.isHidden { row.isHidden = false }
             row.configure(entries[index], isChosen: entries[index].group == chosen)
             row.onClick = { [weak self] in self?.choose(at: index) }
         }
@@ -64,8 +64,10 @@ final class PaletteRailView: NSView {
         let inset = PaletteLayout.listInset
         let height = PaletteLayout.rowHeight
         var y = inset
+        let rowWidth = max(0, bounds.width - inset)
         for row in rowViews where !row.isHidden {
-            row.frame = NSRect(x: inset, y: y, width: max(0, bounds.width - inset), height: height)
+            let nextFrame = NSRect(x: inset, y: y, width: rowWidth, height: height)
+            if row.frame != nextFrame { row.frame = nextFrame }
             y += height
         }
     }
@@ -77,6 +79,17 @@ final class PaletteRailRowView: NSView {
     private let title = PaletteText.label(Typography.body)
     private let count = PaletteText.label(Typography.caption, tone: .secondary)
     private var isChosen = false
+    private var lastCount: Int?
+    private var lastCountText = ""
+    private struct MetricsKey: Equatable {
+        let countText: String
+        let countFont: NSFont?
+        let titleText: String
+        let titleFont: NSFont?
+        let scale: CGFloat
+    }
+    private var cachedMetrics: (key: MetricsKey, countWidth: CGFloat, countHeight: CGFloat, titleHeight: CGFloat)?
+    private var cachedChosenPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
 
     override var isFlipped: Bool { true }
 
@@ -92,19 +105,31 @@ final class PaletteRailRowView: NSView {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ entry: PaletteV2RailEntry, isChosen: Bool) {
-        let text = entry.count.formatted()
-        if title.stringValue != entry.title || count.stringValue != text {
-            title.stringValue = entry.title
-            count.stringValue = text
-            needsLayout = true
+        let text: String
+        if lastCount == entry.count {
+            text = lastCountText
+        } else {
+            text = entry.count.formatted()
+            lastCount = entry.count
+            lastCountText = text
         }
+        var textChanged = false
+        if title.stringValue != entry.title {
+            title.stringValue = entry.title
+            setAccessibilityLabel(entry.title)
+            textChanged = true
+        }
+        if count.stringValue != text {
+            count.stringValue = text
+            setAccessibilityValue(text)
+            textChanged = true
+        }
+        if textChanged { needsLayout = true }
         if self.isChosen != isChosen {
             self.isChosen = isChosen
+            setAccessibilitySelected(isChosen)
             needsDisplay = true
         }
-        setAccessibilityLabel(entry.title)
-        setAccessibilityValue(text)
-        setAccessibilitySelected(isChosen)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -116,24 +141,50 @@ final class PaletteRailRowView: NSView {
         return true
     }
 
+    func chosenPath(radius: CGFloat) -> NSBezierPath {
+        if let cached = cachedChosenPath, cached.bounds == bounds, cached.radius == radius { return cached.path }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        cachedChosenPath = (bounds, radius, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard isChosen else { return }
         performWithTheme {
             Palette.selectionFill.setFill()
-            let radius = PaletteLayout.rowCornerRadius
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            chosenPath(radius: PaletteLayout.rowCornerRadius).fill()
         }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let side = Metrics.space4
-        let countWidth = PaletteText.fittingWidth(count)
-        let countHeight = PaletteText.height(count)
-        count.frame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
-                                          width: countWidth, height: countHeight))
-        let titleHeight = PaletteText.height(title)
-        title.frame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
-                                          width: max(0, count.frame.minX - side - Metrics.space2), height: titleHeight))
+        let key = MetricsKey(countText: count.stringValue, countFont: count.font,
+                             titleText: title.stringValue, titleFont: title.font,
+                             scale: window?.backingScaleFactor ?? 2)
+        let countWidth: CGFloat
+        let countHeight: CGFloat
+        let titleHeight: CGFloat
+        if let cached = cachedMetrics, cached.key == key {
+            countWidth = cached.countWidth
+            countHeight = cached.countHeight
+            titleHeight = cached.titleHeight
+        } else {
+            countWidth = PaletteText.fittingWidth(count)
+            countHeight = PaletteText.height(count)
+            titleHeight = PaletteText.height(title)
+            cachedMetrics = (key, countWidth, countHeight, titleHeight)
+        }
+        let nextCountFrame = pixelAligned(NSRect(x: bounds.width - side - countWidth, y: (bounds.height - countHeight) / 2,
+                                                 width: countWidth, height: countHeight))
+        if count.frame != nextCountFrame { count.frame = nextCountFrame }
+        let nextTitleFrame = pixelAligned(NSRect(x: side, y: (bounds.height - titleHeight) / 2,
+                                                 width: max(0, nextCountFrame.minX - side - Metrics.space2), height: titleHeight))
+        if title.frame != nextTitleFrame { title.frame = nextTitleFrame }
     }
 }

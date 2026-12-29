@@ -40,39 +40,73 @@ export function connectorsSection(
   if (servers.length === 0 && !input.imessage) return undefined;
   const pendingShown = input.pendingShown ?? true;
   const summary = summarizeConnectors(servers, pendingShown);
-  const rows = servers.map((server): NativeInfoRow => {
-    const row: NativeInfoRow = {
-      id: server.name,
-      symbol: CONNECTORS_SYMBOL,
-      title: server.name,
-      tone: TONES[server.status],
-    };
-    if (server.status === "failed" && onReconnect) {
-      const state = input.reconnecting?.[server.name];
-      return {
-        ...row,
+  const serverLen = servers.length;
+  const reconnecting = input.reconnecting;
+  let pendingLabel: string | undefined;
+  let connectedLabel: string | undefined;
+  let needsReconnectLabel: string | undefined;
+  const serverRows: NativeInfoRow[] = [];
+  for (let i = 0; i < serverLen; i += 1) {
+    const server = servers[i]!;
+    const status = server.status;
+    if (status === "failed" && onReconnect) {
+      const state = reconnecting?.[server.name];
+      const busy = state === "reconnecting";
+      serverRows.push({
+        id: server.name,
+        symbol: CONNECTORS_SYMBOL,
+        title: server.name,
+        tone: TONES.failed,
         buttons: [
           {
             // retry-prompt-ok: reconnecting restarts the MCP server's process or opens its sign-in
             // (OAuth); after a failure it stays Reconnect, never "Try again" (ConnectorsSection.tsx).
-            label: t(
-              state === "reconnecting"
-                ? "sessionInfo.connectors.reconnecting"
-                : "sessionInfo.connectors.reconnectAction",
-            ),
-            disabled: state === "reconnecting",
+            label: t(busy ? "sessionInfo.connectors.reconnecting" : "sessionInfo.connectors.reconnectAction"),
+            disabled: busy,
             action: actions.add(`connectors.reconnect:${server.name}`, () => onReconnect(server.name)),
           },
         ],
-      };
+      });
+    } else if (status === "pending") {
+      if (pendingShown) {
+        pendingLabel ??= t("rail.connectorPending");
+        serverRows.push({
+          id: server.name,
+          symbol: CONNECTORS_SYMBOL,
+          title: server.name,
+          tone: TONES.pending,
+          trailing: pendingLabel,
+        });
+      } else {
+        serverRows.push({
+          id: server.name,
+          symbol: CONNECTORS_SYMBOL,
+          title: server.name,
+          tone: TONES.pending,
+        });
+      }
+    } else if (status === "failed") {
+      needsReconnectLabel ??= t("sessionInfo.connectors.needsReconnect");
+      serverRows.push({
+        id: server.name,
+        symbol: CONNECTORS_SYMBOL,
+        title: server.name,
+        tone: TONES.failed,
+        trailing: needsReconnectLabel,
+      });
+    } else {
+      connectedLabel ??= t("composer.envConnected");
+      serverRows.push({
+        id: server.name,
+        symbol: CONNECTORS_SYMBOL,
+        title: server.name,
+        tone: TONES.connected,
+        trailing: connectedLabel,
+      });
     }
-    if (server.status === "pending") return pendingShown ? { ...row, trailing: t("rail.connectorPending") } : row;
-    return {
-      ...row,
-      trailing: t(server.status === "failed" ? "sessionInfo.connectors.needsReconnect" : "composer.envConnected"),
-    };
-  });
+  }
   const imessage = input.imessage;
+  let rows: NativeInfoRow[];
   if (imessage) {
     const { data, busy, expanded, perform, toggle } = imessage;
     const button = (action: Parameters<typeof perform>[0], label: string) => ({
@@ -81,32 +115,33 @@ export function connectorsSection(
       action: actions.add(`imessage:${action}`, () => perform(action)),
     });
     const connected = data.status === "connected";
-    rows.unshift({
-      id: "imessage",
-      symbol: "message",
-      title: "iMessage", // l10n-allow: Apple's invariant product name.
-      trailing: connected
-        ? t("composer.envConnected")
-        : data.status !== "not_connected"
-          ? t("imessage.setup")
-          : undefined,
-      action: connected ? actions.add("imessage:toggle", toggle) : undefined,
-      buttons: data.status === "not_connected" ? [button("connect", t("imessage.connect"))] : undefined,
-    });
-    const details: NativeInfoRow[] = [];
+    rows = [
+      {
+        id: "imessage",
+        symbol: "message",
+        title: "iMessage", // l10n-allow: Apple's invariant product name.
+        trailing: connected
+          ? (connectedLabel ?? t("composer.envConnected"))
+          : data.status !== "not_connected"
+            ? t("imessage.setup")
+            : undefined,
+        action: connected ? actions.add("imessage:toggle", toggle) : undefined,
+        buttons: data.status === "not_connected" ? [button("connect", t("imessage.connect"))] : undefined,
+      },
+    ];
     // A read that keeps failing is asked again on its own (imessage.ts): one quiet line past the
     // deadline, no button. An error the person can act on (open Messages, Connect again) shows at once.
     if (data.error)
-      details.push({
+      rows.push({
         id: "imessage:error",
         title: imessageError(data.error, t),
         tone: "failed",
         indent: 1,
       });
     else if (imessage.stillTrying)
-      details.push({ id: "imessage:stillTrying", title: t("imessage.stillTrying"), indent: 1, tone: "muted" });
+      rows.push({ id: "imessage:stillTrying", title: t("imessage.stillTrying"), indent: 1, tone: "muted" });
     if (data.status === "needs_full_disk_access")
-      details.push({
+      rows.push({
         id: "imessage:disk",
         title: t("imessage.diskHelp"),
         indent: 1,
@@ -116,7 +151,7 @@ export function connectorsSection(
         ],
       });
     if (data.status === "needs_automation")
-      details.push({
+      rows.push({
         id: "imessage:automation",
         title: t("imessage.automationHelp"),
         indent: 1,
@@ -127,39 +162,43 @@ export function connectorsSection(
         ],
       });
     if (connected && expanded) {
-      details.push({
+      rows.push({
         id: "imessage:consent",
         title: t("imessage.sendClick"),
         indent: 1,
         tone: "muted",
       });
-      details.push({ id: "imessage:threads", title: t("imessage.contactsGroups"), indent: 1 });
-      details.push(
-        ...data.threads.map((thread): NativeInfoRow => ({
+      rows.push({ id: "imessage:threads", title: t("imessage.contactsGroups"), indent: 1 });
+      const threads = data.threads;
+      for (let i = 0; i < threads.length; i += 1) {
+        const thread = threads[i]!;
+        rows.push({
           id: `imessage:thread:${thread.chat_id}`,
           title: thread.title || thread.participants.join(", "),
           symbol: thread.is_group ? "person.2" : "person",
           indent: 1,
-        })),
-      );
-      if (!busy && !data.error && data.threads.length === 0)
-        details.push({
+        });
+      }
+      if (!busy && !data.error && threads.length === 0)
+        rows.push({
           id: "imessage:empty",
           title: t("imessage.noThreads"),
           indent: 1,
           tone: "muted",
         });
-      details.push({
+      const disconnectButtons = !data.sends_enabled
+        ? [button("automation", t("imessage.allowMessages")), button("disconnect", t("imessage.disconnect"))]
+        : [button("disconnect", t("imessage.disconnect"))];
+      rows.push({
         id: "imessage:disconnect",
         title: "",
         indent: 1,
-        buttons: [
-          ...(!data.sends_enabled ? [button("automation", t("imessage.allowMessages"))] : []),
-          button("disconnect", t("imessage.disconnect")),
-        ],
+        buttons: disconnectButtons,
       });
     }
-    rows.splice(1, 0, ...details);
+    for (let i = 0; i < serverLen; i += 1) rows.push(serverRows[i]!);
+  } else {
+    rows = serverRows;
   }
   return {
     id: "connectors",

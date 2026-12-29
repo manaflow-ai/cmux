@@ -6,7 +6,12 @@ export type ScrollCoordinateNode = {
   style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty">;
 };
 
-const origins = new WeakMap<ScrollCoordinateNode, number>();
+type ScrollOriginEntry = {
+  origin: number;
+  hasOrigin: boolean;
+  thread: HTMLElement | null | undefined;
+};
+const states = new WeakMap<ScrollCoordinateNode, ScrollOriginEntry>();
 /**
  * The origin is the thread's top margin: it moves the thread (absolutely placed at its `top`) by the
  * remainder in layout, as an offset of its `top` would. A plain property, not a custom one: Chromium
@@ -18,7 +23,8 @@ const origins = new WeakMap<ScrollCoordinateNode, number>();
 export const SCROLL_ORIGIN_PROPERTY = "margin-top";
 
 export function scrollOrigin(node: ScrollCoordinateNode): number {
-  return origins.get(node) ?? 0;
+  const entry = states.get(node);
+  return entry !== undefined && entry.hasOrigin ? entry.origin : 0;
 }
 
 /** Logical layout coordinates; ordinary wheel deltas change only the physical offset. */
@@ -36,19 +42,40 @@ export function physicalScrollTop(node: ScrollCoordinateNode, logicalTop: number
  * scroller's spacer's child), the element it moves, so a write restyles that element alone. A node
  * with no thread (a test's) holds it itself.
  */
-function originStyle(node: ScrollCoordinateNode): ScrollCoordinateNode["style"] {
-  const thread =
-    "querySelector" in node
-      ? (node as unknown as Element).querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread")
-      : null;
-  return thread?.style ?? node.style;
+function originStyle(node: ScrollCoordinateNode, entry: ScrollOriginEntry): ScrollCoordinateNode["style"] {
+  const cached = entry.thread;
+  if (cached !== undefined) {
+    if (cached === null) return node.style;
+    const spacer = cached.parentElement;
+    if (spacer !== null && spacer.parentElement === (node as unknown as Element)) {
+      return cached.style;
+    }
+    entry.thread = undefined;
+  }
+  const query = (node as unknown as { querySelector?: Element["querySelector"] }).querySelector;
+  if (typeof query !== "function") {
+    entry.thread = null;
+    return node.style;
+  }
+  const thread = query.call(node, ":scope > .acpmux-spacer > .acpmux-thread") as HTMLElement | null;
+  if (thread !== null) {
+    const spacer = thread.parentElement;
+    if (spacer !== null && spacer.parentElement === (node as unknown as Element)) {
+      entry.thread = thread;
+    }
+    return thread.style;
+  }
+  return node.style;
 }
 
 /** Reset on an intentional navigation/session/follow handoff, before its target is written. */
 export function clearScrollOrigin(node: ScrollCoordinateNode): void {
   // No origin held, none written: nothing to restyle.
-  if (!origins.delete(node)) return;
-  originStyle(node).removeProperty(SCROLL_ORIGIN_PROPERTY);
+  const entry = states.get(node);
+  if (entry === undefined || !entry.hasOrigin) return;
+  entry.hasOrigin = false;
+  entry.origin = 0;
+  originStyle(node, entry).removeProperty(SCROLL_ORIGIN_PROPERTY);
 }
 
 /**
@@ -64,15 +91,24 @@ export function writeAnchorScrollTop(node: ScrollCoordinateNode, desiredLogicalT
 /** Keep logical placement after an existing rounded physical write, without writing scrollTop again. */
 export function retainScrollOrigin(node: ScrollCoordinateNode, desiredLogicalTop: number): number {
   const residual = node.scrollTop - desiredLogicalTop;
-  if (!Number.isFinite(residual) || Math.abs(residual) > 1) {
-    clearScrollOrigin(node);
+  let entry = states.get(node);
+  if (residual === 0 || !Number.isFinite(residual) || Math.abs(residual) > 1) {
+    if (entry !== undefined && entry.hasOrigin) {
+      entry.hasOrigin = false;
+      entry.origin = 0;
+      originStyle(node, entry).removeProperty(SCROLL_ORIGIN_PROPERTY);
+    }
     return 0;
   }
-  if (residual === 0) clearScrollOrigin(node);
   // The same remainder as the one written: the thread already stands there.
-  else if (origins.get(node) !== residual) {
-    origins.set(node, residual);
-    originStyle(node).setProperty(SCROLL_ORIGIN_PROPERTY, `${residual}px`);
+  if (entry === undefined) {
+    entry = { origin: residual, hasOrigin: true, thread: undefined };
+    states.set(node, entry);
+    originStyle(node, entry).setProperty(SCROLL_ORIGIN_PROPERTY, `${residual}px`);
+  } else if (!entry.hasOrigin || entry.origin !== residual) {
+    entry.origin = residual;
+    entry.hasOrigin = true;
+    originStyle(node, entry).setProperty(SCROLL_ORIGIN_PROPERTY, `${residual}px`);
   }
   return residual;
 }

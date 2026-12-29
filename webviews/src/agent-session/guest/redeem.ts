@@ -54,6 +54,36 @@ export type WhoAmI = { signedIn: false } | { signedIn: true; name: string; avata
 export type WhoAmIFetch = (shareId: string) => Promise<WhoAmI>;
 
 const ANONYMOUS: WhoAmI = { signedIn: false };
+const SHARE_PATH_RE = /^\/([gi])\/([^/]+)\/?$/;
+const HASH_PREFIX_RE = /^#/;
+const WS_RUN_RE = /\s+/g;
+const LINE_BREAK_RE = /[\r\n]/;
+const HEX = "0123456789abcdef";
+
+function bytesToHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i]!;
+    out += HEX[b >> 4]! + HEX[b & 0x0f]!;
+  }
+  return out;
+}
+
+function codePointsExceed(value: string, max: number): boolean {
+  if (value.length <= max) return false;
+  let count = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+      const next = value.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) i += 1;
+    }
+    count += 1;
+    if (count > max) return true;
+  }
+  return false;
+}
+
 const FAST_HTTPS_URL_RE =
   /^https:\/\/(?!xn--)[a-z0-9-]+(?:\.(?!xn--)[a-z0-9-]+)*\.(?!xn--)[a-z][a-z0-9-]*(?:[/?#][A-Za-z0-9\-._~!$&'()*+,;=:@/?#%]*)?$/i;
 
@@ -94,16 +124,16 @@ const role = (value: unknown, invite: boolean): GuestRole | undefined => {
  * Undefined for a path that names no share.
  */
 export function takeGuestLink(location: Location, history: History, storage: Storage): GuestLink | undefined {
-  const match = /^\/([gi])\/([^/]+)\/?$/.exec(location.pathname);
+  const match = SHARE_PATH_RE.exec(location.pathname);
   const shareId = match?.[2];
   if (!shareId || !ID.test(shareId)) return undefined;
-  const fragment = location.hash.replace(/^#/, "");
+  const fragment = location.hash.replace(HASH_PREFIX_RE, "");
   if (location.hash) history.replaceState(history.state, "", location.pathname + location.search);
   // An invite has no secret: whatever a fragment holds is dropped, never kept.
   if (match[1] === "i") return { shareId, invite: true };
   if (ID.test(fragment)) storage.setItem(key(shareId, "secret"), fragment);
   const secret = storage.getItem(key(shareId, "secret")) ?? undefined;
-  return { shareId, ...(secret ? { secret } : {}) };
+  return secret ? { shareId, secret } : { shareId };
 }
 
 /** This tab's redeem attempt for the share: made once (128 random bits), reused on every retry. */
@@ -115,7 +145,7 @@ export function attemptId(
   const kept = storage.getItem(key(shareId, "attempt"));
   if (kept) return kept;
   const bytes = random(new Uint8Array(16));
-  const made = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const made = bytesToHex(bytes);
   storage.setItem(key(shareId, "attempt"), made);
   return made;
 }
@@ -185,8 +215,8 @@ export function rememberJoined(
 
 /** A typed name as the guest may join with it: one line, 1 to 64 visible characters; else undefined. */
 export function joinName(typed: string): string | undefined {
-  const plain = typed.replace(/\s+/g, " ").trim();
-  if (/[\r\n]/.test(typed) || Array.from(plain).length > 64) return undefined;
+  const plain = typed.replace(WS_RUN_RE, " ").trim();
+  if (LINE_BREAK_RE.test(typed) || codePointsExceed(plain, 64)) return undefined;
   // A control, bidi or zero-width character is refused, not quietly dropped (the daemon's rule).
   const name = displayName(typed);
   return name === plain ? name : undefined;
@@ -210,7 +240,7 @@ const join =
     const body = (await response.json().catch(() => ({}))) as Record<string, any>;
     if (response.ok && typeof body.guest_id === "string") {
       const joinedAs = role(body.role, path === "accept");
-      return { ok: true, guestId: body.guest_id, ...(joinedAs ? { role: joinedAs } : {}) };
+      return joinedAs ? { ok: true, guestId: body.guest_id, role: joinedAs } : { ok: true, guestId: body.guest_id };
     }
     const code = String(body.error?.code ?? body.error ?? body.code ?? "");
     return { ok: false, error: KNOWN.has(code) ? (code as RedeemError) : "failed" };
@@ -248,7 +278,10 @@ export const whoamiOverFetch =
       if (body.signed_in !== true || !name) return ANONYMOUS;
       const avatar = avatarUrl(body.avatar_url);
       const linkRole = role(body.role, false);
-      return { signedIn: true, name, ...(avatar ? { avatarUrl: avatar } : {}), ...(linkRole ? { linkRole } : {}) };
+      const result: Extract<WhoAmI, { signedIn: true }> = { signedIn: true, name };
+      if (avatar) result.avatarUrl = avatar;
+      if (linkRole) result.linkRole = linkRole;
+      return result;
     } catch {
       return ANONYMOUS;
     }

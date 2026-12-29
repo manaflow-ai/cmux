@@ -58,7 +58,9 @@ function ClaudeTokenStatus({
           className="button"
           data-models-action="retryClaudeToken"
           disabled={busy}
-          onClick={() => void run({ action: "connectClaudeToken", ...(trimmed ? { label: trimmed } : {}) })}
+          onClick={() =>
+            void run(trimmed ? { action: "connectClaudeToken", label: trimmed } : { action: "connectClaudeToken" })
+          }
         >
           {t("settingsWindow.models.tryAgain")}
         </Button>
@@ -115,7 +117,9 @@ export function ClaudeSetupTokenForm({
             variant="solid"
             data-models-action="connectClaudeToken"
             disabled={busy || !!unavailable}
-            onClick={() => void run({ action: "connectClaudeToken", ...(trimmed ? { label: trimmed } : {}) })}
+            onClick={() =>
+              void run(trimmed ? { action: "connectClaudeToken", label: trimmed } : { action: "connectClaudeToken" })
+            }
           >
             {t("connect.claude.button")}
           </Button>
@@ -135,7 +139,9 @@ export function ClaudeSetupTokenForm({
               className="button"
               data-models-action="connectClaudeToken"
               disabled={busy || !!unavailable}
-              onClick={() => void run({ action: "connectClaudeToken", ...(trimmed ? { label: trimmed } : {}) })}
+              onClick={() =>
+                void run(trimmed ? { action: "connectClaudeToken", label: trimmed } : { action: "connectClaudeToken" })
+              }
             >
               {t("connect.claude.button")}
             </Button>
@@ -184,12 +190,13 @@ export function ClaudeTokenForm({
     if (!valid || busy) return;
     const named = (hideLabelField ? initialLabel : label)?.trim() ?? "";
     setToken("");
-    void run({
+    const payload: Extract<Parameters<Run>[0], { action: "addClaudeToken" }> = {
       action: "addClaudeToken",
       token: pasted,
-      ...(named ? { label: named } : {}),
-      ...(replacement ? { replacement: { id: replacement.id, instance: replacement.instance } } : {}),
-    }).then((ok) => ok && onDone());
+    };
+    if (named) payload.label = named;
+    if (replacement) payload.replacement = { id: replacement.id, instance: replacement.instance };
+    void run(payload).then((ok) => ok && onDone());
   };
   return (
     <form

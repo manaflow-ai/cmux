@@ -23,9 +23,22 @@ public struct InstallHTTPTransport: InstallAuthTransport {
         return (reply.status, reply.body)
     }
 
+    /// Trims leading and trailing `/` bytes without allocating a Foundation `CharacterSet`.
+    static func trimSlashes(_ path: String) -> Substring {
+        let utf8 = path.utf8
+        var start = utf8.startIndex
+        var end = utf8.endIndex
+        while start < end && utf8[start] == 0x2F { utf8.formIndex(after: &start) }
+        while end > start {
+            let prev = utf8.index(before: end)
+            if utf8[prev] == 0x2F { end = prev } else { break }
+        }
+        return path[start..<end]
+    }
+
     /// True for pure idempotent read endpoints (`v1/read`) whose concurrent in-flight requests may share one child process.
     static func isCoalescableRead(_ path: String) -> Bool {
-        let trimmed = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let trimmed = trimSlashes(path)
         return trimmed == "v1/read" || trimmed.hasSuffix("/v1/read")
     }
 
@@ -55,7 +68,7 @@ public struct InstallHTTPTransport: InstallAuthTransport {
             let key = InstallReadCoalescer.Key(
                 binaryPath: machineIO.binary.path,
                 baseURL: baseURL.absoluteString,
-                path: path.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                path: String(Self.trimSlashes(path)),
                 json: json,
                 bearer: bearer,
                 headers: headers,

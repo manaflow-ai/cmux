@@ -1,4 +1,14 @@
-import { memo, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { type AnyRouter, createLink } from "@tanstack/react-router";
 import { useDevBuild, useSettingsSelector } from "../context";
 import { categories, categoryRows, shownSidebarSections, type Category, type SidebarSection } from "../categories";
@@ -10,6 +20,7 @@ import { t, text } from "../strings";
 import { isExperimentalCategory, useBetaChips } from "../betaChips";
 import { BetaChip } from "./BetaChip";
 import { followScrollEdges } from "../../../ui/scrollEdges";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { followStripWheel, revealInStrip } from "./sectionStrip";
 import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
@@ -33,11 +44,28 @@ function sidebarMarks(state: SettingsState): ReadonlyMap<string, Mark> {
   const { diagnostics, rows, managed } = state;
   if (lastMarks && lastMarks.diagnostics === diagnostics && lastMarks.rows === rows && lastMarks.managed === managed)
     return lastMarks.marks;
-  categoryKeys ??= categories.map((category) => [category.id, categoryRows(category.id).map((row) => row.key)]);
+  if (categoryKeys === null)
+    categoryKeys = categories.map((category) => [category.id, categoryRows(category.id).map((row) => row.key)]);
   const marks = new Map<string, Mark>();
-  for (const [id, keys] of categoryKeys) {
-    if (keys.some((key) => diagnostics.has(key))) marks.set(id, "warning");
-    else if (keys.some((key) => managedOf(state, key) !== null)) marks.set(id, "lock");
+  for (let c = 0; c < categoryKeys.length; c += 1) {
+    const [id, keys] = categoryKeys[c]!;
+    let hasWarning = false;
+    for (let i = 0; i < keys.length; i += 1) {
+      if (diagnostics.has(keys[i]!)) {
+        hasWarning = true;
+        break;
+      }
+    }
+    if (hasWarning) {
+      marks.set(id, "warning");
+      continue;
+    }
+    for (let i = 0; i < keys.length; i += 1) {
+      if (managedOf(state, keys[i]!) !== null) {
+        marks.set(id, "lock");
+        break;
+      }
+    }
   }
   lastMarks = { diagnostics, rows, managed, marks };
   return marks;
@@ -122,13 +150,28 @@ export const SectionList = memo(function SectionList({
     strip.current = node;
     if (!node) return;
     const stopWheel = followStripWheel(node);
-    const stopEdges =
-      typeof ResizeObserver === "function" && typeof MutationObserver === "function"
-        ? followScrollEdges(node, "x")
+    const canObserveEdges = typeof ResizeObserver === "function" && typeof MutationObserver === "function";
+    const doc = node.ownerDocument;
+    let stopEdges: (() => void) | undefined;
+    const syncEdges = (pageHidden: boolean) => {
+      if (!canObserveEdges) return;
+      if (pageHidden) {
+        stopEdges?.();
+        stopEdges = undefined;
+      } else if (!stopEdges) {
+        stopEdges = followScrollEdges(node, "x");
+      }
+    };
+    syncEdges(isPageHidden(doc));
+    const stopVisibility =
+      canObserveEdges && doc && typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange(syncEdges, doc)
         : undefined;
     stopStrip.current = () => {
-      stopWheel();
+      stopVisibility?.();
       stopEdges?.();
+      stopEdges = undefined;
+      stopWheel();
     };
   }, []);
   // Also as the list shows again after a search: a result may have opened another category while
@@ -189,6 +232,9 @@ export const SectionList = memo(function SectionList({
   );
 });
 
+const SECTION_ACTIVE_OPTIONS = { exact: true } as const;
+const SECTION_ACTIVE_PROPS = {} as const;
+
 /** One category's link. A memo: a search's first key (and the key that ends it) unmarks the shown
  * category, which drew all ~30 router links again for the one whose mark changed (each builds its
  * location: Chromium profile, 2026-12-03). */
@@ -207,17 +253,19 @@ const SectionEntry = memo(function SectionEntry({
   markLabel: string;
   onSelect: (section: string) => void;
 }) {
+  const params = useMemo(() => ({ section: category.id }), [category.id]);
+  const handleClick = useCallback(() => onSelect(category.id), [onSelect, category.id]);
   return (
     <SectionLink<AnyRouter, string, string>
       to="/settings/$section"
-      params={{ section: category.id }}
-      activeOptions={{ exact: true }}
-      activeProps={{}}
+      params={params}
+      activeOptions={SECTION_ACTIVE_OPTIONS}
+      activeProps={SECTION_ACTIVE_PROPS}
       className="section-link"
       draggable={false}
       data-section-link={category.id}
       currentPage={currentPage}
-      onClick={() => onSelect(category.id)}
+      onClick={handleClick}
     >
       <span className="section-icon" data-category={category.id}>
         <CategoryIcon categoryId={category.id} symbol={category.symbol} />

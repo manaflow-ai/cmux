@@ -33,11 +33,12 @@ const checked = (url: string): { url: string; host: string } | undefined => {
 };
 
 const read = new WeakMap<Tool, WebSource[]>();
+const EMPTY_SOURCES = Object.freeze([]) as unknown as WebSource[];
 
 /// A finished `fetch` call's sources, in the order the harness gave them, each http(s) link once.
 /// Empty for any other call, a running one, or a result without links.
 export function webSources(tool: Tool | undefined): WebSource[] {
-  if (!tool || tool.kind !== "fetch" || tool.status !== "completed") return [];
+  if (!tool || tool.kind !== "fetch" || tool.status !== "completed") return EMPTY_SOURCES;
   const kept = read.get(tool);
   if (kept) return kept;
   const found: WebSource[] = [];
@@ -63,8 +64,9 @@ export function webSources(tool: Tool | undefined): WebSource[] {
       // Not the harness's list: the call keeps its plain row.
     }
   }
-  read.set(tool, found);
-  return found;
+  const result = found.length === 0 ? EMPTY_SOURCES : found;
+  read.set(tool, result);
+  return result;
 }
 
 /// The call's output as its row draws it: a search's links line goes, since the chip lists it; a

@@ -65,7 +65,7 @@ pub enum Disposition {
 pub fn input_disposition(kind: InputKind, held: usize) -> Disposition {
     match kind {
         InputKind::Other | InputKind::MouseMoved => Disposition::Pass,
-        _ if held + 1 >= INPUT_SWAP_AT => Disposition::HoldAndSwap,
+        _ if held.saturating_add(1) >= INPUT_SWAP_AT => Disposition::HoldAndSwap,
         _ => Disposition::Hold,
     }
 }

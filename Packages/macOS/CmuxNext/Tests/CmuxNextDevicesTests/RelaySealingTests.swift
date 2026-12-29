@@ -63,4 +63,39 @@ import Testing
         #expect(minted.username == "1800021600:cmuxs-mac-mini-2")
         #expect(minted.username.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == ":") })
     }
+
+    @Test func relayLabelDifferentialParityWithUnicodeAndBoundaryInputs() {
+        func refRelayLabel(deviceName: String, deviceID: String) -> String {
+            let folded = deviceName.replacingOccurrences(of: "\u{2019}", with: "").replacingOccurrences(of: "'", with: "")
+                .folding(options: [.diacriticInsensitive, .widthInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+                .lowercased()
+            var label = ""
+            for scalar in folded.unicodeScalars {
+                if ("a" ... "z").contains(scalar) || ("0" ... "9").contains(scalar) {
+                    label.unicodeScalars.append(scalar)
+                } else if !label.isEmpty, !label.hasSuffix("-") {
+                    label.append("-")
+                }
+            }
+            label = String(label.prefix(32))
+            while label.hasSuffix("-") { label.removeLast() }
+            if !label.isEmpty { return label }
+            let id = deviceID.lowercased().unicodeScalars.filter { ("a" ... "z").contains($0) || ("0" ... "9").contains($0) }
+            return id.isEmpty ? "device" : String(String(id).prefix(8))
+        }
+        let cases: [(String, String)] = [
+            ("", ""), ("", "A1B2-C3D4-E5F6"), ("---", "!!!"), ("Leo\u{2019}s MacBook Pro", "id"),
+            ("Alice's iPhone (16) -- Studio", "id"), ("'''\u{2019}\u{2019}", "9988-7766-5544"),
+            ("Caf\u{00E9} Ren\u{00E9}\u{2019}s Mac", "id"), ("\u{FF21}\u{FF22}\u{FF23} 123", "id"),
+            (String(repeating: "a", count: 31) + " b", "id"),
+            (String(repeating: "a", count: 31) + "\u{00E9}", "id"),
+            (String(repeating: "a", count: 32) + "\u{0301}", "id"),
+            ("日本語🚀", "\u{0130}D-1234-5678"), ("日本語🚀", "a1b2-c3d4-e5f6"),
+            ("   Leading and Trailing   ", "id"), ("A__B..C//D", "id"),
+        ]
+        for (name, id) in cases {
+            #expect(RelaySealing.relayLabel(deviceName: name, deviceID: id) == refRelayLabel(deviceName: name, deviceID: id),
+                    "mismatch for name=\(name) id=\(id)")
+        }
+    }
 }

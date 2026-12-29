@@ -30,22 +30,25 @@ impl std::error::Error for ImageError {}
 
 impl Rgba {
     pub fn new(width: u32, height: u32, fill: [u8; 4]) -> Self {
-        let mut data = Vec::with_capacity(width as usize * height as usize * 4);
-        for _ in 0..(width as usize * height as usize) {
-            data.extend_from_slice(&fill);
+        let pixels = (width as usize).saturating_mul(height as usize);
+        let mut data = vec![0u8; pixels.saturating_mul(4)];
+        if fill != [0, 0, 0, 0] {
+            for px in data.as_chunks_mut::<4>().0 {
+                *px = fill;
+            }
         }
         Rgba { width, height, data }
     }
 
     #[inline]
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
-        let i = y as usize * self.width as usize + x as usize;
+        let i = (y as usize).saturating_mul(self.width as usize).saturating_add(x as usize);
         self.data.as_chunks::<4>().0.get(i).copied().unwrap_or([0; 4])
     }
 
     #[inline]
     pub fn set(&mut self, x: u32, y: u32, p: [u8; 4]) {
-        let i = y as usize * self.width as usize + x as usize;
+        let i = (y as usize).saturating_mul(self.width as usize).saturating_add(x as usize);
         if let Some(px) = self.data.as_chunks_mut::<4>().0.get_mut(i) {
             *px = p;
         }
@@ -63,11 +66,16 @@ impl Rgba {
     }
 }
 
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
 fn hex(bytes: &[u8]) -> String {
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        for nibble in [b >> 4, b & 15] {
-            s.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
+    let mut s = String::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        if let (Some(&hi), Some(&lo)) =
+            (HEX_LOWER.get(usize::from(b >> 4)), HEX_LOWER.get(usize::from(b & 0x0f)))
+        {
+            s.push(char::from(hi));
+            s.push(char::from(lo));
         }
     }
     s
@@ -82,25 +90,26 @@ pub fn decode_png(bytes: &[u8]) -> Result<Rgba, ImageError> {
     let info = reader.next_frame(&mut buf).map_err(|e| ImageError(format!("png: {e}")))?;
     buf.truncate(info.buffer_size());
     let (w, h) = (info.width, info.height);
-    let n = w as usize * h as usize;
+    let n = (w as usize).saturating_mul(h as usize);
+    let expected_bytes = n.saturating_mul(4);
     let data = match info.color_type {
         png::ColorType::Rgba => buf,
         png::ColorType::Rgb => {
-            let mut out = Vec::with_capacity(n * 4);
+            let mut out = Vec::with_capacity(expected_bytes);
             for &[r, g, b] in buf.as_chunks::<3>().0 {
                 out.extend_from_slice(&[r, g, b, 255]);
             }
             out
         }
         png::ColorType::Grayscale => {
-            let mut out = Vec::with_capacity(n * 4);
+            let mut out = Vec::with_capacity(expected_bytes);
             for &g in &buf {
                 out.extend_from_slice(&[g, g, g, 255]);
             }
             out
         }
         png::ColorType::GrayscaleAlpha => {
-            let mut out = Vec::with_capacity(n * 4);
+            let mut out = Vec::with_capacity(expected_bytes);
             for &[g, a] in buf.as_chunks::<2>().0 {
                 out.extend_from_slice(&[g, g, g, a]);
             }
@@ -108,7 +117,7 @@ pub fn decode_png(bytes: &[u8]) -> Result<Rgba, ImageError> {
         }
         png::ColorType::Indexed => return Err(ImageError("png: palette left unexpanded".into())),
     };
-    if data.len() != n * 4 {
+    if data.len() != expected_bytes {
         return Err(ImageError(format!("png: {} bytes for {w}x{h}", data.len())));
     }
     Ok(Rgba { width: w, height: h, data })

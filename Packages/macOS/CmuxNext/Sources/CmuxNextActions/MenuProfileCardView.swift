@@ -20,6 +20,11 @@ public final class MenuProfileCardView: NSView {
     private let avatar = NSImageView()
     private let titleLabel: NSTextField
     private let subtitleLabel: NSTextField?
+    private let titleHeight: CGFloat
+    private let subtitleHeight: CGFloat
+    private var cachedPlatePath: (rect: NSRect, path: NSBezierPath)?
+    private var appliedLayoutBounds: NSRect?
+    var layoutApplyCount = 0
 
     /// `image` is drawn at ``avatarSide``: a drawn (vector) avatar keeps its letter in proportion.
     public init(title: String, subtitle: String?, image: NSImage?) {
@@ -32,7 +37,9 @@ public final class MenuProfileCardView: NSView {
             label.textColor = .secondaryLabelColor
             return label
         }
-        let lines = titleLabel.intrinsicContentSize.height + (subtitleLabel.map { $0.intrinsicContentSize.height + 2 } ?? 0)
+        titleHeight = titleLabel.intrinsicContentSize.height
+        subtitleHeight = subtitleLabel?.intrinsicContentSize.height ?? 0
+        let lines = titleHeight + (subtitleLabel == nil ? 0 : subtitleHeight + 2)
         let height = Self.inset * 2 + Self.padding * 2 + Self.avatarSide + Self.gap + lines
         super.init(frame: NSRect(x: 0, y: 0, width: Self.minimumWidth, height: height))
         // The menu widens the card to its widest row.
@@ -69,25 +76,39 @@ public final class MenuProfileCardView: NSView {
     }
 
     private func layoutParts() {
+        guard appliedLayoutBounds != bounds else { return }
+        appliedLayoutBounds = bounds
+        layoutApplyCount += 1
+
         let plate = plateRect
         var y = plate.minY + Self.padding
-        avatar.frame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        let avatarFrame = NSRect(x: plate.midX - Self.avatarSide / 2, y: y, width: Self.avatarSide, height: Self.avatarSide)
+        if avatar.frame != avatarFrame { avatar.frame = avatarFrame }
         y += Self.avatarSide + Self.gap
         let width = plate.width - Self.padding * 2
-        let titleHeight = titleLabel.intrinsicContentSize.height
-        titleLabel.frame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        let titleFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: titleHeight)
+        if titleLabel.frame != titleFrame { titleLabel.frame = titleFrame }
         y += titleHeight + 2
         if let subtitleLabel {
-            subtitleLabel.frame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleLabel.intrinsicContentSize.height)
+            let subtitleFrame = NSRect(x: plate.minX + Self.padding, y: y, width: width, height: subtitleHeight)
+            if subtitleLabel.frame != subtitleFrame { subtitleLabel.frame = subtitleFrame }
         }
     }
 
     private var plateRect: NSRect { bounds.insetBy(dx: Self.inset, dy: Self.inset) }
 
+    func platePath() -> NSBezierPath {
+        let rect = plateRect
+        if let cached = cachedPlatePath, cached.rect == rect { return cached.path }
+        let path = NSBezierPath(roundedRect: rect, xRadius: Self.plateRadius, yRadius: Self.plateRadius)
+        cachedPlatePath = (rect, path)
+        return path
+    }
+
     /// The plate: a tint of the label color, so it reads raised on the menu's material in either look.
     public override func draw(_ dirtyRect: NSRect) {
         NSColor.labelColor.withAlphaComponent(0.07).setFill()
-        NSBezierPath(roundedRect: plateRect, xRadius: Self.plateRadius, yRadius: Self.plateRadius).fill()
+        platePath().fill()
     }
 
     /// The press belongs to no row: the card is not a button.

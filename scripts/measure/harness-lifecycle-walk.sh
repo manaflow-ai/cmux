@@ -14,6 +14,8 @@
 # A real sign-in needs a person's account, which a fleet Mac has none of: sign in and switch write the token files the
 # CLI writes (the shapes agent_login::signed_in_at reads) and read the state back through the CLI and the app.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/harness-lifecycle-walk"
@@ -40,19 +42,19 @@ name="hlwalk" mnt=""
 cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   rm -rf "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "HLW download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "HLW" || { echo "HLW download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 app="$work/app/cmux NIGHTLY.app"
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-hdiutil detach "$mnt" >/dev/null || exit 3
+measure_detach_dmg "$mnt" || exit 3
 mnt=""
 pb() { [[ -f "$1/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
 echo "HLW app version $(pb "$app" CFBundleShortVersionString) build $(pb "$app" CFBundleVersion) commit $(pb "$app" CMUXCommit)"

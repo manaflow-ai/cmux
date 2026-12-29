@@ -54,18 +54,23 @@ export function withoutSupersededContent(event: EventRecord, by: number): EventR
 export function cutAfter(events: readonly EventRecord[], lastSeq: number): EventRecord[] {
   const kept: EventRecord[] = [];
   // Each call's newest content among the records cut.
-  const cutContent = new Map<string, { seq: number; content: unknown }>();
-  for (const event of events) {
+  let cutContent: Map<string, { seq: number; content: unknown }> | undefined;
+  for (let i = 0; i < events.length; i += 1) {
+    const event = events[i]!;
     if (event.seq <= lastSeq) {
       kept.push(event);
       continue;
     }
     const update = sessionUpdate(event);
     const callId = streamedCallKey(event);
-    if (callId && update?.content !== undefined && event.seq > (cutContent.get(callId)?.seq ?? -1))
-      cutContent.set(callId, { seq: event.seq, content: update.content });
+    if (callId && update?.content !== undefined) {
+      if (!cutContent) cutContent = new Map();
+      if (event.seq > (cutContent.get(callId)?.seq ?? -1)) {
+        cutContent.set(callId, { seq: event.seq, content: update.content });
+      }
+    }
   }
-  if (cutContent.size === 0) return kept;
+  if (!cutContent || cutContent.size === 0) return kept;
   // The calls whose newest content kept is settled: a later record kept carries content, or took it back.
   const settled = new Set<string>();
   for (let index = kept.length - 1; index >= 0; index -= 1) {
@@ -108,7 +113,7 @@ export function thinStreamedOutputs(events: readonly EventRecord[]): EventRecord
       const last = call.last;
       const moot = last === undefined ? undefined : events[last]!.seq < event.seq ? last : index;
       if (moot !== undefined) {
-        thinned ??= [...events];
+        if (!thinned) thinned = events.slice();
         thinned[moot] = withoutSupersededContent(events[moot]!, moot === index ? events[last!]!.seq : event.seq);
       }
       if (moot !== index) call.last = index;

@@ -107,7 +107,11 @@ pub fn write(path: &Path, flag: Option<&Flag>) -> std::io::Result<()> {
 /// Whether `CMUX_SAFE_MODE` asks for safe mode (`1`, `true`, `yes`, `on`).
 pub fn env_requests(value: Option<&str>) -> bool {
     value.is_some_and(|v| {
-        matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+        let trimmed = v.trim();
+        trimmed == "1"
+            || trimmed.eq_ignore_ascii_case("true")
+            || trimmed.eq_ignore_ascii_case("yes")
+            || trimmed.eq_ignore_ascii_case("on")
     })
 }
 

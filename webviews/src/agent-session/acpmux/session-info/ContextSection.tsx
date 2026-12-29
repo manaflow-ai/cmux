@@ -146,9 +146,18 @@ export function ContextSection({
   const breakdown = contextBreakdown(reported);
   // Claude Code's free space is what is left before its autocompact buffer: the tokens until it
   // compacts on its own. Without a buffer row the harness does not say, so no count shows.
-  const free = breakdown?.rows.some((row) => row.kind === "buffer")
-    ? breakdown.rows.find((row) => row.kind === "free")
-    : undefined;
+  let free: Breakdown["rows"][number] | undefined;
+  if (breakdown) {
+    let hasBuffer = false;
+    let freeRow: Breakdown["rows"][number] | undefined;
+    for (let i = 0; i < breakdown.rows.length; i += 1) {
+      const row = breakdown.rows[i]!;
+      if (row.kind === "buffer") hasBuffer = true;
+      else if (row.kind === "free" && !freeRow) freeRow = row;
+      if (hasBuffer && freeRow) break;
+    }
+    if (hasBuffer) free = freeRow;
+  }
   const label = (id: ContextPart["id"]) => t(id === "used" ? "sessionInfo.context.used" : "sessionInfo.context.free");
   return (
     <div className="acpmux-session-info-context" data-section="context">
@@ -163,11 +172,11 @@ export function ContextSection({
       ) : (
         <>
           <div className="acpmux-session-info-context__bar" aria-hidden="true">
-            {parts
-              .filter((part) => part.id !== "free" && part.share > 0)
-              .map((part) => (
+            {parts.map((part) =>
+              part.id !== "free" && part.share > 0 ? (
                 <span key={part.id} data-part={part.id} style={{ width: `${part.share * 100}%` }} />
-              ))}
+              ) : null,
+            )}
           </div>
           <ul className="acpmux-session-info-list">
             {parts.map((part) => (

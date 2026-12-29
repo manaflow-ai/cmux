@@ -5,7 +5,6 @@
 .cargo/**
 .github/actions/runner-cargo-home/**
 .github/actions/setup-cmux-tui-rust/**
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Resources/PublicSuffixList.dat
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 Resources/cmux-cli-path/bash/agent-shims.bash
@@ -82,6 +81,8 @@ cmux-tui/crates/acpmux-rpc/Cargo.toml
 cmux-tui/crates/acpmux-rpc/src/**
 cmux-tui/crates/acpmux-sandbox/Cargo.toml
 cmux-tui/crates/acpmux-sandbox/src/**
+cmux-tui/crates/acpmux-store/Cargo.toml
+cmux-tui/crates/acpmux-store/src/**
 cmux-tui/crates/acpmux-tui/Cargo.toml
 cmux-tui/crates/acpmux-tui/docs/**
 cmux-tui/crates/acpmux-tui/src/**
@@ -474,18 +475,18 @@ cmux-tui/crates/cmux-transport-rewrite/src/**
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-transport/proptest-regressions/**
 cmux-tui/crates/cmux-transport/src/**
-cmux-tui/crates/cmux-tui-cdp/Cargo.toml
-cmux-tui/crates/cmux-tui-cdp/src/**
 cmux-tui/crates/cmux-tui-apps/Cargo.toml
 cmux-tui/crates/cmux-tui-apps/src/**
-cmux-tui/crates/cmux-tui-git/Cargo.toml
-cmux-tui/crates/cmux-tui-git/src/**
+cmux-tui/crates/cmux-tui-cdp/Cargo.toml
+cmux-tui/crates/cmux-tui-cdp/src/**
 cmux-tui/crates/cmux-tui-cloud-conversations/Cargo.toml
 cmux-tui/crates/cmux-tui-cloud-conversations/src/**
 cmux-tui/crates/cmux-tui-core/Cargo.toml
 cmux-tui/crates/cmux-tui-core/data/**
 cmux-tui/crates/cmux-tui-core/src/**
 cmux-tui/crates/cmux-tui-core/tests/fixtures/browser_site_engines.json
+cmux-tui/crates/cmux-tui-git/Cargo.toml
+cmux-tui/crates/cmux-tui-git/src/**
 cmux-tui/crates/cmux-tui-hooks/Cargo.toml
 cmux-tui/crates/cmux-tui-hooks/assets/**
 cmux-tui/crates/cmux-tui-hooks/src/**
@@ -503,6 +504,8 @@ cmux-tui/crates/cmux-tui-platform/Cargo.toml
 cmux-tui/crates/cmux-tui-platform/src/**
 cmux-tui/crates/cmux-tui-remote-access/Cargo.toml
 cmux-tui/crates/cmux-tui-remote-access/src/**
+cmux-tui/crates/cmux-tui-runtime/Cargo.toml
+cmux-tui/crates/cmux-tui-runtime/src/**
 cmux-tui/crates/cmux-tui-stores/Cargo.toml
 cmux-tui/crates/cmux-tui-stores/src/**
 cmux-tui/crates/cmux-tui-util/Cargo.toml
@@ -532,7 +535,6 @@ cmux-tui/crates/cmux-wallpaper-manifest/Cargo.toml
 cmux-tui/crates/cmux-wallpaper-manifest/src/**
 cmux-tui/crates/cmux-wallpaper-signature/Cargo.toml
 cmux-tui/crates/cmux-wallpaper-signature/src/**
-cmux-tui/crates/cmux-wallpaper/<absolute path>
 cmux-tui/crates/cmux-wallpaper/Cargo.toml
 cmux-tui/crates/cmux-wallpaper/build.rs
 cmux-tui/crates/cmux-wallpaper/src/**

@@ -31,6 +31,7 @@ async fn call(ws: &mut Ws, id: i64, method: &str, params: Value) -> Value {
 
 #[tokio::test]
 async fn linux_remote_chain_uses_the_production_sandbox_without_a_switch() {
+    let _env = super::enter().await;
     production_spawn("linux-production", false).await;
 }
 
@@ -38,6 +39,7 @@ async fn linux_remote_chain_uses_the_production_sandbox_without_a_switch() {
 /// the remote chain still runs in bwrap after the canary, as with `false`.
 #[tokio::test]
 async fn linux_remote_chain_with_vm_host_true_still_runs_in_the_production_sandbox() {
+    let _env = super::enter().await;
     production_spawn("linux-vm-host", true).await;
 }
 

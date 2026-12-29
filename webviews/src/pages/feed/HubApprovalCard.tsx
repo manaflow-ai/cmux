@@ -16,7 +16,14 @@ export function HubApprovalCard({ row, hub, strings }: { row: HubCardRow; hub: H
   const outcome = answer?.call?.outcomeText ?? undefined;
   const tone = answer?.call?.outcomeTone ?? "done";
   const refused = answer?.refused ? answer.refused.message || t("hub.answerRefused") : undefined;
-  const meta = refused ?? [card.agentText, card.integrationText, card.ruleText].filter(Boolean).join(" · ");
+  let meta = refused;
+  if (meta === undefined) {
+    let joined = "";
+    if (card.agentText) joined = card.agentText;
+    if (card.integrationText) joined = joined ? `${joined} · ${card.integrationText}` : card.integrationText;
+    if (card.ruleText) joined = joined ? `${joined} · ${card.ruleText}` : card.ruleText;
+    meta = joined;
+  }
   return (
     <div
       className={cx("feed-needs-row", "feed-hub-row", sending && "pending")}

@@ -1,4 +1,5 @@
 import { prefersReducedMotion } from "../../../ui/mediaQuery";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { Fragment, type ReactNode } from "react";
 import { appHref, safeHref } from "../model";
 import { needsYouListOff, needsYouTarget, openNeedsYou } from "../needsYou/links";
@@ -486,7 +487,7 @@ export function renderInline(source: string, outer: InlineOptions = {}): ReactNo
 // A note inside its own scrolling panel (a capped tool result) is first brought into view
 // there, at once, as scrollIntoView would; then the transcript rides to it.
 function scrollNote(note: HTMLElement | null) {
-  if (!note) return;
+  if (!note || isPageHidden(note.ownerDocument)) return;
   const node = note.closest<HTMLElement>(".acpmux-scroll");
   if (!node) return note.scrollIntoView({ block: "nearest", behavior: noteScroll() });
   for (let inner = note.parentElement; inner && inner !== node; inner = inner.parentElement) {

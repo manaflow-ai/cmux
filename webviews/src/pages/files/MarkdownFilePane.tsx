@@ -352,7 +352,7 @@ export function MarkdownFilePane({
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const editor = editorRef.current;
     if (!editor || file.loading) return;
     const key = `${file.path}::${file.loadSeq}`;
@@ -386,33 +386,63 @@ export function MarkdownFilePane({
   useEffect(() => {
     const scrollEl = scrollRef.current;
     if (!scrollEl || headings.length < 2) return;
+    const doc = scrollEl.ownerDocument;
     let frame = 0;
+    let pending = false;
+    const measureHeading = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const bodyTop = bodyRef.current?.getBoundingClientRect().top ?? 0;
+      const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
+      if (!nodes?.length) return;
+      // Binary-search document-ordered headings in O(log N) layout reads instead of scanning all N.
+      const threshold = bodyTop + 110;
+      let lo = 0;
+      let hi = nodes.length - 1;
+      let current = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        if (nodes[mid]!.getBoundingClientRect().top <= threshold) {
+          current = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      setActiveHeading(current);
+    };
     const onScroll = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        const bodyTop = bodyRef.current?.getBoundingClientRect().top ?? 0;
-        const nodes = hostRef.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
-        if (!nodes?.length) return;
-        // Binary-search document-ordered headings in O(log N) layout reads instead of scanning all N.
-        const threshold = bodyTop + 110;
-        let lo = 0;
-        let hi = nodes.length - 1;
-        let current = 0;
-        while (lo <= hi) {
-          const mid = (lo + hi) >>> 1;
-          if (nodes[mid]!.getBoundingClientRect().top <= threshold) {
-            current = mid;
-            lo = mid + 1;
-          } else {
-            hi = mid - 1;
-          }
-        }
-        setActiveHeading(current);
+        measureHeading();
       });
     };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+        return;
+      }
+      if (pending) {
+        pending = false;
+        measureHeading();
+      }
+    }, doc);
     scrollEl.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      stopVisibility();
       scrollEl.removeEventListener("scroll", onScroll);
       if (frame) cancelAnimationFrame(frame);
     };

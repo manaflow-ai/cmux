@@ -3,6 +3,7 @@
 // only unique within its chat) in the page's storage, so a closed card stays closed when the chat is
 // opened again; the newest DISMISSED_LIMIT ids are kept.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 const KEY = "cmux.agent.dismissedFailures";
 export const DISMISSED_LIMIT = 500;
@@ -38,6 +39,18 @@ function parseIds(raw: string | null): Set<string> {
 cachedRaw = readRaw();
 let ids = parseIds(cachedRaw);
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    const snap: (() => void)[] = [];
+    for (const listener of listeners) snap.push(listener);
+    listenersSnapshot = snap;
+  }
+  const snap = listenersSnapshot;
+  for (let i = 0; i < snap.length; i += 1) snap[i]!();
+}
 
 const keyOf = (chat: string, rowId: string) => `${chat}:${rowId}`;
 
@@ -57,14 +70,16 @@ export function dismissFailure(chat: string, rowId: string): void {
   try {
     const store = globalThis.localStorage;
     if (store) {
-      const raw = JSON.stringify(Array.from(ids));
+      const list: string[] = [];
+      for (const item of ids) list.push(item);
+      const raw = JSON.stringify(list);
       if (store.getItem(KEY) !== raw) store.setItem(KEY, raw);
       cachedRaw = raw;
     }
   } catch {
     // A blocked store keeps the card closed for this page only.
   }
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 // Another page (the same chat in another tab) closed a card: one listener for the page, which reads
@@ -75,15 +90,55 @@ const changed = (event: StorageEvent) => {
   if (raw === cachedRaw) return;
   cachedRaw = raw;
   ids = parseIds(raw);
-  for (const listener of listeners) listener();
+  notifyListeners();
 };
 
+let storageAttached = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+function attachStorage() {
+  if (storageAttached) return;
+  storageAttached = true;
+  globalThis.addEventListener?.("storage", changed);
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  storageAttached = false;
+  globalThis.removeEventListener?.("storage", changed);
+}
+
+function startStorageWatch() {
+  if (stopStorageVisibility) return;
+  if (!isPageHidden()) attachStorage();
+  stopStorageVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detachStorage();
+      return;
+    }
+    attachStorage();
+    const raw = readRaw();
+    if (raw !== cachedRaw) {
+      cachedRaw = raw;
+      ids = parseIds(raw);
+      notifyListeners();
+    }
+  });
+}
+
+function stopStorageWatch() {
+  stopStorageVisibility?.();
+  stopStorageVisibility = undefined;
+  detachStorage();
+}
+
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) globalThis.addEventListener?.("storage", changed);
+  if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
+  listenersSnapshot = null;
   return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) globalThis.removeEventListener?.("storage", changed);
+    if (listeners.delete(listener)) listenersSnapshot = null;
+    if (listeners.size === 0) stopStorageWatch();
   };
 }
 

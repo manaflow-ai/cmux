@@ -407,8 +407,7 @@ pub fn saved_links(blocks: &[Value]) -> Vec<(std::path::PathBuf, String)> {
 
 /// The hex SHA-256 of `bytes`: how an owner and its machine compare a saved file.
 pub fn sha256(bytes: &[u8]) -> String {
-    use sha2::Digest as _;
-    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    crate::sha256::sha256_hex(bytes)
 }
 
 /// An attachment block's base64 bytes.

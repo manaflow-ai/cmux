@@ -22,10 +22,12 @@ mod question;
 mod sidebar;
 mod status;
 mod transcript;
+mod transcript_footer;
 mod transcript_rows;
 pub(crate) use cache::TranscriptCache;
+use transcript_footer::{capacity_row, working_row};
 pub use transcript_rows::transcript_rows;
-use transcript_rows::{transcript_rows_range, working_row};
+use transcript_rows::transcript_rows_range;
 
 use composer::draw_composer;
 pub(crate) use composer::policy_label;
@@ -59,27 +61,126 @@ pub struct Row {
     pub toggle: Option<Toggle>,
 }
 
+#[inline]
+pub(crate) fn sat_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
+#[inline]
+pub(crate) fn clamp_delta(current: usize, delta: isize, len: usize) -> usize {
+    let max = isize::try_from(len.saturating_sub(1)).unwrap_or(0);
+    let cur = isize::try_from(current).unwrap_or(0);
+    usize::try_from(cur.saturating_add(delta).clamp(0, max)).unwrap_or(0)
+}
+
+#[inline]
+pub(super) fn str_width(s: &str) -> usize {
+    if s.bytes().all(|b| (0x20..=0x7e).contains(&b)) { s.len() } else { s.width() }
+}
+
+#[inline]
+fn char_width(ch: char) -> usize {
+    if (' '..='~').contains(&ch) {
+        1
+    } else {
+        unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+    }
+}
+
+fn cached_home_dir() -> Option<&'static std::path::Path> {
+    static HOME: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    HOME.get_or_init(dirs::home_dir).as_deref()
+}
+
+fn cached_home_trimmed() -> &'static str {
+    static HOME_STR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOME_STR
+        .get_or_init(|| {
+            cached_home_dir()
+                .map(|h| h.to_string_lossy().trim_end_matches('/').to_owned())
+                .unwrap_or_default()
+        })
+        .as_str()
+}
+
+/// Fast zero-alloc ASCII case-insensitive substring check.
+/// `lower_needle` must already be lowercase ASCII.
+#[inline]
+pub(crate) fn contains_ascii_icase(haystack: &str, lower_needle: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = lower_needle.as_bytes();
+    let Some((&first_lo, rest_needle)) = nb.split_first() else {
+        return true;
+    };
+    if hb.len() < nb.len() {
+        return false;
+    }
+    let first_hi = first_lo.to_ascii_uppercase();
+    let limit = hb.len() - nb.len();
+    let mut i = 0;
+    if first_lo == first_hi {
+        while i <= limit {
+            if let Some(&b) = hb.get(i)
+                && b == first_lo
+                && hb.get(i + 1..i + nb.len()).is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    } else {
+        while i <= limit {
+            if let Some(&b) = hb.get(i)
+                && (b == first_lo || b == first_hi)
+                && hb.get(i + 1..i + nb.len()).is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Case-insensitive substring check matching `haystack.to_lowercase().contains(lower_needle)`,
+/// using a zero-alloc ASCII fast path when both strings are ASCII.
+#[inline]
+pub(crate) fn contains_ignore_case(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    if lower_needle.is_ascii() && haystack.is_ascii() {
+        contains_ascii_icase(haystack, lower_needle)
+    } else {
+        haystack.to_lowercase().contains(lower_needle)
+    }
+}
+
 pub fn truncate(s: &str, max: usize) -> String {
-    if s.width() <= max {
+    if str_width(s) <= max {
         return s.to_owned();
     }
-    let mut out = String::new();
-    let mut w = 0;
-    for ch in s.chars() {
-        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if w + cw + 1 > max {
+    let mut end = 0usize;
+    let mut w = 0usize;
+    for (idx, ch) in s.char_indices() {
+        let cw = char_width(ch);
+        if w.saturating_add(cw).saturating_add(1) > max {
             break;
         }
-        out.push(ch);
-        w += cw;
+        end = idx.saturating_add(ch.len_utf8());
+        w = w.saturating_add(cw);
+    }
+    let mut out = String::with_capacity(end.saturating_add(3));
+    if let Some(head) = s.get(..end) {
+        out.push_str(head);
     }
     out.push('…');
     out
 }
 
 pub fn shorten_path(p: &str) -> String {
-    if let Some(h) = dirs::home_dir()
-        && let Ok(rest) = std::path::Path::new(p).strip_prefix(&h)
+    if let Some(h) = cached_home_dir()
+        && let Ok(rest) = std::path::Path::new(p).strip_prefix(h)
     {
         return format!("~/{}", rest.display());
     }
@@ -87,8 +188,8 @@ pub fn shorten_path(p: &str) -> String {
 }
 
 pub fn fill(buf: &mut Buffer, area: Rect, style: Style) {
-    for y in area.y..area.y + area.height {
-        for x in area.x..area.x + area.width {
+    for y in area.y..area.bottom() {
+        for x in area.x..area.right() {
             if let Some(c) = buf.cell_mut((x, y)) {
                 c.reset();
                 c.set_symbol(" ").set_style(style);
@@ -101,17 +202,17 @@ pub fn border(buf: &mut Buffer, r: Rect, style: Style) {
     if r.width < 2 || r.height < 2 {
         return;
     }
-    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width - 1, r.y + r.height - 1);
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right().saturating_sub(1), r.bottom().saturating_sub(1));
     let put = |buf: &mut Buffer, x: u16, y: u16, s: &str| {
         if let Some(c) = buf.cell_mut((x, y)) {
             c.set_symbol(s).set_style(style);
         }
     };
-    for x in x0 + 1..x1 {
+    for x in x0.saturating_add(1)..x1 {
         put(buf, x, y0, "─");
         put(buf, x, y1, "─");
     }
-    for y in y0 + 1..y1 {
+    for y in y0.saturating_add(1)..y1 {
         put(buf, x0, y, "│");
         put(buf, x1, y, "│");
     }
@@ -125,8 +226,8 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width.saturating_sub(2)).max(10);
     let h = h.min(area.height.saturating_sub(2)).max(3);
     Rect {
-        x: area.x + (area.width - w) / 2,
-        y: area.y + (area.height.saturating_sub(h)) / 3,
+        x: area.x.saturating_add(area.width.saturating_sub(w) / 2),
+        y: area.y.saturating_add(area.height.saturating_sub(h) / 3),
         width: w,
         height: h,
     }
@@ -139,48 +240,67 @@ fn wrap(text: &str, width: usize, style: Style, prefix: &str, item: usize, out: 
     let pad = " ".repeat(prefix.width());
     for raw in text.split('\n') {
         let mut line = String::new();
+        let mut line_w = 0usize;
         let mut first = true;
-        let flush = |line: &mut String, first: &mut bool, out: &mut Vec<Row>| {
-            let p = if *first { prefix.to_owned() } else { pad.clone() };
-            let text = format!("{p}{line}");
-            out.push(Row {
-                line: Line::from(vec![Span::raw(p), Span::styled(std::mem::take(line), style)]),
-                text,
-                item,
-                toggle: None,
-            });
-            *first = false;
-        };
-        for word in raw.split(' ') {
+        let flush =
+            |line: &mut String, line_w: &mut usize, first: &mut bool, out: &mut Vec<Row>| {
+                let p = if *first { prefix } else { pad.as_str() };
+                let mut full = String::with_capacity(p.len().saturating_add(line.len()));
+                full.push_str(p);
+                full.push_str(line);
+                out.push(Row {
+                    line: Line::from(vec![
+                        Span::raw(p.to_owned()),
+                        Span::styled(std::mem::take(line), style),
+                    ]),
+                    text: full,
+                    item,
+                    toggle: None,
+                });
+                *line_w = 0;
+                *first = false;
+            };
+        for mut word in raw.split(' ') {
+            let mut ww = str_width(word);
             let candidate =
-                if line.is_empty() { word.width() } else { line.width() + 1 + word.width() };
+                if line.is_empty() { ww } else { line_w.saturating_add(1).saturating_add(ww) };
             if candidate > width && !line.is_empty() {
-                flush(&mut line, &mut first, out);
+                flush(&mut line, &mut line_w, &mut first, out);
             }
-            let mut word = word.to_owned();
-            while word.width() > width {
-                let mut head = String::new();
-                let mut w = 0;
-                let mut rest = String::new();
-                for ch in word.chars() {
-                    let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-                    if w + cw > width || !rest.is_empty() {
-                        rest.push(ch);
+            while ww > width {
+                let mut split_at = 0usize;
+                let mut w = 0usize;
+                for (idx, ch) in word.char_indices() {
+                    let cw = char_width(ch);
+                    if w.saturating_add(cw) > width {
+                        break;
+                    }
+                    split_at = idx.saturating_add(ch.len_utf8());
+                    w = w.saturating_add(cw);
+                }
+                if split_at == 0 {
+                    // Single wide char wider than `width`: advance by one char to guarantee progress.
+                    if let Some(ch) = word.chars().next() {
+                        split_at = ch.len_utf8();
                     } else {
-                        head.push(ch);
-                        w += cw;
+                        break;
                     }
                 }
-                let mut h = head;
-                flush(&mut h, &mut first, out);
-                word = rest;
+                let head = word.get(..split_at).unwrap_or_default();
+                let mut h = head.to_owned();
+                let mut hw = w;
+                flush(&mut h, &mut hw, &mut first, out);
+                word = word.get(split_at..).unwrap_or_default();
+                ww = str_width(word);
             }
             if !line.is_empty() {
                 line.push(' ');
+                line_w = line_w.saturating_add(1);
             }
-            line.push_str(&word);
+            line.push_str(word);
+            line_w = line_w.saturating_add(ww);
         }
-        flush(&mut line, &mut first, out);
+        flush(&mut line, &mut line_w, &mut first, out);
     }
 }
 
@@ -210,13 +330,13 @@ pub fn is_system_noise(item: &Item) -> bool {
 /// directory (local or a peer's), so a session started in $HOME does not
 /// read as a project named after the user.
 pub fn project_label(cwd: &str) -> String {
-    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    let home = cached_home_trimmed();
     let trimmed = cwd.trim_end_matches('/');
-    if !home.is_empty() && trimmed == home.trim_end_matches('/') {
+    if !home.is_empty() && trimmed == home {
         return "~".into();
     }
-    let parts: Vec<&str> = trimmed.split('/').filter(|p| !p.is_empty()).collect();
-    if matches!(parts.as_slice(), ["Users" | "home", _]) {
+    let mut parts = trimmed.split('/').filter(|p| !p.is_empty());
+    if let (Some("Users" | "home"), Some(_), None) = (parts.next(), parts.next(), parts.next()) {
         return "~".into();
     }
     std::path::Path::new(trimmed)
@@ -249,24 +369,29 @@ pub fn session_title(s: &Value) -> String {
 /// Tool titles as the Codex app shows them: verbs kept, absolute paths cut
 /// to their last two segments, shell commands left alone.
 pub fn shorten_tool_title(title: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for word in title.split(' ') {
-        let w = word.trim_matches(|ch: char| ch == '\'' || ch == '"' || ch == '`' || ch == ',');
+    let mut joined = String::with_capacity(title.len());
+    for (idx, word) in title.split(' ').enumerate() {
+        if idx > 0 {
+            joined.push(' ');
+        }
+        let w = word.trim_matches(['\'', '"', '`', ',']);
         let is_path = w.starts_with('/') || w.starts_with("~/") || w.starts_with("./");
-        if is_path && w.matches('/').count() >= 2 {
+        if is_path && w.bytes().filter(|&b| b == b'/').count() >= 2 {
             let base = w.rsplit('/').next().unwrap_or(w);
-            out.push(if base.is_empty() { w.to_owned() } else { base.to_owned() });
+            joined.push_str(if base.is_empty() { w } else { base });
         } else {
-            out.push(w.to_owned());
+            joined.push_str(w);
         }
     }
-    let joined = out.join(" ");
     // "Read file X" reads better as "Read X".
-    joined.replacen("Read file ", "Read ", 1).replacen("Write file ", "Write ", 1).replacen(
-        "Edit file ",
-        "Edit ",
-        1,
-    )
+    for (from, to) in [("Read file ", "Read "), ("Write file ", "Write "), ("Edit file ", "Edit ")]
+    {
+        if let Some(pos) = joined.find(from) {
+            let end = pos.saturating_add(from.len());
+            joined.replace_range(pos..end, to);
+        }
+    }
+    joined
 }
 
 /// "just now", "5m ago", "3h ago", "2d ago".
@@ -327,7 +452,7 @@ pub fn duration_label(ms: u64) -> String {
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
 
@@ -337,8 +462,8 @@ pub fn when_label(ms: u64) -> String {
     unsafe {
         let mut tm: libc::tm = std::mem::zeroed();
         let mut now_tm: libc::tm = std::mem::zeroed();
-        let t = (ms / 1000) as libc::time_t;
-        let n = (now_ms() / 1000) as libc::time_t;
+        let t = libc::time_t::try_from(ms / 1000).unwrap_or(libc::time_t::MAX);
+        let n = libc::time_t::try_from(now_ms() / 1000).unwrap_or(libc::time_t::MAX);
         libc::localtime_r(&t, &mut tm);
         libc::localtime_r(&n, &mut now_tm);
         let (h24, m) = (tm.tm_hour, tm.tm_min);
@@ -352,12 +477,13 @@ pub fn when_label(ms: u64) -> String {
         if same_year && tm.tm_yday == now_tm.tm_yday {
             return format!("Today {clock}");
         }
-        if same_year && tm.tm_yday + 1 == now_tm.tm_yday {
+        if same_year && tm.tm_yday.saturating_add(1) == now_tm.tm_yday {
             return format!("Yesterday {clock}");
         }
         let months =
             ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        let mon = months.get(tm.tm_mon as usize).copied().unwrap_or("?");
+        let mon =
+            usize::try_from(tm.tm_mon).ok().and_then(|m| months.get(m)).copied().unwrap_or("?");
         format!("{mon} {}, {clock}", tm.tm_mday)
     }
     #[cfg(not(unix))]
@@ -401,8 +527,9 @@ pub fn draw(f: &mut ratatui::Frame, app: &mut App) {
         app.areas = super::Areas::default();
         return;
     }
-    let status_y = area.y + area.height - 1;
-    let body = Rect { x: area.x, y: area.y, width: area.width, height: area.height - 1 };
+    let status_y = area.bottom().saturating_sub(1);
+    let body =
+        Rect { x: area.x, y: area.y, width: area.width, height: area.height.saturating_sub(1) };
     let sidebar_w = if app.sidebar_hidden {
         0
     } else {
@@ -413,23 +540,24 @@ pub fn draw(f: &mut ratatui::Frame, app: &mut App) {
     };
     let sidebar = Rect { x: body.x, y: body.y, width: sidebar_w, height: body.height };
     let main = Rect {
-        x: body.x + sidebar_w,
+        x: body.x.saturating_add(sidebar_w),
         y: body.y,
-        width: body.width - sidebar_w,
+        width: body.width.saturating_sub(sidebar_w),
         height: body.height,
     };
     let col_w = main.width.min(COLUMN_WIDTH);
-    let col_x = main.x + (main.width - col_w) / 2;
+    let col_x = main.x.saturating_add(main.width.saturating_sub(col_w) / 2);
     // The composer box: one column of margin, a border and a space each side.
     let editor_w = col_w.saturating_sub(6) as usize;
     // Top rule, the text (1-6 rows), bottom rule, controls row.
     let max_rows = app.composer_max_rows.min(main.height / 2).max(1);
     // Top rule, the text, bottom rule, controls row.
-    let input_h = (app.editor().rows_at(editor_w).max(1) as u16).min(max_rows)
-        + 3
-        + u16::from(!app.prompt_images().is_empty());
+    let input_h = sat_u16(app.editor().rows_at(editor_w).max(1))
+        .min(max_rows)
+        .saturating_add(3)
+        .saturating_add(u16::from(!app.prompt_images().is_empty()));
     let composer =
-        Rect { x: col_x, y: main.y + main.height - input_h, width: col_w, height: input_h };
+        Rect { x: col_x, y: main.bottom().saturating_sub(input_h), width: col_w, height: input_h };
     // A pending permission docks as a card above the composer, Codex-app
     // style, instead of covering the conversation.
     let pending = app.selected_id().and_then(|id| app.transcripts.get(&id)).and_then(|t| {
@@ -454,33 +582,42 @@ pub fn draw(f: &mut ratatui::Frame, app: &mut App) {
     // A question being answered docks its answer flow there instead.
     let flow = app.live_answering().cloned();
     let card_h: u16 = match (&pending, &flow) {
-        (Some(_), _) if main.height <= input_h + 8 => 0,
-        (Some(_), Some(flow)) => {
-            question::card_height(flow, col_w.saturating_sub(2)).min(main.height - input_h - 4)
-        }
+        (Some(_), _) if main.height <= input_h.saturating_add(8) => 0,
+        (Some(_), Some(flow)) => question::card_height(flow, col_w.saturating_sub(2))
+            .min(main.height.saturating_sub(input_h).saturating_sub(4)),
         // The whole command or tool title, wrapped (cmux#49116), above the option chips.
-        (Some((title, _)), None) => {
-            (4 + question::wrap_text(title, question::text_width(col_w.saturating_sub(2)))
-                .len()
-                .max(1) as u16)
-                .min(main.height - input_h - 4)
-        }
+        (Some((title, _)), None) => 4u16
+            .saturating_add(sat_u16(
+                question::wrap_text(title, question::text_width(col_w.saturating_sub(2)))
+                    .len()
+                    .max(1),
+            ))
+            .min(main.height.saturating_sub(input_h).saturating_sub(4)),
         (None, _) => 0,
     };
     let card = Rect {
-        x: col_x + 1,
+        x: col_x.saturating_add(1),
         y: composer.y.saturating_sub(card_h),
         width: col_w.saturating_sub(2),
         height: card_h,
     };
-    let transcript =
-        Rect { x: main.x, y: main.y, width: main.width, height: main.height - input_h - card_h };
+    let transcript = Rect {
+        x: main.x,
+        y: main.y,
+        width: main.width,
+        height: main.height.saturating_sub(input_h).saturating_sub(card_h),
+    };
     app.areas.column = Rect { x: col_x, y: transcript.y, width: col_w, height: transcript.height };
     app.areas.sidebar = sidebar;
     app.areas.sidebar_rule = if sidebar_w == 0 {
         Rect::default()
     } else {
-        Rect { x: sidebar.x + sidebar.width - 1, y: sidebar.y, width: 1, height: sidebar.height }
+        Rect {
+            x: sidebar.right().saturating_sub(1),
+            y: sidebar.y,
+            width: 1,
+            height: sidebar.height,
+        }
     };
     app.areas.transcript = transcript;
     app.areas.composer = composer;
@@ -567,13 +704,13 @@ pub fn draw(f: &mut ratatui::Frame, app: &mut App) {
         && let Some((row, idx)) = app.hover.and_then(|(hx, hy)| {
             app.sidebar_rows
                 .iter()
-                .find(|(r, _)| hx >= r.x && hx < r.x + r.width && hy >= r.y && hy < r.y + r.height)
+                .find(|(r, _)| hx >= r.x && hx < r.right() && hy >= r.y && hy < r.bottom())
                 .cloned()
         })
     {
         let ndrafts = app.drafts.len();
         if idx >= ndrafts
-            && let Some(s) = app.sessions.get(idx - ndrafts).cloned()
+            && let Some(s) = app.sessions.get(idx.saturating_sub(ndrafts)).cloned()
         {
             let title = session_title(&s);
             let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -601,34 +738,36 @@ pub fn draw(f: &mut ratatui::Frame, app: &mut App) {
             if !age.is_empty() {
                 line2.push_str(&format!("  ·  {age}"));
             }
-            let w = (line1.width().max(line2.width()) as u16 + 4)
+            let w = sat_u16(line1.width().max(line2.width()))
+                .saturating_add(4)
                 .min(main.width.saturating_sub(4))
                 .clamp(12, 72);
-            let x = sidebar.x + sidebar.width + 1;
-            let y = row.y.min(area.y + area.height.saturating_sub(5));
+            let x = sidebar.right().saturating_add(1);
+            let y = row.y.min(area.y.saturating_add(area.height.saturating_sub(5)));
             let r = Rect { x, y, width: w, height: 4 };
             let buf = f.buffer_mut();
             fill(buf, r, c.prompt());
             composer::rounded_border(buf, r, c.prompt_border());
+            let inner = usize::from(w.saturating_sub(4));
             buf.set_stringn(
-                r.x + 2,
-                r.y + 1,
-                truncate(&line1, w as usize - 4),
-                w as usize - 4,
+                r.x.saturating_add(2),
+                r.y.saturating_add(1),
+                truncate(&line1, inner),
+                inner,
                 c.prompt().add_modifier(Modifier::BOLD),
             );
             buf.set_stringn(
-                r.x + 2,
-                r.y + 2,
-                truncate(&line2, w as usize - 4),
-                w as usize - 4,
+                r.x.saturating_add(2),
+                r.y.saturating_add(2),
+                truncate(&line2, inner),
+                inner,
                 c.prompt().fg(c.status_dim_fg),
             );
             app.link_cells.retain(|l| {
                 !(l.y >= r.y
-                    && l.y < r.y + r.height
-                    && l.x < r.x + r.width
-                    && l.x + l.text.width() as u16 > r.x)
+                    && l.y < r.bottom()
+                    && l.x < r.right()
+                    && l.x.saturating_add(sat_u16(l.text.width())) > r.x)
             });
         }
     }
@@ -637,22 +776,23 @@ pub fn draw(f: &mut ratatui::Frame, app: &mut App) {
     if !matches!(app.overlay, Overlay::None) {
         let d = app.dialog_rect;
         let covered = |x: u16, y: u16, w: u16| {
-            y >= d.y && y < d.y + d.height && x < d.x + d.width && x + w > d.x
+            y >= d.y && y < d.bottom() && x < d.right() && x.saturating_add(w) > d.x
         };
-        app.link_cells.retain(|l| !covered(l.x, l.y, l.text.width() as u16));
+        app.link_cells.retain(|l| !covered(l.x, l.y, sat_u16(l.text.width())));
     }
     if let Some((text, _)) = &app.toast {
         let label = format!(" {text} ");
-        let w = (label.width() as u16).min(transcript.width);
+        let w = sat_u16(label.width()).min(transcript.width);
         let r = Rect {
-            x: transcript.x + transcript.width.saturating_sub(w + 1),
-            y: transcript.y + transcript.height.saturating_sub(2),
+            x: transcript.x.saturating_add(transcript.width.saturating_sub(w.saturating_add(1))),
+            y: transcript.y.saturating_add(transcript.height.saturating_sub(2)),
             width: w,
             height: 1,
         };
         f.buffer_mut().set_stringn(r.x, r.y, &label, w as usize, c.toast());
-        app.link_cells
-            .retain(|l| !(l.y == r.y && l.x < r.x + r.width && l.x + l.text.width() as u16 > r.x));
+        app.link_cells.retain(|l| {
+            !(l.y == r.y && l.x < r.right() && l.x.saturating_add(sat_u16(l.text.width())) > r.x)
+        });
     }
 }
 
@@ -709,7 +849,7 @@ impl Selection {
     pub fn text(&self, rows: &[String]) -> String {
         let ((r0, _), (r1, _)) = self.range();
         let mut out = Vec::new();
-        for (r, line) in rows.iter().enumerate().take(r1 + 1).skip(r0) {
+        for (r, line) in rows.iter().enumerate().take(r1.saturating_add(1)).skip(r0) {
             let chars: Vec<char> = line.chars().collect();
             let piece = match self.cols_on_row(r, line) {
                 Some((s, e)) if e > s => chars
@@ -730,9 +870,9 @@ impl Selection {
 /// before trailing padding.
 pub fn content_bounds(line: &str) -> (usize, usize) {
     let chars: Vec<char> = line.chars().collect();
-    let mut lo = 0;
+    let mut lo = 0usize;
     while lo < chars.len() && chars.get(lo) == Some(&' ') {
-        lo += 1;
+        lo = lo.saturating_add(1);
     }
     if lo < chars.len()
         && matches!(
@@ -756,30 +896,30 @@ pub fn content_bounds(line: &str) -> (usize, usize) {
                 | '–'
         )
     {
-        lo += 1;
+        lo = lo.saturating_add(1);
         while lo < chars.len() && chars.get(lo) == Some(&' ') {
-            lo += 1;
+            lo = lo.saturating_add(1);
         }
         // A second marker, e.g. the outcome bullet after the collapse arrow.
         if lo < chars.len()
             && matches!(chars.get(lo), Some('•' | '✓' | '✗'))
-            && chars.get(lo + 1) == Some(&' ')
+            && chars.get(lo.saturating_add(1)) == Some(&' ')
         {
-            lo += 2;
+            lo = lo.saturating_add(2);
         }
     }
     let mut hi = chars.len();
-    while hi > lo && chars.get(hi - 1) == Some(&' ') {
-        hi -= 1;
+    while hi > lo && chars.get(hi.saturating_sub(1)) == Some(&' ') {
+        hi = hi.saturating_sub(1);
     }
     // A trailing toggle glyph ("  ›", "  ▾") is chrome, not content.
-    if hi >= lo + 3
-        && matches!(chars.get(hi - 1), Some('›' | '▾'))
-        && chars.get(hi - 2) == Some(&' ')
+    if hi >= lo.saturating_add(3)
+        && matches!(chars.get(hi.saturating_sub(1)), Some('›' | '▾'))
+        && chars.get(hi.saturating_sub(2)) == Some(&' ')
     {
-        hi -= 1;
-        while hi > lo && chars.get(hi - 1) == Some(&' ') {
-            hi -= 1;
+        hi = hi.saturating_sub(1);
+        while hi > lo && chars.get(hi.saturating_sub(1)) == Some(&' ') {
+            hi = hi.saturating_sub(1);
         }
     }
     (lo, hi)
@@ -790,17 +930,20 @@ pub fn word_bounds(line: &str, col: usize) -> (usize, usize) {
     if chars.is_empty() {
         return (0, 0);
     }
-    let col = col.min(chars.len() - 1);
+    let col = col.min(chars.len().saturating_sub(1));
     let is_word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':' | '~');
     let Some(&ch) = chars.get(col) else { return (0, 0) };
     let target = is_word(ch);
     let mut s = col;
-    while s > 0 && chars.get(s - 1).is_some_and(|&ch| is_word(ch) == target) {
-        s -= 1;
+    while let Some(prev) = s.checked_sub(1) {
+        if chars.get(prev).is_none_or(|&ch| is_word(ch) != target) {
+            break;
+        }
+        s = prev;
     }
-    let mut e = col + 1;
+    let mut e = col.saturating_add(1);
     while e < chars.len() && chars.get(e).is_some_and(|&ch| is_word(ch) == target) {
-        e += 1;
+        e = e.saturating_add(1);
     }
     (s, e)
 }

@@ -68,13 +68,17 @@ pub fn chips(plan: &Plan) -> Vec<Chip> {
     let order = &plan.order;
     let count = order.len();
     let mut texts: HashMap<&str, Vec<&str>> = HashMap::new();
+    const DIGIT_KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     for (index, pane) in order.iter().enumerate() {
-        if !(index < 8 || index + 1 == count) {
+        let next_idx = index.saturating_add(1);
+        if !(index < 8 || next_idx == count) {
             continue;
         }
         // 9 is always the last pane, as Focus Pane 1…9 picks it.
-        let digit = if index + 1 == count && index >= 8 { 9 } else { index + 1 };
-        if let Some(text) = plan.pane_number_labels.get(&digit.to_string()) {
+        let digit_idx = if next_idx == count && index >= 8 { 8 } else { index };
+        if let Some(&digit_key) = DIGIT_KEYS.get(digit_idx)
+            && let Some(text) = plan.pane_number_labels.get(digit_key)
+        {
             texts.entry(pane).or_default().push(text);
         }
     }
@@ -82,8 +86,15 @@ pub fn chips(plan: &Plan) -> Vec<Chip> {
     for (id, step) in ACTIONS {
         let target = match step {
             Move::Previous | Move::Next => index.filter(|_| count > 1).and_then(|i| {
-                let i = if step == Move::Next { (i + 1) % count } else { (i + count - 1) % count };
-                order.get(i).map(String::as_str)
+                let next = if step == Move::Next {
+                    let inc = i.saturating_add(1);
+                    if inc == count { 0 } else { inc }
+                } else if i == 0 {
+                    count.saturating_sub(1)
+                } else {
+                    i.saturating_sub(1)
+                };
+                order.get(next).map(String::as_str)
             }),
             Move::Left => plan.neighbors.left.as_deref(),
             Move::Right => plan.neighbors.right.as_deref(),

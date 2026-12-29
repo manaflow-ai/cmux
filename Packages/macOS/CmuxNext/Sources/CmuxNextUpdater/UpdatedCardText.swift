@@ -30,7 +30,7 @@ nonisolated extension UpdatedCardText {
         let fromVersion = !highlights.fromVersion.isEmpty && highlights.fromVersion != highlights.version ? highlights.fromVersion : nil
         let shortVersion = Self.cardVersion(highlights.version)
         let shortFromVersion = fromVersion.map(Self.cardVersion)
-        let nightly = Self.nightlyVersionRegex?.firstMatch(in: highlights.version, range: NSRange(highlights.version.startIndex..., in: highlights.version)) != nil
+        let nightly = Self.isNightlyVersion(highlights.version)
         let name = nightly ? UpdaterStrings.text("updater.updatedCard.nightly", "Nightly") : highlights.version
         let headline = background
             ? UpdaterStrings.format("updater.updatedCard.updatedBehind", "Updated to %@ in the background", name)
@@ -66,15 +66,57 @@ nonisolated extension UpdatedCardText {
                   copyVersion: UpdaterStrings.format("updater.updatedCard.copyVersion", "Copy Version %@", version))
     }
 
-    private static let nightlyVersionRegex = try? NSRegularExpression(pattern: #"^[^-]+-nightly\.\d+$"#)
-    private static let nightlySuffixRegex = try? NSRegularExpression(pattern: #"-nightly\.(\d+)$"#)
+    /// Matches `^[^-]+-nightly\.\d+$` without `NSRegularExpression`.
+    static func isNightlyVersion(_ version: String) -> Bool {
+        let utf8 = version.utf8
+        guard let dash = utf8.firstIndex(of: 0x2D), dash > utf8.startIndex else { return false }
+        let rest = version[dash...]
+        guard rest.hasPrefix("-nightly.") else { return false }
+        let digitsStart = utf8.index(dash, offsetBy: 9)
+        guard digitsStart < utf8.endIndex else { return false }
+        var i = digitsStart
+        while i < utf8.endIndex {
+            let b = utf8[i]
+            if b >= 0x30 && b <= 0x39 {
+                utf8.formIndex(after: &i)
+            } else if b >= 0x80 {
+                return version[digitsStart...].unicodeScalars.allSatisfy { $0.properties.generalCategory == .decimalNumber }
+            } else {
+                return false
+            }
+        }
+        return true
+    }
 
     /// "1.0.0-nightly.3845050428001" reads "nightly 3845050"; any other version reads as itself.
     public static func cardVersion(_ version: String) -> String {
-        guard let match = Self.nightlySuffixRegex?.firstMatch(in: version, range: NSRange(version.startIndex..., in: version)),
-              let range = Range(match.range, in: version) else { return version }
-        let suffix = version[range].dropFirst("-nightly.".count)
-        return "nightly \(suffix.prefix(7))"
+        let utf8 = version.utf8
+        guard utf8.count >= 10 else { return version }
+        var digitStart = utf8.endIndex
+        while digitStart > utf8.startIndex {
+            let prev = utf8.index(before: digitStart)
+            let b = utf8[prev]
+            if b >= 0x30 && b <= 0x39 {
+                digitStart = prev
+            } else if b >= 0x80 {
+                // Non-ASCII decimal digits rare fallback.
+                let s = version.unicodeScalars
+                var si = s.endIndex
+                while si > s.startIndex {
+                    let sp = s.index(before: si)
+                    if s[sp].properties.generalCategory == .decimalNumber { si = sp } else { break }
+                }
+                digitStart = si
+                break
+            } else {
+                break
+            }
+        }
+        guard digitStart < utf8.endIndex, utf8.distance(from: utf8.startIndex, to: digitStart) >= 9 else { return version }
+        let markerStart = utf8.index(digitStart, offsetBy: -9)
+        guard version[markerStart..<digitStart] == "-nightly." else { return version }
+        let digits = version[digitStart...]
+        return "nightly \(digits.prefix(7))"
     }
 
     /// The language the span's notes are read in (the React card's `strings.language`): the person's
@@ -131,8 +173,19 @@ nonisolated extension UpdatedCardText {
             if let summary = build.summary?.filter({ !isGeneric($0.title) }), !summary.isEmpty {
                 return summary.map { change(category(of: $0.group), title: $0.title, summary: $0.description, pr: nil) }
             }
-            return build.changeItems.filter { $0.isInternal != true && !isGeneric($0.title) }.map {
-                change($0.title.lowercased().hasPrefix("fix") ? .fixed : .improved, title: $0.title, summary: $0.description, pr: pr($0.pr))
+            return build.changeItems.filter { $0.isInternal != true && !isGeneric($0.title) }.map { item in
+                let u = item.title.utf8
+                let isFix: Bool
+                if u.count >= 3 {
+                    var i = u.startIndex
+                    let b0 = u[i] | 0x20; u.formIndex(after: &i)
+                    let b1 = u[i] | 0x20; u.formIndex(after: &i)
+                    let b2 = u[i] | 0x20
+                    isFix = (b0 == 0x66 && b1 == 0x69 && b2 == 0x78)
+                } else {
+                    isFix = false
+                }
+                return change(isFix ? .fixed : .improved, title: item.title, summary: item.description, pr: pr(item.pr))
             }
         }
     }
@@ -147,29 +200,129 @@ nonisolated extension UpdatedCardText {
     /// Orders release versions as the page's `compareVersions` does (store.ts): the dotted numbers first, then a
     /// prerelease before its release ("2.0.0-nightly.9" < "2.0.0"), its parts numerically when both are numbers.
     static func compare(_ a: String, _ b: String) -> Int {
-        func split(_ v: String) -> (core: [Int], pre: String?) {
-            let dash = v.firstIndex(of: "-")
-            let core = v[..<(dash ?? v.endIndex)].split(separator: ".", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
-            return (core, dash.map { String(v[v.index(after: $0)...]) })
-        }
-        let x = split(a), y = split(b)
-        for i in 0..<max(x.core.count, y.core.count) {
-            let l = i < x.core.count ? x.core[i] : 0, r = i < y.core.count ? y.core[i] : 0
+        if a == b { return 0 }
+        let au = a.utf8
+        let bu = b.utf8
+        let aDash = au.firstIndex(of: 0x2D)
+        let bDash = bu.firstIndex(of: 0x2D)
+        let aCoreEnd = aDash ?? au.endIndex
+        let bCoreEnd = bDash ?? bu.endIndex
+
+        var ai = au.startIndex
+        var bi = bu.startIndex
+        var aHasMore = true
+        var bHasMore = true
+        let maxSteps = au.count + bu.count + 2
+        var step = 0
+        while (aHasMore || bHasMore) && step < maxSteps {
+            step += 1
+            let l: Int
+            if aHasMore {
+                var dot = ai
+                while dot < aCoreEnd && au[dot] != 0x2E { au.formIndex(after: &dot) }
+                l = Self.parseIntOrZero(a[ai..<dot])
+                if dot < aCoreEnd {
+                    ai = au.index(after: dot)
+                } else {
+                    aHasMore = false
+                }
+            } else {
+                l = 0
+            }
+            let r: Int
+            if bHasMore {
+                var dot = bi
+                while dot < bCoreEnd && bu[dot] != 0x2E { bu.formIndex(after: &dot) }
+                r = Self.parseIntOrZero(b[bi..<dot])
+                if dot < bCoreEnd {
+                    bi = bu.index(after: dot)
+                } else {
+                    bHasMore = false
+                }
+            } else {
+                r = 0
+            }
             if l != r { return l < r ? -1 : 1 }
         }
-        guard x.pre != y.pre else { return 0 }
-        guard let xp = x.pre else { return 1 }
-        guard let yp = y.pre else { return -1 }
-        let px = xp.split(separator: ".", omittingEmptySubsequences: false), py = yp.split(separator: ".", omittingEmptySubsequences: false)
-        for i in 0..<max(px.count, py.count) {
-            guard i < px.count else { return -1 }
-            guard i < py.count else { return 1 }
-            let (s, t) = (px[i], py[i])
-            if s == t { continue }
-            if let n = Double(s), let m = Double(t) { return n < m ? -1 : 1 }
-            return s < t ? -1 : 1
+
+        switch (aDash, bDash) {
+        case (nil, nil): return 0
+        case (nil, _?): return 1
+        case (_?, nil): return -1
+        case let (ad?, bd?):
+            let apStart = au.index(after: ad)
+            let bpStart = bu.index(after: bd)
+            if a[apStart...] == b[bpStart...] { return 0 }
+            var pi = apStart
+            var qi = bpStart
+            var pMore = true
+            var qMore = true
+            var pStep = 0
+            while (pMore || qMore) && pStep < maxSteps {
+                pStep += 1
+                if !pMore { return -1 }
+                if !qMore { return 1 }
+                var pDot = pi
+                while pDot < au.endIndex && au[pDot] != 0x2E { au.formIndex(after: &pDot) }
+                let s = a[pi..<pDot]
+                if pDot < au.endIndex { pi = au.index(after: pDot) } else { pMore = false }
+
+                var qDot = qi
+                while qDot < bu.endIndex && bu[qDot] != 0x2E { bu.formIndex(after: &qDot) }
+                let t = b[qi..<qDot]
+                if qDot < bu.endIndex { qi = bu.index(after: qDot) } else { qMore = false }
+
+                if s == t { continue }
+                if let n = Self.parseSmallUInt64(s), let m = Self.parseSmallUInt64(t) {
+                    if n != m { return n < m ? -1 : 1 }
+                    continue
+                }
+                if let n = Double(s), let m = Double(t) { return n < m ? -1 : 1 }
+                return s < t ? -1 : 1
+            }
+            return 0
         }
-        return 0
+    }
+
+    @inline(__always)
+    private static func parseIntOrZero(_ slice: Substring) -> Int {
+        let utf8 = slice.utf8
+        guard !utf8.isEmpty else { return 0 }
+        var i = utf8.startIndex
+        var negative = false
+        let first = utf8[i]
+        if first == 0x2D {
+            negative = true
+            utf8.formIndex(after: &i)
+            guard i < utf8.endIndex else { return 0 }
+        } else if first == 0x2B {
+            utf8.formIndex(after: &i)
+            guard i < utf8.endIndex else { return 0 }
+        }
+        var value = 0
+        var digits = 0
+        while i < utf8.endIndex {
+            let b = utf8[i]
+            guard b >= 0x30 && b <= 0x39 else { return 0 }
+            digits += 1
+            if digits > 18 { return Int(slice) ?? 0 }
+            value = value * 10 + Int(b &- 0x30)
+            utf8.formIndex(after: &i)
+        }
+        return negative ? -value : value
+    }
+
+    /// Fast path for unsigned integer prerelease identifiers up to 15 digits (exact in `Double` too).
+    @inline(__always)
+    private static func parseSmallUInt64(_ slice: Substring) -> UInt64? {
+        let utf8 = slice.utf8
+        guard !utf8.isEmpty && utf8.count <= 15 else { return nil }
+        var value: UInt64 = 0
+        for b in utf8 {
+            guard b >= 0x30 && b <= 0x39 else { return nil }
+            value = value &* 10 &+ UInt64(b &- 0x30)
+        }
+        return value
     }
 
     private static func category(of group: String?) -> UpdateHighlights.Category {
@@ -186,6 +339,21 @@ nonisolated extension UpdatedCardText {
     }
 
     private static func isGeneric(_ title: String) -> Bool {
-        title.trimmingCharacters(in: .whitespaces).lowercased() == "fixes and improvements"
+        let trimmed = UpdatedCardWordingFastPath.trimSpaces(Substring(title))
+        let utf8 = trimmed.utf8
+        guard utf8.count == 22 else { return false }
+        let target: StaticString = "fixes and improvements"
+        return target.withUTF8Buffer { tb in
+            var i = utf8.startIndex
+            var k = 0
+            while k < 22 {
+                let b = utf8[i]
+                let lowered = (b >= 0x41 && b <= 0x5A) ? (b | 0x20) : b
+                if lowered != tb[k] { return false }
+                utf8.formIndex(after: &i)
+                k += 1
+            }
+            return true
+        }
     }
 }

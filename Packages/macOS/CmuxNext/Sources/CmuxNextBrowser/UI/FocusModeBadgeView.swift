@@ -9,6 +9,14 @@ import CmuxNextIcons
 final class FocusModeBadgeView: NSView {
     private let label = ChromeLabel(labelWithString: "")
     private let glyph = NSImageView()
+    struct PaintState: Equatable {
+        let backgroundColor: CGColor
+        let inkColor: CGColor
+    }
+
+    private(set) var isArmed: Bool?
+    private(set) var appliedPaintState: PaintState?
+    private var appliedHelp: String?
     /// Runs on click: the host leaves focus mode.
     var onPress: (() -> Void)?
     /// The text shown now (tests).
@@ -43,6 +51,7 @@ final class FocusModeBadgeView: NSView {
         setAccessibilityRole(.button)
         setAccessibilityIdentifier("cmux.browser.focusModeBadge")
         show(armed: false)
+        updateLayer()
     }
 
     @available(*, unavailable)
@@ -56,13 +65,15 @@ final class FocusModeBadgeView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func show(armed: Bool) {
-        label.stringValue = armed ? Strings.focusModeArmed : Strings.focusModeActive
+        let nextText = armed ? Strings.focusModeArmed : Strings.focusModeActive
         let help = Strings.focusModeExitHelp(Strings.focusModeEscapeHint)
-        setAccessibilityLabel(label.stringValue)
+        guard isArmed != armed || label.stringValue != nextText || appliedHelp != help else { return }
+        isArmed = armed
+        appliedHelp = help
+        label.stringValue = nextText
+        setAccessibilityLabel(nextText)
         setAccessibilityHelp(help) // it shows its words: no tooltip (a1315's cut 2)
-        setAccessibilityHelp(help)
         needsDisplay = true
-        updateLayer()
     }
 
     override func mouseDown(with event: NSEvent) { onPress?() }
@@ -77,9 +88,14 @@ final class FocusModeBadgeView: NSView {
     override func updateLayer() {
         // A lit chip in the theme's accent, never orange (Leo 2026-10-21: "the accent is never orange").
         performWithTheme {
-            layer?.backgroundColor = Palette.accentFill.withAlphaComponent(0.16).cgColor
-            label.textColor = Palette.litGlyph
-            glyph.contentTintColor = Palette.litGlyph
+            let bgCG = Palette.accentFill.withAlphaComponent(0.16).cgColor
+            let ink = Palette.litGlyph
+            let nextState = PaintState(backgroundColor: bgCG, inkColor: ink.cgColor)
+            if appliedPaintState == nextState, layer?.backgroundColor == bgCG { return }
+            if layer?.backgroundColor != bgCG { layer?.backgroundColor = bgCG }
+            label.textColor = ink
+            glyph.contentTintColor = ink
+            appliedPaintState = nextState
         }
     }
 }

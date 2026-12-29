@@ -11,8 +11,15 @@ export type AutoSizeWarning = {
   text: string;
 };
 
-const PROJECTS: ReadonlySet<AutoSizeWarningProject> = new Set(["chromium", "llvm", "rustc"]);
-const SHORTAGES: ReadonlySet<AutoSizeWarningShort> = new Set(["disk", "memory"]);
+function hasNonWhitespace(value: string): boolean {
+  const len = value.length;
+  if (len === 0) return false;
+  const first = value.charCodeAt(0);
+  if (first > 32 && first < 127) return true;
+  const last = value.charCodeAt(len - 1);
+  if (last > 32 && last < 127) return true;
+  return value.trim().length > 0;
+}
 
 function positiveNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
@@ -22,30 +29,31 @@ function positiveNumber(value: unknown): number | undefined {
 export function readAutoSizeWarning(value: unknown): AutoSizeWarning | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
-  if (typeof raw.command !== "string" || !raw.command.trim()) return undefined;
-  if (typeof raw.text !== "string" || !raw.text.trim()) return undefined;
-  if (!Array.isArray(raw.short)) return undefined;
-  const short = raw.short.filter(
-    (item): item is AutoSizeWarningShort => typeof item === "string" && SHORTAGES.has(item as AutoSizeWarningShort),
-  );
-  if (short.length === 0 || short.length !== raw.short.length) return undefined;
-  const project =
-    raw.project === undefined
-      ? undefined
-      : PROJECTS.has(raw.project as AutoSizeWarningProject)
-        ? (raw.project as AutoSizeWarningProject)
-        : undefined;
-  if (raw.project !== undefined && project === undefined) return undefined;
+  const command = raw.command;
+  if (typeof command !== "string" || !hasNonWhitespace(command)) return undefined;
+  const text = raw.text;
+  if (typeof text !== "string" || !hasNonWhitespace(text)) return undefined;
+  const rawShort = raw.short;
+  if (!Array.isArray(rawShort) || rawShort.length === 0) return undefined;
+  const rawProject = raw.project;
+  let project: AutoSizeWarningProject | undefined;
+  if (rawProject !== undefined) {
+    if (rawProject !== "chromium" && rawProject !== "llvm" && rawProject !== "rustc") return undefined;
+    project = rawProject;
+  }
   const needsDisk = raw.needsDisk === undefined ? undefined : positiveNumber(raw.needsDisk);
-  const needsMemory = raw.needsMemory === undefined ? undefined : positiveNumber(raw.needsMemory);
   if (raw.needsDisk !== undefined && needsDisk === undefined) return undefined;
+  const needsMemory = raw.needsMemory === undefined ? undefined : positiveNumber(raw.needsMemory);
   if (raw.needsMemory !== undefined && needsMemory === undefined) return undefined;
-  return {
-    command: raw.command,
-    ...(project === undefined ? {} : { project }),
-    short,
-    ...(needsDisk === undefined ? {} : { needsDisk }),
-    ...(needsMemory === undefined ? {} : { needsMemory }),
-    text: raw.text,
-  };
+  const short: AutoSizeWarningShort[] = [];
+  for (let i = 0, shortLen = rawShort.length; i < shortLen; i += 1) {
+    const item = rawShort[i];
+    if (item !== "disk" && item !== "memory") return undefined;
+    short.push(item);
+  }
+  const out: AutoSizeWarning = { command, short, text };
+  if (project !== undefined) out.project = project;
+  if (needsDisk !== undefined) out.needsDisk = needsDisk;
+  if (needsMemory !== undefined) out.needsMemory = needsMemory;
+  return out;
 }

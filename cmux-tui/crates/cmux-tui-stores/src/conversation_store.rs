@@ -274,7 +274,7 @@ impl ConversationStore {
         );
         let mut random = [0_u8; 32];
         getrandom::fill(&mut random).map_err(|_| anyhow::anyhow!("agent token randomness"))?;
-        let token: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let token = crate::sqlite_open::hex_lower(&random);
         self.connection.execute(
             "INSERT INTO agent_token(participant, token_hash) VALUES(?1, ?2)
              ON CONFLICT(participant) DO UPDATE SET token_hash = excluded.token_hash",
@@ -617,13 +617,58 @@ fn validate_idempotency_key(key: &str) -> anyhow::Result<()> {
 /// A stable digest of a request re-serialized from its typed form, so the
 /// field order is canonical and a replay is recognized whatever the client's
 /// key order.
+struct Sha256Writer {
+    hasher: Sha256,
+    buf: [u8; 512],
+    len: usize,
+}
+
+impl Sha256Writer {
+    fn new() -> Self {
+        Self { hasher: Sha256::new(), buf: [0u8; 512], len: 0 }
+    }
+
+    fn finish(mut self) -> [u8; 32] {
+        if let Some(filled) = self.buf.get(..self.len) {
+            self.hasher.update(filled);
+        }
+        self.hasher.finalize().into()
+    }
+}
+
+impl std::io::Write for Sha256Writer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.len + bytes.len() > self.buf.len() {
+            if let Some(filled) = self.buf.get(..self.len) {
+                self.hasher.update(filled);
+            }
+            self.len = 0;
+            if bytes.len() >= self.buf.len() {
+                self.hasher.update(bytes);
+                return Ok(bytes.len());
+            }
+        }
+        if let Some(dst) = self.buf.get_mut(self.len..self.len + bytes.len()) {
+            dst.copy_from_slice(bytes);
+            self.len += bytes.len();
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn fingerprint(request: &Value) -> anyhow::Result<String> {
-    let digest = Sha256::digest(serde_json::to_vec(request)?);
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    let mut writer = Sha256Writer::new();
+    serde_json::to_writer(&mut writer, request)?;
+    Ok(crate::sqlite_open::hex_sha256(writer.finish()))
 }
 
 fn token_digest(token: &str) -> String {
-    Sha256::digest(token.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect()
+    let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+    crate::sqlite_open::hex_sha256(digest)
 }
 
 /// `<prefix>` + 26 Crockford base32 characters: the current millisecond and
@@ -816,3 +861,31 @@ pub use events::*;
 #[cfg(test)]
 #[path = "conversation_spill_tests.rs"]
 mod spill_tests;
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn streaming_fingerprint_matches_reference_sha256_across_buffer_boundaries() {
+        let reference = |v: &Value| -> String {
+            let bytes = serde_json::to_vec(v).unwrap();
+            format!("{:x}", Sha256::digest(&bytes))
+        };
+
+        // Empty object + small payload
+        for v in [serde_json::json!({}), serde_json::json!({"a": 1, "b": "hello"})] {
+            assert_eq!(fingerprint(&v).unwrap(), reference(&v));
+        }
+
+        // Sweep across the 512-byte Sha256Writer boundary + multi-flush + Unicode
+        for pad in [490usize, 495, 498, 499, 500, 501, 502, 512, 600, 1500] {
+            let v = serde_json::json!({
+                "kind": "message.send",
+                "text": "a".repeat(pad),
+                "unicode": "café 🚀 日本語",
+            });
+            assert_eq!(fingerprint(&v).unwrap(), reference(&v), "mismatch at pad={pad}");
+        }
+    }
+}

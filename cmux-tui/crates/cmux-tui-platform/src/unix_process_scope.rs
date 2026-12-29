@@ -32,7 +32,11 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
+
+#[cfg(target_os = "macos")]
+#[path = "unix_process_scope_mac_args.rs"]
+mod mac_args;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -41,6 +45,11 @@ const TRACK_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_TRACKED_PROCESSES: usize = 256;
 const MAX_SCAN_PROCESSES: usize = 16_384;
 const MAX_SCAN_FILE_DESCRIPTORS: usize = 65_536;
+
+#[inline]
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 const PROCESS_SCOPE_ENV: &str = "CMUX_TUI_PROCESS_SCOPE";
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -410,7 +419,9 @@ impl UnixProcessScope {
     /// Kill the original group and every recorded descendant within the
     /// default cleanup interval.
     pub fn terminate(&mut self) {
-        self.terminate_until(Instant::now() + CLEANUP_DEADLINE);
+        self.terminate_until(
+            Instant::now().checked_add(CLEANUP_DEADLINE).unwrap_or_else(Instant::now),
+        );
     }
 
     /// Kill the original group and every recorded descendant. The shared
@@ -506,7 +517,7 @@ impl UnixProcessScope {
 
     #[cfg(not(target_os = "linux"))]
     fn deactivate_and_signal_tracked(&self) {
-        let mut tracked = self.tracked.lock().unwrap();
+        let mut tracked = lock_unpoisoned(&self.tracked);
         tracked.active = false;
         for identity in tracked.identities.iter().copied() {
             if identity.pid != std::process::id() && Some(identity) != self.root {
@@ -547,9 +558,11 @@ impl UnixProcessScope {
         if !signal_process_with(root, libc::SIGSTOP) && process_identity(root.pid) != Some(root) {
             return;
         }
-        if let Ok(group) = libc::pid_t::try_from(root.pid) {
+        if let Ok(group) = libc::pid_t::try_from(root.pid)
+            && let Some(neg_group) = group.checked_neg()
+        {
             unsafe {
-                libc::kill(-group, libc::SIGKILL);
+                libc::kill(neg_group, libc::SIGKILL);
             }
         }
         let _ = signal_process_with(root, libc::SIGKILL);
@@ -673,7 +686,7 @@ fn process_scope_tracker() -> Arc<ProcessScopeTracker> {
 impl ProcessScopeTracker {
     fn register(self: &Arc<Self>, scope: ScopeRegistration) -> io::Result<u64> {
         self.ensure_started()?;
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state);
         state.next_registration = state.next_registration.wrapping_add(1).max(1);
         let registration = state.next_registration;
         state.scopes.insert(registration, scope);
@@ -687,7 +700,7 @@ impl ProcessScopeTracker {
     /// If that budget expires, the tracker retains the inactive registration,
     /// kills late matches, and removes it after the scan completes.
     fn finalize(&self, registration: u64, deadline: Instant) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = lock_unpoisoned(&self.state);
         if !state.scopes.contains_key(&registration) {
             return;
         }
@@ -699,7 +712,8 @@ impl ProcessScopeTracker {
             if remaining.is_zero() {
                 return;
             }
-            let (next, timeout) = self.changed.wait_timeout(state, remaining).unwrap();
+            let (next, timeout) =
+                self.changed.wait_timeout(state, remaining).unwrap_or_else(PoisonError::into_inner);
             state = next;
             if timeout.timed_out() && state.scopes.contains_key(&registration) {
                 return;
@@ -708,7 +722,7 @@ impl ProcessScopeTracker {
     }
 
     fn ensure_started(self: &Arc<Self>) -> io::Result<()> {
-        let mut started = self.started.lock().unwrap();
+        let mut started = lock_unpoisoned(&self.started);
         if *started {
             return Ok(());
         }
@@ -722,15 +736,19 @@ impl ProcessScopeTracker {
 
     fn run(&self) {
         let mut last_scan = Instant::now().checked_sub(TRACK_INTERVAL).unwrap_or_else(Instant::now);
+        let mut scratch: Option<Vec<u8>> = None;
         loop {
-            let (revision, registrations, final_scan) = {
-                let mut state = self.state.lock().unwrap();
+            let (revision, scopes, final_scan) = {
+                let mut state = lock_unpoisoned(&self.state);
                 while state.scopes.is_empty() {
-                    state = self.changed.wait(state).unwrap();
+                    state = self.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
                 }
                 let remaining = TRACK_INTERVAL.saturating_sub(last_scan.elapsed());
                 if !remaining.is_zero() {
-                    let (next, _) = self.changed.wait_timeout(state, remaining).unwrap();
+                    let (next, _) = self
+                        .changed
+                        .wait_timeout(state, remaining)
+                        .unwrap_or_else(PoisonError::into_inner);
                     state = next;
                     if state.scopes.is_empty() {
                         continue;
@@ -749,28 +767,28 @@ impl ProcessScopeTracker {
                     let cursor = state.finalizing.get(&registration)?.cursor;
                     Some((registration, cursor, scope))
                 });
-                let registrations = match &final_scan {
-                    Some((registration, _, scope)) => vec![(*registration, scope.clone())],
+                let scopes = match final_scan {
+                    Some((_, _, ref scope)) => vec![scope.clone()],
                     None => state
                         .scopes
-                        .iter()
-                        .filter(|(_, scope)| scope_tracks_before_finalization(scope))
-                        .map(|(registration, scope)| (*registration, scope.clone()))
+                        .values()
+                        .filter(|scope| scope_tracks_before_finalization(scope))
+                        .cloned()
                         .collect::<Vec<_>>(),
                 };
-                (state.revision, registrations, final_scan.map(|(id, cursor, _)| (id, cursor)))
+                (state.revision, scopes, final_scan.map(|(id, cursor, _)| (id, cursor)))
             };
-            let scopes = registrations.iter().map(|(_, scope)| scope.clone()).collect::<Vec<_>>();
             let scan = scan_registered_processes(
                 &scopes,
                 final_scan.map_or_else(ProcessScanCursor::default, |(_, cursor)| cursor),
+                &mut scratch,
             );
             last_scan = Instant::now();
 
             if let Some((registration, _)) = final_scan {
                 let mut completed = None;
                 {
-                    let mut state = self.state.lock().unwrap();
+                    let mut state = lock_unpoisoned(&self.state);
                     let scan_complete = scan.next.is_none();
                     if let Some(progress) = state.finalizing.get_mut(&registration) {
                         progress.snapshots.extend(
@@ -798,7 +816,9 @@ impl ProcessScopeTracker {
                     gate.pause_once();
                 }
                 for (scope, identity) in scan.matches {
-                    record_tracked_process(&scopes[scope], identity);
+                    if let Some(target) = scopes.get(scope) {
+                        record_tracked_process(target, identity);
+                    }
                 }
                 if let Some((scope, snapshots, mut matches)) = completed {
                     let snapshots = snapshots.into_values().collect::<Vec<_>>();
@@ -810,7 +830,7 @@ impl ProcessScopeTracker {
                     for (_, identity) in matches {
                         record_tracked_process(&scope, identity);
                     }
-                    let mut state = self.state.lock().unwrap();
+                    let mut state = lock_unpoisoned(&self.state);
                     if found_owned_process && state.scopes.contains_key(&registration) {
                         state.revision = state.revision.wrapping_add(1);
                         self.changed.notify_one();
@@ -822,14 +842,15 @@ impl ProcessScopeTracker {
                 }
             } else {
                 for (scope, identity) in scan.matches {
-                    record_tracked_process(&scopes[scope], identity);
+                    if let Some(target) = scopes.get(scope) {
+                        record_tracked_process(target, identity);
+                    }
                 }
             }
-            let state = self.state.lock().unwrap();
+            let state = lock_unpoisoned(&self.state);
             let _ = self
                 .changed
-                .wait_timeout_while(state, TRACK_INTERVAL, |state| state.revision == revision)
-                .unwrap();
+                .wait_timeout_while(state, TRACK_INTERVAL, |state| state.revision == revision);
         }
     }
 }
@@ -872,7 +893,7 @@ fn record_tracked_process(scope: &ScopeRegistration, identity: ProcessIdentity) 
     if identity == scope.root || identity.pid == std::process::id() {
         return;
     }
-    let mut tracked = scope.tracked.lock().unwrap();
+    let mut tracked = lock_unpoisoned(&scope.tracked);
     if !tracked.active {
         signal_process(identity);
         return;
@@ -956,7 +977,7 @@ fn signal_process(identity: ProcessIdentity) {
 fn signal_process_with(identity: ProcessIdentity, signal: libc::c_int) -> bool {
     let mut token = MacAuditToken { val: [u32::MAX; 8] };
     token.val[5] = identity.pid;
-    token.val[7] = identity.started as u32;
+    token.val[7] = u32::try_from(identity.started & u128::from(u32::MAX)).unwrap_or(0);
     // SAFETY: proc_signal_with_audittoken validates the PID and PID version
     // together in the kernel. It either signals this exact process instance
     // or returns ESRCH after PID reuse.
@@ -986,7 +1007,7 @@ struct ProcessSnapshot {
 }
 
 fn scope_known_identities(scope: &ScopeRegistration) -> Vec<ProcessIdentity> {
-    let tracked = scope.tracked.lock().unwrap();
+    let tracked = lock_unpoisoned(&scope.tracked);
     #[cfg(target_os = "linux")]
     {
         tracked.identities.keys().copied().collect()
@@ -1042,6 +1063,7 @@ fn include_lineage_matches(
 fn scan_registered_processes(
     scopes: &[ScopeRegistration],
     cursor: ProcessScanCursor,
+    _scratch: &mut Option<Vec<u8>>,
 ) -> ProcessScanResult {
     use std::os::unix::fs::MetadataExt as _;
 
@@ -1190,16 +1212,21 @@ fn linux_process_snapshot_from_stat(pid: u32, stat: &str) -> Option<ProcessSnaps
 fn scan_registered_processes(
     scopes: &[ScopeRegistration],
     cursor: ProcessScanCursor,
+    scratch: &mut Option<Vec<u8>>,
 ) -> ProcessScanResult {
     let mut result = ProcessScanResult::default();
     const PROC_ALL_PIDS: u32 = 1;
+    let pid_size = size_of::<libc::pid_t>();
     let bytes = unsafe { libc::proc_listpids(PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
     let Ok(bytes) = usize::try_from(bytes) else {
         result.next = Some(cursor);
         return result;
     };
-    let mut pids = vec![0 as libc::pid_t; bytes / size_of::<libc::pid_t>() + 32];
-    let Ok(capacity) = libc::c_int::try_from(pids.len() * size_of::<libc::pid_t>()) else {
+    let mut pids =
+        vec![0 as libc::pid_t; bytes.checked_div(pid_size).unwrap_or(0).saturating_add(32)];
+    let Some(capacity) =
+        pids.len().checked_mul(pid_size).and_then(|n| libc::c_int::try_from(n).ok())
+    else {
         result.next = Some(cursor);
         return result;
     };
@@ -1209,7 +1236,7 @@ fn scan_registered_processes(
         result.next = Some(cursor);
         return result;
     };
-    let Some(mut arguments) = mac_process_argument_buffer() else {
+    let Some(arguments) = mac_args::buffer(scratch) else {
         result.next = Some(cursor);
         return result;
     };
@@ -1225,7 +1252,7 @@ fn scan_registered_processes(
     let earliest_start = scopes.iter().map(|scope| scope.root.started).min().unwrap_or(0);
     let mut pids = pids
         .into_iter()
-        .take(written / size_of::<libc::pid_t>())
+        .take(written.checked_div(pid_size).unwrap_or(0))
         .filter_map(|pid| u32::try_from(pid).ok())
         .filter(|pid| *pid != 0)
         .collect::<Vec<_>>();
@@ -1254,9 +1281,9 @@ fn scan_registered_processes(
             last_completed_pid = pid;
             continue;
         }
-        if let Some(process_arguments) = mac_process_arguments(pid, &mut arguments) {
+        if let Some(process_arguments) = mac_process_arguments(pid, arguments) {
             for (scope, expected) in expected.iter().enumerate() {
-                if mac_environment_contains(process_arguments, expected) {
+                if mac_args::environment_contains(process_arguments, expected) {
                     result.matches.insert((scope, snapshot.identity));
                 }
             }
@@ -1353,9 +1380,12 @@ fn mac_process_file_markers(
     let bytes =
         unsafe { libc::proc_pidinfo(pid_int, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
     let Ok(bytes) = usize::try_from(bytes) else { return empty() };
-    let mut fds =
-        Vec::<libc::proc_fdinfo>::with_capacity(bytes / size_of::<libc::proc_fdinfo>() + 8);
-    let Ok(capacity) = libc::c_int::try_from(fds.capacity() * size_of::<libc::proc_fdinfo>())
+    let fd_size = size_of::<libc::proc_fdinfo>();
+    let mut fds = Vec::<libc::proc_fdinfo>::with_capacity(
+        bytes.checked_div(fd_size).unwrap_or(0).saturating_add(8),
+    );
+    let Some(capacity) =
+        fds.capacity().checked_mul(fd_size).and_then(|n| libc::c_int::try_from(n).ok())
     else {
         return empty();
     };
@@ -1363,7 +1393,7 @@ fn mac_process_file_markers(
         libc::proc_pidinfo(pid_int, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), capacity)
     };
     let Ok(written) = usize::try_from(written) else { return empty() };
-    let count = written / size_of::<libc::proc_fdinfo>();
+    let count = written.checked_div(fd_size).unwrap_or(0);
     // SAFETY: proc_pidinfo initialized `count` entries within the allocation.
     unsafe {
         fds.set_len(count.min(fds.capacity()));
@@ -1375,7 +1405,7 @@ fn mac_process_file_markers(
         if *remaining == 0 {
             return MacFileMarkerScan { markers, next_fd: Some(last_fd) };
         }
-        *remaining -= 1;
+        *remaining = remaining.saturating_sub(1);
         last_fd = fd.proc_fd;
         let marker = (|| {
             if fd.proc_fdtype != libc::PROX_FDTYPE_VNODE as u32 {
@@ -1412,68 +1442,22 @@ fn mac_process_file_markers(
 }
 
 #[cfg(target_os = "macos")]
-fn mac_process_argument_buffer() -> Option<Vec<u8>> {
-    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
-    let mut argmax = 0 as libc::c_int;
-    let mut size = size_of::<libc::c_int>();
-    let result = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
-            (&mut argmax as *mut libc::c_int).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if result != 0 || argmax <= 0 {
-        return None;
-    }
-    let argmax = usize::try_from(argmax).ok()?;
-    (argmax <= 16 * 1024 * 1024).then(|| vec![0; argmax])
-}
-
-#[cfg(target_os = "macos")]
 fn mac_process_arguments(pid: u32, buffer: &mut [u8]) -> Option<&[u8]> {
     let pid = libc::c_int::try_from(pid).ok()?;
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mib_len = libc::c_uint::try_from(mib.len()).ok()?;
     let mut size = buffer.len();
     let result = unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
+            mib_len,
             buffer.as_mut_ptr().cast(),
             &mut size,
             std::ptr::null_mut(),
             0,
         )
     };
-    if result == 0 { Some(&buffer[..size.min(buffer.len())]) } else { None }
-}
-
-#[cfg(target_os = "macos")]
-fn mac_environment_contains(arguments: &[u8], expected: &[u8]) -> bool {
-    let Some(argc) = arguments.get(..4) else { return false };
-    let argc = i32::from_ne_bytes(argc.try_into().expect("four-byte argc"));
-    let Ok(argc) = usize::try_from(argc) else { return false };
-    let mut cursor = 4;
-    let Some(path_end) = arguments[cursor..].iter().position(|byte| *byte == 0) else {
-        return false;
-    };
-    cursor += path_end + 1;
-    while arguments.get(cursor) == Some(&0) {
-        cursor += 1;
-    }
-    for _ in 0..argc {
-        let Some(end) = arguments[cursor..].iter().position(|byte| *byte == 0) else {
-            return false;
-        };
-        cursor += end + 1;
-    }
-    while arguments.get(cursor) == Some(&0) {
-        cursor += 1;
-    }
-    arguments[cursor..].split(|byte| *byte == 0).any(|entry| entry == expected)
+    if result == 0 { buffer.get(..size.min(buffer.len())) } else { None }
 }
 
 #[cfg(target_os = "macos")]
@@ -1507,6 +1491,7 @@ fn mac_process_snapshot(pid: u32) -> Option<ProcessSnapshot> {
 fn scan_registered_processes(
     _scopes: &[ScopeRegistration],
     _cursor: ProcessScanCursor,
+    _scratch: &mut Option<Vec<u8>>,
 ) -> ProcessScanResult {
     ProcessScanResult::default()
 }

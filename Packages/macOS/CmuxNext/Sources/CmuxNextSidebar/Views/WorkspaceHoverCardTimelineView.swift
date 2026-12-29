@@ -14,6 +14,39 @@ import CmuxNextIcons
 /// pointer (Lawrence 2026-10-21, "there's lag here fix it"). The view itself keeps its header
 /// and the scroll view's height under constraints.
 final class WorkspaceHoverCardTimelineView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ColorsKey: Equatable {
+        let primary: ColorKey
+        let secondary: ColorKey
+        let lit: ColorKey
+        let kinds: [SidebarTimelineEntry.Kind]
+        let rowCount: Int
+        let scale: CGFloat
+    }
+
+    private struct LayoutKey: Equatable {
+        let entries: [SidebarTimelineEntry]
+        let width: CGFloat
+        let textLines: Int
+        let space2: CGFloat
+        let bodyFont: NSFont
+        let captionFont: NSFont
+    }
+
     private static var iconSize: CGFloat { 12 }
     private static var timeColumn: CGFloat { 54 }
 
@@ -25,7 +58,12 @@ final class WorkspaceHoverCardTimelineView: NSView {
     private var entries: [SidebarTimelineEntry] = []
     /// What the lines were last laid out for: the same entries, width and line limit only
     /// rewrite their times.
-    private var laidOut: (entries: [SidebarTimelineEntry], width: CGFloat, textLines: Int)?
+    private var laidOut: LayoutKey?
+    private(set) var cachedIcons: [SidebarTimelineEntry.Kind: NSImage] = [:]
+    private var appliedColorsKey: ColorsKey?
+    var resolveIcon: @MainActor (IconName, CGFloat) -> NSImage? = { NSImage.icon($0, size: $1) }
+    var onLayoutRows: (@MainActor () -> Void)?
+    var onApplyColors: (@MainActor () -> Void)?
 
     /// One history line's views, placed by frame in the document.
     private struct Line {
@@ -73,6 +111,13 @@ final class WorkspaceHoverCardTimelineView: NSView {
     /// How far the history is scrolled from its top.
     var scrollOffset: CGFloat { scrollView.contentView.bounds.origin.y }
 
+    private func cachedIcon(for kind: SidebarTimelineEntry.Kind) -> NSImage? {
+        if let cached = cachedIcons[kind] { return cached }
+        guard let image = resolveIcon(Self.icon(kind), Self.iconSize) else { return nil }
+        cachedIcons[kind] = image
+        return image
+    }
+
     /// Shows `entries` at `width`; the list is at most `maxHeight` tall and scrolls past it.
     /// `textLines` is how many lines a prompt may wrap to. A new set of entries scrolls to the top.
     func configure(_ entries: [SidebarTimelineEntry], width: CGFloat, maxHeight: CGFloat, textLines: Int, now: Date) {
@@ -81,43 +126,67 @@ final class WorkspaceHoverCardTimelineView: NSView {
         while rows.count < entries.count { addRow() }
         for (index, row) in rows.enumerated() {
             let entry = index < entries.count ? entries[index] : nil
-            row.views.forEach { $0.isHidden = entry == nil }
+            let hidden = entry == nil
+            for view in row.views where view.isHidden != hidden { view.isHidden = hidden }
             guard let entry else { continue }
-            row.time.stringValue = WorkspaceHoverCardContent.timelineTime(entry.date, now: now)
+            let nextTime = WorkspaceHoverCardContent.timelineTime(entry.date, now: now)
+            if row.time.stringValue != nextTime { row.time.stringValue = nextTime }
         }
-        if let laidOut, laidOut.entries == entries, laidOut.width == width, laidOut.textLines == textLines {
+        let space2 = Metrics.space2
+        let bodyFont = Typography.body
+        let captionFont = Typography.caption
+        let layoutKey = LayoutKey(
+            entries: entries,
+            width: width,
+            textLines: textLines,
+            space2: space2,
+            bodyFont: bodyFont,
+            captionFont: captionFont
+        )
+        if laidOut == layoutKey {
             // Only the times can have moved, and a time sits in its fixed column.
-            heightConstraint?.constant = min(document.frame.height, maxHeight)
+            let nextHeight = min(document.frame.height, maxHeight)
+            if heightConstraint?.constant != nextHeight { heightConstraint?.constant = nextHeight }
             return applyColors()
         }
-        laidOut = (entries, width, textLines)
-        let textX = Self.timeColumn + Self.iconSize + 2 * Metrics.space2
+        laidOut = layoutKey
+        let textX = Self.timeColumn + Self.iconSize + 2 * space2
         let textWidth = max(0, width - textX)
+        let iconBaseline = bodyFont.iconBaselineOffsetFromTop(iconHeight: Self.iconSize)
         var y: CGFloat = 0
         for (index, entry) in entries.enumerated() {
             let row = rows[index]
-            row.icon.image = NSImage.icon(Self.icon(entry.kind), size: Self.iconSize)
-            row.text.stringValue = Strings.timelineText(entry)
-            row.text.maximumNumberOfLines = entry.kind == .prompt || entry.kind == .waiting ? textLines : 1
-            row.text.preferredMaxLayoutWidth = textWidth
+            if row.text.font != bodyFont { row.text.font = bodyFont }
+            let nextIcon = cachedIcon(for: entry.kind)
+            if row.icon.image !== nextIcon { row.icon.image = nextIcon }
+            let nextText = Strings.timelineText(entry)
+            if row.text.stringValue != nextText { row.text.stringValue = nextText }
+            let maxLines = entry.kind == .prompt || entry.kind == .waiting ? textLines : 1
+            if row.text.maximumNumberOfLines != maxLines { row.text.maximumNumberOfLines = maxLines }
+            if row.text.preferredMaxLayoutWidth != textWidth { row.text.preferredMaxLayoutWidth = textWidth }
             let text = row.text.size(forWidth: textWidth)
             let time = row.time.size(forWidth: Self.timeColumn)
             // The time on the text's first baseline; the icon centered on that line's capitals, as
             // every hover card icon (`NSFont.iconBaselineOffsetFromTop`), not standing on the baseline.
             let baseline = row.text.firstBaselineOffsetFromTop
             let timeY = y + max(0, baseline - row.time.firstBaselineOffsetFromTop)
-            let iconBaseline = (row.text.font ?? Typography.body).iconBaselineOffsetFromTop(iconHeight: Self.iconSize)
             let iconY = y + max(0, baseline - iconBaseline)
-            row.text.frame = CGRect(x: textX, y: y, width: textWidth, height: text.height)
-            row.time.frame = CGRect(x: 0, y: timeY, width: Self.timeColumn, height: time.height)
-            row.icon.frame = CGRect(x: Self.timeColumn + Metrics.space2, y: iconY, width: Self.iconSize, height: Self.iconSize)
+            let textFrame = CGRect(x: textX, y: y, width: textWidth, height: text.height)
+            if row.text.frame != textFrame { row.text.frame = textFrame }
+            let timeFrame = CGRect(x: 0, y: timeY, width: Self.timeColumn, height: time.height)
+            if row.time.frame != timeFrame { row.time.frame = timeFrame }
+            let iconFrame = CGRect(x: Self.timeColumn + space2, y: iconY, width: Self.iconSize, height: Self.iconSize)
+            if row.icon.frame != iconFrame { row.icon.frame = iconFrame }
             y = max(y + text.height, timeY + time.height, iconY + Self.iconSize)
-            if index < entries.count - 1 { y += Metrics.space2 }
+            if index < entries.count - 1 { y += space2 }
         }
         let content = y.rounded(.up)
-        document.frame = CGRect(x: 0, y: 0, width: width, height: content)
-        heightConstraint?.constant = min(content, maxHeight)
+        let documentFrame = CGRect(x: 0, y: 0, width: width, height: content)
+        if document.frame != documentFrame { document.frame = documentFrame }
+        let nextHeight = min(content, maxHeight)
+        if heightConstraint?.constant != nextHeight { heightConstraint?.constant = nextHeight }
         if changed { scrollView.contentView.scroll(to: .zero) }
+        onLayoutRows?()
         applyColors()
     }
 
@@ -145,15 +214,49 @@ final class WorkspaceHoverCardTimelineView: NSView {
         rows.append(line)
     }
 
-    /// Recolors in the card's theme scope (the card runs it inside `performWithTheme`).
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyColors()
+    }
+
+    /// Recolors in this view's theme scope, skipping redundant writes when colors and row kinds are unchanged.
     func applyColors() {
-        header.textColor = Palette.textSecondary
-        for (index, row) in rows.enumerated() {
-            let entry = index < entries.count ? entries[index] : nil
-            row.time.textColor = Palette.textSecondary
-            row.icon.contentTintColor = entry?.kind == .waiting ? Palette.litGlyph : Palette.textSecondary
-            // What the person said reads in the primary ink, what happened in the secondary.
-            row.text.textColor = entry?.kind == .prompt ? Palette.textPrimary : Palette.textSecondary
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let primary = Palette.textPrimary
+            let secondary = Palette.textSecondary
+            let lit = Palette.litGlyph
+            let key: ColorsKey?
+            if let primaryKey = ColorKey(primary),
+               let secondaryKey = ColorKey(secondary),
+               let litKey = ColorKey(lit) {
+                key = ColorsKey(
+                    primary: primaryKey,
+                    secondary: secondaryKey,
+                    lit: litKey,
+                    kinds: entries.map(\.kind),
+                    rowCount: rows.count,
+                    scale: scale
+                )
+            } else {
+                key = nil
+            }
+            if let key, appliedColorsKey == key { return }
+            header.textColor = secondary
+            for (index, row) in rows.enumerated() {
+                let entry = index < entries.count ? entries[index] : nil
+                row.time.textColor = secondary
+                row.icon.contentTintColor = entry?.kind == .waiting ? lit : secondary
+                // What the person said reads in the primary ink, what happened in the secondary.
+                row.text.textColor = entry?.kind == .prompt ? primary : secondary
+            }
+            appliedColorsKey = key
+            onApplyColors?()
         }
     }
 }

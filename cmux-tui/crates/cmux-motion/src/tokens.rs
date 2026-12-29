@@ -114,7 +114,21 @@ impl MotionSpring {
     /// The token's tuning at speed `fast` (design-tokens.json
     /// `motion.springs`).
     pub const fn base(self) -> SpringParameters {
-        SPRINGS[self as usize]
+        let [s0, s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11] = SPRINGS;
+        match self {
+            Self::Move => s0,
+            Self::Appear => s1,
+            Self::Disappear => s2,
+            Self::Settle => s3,
+            Self::Scroll => s4,
+            Self::Track => s5,
+            Self::Selection => s6,
+            Self::Panel => s7,
+            Self::PinDrag => s8,
+            Self::Zoom => s9,
+            Self::Exit => s10,
+            Self::TabOpen => s11,
+        }
     }
 }
 
@@ -142,7 +156,12 @@ impl MotionTween {
 
     /// Duration and curve at speed `fast` (design-tokens.json `motion.tweens`).
     pub const fn base(self) -> TweenParameters {
-        TWEENS[self as usize]
+        let [t0, t1, t2] = TWEENS;
+        match self {
+            Self::TabOpen => t0,
+            Self::TabClose => t1,
+            Self::TabMove => t2,
+        }
     }
 
     /// The `ui.animations.*` switch that turns this tween on (an off kind
@@ -211,7 +230,21 @@ impl MotionFade {
 
     /// Seconds at speed `fast` (design-tokens.json `motion.fades`).
     pub const fn base(self) -> f64 {
-        FADES[self as usize]
+        let [f0, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11] = FADES;
+        match self {
+            Self::Hover => f0,
+            Self::Focus => f1,
+            Self::FadeIn => f2,
+            Self::FadeOut => f3,
+            Self::Crossfade => f4,
+            Self::Lift => f5,
+            Self::Theme => f6,
+            Self::Highlight => f7,
+            Self::Launch => f8,
+            Self::PinLift => f9,
+            Self::PinSettle => f10,
+            Self::PinShrink => f11,
+        }
     }
 }
 
@@ -263,7 +296,12 @@ pub enum MotionLoop {
 impl MotionLoop {
     /// Seconds per cycle (design-tokens.json `motion.loops`).
     pub const fn period(self) -> f64 {
-        LOOPS[self as usize]
+        let [l0, l1, l2] = LOOPS;
+        match self {
+            Self::Spinner => l0,
+            Self::Pulse => l1,
+            Self::Flash => l2,
+        }
     }
 }
 

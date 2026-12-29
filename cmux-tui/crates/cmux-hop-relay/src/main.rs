@@ -49,7 +49,10 @@ fn args() -> Vec<String> {
 }
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == name)
+        .and_then(|i| args.get(i.saturating_add(1)))
+        .map(String::as_str)
 }
 
 fn parse<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> anyhow::Result<T> {
@@ -67,7 +70,8 @@ fn secret(args: &[String]) -> anyhow::Result<Vec<u8>> {
 
 /// Binds the health listener, retrying `AddrInUse` for up to `patience`.
 async fn bind_health(addr: &str, patience: Duration) -> std::io::Result<tokio::net::TcpListener> {
-    let deadline = std::time::Instant::now() + patience;
+    let now = std::time::Instant::now();
+    let deadline = now.checked_add(patience).unwrap_or(now);
     loop {
         match tokio::net::TcpListener::bind(addr).await {
             Err(e)
@@ -150,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
             let authority = TicketAuthority::hmac(secret(&args)?)?;
             let session = flag(&args, "--session").ok_or_else(|| anyhow!("--session"))?;
             let ttl: u64 = parse(&args, "--ttl-s", 3600)?;
-            println!("{}", authority.issue(session, unix_now()? + ttl)?);
+            println!("{}", authority.issue(session, unix_now()?.saturating_add(ttl))?);
             Ok(())
         }
         Some("forward") => {

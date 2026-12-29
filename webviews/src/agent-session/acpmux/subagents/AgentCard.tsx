@@ -91,7 +91,18 @@ export function AgentCard({
     : undefined;
   const quiet = state === "working" && !slot && !stateLabel;
   const stateText = state ? (quiet ? "" : stateWord) : undefined;
-  const join = (parts: readonly (string | false | undefined | 0)[]) => parts.filter(Boolean).join(" · ");
+  const join = (
+    a: string | false | undefined | 0,
+    b?: string | false | 0,
+    c?: string | false | 0,
+    d?: string | false | 0,
+  ): string => {
+    let out = a || "";
+    if (b) out = out ? `${out} · ${b}` : b;
+    if (c) out = out ? `${out} · ${c}` : c;
+    if (d) out = out ? `${out} · ${d}` : d;
+    return out;
+  };
   if (disclosure) {
     const liveDetail = state === "input" || state === "failed" || slot ? doing : undefined;
     return (
@@ -117,7 +128,7 @@ export function AgentCard({
           stateText !== undefined && (
             <span title={stateWord} aria-label={stateWord}>
               {state === "working" && !slot && <Spinner size={12} loading />}
-              {join([stateText, queued && t("subsession.queued", { n: queued }), time, liveDetail])}
+              {join(stateText, queued && t("subsession.queued", { n: queued }), time, liveDetail)}
             </span>
           )
         }
@@ -160,7 +171,7 @@ export function AgentCard({
       {state && (
         <span className="cv-agent-card__state" data-state={slot ? "slot" : state} title={stateWord}>
           {state === "working" && <Spinner size={12} loading />}
-          {join([stateText, queued && t("subsession.queued", { n: queued }), time])}
+          {join(stateText, queued && t("subsession.queued", { n: queued }), time)}
         </span>
       )}
       {actions}

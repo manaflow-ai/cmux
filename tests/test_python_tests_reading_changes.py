@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """The detector for "a PR edits a file a Python test reads, and the test does not run" (python_tests_reading_changes.py)."""
+import atexit
 import contextlib
+import inspect
 import io
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,13 +28,41 @@ import focused_tests  # noqa: E402
 STEP_INPUTS = "ci/test-reads.txt"
 
 
+def without_gate_env(env):
+    """env less every variable scripts/ci/new_red_only.sh reads or hands its command, and CI_STEP_DEADLINE, which
+    ci_steps.py hands the gate. A test run inside the gate's base pass or its run-it-again-alone pass inherits them,
+    and the gate fixtures it spawns then take that pass's branch: cmux#85529 (job 153349555317) recorded
+    ['base', 'base'] for ['head', 'base', 'recheck']. The names are read from the gate, so a new one is dropped too."""
+    gate = (Path(__file__).resolve().parents[1] / "scripts/ci/new_red_only.sh").read_text()
+    names = {"CI_STEP_DEADLINE", *re.findall(r"\b(?:CMUX_)?NEW_RED_ONLY_[A-Z0-9_]+", gate),
+             *re.findall(r'\b([A-Z][A-Z0-9_]*)="\$', gate)}
+    return {key: value for key, value in env.items()
+            if key not in names and not re.match(r"(?:CMUX_)?NEW_RED_ONLY_", key)}
+
+
 def _workflows_checking_out(name: str) -> list[str]:
     """The workflows whose checkouts still name the committed map `name`."""
     return sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if name in p.read_text())
 
 
+_TREE_DIRS: list[Path] = []
+_TREE_OWNER_PID = os.getpid()
+
+
+def _cleanup_tree_dirs() -> None:
+    if os.getpid() != _TREE_OWNER_PID:
+        return
+    for d in _TREE_DIRS:
+        shutil.rmtree(d, ignore_errors=True)
+    _TREE_DIRS.clear()
+
+
+atexit.register(_cleanup_tree_dirs)
+
+
 def tree(files: dict[str, str]) -> Path:
     root = Path(tempfile.mkdtemp())
+    _TREE_DIRS.append(root)
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
@@ -40,7 +72,14 @@ def tree(files: dict[str, str]) -> Path:
 
 
 def selected(root: Path, *changed: str) -> dict[str, str]:
-    return {t["path"]: t["why"] for t in focused_tests.plan(root, list(changed))["python"]}
+    kwargs: dict[str, object] = {}
+    try:
+        params = inspect.signature(focused_tests.plan).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "python_only" in params:
+        kwargs["python_only"] = True
+    return {t["path"]: t["why"] for t in focused_tests.plan(root, list(changed), **kwargs)["python"]}
 
 
 class IndexedReadsTests(unittest.TestCase):
@@ -71,6 +110,74 @@ class IndexedReadsTests(unittest.TestCase):
 
 
 class ReadsSelectTests(unittest.TestCase):
+    def test_legacy_focused_tests_api_still_works(self) -> None:
+        """The overlay can run against a cmux tree before the matching planner API lands."""
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/data.md": "x\n",
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_data.py"\nlane = "linux-guard"\n'
+            ),
+            "tests/test_data.py": 'P = ROOT / "docs" / "data.md"\n',
+        })
+        inventory = ["docs/data.md", "tests/test-execution.d/a.toml", "tests/test_data.py"]
+        old_python_modules = focused_tests.python_modules
+        old_test_reads = focused_tests.test_reads
+
+        def legacy_python_modules(checkout: Path) -> dict[str, list[str]]:
+            return old_python_modules(checkout)
+
+        def legacy_test_reads(checkout: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+            return old_test_reads(checkout, corpus, modules)
+
+        def legacy_plan(checkout: Path, files: list[str], names_data: bool = True) -> dict:
+            return {"python": [{"path": "tests/test_data.py", "lane": "linux-guard"}]}
+
+        with mock.patch.object(focused_tests, "tracked_inventory", return_value=inventory), \
+             mock.patch.object(focused_tests, "python_modules", new=legacy_python_modules), \
+             mock.patch.object(focused_tests, "test_reads", new=legacy_test_reads), \
+             mock.patch.object(focused_tests, "plan", new=legacy_plan):
+            self.assertEqual(step.derived_inputs(root), ["docs/data.md"])
+            self.assertEqual(step.select(["docs/data.md"], root), [{"path": "tests/test_data.py", "lane": "linux-guard"}])
+
+    def test_python_only_plan_preserves_rows_without_unrelated_language_graphs(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/data.md": "x",
+            "webviews/src/view.ts": "export const value = 1;",
+            "webviews/test/view.test.ts": 'import "../src/view";\n',
+            "scripts/ci/helper.py": "pass\n",
+            "tests/test_direct.py": 'P = ROOT / "docs" / "data.md"\n',
+            "tests/test_import.py": "import helper\n",
+            "tests/test_named.py": 'P = "scripts/ci/helper.py"\n',
+            "tests/test_registry.py": 'P = "tests/test-execution.d"\n',
+            "tests/test_extra.py": "pass\n",
+            "scripts/ci/focused-tests-extra.json": (
+                '{"rules":[{"prefix":"Resources/demo/","python":["tests/test_extra.py"]}]}'
+            ),
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_direct.py"\nlane = "linux-guard"\nserial = true\n'
+                '[[test]]\npath = "tests/test_import.py"\nlane = "macos"\n'
+            ),
+        })
+        changed = ["docs/data.md", "webviews/src/view.ts", "scripts/ci/helper.py",
+                   "tests/test_direct.py", "tests/test-execution.d/a.toml", "Resources/demo/input"]
+        full = focused_tests.plan(root, changed, names_data=False)["python"]
+        self.assertTrue({"tests/test_direct.py", "tests/test_import.py", "tests/test_named.py",
+                         "tests/test_registry.py", "tests/test_extra.py"}.issubset(
+                             {row["path"] for row in full}))
+        with contextlib.ExitStack() as stack:
+            for name in ("WebTests", "SwiftTests", "cmux_next_tests", "native_manifest",
+                         "swift_package_root", "swift_package", "dependents", "cargo_outside_reads"):
+                stack.enter_context(mock.patch.object(focused_tests, name,
+                                                      side_effect=AssertionError(name + " was called")))
+            self.assertEqual(focused_tests.plan(root, changed, names_data=False, python_only=True),
+                             {"python": full})
+            self.assertEqual(step.select(changed, root),
+                             [row for row in full if row["lane"] == step.LANE])
+
     def test_changed_files_preserve_exact_git_paths(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -464,9 +571,16 @@ class ShardTests(unittest.TestCase):
             (root / "cmux-ci.slice" / "run.scope" / "cpu.max").write_text("max 100000\n")
             proc = Path(directory) / "cgroup"
             proc.write_text("0::/cmux-ci.slice/run.scope\n")
-            with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(8))):
-                self.assertEqual(self.step.usable_cpus(proc, root), 6)
-                self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+            with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": ""}):
+                with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(8))):
+                    self.assertEqual(self.step.usable_cpus(proc, root), 6)
+                    self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+            with mock.patch.object(self.step.os, "sched_getaffinity", create=True, return_value=set(range(32))):
+                with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "8"}):
+                    self.assertEqual(self.step.usable_cpus(Path(directory) / "missing", root), 8)
+                    self.assertEqual(self.step.usable_cpus(proc, root), 6)
+                with mock.patch.dict(os.environ, {"CMUX_CI_CPU_BUDGET": "4"}):
+                    self.assertEqual(self.step.usable_cpus(proc, root), 4)
 
     def test_listed_shards_partition_the_selection_by_recorded_duration(self) -> None:
         self.assertEqual(self.listed(), self.paths)
@@ -685,7 +799,7 @@ class ReplayOutputTests(unittest.TestCase):
             launcher = scripts / Path(step.__file__).name
             launcher.write_bytes(Path(step.__file__).read_bytes())
             (scripts / "focused_tests.py").write_text(
-                "def plan(root, files, *, names_data):\n"
+                "def plan(root, files, *, names_data, python_only=False):\n"
                 "    return {'python': [{'path': 'tests/test_gate.py', 'lane': 'linux-guard',"
                 " 'why': 'x' * 9000}]}\n"
             )
@@ -703,8 +817,7 @@ class ReplayOutputTests(unittest.TestCase):
             paths = root / "changed.txt"
             paths.write_text("workflow.yml\n")
             child_env = {
-                name: value for name, value in os.environ.items()
-                if name not in (step.HEAD_OUT_ENV, step.SHARD_ENV)
+                name: value for name, value in without_gate_env(os.environ).items() if name != step.SHARD_ENV
             }
             result = subprocess.run(
                 [sys.executable, "-E", str(launcher), "--paths-file", str(paths)],
@@ -716,6 +829,246 @@ class ReplayOutputTests(unittest.TestCase):
             head_out.write_bytes(result.stdout)
             self.assertEqual(step.head_failed_paths(head_out), {"tests/test_gate.py"})
 
+    def test_head_failed_paths_narrows_summary_failed_without_unittest_id(self) -> None:
+        """Non-unittest AssertionError/SystemExit failures and exit-124 timeouts narrow via summary FAILED lines."""
+        import python_tests_reading_changes as step
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Plain AssertionError (e.g. test_ci_workflow_guards_are_wired.py): no FAIL:/ERROR: line in body,
+            # only `FAILED: <path> (exit 1)` in summary (which new_red_only.sh matches in test-id mode).
+            assertion_log = Path(tmp) / "assertion.out"
+            assertion_log.write_text(
+                "==> tests/test_pass.py ok in 1.0s\n"
+                "OK\n"
+                "==> tests/test_wired.py FAILED (exit 1) in 3.7s\n"
+                "Traceback (most recent call last):\n"
+                "  File \"tests/test_wired.py\", line 420, in test_allowlist\n"
+                "    assert exists\n"
+                "AssertionError: allowlisted file missing\n"
+                "==> 2 tests in 4.7s (jobs=8, serial=0); 1 failed\n"
+                "FAILED: tests/test_wired.py (exit 1)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(step.head_failed_paths(assertion_log), {"tests/test_wired.py"})
+
+            # Timeout (exit 124, e.g. test_cmux_next_route.py): no FAIL: line in body, only summary FAILED line.
+            timeout_log = Path(tmp) / "timeout.out"
+            timeout_log.write_text(
+                "==> tests/test_pass.py ok in 1.0s\n"
+                "OK\n"
+                "==> tests/test_route.py FAILED (exit 124) in 134.5s\n"
+                "run_python_test_lane: killed after 134s timeout\n"
+                "==> 2 tests in 135.5s (jobs=8, serial=0); 1 failed\n"
+                "FAILED: tests/test_route.py (exit 124)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(step.head_failed_paths(timeout_log), {"tests/test_route.py"})
+
+            # Without a summary FAILED line and with free-text-only body, still fails closed (None).
+            free_text_log = Path(tmp) / "freetext.out"
+            free_text_log.write_text(
+                "==> tests/test_a.py FAILED (exit 1) in 1.0s\n"
+                "free text only\n"
+                "==> 1 tests in 1.0s (jobs=1, serial=0); 1 failed\n",
+                encoding="utf-8",
+            )
+            self.assertIsNone(step.head_failed_paths(free_text_log))
+
+            # Passing test emitting ^red: still takes precedence over summary FAILED lines.
+            red_precedence_log = Path(tmp) / "red.out"
+            red_precedence_log.write_text(
+                "==> tests/test_a.py ok in 0.5s\n"
+                "red: x: y\n"
+                "==> tests/test_b.py FAILED (exit 1) in 0.5s\n"
+                "AssertionError: boom\n"
+                "==> 2 tests in 1.0s (jobs=2, serial=0); 1 failed\n"
+                "FAILED: tests/test_b.py (exit 1)\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(step.head_failed_paths(red_precedence_log), {"tests/test_a.py", "tests/test_b.py"})
+
+            # Unstructured crash (e.g. SyntaxError) and bare \r before FAIL: stay fail-closed (None).
+            for name, text in (
+                (
+                    "syntax_crash",
+                    "==> tests/test_red.py FAILED (exit 1) in 0.2s\n"
+                    "SyntaxError: invalid syntax\n"
+                    "==> 1 tests in 0.2s (jobs=8, serial=0); 1 failed\n"
+                    "FAILED: tests/test_red.py (exit 1)\n",
+                ),
+                (
+                    "cr_fail",
+                    "==> tests/test_red.py FAILED (exit 1) in 0.2s\n"
+                    "progress...\rFAIL: test_hidden (__main__.Suite)\n"
+                    "==> 1 tests in 0.2s (jobs=8, serial=0); 1 failed\n"
+                    "FAILED: tests/test_red.py (exit 1)\n",
+                ),
+            ):
+                bad = Path(tmp) / f"{name}.out"
+                bad.write_bytes(text.encode("utf-8"))
+                self.assertIsNone(step.head_failed_paths(bad), name)
+
+
+
+class CoveredSiblingDedupTests(unittest.TestCase):
+    def test_covered_python_tests_extracts_unconditional_blocking_steps_only(self) -> None:
+        import ci_steps
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            slow = root / "scripts" / "ci" / "cmux-next-slow-checks.txt"
+            slow.parent.mkdir(parents=True)
+            slow.write_text(
+                "[checks-structure]\n"
+                "python3 tests/test_cmux_next_checks_workflow.py\n"
+                "python3 tests/test_dev_landing_place.py\n"
+                "[other-group]\n"
+                "python3 tests/test_other_group.py\n",
+                encoding="utf-8",
+            )
+            steps = [
+                ci_steps.Step(
+                    name="ci-step-table-land",
+                    job="linux",
+                    run="scripts/ci/new_red_only.sh land -- python3 tests/test_ci_step_table.py",
+                ),
+                ci_steps.Step(
+                    name="ci-workflow-shape-guards",
+                    job="linux",
+                    run=(
+                        "for t in workflows_have_no_repeated_keys \\\n"
+                        "         runs_on_values; do\n"
+                        "  python3 \"tests/test_ci_$t.py\" &\n"
+                        "done\n"
+                    ),
+                ),
+                ci_steps.Step(
+                    name="workflow-runner-guards",
+                    job="linux",
+                    run=(
+                        "for t in tests/test_ci_owned_pool_sources.py tests/test_ci_runner_set.py; do\n"
+                        "  python3 \"$t\"\n"
+                        "done\n"
+                    ),
+                ),
+                ci_steps.Step(
+                    name="next-checks-structure",
+                    job="linux",
+                    run="group() { awk -v g=checks-structure '/^\\[/ { on = ($0 == \"[\" g \"]\"); next } on' scripts/ci/cmux-next-slow-checks.txt; }\n",
+                ),
+                # Must NOT be considered covered: advisory, alone, remote, tooling-tests conditional, self, or inside if
+                ci_steps.Step(name="advisory-step", job="linux", blocks=False, run="python3 tests/test_advisory.py"),
+                ci_steps.Step(name="alone-step", job="linux", alone=True, run="python3 tests/test_alone.py"),
+                ci_steps.Step(name="remote-step", job="linux", remote=True, run="python3 tests/test_remote.py"),
+                ci_steps.Step(
+                    name="tooling-tests-1",
+                    job="linux",
+                    run="if want tt-a; then python3 tests/test_conditional_tooling.py; fi",
+                ),
+                ci_steps.Step(
+                    name="conditional-if",
+                    job="linux",
+                    run="if [ -f foo ]; then\n  python3 tests/test_inside_if.py\nfi\npython3 tests/test_after_if.py\n",
+                ),
+                ci_steps.Step(
+                    name="python-tests-reading-changes-1",
+                    job="linux",
+                    run="python3 scripts/ci/python_tests_reading_changes.py --shard 1/4",
+                ),
+            ]
+            covered = ci_steps.covered_python_tests(steps, root=root)
+            self.assertEqual(
+                covered,
+                {
+                    "tests/test_ci_step_table.py",
+                    "tests/test_ci_workflows_have_no_repeated_keys.py",
+                    "tests/test_ci_runs_on_values.py",
+                    "tests/test_ci_owned_pool_sources.py",
+                    "tests/test_ci_runner_set.py",
+                    "tests/test_cmux_next_checks_workflow.py",
+                    "tests/test_dev_landing_place.py",
+                    "tests/test_after_if.py",
+                },
+            )
+
+    def test_step_key_changes_when_covered_set_changes_for_reading_changes_only(self) -> None:
+        import ci_steps
+
+        table = ci_steps.Table(jobs={}, steps={}, setup={}, tools={})
+        ptrc = ci_steps.Step(name="python-tests-reading-changes-1", job="linux", run="echo ok")
+        other = ci_steps.Step(name="other-step", job="linux", run="echo ok")
+        k_none = ci_steps.step_key(ptrc, table, [], "tree", ["a"], {}, covered=None)
+        k_cov = ci_steps.step_key(ptrc, table, [], "tree", ["a"], {}, covered=["tests/test_ci_step_table.py"])
+        self.assertNotEqual(k_none, k_cov)
+        # Non-reading-changes step keys are unaffected.
+        self.assertEqual(
+            ci_steps.step_key(other, table, [], "tree", ["a"], {}, covered=None),
+            ci_steps.step_key(other, table, [], "tree", ["a"], {}, covered=["tests/test_ci_step_table.py"]),
+        )
+
+    def test_python_tests_reading_changes_excludes_covered_and_respects_opt_out(self) -> None:
+        import python_tests_reading_changes as step
+
+        tests = [
+            {"path": "tests/test_ci_step_table.py", "why": "reads .github/workflows"},
+            {"path": "tests/test_unique_guard.py", "why": "reads .github/workflows"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            cov = Path(tmp) / "covered.txt"
+            cov.write_text("tests/test_ci_step_table.py\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("CMUX_DEDUP_COVERED_TESTS", None)
+                kept, skipped = step.exclude_covered(tests, step.covered_paths(str(cov)))
+                self.assertEqual([t["path"] for t in kept], ["tests/test_unique_guard.py"])
+                self.assertEqual(skipped, 1)
+            with mock.patch.dict(os.environ, {"CMUX_DEDUP_COVERED_TESTS": "0"}):
+                self.assertEqual(step.covered_paths(str(cov)), set())
+
+    def test_shard_worker_jobs_boosts_solo_heavy_sharded_suite_only(self) -> None:
+        import python_tests_reading_changes as step
+        import run_python_test_lane as lane
+
+        with tempfile.TemporaryDirectory() as tmp:
+            troot = Path(tmp)
+            (troot / "tests").mkdir()
+            sharded = troot / "tests/test_heavy_sharded.py"
+            sharded.write_text('if __name__ == "__main__":\n    unittest_shard.main()\n', encoding="utf-8")
+            plain = troot / "tests/test_heavy_plain.py"
+            plain.write_text('if __name__ == "__main__":\n    unittest.main()\n', encoding="utf-8")
+            seconds = {
+                "tests/test_heavy_sharded.py": 502.7,
+                "tests/test_heavy_plain.py": 502.7,
+            }
+            self.assertEqual(
+                step.shard_worker_jobs([{"path": "tests/test_heavy_sharded.py"}], 8, 4, seconds=seconds, root=troot),
+                6,
+            )
+            self.assertEqual(
+                step.shard_worker_jobs([{"path": "tests/test_heavy_plain.py"}], 8, 4, seconds=seconds, root=troot),
+                2,
+            )
+            self.assertEqual(
+                step.shard_worker_jobs(
+                    [{"path": "tests/test_heavy_sharded.py"}, {"path": "tests/test_heavy_plain.py"}],
+                    8, 4, seconds=seconds, root=troot,
+                ),
+                2,
+            )
+            self.assertEqual(
+                step.shard_worker_jobs(
+                    [{"path": "tests/test_heavy_sharded.py"}],
+                    8, 4, seconds={"tests/test_heavy_sharded.py": 25.0}, root=troot,
+                ),
+                2,
+            )
+            with mock.patch.object(lane, "ROOT", troot):
+                self.assertEqual(lane.file_shard_count("tests/test_heavy_sharded.py", 6), 4)
+                self.assertEqual(
+                    lane.file_shard_count("tests/test_heavy_sharded.py", 6, max_shards=lane.MAX_SOLO_FILE_SHARDS),
+                    6,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
+

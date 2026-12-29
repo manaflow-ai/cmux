@@ -104,10 +104,18 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
         rest = Array(all.dropFirst(Self.shownItems))
     }
 
+    private static func categoryRank(_ category: WhatsNewDocument.Category) -> Int {
+        switch category {
+        case .new: 0
+        case .improved: 1
+        case .fixed: 2
+        case .security: 3
+        }
+    }
+
     static func pick(notes: ReleaseNotes?, appcast: UpdateChangelog?, languages: [String]) -> (Source, String, [Item]) {
         if let document = notes?.whatsNew, !document.entries.isEmpty {
-            let order: [WhatsNewDocument.Category] = [.new, .improved, .fixed, .security]
-            let entries = document.entries.sorted { (order.firstIndex(of: $0.category) ?? 9) < (order.firstIndex(of: $1.category) ?? 9) }
+            let entries = document.entries.sorted { Self.categoryRank($0.category) < Self.categoryRank($1.category) }
             let items = entries.map { entry in
                 Item(id: entry.id, title: entry.title.resolved(for: languages),
                      summary: Self.oneLine(entry.summary.resolved(for: languages)), category: Category(entry.category), pr: entry.pr)
@@ -119,7 +127,7 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
         }
         if let summary = notes?.summary, !summary.isEmpty {
             let items = summary.enumerated().map { index, line in
-                let description = line.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let description = line.description.map(UpdatedCardWordingFastPath.trim)
                 return Item(id: "summary-\(index)", title: line.title,
                             summary: description?.isEmpty == false ? description : nil,
                             category: Category(group: line.group))
@@ -138,15 +146,51 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
 
     /// "New: X" / "Fixed: X" / "Changed: X" as written in the appcast.
     static func categorized(_ line: String) -> (Category, String) {
-        for (prefix, category) in [("New:", Category.new), ("Fixed:", .fixed), ("Changed:", .improved), ("Improved:", .improved)]
-            where line.hasPrefix(prefix) {
-            return (category, line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces))
+        if line.hasPrefix("New:") {
+            return (.new, String(UpdatedCardWordingFastPath.trimSpaces(line[line.utf8.index(line.startIndex, offsetBy: 4)...])))
+        }
+        if line.hasPrefix("Fixed:") {
+            return (.fixed, String(UpdatedCardWordingFastPath.trimSpaces(line[line.utf8.index(line.startIndex, offsetBy: 6)...])))
+        }
+        if line.hasPrefix("Changed:") {
+            return (.improved, String(UpdatedCardWordingFastPath.trimSpaces(line[line.utf8.index(line.startIndex, offsetBy: 8)...])))
+        }
+        if line.hasPrefix("Improved:") {
+            return (.improved, String(UpdatedCardWordingFastPath.trimSpaces(line[line.utf8.index(line.startIndex, offsetBy: 9)...])))
         }
         return (.improved, line)
     }
 
     /// The first line, trimmed; nil when empty.
     static func oneLine(_ text: String) -> String? {
+        let utf8 = text.utf8
+        var i = utf8.startIndex
+        var hasNonASCII = false
+        while i < utf8.endIndex {
+            let b = utf8[i]
+            if b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C {
+                utf8.formIndex(after: &i)
+            } else if b >= 0x80 {
+                hasNonASCII = true
+                break
+            } else {
+                break
+            }
+        }
+        if !hasNonASCII {
+            guard i < utf8.endIndex else { return nil }
+            let start = i
+            while i < utf8.endIndex {
+                let b = utf8[i]
+                if b == 0x0A || b == 0x0D || b == 0x0B || b == 0x0C { break }
+                if b >= 0x80 { hasNonASCII = true; break }
+                utf8.formIndex(after: &i)
+            }
+            if !hasNonASCII {
+                let trimmed = UpdatedCardWordingFastPath.trimSpaces(text[start..<i])
+                return trimmed.isEmpty ? nil : String(trimmed)
+            }
+        }
         let line = text.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
         return line.isEmpty ? nil : line
     }
@@ -167,6 +211,41 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     /// it was, and a day shown as a time would read as the evening before west of UTC; an
     /// appcast time of exactly 00:00:00 only falls back to its day.
     static func instant(_ date: Date) -> String? {
+        let ts = date.timeIntervalSince1970
+        if ts.isFinite && ts >= -11_676_096_000.0 && ts < 253_402_300_800.0 {
+            let sec = Int64(floor(ts))
+            let days = sec >= 0 ? (sec / 86_400) : ((sec - 86_399) / 86_400)
+            let sod = Int(sec - days * 86_400)
+            if sod == 0 { return nil }
+            let (y, m, d) = Self.civilFromDays(days)
+            let hour = sod / 3600
+            let rem = sod - hour * 3600
+            let minute = rem / 60
+            let second = rem - minute * 60
+            return String(unsafeUninitializedCapacity: 20) { buf in
+                buf[0] = UInt8(0x30 + (y / 1000) % 10)
+                buf[1] = UInt8(0x30 + (y / 100) % 10)
+                buf[2] = UInt8(0x30 + (y / 10) % 10)
+                buf[3] = UInt8(0x30 + y % 10)
+                buf[4] = 0x2D
+                buf[5] = UInt8(0x30 + m / 10)
+                buf[6] = UInt8(0x30 + m % 10)
+                buf[7] = 0x2D
+                buf[8] = UInt8(0x30 + d / 10)
+                buf[9] = UInt8(0x30 + d % 10)
+                buf[10] = 0x54
+                buf[11] = UInt8(0x30 + hour / 10)
+                buf[12] = UInt8(0x30 + hour % 10)
+                buf[13] = 0x3A
+                buf[14] = UInt8(0x30 + minute / 10)
+                buf[15] = UInt8(0x30 + minute % 10)
+                buf[16] = 0x3A
+                buf[17] = UInt8(0x30 + second / 10)
+                buf[18] = UInt8(0x30 + second % 10)
+                buf[19] = 0x5A
+                return 20
+            }
+        }
         let text = date.formatted(.iso8601)
         return text.hasSuffix("T00:00:00Z") ? nil : text
     }
@@ -177,9 +256,43 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     }
 
     static func day(_ date: Date) -> String {
+        let ts = date.timeIntervalSince1970
+        if ts.isFinite && ts >= -11_676_096_000.0 && ts < 253_402_300_800.0 {
+            let sec = Int64(floor(ts))
+            let days = sec >= 0 ? (sec / 86_400) : ((sec - 86_399) / 86_400)
+            let (y, m, d) = Self.civilFromDays(days)
+            return String(unsafeUninitializedCapacity: 10) { buf in
+                buf[0] = UInt8(0x30 + (y / 1000) % 10)
+                buf[1] = UInt8(0x30 + (y / 100) % 10)
+                buf[2] = UInt8(0x30 + (y / 10) % 10)
+                buf[3] = UInt8(0x30 + y % 10)
+                buf[4] = 0x2D
+                buf[5] = UInt8(0x30 + m / 10)
+                buf[6] = UInt8(0x30 + m % 10)
+                buf[7] = 0x2D
+                buf[8] = UInt8(0x30 + d / 10)
+                buf[9] = UInt8(0x30 + d % 10)
+                return 10
+            }
+        }
         let dict = Thread.current.threadDictionary, key = "cmux.UpdateHighlights.day"
         let formatter = (dict[key] as? DateFormatter) ?? { let f = makeDayFormatter(); dict[key] = f; return f }()
         return formatter.string(from: date)
+    }
+
+    @inline(__always)
+    private static func civilFromDays(_ z: Int64) -> (year: Int, month: Int, day: Int) {
+        let zShift = z + 719_468
+        let era = (zShift >= 0 ? zShift : zShift - 146_096) / 146_097
+        let doe = zShift - era * 146_097
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        let y0 = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = Int(doy - (153 * mp + 2) / 5 + 1)
+        let month = Int(mp + (mp < 10 ? 3 : -9))
+        let year = Int(y0) + (month <= 2 ? 1 : 0)
+        return (year, month, day)
     }
 }
 

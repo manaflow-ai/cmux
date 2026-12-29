@@ -131,23 +131,68 @@ fn listing(
         namespace,
     ];
     let output = repository.run(&arguments, MAX_LISTING_BYTES)?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut lines: Vec<&str> = text.lines().collect();
-    if output.truncated {
-        // The last line may be cut short.
-        lines.pop();
+    Ok(parse_listing(&output.stdout, output.truncated, limit))
+}
+
+/// Parse NUL-delimited `for-each-ref` lines up to `limit`, returning the kept
+/// branches and whether additional branches exist past `limit`.
+pub(crate) fn parse_listing(stdout: &[u8], truncated: bool, limit: usize) -> (Vec<Listed>, bool) {
+    let text = String::from_utf8_lossy(stdout);
+    let mut branches: Vec<Listed> = Vec::with_capacity(limit.min(256));
+    let mut more = truncated;
+    let mut lines = text.lines().peekable();
+    while let Some(line) = lines.next() {
+        if truncated && lines.peek().is_none() {
+            // The last line may be cut short.
+            break;
+        }
+        if branches.len() < limit {
+            if let Some(item) = parse_line(line) {
+                branches.push(item);
+            }
+        } else if is_branch_line(line) {
+            more = true;
+            break;
+        }
     }
-    let mut branches: Vec<Listed> = lines.into_iter().filter_map(parse_line).collect();
-    let more = output.truncated || branches.len() > limit;
-    branches.truncate(limit);
-    Ok((branches, more))
+    (branches, more)
+}
+
+fn is_branch_line(line: &str) -> bool {
+    let mut fields = line.split('\0');
+    let Some(reference) = fields.next() else { return false };
+    let _head = match fields.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let _commit = match fields.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let _upstream = match fields.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let _upstream_ref = match fields.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let _committed_at = match fields.next() {
+        Some(v) => v,
+        None => return false,
+    };
+    let Some(symref) = fields.next() else { return false };
+    if !symref.is_empty() {
+        return false;
+    }
+    reference.starts_with("refs/heads/") || reference.starts_with("refs/remotes/")
 }
 
 fn parse_line(line: &str) -> Option<Listed> {
     let mut fields = line.split('\0');
-    let reference = fields.next()?.to_string();
+    let reference = fields.next()?;
     let head = fields.next()?;
-    let commit = fields.next()?.to_string();
+    let commit = fields.next()?;
     let upstream = fields.next()?;
     let upstream_ref = fields.next()?;
     let committed_at = fields.next()?;
@@ -157,9 +202,9 @@ fn parse_line(line: &str) -> Option<Listed> {
         return None;
     }
     let (kind, name) = if let Some(name) = reference.strip_prefix("refs/heads/") {
-        (BranchKind::Local, name.to_string())
+        (BranchKind::Local, name)
     } else if let Some(name) = reference.strip_prefix("refs/remotes/") {
-        (BranchKind::Remote, name.to_string())
+        (BranchKind::Remote, name)
     } else {
         return None;
     };
@@ -167,10 +212,10 @@ fn parse_line(line: &str) -> Option<Listed> {
     let upstream_ref =
         (upstream.is_some() && !upstream_ref.is_empty()).then(|| upstream_ref.to_string());
     let branch = BranchRef {
-        name,
-        reference,
+        name: name.to_string(),
+        reference: reference.to_string(),
         kind,
-        commit,
+        commit: commit.to_string(),
         current: head == "*",
         upstream,
         upstream_gone: false,
@@ -188,8 +233,9 @@ fn track(repository: &Repository, listed: Vec<Listed>) -> Vec<BranchRef> {
     let upstreams: Vec<&str> =
         listed.iter().filter_map(|(_, upstream)| upstream.as_deref()).collect();
     let live = live_refs(repository, &upstreams);
-    let budget = repository.within(Instant::now() + TRACK_BUDGET);
-    let mut counted = 0;
+    let budget =
+        repository.within(Instant::now().checked_add(TRACK_BUDGET).unwrap_or_else(Instant::now));
+    let mut counted = 0usize;
     let mut counting = true;
     listed
         .into_iter()
@@ -200,7 +246,7 @@ fn track(repository: &Repository, listed: Vec<Listed>) -> Vec<BranchRef> {
                 return branch;
             }
             if counting && counted < MAX_TRACKED_BRANCHES {
-                counted += 1;
+                counted = counted.saturating_add(1);
                 match ahead_behind(&budget, &branch.reference, &upstream) {
                     Some((ahead, behind)) => {
                         branch.ahead = Some(ahead);
@@ -312,4 +358,42 @@ fn upstream(repository: &Repository) -> Option<BaseCandidate> {
         .to_string();
     repository.commit(&reference)?;
     Some(BaseCandidate { name, reference, reason: BaseReason::Upstream })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_listing_respects_limit_truncation_and_symrefs() {
+        let mut buf = String::new();
+        // Remote HEAD symref should be ignored.
+        buf.push_str(
+            "refs/remotes/origin/HEAD\x00 \x00aaa\x00\x00\x00100\x00refs/remotes/origin/main\n",
+        );
+        buf.push_str(
+            "refs/heads/main\x00*\x00bbb\x00origin/main\x00refs/remotes/origin/main\x00200\x00\n",
+        );
+        buf.push_str("refs/heads/feat\x00 \x00ccc\x00\x00\x00150\x00\n");
+        buf.push_str("refs/tags/v1\x00 \x00ddd\x00\x00\x00120\x00\n");
+        buf.push_str("refs/heads/old\x00 \x00eee\x00\x00\x0050\x00\n");
+
+        let (kept, more) = parse_listing(buf.as_bytes(), false, 2);
+        assert!(more);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].0.name, "main");
+        assert!(kept[0].0.current);
+        assert_eq!(kept[0].1.as_deref(), Some("refs/remotes/origin/main"));
+        assert_eq!(kept[1].0.name, "feat");
+
+        // limit == 0 still reports whether any branch exists.
+        let (none, has_more) = parse_listing(buf.as_bytes(), false, 0);
+        assert!(none.is_empty());
+        assert!(has_more);
+
+        // truncated == true drops the final line even if it looks complete.
+        let (trunc_kept, trunc_more) = parse_listing(buf.as_bytes(), true, 10);
+        assert!(trunc_more);
+        assert_eq!(trunc_kept.len(), 2);
+    }
 }

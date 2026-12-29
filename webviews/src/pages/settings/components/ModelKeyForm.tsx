@@ -52,15 +52,31 @@ export function ModelKeyForm({
     if (
       !apiKey ||
       (await run(
-        {
-          action: "addKey",
-          provider: vertex ? "vertex-express" : provider.id,
-          key: apiKey,
-          verifyAccess: canCheck && !vertex && !verificationFailed,
-          ...(edit
-            ? { replace: edit.id, replaceInstance: edit.credentialInstance ?? undefined }
-            : { servesCloud: cloud, ...(resolvedLabel ? { label: resolvedLabel } : {}) }),
-        },
+        edit
+          ? {
+              action: "addKey",
+              provider: vertex ? "vertex-express" : provider.id,
+              key: apiKey,
+              verifyAccess: canCheck && !vertex && !verificationFailed,
+              replace: edit.id,
+              replaceInstance: edit.credentialInstance ?? undefined,
+            }
+          : resolvedLabel
+            ? {
+                action: "addKey",
+                provider: vertex ? "vertex-express" : provider.id,
+                key: apiKey,
+                verifyAccess: canCheck && !vertex && !verificationFailed,
+                servesCloud: cloud,
+                label: resolvedLabel,
+              }
+            : {
+                action: "addKey",
+                provider: vertex ? "vertex-express" : provider.id,
+                key: apiKey,
+                verifyAccess: canCheck && !vertex && !verificationFailed,
+                servesCloud: cloud,
+              },
         () => setVerificationFailed(true),
       ))
     ) {

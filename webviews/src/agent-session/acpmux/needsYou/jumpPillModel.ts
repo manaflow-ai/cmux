@@ -17,37 +17,98 @@ export function pillAsks(
   sessions: readonly AcpmuxSessionEntry[],
   sessionId: string | undefined,
 ): NeedsYouItem[] {
-  if (!sessionId) return [];
+  if (!sessionId || items.length === 0) return [];
   // The list's shared id map (sessionIndex.ts): the walk reads the starters of the asking chats only.
-  const byId = sessionIndex(sessions);
-  const ours = new Map<string, boolean>([[sessionId, true]]);
-  const isOurs = (id: string): boolean => {
-    const known = ours.get(id);
-    if (known !== undefined) return known;
-    // Walk up the chat's starters; a loop of links (or a chat not listed) is not ours.
-    const seen: string[] = [];
-    let at: string | undefined = id;
-    let found = false;
-    while (at !== undefined && !seen.includes(at)) {
-      const cached = ours.get(at);
-      if (cached !== undefined) {
-        found = cached;
-        break;
-      }
-      seen.push(at);
-      const session = byId.get(at);
-      at = session?.startedBy ?? session?.spawnedBy;
+  let byId: ReturnType<typeof sessionIndex> | undefined;
+  let ours: Map<string, boolean> | undefined;
+  const out: NeedsYouItem[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const id = item.sessionId;
+    if (id === sessionId) {
+      out.push(item);
+      continue;
     }
-    for (const each of seen) ours.set(each, found);
-    return found;
-  };
-  return items.filter((item) => isOurs(item.sessionId));
+    if (!byId) byId = sessionIndex(sessions);
+    let known = ours?.get(id);
+    if (known === undefined) {
+      // Walk up the chat's starters; a loop of links (or a chat not listed) is not ours.
+      const first = byId.get(id);
+      const next = first?.startedBy ?? first?.spawnedBy;
+      if (next === undefined || next === id) {
+        if (!ours) ours = new Map<string, boolean>();
+        ours.set(id, false);
+        known = false;
+      } else if (next === sessionId) {
+        if (!ours) ours = new Map<string, boolean>();
+        ours.set(id, true);
+        known = true;
+      } else {
+        const nextKnown = ours?.get(next);
+        if (nextKnown !== undefined) {
+          ours!.set(id, nextKnown);
+          known = nextKnown;
+        } else {
+          if (!ours) ours = new Map<string, boolean>();
+          const seen: string[] = [id, next];
+          let seenSet: Set<string> | undefined;
+          let at = next;
+          let found = false;
+          while (true) {
+            const session = byId.get(at);
+            const parent = session?.startedBy ?? session?.spawnedBy;
+            if (parent === undefined) break;
+            if (parent === sessionId) {
+              found = true;
+              break;
+            }
+            const cached = ours.get(parent);
+            if (cached !== undefined) {
+              found = cached;
+              break;
+            }
+            if (seenSet) {
+              if (seenSet.has(parent)) break;
+              seenSet.add(parent);
+            } else {
+              if (seen.includes(parent)) break;
+              if (seen.length >= 12) {
+                seenSet = new Set(seen);
+                seenSet.add(parent);
+              }
+            }
+            seen.push(parent);
+            at = parent;
+          }
+          for (let j = 0; j < seen.length; j += 1) ours.set(seen[j]!, found);
+          known = found;
+        }
+      }
+    }
+    if (known) out.push(item);
+  }
+  return out;
 }
 
 /// The order a press visits asks in: this chat's first, then the others, newest first.
 export function pillOrder(items: readonly NeedsYouItem[], sessionId: string | undefined): NeedsYouItem[] {
-  const here = items.filter((item) => item.sessionId === sessionId);
-  return [...here, ...items.filter((item) => item.sessionId !== sessionId)];
+  const len = items.length;
+  if (len === 0) return [];
+  const here: NeedsYouItem[] = [];
+  let away: NeedsYouItem[] | undefined;
+  for (let i = 0; i < len; i += 1) {
+    const item = items[i]!;
+    if (item.sessionId === sessionId) {
+      here.push(item);
+    } else {
+      if (!away) away = [];
+      away.push(item);
+    }
+  }
+  if (!away) return here;
+  if (here.length === 0) return away;
+  for (let i = 0; i < away.length; i += 1) here.push(away[i]!);
+  return here;
 }
 
 /// The next ask a press goes to: with `behind`, the press already jumped to this chat's own ask, so
@@ -58,10 +119,22 @@ export function nextAsk(
   behind: boolean,
   last: string | undefined,
 ): NeedsYouItem | undefined {
-  const order = pillOrder(items, sessionId);
-  if (behind && order[0]?.sessionId === sessionId) return undefined;
-  const away = order.filter((item) => item.sessionId !== sessionId);
-  if (away.length === 0) return undefined;
-  const at = away.findIndex((item) => item.id === last);
-  return away[(at + 1) % away.length];
+  let firstAway: NeedsYouItem | undefined;
+  let sawLast = false;
+  let afterLast: NeedsYouItem | undefined;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.sessionId === sessionId) {
+      if (behind) return undefined;
+      continue;
+    }
+    if (firstAway === undefined) firstAway = item;
+    if (sawLast) {
+      if (afterLast === undefined) afterLast = item;
+      if (!behind) break;
+    } else if (item.id === last) {
+      sawLast = true;
+    }
+  }
+  return afterLast ?? firstAway;
 }

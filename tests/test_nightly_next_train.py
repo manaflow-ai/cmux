@@ -442,8 +442,119 @@ class Verdicts(unittest.TestCase):
     def test_verdict_binds_to_the_attempt_that_measured_the_artifact(self) -> None:
         jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1},
                 {"name": f"verdict pass {self.BUILD}", "status": "in_progress", "run_attempt": 2}]
-        doc = train.checked_verdict(self.api(jobs=jobs), REPO, self.BUILD, "pass", "555")
+        with unittest.mock.patch.object(train, "download_canary_report") as download:
+            doc = train.checked_verdict(self.api(jobs=jobs), REPO, self.BUILD, "pass", "555")
+        download.assert_not_called()
         self.assertEqual(doc["canaryAttempt"], 1)
+
+    def no_source_run(self, status=404, **kwargs):
+        api = self.api(**kwargs)
+
+        def call(path):
+            if path.endswith("/runs/39473493290"):
+                raise train.TrainError(f"HTTP {status}")
+            return api(path)
+
+        return call
+
+    def test_a_pass_can_use_the_verified_bundle_source_when_the_source_run_is_absent(self) -> None:
+        jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1},
+                {"name": f"verdict pass {self.BUILD}", "status": "in_progress", "run_attempt": 2}]
+        run_url = f"https://github.com/{REPO}/actions/runs/555"
+        report = {"build": self.BUILD, "canaryRun": run_url, "canaryAttempt": 1, "source_commit": self.COMMIT}
+
+        def download(cmd, **kwargs):
+            self.assertEqual(cmd[:-1], ["gh", "run", "download", "555", "--repo", REPO, "--name",
+                                       f"canary-latency-{self.BUILD}-1", "--dir"])
+            (Path(cmd[-1]) / "canary-latency.json").write_text(json.dumps(report))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with unittest.mock.patch.object(train.subprocess, "run", side_effect=download):
+            doc = train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555", now=lambda: "T")
+        self.assertEqual(doc, {"schema": 1, "build": self.BUILD, "verdict": "pass", "commit": self.COMMIT,
+                               "canaryRun": run_url, "canaryAttempt": 1, "checkedAt": "T"})
+
+        wrong_values = {"build": "999", "canaryRun": run_url + "1", "canaryAttempt": 2, "source_commit": "a" * 7}
+        for field, wrong in wrong_values.items():
+            for update in ({field: wrong}, {field: None}):
+                with self.subTest(update=update), unittest.mock.patch.object(train, "download_canary_report",
+                                                                             return_value={**report, **update}):
+                    with self.assertRaisesRegex(train.TrainError, "source report does not match"):
+                        train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555")
+
+    FEED_XML = ("<rss><channel><item><sparkle:version>{build}</sparkle:version>"
+                "<cmux:sourceCommit xmlns:cmux=\"https://cmux.com/xml-namespaces/cmux\">{commit}</cmux:sourceCommit>"
+                "</item><item><sparkle:version>1</sparkle:version></item></channel></rss>")
+
+    def test_a_fail_takes_its_source_from_the_feed_when_the_source_run_is_absent(self) -> None:
+        # Builds 4848082834801 to 4848082837201 (2026-12-10) were published with no nightly-next run here, so
+        # every fail verdict's write ended "has no nightly-next run ..., so no commit" (run 48614569355).
+        feed = self.FEED_XML.format(build=self.BUILD, commit=self.COMMIT).encode()
+        asked = []
+
+        def fetch(url):
+            asked.append(url)
+            return feed
+
+        run_url = f"https://github.com/{REPO}/actions/runs/555"
+        with unittest.mock.patch.object(train, "download_canary_report") as download:
+            doc = train.checked_verdict(self.no_source_run(), REPO, self.BUILD, "fail", "555", now=lambda: "T", fetch=fetch)
+        download.assert_not_called()
+        self.assertEqual(asked, [train.FEED])
+        self.assertEqual(doc, {"schema": 1, "build": self.BUILD, "verdict": "fail", "commit": self.COMMIT,
+                               "canaryRun": run_url, "checkedAt": "T"})
+
+        for body in (None, b"<rss></rss>", self.FEED_XML.format(build="1" + self.BUILD, commit=self.COMMIT).encode(),
+                     self.FEED_XML.format(build=self.BUILD, commit="a" * 7).encode()):
+            with self.subTest(body=body), self.assertRaisesRegex(train.TrainError, "has no nightly-next run"):
+                train.checked_verdict(self.no_source_run(), REPO, self.BUILD, "fail", "555", fetch=lambda url, b=body: b)
+
+    def test_a_pass_never_takes_its_source_from_the_feed(self) -> None:
+        feed = self.FEED_XML.format(build=self.BUILD, commit=self.COMMIT).encode()
+        jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1}]
+        with self.assertRaisesRegex(train.TrainError, "recorded no pass"):
+            train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555", fetch=lambda url: feed)
+
+    def test_a_missing_source_run_requires_an_authenticated_pass_and_attempt(self) -> None:
+        producer = {"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1}
+        passing = {"name": f"verdict pass {self.BUILD}", "status": "in_progress"}
+        with unittest.mock.patch.object(train, "download_canary_report") as download:
+            for kwargs, verdict, message in (
+                ({"jobs": [producer]}, "pass", "recorded no pass"),
+                ({"jobs": [{**producer, "run_attempt": None}, passing]}, "pass", "no producer attempt"),
+                ({"jobs": [producer, passing], "status": 500}, "fail", "HTTP 500"),
+                ({"jobs": [producer, passing], "status": 403}, "pass", "HTTP 403"),
+            ):
+                with self.subTest(message=message), self.assertRaisesRegex(train.TrainError, message):
+                    train.checked_verdict(self.no_source_run(**kwargs), REPO, self.BUILD, verdict, "555",
+                                          fetch=lambda url: None)
+            download.assert_not_called()
+
+    PUBLICATION_FEED = (b'<rss><cmux:publicationHistory schemaVersion="1"><cmux:publication build="3947349329001" '
+                b'sourceCommit="' + b"b" * 40 + b'" pubDate="x"/></cmux:publicationHistory></rss>')
+
+    def test_a_fail_for_a_build_whose_run_is_gone_takes_the_feeds_published_commit(self) -> None:
+        doc = train.checked_verdict(self.no_source_run(jobs=[]), REPO, self.BUILD, "fail", "555",
+                                    fetch=lambda url: self.PUBLICATION_FEED)
+        self.assertEqual(doc["commit"], "b" * 40)
+
+    def test_a_run_on_another_branch_still_refuses_when_the_feed_names_no_commit(self) -> None:
+        # main reads the feed first (it may name the published commit); a feed that names none still refuses
+        with self.assertRaises(train.TrainError) as raised:
+            train.checked_verdict(self.api(head_branch="main"), REPO, self.BUILD, "fail", "555",
+                                  fetch=lambda url: b"<rss/>")
+        self.assertNotIsInstance(raised.exception, train.MissingBuildRun)
+
+    def test_a_build_nothing_names_is_terminal_and_the_cli_writes_nothing(self) -> None:
+        with self.assertRaisesRegex(train.MissingBuildRun, "has no nightly-next run"):
+            train.checked_verdict(self.no_source_run(jobs=[]), REPO, self.BUILD, "fail", "555", fetch=lambda url: b"<rss/>")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "verdict.json")
+            with unittest.mock.patch.object(train, "checked_verdict", side_effect=train.MissingBuildRun("gone")):
+                code = train.main(["verdict-check", "--repo", REPO, "--build", self.BUILD, "--verdict", "fail",
+                                   "--canary-run", "555", "--out", out])
+            self.assertEqual(code, 0)
+            self.assertFalse(os.path.exists(out))
 
     def test_a_pass_needs_the_canary_job_green(self) -> None:
         with self.assertRaises(train.TrainError):
@@ -657,7 +768,7 @@ class CarGuardBounds(unittest.TestCase):
             out, warnings = drive.run_car_guards([train.Car(id="pr-1", kind="pr", commits=["a" * 40], pr=1)], command)
         self.assertEqual((out, warnings), ([], []))
         jobs, deadline = (tmp / "env.txt").read_text().split()
-        self.assertEqual(int(jobs), max(2, (os.cpu_count() or 4) // drive.GUARD_CARS))
+        self.assertEqual(int(jobs), max(2, drive.usable_cpus() // drive.GUARD_CARS))
         self.assertLess(float(deadline), drive.GUARD_TIMEOUT_S)
 
     def test_a_guard_past_the_bound_is_stopped_with_its_children(self):
@@ -673,6 +784,99 @@ class CarGuardBounds(unittest.TestCase):
         if alive:
             os.kill(pid, 9)  # the sleeper this test started
         self.assertFalse(alive, "the guard's child outlived its bound")
+
+    def test_batch_git_helpers_and_parallel_verdicts_and_notes_restore(self):
+        import hashlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        import zipfile  # noqa: PLC0415
+
+        repo = Repo()
+        self.addCleanup(repo.close)
+        base = repo.commit("base", {"a.txt": "0"})
+        c1 = repo.commit("feat: one (#1)", {"a.txt": "1", "b.txt": "1"})
+        c2 = repo.commit("feat: two (#2)", {"c.txt": "2"})
+        repo.git("commit", "-q", "--allow-empty", "-m", "empty (#3)")
+        c3 = repo.git("rev-parse", "HEAD")
+
+        commits, metas = train._batch_first_parent_metas(base, c3)
+        self.assertEqual(commits, [c1, c2, c3])
+        for sha in commits:
+            self.assertEqual(metas[sha], train.commit_meta(sha))
+
+        batched_files = train._batch_changed_files(commits)
+        for sha in commits:
+            self.assertEqual(batched_files[sha], train.changed_files(sha))
+
+        # passing_verdict fetches builds in parallel chunks while returning the newest pass
+        v_barrier = threading.Barrier(3, timeout=5)
+        def _fetch_v(url: str) -> bytes | None:
+            v_barrier.wait()
+            if url.endswith("/200.json"):
+                return json.dumps({"build": "200", "verdict": "pass", "commit": c2}).encode()
+            if url.endswith("/100.json"):
+                return json.dumps({"build": "100", "verdict": "pass", "commit": c1}).encode()
+            return None
+        doc = train.passing_verdict(["300", "200", "100"], _fetch_v, "https://x/v")
+        self.assertEqual(doc["build"], "200")
+
+        # nightly-notes-restore verified_artifact_pair runs all 6 metadata calls and 2 downloads concurrently
+        notes_restore = load("nightly_notes_restore_test", "nightly-notes-restore.py")
+        sha = "a" * 40
+        src_rec = json.dumps({
+            "source_run": "10", "source_attempt": "1", "source_sha": sha,
+            "publish_build": "1001", "publish_build_sha": sha, "track": "nightly-next",
+            "publish_result": "success", "publish_refused": "false", "no_publish": "false",
+        }).encode()
+        buf_rec = io.BytesIO()
+        with zipfile.ZipFile(buf_rec, "w") as zf:
+            zf.writestr("rec.json", src_rec)
+        rec_zip = buf_rec.getvalue()
+        buf_notes = io.BytesIO()
+        with zipfile.ZipFile(buf_notes, "w") as zf:
+            zf.writestr("1001.json", b'{"build":"1001"}')
+            zf.writestr("1001.json.sig", b"sig")
+        notes_zip = buf_notes.getvalue()
+        rec_sha = hashlib.sha256(rec_zip).hexdigest()
+        notes_sha = hashlib.sha256(notes_zip).hexdigest()
+        prov = {
+            "source_run": "10", "source_attempt": "1", "source_sha": sha, "build": "1001",
+            "artifact_run": "20", "artifact_attempt": "1", "artifact_id": "200",
+            "artifact_sha256": notes_sha, "artifact_name": "notes",
+            "source_record_artifact_id": "100", "source_record_artifact_sha256": rec_sha,
+            "source_record_artifact_name": "rec",
+        }
+        meta_barrier = threading.Barrier(6, timeout=5)
+        dl_barrier = threading.Barrier(2, timeout=5)
+        def _fake_gh_json(path: str) -> dict:
+            meta_barrier.wait()
+            if path.endswith("/runs/10/attempts/1"):
+                return {"path": notes_restore.RELEASE_WORKFLOW, "head_branch": notes_restore.RELEASE_BRANCH,
+                        "head_sha": sha, "run_attempt": 1, "event": "push", "status": "completed",
+                        "repository": {"full_name": "manaflow-ai/cmux"}, "head_repository": {"full_name": "manaflow-ai/cmux"}}
+            if path.endswith("/runs/10/attempts/1/jobs?per_page=100"):
+                return {"jobs": [{"name": "nightly-next-one-publish", "conclusion": "success"}]}
+            if path.endswith("/artifacts/100"):
+                return {"id": 100, "name": "rec", "expired": False, "digest": f"sha256:{rec_sha}",
+                        "workflow_run": {"id": 10, "head_sha": sha}}
+            if path.endswith("/runs/20/attempts/1"):
+                return {"path": notes_restore.RELEASE_WORKFLOW, "head_branch": notes_restore.RELEASE_BRANCH,
+                        "head_sha": sha, "run_attempt": 1, "event": "workflow_dispatch", "status": "completed",
+                        "repository": {"full_name": "manaflow-ai/cmux"}, "head_repository": {"full_name": "manaflow-ai/cmux"}}
+            if path.endswith("/runs/20/attempts/1/jobs?per_page=100"):
+                return {"jobs": [{"name": "sign-release-notes", "conclusion": "success"}]}
+            if path.endswith("/artifacts/200"):
+                return {"id": 200, "name": "notes", "expired": False, "digest": f"sha256:{notes_sha}",
+                        "workflow_run": {"id": 20, "head_sha": sha}}
+            raise AssertionError(path)
+        def _fake_dl(repo_name: str, art_id: str, exp: str) -> bytes:
+            dl_barrier.wait()
+            return rec_zip if art_id == "100" else notes_zip
+        with unittest.mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "manaflow-ai/cmux"}), \
+             unittest.mock.patch.object(notes_restore, "_gh_json", side_effect=_fake_gh_json), \
+             unittest.mock.patch.object(notes_restore, "_download_artifact", side_effect=_fake_dl):
+            got_notes, got_sig = notes_restore.verified_artifact_pair(prov)
+        self.assertEqual((got_notes, got_sig), (b'{"build":"1001"}', b"sig"))
 
 
 if __name__ == "__main__":

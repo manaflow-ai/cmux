@@ -20,7 +20,6 @@
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -214,7 +213,7 @@ impl Family {
         h.update(b"\n");
         h.update(self.canonical.as_bytes());
         h.update(b"\n");
-        let mut files = 0;
+        let mut files = 0usize;
         let mut segs: Vec<&str> = Vec::new();
         for (mode, blob, path) in rows {
             if self.wants_with_buf(path, &mut segs) {
@@ -224,7 +223,7 @@ impl Family {
                 h.update(b" ");
                 h.update(path.as_bytes());
                 h.update(b"\n");
-                files += 1;
+                files = files.saturating_add(1);
             }
         }
         if files == 0 {
@@ -359,27 +358,27 @@ fn glob_name(pat: &[u8], name: &[u8]) -> bool {
         match pat.get(pi) {
             Some(&b'*') => {
                 star_pi = Some(pi);
-                pi += 1;
+                pi = pi.saturating_add(1);
                 star_ni = ni;
             }
             Some(&b'?') => {
-                pi += 1;
-                ni += 1;
+                pi = pi.saturating_add(1);
+                ni = ni.saturating_add(1);
             }
             Some(&pc) if name.get(ni) == Some(&pc) => {
-                pi += 1;
-                ni += 1;
+                pi = pi.saturating_add(1);
+                ni = ni.saturating_add(1);
             }
             _ => {
                 let Some(sp) = star_pi else { return false };
-                star_ni += 1;
+                star_ni = star_ni.saturating_add(1);
                 ni = star_ni;
-                pi = sp + 1;
+                pi = sp.saturating_add(1);
             }
         }
     }
     while pat.get(pi) == Some(&b'*') {
-        pi += 1;
+        pi = pi.saturating_add(1);
     }
     pi == pat.len()
 }
@@ -387,20 +386,65 @@ fn glob_name(pat: &[u8], name: &[u8]) -> bool {
 /// JSON with object keys sorted at every depth and no whitespace, so the key does not depend on how the
 /// inputs file is formatted or on serde_json's map order.
 pub fn canonical_json(v: &Value) -> String {
-    match v {
-        Value::Object(m) => {
-            let sorted: BTreeMap<&String, &Value> = m.iter().collect();
-            let body: Vec<String> = sorted
-                .into_iter()
-                .map(|(k, v)| format!("{}:{}", Value::String(k.clone()), canonical_json(v)))
-                .collect();
-            format!("{{{}}}", body.join(","))
+    fn write_canonical(v: &Value, out: &mut Vec<u8>) {
+        match v {
+            Value::Object(m) => {
+                out.push(b'{');
+                let mut already_sorted = true;
+                if m.len() > 1 {
+                    let mut prev: Option<&str> = None;
+                    for k in m.keys() {
+                        if let Some(p) = prev
+                            && p > k.as_str()
+                        {
+                            already_sorted = false;
+                            break;
+                        }
+                        prev = Some(k.as_str());
+                    }
+                }
+                if already_sorted {
+                    for (idx, (k, val)) in m.iter().enumerate() {
+                        if idx > 0 {
+                            out.push(b',');
+                        }
+                        let _ = serde_json::to_writer(&mut *out, k);
+                        out.push(b':');
+                        write_canonical(val, out);
+                    }
+                } else {
+                    let mut entries: Vec<(&str, &Value)> =
+                        m.iter().map(|(k, val)| (k.as_str(), val)).collect();
+                    entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+                    for (idx, (k, val)) in entries.into_iter().enumerate() {
+                        if idx > 0 {
+                            out.push(b',');
+                        }
+                        let _ = serde_json::to_writer(&mut *out, k);
+                        out.push(b':');
+                        write_canonical(val, out);
+                    }
+                }
+                out.push(b'}');
+            }
+            Value::Array(a) => {
+                out.push(b'[');
+                for (idx, item) in a.iter().enumerate() {
+                    if idx > 0 {
+                        out.push(b',');
+                    }
+                    write_canonical(item, out);
+                }
+                out.push(b']');
+            }
+            other => {
+                let _ = serde_json::to_writer(&mut *out, other);
+            }
         }
-        Value::Array(a) => {
-            format!("[{}]", a.iter().map(canonical_json).collect::<Vec<_>>().join(","))
-        }
-        other => other.to_string(),
     }
+    let mut out = Vec::with_capacity(128);
+    write_canonical(v, &mut out);
+    String::from_utf8(out).unwrap_or_default()
 }
 
 #[cfg(test)]

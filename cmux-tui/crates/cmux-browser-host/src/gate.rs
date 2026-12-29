@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod fetch;
+pub(crate) mod fetch;
 mod guards;
 #[cfg(unix)]
 mod history;

@@ -8,10 +8,10 @@ pub(super) fn draw_status(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     fill(buf, area, c.status());
     let mut x = area.x;
     fn put_at(buf: &mut Buffer, area: Rect, x: &mut u16, text: &str, style: Style) {
-        let w = (text.width() as u16).min((area.x + area.width).saturating_sub(*x));
+        let w = sat_u16(text.width()).min(area.right().saturating_sub(*x));
         if w > 0 {
             buf.set_stringn(*x, area.y, text, w as usize, style);
-            *x += w;
+            *x = x.saturating_add(w);
         }
     }
     // Host chips: local first, then every peer, then [+ host]. Click filters.
@@ -28,7 +28,9 @@ pub(super) fn draw_status(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         let start = x;
         let hovered = app
             .hover
-            .map(|(hx, hy)| hy == area.y && hx >= start && hx < start + text.width() as u16)
+            .map(|(hx, hy)| {
+                hy == area.y && hx >= start && hx < start.saturating_add(sat_u16(text.width()))
+            })
             .unwrap_or(false);
         let style = if active {
             c.status_active()
@@ -41,7 +43,7 @@ pub(super) fn draw_status(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         put_at(buf, area, &mut x, " ", style);
         put_at(buf, area, &mut x, dot, dot_style);
         put_at(buf, area, &mut x, &format!(" {label} "), style);
-        chips.push((Rect { x: start, y: area.y, width: x - start, height: 1 }, key));
+        chips.push((Rect { x: start, y: area.y, width: x.saturating_sub(start), height: 1 }, key));
     }
     put_at(buf, area, &mut x, "│ ", c.status_dim());
     let is_error = app.status.starts_with("error: ");
@@ -50,13 +52,11 @@ pub(super) fn draw_status(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     put_at(buf, area, &mut x, &app.status, status_style);
     if is_error {
         let label = " [copy] ";
-        let lw = label.width() as u16;
-        if x + lw < area.x + area.width {
+        let lw = sat_u16(label.width());
+        if x.saturating_add(lw) < area.right() {
             let r = Rect { x, y: area.y, width: lw, height: 1 };
-            let hovered = app
-                .hover
-                .map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.x + r.width)
-                .unwrap_or(false);
+            let hovered =
+                app.hover.map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.right()).unwrap_or(false);
             put_at(
                 buf,
                 area,
@@ -73,16 +73,14 @@ pub(super) fn draw_status(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     }
     // Right side: a click opens the web dashboard (the URL carries a token,
     // so it is not printed).
-    let mut right_x = area.x + area.width;
+    let mut right_x = area.right();
     if app.web_url.is_some() {
         let right = " web dashboard ↗ ";
-        let rw = right.width() as u16;
-        if x + rw < right_x {
-            let r = Rect { x: right_x - rw, y: area.y, width: rw, height: 1 };
-            let hovered = app
-                .hover
-                .map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.x + r.width)
-                .unwrap_or(false);
+        let rw = sat_u16(right.width());
+        if x.saturating_add(rw) < right_x {
+            let r = Rect { x: right_x.saturating_sub(rw), y: area.y, width: rw, height: 1 };
+            let hovered =
+                app.hover.map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.right()).unwrap_or(false);
             buf.set_stringn(
                 r.x,
                 r.y,
@@ -100,13 +98,11 @@ pub(super) fn draw_status(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     }
     {
         let keys = format!(" ? keys · {} commands ", app.palette_prefix);
-        let kw = keys.width() as u16;
-        if x + kw < right_x {
-            let r = Rect { x: right_x - kw, y: area.y, width: kw, height: 1 };
-            let hovered = app
-                .hover
-                .map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.x + r.width)
-                .unwrap_or(false);
+        let kw = sat_u16(keys.width());
+        if x.saturating_add(kw) < right_x {
+            let r = Rect { x: right_x.saturating_sub(kw), y: area.y, width: kw, height: 1 };
+            let hovered =
+                app.hover.map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.right()).unwrap_or(false);
             buf.set_stringn(
                 r.x,
                 r.y,

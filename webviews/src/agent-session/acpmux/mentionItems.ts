@@ -210,10 +210,17 @@ export function canBeGuest(entry: AcpmuxSnapshot["catalog"][number]): boolean {
   );
 }
 
+function prefixIndexes(length: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < length; i += 1) out.push(i);
+  return out;
+}
+
 function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], query: string): MentionItem[] {
   const lower = query.toLowerCase();
-  const ranked: { entry: AcpmuxSnapshot["catalog"][number]; score: number; indexes: number[]; label: string }[] = [];
-  for (const entry of catalog) {
+  const ranked: { entry: AcpmuxSnapshot["catalog"][number]; score: number; named: boolean; label: string }[] = [];
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
     const idLower = entry.id.toLowerCase();
     if (!canBeGuest(entry) || TOOL_IDS.has(idLower)) continue;
     const label = entry.name?.trim() || entry.id;
@@ -221,19 +228,28 @@ function harnessItems(catalog: readonly AcpmuxSnapshot["catalog"][number][], que
     const named = query ? label.toLowerCase().startsWith(lower) : true;
     const idStarts = query ? idLower.startsWith(lower) : false;
     if (query && !named && !idStarts) continue;
-    const indexes = query && named ? Array.from({ length: query.length }, (_, index) => index) : [];
     const score = query ? (idStarts ? 2 : 1) : 0;
-    ranked.push({ entry, score, indexes, label });
+    ranked.push({ entry, score, named, label });
   }
-  const collator = intl.Collator();
-  ranked.sort((a, b) => b.score - a.score || collator.compare(a.entry.id, b.entry.id));
-  return ranked.slice(0, 8).map(({ entry, indexes, label }) => ({
-    kind: "harness",
-    key: `harness:${entry.id}`,
-    harnessId: entry.id,
-    family: entry.family,
-    name: textRuns(label, indexes),
-  }));
+  if (ranked.length === 0) return [];
+  if (ranked.length > 1) {
+    const collator = intl.Collator();
+    ranked.sort((a, b) => b.score - a.score || collator.compare(a.entry.id, b.entry.id));
+  }
+  const limit = Math.min(8, ranked.length);
+  const sharedPrefix = query ? prefixIndexes(query.length) : undefined;
+  const out: MentionItem[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const { entry, named, label } = ranked[i]!;
+    out.push({
+      kind: "harness",
+      key: `harness:${entry.id}`,
+      harnessId: entry.id,
+      family: entry.family,
+      name: textRuns(label, sharedPrefix && named ? sharedPrefix : undefined),
+    });
+  }
+  return out;
 }
 
 /// The installed harness a send asks as a read-only guest, and the question it asks: the first
@@ -244,6 +260,10 @@ const CODE_SPAN_RE = /(```|~~~)[\s\S]*?(?:\1|$)|`[^`\n]*`/g;
 const NON_NEWLINE_RE = /[^\n]/g;
 const AT_MENTION_RE = /(^|\s)@([A-Za-z0-9_.:/-]+)(?=\s|$)/g;
 const PATH_CHAR_RE = /[./]/;
+const EXTENSION_WS_RE = /\s+/g;
+const EXTENSION_INLINE_ESCAPE_RE = /[\\`*_[\]~<&]/g;
+const EXTENSION_BLOCK_ESCAPE_RE = /^(#{1,6}|[>+-])(?= )/;
+const EXTENSION_LIST_ESCAPE_RE = /^(\d+)([.)])(?= )/;
 
 function pathBasenameEquals(path: string, lowerTarget: string): boolean {
   const end = path.endsWith("/") ? path.length - 1 : path.length;
@@ -317,12 +337,20 @@ function folderItems(files: readonly FileMatch[], query: string): MentionItem[] 
       if (score !== null) ranked.push({ path, score, order: ranked.length });
     }
   }
-  ranked.sort((a, b) => b.score - a.score || a.order - b.order);
-  return ranked.slice(0, MENTION_FOLDERS).map(({ path }) => {
+  if (ranked.length === 0) return [];
+  if (ranked.length > 1) ranked.sort((a, b) => b.score - a.score || a.order - b.order);
+  const limit = Math.min(MENTION_FOLDERS, ranked.length);
+  const out: MentionItem[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const path = ranked[i]!.path;
     const slash = path.lastIndexOf("/");
-    const indexes = fuzzyIndices(query, path.slice(slash + 1))!.map((index) => index + slash + 1);
-    return { kind: "folder", key: `folder:${path}`, path, ...matchRuns(path, indexes) };
-  });
+    const rawIndexes = fuzzyIndices(query, path.slice(slash + 1))!;
+    const indexes: number[] = [];
+    const shift = slash + 1;
+    for (let j = 0; j < rawIndexes.length; j += 1) indexes.push(rawIndexes[j]! + shift);
+    out.push({ kind: "folder", key: `folder:${path}`, path, ...matchRuns(path, indexes) });
+  }
+  return out;
 }
 
 /// Whether a typed `@word` lists files (Lucas 2026-11-21, as Codex's @ lists them "only once you get very
@@ -331,18 +359,26 @@ function folderItems(files: readonly FileMatch[], query: string): MentionItem[] 
 export const MENTION_FILE_LETTERS = 4;
 export function mentionWantsFiles(query: string): boolean {
   const text = query.trim();
-  return /[./]/.test(text) || text.length >= MENTION_FILE_LETTERS;
+  return text.length >= MENTION_FILE_LETTERS || PATH_CHAR_RE.test(text);
 }
 
 /// Rows for the extension items the daemon matched (in its order), their label's matched letters bold.
 function extensionItems(mentions: readonly ExtensionMention[], query: string): MentionItem[] {
-  const word = query.includes(":") ? query.slice(query.indexOf(":") + 1) : query;
-  return mentions.slice(0, MENTION_EXTENSION_ITEMS).map((mention) => ({
-    kind: "extension",
-    key: `extension:${mention.app}:${mention.prefix}:${mention.id}`,
-    mention,
-    name: textRuns(mention.label, (word && fuzzyIndices(word, mention.label)) || []),
-  }));
+  if (mentions.length === 0) return [];
+  const colon = query.indexOf(":");
+  const word = colon >= 0 ? query.slice(colon + 1) : query;
+  const limit = Math.min(MENTION_EXTENSION_ITEMS, mentions.length);
+  const out: MentionItem[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const mention = mentions[i]!;
+    out.push({
+      kind: "extension",
+      key: `extension:${mention.app}:${mention.prefix}:${mention.id}`,
+      mention,
+      name: textRuns(mention.label, word ? fuzzyIndices(word, mention.label) : undefined),
+    });
+  }
+  return out;
 }
 
 /// The picker's rows for `query`: the plugins and harnesses, then extension items, then folders, then
@@ -370,12 +406,22 @@ export function mentionItems({
   const wantsFiles = mentionWantsFiles(text);
   const harnessRows = text ? harnessItems(harnesses, text) : [];
   // The built-in tools show for a bare @ too (CMUX-682: always offered, set up or not).
-  const toolRows = toolMentionsFor(text).map((tool): MentionItem => {
+  const lowerText = text ? text.toLowerCase() : "";
+  const toolPrefix = text ? prefixIndexes(text.length) : undefined;
+  const matchedTools = toolMentionsFor(text);
+  const toolRows: MentionItem[] = [];
+  for (let i = 0; i < matchedTools.length; i += 1) {
+    const tool = matchedTools[i]!;
     const label = toolName(tool);
-    const named = text && label.toLowerCase().startsWith(text.toLowerCase());
-    const indexes = named ? Array.from({ length: text.length }, (_, index) => index) : [];
-    return { kind: "tool", key: `tool:${tool.id}`, toolId: tool.id, icon: tool.icon, name: textRuns(label, indexes) };
-  });
+    const named = lowerText.length > 0 && label.toLowerCase().startsWith(lowerText);
+    toolRows.push({
+      kind: "tool",
+      key: `tool:${tool.id}`,
+      toolId: tool.id,
+      icon: tool.icon,
+      name: textRuns(label, named ? toolPrefix : undefined),
+    });
+  }
   const known = new Set<string>();
   for (let i = 0; i < files.length; i += 1) known.add(files[i]!.path);
   const recentFiles: FileMatch[] = [];
@@ -425,7 +471,6 @@ export function mentionItems({
   const paths: MentionItem[] = [];
   if (!wantsFiles) {
     if (text) {
-      const lowerText = text.toLowerCase();
       for (let i = 0; i < searchedFolders.length; i += 1) {
         const item = searchedFolders[i]!;
         if (item.kind === "folder" && pathBasenameEquals(item.path, lowerText)) paths.push(item);
@@ -498,13 +543,13 @@ export function mentionInsert(item: MentionItem): { markdown: string; shown: str
   if (item.kind === "tool") return mentionText(item.toolId);
   // An extension's item writes its own text (a PR's link and title, a ticket), not an `@` path.
   if (item.kind === "extension") {
-    const shown = `${item.mention.insert.replace(/\s+/g, " ").trim()} `;
+    const shown = `${item.mention.insert.replace(EXTENSION_WS_RE, " ").trim()} `;
     // Inline marks are escaped as a chat's are; a start that reads as a block (`> `, `- `, `1. `,
     // `# `, `+ `) is escaped too, since the pick can sit at the start of a line.
     const markdown = shown
-      .replace(/[\\`*_[\]~<&]/g, "\\$&")
-      .replace(/^(#{1,6}|[>+-])(?= )/, "\\$1")
-      .replace(/^(\d+)([.)])(?= )/, "$1\\$2");
+      .replace(EXTENSION_INLINE_ESCAPE_RE, "\\$&")
+      .replace(EXTENSION_BLOCK_ESCAPE_RE, "\\$1")
+      .replace(EXTENSION_LIST_ESCAPE_RE, "$1\\$2");
     return { markdown, shown };
   }
   const path = mentionPath(item.path);

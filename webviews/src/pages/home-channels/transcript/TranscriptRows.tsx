@@ -151,27 +151,47 @@ function BubbleRow({
       separatorBefore: items.length > 0,
       onSelect: () => actions.onCopy?.(text),
     });
-  if (committed && actions.onReact)
-    TAPBACKS.forEach((entry, index) => {
-      const mine = row.reactions.some((reaction) => reaction.author === me && reaction.tapback === entry.tapback);
+  let myTapbacks: Set<string> | null = null;
+  let uniqueReactions: Map<string, boolean> | null = null;
+  if (row.reactions.length > 0) {
+    uniqueReactions = new Map<string, boolean>();
+    for (let i = 0; i < row.reactions.length; i += 1) {
+      const reaction = row.reactions[i]!;
+      const isMine = reaction.author === me;
+      if (isMine && reaction.tapback) {
+        if (myTapbacks === null) myTapbacks = new Set<string>();
+        myTapbacks.add(reaction.tapback);
+      }
+      const prev = uniqueReactions.get(reaction.value);
+      if (prev === undefined || (isMine && !prev)) uniqueReactions.set(reaction.value, isMine);
+    }
+  }
+  if (committed && actions.onReact) {
+    for (let index = 0; index < TAPBACKS.length; index += 1) {
+      const entry = TAPBACKS[index]!;
       items.push({
         id: `tapback.${entry.tapback}`,
         label: `${entry.value}  ${t(`tapback.${entry.tapback}`)}`,
-        checked: mine,
+        checked: myTapbacks !== null && myTapbacks.has(entry.tapback),
         separatorBefore: index === 0 && items.length > 0,
         onSelect: () => actions.onReact?.(message, row.partIndex, entry.value, entry.tapback),
       });
-    });
-  const reactions = row.reactions.length > 0 && (
-    <span className={`mt-tapbacks ${outgoing ? "out" : "in"}`} aria-label={t("menu.tapback")}>
-      {[...new Set(row.reactions.map((reaction) => reaction.value))].map((value) => (
-        <span
-          key={value}
-          className={`mt-tapback${row.reactions.some((r) => r.value === value && r.author === me) ? " mine" : ""}`}
-        >
+    }
+  }
+  let reactionNodes: ReactNode[] | null = null;
+  if (uniqueReactions !== null) {
+    reactionNodes = [];
+    for (const [value, isMine] of uniqueReactions) {
+      reactionNodes.push(
+        <span key={value} className={`mt-tapback${isMine ? " mine" : ""}`}>
           {value}
-        </span>
-      ))}
+        </span>,
+      );
+    }
+  }
+  const reactions = reactionNodes !== null && (
+    <span className={`mt-tapbacks ${outgoing ? "out" : "in"}`} aria-label={t("menu.tapback")}>
+      {reactionNodes}
     </span>
   );
   const body: ReactNode = media ? (

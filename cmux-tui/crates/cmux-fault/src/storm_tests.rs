@@ -207,3 +207,25 @@ async fn a_paused_storm_ticks_a_day_in_moments_and_its_seed_replays_it() {
     let (other, _) = day_storm(8).await;
     assert_ne!(first.fingerprint, other.fingerprint, "two seeds made one storm");
 }
+
+#[test]
+fn duress_line_and_delay_fingerprint_match_formatting() {
+    let mut flips = std::collections::BTreeMap::new();
+    flips.insert("clock", 3);
+    flips.insert("net", 12);
+    let report = super::Report {
+        ticks: 100,
+        flips,
+        wall: Duration::from_millis(45),
+        worst_step: Duration::from_millis(2),
+        fingerprint: 0,
+    };
+    assert_eq!(
+        report.duress_line(" leading  spaces "),
+        "DURESS storm -leading--spaces- ticks=100 flips=15 clock=3 net=12 wall_ms=45 worst_step_ms=2"
+    );
+    for ms in 1..=50u64 {
+        let p = crate::proxy::Partition::Delay(Duration::from_millis(ms));
+        assert_eq!(format!("{p:?}"), format!("Delay({ms}ms)"));
+    }
+}

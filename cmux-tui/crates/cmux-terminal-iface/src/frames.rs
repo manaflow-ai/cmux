@@ -12,6 +12,7 @@ pub const MIN_WINDOW_BYTES: u32 = 64 * 1024;
 pub const MAX_WINDOW_BYTES: u32 = 1024 * 1024;
 
 /// `window_bytes` is within 64 KiB to 1 MiB.
+#[inline]
 pub fn check_window(window_bytes: u32) -> Result<u32, BackendError> {
     if (MIN_WINDOW_BYTES..=MAX_WINDOW_BYTES).contains(&window_bytes) {
         Ok(window_bytes)
@@ -33,6 +34,7 @@ pub enum Direction {
 
 impl Direction {
     /// The wire name (`in`, `out`).
+    #[inline]
     pub fn name(self) -> &'static str {
         match self {
             Self::In => "in",

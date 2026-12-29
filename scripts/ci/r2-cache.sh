@@ -116,9 +116,28 @@ bucket_fetch() { # <relative object path> <destination file>
   # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
   # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
   # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
+  # Large objects (default >= 64 MiB, such as the 1.1 GiB deps + 3.75 GiB workspace clippy base seeds) use bounded
+  # parallel HTTP Range curl streams with os.pwrite (matching multipart save's 6-way parallelism) when the server
+  # advertises Accept-Ranges: bytes, falling back seamlessly to single-stream curl on any miss/error/small file.
+  local url="${CI_CACHE_R2_PUBLIC_URL%/}/$1"
+  local parts="${R2_CACHE_DOWNLOAD_PARTS:-6}"
+  local parallel_fetch="$script_dir/r2_parallel_fetch.py"
+  if [[ "$1" == */objects/* ]] && [[ "$parts" =~ ^[0-9]+$ ]] && (( parts > 1 )) \
+      && [[ -f "$parallel_fetch" ]] && command -v python3 >/dev/null 2>&1; then
+    local p_status=0
+    run_fetch python3 -I "$parallel_fetch" "$url" "$2" "$parts" \
+      "${R2_CACHE_PARALLEL_MIN_BYTES:-67108864}" \
+      "${R2_CACHE_DOWNLOAD_PART_BYTES:-67108864}" \
+      "${R2_CACHE_STALL_S:-30}" || p_status=$?
+    if [[ "$p_status" == 0 && -s "$2" ]]; then
+      return 0
+    fi
+    rm -f "$2"
+    [[ "$p_status" == 124 ]] && return 124
+  fi
   run_fetch curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
     --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
-    --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
+    --connect-timeout 15 --max-time 900 -o "$2" "$url"
 }
 
 # The host's object store (CMUX_HOST_OBJECT_CACHE, a directory every runner slot on the box shares; the runner
@@ -168,9 +187,19 @@ host_fetch() { # <relative object path> <destination file>
     echo "r2-cache: host store hit ${1##*/}"
   fi
   touch -c "$path" 2>/dev/null # last use, for host_prune's LRU order
-  host_materialize "$path" "$2" || return 1
+  host_materialize_readonly "$path" "$2" || return 1
   host_prune
   return 0
+}
+# Materialize an immutable host-store object for read-only unpack() with zero bytes
+# copied: hardlink on same filesystem, else symlink across filesystems (avoids copying
+# 4.87-21 GiB archives into $TMPDIR before streaming into zstd/tar).
+host_materialize_readonly() { # <source> <dest>
+  ln -f "$1" "$2" 2>/dev/null && return 0
+  ln -sf "$1" "$2" 2>/dev/null && return 0
+  cp --reflink=auto -f "$1" "$2" 2>/dev/null && return 0
+  cp -c -f "$1" "$2" 2>/dev/null && return 0
+  cp -f "$1" "$2"
 }
 # Materialize an immutable host-store object with zero-copy hardlink or CoW clone when supported,
 # falling back to a plain copy across filesystems that support neither.
@@ -279,42 +308,87 @@ is_shared_registry_dir() {
 
 merge_tree_non_clobber() { # <from> <to>: atomically add missing files without overwriting or bumping existing mtimes
   python3 -I - "$1" "$2" <<'PY_MERGE'
-import errno, os, shutil, sys, tempfile
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import errno
+import os
+import shutil
+import sys
+import tempfile
 
 src_root, dst_root = sys.argv[1], sys.argv[2]
 os.makedirs(dst_root, exist_ok=True)
-for dirpath, dirnames, filenames in os.walk(src_root):
-    rel = os.path.relpath(dirpath, src_root)
-    dst_dir = dst_root if rel == "." else os.path.join(dst_root, rel)
-    os.makedirs(dst_dir, exist_ok=True)
-    for name in filenames:
-        src = os.path.join(dirpath, name)
-        dst = os.path.join(dst_dir, name)
-        if os.path.lexists(dst):
-            continue
+
+
+def _merge_entry(entry: os.DirEntry, dst_dir: str) -> None:
+    src = entry.path
+    dst = os.path.join(dst_dir, entry.name)
+    if entry.is_symlink():
         try:
-            if os.path.islink(src):
-                os.symlink(os.readlink(src), dst)
-            else:
-                os.link(src, dst)
+            os.symlink(os.readlink(src), dst)
         except FileExistsError:
             pass
-        except OSError as exc:
-            if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
-                raise
-            fd, tmp = tempfile.mkstemp(prefix=".r2-merge.", dir=dst_dir)
-            os.close(fd)
+        return
+    try:
+        os.link(src, dst)
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        if exc.errno not in (errno.EXDEV, errno.EPERM, errno.EMLINK):
+            raise
+        fd, tmp = tempfile.mkstemp(prefix=".r2-merge.", dir=dst_dir)
+        os.close(fd)
+        try:
+            shutil.copy2(src, tmp)
             try:
-                shutil.copy2(src, tmp)
-                try:
-                    os.link(tmp, dst)
-                except FileExistsError:
-                    pass
-            finally:
-                try:
-                    os.unlink(tmp)
-                except FileNotFoundError:
-                    pass
+                os.link(tmp, dst)
+            except FileExistsError:
+                pass
+        finally:
+            try:
+                os.unlink(tmp)
+            except FileNotFoundError:
+                pass
+
+
+def _merge_subtree(pair: tuple[str, str]) -> None:
+    stack = [pair]
+    while stack:
+        cur_src, cur_dst = stack.pop()
+        os.makedirs(cur_dst, exist_ok=True)
+        with os.scandir(cur_src) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append((entry.path, os.path.join(cur_dst, entry.name)))
+                else:
+                    _merge_entry(entry, cur_dst)
+
+
+# Expand up to 2 levels so Cargo registries (src/index.crates.io-*/<crate>) shard cleanly across workers.
+frontier: list[tuple[str, str]] = [(src_root, dst_root)]
+for _ in range(2):
+    next_frontier: list[tuple[str, str]] = []
+    for cur_src, cur_dst in frontier:
+        os.makedirs(cur_dst, exist_ok=True)
+        with os.scandir(cur_src) as it:
+            for entry in it:
+                if entry.is_dir(follow_symlinks=False):
+                    next_frontier.append((entry.path, os.path.join(cur_dst, entry.name)))
+                else:
+                    _merge_entry(entry, cur_dst)
+    frontier = next_frontier
+    if len(frontier) >= 8:
+        break
+
+if len(frontier) <= 1:
+    for item in frontier:
+        _merge_subtree(item)
+else:
+    workers = min(len(frontier), 8, max(2, os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for _ in pool.map(_merge_subtree, frontier):
+            pass
 PY_MERGE
 }
 
@@ -823,17 +897,41 @@ save() {
 
   # One pointer per dash-terminated prefix, so any restore prefix finds the
   # newest key. Pointers go last: a reader never sees one without its object.
+  # Publish all prefixes concurrently (each in its own temp subdir) and overlap
+  # local host_put write-through with the pointer HTTPS round-trips.
+  local host_put_pid=""
+  if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
+    host_put "$namespace/objects/$key.$extension" "$work/archive" &
+    host_put_pid=$!
+  fi
   local prefix="" part rest="$key" missed=""
+  local -a prefixes=() ptr_pids=()
+  local idx=0 ptr_dir
   printf '%s\n' "$key" > "$work/pointer"
   while [[ "$rest" == *-* ]]; do
     part="${rest%%-*}"
     rest="${rest#*-}"
     prefix="$prefix$part-"
-    publish_pointer "$prefix" "$work" "$generation" \
-      || missed="$missed $prefix"
+    prefixes+=("$prefix")
   done
-  if [[ "${uploaded_here:-0}" == 1 && -s "$work/archive" ]]; then
-    host_put "$namespace/objects/$key.$extension" "$work/archive" || true
+  if (( ${#prefixes[@]} <= 1 )); then
+    for prefix in ${prefixes[@]+"${prefixes[@]}"}; do
+      publish_pointer "$prefix" "$work" "$generation" || missed="$missed $prefix"
+    done
+  else
+    for ((idx = 0; idx < ${#prefixes[@]}; idx++)); do
+      ptr_dir="$work/ptr-$idx"
+      mkdir -p "$ptr_dir"
+      cp "$work/pointer" "$ptr_dir/pointer"
+      publish_pointer "${prefixes[$idx]}" "$ptr_dir" "$generation" &
+      ptr_pids+=("$!")
+    done
+    for ((idx = 0; idx < ${#prefixes[@]}; idx++)); do
+      wait "${ptr_pids[$idx]}" || missed="$missed ${prefixes[$idx]}"
+    done
+  fi
+  if [[ -n "$host_put_pid" ]]; then
+    wait "$host_put_pid" || true
   fi
   rm -rf "$work"
   # A reader restores by prefix through these pointers: one left behind hides this save from it.

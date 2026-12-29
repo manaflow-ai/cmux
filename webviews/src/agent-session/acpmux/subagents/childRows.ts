@@ -60,255 +60,257 @@ export class ChildRowView {
   update(entries: readonly ChildEntry[], agents: ReadonlyMap<string, Subagent>, version: number): AcpmuxRow[] {
     const { id, rows, tools, groups } = this;
     let { reply, replyMessageId, activity, group } = this;
-    // Copy-on-write sets scoped strictly to this `update()` call: rows/items cloned here have not
-    // yet been published, so subsequent entries in the same batch update them in O(1) without
-    // mutating any previously published snapshot.
-    const ownedRows = new Set<string>();
-    const ownedItems = new Set<string>();
-    const ownedThoughtTail = new Set<string>();
     // A resume marks the already-folded tail entry settled after the fact.
     if (this.cursor > 0 && entries[this.cursor - 1]?.settled) reply = activity = undefined;
-    for (; this.cursor < entries.length; this.cursor += 1) {
-      const { event, update, spawned, settled } = entries[this.cursor]!;
-      if (spawned) {
-        if (!group) {
-          group = { row: `${id}:${SUBAGENTS}-${event.seq}`, ids: [] };
-          groups.push(group);
-          rows.set(group.row, { id: group.row, version: 1, at: event.at, kind: SUBAGENTS, subagents: [] });
-          ownedRows.add(group.row);
-        }
-        group.ids.push(spawned);
-        reply = undefined;
-        activity = undefined;
-        continue;
-      }
-      const kind = update?.sessionUpdate;
-      const text = textFromContent(update?.content);
-      if (kind === "omitted") {
-        const rowId = `${id}:omitted-${event.seq}`;
-        rows.set(rowId, {
-          id: rowId,
-          version,
-          at: event.at,
-          kind: "notice",
-          text: translate("workflow.contentOmitted"),
-        });
-        ownedRows.add(rowId);
-        reply = undefined;
-        activity = undefined;
-        group = undefined;
-      } else if (kind === "user_message_chunk" && text) {
-        const rowId = `${id}:user-${event.seq}`;
-        rows.set(rowId, {
-          id: rowId,
-          version,
-          at: event.at,
-          kind: "user",
-          text,
-        });
-        ownedRows.add(rowId);
-        reply = undefined;
-        activity = undefined;
-        group = undefined;
-      } else if (kind === "agent_message_chunk" && text) {
-        const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
-        if (messageId && replyMessageId && messageId !== replyMessageId) {
-          if (reply) {
-            const prior = rows.get(reply);
-            if (prior) {
-              if (ownedRows.has(reply)) {
-                prior.version += 1;
-                prior.streaming = false;
-              } else {
-                rows.set(reply, { ...prior, version: prior.version + 1, streaming: false });
-                ownedRows.add(reply);
-              }
-            }
+    if (this.cursor < entries.length) {
+      // Copy-on-write sets scoped strictly to this `update()` call: rows/items cloned here have not
+      // yet been published, so subsequent entries in the same batch update them in O(1) without
+      // mutating any previously published snapshot.
+      const ownedRows = new Set<string>();
+      const ownedItems = new Set<string>();
+      const ownedThoughtTail = new Set<string>();
+      for (; this.cursor < entries.length; this.cursor += 1) {
+        const { event, update, spawned, settled } = entries[this.cursor]!;
+        if (spawned) {
+          if (!group) {
+            group = { row: `${id}:${SUBAGENTS}-${event.seq}`, ids: [] };
+            groups.push(group);
+            rows.set(group.row, { id: group.row, version: 1, at: event.at, kind: SUBAGENTS, subagents: [] });
+            ownedRows.add(group.row);
           }
+          group.ids.push(spawned);
           reply = undefined;
-        }
-        const rowId = reply ?? `${id}:assistant-${event.seq}`;
-        const existing = rows.get(rowId);
-        const rawText = `${this.rawReplyText.get(rowId) ?? existing?.text ?? ""}${text}`;
-        this.rawReplyText.set(rowId, rawText);
-        const cleaned = stripLeakedSystemMessage(rawText);
-        const trimmed = cleaned.length < rawText.length;
-        if (existing && ownedRows.has(rowId)) {
-          existing.version += 1;
-          existing.text = cleaned;
-          existing.trimmed = trimmed ? true : undefined;
-          existing.streaming = false;
-        } else {
-          rows.set(rowId, {
-            id: rowId,
-            version: (existing?.version ?? 0) + 1,
-            at: existing?.at ?? event.at,
-            kind: "assistant",
-            text: cleaned,
-            ...(trimmed && { trimmed: true }),
-            streaming: false,
-          });
-          ownedRows.add(rowId);
-        }
-        reply = rowId;
-        if (messageId) replyMessageId = messageId;
-        activity = undefined;
-        group = undefined;
-      } else if (kind === "agent_thought_chunk" && text) {
-        const rowId = activity ?? `${id}:activity-${event.seq}`;
-        const existing = rows.get(rowId);
-        let items: AcpmuxActivity[];
-        if (existing?.items && ownedItems.has(rowId)) {
-          items = existing.items;
-        } else {
-          items = [...(existing?.items ?? [])];
-          ownedItems.add(rowId);
-          ownedThoughtTail.delete(rowId);
-        }
-        const last = items.length > 0 ? items[items.length - 1] : undefined;
-        if (last?.kind === "thought" && !last.tool) {
-          if (ownedThoughtTail.has(rowId)) {
-            last.text += text;
-            if (event.at !== undefined) last.endedAt = event.at;
-          } else {
-            items[items.length - 1] = {
-              ...last,
-              text: last.text + text,
-              ...(event.at !== undefined && { endedAt: event.at }),
-            };
-            ownedThoughtTail.add(rowId);
-          }
-        } else {
-          items.push({
-            kind: "thought",
-            text,
-            ...(event.at !== undefined && { startedAt: event.at, endedAt: event.at }),
-          });
-          ownedThoughtTail.add(rowId);
-        }
-        if (existing && ownedRows.has(rowId)) {
-          existing.version += 1;
-          existing.items = items;
-        } else {
-          rows.set(rowId, {
-            id: rowId,
-            version: (existing?.version ?? 0) + 1,
-            at: existing?.at ?? event.at,
-            kind: "activity",
-            toolCount: existing?.toolCount ?? 0,
-            items,
-          });
-          ownedRows.add(rowId);
-        }
-        activity = rowId;
-        reply = undefined;
-      } else if (kind === "tool_call" || kind === "tool_call_update") {
-        const callId = String(update.toolCallId ?? `tool-${event.seq}`);
-        if (kind === "tool_call") {
-          if (isPlumbingCall(update)) this.plumbing.add(callId);
-          else this.plumbing.delete(callId);
-        }
-        const plumbing = this.plumbing.has(callId) || isPlumbingCall(update);
-        // A fresh start belongs to its current segment; delayed updates keep their recorded row.
-        const recorded = tools.get(callId);
-        const known = kind === "tool_call" && recorded !== activity ? undefined : recorded;
-        // An update to a call whose start this view never saw, with no title, names nothing but the
-        // call's raw id (Leo's subagent view opened on "toolu_01Rq…"): it draws no row.
-        if (kind === "tool_call_update" && !known && !update.title) {
-          if (settled) reply = activity = undefined;
+          activity = undefined;
           continue;
         }
-        const rowId = known ?? activity ?? `${id}:activity-${event.seq}`;
-        const existing = rows.get(rowId);
-        let items: AcpmuxActivity[];
-        if (existing?.items && ownedItems.has(rowId)) {
-          items = existing.items;
-        } else {
-          items = [...(existing?.items ?? [])];
-          ownedItems.add(rowId);
-          ownedThoughtTail.delete(rowId);
-        }
-        const indexMap = this.toolIndexMap(rowId);
-        const index = indexMap.get(callId) ?? -1;
-        const prevItem = index >= 0 ? items[index] : undefined;
-        const item = mergeToolItem(prevItem, withRecipient(update, event.msg?.params), callId, text, event.at);
-        if (index >= 0) {
-          items[index] = item;
-        } else {
-          indexMap.set(callId, items.length);
-          items.push(item);
-          ownedThoughtTail.delete(rowId);
-        }
-        const nextToolCount =
-          (existing?.toolCount ?? 0) + (countsAsTool(item) ? 1 : 0) - (countsAsTool(prevItem) ? 1 : 0);
-        if (existing && ownedRows.has(rowId)) {
-          existing.version += 1;
-          existing.toolCount = nextToolCount;
-          existing.items = items;
-        } else {
+        const kind = update?.sessionUpdate;
+        const text = textFromContent(update?.content);
+        if (kind === "omitted") {
+          const rowId = `${id}:omitted-${event.seq}`;
           rows.set(rowId, {
             id: rowId,
-            version: (existing?.version ?? 0) + 1,
-            at: existing?.at ?? event.at,
-            kind: "activity",
-            toolCount: nextToolCount,
-            items,
+            version,
+            at: event.at,
+            kind: "notice",
+            text: translate("workflow.contentOmitted"),
           });
           ownedRows.add(rowId);
-        }
-        tools.set(callId, rowId);
-        if (!known) activity = rowId;
-        if (!plumbing) reply = undefined;
-      } else if (kind === "background_task_update") {
-        // A shell it ran in the background ends on the call that started it, as the chat's own do
-        // (direct.ts `markBackgroundCall`): a shell stopped at its time limit, or that finished,
-        // never reads as running in its view, Session Info or the tray. A late `running` leaves an
-        // ended one as it is.
-        const task = backgroundTask(update, event.at);
-        const rowId = task ? tools.get(task.toolCallId) : undefined;
-        const existing = rowId ? rows.get(rowId) : undefined;
-        const index = rowId && task ? (this.rowToolIndices.get(rowId)?.get(task.toolCallId) ?? -1) : -1;
-        const item = index >= 0 ? existing!.items![index]! : undefined;
-        const tool = item?.tool;
-        const ended = task?.state !== "running";
-        if (
-          task &&
-          rowId &&
-          existing &&
-          item &&
-          tool &&
-          (ended || (tool.background?.state ?? "running") === "running")
-        ) {
-          let items: AcpmuxActivity[];
-          if (ownedItems.has(rowId)) {
-            items = existing.items!;
+          reply = undefined;
+          activity = undefined;
+          group = undefined;
+        } else if (kind === "user_message_chunk" && text) {
+          const rowId = `${id}:user-${event.seq}`;
+          rows.set(rowId, {
+            id: rowId,
+            version,
+            at: event.at,
+            kind: "user",
+            text,
+          });
+          ownedRows.add(rowId);
+          reply = undefined;
+          activity = undefined;
+          group = undefined;
+        } else if (kind === "agent_message_chunk" && text) {
+          const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
+          if (messageId && replyMessageId && messageId !== replyMessageId) {
+            if (reply) {
+              const prior = rows.get(reply);
+              if (prior) {
+                if (ownedRows.has(reply)) {
+                  prior.version += 1;
+                  prior.streaming = false;
+                } else {
+                  rows.set(reply, { ...prior, version: prior.version + 1, streaming: false });
+                  ownedRows.add(reply);
+                }
+              }
+            }
+            reply = undefined;
+          }
+          const rowId = reply ?? `${id}:assistant-${event.seq}`;
+          const existing = rows.get(rowId);
+          const rawText = `${this.rawReplyText.get(rowId) ?? existing?.text ?? ""}${text}`;
+          this.rawReplyText.set(rowId, rawText);
+          const cleaned = stripLeakedSystemMessage(rawText);
+          const trimmed = cleaned.length < rawText.length;
+          if (existing && ownedRows.has(rowId)) {
+            existing.version += 1;
+            existing.text = cleaned;
+            existing.trimmed = trimmed ? true : undefined;
+            existing.streaming = false;
           } else {
-            items = [...existing.items!];
+            rows.set(rowId, {
+              id: rowId,
+              version: (existing?.version ?? 0) + 1,
+              at: existing?.at ?? event.at,
+              kind: "assistant",
+              text: cleaned,
+              ...(trimmed && { trimmed: true }),
+              streaming: false,
+            });
+            ownedRows.add(rowId);
+          }
+          reply = rowId;
+          if (messageId) replyMessageId = messageId;
+          activity = undefined;
+          group = undefined;
+        } else if (kind === "agent_thought_chunk" && text) {
+          const rowId = activity ?? `${id}:activity-${event.seq}`;
+          const existing = rows.get(rowId);
+          let items: AcpmuxActivity[];
+          if (existing?.items && ownedItems.has(rowId)) {
+            items = existing.items;
+          } else {
+            items = [...(existing?.items ?? [])];
             ownedItems.add(rowId);
             ownedThoughtTail.delete(rowId);
           }
-          items[index] = {
-            ...item,
-            tool: {
-              ...tool,
-              background: {
-                state: task.state,
-                ...(task.reason ? { reason: task.reason } : {}),
-                ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
-                ...(ended ? { endedAt: event.at } : {}),
-              },
-            },
-          };
-          if (ownedRows.has(rowId)) {
+          const last = items.length > 0 ? items[items.length - 1] : undefined;
+          if (last?.kind === "thought" && !last.tool) {
+            if (ownedThoughtTail.has(rowId)) {
+              last.text += text;
+              if (event.at !== undefined) last.endedAt = event.at;
+            } else {
+              items[items.length - 1] = {
+                ...last,
+                text: last.text + text,
+                ...(event.at !== undefined && { endedAt: event.at }),
+              };
+              ownedThoughtTail.add(rowId);
+            }
+          } else {
+            items.push({
+              kind: "thought",
+              text,
+              ...(event.at !== undefined && { startedAt: event.at, endedAt: event.at }),
+            });
+            ownedThoughtTail.add(rowId);
+          }
+          if (existing && ownedRows.has(rowId)) {
             existing.version += 1;
             existing.items = items;
           } else {
-            rows.set(rowId, { ...existing, version: existing.version + 1, items });
+            rows.set(rowId, {
+              id: rowId,
+              version: (existing?.version ?? 0) + 1,
+              at: existing?.at ?? event.at,
+              kind: "activity",
+              toolCount: existing?.toolCount ?? 0,
+              items,
+            });
             ownedRows.add(rowId);
           }
+          activity = rowId;
+          reply = undefined;
+        } else if (kind === "tool_call" || kind === "tool_call_update") {
+          const callId = String(update.toolCallId ?? `tool-${event.seq}`);
+          if (kind === "tool_call") {
+            if (isPlumbingCall(update)) this.plumbing.add(callId);
+            else this.plumbing.delete(callId);
+          }
+          const plumbing = this.plumbing.has(callId) || isPlumbingCall(update);
+          // A fresh start belongs to its current segment; delayed updates keep their recorded row.
+          const recorded = tools.get(callId);
+          const known = kind === "tool_call" && recorded !== activity ? undefined : recorded;
+          // An update to a call whose start this view never saw, with no title, names nothing but the
+          // call's raw id (Leo's subagent view opened on "toolu_01Rq…"): it draws no row.
+          if (kind === "tool_call_update" && !known && !update.title) {
+            if (settled) reply = activity = undefined;
+            continue;
+          }
+          const rowId = known ?? activity ?? `${id}:activity-${event.seq}`;
+          const existing = rows.get(rowId);
+          let items: AcpmuxActivity[];
+          if (existing?.items && ownedItems.has(rowId)) {
+            items = existing.items;
+          } else {
+            items = [...(existing?.items ?? [])];
+            ownedItems.add(rowId);
+            ownedThoughtTail.delete(rowId);
+          }
+          const indexMap = this.toolIndexMap(rowId);
+          const index = indexMap.get(callId) ?? -1;
+          const prevItem = index >= 0 ? items[index] : undefined;
+          const item = mergeToolItem(prevItem, withRecipient(update, event.msg?.params), callId, text, event.at);
+          if (index >= 0) {
+            items[index] = item;
+          } else {
+            indexMap.set(callId, items.length);
+            items.push(item);
+            ownedThoughtTail.delete(rowId);
+          }
+          const nextToolCount =
+            (existing?.toolCount ?? 0) + (countsAsTool(item) ? 1 : 0) - (countsAsTool(prevItem) ? 1 : 0);
+          if (existing && ownedRows.has(rowId)) {
+            existing.version += 1;
+            existing.toolCount = nextToolCount;
+            existing.items = items;
+          } else {
+            rows.set(rowId, {
+              id: rowId,
+              version: (existing?.version ?? 0) + 1,
+              at: existing?.at ?? event.at,
+              kind: "activity",
+              toolCount: nextToolCount,
+              items,
+            });
+            ownedRows.add(rowId);
+          }
+          tools.set(callId, rowId);
+          if (!known) activity = rowId;
+          if (!plumbing) reply = undefined;
+        } else if (kind === "background_task_update") {
+          // A shell it ran in the background ends on the call that started it, as the chat's own do
+          // (direct.ts `markBackgroundCall`): a shell stopped at its time limit, or that finished,
+          // never reads as running in its view, Session Info or the tray. A late `running` leaves an
+          // ended one as it is.
+          const task = backgroundTask(update, event.at);
+          const rowId = task ? tools.get(task.toolCallId) : undefined;
+          const existing = rowId ? rows.get(rowId) : undefined;
+          const index = rowId && task ? (this.rowToolIndices.get(rowId)?.get(task.toolCallId) ?? -1) : -1;
+          const item = index >= 0 ? existing!.items![index]! : undefined;
+          const tool = item?.tool;
+          const ended = task?.state !== "running";
+          if (
+            task &&
+            rowId &&
+            existing &&
+            item &&
+            tool &&
+            (ended || (tool.background?.state ?? "running") === "running")
+          ) {
+            let items: AcpmuxActivity[];
+            if (ownedItems.has(rowId)) {
+              items = existing.items!;
+            } else {
+              items = [...existing.items!];
+              ownedItems.add(rowId);
+              ownedThoughtTail.delete(rowId);
+            }
+            items[index] = {
+              ...item,
+              tool: {
+                ...tool,
+                background: {
+                  state: task.state,
+                  ...(task.reason ? { reason: task.reason } : {}),
+                  ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
+                  ...(ended ? { endedAt: event.at } : {}),
+                },
+              },
+            };
+            if (ownedRows.has(rowId)) {
+              existing.version += 1;
+              existing.items = items;
+            } else {
+              rows.set(rowId, { ...existing, version: existing.version + 1, items });
+              ownedRows.add(rowId);
+            }
+          }
         }
+        if (settled) reply = activity = undefined;
       }
-      if (settled) reply = activity = undefined;
     }
     this.reply = reply;
     this.replyMessageId = replyMessageId;
@@ -316,14 +318,17 @@ export class ChildRowView {
     this.group = group;
     // Group rows list their subagents as they are now; a metadata-only update redraws the group
     // without replaying any child message, thought or tool content.
-    for (const { row, ids } of groups) {
-      const subagents = ids.flatMap((agent) => {
-        const found = agents.get(agent);
-        return found ? [{ ...found }] : [];
-      });
+    for (let i = 0; i < groups.length; i += 1) {
+      const { row, ids } = groups[i]!;
+      const subagents: Subagent[] = [];
+      for (let j = 0; j < ids.length; j += 1) {
+        const found = agents.get(ids[j]!);
+        if (found) subagents.push({ ...found });
+      }
       rows.set(row, { ...rows.get(row)!, version, subagents });
     }
-    const out = [...rows.values()];
+    const out: AcpmuxRow[] = [];
+    for (const row of rows.values()) out.push(row);
     // A running child's open reply streams. Publish a copy so the folded row stays immutable,
     // and keep that copy while its source row holds.
     const source = reply && agents.get(id)?.state === "running" ? rows.get(reply) : undefined;

@@ -19,9 +19,11 @@
 // rows stay mounted.
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from "react";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { insertSortedUnique } from "../../ui/virtualRange";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { SplitEdge } from "../../ui/SplitEdge";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { Strings } from "../shared/i18n";
 import { Avatar, ChannelMark } from "./Avatar";
 import { HomeIcon } from "./icons";
@@ -119,13 +121,10 @@ export function ConversationList({
   const [focusedRow, setFocusedRow] = useState<string | undefined>(undefined);
   const selectedItem = selected === undefined ? -1 : (list.index.get(selected) ?? -1);
   const focusedItem = focusedRow === undefined ? -1 : (list.index.get(focusedRow) ?? -1);
-  const tabStops = [
-    focusedItem,
-    focusedItem < 0 ? -1 : rowFrom(list.items, focusedItem - 1, -1),
-    focusedItem < 0 ? -1 : rowFrom(list.items, focusedItem + 1, 1),
-    rowFrom(list.items, 0, 1),
-    rowFrom(list.items, list.items.length - 1, -1),
-  ];
+  const prevFocusedRow = focusedItem < 0 ? -1 : rowFrom(list.items, focusedItem - 1, -1);
+  const nextFocusedRow = focusedItem < 0 ? -1 : rowFrom(list.items, focusedItem + 1, 1);
+  const firstRow = rowFrom(list.items, 0, 1);
+  const lastRow = rowFrom(list.items, list.items.length - 1, -1);
   // One function per list: TanStack places every item again when it changes.
   const itemKey = useCallback((index: number) => itemKeyOf(list.items[index]), [list]);
   // The first mounted item of each kind sizes every one not yet mounted, so the rows a scroll brings
@@ -146,22 +145,44 @@ export function ConversationList({
     // and Shift-Tab go on in list order, and into the list at its first or last conversation.
     rangeExtractor: (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      for (const kept of [pinned.length > 0 ? 0 : -1, selectedItem, ...tabStops])
-        if (kept >= 0 && kept < list.items.length && !indexes.includes(kept)) {
-          indexes.push(kept);
-          indexes.sort((a, b) => a - b);
-        }
+      const max = list.items.length - 1;
+      if (pinned.length > 0) insertSortedUnique(indexes, 0, max);
+      insertSortedUnique(indexes, selectedItem, max);
+      insertSortedUnique(indexes, focusedItem, max);
+      insertSortedUnique(indexes, prevFocusedRow, max);
+      insertSortedUnique(indexes, nextFocusedRow, max);
+      insertSortedUnique(indexes, firstRow, max);
+      insertSortedUnique(indexes, lastRow, max);
       return indexes;
     },
   });
   const measure = useCallback(
     (node: HTMLElement | null) => {
       const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && !sizes.current.has(kind) && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
+      if (node && kind && !sizes.current.has(kind) && !isPageHidden(node.ownerDocument) && node.offsetHeight > 0) {
+        sizes.current.set(kind, node.offsetHeight);
+      }
       virtualizer.measureElement(node);
     },
     [virtualizer],
   );
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    return onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      let updated = false;
+      for (const node of el.querySelectorAll<HTMLElement>("[data-size]")) {
+        const kind = node.dataset.size as SizeKind | undefined;
+        if (kind && !sizes.current.has(kind) && node.offsetHeight > 0) {
+          sizes.current.set(kind, node.offsetHeight);
+          updated = true;
+        }
+      }
+      if (updated) virtualizer.measure();
+    }, doc);
+  }, [virtualizer]);
   // One function per handler for every render: a memo row draws again only when its own props change.
   const handlers = useStableHandlers({
     onSelect,
@@ -182,8 +203,34 @@ export function ConversationList({
   useLayoutEffect(() => {
     if (revealed.current !== undefined && !list.index.has(revealed.current)) revealed.current = undefined;
     if (selected === revealed.current || (selected !== undefined && selectedItem < 0)) return;
-    revealed.current = selected;
-    if (selectedItem >= 0) virtualizer.scrollToIndex(selectedItem, { align: "auto" });
+    if (selectedItem < 0) {
+      revealed.current = selected;
+      return;
+    }
+    const doc = scroller.current?.ownerDocument ?? document;
+    if (!isPageHidden(doc)) {
+      revealed.current = selected;
+      virtualizer.scrollToIndex(selectedItem, { align: "auto" });
+      return;
+    }
+    let done = false;
+    let stop = () => {};
+    const replay = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (revealed.current === selected) return;
+      revealed.current = selected;
+      virtualizer.scrollToIndex(selectedItem, { align: "auto" });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) replay();
+    }, doc);
+    if (!isPageHidden(doc)) replay();
+    return () => {
+      done = true;
+      stop();
+    };
   });
 
   // Only the mounted items: each row's plain values are read here, from its own conversation.

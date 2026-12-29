@@ -26,8 +26,15 @@ public final class HomeNewChiefSheet: HomeSheetController, NSTextFieldDelegate {
     let thisMac = NSButton(checkboxWithTitle: HomeConversationStrings.chiefThisMac, target: nil, action: nil)
     let name = HomeSheetController.field(placeholder: HomeConversationStrings.chiefName, identifier: "cmux.home.chief.name")
     let backend = ThemedPopUpButton(frame: .zero, pullsDown: false)
+    private struct AppliedHintKey: Equatable {
+        let hint: String?
+        let hidePlaces: Bool
+    }
+
     /// The chosen engine's one-line note (``ChiefBackend/hint``); hidden when it has none.
     let backendHint = ThemedLabel(wrappingLabelWithString: "")
+    private var appliedHintKey: AppliedHintKey?
+    internal private(set) var hintApplyCount = 0
     static let maxLength = 100
 
     public init() {
@@ -112,12 +119,25 @@ public final class HomeNewChiefSheet: HomeSheetController, NSTextFieldDelegate {
         (sender === ownMachine ? thisMac : ownMachine).state = .off
     }
 
-    private func showHint() {
+    internal func showHint() {
         let hint = chosenBackend.hint
-        backendHint.stringValue = hint ?? ""
-        backendHint.isHidden = hint == nil
-        ownMachine.isHidden = onCreateOnMachine == nil || chosenBackend.createsOnThisMac
-        thisMac.isHidden = onCreateOnThisMac == nil || chosenBackend.createsOnThisMac
+        let hidePlaces = onCreateOnMachine == nil || chosenBackend.createsOnThisMac
+        let key = AppliedHintKey(hint: hint, hidePlaces: hidePlaces)
+        let hintText = hint ?? ""
+        let hideHint = hint == nil
+        if appliedHintKey == key,
+           backendHint.stringValue == hintText,
+           backendHint.isHidden == hideHint,
+           ownMachine.isHidden == hidePlaces,
+           thisMac.isHidden == hidePlaces {
+            return
+        }
+        if backendHint.stringValue != hintText { backendHint.stringValue = hintText }
+        if backendHint.isHidden != hideHint { backendHint.isHidden = hideHint }
+        if ownMachine.isHidden != hidePlaces { ownMachine.isHidden = hidePlaces }
+        if thisMac.isHidden != hidePlaces { thisMac.isHidden = hidePlaces }
+        appliedHintKey = key
+        hintApplyCount += 1
     }
 
     public func controlTextDidChange(_ notification: Notification) { refreshPrimary() }

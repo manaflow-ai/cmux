@@ -523,14 +523,16 @@ export class CloudInferenceStore {
   private reading: Promise<InferenceTiers | undefined> | undefined;
   private failures = 0;
   private readonly listeners = new Set<() => void>();
+  private listenerSnapshot: readonly (() => void)[] | undefined;
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
+    this.listenerSnapshot = undefined;
     // A live release flag change reaches every reader of the store (`get` and `consent` read it).
     const unflag = subscribeExperimentSwitches(listener);
     return () => {
       unflag();
-      this.listeners.delete(listener);
+      if (this.listeners.delete(listener)) this.listenerSnapshot = undefined;
     };
   };
   /// Nothing while included inference (Particle) is off by release flag, even an answer heard before it turned off.
@@ -544,7 +546,8 @@ export class CloudInferenceStore {
       this.listeners.values().next().value!();
       return;
     }
-    for (const listener of Array.from(this.listeners)) listener();
+    const snapshot = (this.listenerSnapshot ??= Array.from(this.listeners));
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
   connect(bridge: InferenceBridge | undefined) {
     this.bridge = bridge;

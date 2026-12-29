@@ -8,8 +8,8 @@ tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio)"
-about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core or acpmux"
+title = "Extracted leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio, acpmux-store)"
+about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core, cmux-tui, or acpmux"
 # cmux-tui-hosts embeds ghostty-next/src/shell-integration/* via packed_str!, which requires the
 # ghostty-next submodule initialized by the zig tool setup (same as wire-lockstep-peers).
 needs = ["rust", "zig"]
@@ -22,6 +22,7 @@ inputs = [
   "scripts/ci/cargo-mem-env.sh",
   "scripts/ci/cargo-mem-jobs.sh",
   "scripts/ci/cargo-giant-lock.sh",
+  "scripts/ci/init-submodule.sh",
   "tests/test_ci_daemon_pr_member_steps.py",
   "cmux-tui/crates/cmux-tui-git/*",
   "cmux-tui/crates/cmux-tui-git/src/*",
@@ -46,6 +47,31 @@ inputs = [
   "cmux-tui/crates/cmux-tui-hosts/src/shell_integration/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/project_sources/*",
+  "cmux-tui/crates/cmux-tui-link-sync/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/seed/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/seed_cli/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/remote/*",
+  "cmux-tui/spec/page-router.json",
+  "cmux-tui/spec/resource-operations-v2.json",
+  "cmux-tui/crates/cmux-tui-runtime/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/agent_messages/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/catalog_validation/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/diff_comments_model/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/layout_tree/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/registry_leaf/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/resource/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/server_leaf/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/shell_runs/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/tab_place_model/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/terminal_host_shared/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/terminal_host_sys/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/terminal_host_sys/unix/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/terminal_host_sys/windows/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/terminal_host_unix/*",
+  "cmux-tui/crates/cmux-tui-runtime/src/tool_packs/*",
   "cmux-tui/crates/cmux-tui-stores/*",
   "cmux-tui/crates/cmux-tui-stores/src/*",
   "cmux-tui/crates/cmux-tui-stores/src/helper_control/*",
@@ -62,6 +88,19 @@ inputs = [
   "cmux-tui/crates/acpmux-rpc/src/rpc/method/*",
   "cmux-tui/crates/acpmux-claude-stdio/*",
   "cmux-tui/crates/acpmux-claude-stdio/src/*",
+  "cmux-tui/crates/acpmux-store/*",
+  "cmux-tui/crates/acpmux-store/src/*",
+  "cmux-tui/crates/acpmux-store/src/chats/*",
+  "cmux-tui/crates/acpmux/src/chats/brand/table.rs",
+  "cmux-tui/crates/acpmux-store/src/config/*",
+  "cmux-tui/crates/acpmux-store/src/home_fs/*",
+  "cmux-tui/crates/acpmux-store/src/store/*",
+  "cmux-tui/crates/acpmux-store/src/store/cold_segments/*",
+  "cmux-tui/crates/acpmux-store/src/store/fork_view/*",
+  "cmux-tui/crates/acpmux-store/src/store/journal_store/*",
+  "cmux-tui/crates/acpmux-store/src/store/journal_store/meta/*",
+  "cmux-tui/crates/acpmux-store/src/store/kind_index/*",
+  "cmux-tui/crates/acpmux-store/tests/support/*",
 ]
 run = '''
 set -euo pipefail
@@ -76,6 +115,9 @@ if [ ! -f "$git_manifest" ]; then
   echo "::error::extracted cmux-tui-git crate manifest missing without intact legacy modules"
   exit 1
 fi
+if [ -f cmux-tui/crates/cmux-tui-hosts/Cargo.toml ] && [ ! -f ghostty-next/src/shell-integration/zsh/.zshenv ]; then
+  bash scripts/ci/init-submodule.sh ghostty-next
+fi
 source scripts/ci/cargo-mem-env.sh
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
@@ -88,10 +130,12 @@ run_crate_lib_tests() {
   log="$(mktemp)"
   cargo test --locked -p "$pkg" --lib 2>&1 | tee "$log"
   # The library must actually execute tests; an empty suite is a coverage regression.
+  # Self-re-execing unit tests (e.g. cmux-tui-link-sync) also emit inner `test result: ok.` lines,
+  # so require at least one nonempty suite (set -o pipefail already fails on any cargo test failure).
   local passed
-  passed="$(grep -cE 'test result: ok\. [1-9][0-9]* passed' "$log" || true)"
+  passed="$(grep -cE '^test result: ok\. [1-9][0-9]* passed' "$log" || true)"
   rm -f "$log"
-  if [ "$passed" -ne 1 ]; then
+  if [ "$passed" -lt 1 ]; then
     echo "::error::expected nonempty $pkg unit test suite, got $passed"
     exit 1
   fi
@@ -101,13 +145,22 @@ run_crate_lib_tests cmux-tui-git
 if [ -f crates/cmux-tui-hosts/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-hosts
 fi
+if [ -f crates/cmux-tui-link-sync/Cargo.toml ]; then
+  run_crate_lib_tests cmux-tui-link-sync
+fi
 if [ -f crates/cmux-tui-stores/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-stores
+fi
+if [ -f crates/cmux-tui-runtime/Cargo.toml ]; then
+  run_crate_lib_tests cmux-tui-runtime
 fi
 if [ -f crates/acpmux-rpc/Cargo.toml ]; then
   run_crate_lib_tests acpmux-rpc
 fi
 if [ -f crates/acpmux-claude-stdio/Cargo.toml ]; then
   run_crate_lib_tests acpmux-claude-stdio
+fi
+if [ -f crates/acpmux-store/Cargo.toml ]; then
+  run_crate_lib_tests acpmux-store
 fi
 '''

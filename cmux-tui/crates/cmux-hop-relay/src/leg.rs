@@ -54,7 +54,11 @@ pub struct Record {
 
 impl Record {
     fn wire_len(&self) -> usize {
-        4 + self.bytes.len() + if self.tag.is_some() { 8 } else { 0 }
+        4usize.saturating_add(self.bytes.len()).saturating_add(if self.tag.is_some() {
+            8
+        } else {
+            0
+        })
     }
 
     fn encode_into(&self, out: &mut Vec<u8>) {
@@ -229,7 +233,7 @@ impl HopLeg {
             && let Some((key, seq)) = tag
             && self.latest.get(key).is_some_and(|l| seq_lt(seq, l))
         {
-            self.stats.superseded += 1;
+            self.stats.superseded = self.stats.superseded.saturating_add(1);
             return;
         }
         self.push_record(Record { class, tag, bytes: bytes.to_vec() }, now);
@@ -243,7 +247,7 @@ impl HopLeg {
         {
             let prev = self.latest.get(key);
             if prev.is_some_and(|l| seq_lt(seq, l)) {
-                self.stats.superseded += 1;
+                self.stats.superseded = self.stats.superseded.saturating_add(1);
                 return;
             }
             self.latest.insert(key, seq, now);
@@ -255,17 +259,18 @@ impl HopLeg {
                 && !queue.is_empty()
             {
                 let before = queue.len();
-                let mut freed = 0;
+                let mut freed = 0usize;
                 queue.retain(|r| {
                     let stale = r.tag.is_some_and(|(k, s)| k == key && seq_lt(s, seq));
                     if stale {
-                        freed += r.wire_len();
+                        freed = freed.saturating_add(r.wire_len());
                     }
                     !stale
                 });
-                self.stats.superseded += (before - queue.len()) as u64;
+                self.stats.superseded =
+                    self.stats.superseded.saturating_add(before.saturating_sub(queue.len()) as u64);
                 if let Some(b) = self.queue_bytes.get_mut(idx) {
-                    *b -= freed;
+                    *b = b.saturating_sub(freed);
                 }
             }
         }
@@ -275,17 +280,18 @@ impl HopLeg {
             (self.queues.get_mut(idx), self.queue_bytes.get_mut(idx))
         {
             queue.push_back(record);
-            *bytes += len;
+            *bytes = bytes.saturating_add(len);
             while *bytes > bound {
                 let Some(old) = queue.pop_front() else { break };
-                *bytes -= old.wire_len();
-                self.stats.dropped += 1;
+                *bytes = bytes.saturating_sub(old.wire_len());
+                self.stats.dropped = self.stats.dropped.saturating_add(1);
             }
         }
     }
 
     fn prune_latest(&mut self, now: Instant, current_key: u32) {
-        let mut live = HashSet::new();
+        let cap = self.queues.get(1).map_or(0, VecDeque::len).saturating_add(16);
+        let mut live = HashSet::with_capacity(cap);
         live.insert(current_key);
         if let Some(queue) = self.queues.get(1) {
             for r in queue {
@@ -345,7 +351,21 @@ impl HopLeg {
     }
 
     fn loss_permille(&self) -> u16 {
-        (self.loss_ewma * 1000.0).round().clamp(0.0, 1000.0) as u16
+        let clamped = (self.loss_ewma * 1000.0).round().clamp(0.0, 1000.0);
+        if !clamped.is_finite() || clamped <= 0.0 {
+            return 0;
+        }
+        let bits = clamped.to_bits();
+        let exp = (bits >> 52) & 0x7ff;
+        let Some(shift_exp) = exp.checked_sub(1023) else {
+            return 0;
+        };
+        if shift_exp >= 16 {
+            return 1000;
+        }
+        let mantissa = (bits & 0x000f_ffff_ffff_ffff_u64) | (1u64 << 52);
+        let val = mantissa >> 52u64.saturating_sub(shift_exp);
+        u16::try_from(val).unwrap_or(1000).min(1000)
     }
 
     /// PARITY group size for the loss the peer reports; 0: none.
@@ -367,7 +387,7 @@ impl HopLeg {
         let next_buf = self.sent.take_buf(MTU + 16);
         let Some(out) = self.parity.finish(next_buf) else { return };
         self.control.push_back(out);
-        self.stats.parity_sent += 1;
+        self.stats.parity_sent = self.stats.parity_sent.saturating_add(1);
     }
 
     #[inline]
@@ -410,10 +430,10 @@ impl HopLeg {
         }
         let gap = self.missing.contains_key(&seq);
         let records = self.on_data(&out, now);
-        self.stats.fec_recovered += 1;
+        self.stats.fec_recovered = self.stats.fec_recovered.saturating_add(1);
         if !gap {
             // A tail loss: never seen as a gap, so on_data did not count it.
-            self.stats.repaired += 1;
+            self.stats.repaired = self.stats.repaired.saturating_add(1);
         }
         records
     }
@@ -440,7 +460,8 @@ impl HopLeg {
             Some(highest) if seq_lt(highest, seq) => {
                 let gap = seq.wrapping_sub(highest).saturating_sub(1).min(DEDUP_WINDOW);
                 if gap > 0 {
-                    let ask_at = now + self.rtt().div_f64(8.0).max(Duration::from_millis(3));
+                    let delay = self.rtt().div_f64(8.0).max(Duration::from_millis(3));
+                    let ask_at = now.checked_add(delay).unwrap_or(now);
                     for i in 1..=gap {
                         let s = highest.wrapping_add(i);
                         self.missing.insert(s, Missing { next_ask: ask_at, asks: 0 });
@@ -456,7 +477,7 @@ impl HopLeg {
         }
         if let Some(m) = self.missing.remove(&seq) {
             if m.asks > 0 {
-                self.stats.repaired += 1;
+                self.stats.repaired = self.stats.repaired.saturating_add(1);
             }
             if self.missing.is_empty() {
                 self.next_missing_ask = None;
@@ -472,7 +493,7 @@ impl HopLeg {
             self.seen.insert(seq);
         }
         self.recent.insert(seq, datagram);
-        self.stats.received += 1;
+        self.stats.received = self.stats.received.saturating_add(1);
         records
     }
 
@@ -488,7 +509,7 @@ impl HopLeg {
         self.expire(now);
         while bits != 0 {
             let i = bits.trailing_zeros();
-            bits &= bits - 1;
+            bits &= bits.wrapping_sub(1);
             let seq = base.wrapping_add(i);
             let Some(sent) = self.sent.get(seq) else { continue };
             let all_superseded = !sent.untagged
@@ -497,7 +518,7 @@ impl HopLeg {
                     .iter()
                     .all(|(k, s)| self.latest.get(*k).is_some_and(|l| seq_lt(*s, l)));
             if all_superseded {
-                self.stats.superseded += 1;
+                self.stats.superseded = self.stats.superseded.saturating_add(1);
             } else if !self.resend.contains(&seq) {
                 self.resend.push_back(seq);
             }
@@ -505,7 +526,7 @@ impl HopLeg {
     }
 
     fn expire(&mut self, now: Instant) {
-        let keep = (self.rtt() * 2).max(Duration::from_millis(50));
+        let keep = self.rtt().saturating_mul(2).max(Duration::from_millis(50));
         self.sent.expire(now, keep, KEEP_BYTES);
     }
 
@@ -515,7 +536,9 @@ impl HopLeg {
             wake = wake.min(ask);
         }
         if !self.parity.is_empty() {
-            wake = wake.min(self.last_data_at + self.tail_delay());
+            let tail_at =
+                self.last_data_at.checked_add(self.tail_delay()).unwrap_or(self.last_data_at);
+            wake = wake.min(tail_at);
         }
         Some(wake)
     }
@@ -529,9 +552,11 @@ impl HopLeg {
             ping.extend_from_slice(&self.ping_nonce.to_be_bytes());
             ping.extend_from_slice(&self.ms(now).to_be_bytes());
             self.control.push_back(ping);
-            self.next_ping = now + PING_EVERY;
+            self.next_ping = now.checked_add(PING_EVERY).unwrap_or(now);
         }
-        if !self.parity.is_empty() && now >= self.last_data_at + self.tail_delay() {
+        if !self.parity.is_empty()
+            && now >= self.last_data_at.checked_add(self.tail_delay()).unwrap_or(self.last_data_at)
+        {
             self.close_group();
         }
         if self.missing.is_empty() || self.next_missing_ask.is_none_or(|at| now < at) {
@@ -548,8 +573,8 @@ impl HopLeg {
             if m.asks >= MAX_ASKS {
                 return false;
             }
-            m.asks += 1;
-            m.next_ask = now + reask;
+            m.asks = m.asks.saturating_add(1);
+            m.next_ask = now.checked_add(reask).unwrap_or(now);
             next_ask = Some(next_ask.map_or(m.next_ask, |cur| cur.min(m.next_ask)));
             due.push(seq);
             true
@@ -558,8 +583,8 @@ impl HopLeg {
         if due.is_empty() {
             return;
         }
-        due.sort_by_key(|&s| s.wrapping_sub(self.highest.unwrap_or(0)));
-        let mut i = 0;
+        due.sort_unstable_by_key(|&s| s.wrapping_sub(self.highest.unwrap_or(0)));
+        let mut i = 0usize;
         while let Some(&base) = due.get(i) {
             let mut bitmap = 0_u64;
             while let Some(&s) = due.get(i) {
@@ -568,7 +593,7 @@ impl HopLeg {
                     break;
                 }
                 bitmap |= 1 << off;
-                i += 1;
+                i = i.saturating_add(1);
             }
             let mut nack = self.sent.take_buf(20);
             nack.push(MAGIC);
@@ -578,7 +603,7 @@ impl HopLeg {
             nack.extend_from_slice(&self.highest.unwrap_or(0).to_be_bytes());
             nack.extend_from_slice(&self.loss_permille().to_be_bytes());
             self.control.push_back(nack);
-            self.stats.nacks_sent += 1;
+            self.stats.nacks_sent = self.stats.nacks_sent.saturating_add(1);
         }
     }
 
@@ -601,25 +626,25 @@ impl HopLeg {
                 continue;
             };
             while let Some(front) = queue.front() {
-                if count > 0 && out.len() + front.wire_len() > MTU {
+                if count > 0 && out.len().saturating_add(front.wire_len()) > MTU {
                     break;
                 }
                 let Some(r) = queue.pop_front() else { break };
-                *qb -= r.wire_len();
+                *qb = qb.saturating_sub(r.wire_len());
                 r.encode_into(&mut out);
                 match (r.class, r.tag) {
                     (1, Some(tag)) => tags.push(tag),
                     _ => untagged = true,
                 }
-                count += 1;
+                count = count.saturating_add(1);
             }
             if count > 0 && queue.front().is_some() {
                 break;
             }
         }
         self.next_seq = seq.wrapping_add(1);
-        self.stats.sent += 1;
-        self.stats.coalesced += count.saturating_sub(1);
+        self.stats.sent = self.stats.sent.saturating_add(1);
+        self.stats.coalesced = self.stats.coalesced.saturating_add(count.saturating_sub(1));
         self.last_data_at = now;
         let k = self.parity_k();
         if k == 0 {
@@ -642,7 +667,7 @@ impl HopLeg {
         self.expire(now);
         while let Some(seq) = self.resend.pop_front() {
             if let Some(sent) = self.sent.get(seq) {
-                self.stats.resent += 1;
+                self.stats.resent = self.stats.resent.saturating_add(1);
                 return Some(sent.datagram.clone());
             }
         }
@@ -661,7 +686,7 @@ impl HopLeg {
         self.expire(now);
         while let Some(seq) = self.resend.pop_front() {
             if let Some(sent) = self.sent.get(seq) {
-                self.stats.resent += 1;
+                self.stats.resent = self.stats.resent.saturating_add(1);
                 dst.clear();
                 dst.extend_from_slice(&sent.datagram);
                 return true;

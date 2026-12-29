@@ -11,6 +11,87 @@ import { sameJson, sameJsonObjectsWithoutKey } from "../../sameJson";
 
 /** Sessions per reply, first page and later ones. */
 export const SESSION_PAGE = 200;
+
+/**
+ * Every top-level session summary field read by `sessionEntry()` (`sessionList.ts`) and
+ * `direct.ts` list lookups / `seedListedSummary()`. Passed to `_acpmux/watch` and
+ * `_acpmux/sessions` so acpmux projects away heavy unused blobs (`mcpServers`, `tools`,
+ * `enforcement`, `sessionReceipt`, `models`, `modes`, `configOptions`, `commands`,
+ * `usageLimits`, `close`, `heldMessages`, `bgWaits`, `timeBreakdown`, `contextBreakdown`, etc.).
+ */
+export const SESSION_LIST_FIELDS: readonly string[] = [
+  "sessionId",
+  "qualifiedSessionId",
+  "displayName",
+  "formerNames",
+  "icon",
+  "title",
+  "titleSource",
+  "name",
+  "harness",
+  "family",
+  "agentSessionId",
+  "status",
+  "state",
+  "currentModeId",
+  "model",
+  "effort",
+  "pendingEffort",
+  "cwd",
+  "updatedAt",
+  "activityAt",
+  "createdAt",
+  "lastSeq",
+  "transcriptSeq",
+  "pendingPermissions",
+  "unread",
+  "unreadTurns",
+  "seenSeq",
+  "indicator",
+  "host",
+  "peer",
+  "where",
+  "hostKind",
+  "stale",
+  "branch",
+  "gitBranch",
+  "worktree",
+  "pinned",
+  "archived",
+  "side",
+  "tags",
+  "pullRequest",
+  "pullRequests",
+  "preview",
+  "coldArchive",
+  "lastMessage",
+  "parentId",
+  "spawnedBy",
+  "startedBy",
+  "shortName",
+  "lane",
+  "queued",
+  "waitsForSlot",
+  "turn",
+  "waitingOn",
+  "waitingPrompt",
+  "forkSeq",
+  "forksAnyTurn",
+  "turnCount",
+  "lastPrompt",
+  "inputSince",
+  "lastTurn",
+  "lifecycleReceipt",
+  "retry",
+  "retryDeciding",
+  "capacityWait",
+  "approvedPlan",
+  "usageStats",
+  "autoSession",
+  "watching",
+  "workingBelow",
+  "hasDraft",
+];
 /** Later pages one list reads at most (a million sessions) before reading the whole list instead. */
 const MAX_PAGES = 5000;
 /** Retries of a later page that failed for another reason, from the same cursor, before reading the whole list. */
@@ -374,8 +455,42 @@ export class SessionPager<S extends Summary> {
     return this.more === undefined;
   }
 
+  /** Whether the host relay accepts `fields` on `_acpmux/watch` and `_acpmux/sessions`. */
+  private projectFields = true;
   /** The watch is paused (`pause`) until the next `first`. */
   private pausedWatch = false;
+
+  /** Sends `_acpmux/watch` with server-side `fields` projection, falling back once if an older relay refuses `fields`. */
+  private async requestWatch(params: {
+    enabled: boolean;
+    limit: number;
+    afterSeq?: number;
+    listEpoch?: string;
+  }): Promise<any> {
+    if (!this.projectFields) return this.request("_acpmux/watch", params);
+    try {
+      return await this.request("_acpmux/watch", { ...params, fields: SESSION_LIST_FIELDS });
+    } catch (error) {
+      if (!fieldsRefused(error)) throw error;
+      this.projectFields = false;
+      return this.request("_acpmux/watch", params);
+    }
+  }
+
+  /** Sends `_acpmux/sessions` with server-side `fields` projection, falling back once if an older relay refuses `fields`. */
+  private async requestSessions(
+    params: { limit: number; cursor?: string; usage?: true },
+    fields: readonly string[],
+  ): Promise<any> {
+    if (!this.projectFields) return this.request("_acpmux/sessions", params);
+    try {
+      return await this.request("_acpmux/sessions", { ...params, fields });
+    } catch (error) {
+      if (!fieldsRefused(error)) throw error;
+      this.projectFields = false;
+      return this.request("_acpmux/sessions", params);
+    }
+  }
   /** The in-flight request that turned the watch off: every `first` waits for it, so acpmux turns the watch on after the pause. */
   private pauseOut?: Promise<unknown>;
 
@@ -443,7 +558,7 @@ export class SessionPager<S extends Summary> {
     // Position the in-flight follow reads after, for owed peer rows (`readOwedTo`).
     let asked = from?.seq ?? 0;
     const params = from ? { enabled: true, afterSeq: from.seq, listEpoch: from.epoch } : {};
-    let reply = await this.request("_acpmux/watch", { enabled: true, limit: SESSION_PAGE, ...params });
+    let reply = await this.requestWatch({ enabled: true, limit: SESSION_PAGE, ...params });
     if (run !== this.run) return undefined;
     if (reply?.follow !== true) return this.reset(reply, run);
     let list = kept ? (kept.rows as S[]) : this.held();
@@ -455,7 +570,7 @@ export class SessionPager<S extends Summary> {
       // A reply that says more but leaves the cursor unmoved would be asked forever; its rows are laid over the list and the next lag or reconnect reads on.
       if (at.seq <= asked) break;
       asked = at.seq;
-      reply = await this.request("_acpmux/watch", {
+      reply = await this.requestWatch({
         enabled: true,
         limit: SESSION_PAGE,
         afterSeq: at.seq,
@@ -690,7 +805,16 @@ export class SessionPager<S extends Summary> {
       prev = session;
       kept.push(session);
     }
-    const incoming = this.changed.size > 0 ? [...this.changed.values()] : [];
+    const changedSize = this.changed.size;
+    let incoming: S[];
+    if (changedSize === 0) {
+      incoming = EMPTY_SESSIONS as unknown as S[];
+    } else if (changedSize === 1) {
+      incoming = [this.changed.values().next().value!];
+    } else {
+      incoming = [];
+      for (const session of this.changed.values()) incoming.push(session);
+    }
     return mergeNewestFirst(kept, incoming, sorted);
   }
 
@@ -705,7 +829,9 @@ export class SessionPager<S extends Summary> {
     let next = first.next;
     const seen = new Set<string>();
     // Index held rows instead of rescanning prior pages. A session_changed during paging is covered by changed/purged.
-    const known = new Set(held().map((session) => session.sessionId));
+    const known = new Set<string>();
+    const initialHeld = held();
+    for (let i = 0; i < initialHeld.length; i += 1) known.add(initialHeld[i]!.sessionId);
     while (next !== undefined) {
       if (run !== this.run) return false;
       let page: SessionPage<S>;
@@ -715,7 +841,7 @@ export class SessionPager<S extends Summary> {
         let read: SessionPage<S> | undefined;
         for (let tries = 0; read === undefined; tries += 1) {
           try {
-            read = pageOf<S>(await this.request("_acpmux/sessions", { limit: SESSION_PAGE, cursor: next }));
+            read = pageOf<S>(await this.requestSessions({ limit: SESSION_PAGE, cursor: next }, SESSION_LIST_FIELDS));
           } catch (error) {
             if (run !== this.run) return false;
             if (!paced(error) && tries >= PAGE_RETRIES) break;
@@ -726,13 +852,16 @@ export class SessionPager<S extends Summary> {
         page = read ?? { sessions: await this.whole() };
       }
       if (run !== this.run) return false;
-      const fresh = page.sessions.filter(
-        (session) =>
-          !known.has(session.sessionId) && !this.changed.has(session.sessionId) && !this.purged.has(session.sessionId),
-      );
+      const fresh: S[] = [];
+      const pageSessions = page.sessions;
+      for (let i = 0; i < pageSessions.length; i += 1) {
+        const session = pageSessions[i]!;
+        const id = session.sessionId;
+        if (!known.has(id) && !this.changed.has(id) && !this.purged.has(id)) fresh.push(session);
+      }
       if (fresh.length > 0) {
         // Learn IDs only after filtering, so duplicate session IDs within one page (a local and a peer copy) behave as before.
-        for (const session of fresh) known.add(session.sessionId);
+        for (let i = 0; i < fresh.length; i += 1) known.add(fresh[i]!.sessionId);
         add(fresh);
       }
       next = page.next;
@@ -759,7 +888,7 @@ export class SessionPager<S extends Summary> {
     let cursor: string | undefined;
     do {
       const page = pageOf<S>(
-        await this.request("_acpmux/sessions", { usage: true, limit: SESSION_PAGE, ...(cursor ? { cursor } : {}) }),
+        await this.requestSessions({ usage: true, limit: SESSION_PAGE, ...(cursor ? { cursor } : {}) }, ["usageStats"]),
       );
       for (const session of page.sessions)
         if (session.usageStats !== undefined) found.set(session.sessionId, session.usageStats);
@@ -787,7 +916,11 @@ export class SessionPager<S extends Summary> {
     const digest = typeof reply?.digest === "string" ? reply.digest : undefined;
     if (digest && held && reply.unchanged === true && held.digest === digest) return held.usage;
     if (digest && reply.usage && typeof reply.usage === "object") {
-      const usage = new Map<string, unknown>(Object.entries(reply.usage));
+      const usage = new Map<string, unknown>();
+      const rawUsage = reply.usage as Record<string, unknown>;
+      for (const key in rawUsage) {
+        if (Object.hasOwn(rawUsage, key)) usage.set(key, rawUsage[key]);
+      }
       this.usageHeld = { digest, usage };
       return usage;
     }
@@ -801,6 +934,8 @@ export class SessionPager<S extends Summary> {
     this.run += 1;
   }
 }
+
+const EMPTY_SESSIONS: readonly never[] = Object.freeze([]);
 
 /** Whether two `usageStats` read the same but for when acpmux read them. */
 function sameBut(a: unknown, b: unknown): boolean {
@@ -845,4 +980,9 @@ export function withUsage<S extends Summary>(list: S[], usage: ReadonlyMap<strin
 function methodRefused(error: unknown): boolean {
   const code = (error as { code?: unknown } | null)?.code;
   return code === -32601 || code === "transport.method_refused" || code === "remote.unsupported";
+}
+
+function fieldsRefused(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "transport.intent_invalid" || code === -32602 || methodRefused(error);
 }

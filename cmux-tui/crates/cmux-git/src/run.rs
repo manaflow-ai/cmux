@@ -584,10 +584,12 @@ pub fn bound_cpu(command: &mut Command, deadline: Duration) {
 /// Kills git and anything it started, so the output pipes close.
 fn stop(child: &mut Child) {
     #[cfg(unix)]
-    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+    if let Ok(group) = libc::pid_t::try_from(child.id())
+        && let Some(pgid) = group.checked_neg()
+    {
         // SAFETY: `kill` takes plain integers; the group is the one git leads.
         unsafe {
-            libc::kill(-group, libc::SIGKILL);
+            libc::kill(pgid, libc::SIGKILL);
         }
     }
     let _ = child.kill();
@@ -600,7 +602,11 @@ const MAX_RECORD_BYTES: usize = 64 * 1024;
 
 /// Reads NUL-terminated records to the end, keeping those `keep` accepts up
 /// to `limit` bytes.
-fn drain_records(mut reader: impl Read, limit: usize, keep: fn(&[u8]) -> bool) -> (Vec<u8>, bool) {
+pub(crate) fn drain_records(
+    mut reader: impl Read,
+    limit: usize,
+    keep: fn(&[u8]) -> bool,
+) -> (Vec<u8>, bool) {
     let mut kept = Vec::new();
     let mut truncated = false;
     let mut record = Vec::new();
@@ -609,7 +615,7 @@ fn drain_records(mut reader: impl Read, limit: usize, keep: fn(&[u8]) -> bool) -
         if !keep(record) {
             return;
         }
-        if kept.len() + record.len() + 1 > limit {
+        if kept.len().saturating_add(record.len()).saturating_add(1) > limit {
             truncated = true;
         } else {
             kept.extend_from_slice(record);
@@ -621,17 +627,33 @@ fn drain_records(mut reader: impl Read, limit: usize, keep: fn(&[u8]) -> bool) -
         match reader.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => {
-                for &byte in &chunk[..read] {
-                    if byte == 0 {
+                let mut rest = chunk.get(..read).unwrap_or(&[]);
+                while !rest.is_empty() {
+                    if let Some(nul) = crate::parse::find_byte(rest, 0) {
+                        let piece = rest.get(..nul).unwrap_or(&[]);
                         if !oversized {
-                            accept(&record, &mut kept);
+                            if record.is_empty() {
+                                if piece.len() <= MAX_RECORD_BYTES {
+                                    accept(piece, &mut kept);
+                                }
+                            } else if piece.len() <= MAX_RECORD_BYTES.saturating_sub(record.len()) {
+                                record.extend_from_slice(piece);
+                                accept(&record, &mut kept);
+                            }
                         }
                         record.clear();
                         oversized = false;
-                    } else if record.len() < MAX_RECORD_BYTES {
-                        record.push(byte);
+                        rest = rest.get(nul.saturating_add(1)..).unwrap_or(&[]);
                     } else {
-                        oversized = true;
+                        if !oversized {
+                            let room = MAX_RECORD_BYTES.saturating_sub(record.len());
+                            if rest.len() <= room {
+                                record.extend_from_slice(rest);
+                            } else {
+                                oversized = true;
+                            }
+                        }
+                        break;
                     }
                 }
             }
@@ -659,7 +681,9 @@ fn drain(mut reader: impl Read, limit: usize) -> (Vec<u8>, bool) {
                 if read > room {
                     truncated = true;
                 }
-                kept.extend_from_slice(&chunk[..read.min(room)]);
+                if let Some(slice) = chunk.get(..read.min(room)) {
+                    kept.extend_from_slice(slice);
+                }
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(_) => break,

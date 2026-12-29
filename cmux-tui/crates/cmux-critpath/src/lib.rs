@@ -20,6 +20,7 @@
 //! ([`spans`]) so landing, CI and nightly timelines feed the same analysis.
 
 pub mod acpmux;
+mod json_scan;
 pub mod spans;
 
 use std::collections::{BTreeMap, BinaryHeap, HashMap};
@@ -92,6 +93,14 @@ pub struct Segment {
     /// The wait before the node started after its waker ended (0 when it started at once).
     pub gap: i64,
     pub dur: i64,
+}
+
+struct PreparedReplay<'a> {
+    gaps: &'a [i64],
+    origin: i64,
+    full_ends: &'a [i64],
+    full: i64,
+    path: &'a [Segment],
 }
 
 struct ReplayBase<'a> {
@@ -214,32 +223,36 @@ impl Graph {
                 *flag = false;
             }
         }
-        // Flat CSR for crossing edges `d -> j` (`j > d + 1`): zero per-node Vec heap allocations.
-        let mut out_start = vec![0usize; n + 1];
-        let mut acc = 0usize;
-        for (i, &deg) in out_deg.iter().enumerate() {
-            if let Some(slot) = out_start.get_mut(i) {
+        // Flat CSR for crossing edges `d -> j` (`j > d + 1`): skip completely when none exist.
+        let mut out_start = Vec::new();
+        let mut out_edges = Vec::new();
+        if total_crossing > 0 {
+            out_start.resize(n + 1, 0);
+            let mut acc = 0usize;
+            for (i, &deg) in out_deg.iter().enumerate() {
+                if let Some(slot) = out_start.get_mut(i) {
+                    *slot = acc;
+                }
+                acc += deg;
+            }
+            if let Some(slot) = out_start.get_mut(n) {
                 *slot = acc;
             }
-            acc += deg;
-        }
-        if let Some(slot) = out_start.get_mut(n) {
-            *slot = acc;
-        }
-        let mut cursor = out_start.clone();
-        let mut out_edges = vec![(0i64, 0usize); total_crossing];
-        for (j, node) in self.nodes.iter().enumerate() {
-            let gap = gaps.get(j).copied().unwrap_or(0);
-            let tail = gap + node.dur() + bwd_after.get(j).copied().unwrap_or(0);
-            for &d in &node.deps {
-                if j > d + 1
-                    && let Some(from_end) = full_ends.get(d).copied()
-                    && let Some(pos) = cursor.get_mut(d)
-                {
-                    if let Some(edge_slot) = out_edges.get_mut(*pos) {
-                        *edge_slot = (from_end + tail, j);
+            let mut cursor = out_start.clone();
+            out_edges.resize(total_crossing, (0i64, 0usize));
+            for (j, node) in self.nodes.iter().enumerate() {
+                let gap = gaps.get(j).copied().unwrap_or(0);
+                let tail = gap + node.dur() + bwd_after.get(j).copied().unwrap_or(0);
+                for &d in &node.deps {
+                    if j > d + 1
+                        && let Some(from_end) = full_ends.get(d).copied()
+                        && let Some(pos) = cursor.get_mut(d)
+                    {
+                        if let Some(edge_slot) = out_edges.get_mut(*pos) {
+                            *edge_slot = (from_end + tail, j);
+                        }
+                        *pos += 1;
                     }
-                    *pos += 1;
                 }
             }
         }
@@ -302,30 +315,31 @@ impl Graph {
         path
     }
 
-    fn drag_by_cat_prepared(
+    fn drag_by_cat_for_each(
         &self,
-        gaps: &[i64],
-        origin: i64,
-        full_ends: &[i64],
-        full: i64,
-        path: &[Segment],
-    ) -> Vec<(String, i64, i64)> {
-        let mut on_path: BTreeMap<&str, i64> = BTreeMap::new();
+        prep: &PreparedReplay<'_>,
+        sorted: bool,
+        mut emit: impl FnMut(&str, i64, i64),
+    ) {
+        let PreparedReplay { gaps, origin, full_ends, full, path } = *prep;
+        let mut cat_to_id: HashMap<&str, usize> = HashMap::with_capacity(path.len().min(32));
+        let mut cats: Vec<(&str, i64)> = Vec::with_capacity(path.len().min(32));
         for seg in path {
             if let Some(n) = self.nodes.get(seg.node) {
-                *on_path.entry(n.cat.as_str()).or_default() += seg.dur;
+                let key = n.cat.as_str();
+                if let Some(&cid) = cat_to_id.get(key) {
+                    if let Some(slot) = cats.get_mut(cid) {
+                        slot.1 = slot.1.saturating_add(seg.dur);
+                    }
+                } else {
+                    let cid = cats.len();
+                    cat_to_id.insert(key, cid);
+                    cats.push((key, seg.dur));
+                }
             }
         }
-        if on_path.is_empty() {
-            return Vec::new();
-        }
-        // Map each critical-path category to a dense u32 id, tracking first index & count.
-        let mut cat_to_id: HashMap<&str, usize> = HashMap::with_capacity(on_path.len());
-        let mut cats: Vec<(&str, i64)> = Vec::with_capacity(on_path.len());
-        for (cat, path_ms) in on_path {
-            let cid = cats.len();
-            cat_to_id.insert(cat, cid);
-            cats.push((cat, path_ms));
+        if cats.is_empty() {
+            return;
         }
         let mut counts = vec![0usize; cats.len()];
         let mut first_idx = vec![usize::MAX; cats.len()];
@@ -351,17 +365,31 @@ impl Graph {
         } else {
             Vec::new()
         };
-        let mut prefix_max = Vec::with_capacity(full_ends.len());
-        let mut run = origin;
-        for &e in full_ends {
-            run = run.max(e);
-            prefix_max.push(run);
-        }
+        let needs_replay =
+            counts.iter().any(|&c| c != 1) || (singleton_count < 2 && singleton_count > 0);
+        let mut prefix_max = if needs_replay {
+            let mut pm = Vec::with_capacity(full_ends.len());
+            let mut run = origin;
+            for &e in full_ends {
+                run = run.max(e);
+                pm.push(run);
+            }
+            pm
+        } else {
+            Vec::new()
+        };
         let base = ReplayBase { gaps, full_ends, prefix_max: &prefix_max, origin };
-        let mut scratch_ends = Vec::with_capacity(self.nodes.len());
-        cats.into_iter()
-            .enumerate()
-            .map(|(cid, (cat, path_ms))| {
+        let mut scratch_ends =
+            if needs_replay { Vec::with_capacity(self.nodes.len()) } else { Vec::new() };
+        if sorted {
+            let mut order: Vec<usize> = (0..cats.len()).collect();
+            order.sort_unstable_by(|&a, &b| {
+                let ca = cats.get(a).map_or("", |x| x.0);
+                let cb = cats.get(b).map_or("", |x| x.0);
+                ca.cmp(cb)
+            });
+            for cid in order {
+                let Some(&(cat, path_ms)) = cats.get(cid) else { continue };
                 let count = counts.get(cid).copied().unwrap_or(0);
                 let first = first_idx.get(cid).copied().unwrap_or(0);
                 let drag = if count == 1 && !single_drags.is_empty() {
@@ -370,11 +398,45 @@ impl Graph {
                     let without = self.replay_from(&base, first, &mut scratch_ends, |i, _| {
                         node_cat.get(i).copied() == Some(cid)
                     });
-                    full - without
+                    full.saturating_sub(without)
                 };
-                (cat.to_string(), drag, path_ms)
-            })
-            .collect()
+                emit(cat, drag, path_ms);
+            }
+        } else {
+            for (cid, &(cat, path_ms)) in cats.iter().enumerate() {
+                let count = counts.get(cid).copied().unwrap_or(0);
+                let first = first_idx.get(cid).copied().unwrap_or(0);
+                let drag = if count == 1 && !single_drags.is_empty() {
+                    single_drags.get(first).copied().unwrap_or(0)
+                } else {
+                    let without = self.replay_from(&base, first, &mut scratch_ends, |i, _| {
+                        node_cat.get(i).copied() == Some(cid)
+                    });
+                    full.saturating_sub(without)
+                };
+                emit(cat, drag, path_ms);
+            }
+        }
+        let _ = &mut prefix_max;
+    }
+
+    fn drag_by_cat_prepared(
+        &self,
+        gaps: &[i64],
+        origin: i64,
+        full_ends: &[i64],
+        full: i64,
+        path: &[Segment],
+    ) -> Vec<(String, i64, i64)> {
+        let mut out = Vec::new();
+        self.drag_by_cat_for_each(
+            &PreparedReplay { gaps, origin, full_ends, full, path },
+            true,
+            |cat, drag, path_ms| {
+                out.push((cat.to_string(), drag, path_ms));
+            },
+        );
+        out
     }
 
     /// The run's end when the nodes `zero` says are taken to cost nothing. Roots keep their real
@@ -398,8 +460,33 @@ impl Graph {
 
     /// The critical path, first segment first.
     pub fn critical_path(&self) -> Vec<Segment> {
-        let gaps = self.gaps();
-        self.critical_path_with_gaps(&gaps)
+        let end_of = |i: usize| self.nodes.get(i).map_or(i64::MIN, |n| n.end);
+        let Some(mut at) = (0..self.nodes.len()).max_by_key(|&i| (end_of(i), i)) else {
+            return Vec::new();
+        };
+        let mut path = Vec::with_capacity(self.nodes.len().min(32));
+        while let Some(n) = self.nodes.get(at) {
+            let mut best_waker: Option<(i64, usize)> = None;
+            for &d in &n.deps {
+                if let Some(p) = self.nodes.get(d) {
+                    let cand = (p.end, d);
+                    if best_waker.is_none_or(|cur| cand > cur) {
+                        best_waker = Some(cand);
+                    }
+                }
+            }
+            let gap = match best_waker {
+                Some((ready, _)) => (n.start - ready).max(0),
+                None => 0,
+            };
+            path.push(Segment { node: at, gap, dur: n.dur() });
+            match best_waker {
+                Some((_, waker)) => at = waker,
+                None => break,
+            }
+        }
+        path.reverse();
+        path
     }
 
     /// Drag of every category with time on the critical path: (category, drag ms, path ms).
@@ -469,12 +556,19 @@ impl Rollup {
         let full = g.replay_into(&gaps, origin, &mut full_ends, |_, _| false);
         self.elapsed_ms += full - origin;
         let path = g.critical_path_with_gaps(&gaps);
-        for (cat, drag, path_ms) in g.drag_by_cat_prepared(&gaps, origin, &full_ends, full, &path) {
-            let e = self.cats.entry(cat).or_default();
-            e.0 += drag;
-            e.1 += path_ms;
-            e.2 += 1;
-        }
+        g.drag_by_cat_for_each(
+            &PreparedReplay { gaps: &gaps, origin, full_ends: &full_ends, full, path: &path },
+            false,
+            |cat, drag, path_ms| {
+                if let Some(e) = self.cats.get_mut(cat) {
+                    e.0 = e.0.saturating_add(drag);
+                    e.1 = e.1.saturating_add(path_ms);
+                    e.2 = e.2.saturating_add(1);
+                } else {
+                    self.cats.insert(cat.to_string(), (drag, path_ms, 1));
+                }
+            },
+        );
         for seg in &path {
             if let Some(n) = g.nodes.get(seg.node) {
                 *self.states.entry(n.state).or_default() += seg.dur;
@@ -507,21 +601,35 @@ pub fn quantiles(values: &mut [i64]) -> (i64, i64, i64, i64) {
 /// node, and a flow arrow from each waker to the node it woke. The event-time view.
 pub fn perfetto(graphs: &[Graph]) -> serde_json::Value {
     use serde_json::json;
-    let mut events = Vec::new();
+    let est: usize = graphs
+        .iter()
+        .map(|g| {
+            let deps: usize = g.nodes.iter().map(|n| n.deps.len()).sum();
+            g.nodes.len().saturating_add(deps.saturating_mul(2)).saturating_add(1)
+        })
+        .sum();
+    let mut events = Vec::with_capacity(est);
     let mut flow = 0u64;
+    let mut on_path: Vec<bool> = Vec::new();
     for (tid, g) in graphs.iter().enumerate() {
         events.push(json!({"ph": "M", "name": "thread_name", "pid": 1, "tid": tid, "args": {"name": g.label}}));
-        let path: std::collections::BTreeSet<usize> =
-            g.critical_path().iter().map(|s| s.node).collect();
+        on_path.clear();
+        on_path.resize(g.nodes.len(), false);
+        for seg in g.critical_path() {
+            if let Some(slot) = on_path.get_mut(seg.node) {
+                *slot = true;
+            }
+        }
         for (i, n) in g.nodes.iter().enumerate() {
+            let critical = on_path.get(i).copied().unwrap_or(false);
             events.push(json!({
                 "ph": "X", "pid": 1, "tid": tid, "name": n.name, "cat": n.cat,
                 "ts": n.start * 1000, "dur": n.dur() * 1000,
-                "args": {"state": n.state.as_str(), "critical": path.contains(&i)},
+                "args": {"state": n.state.as_str(), "critical": critical},
             }));
             for &d in &n.deps {
                 let Some(from) = g.nodes.get(d) else { continue };
-                flow += 1;
+                flow = flow.saturating_add(1);
                 events.push(json!({"ph": "s", "id": flow, "pid": 1, "tid": tid, "ts": from.end * 1000, "name": "wake", "cat": "wake"}));
                 events.push(json!({"ph": "f", "bp": "e", "id": flow, "pid": 1, "tid": tid, "ts": n.start * 1000, "name": "wake", "cat": "wake"}));
             }
@@ -533,29 +641,50 @@ pub fn perfetto(graphs: &[Graph]) -> serde_json::Value {
 /// Folded stacks of the critical paths (flamegraph.pl, speedscope, inferno): `run;state;cat;name ms`,
 /// waits as `wait;<what it waited for>`. The aggregate view: where path time goes, summed.
 pub fn folded(graphs: &[Graph], by_run: bool) -> String {
+    use std::fmt::Write as _;
+
     let mut stacks: BTreeMap<String, i64> = BTreeMap::new();
+    let mut key_buf = String::with_capacity(160);
     for g in graphs {
-        let head = if by_run { format!("{};", sanitize(&g.label)) } else { String::new() };
+        key_buf.clear();
+        if by_run {
+            sanitize_into(&mut key_buf, &g.label);
+            key_buf.push(';');
+        }
+        let head_len = key_buf.len();
         for seg in g.critical_path() {
             let Some(n) = g.nodes.get(seg.node) else { continue };
             if seg.gap > 0 {
-                *stacks.entry(format!("{head}wait;until:{}", sanitize(&n.cat))).or_default() +=
-                    seg.gap;
+                key_buf.truncate(head_len);
+                key_buf.push_str("wait;until:");
+                sanitize_into(&mut key_buf, &n.cat);
+                if let Some(slot) = stacks.get_mut(key_buf.as_str()) {
+                    *slot = slot.saturating_add(seg.gap);
+                } else {
+                    stacks.insert(key_buf.clone(), seg.gap);
+                }
             }
             if seg.dur > 0 {
-                let key = format!(
-                    "{head}{};{};{}",
-                    n.state.as_str(),
-                    sanitize(&n.cat),
-                    sanitize(&n.name)
-                );
-                *stacks.entry(key).or_default() += seg.dur;
+                key_buf.truncate(head_len);
+                key_buf.push_str(n.state.as_str());
+                key_buf.push(';');
+                sanitize_into(&mut key_buf, &n.cat);
+                key_buf.push(';');
+                sanitize_into(&mut key_buf, &n.name);
+                if let Some(slot) = stacks.get_mut(key_buf.as_str()) {
+                    *slot = slot.saturating_add(seg.dur);
+                } else {
+                    stacks.insert(key_buf.clone(), seg.dur);
+                }
             }
         }
     }
-    let mut out = String::new();
+    let est_bytes: usize = stacks.keys().map(|k| k.len().saturating_add(16)).sum();
+    let mut out = String::with_capacity(est_bytes);
     for (k, v) in stacks {
-        out.push_str(&format!("{k} {v}\n"));
+        out.push_str(&k);
+        out.push(' ');
+        let _ = writeln!(&mut out, "{v}");
     }
     out
 }
@@ -566,8 +695,26 @@ pub fn field<'a>(v: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
     v.get(key).unwrap_or(&NULL)
 }
 
-fn sanitize(text: &str) -> String {
-    text.chars().map(|c| if c == ';' || c == '\n' || c == ' ' { '_' } else { c }).take(80).collect()
+fn sanitize_into(out: &mut String, text: &str) {
+    if text.is_ascii() {
+        let slice = text.as_bytes();
+        let take = slice.len().min(80);
+        if let Some(head) = slice.get(..take) {
+            if !head.iter().any(|&b| matches!(b, b';' | b'\n' | b' '))
+                && let Some(s) = text.get(..take)
+            {
+                out.push_str(s);
+                return;
+            }
+            for &b in head {
+                out.push(if matches!(b, b';' | b'\n' | b' ') { '_' } else { char::from(b) });
+            }
+        }
+        return;
+    }
+    for c in text.chars().take(80) {
+        out.push(if c == ';' || c == '\n' || c == ' ' { '_' } else { c });
+    }
 }
 
 #[cfg(test)]

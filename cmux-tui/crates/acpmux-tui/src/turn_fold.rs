@@ -9,6 +9,8 @@
 //! - cmux#41774, #41537: the final reply is the last reply with words in it, and calls, plans,
 //!   thoughts and notes the harness sent after it fold with the work instead of trailing under it.
 
+use std::borrow::Cow;
+
 use acpmux::transcript::{Item, Transcript};
 
 /// An error card a later turn has gone past (cmux#48464): once the chat went on and a later turn
@@ -16,11 +18,11 @@ use acpmux::transcript::{Item, Transcript};
 /// completed yet, so it supersedes nothing while it runs.
 pub(crate) fn superseded_error(t: &Transcript, i: usize) -> bool {
     let prompt = |x: &Item| matches!(x, Item::User { queued: false, steer: false, .. });
-    let mut at = i + 1;
+    let mut at = i.saturating_add(1);
     while let Some(off) = t.items.get(at..).and_then(|rest| rest.iter().position(prompt)) {
-        let start = at + off + 1;
+        let start = at.saturating_add(off).saturating_add(1);
         let rest = t.items.get(start..).unwrap_or_default();
-        let end = rest.iter().position(prompt).map_or(t.items.len(), |p| start + p);
+        let end = rest.iter().position(prompt).map_or(t.items.len(), |p| start.saturating_add(p));
         let live = end == t.items.len() && t.status == "running";
         let turn = t.items.get(start..end).unwrap_or_default();
         if !live
@@ -45,26 +47,42 @@ pub(crate) fn is_takeaway(text: &str) -> bool {
     if text.is_empty() {
         return false;
     }
-    text.chars().count() > SHORT_NOTE_CHARS
-        || text.split('\n').count() > TAKEAWAY_LINES
-        || text.contains('?')
+    let too_long = if text.is_ascii() {
+        text.len() > SHORT_NOTE_CHARS
+    } else {
+        text.chars().count() > SHORT_NOTE_CHARS
+    };
+    if too_long {
+        return true;
+    }
+    let mut line_count = 0_usize;
+    let mut second_line_blank = false;
+    for line in text.split('\n') {
+        line_count = line_count.saturating_add(1);
+        if line_count > TAKEAWAY_LINES {
+            return true;
+        }
+        if line_count == 2 && line.trim().is_empty() {
+            second_line_blank = true;
+        }
+        if is_list_line(line) {
+            return true;
+        }
+    }
+    // `\n\s*\n`: a second paragraph (with <= 3 lines, only line 2 can be an inner blank line).
+    if line_count == 3 && second_line_blank {
+        return true;
+    }
+    if text.contains('?')
         || text.contains("```")
         || text.contains("~~~")
-        || has_blank_line(text)
-        || text.lines().any(is_list_line)
         || text.contains("](")
         || text.contains("http://")
         || text.contains("https://")
-        || !is_work_narration(text)
-}
-
-/// `\n\s*\n`: a second paragraph.
-fn has_blank_line(text: &str) -> bool {
-    let lines: Vec<&str> = text.split('\n').collect();
-    lines.len() > 2
-        && lines
-            .get(1..lines.len().saturating_sub(1))
-            .is_some_and(|inner| inner.iter().any(|l| l.trim().is_empty()))
+    {
+        return true;
+    }
+    !is_work_narration(text)
 }
 
 /// `^\s*(?:[-*+]|\d+[.)])\s`: a list item.
@@ -85,37 +103,64 @@ fn is_list_line(line: &str) -> bool {
     rest.starts_with(char::is_whitespace)
 }
 
-/// Sentences split at `.`, `!` or `?` followed by space or the end; an ellipsis counts as a stop.
-fn sentences(text: &str) -> Vec<String> {
-    let text = text.replace('…', ".");
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut i = 0;
-    while let Some(&ch) = chars.get(i) {
-        if matches!(ch, '.' | '!' | '?') {
+/// Visits each non-empty sentence slice in `text` (where `…` has already been normalized to `.`).
+/// Returns `false` if `visit` stops early.
+fn visit_sentences(text: &str, mut visit: impl FnMut(&str) -> bool) -> bool {
+    let bytes = text.as_bytes();
+    let mut seg_start = 0_usize;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        let Some(&b) = bytes.get(i) else { break };
+        if matches!(b, b'.' | b'!' | b'?') {
             // An ellipsis ("...") is one stop.
             let mut j = i;
-            while ch == '.' && chars.get(j + 1) == Some(&'.') {
-                j += 1;
+            while b == b'.' && bytes.get(j.saturating_add(1)) == Some(&b'.') {
+                j = j.saturating_add(1);
             }
-            if chars.get(j + 1).is_none_or(|c| c.is_whitespace()) {
-                out.push(std::mem::take(&mut cur));
-                i = j + 1;
-                while chars.get(i).is_some_and(|c| c.is_whitespace()) {
-                    i += 1;
+            let after_stop = j.saturating_add(1);
+            let next_char = text.get(after_stop..).and_then(|r| r.chars().next());
+            if next_char.is_none_or(char::is_whitespace) {
+                let seg = text.get(seg_start..i).unwrap_or_default();
+                if !seg.trim().is_empty() && !visit(seg) {
+                    return false;
                 }
+                let mut skip = after_stop;
+                while let Some(ws) = text.get(skip..).and_then(|r| r.chars().next()) {
+                    if !ws.is_whitespace() {
+                        break;
+                    }
+                    skip = skip.saturating_add(ws.len_utf8());
+                }
+                seg_start = skip;
+                i = skip;
                 continue;
             }
-            cur.extend(chars.get(i..=j).unwrap_or_default());
-            i = j + 1;
+            i = after_stop;
             continue;
         }
-        cur.push(ch);
-        i += 1;
+        i = i.saturating_add(1);
     }
-    out.push(cur);
-    out.into_iter().filter(|s| !s.trim().is_empty()).collect()
+    let tail = text.get(seg_start..).unwrap_or_default();
+    if !tail.trim().is_empty() && !visit(tail) {
+        return false;
+    }
+    true
+}
+
+/// Sentences split at `.`, `!` or `?` followed by space or the end; an ellipsis counts as a stop.
+#[cfg(test)]
+fn sentences(text: &str) -> Vec<String> {
+    let normalized: Cow<'_, str> = if text.contains('…') {
+        Cow::Owned(text.replace('…', "."))
+    } else {
+        Cow::Borrowed(text)
+    };
+    let mut out = Vec::new();
+    visit_sentences(&normalized, |seg| {
+        out.push(seg.to_owned());
+        true
+    });
+    out
 }
 
 const ACTIONS: &[&str] =
@@ -132,48 +177,138 @@ const GERUNDS: &[&str] = &[
     "verifying",
     "waiting",
 ];
+
 /// Words after the action that make the sentence say something (an answer, not narration).
-const CLAUSE_WORDS: &[&str] = &[
-    "am",
-    "is",
-    "are",
-    "was",
-    "were",
-    "has",
-    "have",
-    "had",
-    "can",
-    "could",
-    "should",
-    "would",
-    "will",
-    "because",
-    "but",
-    "however",
-    "therefore",
-    "mean",
-    "means",
-    "show",
-    "shows",
-    "reveal",
-    "reveals",
-    "than",
-];
+fn is_clause_word(word: &str) -> bool {
+    matches!(
+        word,
+        "am" | "is"
+            | "are"
+            | "was"
+            | "were"
+            | "has"
+            | "have"
+            | "had"
+            | "can"
+            | "could"
+            | "should"
+            | "would"
+            | "will"
+            | "because"
+            | "but"
+            | "however"
+            | "therefore"
+            | "mean"
+            | "means"
+            | "show"
+            | "shows"
+            | "reveal"
+            | "reveals"
+            | "than"
+    )
+}
+
 /// Words before which an "-ed" word is an adjective ("the failed jobs"), not a verb.
-const ED_ADJECTIVE_AFTER: &[&str] = &[
-    "the", "a", "an", "its", "this", "that", "these", "those", "each", "every", "all", "any", "my",
-    "your", "our", "their", "some", "both", "for", "of", "in", "on", "from", "with", "to", "at",
-    "by", "and", "or", "newly", "recently",
-];
+fn is_ed_adjective_after(word: &str) -> bool {
+    matches!(
+        word,
+        "the"
+            | "a"
+            | "an"
+            | "its"
+            | "this"
+            | "that"
+            | "these"
+            | "those"
+            | "each"
+            | "every"
+            | "all"
+            | "any"
+            | "my"
+            | "your"
+            | "our"
+            | "their"
+            | "some"
+            | "both"
+            | "for"
+            | "of"
+            | "in"
+            | "on"
+            | "from"
+            | "with"
+            | "to"
+            | "at"
+            | "by"
+            | "and"
+            | "or"
+            | "newly"
+            | "recently"
+    )
+}
+
 /// Verbs a gerund subject takes: "Checking the cache found no errors." reports a result.
-const FINDING_VERBS: &[&str] = &[
-    "found", "took", "made", "gave", "got", "came", "went", "ran", "saw", "left", "broke", "said",
-    "told", "kept", "held", "brought", "knew", "lost", "won", "beat", "fell", "grew", "stood",
-    "meant", "cost", "finds", "takes", "makes", "gives", "gets", "works", "fails", "passes",
-    "helps", "saves", "costs", "beats", "wins", "needs", "breaks", "returns", "stays", "matches",
-    "fixes", "causes", "leads", "keeps", "hides", "drops", "skips", "hangs", "crashes", "seems",
-    "looks", "turns", "proves", "confirms",
-];
+fn is_finding_verb(word: &str) -> bool {
+    matches!(
+        word,
+        "found"
+            | "took"
+            | "made"
+            | "gave"
+            | "got"
+            | "came"
+            | "went"
+            | "ran"
+            | "saw"
+            | "left"
+            | "broke"
+            | "said"
+            | "told"
+            | "kept"
+            | "held"
+            | "brought"
+            | "knew"
+            | "lost"
+            | "won"
+            | "beat"
+            | "fell"
+            | "grew"
+            | "stood"
+            | "meant"
+            | "cost"
+            | "finds"
+            | "takes"
+            | "makes"
+            | "gives"
+            | "gets"
+            | "works"
+            | "fails"
+            | "passes"
+            | "helps"
+            | "saves"
+            | "costs"
+            | "beats"
+            | "wins"
+            | "needs"
+            | "breaks"
+            | "returns"
+            | "stays"
+            | "matches"
+            | "fixes"
+            | "causes"
+            | "leads"
+            | "keeps"
+            | "hides"
+            | "drops"
+            | "skips"
+            | "hangs"
+            | "crashes"
+            | "seems"
+            | "looks"
+            | "turns"
+            | "proves"
+            | "confirms"
+    )
+}
 
 /// The action that opens a narration sentence, as its byte length, or None.
 fn action_len(lower: &str) -> Option<usize> {
@@ -184,7 +319,7 @@ fn action_len(lower: &str) -> Option<usize> {
         if let Some(rest) = lower.strip_prefix(lead) {
             for a in ACTIONS {
                 if rest.starts_with(a) && word_end(rest, a.len()) {
-                    return Some(lead.len() + a.len());
+                    return Some(lead.len().saturating_add(a.len()));
                 }
             }
         }
@@ -193,18 +328,12 @@ fn action_len(lower: &str) -> Option<usize> {
         if let Some(rest) = lower.strip_prefix(lead) {
             for g in GERUNDS {
                 if rest.starts_with(g) && word_end(rest, g.len()) {
-                    return Some(lead.len() + g.len());
+                    return Some(lead.len().saturating_add(g.len()));
                 }
             }
         }
     }
     None
-}
-
-fn words(s: &str) -> Vec<String> {
-    s.split_whitespace()
-        .map(|w| w.chars().filter(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-')).collect())
-        .collect()
 }
 
 /// "Both … still running": a progress note about background work.
@@ -219,45 +348,96 @@ fn is_still_running(lower: &str) -> bool {
     })
 }
 
-fn has_finite_verb(rest: &str) -> bool {
-    let w = words(rest);
-    w.iter().enumerate().any(|(at, word)| {
-        if at == 0 {
+/// Single-pass check of `rest` (already lowercased) for any clause word or finite verb.
+fn rest_is_plain_narration(rest: &str) -> bool {
+    if rest.bytes().any(|b| matches!(b, b',' | b';' | b':' | b'|')) {
+        return false;
+    }
+    let mut stack = [0_u8; 64];
+    let mut heap = String::new();
+    let mut prev_was_ed_adj = false;
+    for (at, raw) in rest.split_whitespace().enumerate() {
+        let word: &str = if raw.is_ascii() && raw.len() <= stack.len() {
+            let mut n = 0_usize;
+            for &b in raw.as_bytes() {
+                if b.is_ascii_alphabetic() || matches!(b, b'\'' | b'-') {
+                    if let Some(slot) = stack.get_mut(n) {
+                        *slot = b;
+                    }
+                    n = n.saturating_add(1);
+                }
+            }
+            std::str::from_utf8(stack.get(..n).unwrap_or_default()).unwrap_or_default()
+        } else {
+            heap.clear();
+            for c in raw.chars() {
+                if c.is_alphabetic() || matches!(c, '\'' | '’' | '-') {
+                    heap.push(c);
+                }
+            }
+            heap.as_str()
+        };
+        if is_clause_word(word) {
             return false;
         }
-        let lower = word.to_lowercase();
-        if FINDING_VERBS.contains(&lower.as_str()) {
-            return true;
+        if at > 0 {
+            if is_finding_verb(word) {
+                return false;
+            }
+            let is_ed_verb = if word.is_ascii() {
+                word.len() >= 4
+                    && word.bytes().all(|b| b.is_ascii_alphabetic())
+                    && word.ends_with("ed")
+                    && !word.ends_with("eed")
+            } else {
+                word.chars().count() >= 4
+                    && word.chars().all(char::is_alphabetic)
+                    && word.ends_with("ed")
+                    && !word.ends_with("eed")
+            };
+            if is_ed_verb && !prev_was_ed_adj {
+                return false;
+            }
         }
-        let letters = lower.chars().count();
-        letters >= 4
-            && lower.chars().all(char::is_alphabetic)
-            && lower.ends_with("ed")
-            && !lower.ends_with("eed")
-            && at
-                .checked_sub(1)
-                .and_then(|p| w.get(p))
-                .is_none_or(|prev| !ED_ADJECTIVE_AFTER.contains(&prev.to_lowercase().as_str()))
-    })
+        prev_was_ed_adj = is_ed_adjective_after(word);
+    }
+    true
+}
+
+fn is_narration_sentence(part: &str) -> bool {
+    let note = part.trim();
+    let mut stack = [0_u8; 256];
+    let owned;
+    let lower: &str = if note.is_ascii() && note.len() <= stack.len() {
+        for (dst, &b) in stack.iter_mut().zip(note.as_bytes()) {
+            *dst = b.to_ascii_lowercase();
+        }
+        std::str::from_utf8(stack.get(..note.len()).unwrap_or_default()).unwrap_or_default()
+    } else {
+        owned = note.to_lowercase();
+        owned.as_str()
+    };
+    if is_still_running(lower) {
+        return true;
+    }
+    let Some(len) = action_len(lower) else { return false };
+    let Some(rest) = lower.get(len..) else { return false };
+    rest_is_plain_narration(rest)
 }
 
 /// Only recognizable short progress narration belongs to the work (`isWorkNarration`).
 fn is_work_narration(text: &str) -> bool {
-    let sentences = sentences(text);
-    !sentences.is_empty()
-        && sentences.len() <= 2
-        && sentences.iter().all(|part| {
-            let note = part.trim();
-            let lower = note.to_lowercase();
-            if is_still_running(&lower) {
-                return true;
-            }
-            let Some(len) = action_len(&lower) else { return false };
-            let Some(rest) = lower.get(len..) else { return false };
-            !rest.contains([',', ';', ':', '|'])
-                && !words(rest).iter().any(|w| CLAUSE_WORDS.contains(&w.as_str()))
-                && !has_finite_verb(rest)
-        })
+    let normalized: Cow<'_, str> = if text.contains('…') {
+        Cow::Owned(text.replace('…', "."))
+    } else {
+        Cow::Borrowed(text)
+    };
+    let mut count = 0_usize;
+    let ok = visit_sentences(&normalized, |part| {
+        count = count.saturating_add(1);
+        count <= 2 && is_narration_sentence(part)
+    });
+    ok && count > 0
 }
 
 #[cfg(test)]

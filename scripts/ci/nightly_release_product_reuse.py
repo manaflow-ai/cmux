@@ -38,14 +38,16 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unicodedata
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_process_tree import terminate  # noqa: E402
 import dev_release_product_reuse as reuse  # noqa: E402
 
 RECIPE = reuse.NIGHTLY_NEXT_RECIPE
@@ -64,13 +66,28 @@ REQUIRED = ("Contents/Frameworks/Chromium Embedded Framework.framework",
 
 def product_members(products: Path) -> list[str]:
     """cmux.app and every dSYM outside it, relative to the products directory."""
-    members = [APP]
-    for path in sorted(products.rglob("*.dSYM")):
-        rel = path.relative_to(products)
-        if rel.parts[0] == APP or any(part.endswith(".dSYM") for part in rel.parts[:-1]):
+    members: list[str] = []
+    # The archive already adds the entire app and each selected dSYM tree.
+    # Do not enumerate their descendants just to discard every nested match.
+    stack: list[tuple[str, str]] = [(str(products), "")]
+    while stack:
+        cur_dir, prefix = stack.pop()
+        try:
+            with os.scandir(cur_dir) as entries:
+                for entry in entries:
+                    name = entry.name
+                    if not prefix and name == APP and entry.is_dir(follow_symlinks=False):
+                        continue
+                    rel = f"{prefix}/{name}" if prefix else name
+                    if name.endswith(".dSYM"):
+                        members.append(rel)
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append((entry.path, rel))
+        except OSError:
             continue
-        members.append(str(rel))
-    return members
+    members.sort(key=lambda rel: rel.split("/"))
+    return [APP, *members]
 
 
 class _ForgetInodes(dict):
@@ -78,6 +95,92 @@ class _ForgetInodes(dict):
 
     def __setitem__(self, key, value) -> None:
         return None
+
+
+GZIP_MAGIC = b"\x1f\x8b"
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+
+
+def _zstd_binary() -> str | None:
+    found = shutil.which("zstd")
+    if found:
+        return found
+    for candidate in ("/opt/homebrew/bin/zstd", "/usr/local/bin/zstd", "/usr/bin/zstd"):
+        if os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _pigz_binary() -> str | None:
+    found = shutil.which("pigz")
+    if found:
+        return found
+    for candidate in ("/opt/homebrew/bin/pigz", "/usr/local/bin/pigz", "/usr/bin/pigz"):
+        if os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def _archive_codec(archive: Path) -> str:
+    """Identify the archive codec from its magic bytes: 'gz', 'zst', or 'tar'."""
+    with archive.open("rb") as handle:
+        magic = handle.read(4)
+    if magic.startswith(GZIP_MAGIC):
+        return "gz"
+    if magic == ZSTD_MAGIC:
+        return "zst"
+    return "tar"
+
+
+@contextmanager
+def _open_tar_stream(archive: Path):
+    """Yield a readable binary stream of raw tar bytes for .tar.gz, .tar.zst, or plain .tar."""
+    codec = _archive_codec(archive)
+    if codec == "tar":
+        with archive.open("rb") as stream:
+            yield stream
+        return
+    if codec == "gz":
+        pigz = _pigz_binary()
+        if not pigz:
+            with gzip.open(archive, "rb") as stream:
+                yield stream
+            return
+        cmd = [pigz, "-d", "-c", str(archive)]
+        label = "pigz decompress"
+    else:
+        zstd = _zstd_binary()
+        if not zstd:
+            raise reuse.Miss("zstd binary is unavailable to read a .tar.zst archive")
+        cmd = [zstd, "-d", "-T0", "-q", "-c", str(archive)]
+        label = "zstd decompress"
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    assert proc.stdout is not None
+    aborted = False
+    try:
+        yield proc.stdout
+    except BaseException:
+        aborted = True
+        proc.stdout.close()
+        if proc.stderr:
+            proc.stderr.close()
+        terminate(proc)
+        raise
+    finally:
+        if not aborted:
+            proc.stdout.close()
+            stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+            if proc.stderr:
+                proc.stderr.close()
+            code = proc.wait()
+            if code != 0:
+                raise OSError(f"{label} failed (exit {code}): {stderr}")
 
 
 def pack(products: Path, out: Path) -> dict[str, str]:
@@ -90,12 +193,71 @@ def pack(products: Path, out: Path) -> dict[str, str]:
     out.parent.mkdir(parents=True, exist_ok=True)
     members = product_members(products)
     try:
-        # gzip level 1: most of the bytes are the Chromium engine, which barely compresses.
-        with tarfile.open(out, "w:gz", compresslevel=1, format=tarfile.PAX_FORMAT) as archive:
-            # Store a file with several hard links once per name: unpack refuses hard links.
-            archive.inodes = _ForgetInodes()
-            for member in members:
-                archive.add(products / member, arcname=member)  # symlinks stay symlinks
+        if out.name.endswith(".tar.zst"):
+            zstd = _zstd_binary()
+            if not zstd:
+                return {"archive": "", "reason": "packing failed: zstd binary not found"}
+            proc = subprocess.Popen(
+                [zstd, "-3", "-T0", "-q", "-f", "-o", str(out)],
+                stdin=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            assert proc.stdin is not None
+            try:
+                with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+                    archive.inodes = _ForgetInodes()
+                    for member in members:
+                        archive.add(products / member, arcname=member)
+            except BaseException:
+                proc.stdin.close()
+                if proc.stderr:
+                    proc.stderr.close()
+                terminate(proc)
+                raise
+            proc.stdin.close()
+            stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+            if proc.stderr:
+                proc.stderr.close()
+            if proc.wait() != 0:
+                raise OSError(f"zstd compress failed: {stderr}")
+        else:
+            # gzip level 1: most of the bytes are the Chromium engine, which barely compresses.
+            # Prefer multi-threaded pigz when installed; fall back to Python gzip.
+            pigz = _pigz_binary()
+            if pigz:
+                with out.open("wb") as sink:
+                    proc = subprocess.Popen(
+                        [pigz, "-1", "-c"],
+                        stdin=subprocess.PIPE,
+                        stdout=sink,
+                        stderr=subprocess.PIPE,
+                        start_new_session=True,
+                    )
+                    assert proc.stdin is not None
+                    try:
+                        with tarfile.open(fileobj=proc.stdin, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+                            archive.inodes = _ForgetInodes()
+                            for member in members:
+                                archive.add(products / member, arcname=member)
+                    except BaseException:
+                        proc.stdin.close()
+                        if proc.stderr:
+                            proc.stderr.close()
+                        terminate(proc)
+                        raise
+                    proc.stdin.close()
+                    stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
+                    if proc.stderr:
+                        proc.stderr.close()
+                    if proc.wait() != 0:
+                        raise OSError(f"pigz compress failed: {stderr}")
+            else:
+                with tarfile.open(out, "w:gz", compresslevel=1, format=tarfile.PAX_FORMAT) as archive:
+                    # Store a file with several hard links once per name: unpack refuses hard links.
+                    archive.inodes = _ForgetInodes()
+                    for member in members:
+                        archive.add(products / member, arcname=member)  # symlinks stay symlinks
     except OSError as error:
         out.unlink(missing_ok=True)
         return {"archive": "", "reason": f"packing failed: {error}"}
@@ -113,8 +275,10 @@ def prescan(archive: Path) -> None:
     memory or disk exhaustion."""
     entries = 0
     expanded = 0
+    codec = _archive_codec(archive)
     try:
-        with gzip.open(archive, "rb") as stream:
+        with _open_tar_stream(archive) as stream:
+            file_size = os.fstat(stream.fileno()).st_size if codec == "tar" and stream.seekable() else None
             while True:
                 header = stream.read(512)
                 if len(header) < 512:
@@ -138,11 +302,17 @@ def prescan(archive: Path) -> None:
                 if expanded > MAX_EXPANDED_BYTES:
                     raise reuse.Miss(f"the archive unpacks to more than {MAX_EXPANDED_BYTES} bytes")
                 left = (size + 511) // 512 * 512
-                while left:
-                    chunk = stream.read(min(left, 1 << 20))
-                    if not chunk:
+                if file_size is not None:
+                    pos = stream.tell()
+                    if pos + left > file_size:
                         raise reuse.Miss("the archive ends inside a member")
-                    left -= len(chunk)
+                    stream.seek(left, os.SEEK_CUR)
+                else:
+                    while left:
+                        chunk = stream.read(min(left, 1 << 20))
+                        if not chunk:
+                            raise reuse.Miss("the archive ends inside a member")
+                        left -= len(chunk)
     except (OSError, EOFError) as error:
         raise reuse.Miss(f"the archive is not a readable gzip tar: {error}") from error
 
@@ -237,10 +407,17 @@ def extract(source: tarfile.TarFile, members: list[tarfile.TarInfo], staging: Pa
     and then each link, is resolved by the filesystem itself and must stay inside staging."""
     root = os.path.realpath(staging)
     links = [member for member in members if member.issym()]
+    # No symlinks exist in staging during the non-symlink pass, so memoizing each unique parent's
+    # realpath avoids ~30k redundant realpath stat chains on a full app+dSYMs bundle.
+    resolved_parents: dict[str, str] = {}
     for member in [member for member in members if not member.issym()]:
-        parent = os.path.realpath(os.path.join(root, os.path.dirname(member.name)))
-        if not inside(root, parent):
-            raise reuse.Miss(f"the archive member {member.name!r} would land outside it")
+        rel_parent = os.path.dirname(member.name)
+        parent = resolved_parents.get(rel_parent)
+        if parent is None:
+            parent = os.path.realpath(os.path.join(root, rel_parent))
+            if not inside(root, parent):
+                raise reuse.Miss(f"the archive member {member.name!r} would land outside it")
+            resolved_parents[rel_parent] = parent
         source.extract(member, root, set_attrs=member.isfile())  # noqa: S202 - checked above
     for member in links:
         parent = os.path.realpath(os.path.join(root, os.path.dirname(member.name)))
@@ -261,9 +438,32 @@ def unpack(archive: Path, products: Path) -> None:
     # a compile would then merge into it.
     staging = Path(tempfile.mkdtemp(prefix=f".{products.name}.unpack-", dir=products.parent))
     try:
-        prescan(archive)
-        with tarfile.open(archive, "r:gz") as source:
-            extract(source, safe_members(source), staging)
+        codec = _archive_codec(archive)
+        if codec == "tar":
+            prescan(archive)
+            with tarfile.open(archive, "r:") as source:
+                extract(source, safe_members(source), staging)
+        else:
+            # Decompress .tar.gz (via pigz when available) or .tar.zst once under a strict byte
+            # cap, then seek-prescan and extract from raw_tar (avoids 3x full gzip decompression).
+            raw_tar = staging.parent / f".{staging.name}.tar"
+            max_raw_bytes = MAX_EXPANDED_BYTES + (MAX_MEMBERS * 2 * 1024)
+            try:
+                written = 0
+                with _open_tar_stream(archive) as stream, raw_tar.open("wb") as sink:
+                    while True:
+                        chunk = stream.read(1 << 20)
+                        if not chunk:
+                            break
+                        written += len(chunk)
+                        if written > max_raw_bytes:
+                            raise reuse.Miss(f"the archive unpacks to more than {MAX_EXPANDED_BYTES} bytes")
+                        sink.write(chunk)
+                prescan(raw_tar)
+                with tarfile.open(raw_tar, "r:") as source:
+                    extract(source, safe_members(source), staging)
+            finally:
+                raw_tar.unlink(missing_ok=True)
         app = staging / APP
         if app.is_symlink() or not app.is_dir() or (app / "Contents").is_symlink() \
                 or not (app / "Contents/Info.plist").is_file():

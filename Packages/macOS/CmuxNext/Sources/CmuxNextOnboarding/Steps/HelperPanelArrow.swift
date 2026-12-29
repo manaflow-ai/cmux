@@ -41,12 +41,22 @@ final class HelperPanelArrow: NSImageView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Period of the currently attached bounce animation (`nil` when stopped).
+    private(set) var activeBouncePeriod: TimeInterval?
+
     /// Starts the bob (when the motion gate allows a loop) or stops it.
     func bounce(_ on: Bool) {
         guard let layer else { return }
+        let targetPeriod = on ? Motion.indicators.period(.nudge) : nil
+        if targetPeriod == activeBouncePeriod,
+           (targetPeriod != nil) == (layer.animation(forKey: Self.bounceKey) != nil) {
+            return
+        }
         layer.removeAnimation(forKey: Self.bounceKey)
-        guard on, let animation = Motion.indicators.nudgeAnimation(travel: Self.travel) else { return }
+        activeBouncePeriod = nil
+        guard on, let targetPeriod, let animation = Motion.indicators.nudgeAnimation(travel: Self.travel) else { return }
         layer.add(animation, forKey: Self.bounceKey)
+        activeBouncePeriod = targetPeriod
     }
 
     /// Whether the bob runs now.

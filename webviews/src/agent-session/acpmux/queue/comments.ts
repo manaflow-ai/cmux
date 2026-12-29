@@ -8,8 +8,8 @@ export type CommentDraft = { id: string; text: string };
 export type CommentsSnapshot = { draft?: CommentDraft; unsent?: string };
 
 export type Comments = {
-  get(): CommentsSnapshot;
-  subscribe(listener: () => void): () => void;
+  get: () => CommentsSnapshot;
+  subscribe: (listener: () => void) => () => void;
   /// The open box: which row and what is typed; `undefined` closes it.
   setDraft(draft: CommentDraft | undefined): void;
   /// Opens row `id`'s box: its own words stay; another row's words, if any, are kept beside it.
@@ -32,16 +32,34 @@ function withKept(unsent: string | undefined, text: string): string {
 export function createComments(): Comments {
   let snapshot: CommentsSnapshot = {};
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
   const set = (next: CommentsSnapshot) => {
     snapshot = next;
-    for (const listener of listeners) listener();
+    const size = listeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    let current = listenersSnapshot;
+    if (current === null) {
+      current = [...listeners];
+      listenersSnapshot = current;
+    }
+    for (let i = 0; i < current.length; i += 1) {
+      const listener = current[i]!;
+      if (listeners.has(listener)) listener();
+    }
   };
   const keepUnsent = (text: string) => set({ ...snapshot, unsent: withKept(snapshot.unsent, text) });
   return {
     get: () => snapshot,
     subscribe: (listener) => {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      listenersSnapshot = null;
+      return () => {
+        if (listeners.delete(listener)) listenersSnapshot = null;
+      };
     },
     setDraft: (draft) => set({ ...snapshot, draft }),
     open: (id) => {
@@ -59,7 +77,9 @@ export function createComments(): Comments {
       else set({ ...snapshot, draft });
     },
     keepUnsent,
-    dismissUnsent: () => set({ ...snapshot, unsent: undefined }),
+    dismissUnsent: () => {
+      if (snapshot.unsent !== undefined) set({ ...snapshot, unsent: undefined });
+    },
   };
 }
 

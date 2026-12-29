@@ -7,20 +7,28 @@ export type WorktreeSetupStart = { state: WorktreeSetupState; port?: number };
 
 // The worktrees this pane made whose setup it follows, by root. A chat in one of these folders
 // shows the line; Dismiss, or leaving a chat whose setup is over, forgets it.
+const EMPTY_OBJ = {};
 const started = new Map<string, WorktreeSetupStart>();
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
 let version = 0;
 const changed = () => {
   version += 1;
-  for (const listener of listeners) listener();
+  if (listeners.size === 0) return;
+  if (listenersSnapshot === null) {
+    listenersSnapshot = Array.from(listeners);
+  }
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
 };
 
 /** Remembers a setup `git.worktree.create` started (state `none`: nothing to follow). */
 export function rememberWorktreeSetup(root: string, setup: unknown): WorktreeSetupStart | undefined {
-  const value = (setup && typeof setup === "object" ? setup : {}) as { state?: unknown; port?: unknown };
+  const value = (setup && typeof setup === "object" ? setup : EMPTY_OBJ) as { state?: unknown; port?: unknown };
   const state = setupState(value.state);
   if (state === "none") return undefined;
-  const start: WorktreeSetupStart = { state, ...(typeof value.port === "number" ? { port: value.port } : {}) };
+  const start: WorktreeSetupStart = { state };
+  if (typeof value.port === "number") start.port = value.port;
   started.set(root, start);
   changed();
   return start;
@@ -36,7 +44,11 @@ export function startedWorktreeSetup(folder: string): WorktreeSetupStart | undef
 
 export function subscribeWorktreeSetups(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    listeners.delete(listener);
+    listenersSnapshot = null;
+  };
 }
 
 export function worktreeSetupsVersion(): number {

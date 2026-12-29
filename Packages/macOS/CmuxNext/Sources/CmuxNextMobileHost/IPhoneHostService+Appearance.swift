@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextMobile
 import Foundation
 
@@ -22,8 +22,22 @@ enum ThemePhone {
 
     /// `#rrggbb` of an opaque color.
     static func hex(_ color: ThemeRGB) -> String {
-        String(format: "#%02x%02x%02x", Int((min(max(color.red, 0), 1) * 255).rounded()),
-               Int((min(max(color.green, 0), 1) * 255).rounded()), Int((min(max(color.blue, 0), 1) * 255).rounded()))
+        let r = Int((min(max(color.red, 0), 1) * 255).rounded())
+        let g = Int((min(max(color.green, 0), 1) * 255).rounded())
+        let b = Int((min(max(color.blue, 0), 1) * 255).rounded())
+        return String(unsafeUninitializedCapacity: 7) { dst in
+            let digits: StaticString = "0123456789abcdef"
+            digits.withUTF8Buffer { lut in
+                dst[0] = 0x23 // "#"
+                dst[1] = lut[(r >> 4) & 0x0F]
+                dst[2] = lut[r & 0x0F]
+                dst[3] = lut[(g >> 4) & 0x0F]
+                dst[4] = lut[g & 0x0F]
+                dst[5] = lut[(b >> 4) & 0x0F]
+                dst[6] = lut[b & 0x0F]
+            }
+            return 7
+        }
     }
 
     /// The appearance of `input` and `tokens` (the app store's), with the tint the windows lay
@@ -40,30 +54,22 @@ enum ThemePhone {
             backgroundOpacity: input.backgroundOpacity, wallpaperTintOpacity: tint, terminal: terminal)
     }
 
-    /// The look beyond the colors as the windows show it: the scope's tuning (hue, saturation,
-    /// glass), the window style and sidebar surface, the terminals' font, the Home chat bubble
-    /// colors and the sidebar's group colors. hostd checks every field (`appearance.rs`).
-    static func look(tuning: AppearanceTuning, design: DesignSettings) -> MobileHostAppearance.Look {
+    /// The look beyond the colors as the windows show it; hostd checks every field (`appearance.rs`).
+    static func look(_ snapshot: MobileHostAppearanceSnapshot) -> MobileHostAppearance.Look {
         MobileHostAppearance.Look(
-            chromeStyle: design.chromeStyle.rawValue, hue: tuning.hue, saturation: tuning.saturation,
-            glassTransparency: tuning.glassTransparency, sidebarSurface: design.sidebarSurface.rawValue,
-            terminalFontFamily: design.effectiveTerminalFontFamily, terminalFontSize: design.terminalFontSize,
-            chatColors: design.homeBubbleColors, groupPalette: design.sidebarSections.groupPalette.rawValue,
-            groupGradient: design.sidebarSections.groupGradient.rawValue)
+            chromeStyle: snapshot.chromeStyle, hue: snapshot.hue, saturation: snapshot.saturation,
+            glassTransparency: snapshot.glassTransparency, sidebarSurface: snapshot.sidebarSurface,
+            terminalFontFamily: snapshot.terminalFontFamily, terminalFontSize: snapshot.terminalFontSize,
+            chatColors: snapshot.chatColors, groupPalette: snapshot.groupPalette,
+            groupGradient: snapshot.groupGradient)
     }
 
-    /// What the app's scope shows now (observed: the store's colors and its picture's revision).
-    static func shown(_ scope: ThemeScope) -> Shown {
-        let store = scope.store
-        _ = store.backdropRevision.value
-        let tokens = store.tokens
-        let selection = scope.backdropSelection
-        let tint = scope.backdropTintOpacity ?? tokens.wallpaperTintOpacity
-        var appearance = appearance(input: store.input, tokens: tokens, accentFollowsArt: store.accentFollowsArt, tint: tint,
-                                    terminal: store.terminalConfigLines)
-        appearance.look = look(tuning: scope.appearanceTuning, design: DesignSettings.shared)
-        let picture = selection.flatMap { $0.resolvedImageURL(dark: tokens.isDark) }
-        return Shown(appearance: appearance, picture: picture, dark: tokens.isDark)
+    /// What the app's appearance provider shows now (observed on the main actor).
+    static func shown(_ snapshot: MobileHostAppearanceSnapshot) -> Shown {
+        var appearance = appearance(input: snapshot.input, tokens: snapshot.tokens, accentFollowsArt: snapshot.accentFollowsArt,
+                                    tint: snapshot.tint, terminal: snapshot.terminal)
+        appearance.look = look(snapshot)
+        return Shown(appearance: appearance, picture: snapshot.picture, dark: snapshot.dark)
     }
 
     /// Where the phone copies of the pictures go.
@@ -81,13 +87,14 @@ enum ThemePhone {
 
     /// Follows the app's theme and picture and hands each new state to the iPhone host, while a
     /// phone can get it (``wanted(_:)``).
-    static func follow(scope: ThemeScope, iphone: IPhoneHostService) -> Task<Void, Never> {
+    static func follow(provider: MobileHostAppearanceProvider, iphone: IPhoneHostService) -> Task<Void, Never> {
         let folder = folder
+        let makePhoneCopy = provider.makePhoneCopy
         // task-owner: IPhoneHostService.followingAppearance; event-driven (Observation), cancelled by stop().
         return Task { [weak iphone] in
             let states = ObservationStream { [weak iphone] () -> Shown? in
                 guard let iphone, wanted(iphone) else { return nil }
-                return shown(scope)
+                return shown(provider.readSnapshot())
             }
             for await next in states {
                 guard let shown = next else { continue }
@@ -96,7 +103,7 @@ enum ThemePhone {
                     let dark = shown.dark
                     // Decoding a picture never runs on the main actor.
                     appearance.wallpaper = await Task.detached(priority: .utility) {
-                        BackdropImageStore.phoneCopy(of: picture, dark: dark, in: folder)
+                        makePhoneCopy(picture, dark, folder)
                     }.value
                 }
                 guard !Task.isCancelled, let iphone else { return }
@@ -107,10 +114,10 @@ enum ThemePhone {
 }
 
 extension IPhoneHostService {
-    /// Hands this Mac's theme and wallpaper, as `scope` shows them, to hostd from now on
-    /// (ask-87d30da8e5). `init(appearance:)` calls it with the app's scope.
-    func followAppearance(of scope: ThemeScope) {
+    /// Hands this Mac's theme and wallpaper, as `provider` reports them, to hostd from now on
+    /// (ask-87d30da8e5). `init(appearance:)` calls it with the app's provider.
+    func followAppearance(of provider: MobileHostAppearanceProvider) {
         followingAppearance?.cancel()
-        followingAppearance = ThemePhone.follow(scope: scope, iphone: self)
+        followingAppearance = ThemePhone.follow(provider: provider, iphone: self)
     }
 }

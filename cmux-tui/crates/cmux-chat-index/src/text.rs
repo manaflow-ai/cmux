@@ -17,19 +17,19 @@ pub fn without_client_context(text: &str) -> &str {
     let bytes = text.as_bytes();
     let mut from = 0usize;
     while let Some(rel) = CMUX_CTX_FINDER.find(bytes.get(from..).unwrap_or_default()) {
-        let at = from + rel;
-        let name_start = at + 1;
+        let at = from.saturating_add(rel);
+        let name_start = at.saturating_add(1);
         let Some(end) = memchr::memchr(b'>', bytes.get(name_start..).unwrap_or_default()) else {
             // No closing `>` anywhere after `at`, so no later `<cmux-` tag can close either.
             break;
         };
-        if let Some(tag) = text.get(name_start..name_start + end)
+        if let Some(tag) = text.get(name_start..name_start.saturating_add(end))
             && tag.ends_with("-context")
             && !tag.contains(char::is_whitespace)
         {
             return text.get(..at).unwrap_or(text);
         }
-        from = at + 1;
+        from = name_start;
     }
     text
 }
@@ -41,17 +41,17 @@ fn cap_title_line(line: &str) -> String {
     }
     if line.as_bytes().get(..TITLE_MAX).is_some_and(|head| head.is_ascii()) {
         let prefix = line.get(..TITLE_MAX - 1).unwrap_or_default();
-        let mut cut = String::with_capacity(prefix.len() + '…'.len_utf8());
+        let mut cut = String::with_capacity(prefix.len().saturating_add('…'.len_utf8()));
         cut.push_str(prefix);
         cut.push('…');
         return cut;
     }
     let mut indices = line.char_indices();
     if let Some((cut_at, ch)) = indices.nth(TITLE_MAX - 1)
-        && cut_at + ch.len_utf8() < line.len()
+        && cut_at.saturating_add(ch.len_utf8()) < line.len()
     {
         let prefix = line.get(..cut_at).unwrap_or_default();
-        let mut cut = String::with_capacity(prefix.len() + '…'.len_utf8());
+        let mut cut = String::with_capacity(prefix.len().saturating_add('…'.len_utf8()));
         cut.push_str(prefix);
         cut.push('…');
         return cut;
@@ -66,7 +66,7 @@ fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
         return s.len();
     }
     while idx > 0 && !s.is_char_boundary(idx) {
-        idx -= 1;
+        idx = idx.saturating_sub(1);
     }
     idx
 }
@@ -109,17 +109,17 @@ fn title_line_long_fast(text: &str) -> Option<Option<String>> {
     // Fast ASCII check: >= TITLE_MAX + 1 ASCII bytes -> guaranteed > TITLE_MAX chars.
     if safe_probe.as_bytes().get(..=TITLE_MAX).is_some_and(|head| head.is_ascii()) {
         let prefix = safe_probe.get(..TITLE_MAX - 1).unwrap_or_default();
-        let mut cut = String::with_capacity(prefix.len() + '…'.len_utf8());
+        let mut cut = String::with_capacity(prefix.len().saturating_add('…'.len_utf8()));
         cut.push_str(prefix);
         cut.push('…');
         return Some(Some(cut));
     }
     let mut indices = safe_probe.char_indices();
     if let Some((cut_at, ch)) = indices.nth(TITLE_MAX - 1)
-        && cut_at + ch.len_utf8() < safe_probe.len()
+        && cut_at.saturating_add(ch.len_utf8()) < safe_probe.len()
     {
         let prefix = safe_probe.get(..cut_at).unwrap_or_default();
-        let mut cut = String::with_capacity(prefix.len() + '…'.len_utf8());
+        let mut cut = String::with_capacity(prefix.len().saturating_add('…'.len_utf8()));
         cut.push_str(prefix);
         cut.push('…');
         return Some(Some(cut));

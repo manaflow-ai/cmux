@@ -54,7 +54,7 @@ impl NewLine {
     /// Older history was put in front of the chat: its items moved down by `added`.
     pub fn shift(&mut self, session: &str, added: usize) {
         if self.session == session {
-            self.item += added;
+            self.item = self.item.saturating_add(added);
         }
     }
 
@@ -74,7 +74,7 @@ pub fn row(rows: &[(usize, &str)], from: usize) -> Option<usize> {
     if first == 0 {
         return None;
     }
-    [first, first - 1]
+    [first, first.saturating_sub(1)]
         .into_iter()
         .find(|&r| rows.get(r).is_some_and(|(_, text)| text.trim().is_empty()))
 }
@@ -93,7 +93,7 @@ pub fn rule(label: &str, width: usize) -> String {
     if side == 0 {
         return label.to_owned();
     }
-    let right = width.saturating_sub(tag.width() + side);
+    let right = width.saturating_sub(tag.width().saturating_add(side));
     format!("{}{tag}{}", "─".repeat(side), "─".repeat(right))
 }
 

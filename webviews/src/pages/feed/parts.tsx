@@ -7,6 +7,7 @@ import { ConnectionChip } from "../../ui/ConnectionChip";
 import { cx } from "../../ui/cx";
 import type { Strings } from "../shared/i18n";
 import { VirtualList } from "../../ui/VirtualList";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { AnswerControls } from "./AnswerControls";
 import { DiffLines, shownLine } from "./DiffLines";
 import { FeedIcon, type FeedIconSize } from "./icons";
@@ -96,7 +97,31 @@ export interface RowProps {
   compact?: boolean;
 }
 
-const revealOnSelect = (node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: "nearest" });
+const revealOnSelect = (node: HTMLDivElement | null) => {
+  if (!node) return;
+  const doc = node.ownerDocument;
+  if (!isPageHidden(doc)) {
+    node.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  let done = false;
+  let stop = () => {};
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    stop();
+  };
+  const replay = () => {
+    if (done || isPageHidden(doc)) return;
+    cleanup();
+    if (node.isConnected) node.scrollIntoView?.({ block: "nearest" });
+  };
+  stop = onPageVisibilityChange((hidden) => {
+    if (!hidden) replay();
+  }, doc);
+  if (!isPageHidden(doc)) replay();
+  return cleanup;
+};
 
 /**
  *     ● ⌘ Finished: updated FeedModel.swift and 3 tests                 3m
@@ -444,9 +469,21 @@ export const RequestCard = memo(function RequestCard({
 }, sameCard);
 
 function sameCard(a: RequestCardProps, b: RequestCardProps): boolean {
+  let countA = 0;
   for (const key in a) {
+    if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+    countA += 1;
     if (key === "item") continue;
-    if (!Object.is(a[key as keyof RequestCardProps], b[key as keyof RequestCardProps])) return false;
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is(a[key as keyof RequestCardProps], b[key as keyof RequestCardProps])
+    ) {
+      return false;
+    }
   }
-  return Object.keys(a).length === Object.keys(b).length && sameJson(a.item, b.item);
+  let countB = 0;
+  for (const key in b) {
+    if (Object.prototype.hasOwnProperty.call(b, key)) countB += 1;
+  }
+  return countA === countB && sameJson(a.item, b.item);
 }

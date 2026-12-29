@@ -55,7 +55,10 @@ pub fn mask(email: &str) -> String {
         Some((_, domain)) => {
             let first = email.chars().next();
             let mut out = String::with_capacity(
-                first.map_or(0, char::len_utf8) + "***@".len() + domain.len(),
+                first
+                    .map_or(0, char::len_utf8)
+                    .saturating_add("***@".len())
+                    .saturating_add(domain.len()),
             );
             if let Some(ch) = first {
                 out.push(ch);

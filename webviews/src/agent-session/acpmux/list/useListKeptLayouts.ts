@@ -7,6 +7,7 @@
 // chat's return and its first show measure only the rows that changed.
 
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { turnRenderCache } from "../conversation/turnRenderCache";
 import { type AcpmuxRow, type ConversationLayout, type RowHeights, layoutConversation } from "../model";
 import { gridScale } from "../transcriptGrid";
@@ -19,6 +20,57 @@ import { type EstimateSource, type ListEstimator, heightLook } from "./listEstim
 /// preserving immediate cold-open, session-switch, and streaming-row cache calls.
 const WIDTH_SETTLE_CACHE_MS = 350;
 
+function scheduleVisiblePerfTimeout(delayMs: number, onFire: () => void): () => void {
+  const start = performance.now();
+  // timeout: width-settle cache debounce deadline (hibernates while hidden)
+  const dueAt = start + delayMs;
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const finish = () => {
+    if (done) return;
+    done = true;
+    timer = undefined;
+    unsubscribe();
+    onFire();
+  };
+  const arm = (now = performance.now()) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, Math.ceil(dueAt - now));
+    if (remaining === 0) {
+      finish();
+      return;
+    }
+    // timeout: debounce list height persistence/hydration until resize settles (hibernates while hidden)
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (done || isPageHidden()) return;
+      finish();
+    }, remaining);
+  };
+  arm(start);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    });
+  }
+  return () => {
+    done = true;
+    unsubscribe();
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+}
+
 export function useListKeptLayouts(
   estimator: ListEstimator,
   view: EstimateSource & { rows: readonly AcpmuxRow[]; width: number; estimate: ConversationLayout },
@@ -26,7 +78,7 @@ export function useListKeptLayouts(
   const { rows, width, estimate, sessionId, look, attachments, registry, view: transcriptView } = view;
   const lastRecordRef = useRef<{ sessionId: string | undefined; width: number } | undefined>(undefined);
   const putCoolingUntilRef = useRef(0);
-  const putTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const putCancelRef = useRef<(() => void) | undefined>(undefined);
   // `estimate` is the dependency: each one is recorded once, after the commit that drew it.
   // In-memory `keptLayouts.record` is O(1) and runs synchronously; `putRowHeights` is debounced while
   // width is actively changing so live resize drags never scan or enqueue thousands of IDB writes per pixel.
@@ -39,30 +91,26 @@ export function useListKeptLayouts(
     if (!sameSession) putCoolingUntilRef.current = 0;
     const now = performance.now();
     if (widthMoved) putCoolingUntilRef.current = now + WIDTH_SETTLE_CACHE_MS;
-    if (putTimerRef.current !== undefined) {
-      clearTimeout(putTimerRef.current);
-      putTimerRef.current = undefined;
-    }
+    putCancelRef.current?.();
+    putCancelRef.current = undefined;
     const cooling = widthMoved || now < putCoolingUntilRef.current;
     if (cooling || estimator.isPartial()) {
       estimator.record({ persist: false });
       const remaining = Math.max(0, Math.ceil(putCoolingUntilRef.current - now));
       const delay = estimator.isPartial() ? Math.max(WIDTH_SETTLE_CACHE_MS, remaining) : remaining;
-      putTimerRef.current = setTimeout(() => {
-        putTimerRef.current = undefined;
+      putCancelRef.current = scheduleVisiblePerfTimeout(delay, () => {
+        putCancelRef.current = undefined;
         putCoolingUntilRef.current = 0;
         estimator.persistHeights();
-      }, delay);
+      });
       return;
     }
     estimator.record();
   }, [estimator, estimate, sessionId, width]);
   useEffect(
     () => () => {
-      if (putTimerRef.current !== undefined) {
-        clearTimeout(putTimerRef.current);
-        putTimerRef.current = undefined;
-      }
+      putCancelRef.current?.();
+      putCancelRef.current = undefined;
     },
     [],
   );
@@ -86,11 +134,10 @@ export function useListKeptLayouts(
       return;
     }
     const delay = Math.max(0, Math.ceil(hydrateCoolingUntilRef.current - now));
-    const timer = setTimeout(() => {
+    return scheduleVisiblePerfTimeout(delay, () => {
       hydrateCoolingUntilRef.current = 0;
       void turnRenderCache.hydrateRows(rows, width, gridScale(), lookKey);
-    }, delay);
-    return () => clearTimeout(timer);
+    });
   }, [sessionId, rows, width, look, attachments, transcriptView]);
   // Chats offered ahead are measured with the look drawn now, so a first show measures none of the
   // rows that did not change since.
@@ -101,8 +148,15 @@ export function useListKeptLayouts(
   useEffect(() => {
     let idle: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const clearPending = () => {
+      if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
+      if (timer !== undefined) clearTimeout(timer);
+      idle = undefined;
+      timer = undefined;
+    };
     const measure = () => {
       idle = timer = undefined;
+      if (isPageHidden()) return;
       const now = drawnWith.current;
       if (now.width <= 0) return;
       const next = keptLayouts.takeAhead(now.sessionId);
@@ -127,17 +181,21 @@ export function useListKeptLayouts(
       schedule();
     };
     const schedule = () => {
-      if (idle !== undefined || timer !== undefined) return;
+      if (idle !== undefined || timer !== undefined || isPageHidden()) return;
       if (typeof requestIdleCallback === "function") idle = requestIdleCallback(measure, { timeout: 2000 });
       // timeout: no idle callback in this host; the next task measures.
       else timer = setTimeout(measure, 0);
     };
     const stop = keptLayouts.onAhead(schedule);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) clearPending();
+      else schedule();
+    });
     schedule();
     return () => {
       stop();
-      if (idle !== undefined && typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
-      if (timer !== undefined) clearTimeout(timer);
+      stopVisibility();
+      clearPending();
     };
   }, []);
 }

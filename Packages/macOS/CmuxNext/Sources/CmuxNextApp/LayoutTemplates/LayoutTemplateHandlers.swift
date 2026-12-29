@@ -1,6 +1,6 @@
 import CmuxNextActions
 import CmuxNextBridge
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextPalette
 import Foundation
 

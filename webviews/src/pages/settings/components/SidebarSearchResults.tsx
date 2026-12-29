@@ -1,4 +1,5 @@
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { memo, useEffect, useRef, type MouseEvent } from "react";
 import { Icon } from "../icons";
 import { t } from "../strings";
@@ -127,11 +128,32 @@ export const SidebarSearchResults = memo(function SidebarSearchResults({
   // recalc and full layout on the typing hot path.
   useEffect(() => {
     if (rehearsal || scrollStep === 0) return;
-    const active = listRef.current?.querySelector<HTMLElement>(`[data-search-index="${activeIndex}"]`);
-    if (active) {
+    const activeEl = listRef.current?.querySelector<HTMLElement>(`[data-search-index="${activeIndex}"]`);
+    if (!activeEl) return;
+    const doc = activeEl.ownerDocument;
+    if (!isPageHidden(doc)) {
       scrolledByStep.current = true;
-      active.scrollIntoView?.({ block: "nearest" });
+      activeEl.scrollIntoView?.({ block: "nearest" });
+      return;
     }
+    let done = false;
+    let stop = () => {};
+    const reveal = () => {
+      if (done || isPageHidden(doc)) return;
+      done = true;
+      stop();
+      if (!activeEl.isConnected) return;
+      scrolledByStep.current = true;
+      activeEl.scrollIntoView?.({ block: "nearest" });
+    };
+    stop = onPageVisibilityChange((hidden) => {
+      if (!hidden) reveal();
+    }, doc);
+    if (!isPageHidden(doc)) reveal();
+    return () => {
+      done = true;
+      stop();
+    };
   }, [activeIndex, scrollStep, rehearsal]);
 
   // If keyboard stepping scrolled the list, return to the top when a new query replaces it without

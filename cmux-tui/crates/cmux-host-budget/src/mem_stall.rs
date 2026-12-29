@@ -166,11 +166,11 @@ impl StallAverages {
         }
         let secs = dt.as_secs_f64();
         let stalled = now.alloc_stalls > before.alloc_stalls;
-        let refaults_per_sec = (now.refaults - before.refaults) as f64 / secs;
+        let refaults_per_sec = now.refaults.saturating_sub(before.refaults) as f64 / secs;
         let thrashing = refaults_per_sec >= REFAULT_PAGES_PER_SEC as f64;
         self.some.fold(f64::from(u8::from(stalled || thrashing)), secs);
         self.full.fold(f64::from(u8::from(stalled && thrashing)), secs);
-        self.covered += dt;
+        self.covered = self.covered.saturating_add(dt);
     }
 
     /// Records the kernel's PSI reading; from then on [`StallAverages::get`] reports it.
