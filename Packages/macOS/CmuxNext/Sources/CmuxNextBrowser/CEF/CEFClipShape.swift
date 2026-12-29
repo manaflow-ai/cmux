@@ -55,23 +55,24 @@ nonisolated enum CEFClipShape {
     /// fork routes the mouse to the parent window outside this shape too.
     static func path(bounds: CGRect, clips: [RoundedRect], cutouts: [CGRect] = [], roundedHoles: [RoundedRect] = []) -> CGPath? {
         guard !bounds.isEmpty else { return nil }
-        let cutting = clips.filter { cutsCorner(of: $0, into: bounds) || cutsSide(of: $0, into: bounds) }
-        let holes = cutouts.map { $0.intersection(bounds) }.filter { !$0.isNull && $0.width > 0.01 && $0.height > 0.01 }
-        let rounded = roundedHoles.filter { hole in
-            let overlap = hole.rect.intersection(bounds)
-            return !overlap.isNull && overlap.width > 0.01 && overlap.height > 0.01
-        }
-        guard !cutting.isEmpty || !holes.isEmpty || !rounded.isEmpty else { return nil }
-        var shape = CGPath(rect: bounds, transform: nil)
-        for clip in cutting {
+        var shape: CGPath?
+        for clip in clips where cutsCorner(of: clip, into: bounds) || cutsSide(of: clip, into: bounds) {
             guard !clip.rect.intersection(bounds).isEmpty else { return CGPath(rect: .zero, transform: nil) }
-            shape = shape.intersection(roundedPath(for: clip))
+            shape = (shape ?? CGPath(rect: bounds, transform: nil)).intersection(roundedPath(for: clip))
         }
-        for hole in holes { shape = shape.subtracting(CGPath(rect: hole, transform: nil)) }
-        for hole in rounded {
+        for cutout in cutouts {
+            let hole = cutout.intersection(bounds)
+            guard !hole.isNull, hole.width > 0.01, hole.height > 0.01 else { continue }
+            shape = (shape ?? CGPath(rect: bounds, transform: nil)).subtracting(CGPath(rect: hole, transform: nil))
+        }
+        for hole in roundedHoles {
+            let overlap = hole.rect.intersection(bounds)
+            guard !overlap.isNull, overlap.width > 0.01, overlap.height > 0.01 else { continue }
             let radius = min(hole.radius, min(hole.rect.width, hole.rect.height) / 2)
-            shape = shape.subtracting(CGPath(roundedRect: hole.rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            shape = (shape ?? CGPath(rect: bounds, transform: nil))
+                .subtracting(CGPath(roundedRect: hole.rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
         }
+        guard let shape else { return nil }
         return shape.boundingBoxOfPath.isEmpty ? CGPath(rect: .zero, transform: nil) : shape
     }
 
@@ -122,17 +123,15 @@ nonisolated enum CEFClipShape {
         guard radius > 0.01 else { return false }
         let mask = CACornerMask(rawValue: clip.cornerMask)
         let r = clip.rect
-        let corners: [(CACornerMask, CGRect)] = [
-            (.layerMinXMinYCorner, CGRect(x: r.minX, y: r.minY, width: radius, height: radius)),
-            (.layerMaxXMinYCorner, CGRect(x: r.maxX - radius, y: r.minY, width: radius, height: radius)),
-            (.layerMinXMaxYCorner, CGRect(x: r.minX, y: r.maxY - radius, width: radius, height: radius)),
-            (.layerMaxXMaxYCorner, CGRect(x: r.maxX - radius, y: r.maxY - radius, width: radius, height: radius)),
-        ]
-        return corners.contains { bit, corner in
+        func hits(_ bit: CACornerMask, x: CGFloat, y: CGFloat) -> Bool {
             guard mask.contains(bit) else { return false }
-            let overlap = corner.intersection(bounds)
+            let overlap = CGRect(x: x, y: y, width: radius, height: radius).intersection(bounds)
             return !overlap.isNull && overlap.width > 0.01 && overlap.height > 0.01
         }
+        return hits(.layerMinXMinYCorner, x: r.minX, y: r.minY)
+            || hits(.layerMaxXMinYCorner, x: r.maxX - radius, y: r.minY)
+            || hits(.layerMinXMaxYCorner, x: r.minX, y: r.maxY - radius)
+            || hits(.layerMaxXMaxYCorner, x: r.maxX - radius, y: r.maxY - radius)
     }
 
     /// The cutouts the column strip's mask carries on an ancestor
