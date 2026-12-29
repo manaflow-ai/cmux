@@ -52,12 +52,8 @@ pub(crate) const THREADS_CAPABILITY: &str = "diff-comments-threads-v1";
 const DIRECTORY: &str = "diff-comments";
 /// The longest root, in bytes.
 pub(super) const MAX_ROOT_BYTES: usize = 4096;
-/// The largest stored comment, serialized.
-pub(super) const MAX_COMMENT_BYTES: usize = 64 * 1024;
-/// The most comments one root keeps.
-/// Measured: the bytes of one save; a root's comments are one JSON file rewritten whole on each
-/// change, so 500 × MAX_COMMENT_BYTES (64 KiB) bounds that write at 32 MiB.
-pub(super) const MAX_COMMENTS: usize = 500;
+#[cfg(test)]
+use cmux_tui_runtime::diff_comments_model::{MAX_COMMENT_BYTES, MAX_COMMENTS};
 /// The most ids one delete names.
 pub(super) const MAX_DELETE_IDS: usize = 500;
 /// The longest caller-chosen id.
