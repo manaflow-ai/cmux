@@ -8,13 +8,15 @@ import { isUnavailable, PortField, Unavailable, type SectionProps } from "./sect
 import { format, L } from "./strings";
 import { intl } from "../../ui/intl";
 
+const SHARE_EXPIRY_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
 function shareExpiry(expiresAt: number | undefined, language: string): string | undefined {
   if (expiresAt === undefined) return undefined;
   // Native and the mock use Unix milliseconds; accepting seconds keeps the
   // display correct if the platform DTO is decoded from its Unix timestamp.
   const date = new Date(expiresAt < 10_000_000_000 ? expiresAt * 1000 : expiresAt);
   if (Number.isNaN(date.getTime())) return undefined;
-  return intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return intl.DateTimeFormat(language, SHARE_EXPIRY_OPTS).format(date);
 }
 
 export function PortsSection({

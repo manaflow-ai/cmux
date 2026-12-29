@@ -22,6 +22,7 @@ import { intl } from "../../../ui/intl";
 
 /// Rows shown before "N more" opens the rest.
 const ROWS_SHOWN = 5;
+const CONJUNCTION_OPTS: Intl.ListFormatOptions = { type: "conjunction" };
 export function WhoElseCard({ item, call }: { item: AcpmuxActivity; call: WhoElseCall }) {
   const t = useT();
   const language = usePaneLanguage();
@@ -80,7 +81,7 @@ export function WhoElseCard({ item, call }: { item: AcpmuxActivity; call: WhoEls
       {answer && answer.unreached.length > 0 && (
         <div className="cv-who-else__note">
           {t("whoElse.unreached", {
-            hosts: intl.ListFormat(language, { type: "conjunction" }).format(answer.unreached),
+            hosts: intl.ListFormat(language, CONJUNCTION_OPTS).format(answer.unreached),
           })}
         </div>
       )}
@@ -106,7 +107,7 @@ function WhoElseRow({ session: s }: { session: WhoElseSession }) {
     : undefined;
   const name = s.host ? `${s.host}/${s.name}` : s.name;
   const title = s.host ? t("subagents.openOnHost", { name: s.name, host: s.host }) : t("subagents.open", { name });
-  const where = [s.harness, s.branch].filter(Boolean).join(" · ");
+  const where = s.harness && s.branch ? `${s.harness} · ${s.branch}` : s.harness || s.branch || "";
   return (
     <li className="cv-who-else__row" data-live={s.live ? "" : undefined}>
       <div className="cv-who-else__head">

@@ -34,8 +34,10 @@ function duration(ms: number): string {
   return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
 
+const COMPACT_TOKEN_OPTS: Intl.NumberFormatOptions = { notation: "compact", maximumFractionDigits: 1 };
+
 function tokens(value: number): string {
-  return intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(value);
+  return intl.NumberFormat(undefined, COMPACT_TOKEN_OPTS).format(value);
 }
 
 export type TimeBreakdownLook = "stacked" | "lanes" | "totals";
@@ -55,6 +57,26 @@ export const TimeBreakdown = memo(function TimeBreakdown({
   const pages = pageCount(normalized.spans.length);
   const safePage = Math.min(page, pages - 1);
   const spans = useMemo(() => timeSpanPage(normalized.spans, safePage), [normalized.spans, safePage]);
+  const spansByCategory = useMemo(() => {
+    if (look !== "lanes") return undefined;
+    const map = new Map<string, AcpmuxTimeSpan[]>();
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]!;
+      const list = map.get(span.category);
+      if (list) list.push(span);
+      else map.set(span.category, [span]);
+    }
+    return map;
+  }, [look, spans]);
+  const firstTurnByCategory = useMemo(() => {
+    if (look !== "totals") return undefined;
+    const map = new Map<string, string | undefined>();
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i]!;
+      if (!map.has(span.category)) map.set(span.category, span.turnId);
+    }
+    return map;
+  }, [look, spans]);
   const categories = normalized.categories;
   if (!spans.length && !categories.length) return null;
   const totalMs = normalized.totalMs;
@@ -103,7 +125,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
             <div className="acpmux-time-breakdown__lane" key={category.id}>
               <span>{label(category.id)}</span>
               <div className="acpmux-time-breakdown__lane-bars">
-                {spans.filter((span) => span.category === category.id).map(spanButton)}
+                {spansByCategory?.get(category.id)?.map(spanButton)}
               </div>
             </div>
           ))}
@@ -112,7 +134,7 @@ export const TimeBreakdown = memo(function TimeBreakdown({
       {look === "totals" && (
         <div className="acpmux-time-breakdown__totals">
           {categories.map((category) => {
-            const turnId = spans.find((span) => span.category === category.id)?.turnId;
+            const turnId = firstTurnByCategory?.get(category.id);
             return (
               <button
                 className="acpmux-time-breakdown__total-row"

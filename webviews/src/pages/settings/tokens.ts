@@ -30,13 +30,18 @@ function parseCachedDate(iso: string): number {
   return at;
 }
 
+const MEDIUM_DATE_OPTS: Intl.DateTimeFormatOptions = { dateStyle: "medium" };
+const RELATIVE_LONG_OPTS: Intl.RelativeTimeFormatOptions = { numeric: "always", style: "long" };
+const USD_WHOLE_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD", maximumFractionDigits: 0 };
+const USD_CENTS_OPTS: Intl.NumberFormatOptions = { style: "currency", currency: "USD", maximumFractionDigits: 2 };
+
 /** "Expires Mar 2, 2027", "Expired", or "Never expires". */
 export function expiresText(token: Pick<ApiToken, "expiresAt">, now: number, locale: string): string {
   if (!token.expiresAt) return t("settingsWindow.tokens.row.neverExpires");
   const at = parseCachedDate(token.expiresAt);
   if (!Number.isFinite(at)) return t("settingsWindow.tokens.row.neverExpires");
   if (at <= now) return t("settingsWindow.tokens.row.expired");
-  return t("settingsWindow.tokens.row.expires", intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(at));
+  return t("settingsWindow.tokens.row.expires", intl.DateTimeFormat(locale, MEDIUM_DATE_OPTS).format(at));
 }
 
 /** "Never used", "Used just now", or "Used 3 days ago". */
@@ -45,28 +50,22 @@ export function lastUsedText(lastUsedAt: string | null, now: number, locale: str
   if (!Number.isFinite(at)) return t("settingsWindow.tokens.row.neverUsed");
   const minutes = Math.floor((now - at) / 60_000);
   if (minutes < 1) return t("settingsWindow.tokens.row.usedJustNow");
-  const format = intl.RelativeTimeFormat(locale, { numeric: "always", style: "long" });
+  if (minutes >= 60 * 1440) {
+    return t("settingsWindow.tokens.row.used", intl.DateTimeFormat(locale, MEDIUM_DATE_OPTS).format(at));
+  }
+  const format = intl.RelativeTimeFormat(locale, RELATIVE_LONG_OPTS);
   const ago =
     minutes < 60
       ? format.format(-minutes, "minute")
       : minutes < 1440
         ? format.format(-Math.floor(minutes / 60), "hour")
-        : minutes < 60 * 1440
-          ? format.format(-Math.floor(minutes / 1440), "day")
-          : intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(at);
+        : format.format(-Math.floor(minutes / 1440), "day");
   return t("settingsWindow.tokens.row.used", ago);
 }
 
 /** "$50" in the page's locale. */
 export function capText(usd: number, locale: string): string {
-  const whole = Number.isInteger(usd);
-  const amount = intl
-    .NumberFormat(locale, {
-      style: "currency",
-      currency: "USD",
-      maximumFractionDigits: whole ? 0 : 2,
-    })
-    .format(usd);
+  const amount = intl.NumberFormat(locale, Number.isInteger(usd) ? USD_WHOLE_OPTS : USD_CENTS_OPTS).format(usd);
   return t("settingsWindow.tokens.row.cap", amount);
 }
 
