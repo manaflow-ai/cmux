@@ -562,6 +562,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
     parser.add_argument("--shard", type=shard_argument, default=os.environ.get(SHARD_ENV),
                         metavar="K/N", help=f"select one duration-balanced shard (also settable with {SHARD_ENV})")
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable fail-open prismd Action Cache lookup/write in run_python_test_lane.py")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
@@ -612,6 +614,8 @@ def main(argv: list[str]) -> int:
     jobs = 1 if recheck else shard_worker_jobs(tests, usable_cpus(), args.shard[1] if args.shard else 1)
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
            "--jobs", str(jobs), "--budget", str(budget())]
+    if args.no_prism_cache:
+        cmd.append("--no-prism-cache")
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV, COVERED_ENV)}

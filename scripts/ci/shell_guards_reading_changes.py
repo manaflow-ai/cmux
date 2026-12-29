@@ -24,14 +24,22 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
+import platform
 import re
+import socket
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded, usable_cpus  # noqa: E402
 
@@ -251,6 +259,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--list", action="store_true", help="print the selection, run nothing")
     parser.add_argument("--jobs", type=int, default=None,
                         help="max parallel guard workers (default: SHELL_GUARD_JOBS or usable CPUs capped at 8)")
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable local prismd action cache lookups and writes")
     args = parser.parse_args(argv)
     if args.write:
         (ROOT / INPUTS).write_text(render(), encoding="utf-8")
@@ -277,13 +287,13 @@ def main(argv: list[str]) -> int:
         retry = [name for name in names if name in previous]
         if retry:
             print(f"Base retry: checking {len(retry)} previous failures first", flush=True)
-            if run_guards(retry, closures, jobs=jobs):
+            if run_guards(retry, closures, jobs=jobs, no_prism_cache=True):
                 print(f"Base still red. Omitted {len(names) - len(retry)} second checks.", flush=True)
                 return 1
             # Preserve the original ordering, even for guards that just recovered.
             print("Previous failures cleared. Verifying the complete selection.", flush=True)
 
-    failed = run_guards(names, closures, jobs=jobs)
+    failed = run_guards(names, closures, jobs=jobs, no_prism_cache=args.no_prism_cache)
     if failed and hint is not None:
         try:
             with hint.open("x") as output:
@@ -363,28 +373,459 @@ def _emit_guard_block(
         print(f"FAILED {guard} (exit {code})", flush=True)
 
 
-def run_guards(names: list[str], closures: dict[str, set[str]], *, jobs: int | None = None) -> list[str]:
+_PRISM_SUBPROCESS_RUN = subprocess.run
+_PRISM_SHELL_AC_SCOPE = "ci-shell-guards"
+_PRISM_SHELL_AC_SCHEMA = "cmux-shell-guards-reading-changes/v1"
+_PRISM_SHELL_AC_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_OUTPUT_BYTES = 56000
+_PRISM_MAX_BODY_BYTES = 60000
+_PRISM_HAS_BATCH_SIZE = 256
+_PRISM_DIFF_OR_HISTORY_RE = re.compile(
+    r"\bgit\s+(-C\s+\S+\s+)?(diff|log|rev-list|show|blame|merge-base|submodule)\b"
+    r"|merge-base|HEAD\^|HEAD~|BASE_SHA|BASE_REF|GITHUB_BASE|GITHUB_EVENT_PATH"
+    r"|guard_delta|CI_PATHS_FILE|CMUX_GUARDS_BASE_SHA|CMUX_GUARDS_HEAD_SHA|CMUX_NEW_RED_ONLY"
+)
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path: str, timeout: float = _PRISM_IO_TIMEOUT_S) -> None:
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self) -> None:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_is_disabled(env: dict[str, str] | None = None) -> bool:
+    e = os.environ if env is None else env
+    if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return True
+    if e.get("CMUX_PRISM_DAEMON", "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if e.get("CMUX_SHELL_GUARDS_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_NEW_RED_ONLY_RECHECK_PATHS", "").strip():
+        return True
+    return False
+
+
+def _prism_probe_socket(path: str, timeout_s: float = _PRISM_CONNECT_TIMEOUT_S) -> bool:
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env: dict[str, str] | None = None) -> str:
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "".
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = e.get("PRISM_DAEMON_SOCKET", "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates: list[str] = []
+    if e.get("CMUX_PRISMD_SOCKET"):
+        candidates.append(e["CMUX_PRISMD_SOCKET"])
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = e.get("HOME", "")
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append("/run/cmux-prismd/prismd.sock")
+    if e.get("XDG_RUNTIME_DIR"):
+        candidates.append(os.path.join(e["XDG_RUNTIME_DIR"], "cmux-prismd", "prismd.sock"))
+    seen: set[str] = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if _prism_probe_socket(candidate):
+            return candidate
+    return ""
+
+
+def _prism_ac_has(sock_path: str, digests: list[str]) -> set[str]:
+    if not sock_path or not digests:
+        return set()
+    present: set[str] = set()
+    scope_prefix = f"{_PRISM_SHELL_AC_SCOPE}/"
+    unique = list(dict.fromkeys(digests))
+    for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
+        chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
+        body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
+        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+        try:
+            conn.request(
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body))},
+            )
+            resp = conn.getresponse()
+            raw = resp.read(262144)
+            if resp.status != 200:
+                continue
+            data = json.loads(raw.decode("utf-8"))
+            raw_present = data.get("present") if isinstance(data, dict) else None
+            if isinstance(raw_present, list):
+                for item in raw_present:
+                    if not isinstance(item, str):
+                        continue
+                    present.add(item[len(scope_prefix):] if item.startswith(scope_prefix) else item)
+        except Exception:  # noqa: BLE001 - fail-open local cache
+            continue
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return present
+
+
+def _prism_ac_get(sock_path: str, digest_hex: str) -> dict | None:
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_SHELL_AC_SCOPE}/{digest_hex}")
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        if data.get("schema") != _PRISM_SHELL_AC_SCHEMA or data.get("ok") is not True:
+            return None
+        if not isinstance(data.get("output"), str):
+            return None
+        return data
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put(sock_path: str, digest_hex: str, payload: dict) -> bool:
+    try:
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        return False
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_SHELL_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_SHELL_AC_TTL_S),
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_git(repo: Path, *args: str) -> str | None:
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _prism_repo_is_clean(repo: Path) -> bool:
+    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
+    return status == ""
+
+
+def _prism_stage_map(repo: Path) -> dict[str, tuple[str, str]] | None:
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), "ls-files", "--stage", "-z"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    staged: dict[str, tuple[str, str]] = {}
+    for rec in proc.stdout.split(b"\0"):
+        if not rec:
+            continue
+        tab = rec.find(b"\t")
+        if tab <= 0:
+            return None
+        meta = rec[:tab].decode("utf-8", errors="replace").split()
+        if len(meta) < 3:
+            return None
+        rel = os.fsdecode(rec[tab + 1:])
+        staged[rel] = (meta[0], meta[1])
+    return staged
+
+
+def _prism_build_guard_keys(
+    repo: Path,
+    names: list[str],
+    closures: dict[str, set[str]],
+) -> dict[str, str]:
+    """Compute per-guard content-addressed prismd AC keys for clean-tree shell guards.
+
+    - Fail-closed (omits key) for any guard that reads a submodule, is missing/unreadable, or
+      whose source (or reached helper) reads git history/diffs/BASE_SHA/CI_PATHS_FILE.
+    - Tier A (cross-commit scoped): uses guard_step_inputs.py's closed input graph unioned with
+      shell_guards_reading_changes' own read closure against a single `git ls-files --stage -z`
+      snapshot so unrelated edits/commits never invalidate unchanged guards.
+    - Tier B (whole-tree non-diff-sensitive): keys on `HEAD^{tree}` + `HEAD^1^{tree}` when a pure
+      guard walks the repo root or has dynamic non-diff reads.
+    """
+    head_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^{tree}")
+    if not head_tree:
+        return {}
+    parent_tree = _prism_git(repo, "rev-parse", "--verify", "HEAD^1^{tree}") or "none"
+    stage_map = _prism_stage_map(repo)
+    if stage_map is None:
+        return {}
+    try:
+        runner_sha = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+    except OSError:
+        return {}
+
+    gsi_mod = None
+    gsi_tree = None
+    try:
+        import guard_step_inputs as _gsi  # noqa: PLC0415
+
+        gsi_mod = _gsi
+        gsi_tree = _gsi.Tree(repo)
+    except Exception:  # noqa: BLE001 - fail-open to whole-tree tier if guard_step_inputs unavailable
+        gsi_mod = None
+        gsi_tree = None
+
+    cmux_now = os.environ.get("CMUX_NOW_EPOCH", "")
+    today_key = {"cmux_now_epoch": cmux_now} if cmux_now else {
+        "utc_date": datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    }
+    all_tracked_sorted = sorted(stage_map.keys())
+    subs = set(submodules(repo))
+    text_cache: dict[str, str] = {}
+
+    def _read_text(rel: str) -> str:
+        if rel not in text_cache:
+            try:
+                text_cache[rel] = (repo / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                text_cache[rel] = ""
+        return text_cache[rel]
+
+    keys: dict[str, str] = {}
+    for guard in names:
+        closure = closures.get(guard) or {guard}
+        if submodules_read(guard, repo, closure):
+            continue
+        guard_text = _read_text(guard)
+        if not guard_text or _PRISM_DIFF_OR_HISTORY_RE.search(guard_text):
+            continue
+        diff_sensitive = False
+        for rel in sorted(closure | {guard}):
+            if rel == guard or not rel.endswith((".sh", ".bash", ".py")):
+                continue
+            if _PRISM_DIFF_OR_HISTORY_RE.search(_read_text(rel)):
+                diff_sensitive = True
+                break
+        if diff_sensitive:
+            continue
+
+        base_doc = {
+            "schema": _PRISM_SHELL_AC_SCHEMA,
+            "guard": guard,
+            "runner_sha256": runner_sha,
+            "platform": sys.platform,
+            "arch": platform.machine(),
+            "py": f"{sys.version_info.major}.{sys.version_info.minor}",
+            "today": today_key,
+        }
+
+        scoped_inputs: list[list[str]] | None = None
+        if gsi_mod is not None and gsi_tree is not None:
+            try:
+                inp = gsi_mod.step_inputs(gsi_tree, f"bash {guard}", None, frozenset())
+            except Exception:  # noqa: BLE001
+                inp = None
+            if inp is not None:
+                reads_sub = False
+                for reached_file in inp.files:
+                    txt = _read_text(reached_file)
+                    if reached_file != guard and _PRISM_DIFF_OR_HISTORY_RE.search(txt):
+                        diff_sensitive = True
+                        break
+                    if subs and any(sub in subs for sub in READS_SUBMODULE.findall(txt)):
+                        reads_sub = True
+                        break
+                if diff_sensitive or reads_sub:
+                    continue
+                if not inp.whole and not inp.opaque:
+                    matched: list[list[str]] = []
+                    for rel in all_tracked_sorted:
+                        if rel == guard or rel in closure or inp.reaches(rel):
+                            mode, oid = stage_map[rel]
+                            matched.append([rel, mode, oid])
+                    for rel in sorted((inp.files | inp.data | closure) - stage_map.keys()):
+                        matched.append([rel, "absent", ""])
+                    scoped_inputs = matched
+
+        if scoped_inputs is not None:
+            key_doc = {**base_doc, "tier": "scoped", "inputs": scoped_inputs}
+        else:
+            key_doc = {
+                **base_doc,
+                "tier": "repo-tree",
+                "head_tree": head_tree,
+                "parent_tree": parent_tree,
+            }
+        keys[guard] = hashlib.sha256(
+            json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+    return keys
+
+
+def run_guards(
+    names: list[str],
+    closures: dict[str, set[str]],
+    *,
+    jobs: int | None = None,
+    no_prism_cache: bool = False,
+) -> list[str]:
     if not names:
         return []
+    prism_sock = "" if no_prism_cache else _prism_resolve_socket()
+    prism_head = ""
+    prism_keys: dict[str, str] = {}
+    prism_hits: dict[str, str] = {}
+    if prism_sock and _prism_repo_is_clean(ROOT):
+        prism_head = _prism_git(ROOT, "rev-parse", "--verify", "HEAD") or ""
+        if prism_head:
+            prism_keys = _prism_build_guard_keys(ROOT, names, closures)
+            if prism_keys:
+                present = _prism_ac_has(prism_sock, list(prism_keys.values()))
+                for guard, digest in prism_keys.items():
+                    if digest in present:
+                        cached = _prism_ac_get(prism_sock, digest)
+                        if cached is not None:
+                            prism_hits[guard] = cached["output"]
+
+    pending_writes: list[tuple[str, str]] = []
+    cached_count = 0
+
+    def _flush_prism_writes() -> None:
+        if (
+            pending_writes
+            and prism_sock
+            and prism_head
+            and _prism_git(ROOT, "rev-parse", "--verify", "HEAD") == prism_head
+            and _prism_repo_is_clean(ROOT)
+        ):
+            for guard, output in pending_writes:
+                digest = prism_keys.get(guard)
+                if not digest:
+                    continue
+                if len(output.encode("utf-8", errors="replace")) > _PRISM_MAX_OUTPUT_BYTES:
+                    continue
+                _prism_ac_put(
+                    prism_sock,
+                    digest,
+                    {
+                        "schema": _PRISM_SHELL_AC_SCHEMA,
+                        "ok": True,
+                        "guard": guard,
+                        "output": output,
+                    },
+                )
+        if cached_count > 0:
+            print(
+                f"shell_guards_reading_changes: {cached_count}/{len(names)} guard(s) cached (prismd)",
+                flush=True,
+            )
+
     workers = min(worker_jobs(jobs), len(names))
     if workers <= 1:
         failed = []
-        for guard in names:
-            print(f"::group::{guard}", flush=True)
-            code = 0
-            for sub in needed_submodules(guard, ROOT, closures.get(guard)):
-                print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
-                code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
-            try:
-                if not code:
-                    code = run_bounded(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
-            except subprocess.TimeoutExpired:
-                print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
-                code = 124
-            print("::endgroup::", flush=True)
-            if code:
-                print(f"FAILED {guard} (exit {code})", flush=True)
-                failed.append(guard)
+        with tempfile.TemporaryDirectory(prefix="shell-guards-") as tmpdir:
+            tmp = Path(tmpdir)
+            for idx, guard in enumerate(names):
+                if guard in prism_hits:
+                    cached_count += 1
+                    _emit_guard_block(guard, [], {}, 0, False, prism_hits[guard])
+                    continue
+                subs = needed_submodules(guard, ROOT, closures.get(guard))
+                if guard in prism_keys and not subs:
+                    code, timed_out, output = _run_one_captured(guard, tmp / f"{idx}.log")
+                    _emit_guard_block(guard, [], {}, code, timed_out, output)
+                    if code == 0 and not timed_out:
+                        pending_writes.append((guard, output))
+                    if code:
+                        failed.append(guard)
+                    continue
+                print(f"::group::{guard}", flush=True)
+                code = 0
+                for sub in subs:
+                    print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
+                    code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
+                try:
+                    if not code:
+                        code = run_bounded(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+                except subprocess.TimeoutExpired:
+                    print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
+                    code = 124
+                print("::endgroup::", flush=True)
+                if code:
+                    print(f"FAILED {guard} (exit {code})", flush=True)
+                    failed.append(guard)
+        _flush_prism_writes()
         return failed
 
     # Initialize every needed submodule once serially before starting parallel
@@ -393,6 +834,9 @@ def run_guards(names: list[str], closures: dict[str, set[str]], *, jobs: int | N
     unique_subs: list[str] = []
     seen_subs: set[str] = set()
     for guard in names:
+        if guard in prism_hits:
+            guard_subs[guard] = []
+            continue
         subs = needed_submodules(guard, ROOT, closures.get(guard))
         guard_subs[guard] = subs
         for sub in subs:
@@ -427,23 +871,41 @@ def run_guards(names: list[str], closures: dict[str, set[str]], *, jobs: int | N
                 failed.append(guard)
             next_idx += 1
 
+    uncached_work: list[tuple[int, str]] = []
+    for idx, guard in enumerate(names):
+        if guard in prism_hits:
+            cached_count += 1
+            done[idx] = (0, False, prism_hits[guard])
+            continue
+        sub_code = 0
+        for sub in guard_subs[guard]:
+            sub_code = sub_code or sub_results[sub][0]
+        if sub_code:
+            done[idx] = (sub_code, False, "")
+        else:
+            uncached_work.append((idx, guard))
+
+    if not uncached_work:
+        flush_ready()
+        _flush_prism_writes()
+        return failed
+
     with tempfile.TemporaryDirectory(prefix="shell-guards-") as tmpdir:
         tmp = Path(tmpdir)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {}
-            for idx, guard in enumerate(names):
-                sub_code = 0
-                for sub in guard_subs[guard]:
-                    sub_code = sub_code or sub_results[sub][0]
-                if sub_code:
-                    done[idx] = (sub_code, False, "")
-                else:
-                    futures[pool.submit(_run_one_captured, guard, tmp / f"{idx}.log")] = idx
+        with ThreadPoolExecutor(max_workers=min(workers, len(uncached_work))) as pool:
+            futures = {
+                pool.submit(_run_one_captured, guard, tmp / f"{idx}.log"): (idx, guard)
+                for idx, guard in uncached_work
+            }
             flush_ready()
             for future in as_completed(futures):
-                idx = futures[future]
-                done[idx] = future.result()
+                idx, guard = futures[future]
+                code, timed_out, output = future.result()
+                if code == 0 and not timed_out and guard in prism_keys:
+                    pending_writes.append((guard, output))
+                done[idx] = (code, timed_out, output)
                 flush_ready()
+    _flush_prism_writes()
     return failed
 
 

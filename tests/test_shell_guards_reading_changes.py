@@ -354,6 +354,327 @@ class ParallelExecutionTests(unittest.TestCase):
 
 
 
+class _FakePrismdShellServer:
+    """Minimal AF_UNIX HTTP server speaking the prismd /v1/ac/{has,scope/digest} contract."""
+
+    def __init__(self, sock_path: Path) -> None:
+        import http.server
+        import json as _json
+        import socketserver
+
+        self.sock_path = sock_path
+        self.store: dict[str, bytes] = {}
+        self.has_calls: list[list[str]] = []
+        self.get_keys: list[str] = []
+        self.put_headers: list[tuple[str, str | None]] = []
+        parent = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):  # noqa: ARG002
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                body = _json.loads(self.rfile.read(length).decode("utf-8"))
+                keys = body.get("keys", [])
+                parent.has_calls.append(list(keys))
+                present = [k for k in keys if k in parent.store]
+                out = _json.dumps({"present": present}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                prefix = "/v1/ac/"
+                key = self.path[len(prefix):] if self.path.startswith(prefix) else self.path
+                parent.get_keys.append(key)
+                val = parent.store.get(key)
+                if val is None:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(val)))
+                self.end_headers()
+                self.wfile.write(val)
+
+            def do_PUT(self):
+                prefix = "/v1/ac/"
+                key = self.path[len(prefix):] if self.path.startswith(prefix) else self.path
+                length = int(self.headers.get("Content-Length", "0"))
+                parent.store[key] = self.rfile.read(length)
+                parent.put_headers.append((key, self.headers.get("X-Prism-TTL-Seconds")))
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        class _UnixHTTPServer(socketserver.UnixStreamServer):
+            allow_reuse_address = True
+
+        self._srv = _UnixHTTPServer(str(sock_path), _Handler)
+        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._srv.shutdown()
+        self._srv.server_close()
+        self._thread.join(timeout=2)
+
+
+def _git_commit(root: Path, message: str) -> None:
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+        check=True,
+    )
+
+
+class PrismActionCacheTests(unittest.TestCase):
+    def _make_committed_repo(self, files: dict[str, str]) -> Path:
+        td = tempfile.TemporaryDirectory(dir="/tmp", prefix="sg-prism-")
+        self.addCleanup(td.cleanup)
+        root = Path(td.name) / "repo"
+        root.mkdir()
+        all_files = {".gitignore": "__pycache__/\n*.pyc\n", **files}
+        for name, text in all_files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding="utf-8")
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+        _git_commit(root, "initial")
+        return root
+
+    def _start_prismd(self) -> _FakePrismdShellServer:
+        td = tempfile.TemporaryDirectory(dir="/tmp", prefix="sg-sock-")
+        self.addCleanup(td.cleanup)
+        srv = _FakePrismdShellServer(Path(td.name) / "p.sock")
+        self.addCleanup(srv.close)
+        return srv
+
+    def test_cold_warm_cross_commit_and_diff_fail_closed(self) -> None:
+        counter_dir = tempfile.TemporaryDirectory(dir="/tmp", prefix="sg-cnt-")
+        self.addCleanup(counter_dir.cleanup)
+        counter_file = Path(counter_dir.name) / "runs.log"
+
+        wf = (
+            "jobs:\n  g:\n    steps:\n"
+            "      - run: bash tests/test_alpha.sh\n"
+            "      - run: bash tests/test_beta.sh\n"
+            "      - run: bash tests/test_diff_guard.sh\n"
+        )
+        root = self._make_committed_repo({
+            ".github/workflows/ci-guards.yml": wf,
+            "scripts/alpha.txt": "alpha-v1\n",
+            "scripts/beta.txt": "beta-v1\n",
+            "tests/test_alpha.sh": (
+                f'echo alpha >> "{counter_file}"\n'
+                'echo "ALPHA:$(cat scripts/alpha.txt)"\n'
+            ),
+            "tests/test_beta.sh": (
+                f'echo beta >> "{counter_file}"\n'
+                'echo "BETA:$(cat scripts/beta.txt)"\n'
+            ),
+            "tests/test_diff_guard.sh": (
+                f'echo diff >> "{counter_file}"\n'
+                '# git diff check must fail closed and never cache\n'
+                'cat scripts/alpha.txt >/dev/null\n'
+                'echo "DIFF-GUARD-OK"\n'
+            ),
+        })
+        srv = self._start_prismd()
+        env = {
+            "PRISM_DAEMON_SOCKET": str(srv.sock_path),
+            "CMUX_PRISMD_DISABLE": "",
+            "CMUX_PRISM_DAEMON": "",
+            "CMUX_SHELL_GUARDS_NO_PRISM_CACHE": "",
+            "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+        }
+        names = ["tests/test_alpha.sh", "tests/test_beta.sh", "tests/test_diff_guard.sh"]
+        closures = step.reads(root)
+
+        # 1. Cold run: all 3 execute; only the 2 pure guards are stored with 7-day TTL.
+        buf1 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf1):
+            failed1 = step.run_guards(names, closures, jobs=2)
+        self.assertEqual(failed1, [])
+        self.assertEqual(sorted(counter_file.read_text().splitlines()), ["alpha", "beta", "diff"])
+        self.assertEqual(len(srv.has_calls), 1)
+        self.assertEqual(len(srv.has_calls[0]), 2)
+        self.assertTrue(all(k.startswith("ci-shell-guards/") for k in srv.has_calls[0]))
+        self.assertEqual(len(srv.put_headers), 2)
+        self.assertTrue(all(ttl == "604800" for _, ttl in srv.put_headers))
+        self.assertNotIn("cached (prismd)", buf1.getvalue())
+
+        # 2. Warm parallel run: 2 pure guards hit cache (0 re-runs), diff guard still runs.
+        counter_file.write_text("")
+        buf2 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf2):
+            failed2 = step.run_guards(names, closures, jobs=2)
+        self.assertEqual(failed2, [])
+        self.assertEqual(counter_file.read_text().splitlines(), ["diff"])
+        out2 = buf2.getvalue()
+        self.assertIn("::group::tests/test_alpha.sh", out2)
+        self.assertIn("ALPHA:alpha-v1", out2)
+        self.assertIn("BETA:beta-v1", out2)
+        self.assertIn("shell_guards_reading_changes: 2/3 guard(s) cached (prismd)", out2)
+
+        # 3. Warm serial run (--jobs 1): also hits cache for the 2 pure guards.
+        counter_file.write_text("")
+        buf3 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf3):
+            failed3 = step.run_guards(names, closures, jobs=1)
+        self.assertEqual(failed3, [])
+        self.assertEqual(counter_file.read_text().splitlines(), ["diff"])
+        self.assertIn("shell_guards_reading_changes: 2/3 guard(s) cached (prismd)", buf3.getvalue())
+
+        # 4. Cross-commit edit to scripts/beta.txt: test_alpha.sh STAYS cached, test_beta.sh re-runs!
+        (root / "scripts/beta.txt").write_text("beta-v2\n", encoding="utf-8")
+        _git_commit(root, "update beta")
+        counter_file.write_text("")
+        buf4 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf4):
+            failed4 = step.run_guards(names, step.reads(root), jobs=2)
+        self.assertEqual(failed4, [])
+        self.assertEqual(sorted(counter_file.read_text().splitlines()), ["beta", "diff"])
+        out4 = buf4.getvalue()
+        self.assertIn("ALPHA:alpha-v1", out4)
+        self.assertIn("BETA:beta-v2", out4)
+        self.assertIn("shell_guards_reading_changes: 1/3 guard(s) cached (prismd)", out4)
+
+    def test_opt_outs_and_dirty_tree_fail_closed(self) -> None:
+        counter_dir = tempfile.TemporaryDirectory(dir="/tmp", prefix="sg-opt-")
+        self.addCleanup(counter_dir.cleanup)
+        counter_file = Path(counter_dir.name) / "runs.log"
+
+        wf = "jobs:\n  g:\n    steps:\n      - run: bash tests/test_a.sh\n"
+        root = self._make_committed_repo({
+            ".github/workflows/ci-guards.yml": wf,
+            "scripts/a.txt": "v1\n",
+            "tests/test_a.sh": f'echo "a:$(cat scripts/a.txt)" >> "{counter_file}"\n',
+        })
+        srv = self._start_prismd()
+        base_env = {
+            "PRISM_DAEMON_SOCKET": str(srv.sock_path),
+            "CMUX_PRISMD_DISABLE": "",
+            "CMUX_PRISM_DAEMON": "",
+            "CMUX_SHELL_GUARDS_NO_PRISM_CACHE": "",
+            "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+        }
+        closures = step.reads(root)
+        # Seed cache first.
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, base_env), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(step.run_guards(["tests/test_a.sh"], closures, jobs=1), [])
+        self.assertEqual(len(srv.store), 1)
+
+        # Opt-out flags & env vars (including Rule #0 PRISM_DAEMON_SOCKET="") must bypass prismd.
+        opt_outs = [
+            ({}, True),
+            ({"CMUX_PRISMD_DISABLE": "1"}, False),
+            ({"PRISM_DAEMON_SOCKET": ""}, False),
+            ({"CMUX_SHELL_GUARDS_NO_PRISM_CACHE": "1"}, False),
+            ({"CMUX_NEW_RED_ONLY_RECHECK_PATHS": "tests/test_a.sh"}, False),
+        ]
+        for extra_env, no_cache_flag in opt_outs:
+            counter_file.write_text("")
+            has_before = len(srv.has_calls)
+            buf = io.StringIO()
+            with mock.patch.object(step, "ROOT", root), \
+                    mock.patch.dict(os.environ, {**base_env, **extra_env}), \
+                    contextlib.redirect_stdout(buf):
+                rc_list = step.run_guards(["tests/test_a.sh"], closures, jobs=1, no_prism_cache=no_cache_flag)
+            self.assertEqual(rc_list, [])
+            self.assertEqual(counter_file.read_text().splitlines(), ["a:v1"])
+            self.assertEqual(len(srv.has_calls), has_before)
+            self.assertNotIn("cached (prismd)", buf.getvalue())
+
+        # Dirty working tree must fail closed and execute live.
+        (root / "scripts/a.txt").write_text("v1-dirty\n", encoding="utf-8")
+        counter_file.write_text("")
+        has_before = len(srv.has_calls)
+        buf = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, base_env), \
+                contextlib.redirect_stdout(buf):
+            self.assertEqual(step.run_guards(["tests/test_a.sh"], closures, jobs=1), [])
+        self.assertEqual(counter_file.read_text().splitlines(), ["a:v1-dirty"])
+        self.assertEqual(len(srv.has_calls), has_before)
+        self.assertNotIn("cached (prismd)", buf.getvalue())
+
+    def test_failing_guard_never_cached_while_passing_sibling_is_cached(self) -> None:
+        counter_dir = tempfile.TemporaryDirectory(dir="/tmp", prefix="sg-fail-")
+        self.addCleanup(counter_dir.cleanup)
+        counter_file = Path(counter_dir.name) / "runs.log"
+
+        wf = (
+            "jobs:\n  g:\n    steps:\n"
+            "      - run: bash tests/test_pass.sh\n"
+            "      - run: bash tests/test_fail.sh\n"
+        )
+        root = self._make_committed_repo({
+            ".github/workflows/ci-guards.yml": wf,
+            "scripts/p.txt": "ok\n",
+            "tests/test_pass.sh": f'echo pass >> "{counter_file}"\ncat scripts/p.txt\n',
+            "tests/test_fail.sh": f'echo fail >> "{counter_file}"\necho BOOM\nexit 3\n',
+        })
+        srv = self._start_prismd()
+        env = {
+            "PRISM_DAEMON_SOCKET": str(srv.sock_path),
+            "CMUX_PRISMD_DISABLE": "",
+            "CMUX_PRISM_DAEMON": "",
+            "CMUX_SHELL_GUARDS_NO_PRISM_CACHE": "",
+            "CMUX_NEW_RED_ONLY_RECHECK_PATHS": "",
+        }
+        names = ["tests/test_pass.sh", "tests/test_fail.sh"]
+        closures = step.reads(root)
+
+        buf1 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf1):
+            failed1 = step.run_guards(names, closures, jobs=2)
+        self.assertEqual(failed1, ["tests/test_fail.sh"])
+        self.assertEqual(len(srv.store), 1)
+
+        counter_file.write_text("")
+        buf2 = io.StringIO()
+        with mock.patch.object(step, "ROOT", root), \
+                mock.patch.dict(os.environ, env), \
+                contextlib.redirect_stdout(buf2):
+            failed2 = step.run_guards(names, closures, jobs=2)
+        self.assertEqual(failed2, ["tests/test_fail.sh"])
+        self.assertEqual(counter_file.read_text().splitlines(), ["fail"])
+        out2 = buf2.getvalue()
+        self.assertIn("FAILED tests/test_fail.sh (exit 3)", out2)
+        self.assertIn("shell_guards_reading_changes: 1/2 guard(s) cached (prismd)", out2)
+
+
 def _available_cpus():
     try:
         cpus = len(os.sched_getaffinity(0))
