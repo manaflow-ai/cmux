@@ -72,6 +72,14 @@ pub enum ControlKind {
     Unknown,
 }
 
+#[inline]
+fn ends_with_ascii_ci(hay: &str, suffix: &str) -> bool {
+    hay.len()
+        .checked_sub(suffix.len())
+        .and_then(|start| hay.as_bytes().get(start..))
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix.as_bytes()))
+}
+
 impl ControlKind {
     pub fn from_url(url: &str) -> Self {
         let url = url.trim();
@@ -83,9 +91,9 @@ impl ControlKind {
             .map_or(url, |(_, rest)| rest)
             .split(['/', ':', '?'])
             .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if host == "tailscale.com" || host.ends_with(".tailscale.com") {
+            .unwrap_or("");
+        if host.eq_ignore_ascii_case("tailscale.com") || ends_with_ascii_ci(host, ".tailscale.com")
+        {
             Self::TailscaleSaas
         } else {
             Self::SelfHosted { url: url.to_owned() }
@@ -235,11 +243,11 @@ impl TailnetView {
 
     /// The status key that, when it changes, makes prefs and profile worth
     /// reading again (they cost two more LocalAPI calls otherwise).
-    pub(crate) fn identity_key(&self) -> (String, String, String) {
+    pub(crate) fn identity_key(&self) -> (&str, &str, &str) {
         (
-            self.backend_state.clone(),
-            self.this.id.clone(),
-            self.tailnet.as_ref().map(|t| t.name.clone()).unwrap_or_default(),
+            self.backend_state.as_str(),
+            self.this.id.as_str(),
+            self.tailnet.as_ref().map_or("", |t| t.name.as_str()),
         )
     }
 }
@@ -351,9 +359,18 @@ fn ips(raw: Option<Vec<String>>) -> Vec<IpAddr> {
     raw.unwrap_or_default().iter().filter_map(|s| s.parse().ok()).collect()
 }
 
+fn trim_trailing_dots_in_place(mut s: String) -> String {
+    let new_len = s.trim_end_matches('.').len();
+    s.truncate(new_len);
+    s
+}
+
 fn nonempty(s: String) -> Option<String> {
-    let s = s.trim().to_owned();
-    (!s.is_empty()).then_some(s)
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.len() == s.len() { Some(s) } else { Some(trimmed.to_owned()) }
 }
 
 /// Go's zero `time.Time` marshals as `0001-01-01T00:00:00Z`.
@@ -361,40 +378,49 @@ fn handshake(s: String) -> Option<String> {
     nonempty(s).filter(|s| !s.starts_with("0001-01-01"))
 }
 
-/// Classifies one peer's path (see [`PeerPath`]).
-fn classify(raw: &RawPeer) -> PeerPath {
-    if let Ok(endpoint) = raw.cur_addr.trim().parse::<SocketAddr>() {
+/// Classifies one peer's path (see [`PeerPath`]) from already-parsed fields.
+fn classify(
+    cur_addr: Option<SocketAddr>,
+    peer_relay: Option<&str>,
+    home_region: Option<&str>,
+    online: Option<bool>,
+    active: bool,
+) -> PeerPath {
+    if let Some(endpoint) = cur_addr {
         return PeerPath::Direct { endpoint };
     }
-    if let Some(relay) = nonempty(raw.peer_relay.clone()) {
-        return PeerPath::PeerRelay { relay };
+    if let Some(relay) = peer_relay {
+        return PeerPath::PeerRelay { relay: relay.to_owned() };
     }
-    let home = nonempty(raw.relay.clone());
-    match raw.online {
+    match online {
         Some(false) => PeerPath::Offline,
-        _ if raw.active => match home {
-            Some(region) => PeerPath::Derp { region },
+        _ if active => match home_region {
+            Some(region) => PeerPath::Derp { region: region.to_owned() },
             None => PeerPath::Unknown,
         },
-        Some(true) => PeerPath::Idle { home_region: home },
+        Some(true) => PeerPath::Idle { home_region: home_region.map(str::to_owned) },
         None => PeerPath::Unknown,
     }
 }
 
 fn peer(raw: RawPeer) -> Peer {
-    let path = classify(&raw);
+    let cur_addr = raw.cur_addr.trim().parse::<SocketAddr>().ok();
+    let home_region = nonempty(raw.relay);
+    let peer_relay = nonempty(raw.peer_relay);
+    let path =
+        classify(cur_addr, peer_relay.as_deref(), home_region.as_deref(), raw.online, raw.active);
     Peer {
         path,
         id: raw.id,
-        dns_name: raw.dns_name.trim_end_matches('.').to_owned(),
+        dns_name: trim_trailing_dots_in_place(raw.dns_name),
         host_name: raw.host_name,
         os: raw.os,
         ips: ips(raw.tailscale_ips),
         online: raw.online.unwrap_or(false),
         active: raw.active,
-        cur_addr: raw.cur_addr.trim().parse().ok(),
-        home_region: nonempty(raw.relay),
-        peer_relay: nonempty(raw.peer_relay),
+        cur_addr,
+        home_region,
+        peer_relay,
         last_handshake: handshake(raw.last_handshake),
         exit_node: raw.exit_node,
         exit_node_option: raw.exit_node_option,
@@ -413,7 +439,7 @@ pub fn parse_status(json: &[u8], source: Source) -> Result<TailnetView, Error> {
         serde_json::from_slice(json).map_err(|e| Error::Parse(format!("status: {e}")))?;
     let this = raw.self_status.map(|me| SelfNode {
         id: me.id,
-        dns_name: me.dns_name.trim_end_matches('.').to_owned(),
+        dns_name: trim_trailing_dots_in_place(me.dns_name),
         host_name: me.host_name,
         ips: ips(me.tailscale_ips),
         user_id: me.user_id,
@@ -437,8 +463,8 @@ pub fn parse_status(json: &[u8], source: Source) -> Result<TailnetView, Error> {
     });
     let mut peers: Vec<Peer> = raw.peer.unwrap_or_default().into_values().map(peer).collect();
     // HashMap order is random; a stable order keeps views diffable.
-    peers.sort_by(|a, b| a.dns_name.cmp(&b.dns_name).then_with(|| a.id.cmp(&b.id)));
-    let mut by_ip = HashMap::new();
+    peers.sort_unstable_by(|a, b| a.dns_name.cmp(&b.dns_name).then_with(|| a.id.cmp(&b.id)));
+    let mut by_ip = HashMap::with_capacity(peers.len().saturating_mul(2));
     for (i, p) in peers.iter().enumerate() {
         for ip in &p.ips {
             by_ip.insert(*ip, i);
@@ -488,5 +514,27 @@ impl TailnetView {
         };
         self.profile = profile;
         self
+    }
+}
+
+#[cfg(test)]
+mod perf_parity_tests {
+    use super::*;
+
+    #[test]
+    fn control_url_and_in_place_trim_match_baseline() {
+        assert_eq!(
+            ControlKind::from_url("https://CONTROLPLANE.TAILSCALE.COM:443/"),
+            ControlKind::TailscaleSaas
+        );
+        assert_eq!(ControlKind::from_url("https://tailscale.com"), ControlKind::TailscaleSaas);
+        assert_eq!(
+            ControlKind::from_url("https://not-tailscale.com"),
+            ControlKind::SelfHosted { url: "https://not-tailscale.com".into() }
+        );
+        assert_eq!(trim_trailing_dots_in_place("node.ts.net...".into()), "node.ts.net");
+        assert_eq!(nonempty("  sfo  ".into()), Some("sfo".into()));
+        assert_eq!(nonempty("sfo".into()), Some("sfo".into()));
+        assert_eq!(nonempty("   ".into()), None);
     }
 }

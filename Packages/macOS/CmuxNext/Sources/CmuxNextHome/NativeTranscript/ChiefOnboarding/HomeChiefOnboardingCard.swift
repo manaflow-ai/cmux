@@ -45,6 +45,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
     let avatar = HomeChiefOnboardingAvatar()
     let nameField = NSTextField()
     let nameFieldBox = NSView()
+    var cachedPlaceholderKey: (text: String, font: NSFont, color: NSColor)?
     let permissionsLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.permissions)
     let modeSegments = HomeChiefOnboardingSegments()
     /// The picked mode's line, that an administrator sets it, or that the last change did not save.

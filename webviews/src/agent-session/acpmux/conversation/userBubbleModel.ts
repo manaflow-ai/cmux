@@ -7,15 +7,21 @@ import { videoRatio } from "../composer/videoShape";
 /// The files a recorded prompt sent (its `inlineParts`: documents, audio, resource links), drawn
 /// as a sent prompt draws them; a file that is an image's companion, a video, or an image's
 /// original path is drawn by that image instead.
+const EMPTY_ORIGINALS: ReadonlySet<string> = new Set();
+
 export function recordedFiles(
   parts: AcpmuxRow["inlineParts"],
-  originals: ReadonlySet<string> = new Set(),
+  originals: ReadonlySet<string> = EMPTY_ORIGINALS,
 ): FileAttachmentInfo[] | undefined {
-  return parts?.flatMap((part): FileAttachmentInfo[] =>
-    part.kind === "file" && !isImageOriginal(part, originals) && !part.mimeType?.startsWith("video/")
-      ? [{ ...part, path: attachmentPath(part.uri) }]
-      : [],
-  );
+  if (!parts) return undefined;
+  const out: FileAttachmentInfo[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i]!;
+    if (part.kind === "file" && !isImageOriginal(part, originals) && !part.mimeType?.startsWith("video/")) {
+      out.push({ ...part, path: attachmentPath(part.uri) });
+    }
+  }
+  return out;
 }
 
 /// An image file a prompt sent as its link, not its bytes: an image past the prompt's budget goes
@@ -98,13 +104,29 @@ export function sentImageSize(size: { width?: number; height?: number }): { widt
 export function withoutFileNotes<Row extends { text?: string; inlineParts?: PromptContentPart[] }>(row: Row): Row {
   const text = row.text === undefined ? undefined : withoutAttachedFileNotes(row.text);
   let changed = text !== row.text;
-  const parts = row.inlineParts?.flatMap((part): PromptContentPart[] => {
-    if (part.kind !== "text") return [part];
-    const kept = withoutAttachedFileNotes(part.text);
-    if (kept === part.text) return [part];
-    changed = true;
-    return kept ? [{ ...part, text: kept }] : [];
-  });
+  const inlineParts = row.inlineParts;
+  let parts: PromptContentPart[] | undefined;
+  if (inlineParts) {
+    for (let i = 0; i < inlineParts.length; i += 1) {
+      const part = inlineParts[i]!;
+      if (part.kind !== "text") {
+        if (parts) parts.push(part);
+        continue;
+      }
+      const kept = withoutAttachedFileNotes(part.text);
+      if (kept === part.text) {
+        if (parts) parts.push(part);
+        continue;
+      }
+      if (!parts) parts = inlineParts.slice(0, i);
+      changed = true;
+      if (kept) parts.push({ ...part, text: kept });
+    }
+  }
   if (!changed) return row;
-  return { ...row, ...(text !== undefined ? { text } : {}), ...(parts ? { inlineParts: parts } : {}) };
+  return {
+    ...row,
+    ...(text !== undefined ? { text } : {}),
+    ...(inlineParts ? { inlineParts: parts ?? inlineParts } : {}),
+  };
 }

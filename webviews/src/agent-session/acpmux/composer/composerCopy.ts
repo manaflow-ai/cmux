@@ -41,6 +41,7 @@ export function composerCopy(
   whole: boolean,
   staged: readonly ComposerAttachment[],
 ): ComposerCopy | undefined {
+  if (staged.length === 0) return undefined;
   const byId = new Map<string, ComposerAttachment>();
   for (const attachment of staged) byId.set(attachment.id, attachment);
   const inText = new Set<string>();
@@ -135,9 +136,9 @@ export function rememberCopy(
       revision,
       text: copy.text,
       parts: copy.parts,
-      ...(files ? { files } : {}),
-      ...(copyID ? { copyID } : {}),
     };
+    if (files) kept.files = files;
+    if (copyID) kept.copyID = copyID;
     storage?.setItem(STORE_KEY, JSON.stringify(kept));
   } catch {
     // Storage full or off: a paste of the copy puts its files in as any paste does.
@@ -169,16 +170,22 @@ function remembered(storage: Storage | undefined): Remembered | undefined {
         (typeof (part as { text?: unknown }).text === "string" ||
           (typeof (part as { item?: unknown }).item === "number" && typeof (part as { id?: unknown }).id === "string")),
     );
-    const files = Array.isArray(value.files)
-      ? value.files.map((name) => (typeof name === "string" ? name : null))
-      : undefined;
-    return {
+    let files: (string | null)[] | undefined;
+    if (Array.isArray(value.files)) {
+      files = [];
+      for (let i = 0; i < value.files.length; i += 1) {
+        const name = value.files[i];
+        files.push(typeof name === "string" ? name : null);
+      }
+    }
+    const out: Remembered = {
       revision: value.revision,
       text: value.text,
       parts,
-      ...(files ? { files } : {}),
-      ...(typeof value.copyID === "string" ? { copyID: value.copyID } : {}),
     };
+    if (files) out.files = files;
+    if (typeof value.copyID === "string") out.copyID = value.copyID;
+    return out;
   } catch {
     return undefined;
   }

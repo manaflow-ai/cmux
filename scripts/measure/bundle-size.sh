@@ -6,6 +6,10 @@
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/bundle-size.sh \
 #     --ref <sha> --artifact artifacts/bundle-size.json --arg=dmg=https://files-next.cmux.com/nightly-next/<dmg>
 set -euo pipefail
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh" ]]; then
+  # shellcheck source=scripts/measure/nightly-dmg-cache.sh
+  . "$(dirname "${BASH_SOURCE[0]}")/nightly-dmg-cache.sh"
+fi
 
 dmg=""
 for a in "$@"; do
@@ -28,7 +32,11 @@ cleanup() {
 trap cleanup EXIT
 
 echo "BUNDLE host $(hostname -s) macOS $(sw_vers -productVersion) dmg $dmg"
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/in.dmg" "$dmg" || { echo "BUNDLE download failed"; exit 3; }
+if declare -F measure_download_nightly_dmg >/dev/null 2>&1; then
+  measure_download_nightly_dmg "$dmg" "$work/in.dmg" cmux-bundle-size/1 "BUNDLE" || { echo "BUNDLE download failed"; exit 3; }
+else
+  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/in.dmg" "$dmg" || { echo "BUNDLE download failed"; exit 3; }
+fi
 mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -noverify -mountpoint "$mnt" "$work/in.dmg" >/dev/null || { echo "BUNDLE mount failed"; exit 3; }
 app="$(find "$mnt" -maxdepth 1 -name '*.app' -type d | head -1)"

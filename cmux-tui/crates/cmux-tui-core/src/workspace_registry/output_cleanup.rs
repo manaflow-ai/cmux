@@ -69,11 +69,11 @@ mod build;
 mod chunks;
 mod codec;
 pub(crate) mod journal_compact;
-mod mode;
-mod pruned;
+use cmux_tui_runtime::registry_leaf::output_cleanup_mode as mode;
+use cmux_tui_runtime::registry_leaf::output_cleanup_pruned as pruned;
 mod session_puts;
 mod stage;
-mod stated_fold;
+use cmux_tui_runtime::registry_leaf::output_cleanup_stated_fold as stated_fold;
 mod swap;
 
 use std::path::{Path, PathBuf};

@@ -189,11 +189,14 @@ export function contextDescription(
   options: { width?: number; title?: string } = {},
 ): PopupDescription {
   const rows: PopupRow[] = [];
-  const separators = optionIds(
-    items.filter((item) => item.separatorBefore).map((item) => item.id),
-    "separator",
-    items.map((item) => item.id),
-  );
+  const separatorIds: string[] = [];
+  const allIds: string[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    allIds.push(item.id);
+    if (item.separatorBefore) separatorIds.push(item.id);
+  }
+  const separators = optionIds(separatorIds, "separator", allIds);
   for (const item of items) {
     if (item.separatorBefore) rows.push(separatorRow(separators.get(item.id)!));
     const { separatorBefore: _separatorBefore, ...row } = item;
