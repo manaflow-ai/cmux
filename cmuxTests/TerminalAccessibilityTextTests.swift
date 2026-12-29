@@ -145,6 +145,8 @@ struct TerminalAccessibilityTextTests {
         keyCode: CGKeyCode = 9
     ) throws -> NSEvent {
         let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: true))
+        // A synthetic event that never goes through the event queue starts at zero.
+        key.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
         key.flags = flags
         let characters = Array("v".utf16)
         key.keyboardSetUnicodeString(stringLength: characters.count, unicodeString: characters)

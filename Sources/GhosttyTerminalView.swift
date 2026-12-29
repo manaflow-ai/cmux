@@ -5856,17 +5856,17 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         return performBindingAction(action, pasteRetry: nil)
     }
 
-    func performBindingAction(_ action: String, pasteRetry: TerminalAccessibilityText.Insertion?) -> Bool {
+    func performBindingAction(_ action: String, pasteRetry: GhosttySurfaceCallbackContext.PasteRetry?) -> Bool {
         if deferRuntimeInputDuringClipboardRead(
             estimatedBytes: action.utf8.count,
             replay: { [weak self] in _ = self?.performBindingAction(action, pasteRetry: pasteRetry) }
         ) { return true }
-        return performBindingActionImmediately(action, delivery: pasteRetry?.delivery)
+        return performBindingActionImmediately(action, retry: pasteRetry)
     }
 
-    private func performBindingActionImmediately(_ action: String, delivery: TerminalAccessibilityText.Delivery? = nil) -> Bool {
+    private func performBindingActionImmediately(_ action: String, retry: GhosttySurfaceCallbackContext.PasteRetry? = nil) -> Bool {
         guard let surface = surface else { return false }
-        return withPotentialClipboardPasteIntent(delivery: delivery) {
+        return withPotentialClipboardPasteIntent(retry: retry) {
             action.withCString { cString in
                 ghostty_surface_binding_action(
                     surface,

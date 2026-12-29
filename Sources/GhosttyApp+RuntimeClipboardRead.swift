@@ -162,6 +162,7 @@ extension GhosttyApp {
             let preparationOutcome = await TerminalImageTransferPlanner
                 .prepareReportingFailure(
                     pasteboard: pasteboard,
+                    expectedChangeCount: retry?.changeCount,
                     mode: readContent == .pasteboard ? .paste : .plainText,
                     using: preparationService
                 )
@@ -225,7 +226,7 @@ extension GhosttyApp {
             case .reject, .rejectOversizedImage:
                 completeClipboardRequest(with: "")
             case .insertText(let text):
-                let isRetry = retry?(text, requestSurfaceAddress, requestSurfaceIdentity.generation) == true
+                let isRetry = retry?.matches(text, requestSurfaceAddress, requestSurfaceIdentity.generation) == true
                 completeClipboardRequest(with: isRetry ? "" : text)
             case .fileURLs(let fileURLs):
                 guard readContent == .pasteboard else {

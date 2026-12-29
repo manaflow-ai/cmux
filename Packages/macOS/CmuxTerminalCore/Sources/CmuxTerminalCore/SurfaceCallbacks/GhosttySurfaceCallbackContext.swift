@@ -199,8 +199,8 @@ public final class GhosttySurfaceCallbackContext {
         }
     }
 
-    /// Matches prepared text against a delivered write on one native surface and generation.
-    public typealias PasteRetry = @Sendable (_ text: String, _ address: UInt, _ generation: UInt64) -> Bool
+    /// The pasteboard generation at key arrival and a match on text, surface address and runtime generation.
+    public typealias PasteRetry = (changeCount: Int, matches: @MainActor @Sendable (String, UInt, UInt64) -> Bool)
     private typealias PasteIntent = (source: ObjectIdentifier, retry: PasteRetry?)
 
     /// Marks a synchronous native input dispatch as a potential user paste.

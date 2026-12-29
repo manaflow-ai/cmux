@@ -60,9 +60,9 @@ private final class FakeSurfaceHost: TerminalSurfaceHosting {
     func onlyTheOriginatingPasteCanClaimARetryOnce() throws {
         let origin = try makeBoundContext()
         let other = try makeBoundContext()
-        let matches: GhosttySurfaceCallbackContext.PasteRetry = { text, address, generation in
+        let matches: GhosttySurfaceCallbackContext.PasteRetry = (12, { text, address, generation in
             text == "words" && address == 0x51 && generation == 5
-        }
+        })
         #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
         let retry = try origin.withRuntimeClipboardPasteIntent(retry: matches) {
             #expect(other.hasRuntimeClipboardPasteIntent)
@@ -74,7 +74,8 @@ private final class FakeSurfaceHost: TerminalSurfaceHosting {
             #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
             return claimed
         }
-        #expect(retry("words", 0x51, 5))
+        #expect(retry.changeCount == 12)
+        #expect(retry.matches("words", 0x51, 5))
         #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
         origin.withRuntimeClipboardPasteIntent(retry: matches) {}
         #expect(origin.takeRuntimeClipboardPasteRetry() == nil)
