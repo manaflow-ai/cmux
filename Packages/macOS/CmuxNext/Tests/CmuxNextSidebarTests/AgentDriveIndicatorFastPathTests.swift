@@ -49,4 +49,12 @@ struct AgentDriveIndicatorFastPathTests {
         view.updateLayer()
         #expect(paintCount == 3)
     }
+
+    @Test func configureWithSameDriverIsNoOpAndEmptyHidesIndicator() {
+        let view = AgentDriveIndicatorView(frame: NSRect(x: 0, y: 0, width: 88, height: 20))
+        view.configure([Self.driver()], variant: .capsule)
+        #expect(!view.isHidden)
+        view.configure([], variant: .capsule)
+        #expect(view.isHidden)
+    }
 }
