@@ -7,7 +7,7 @@ import QuartzCore
 /// hairline in the separator color keeps a swatch that matches the palette
 /// background visible.
 final class PaletteSwatchView: NSView {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
@@ -27,13 +27,13 @@ final class PaletteSwatchView: NSView {
         }
     }
 
-    private struct LayoutKey: Equatable {
+    struct LayoutKey: Equatable {
         let bounds: CGRect
         let stripeCount: Int
         let tileCornerRadius: CGFloat
     }
 
-    private struct BorderKey: Equatable {
+    struct BorderKey: Equatable {
         let color: ColorKey
         let width: CGFloat
         let scale: CGFloat
@@ -48,10 +48,8 @@ final class PaletteSwatchView: NSView {
     }
 
     private(set) var stripes: [CALayer] = []
-    private var appliedLayoutKey: LayoutKey?
-    private var appliedBorderKey: BorderKey?
-    var onApplyLayout: (@MainActor () -> Void)?
-    var onApplyBorder: (@MainActor () -> Void)?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedBorderKey: BorderKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -104,7 +102,6 @@ final class PaletteSwatchView: NSView {
             if layer?.cornerRadius != radius { layer?.cornerRadius = radius }
             CATransaction.commit()
             appliedLayoutKey = key
-            onApplyLayout?()
         }
         applyBorder()
     }
@@ -141,7 +138,6 @@ final class PaletteSwatchView: NSView {
             if layer?.borderWidth != borderWidth { layer?.borderWidth = borderWidth }
             CATransaction.commit()
             appliedBorderKey = key
-            onApplyBorder?()
         }
     }
 }

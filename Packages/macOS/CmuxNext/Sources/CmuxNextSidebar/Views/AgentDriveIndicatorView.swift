@@ -13,7 +13,7 @@ import QuartzCore
 /// short ease-out `fadeIn`. Under Reduce Motion both are off and the indicator shows at once, at full
 /// strength.
 final class AgentDriveIndicatorView: ClickableButton {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
@@ -33,7 +33,7 @@ final class AgentDriveIndicatorView: ClickableButton {
         }
     }
 
-    private struct LayoutKey: Equatable {
+    struct LayoutKey: Equatable {
         let bounds: CGRect
         let variant: SidebarDriveIndicatorVariant
         let space1: CGFloat
@@ -42,7 +42,7 @@ final class AgentDriveIndicatorView: ClickableButton {
         let nameFont: NSFont?
     }
 
-    private struct PaintKey: Equatable {
+    struct PaintKey: Equatable {
         let variant: SidebarDriveIndicatorVariant
         let drive: SidebarDriveKind
         let color: ColorKey
@@ -64,10 +64,8 @@ final class AgentDriveIndicatorView: ClickableButton {
     private let fill = CALayer()
     private let glyph = CALayer()
     private let nameLabel = SidebarRowView.label(font: SidebarStyle.subtitleFont)
-    private var appliedLayoutKey: LayoutKey?
-    private var appliedPaintKey: PaintKey?
-    var onApplyLayout: (@MainActor () -> Void)?
-    var onApplyPaint: (@MainActor () -> Void)?
+    private(set) var appliedLayoutKey: LayoutKey?
+    private(set) var appliedPaintKey: PaintKey?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -205,7 +203,6 @@ final class AgentDriveIndicatorView: ClickableButton {
             if glyph.frame != .zero { glyph.frame = .zero }
         }
         appliedLayoutKey = key
-        onApplyLayout?()
     }
 
     override func updateLayer() {
@@ -240,7 +237,6 @@ final class AgentDriveIndicatorView: ClickableButton {
             }
             if glyph.contentsScale != scale { glyph.contentsScale = scale }
             appliedPaintKey = paintKey
-            onApplyPaint?()
         }
     }
 

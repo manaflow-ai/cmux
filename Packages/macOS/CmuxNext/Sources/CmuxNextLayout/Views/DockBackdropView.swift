@@ -9,7 +9,7 @@ import QuartzCore
 /// sits behind terminal text and strip content never shows through a
 /// translucent pane. Takes no mouse.
 final class DockBackdropView: NSView {
-    private struct ColorKey: Equatable {
+    struct ColorKey: Equatable {
         let red: CGFloat
         let green: CGFloat
         let blue: CGFloat
@@ -29,7 +29,7 @@ final class DockBackdropView: NSView {
         }
     }
 
-    private struct ThemeKey: Equatable {
+    struct ThemeKey: Equatable {
         let fill: ColorKey
         let shadow: ColorKey
         let windowBackground: ColorKey
@@ -44,10 +44,8 @@ final class DockBackdropView: NSView {
     private let fill = CALayer()
     private let rimMask = CAShapeLayer()
     private var column: CGRect = .zero
-    private var lastPlaced: (cover: CGRect, column: CGRect, radius: CGFloat, outerRadius: CGFloat)?
-    private var appliedThemeKey: ThemeKey?
-    var onPlaceGeometry: (@MainActor () -> Void)?
-    var onApplyColors: (@MainActor () -> Void)?
+    private(set) var lastPlaced: (cover: CGRect, column: CGRect, radius: CGFloat, outerRadius: CGFloat)?
+    private(set) var appliedThemeKey: ThemeKey?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -106,7 +104,6 @@ final class DockBackdropView: NSView {
         }
         CATransaction.commit()
         self.column = column
-        onPlaceGeometry?()
         applyColors()
     }
 
@@ -159,6 +156,5 @@ final class DockBackdropView: NSView {
         }
         guard changed else { return }
         surface.applyTheme()
-        onApplyColors?()
     }
 }
