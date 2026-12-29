@@ -20,6 +20,8 @@ final class ConcentricCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
     struct LayoutKey: Equatable {
         let size: CGSize
         let tabHeight: CGFloat
+        let space3: CGFloat
+        let space4: CGFloat
     }
     private let caption = NSTextField(labelWithString: "")
     private(set) var cachedLayoutKey: LayoutKey?
@@ -61,7 +63,7 @@ final class ConcentricCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
     override func layout() {
         super.layout()
         let tabHeight = strip.metrics.tabHeight
-        let key = LayoutKey(size: bounds.size, tabHeight: tabHeight)
+        let key = LayoutKey(size: bounds.size, tabHeight: tabHeight, space3: Metrics.space3, space4: Metrics.space4)
         guard cachedLayoutKey != key else { return }
         cachedLayoutKey = key
         CATransaction.begin()

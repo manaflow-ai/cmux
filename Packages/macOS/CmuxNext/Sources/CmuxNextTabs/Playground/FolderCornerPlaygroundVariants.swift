@@ -56,6 +56,7 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
         let tabHeight: CGFloat
         let tabCornerRadius: CGFloat
         let dividerThickness: CGFloat
+        let space3: CGFloat
     }
 
     private let edge = CALayer()
@@ -105,9 +106,10 @@ final class FolderCornerPlaygroundRow: NSView, TabBarPlaygroundRow {
         let scale = window?.backingScaleFactor ?? 2
         let stripHeight = PaneChromeMetrics.current.resolvedStripHeight(scale: scale)
         let tabHeight = Metrics.tabHeight, dividerThickness = Metrics.dividerThickness
+        let space3 = Metrics.space3
         let key = LayoutKey(size: bounds.size, scale: scale, stripHeight: stripHeight,
                             tabHeight: tabHeight, tabCornerRadius: Metrics.tabCornerRadius,
-                            dividerThickness: dividerThickness)
+                            dividerThickness: dividerThickness, space3: space3)
         guard cachedLayoutKey != key else { return }
         cachedLayoutKey = key
         CATransaction.begin()
