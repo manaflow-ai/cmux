@@ -5,13 +5,51 @@ public import AppKit
 /// opaque solid fill so inputs integrate cleanly onto neutral glass in both dark and light themes.
 @MainActor
 public final class CmuxDialogFieldBox: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedThemeKey: Equatable {
+        let editing: Bool
+        let hovering: Bool
+        let isDark: Bool
+        let contrast: Bool
+        let cornerRadius: CGFloat
+        let borderWidth: CGFloat
+        let ink: ColorKey
+        let scale: CGFloat
+    }
+
     public let field: NSTextField
     /// Called with true when the field takes keyboard focus and false when editing ends.
     public var onEditingChange: ((Bool) -> Void)?
-    private var editing = false
-    private var hovering = false
+    var editing = false {
+        didSet {
+            guard editing != oldValue else { return }
+            applyTheme()
+        }
+    }
+    var hovering = false {
+        didSet {
+            guard hovering != oldValue else { return }
+            applyTheme()
+        }
+    }
     private var tracking: NSTrackingArea?
     private var heightConstraint: NSLayoutConstraint?
+    private var appliedThemeKey: AppliedThemeKey?
+    var onApplyTheme: (@MainActor () -> Void)?
 
     /// The box's height; updating it resizes the container cleanly.
     public var height: CGFloat {
@@ -44,7 +82,6 @@ public final class CmuxDialogFieldBox: NSView {
         (field as? any ThemedTextInput)?.onEditingChange = { [weak self] editing in
             guard let self else { return }
             self.editing = editing
-            applyTheme()
             onEditingChange?(editing)
         }
         let heightConstraint = heightAnchor.constraint(equalToConstant: height)
@@ -73,15 +110,8 @@ public final class CmuxDialogFieldBox: NSView {
         keepVisibleRectTrackingArea(&tracking, options: [.mouseEnteredAndExited, .activeInKeyWindow])
     }
 
-    public override func mouseEntered(with event: NSEvent) {
-        hovering = true
-        applyTheme()
-    }
-
-    public override func mouseExited(with event: NSEvent) {
-        hovering = false
-        applyTheme()
-    }
+    public override func mouseEntered(with event: NSEvent) { hovering = true }
+    public override func mouseExited(with event: NSEvent) { hovering = false }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -98,26 +128,46 @@ public final class CmuxDialogFieldBox: NSView {
         applyTheme()
     }
 
-    private func applyTheme() {
+    func applyTheme() {
         let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let cornerRadius = CmuxDialogMetrics.buttonCornerRadius
+        let isEditing = editing
+        let isHovering = hovering
+        let borderWidth: CGFloat = isEditing ? (contrast ? 2 : 1.25) : (contrast ? 1 : CmuxDialogMetrics.hairline(in: window))
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
             let isDark = (ThemeContext.active ?? ThemeScope.app.tokens).isDark
             let ink = Palette.sheetText(.primary)
-            let fillAlpha: CGFloat = editing
+            let key = ColorKey(ink).map {
+                AppliedThemeKey(
+                    editing: isEditing,
+                    hovering: isHovering,
+                    isDark: isDark,
+                    contrast: contrast,
+                    cornerRadius: cornerRadius,
+                    borderWidth: borderWidth,
+                    ink: $0,
+                    scale: scale
+                )
+            }
+            if let key, appliedThemeKey == key { return }
+            let fillAlpha: CGFloat = isEditing
                 ? (isDark ? 0.085 : 0.055)
-                : hovering
+                : isHovering
                 ? (isDark ? 0.075 : 0.05)
                 : (isDark ? 0.055 : 0.035)
-            let borderAlpha: CGFloat = editing
+            let borderAlpha: CGFloat = isEditing
                 ? (contrast ? 0.55 : 0.36)
                 : (contrast ? 0.45 : (isDark ? 0.10 : 0.11))
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer?.cornerRadius = CmuxDialogMetrics.buttonCornerRadius
+            if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = CmuxDialogMetrics.buttonCornerRadius }
             layer?.backgroundColor = ink.withAlphaComponent(fillAlpha).cgColor
             layer?.borderColor = ink.withAlphaComponent(borderAlpha).cgColor
-            layer?.borderWidth = editing ? (contrast ? 2 : 1.25) : (contrast ? 1 : CmuxDialogMetrics.hairline(in: window))
+            layer?.borderWidth = borderWidth
             CATransaction.commit()
+            appliedThemeKey = key
+            onApplyTheme?()
         }
     }
 }

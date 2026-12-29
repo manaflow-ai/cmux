@@ -18,6 +18,26 @@ import CmuxNextDesign
 /// let taken = indicator.place(in: contentFrame, top: contentTop)
 /// ```
 public final class PaneZoomIndicatorView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedTintKey: Equatable {
+        let litGlyph: ColorKey
+        let scale: CGFloat
+    }
+
     /// The glyph: the collapse arrows, what a click does.
     public static let symbol = "arrow.down.right.and.arrow.up.left"
     /// The glass's padding around the button.
@@ -29,6 +49,9 @@ public final class PaneZoomIndicatorView: NSView {
     /// motion on macOS 27 (`KeyResizeLayoutsPerFrameTests`).
     private var surface: OverlaySurfaceView?
     private weak var model: TabStripModel?
+    private var appliedTintKey: AppliedTintKey?
+    var onApplyTint: (@MainActor () -> Void)?
+    var onLayoutFrames: (@MainActor () -> Void)?
 
     /// - Parameter model: The pane's strip model: its zoom shows the indicator, its selection is
     ///   what a click's intent names.
@@ -65,8 +88,9 @@ public final class PaneZoomIndicatorView: NSView {
     ///   (`PaneToolbarView.zoomButton`): the corner stays empty.
     @discardableResult
     public func place(in content: NSRect, top: CGFloat, elsewhere: Bool = false) -> CGFloat {
-        isHidden = elsewhere || model?.zoomsSelected != true
-        guard !isHidden else { return 0 }
+        let hidden = elsewhere || model?.zoomsSelected != true
+        if isHidden != hidden { isHidden = hidden }
+        guard !hidden else { return 0 }
         if surface == nil {
             let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonCornerRadius + Self.padding, tone: .neutralGlass(.transient))
             glass.translatesAutoresizingMaskIntoConstraints = true
@@ -76,7 +100,8 @@ public final class PaneZoomIndicatorView: NSView {
         }
         let inset = Metrics.space2
         let size = Self.size
-        frame = NSRect(x: content.maxX - inset - size.width, y: top + inset, width: size.width, height: size.height)
+        let nextFrame = NSRect(x: content.maxX - inset - size.width, y: top + inset, width: size.width, height: size.height)
+        if frame != nextFrame { frame = nextFrame }
         return size.width + inset
     }
 
@@ -95,20 +120,46 @@ public final class PaneZoomIndicatorView: NSView {
         return frame.isNull ? nil : frame
     }
 
+    func applyTint() {
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let color = Palette.litGlyph
+            let key = ColorKey(color).map { AppliedTintKey(litGlyph: $0, scale: scale) }
+            if let key, appliedTintKey == key { return }
+            button.contentTintColor = color
+            appliedTintKey = key
+            onApplyTint?()
+        }
+    }
+
     override public func layout() {
         super.layout()
         // No room for the button: the frames wait for a size.
-        if let frame = Self.buttonFrame(in: bounds) {
-            surface?.frame = bounds
-            button.frame = frame
+        if let nextButtonFrame = Self.buttonFrame(in: bounds) {
+            var moved = false
+            if let surface, surface.frame != bounds {
+                surface.frame = bounds
+                moved = true
+            }
+            if button.frame != nextButtonFrame {
+                button.frame = nextButtonFrame
+                moved = true
+            }
+            if moved { onLayoutFrames?() }
         }
-        button.layer?.cornerRadius = Metrics.buttonCornerRadius
-        button.contentTintColor = performWithTheme { Palette.litGlyph }
+        let radius = Metrics.buttonCornerRadius
+        if button.layer?.cornerRadius != radius { button.layer?.cornerRadius = Metrics.buttonCornerRadius }
+        applyTint()
+    }
+
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyTint()
     }
 
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
+        applyTint()
     }
 
     /// The layout that shows the pane has it zoomed, or has it not (`PaneContentChrome.setPaneShownZoomed`): the
