@@ -9,17 +9,9 @@ import CmuxNextDesignTokens
 @MainActor
 final class TooltipContentView: NSView {
     let text = ChromeLabel(labelWithString: "")
-    struct LabelMetricsKey: Equatable {
-        let text: String
-        let font: NSFont?
-        let scale: CGFloat
-    }
-
     /// The keycap of the shortcut; nil while there is none.
     private(set) var keycap: CmuxDialogKeycapView?
     private var shortcut: String?
-    private(set) var cachedTextSize: (key: LabelMetricsKey, size: NSSize)?
-    private(set) var cachedKeycapSize: (key: LabelMetricsKey, size: NSSize)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -48,15 +40,12 @@ final class TooltipContentView: NSView {
 
     /// Shows `value`'s first line and, when it is not empty, `shortcut`'s keys on a keycap.
     func set(text value: String, shortcut: String?) {
-        let font = Self.font
-        if text.font != font { text.font = font }
-        let line = Self.firstLine(value)
-        if text.stringValue != line { text.stringValue = line }
+        text.font = Self.font
+        text.stringValue = Self.firstLine(value)
         let keys = shortcut?.trimmingCharacters(in: .whitespacesAndNewlines)
         let next = keys?.isEmpty == false ? keys : nil
         if next != self.shortcut || (next != nil && keycap == nil) {
             keycap?.removeFromSuperview()
-            cachedKeycapSize = nil
             keycap = next.map { keys in
                 let made = CmuxDialogKeycapView(keys.keycapText, style: .plainGlyph)
                 made.translatesAutoresizingMaskIntoConstraints = true
@@ -79,28 +68,11 @@ final class TooltipContentView: NSView {
         value.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
     }
 
-    private func currentTextSize() -> NSSize {
-        let key = LabelMetricsKey(text: text.stringValue, font: text.font, scale: window?.backingScaleFactor ?? 2)
-        if let cached = cachedTextSize, cached.key == key { return cached.size }
-        let size = text.naturalSize
-        cachedTextSize = (key, size)
-        return size
-    }
-
     /// The keys' size (their glyphs' natural size), zero without them.
     private var keycapSize: NSSize {
         guard let keycap else { return .zero }
-        let key = LabelMetricsKey(text: keycap.label.stringValue, font: keycap.label.font, scale: window?.backingScaleFactor ?? 2)
-        if let cached = cachedKeycapSize, cached.key == key { return cached.size }
         let natural = keycap.label.naturalSize
-        let size = NSSize(width: ceil(natural.width), height: ceil(natural.height))
-        cachedKeycapSize = (key, size)
-        return size
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
+        return NSSize(width: ceil(natural.width), height: ceil(natural.height))
     }
 
     /// The surface's size for the current text: as narrow as its one line, at most `maxWidth` wide (David Beyer,
@@ -113,7 +85,7 @@ final class TooltipContentView: NSView {
         // With keys, they end at the inline padding, and the gap sits between them and the text.
         let trailing = keycap == nil ? padInline : padInline + key.width + TooltipMetrics.keycapGap * scale
         // The label's natural frame holds its line padding each side of the glyphs; the surface counts the glyphs.
-        let natural = currentTextSize()
+        let natural = text.naturalSize
         let glyphs = min(natural.width - LabelText.padding * 2, max(1, maxWidth - padInline - trailing))
         // One line is one height, keys or not.
         let line = max(natural.height, TooltipMetrics.lineHeight * scale)
@@ -128,7 +100,7 @@ final class TooltipContentView: NSView {
         let trailing = keycap == nil ? padInline : padInline + key.width + TooltipMetrics.keycapGap * scale
         // The label's frame: its line plus its own line padding (LabelText.padding) each side of the glyphs, cut to
         // the room before the keycap (its text then ends in an ellipsis).
-        let natural = currentTextSize()
+        let natural = text.naturalSize
         let textSize = NSSize(width: min(natural.width, max(1, bounds.width - padInline - trailing) + LabelText.padding * 2),
                               height: natural.height)
         // The text sits in the middle of the surface, centred on the keycap.

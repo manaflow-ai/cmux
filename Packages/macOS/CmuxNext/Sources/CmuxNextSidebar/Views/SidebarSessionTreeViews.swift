@@ -8,18 +8,11 @@ import CmuxNextIcons
 /// redesign tehm to be better"). Hidden without pull requests. Hovering it opens the pull
 /// requests' card (`SidebarPullRequestCard`), which says each one's state.
 final class SidebarPullRequestBadgeView: NSView {
-    struct CountMetricsKey: Equatable {
-        let text: String
-        let font: NSFont?
-        let scale: CGFloat
-    }
-
-    private let glyph = NSImageView()
+    let glyph = NSImageView()
     private let count = SidebarRowView.label(font: SidebarStyle.subtitleFont)
     private(set) var badge: SidebarPullRequestBadge?
     private var tracking: NSTrackingArea?
     private var renderedGlyphSize: CGFloat?
-    private(set) var cachedCountSize: (key: CountMetricsKey, size: NSSize)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -119,23 +112,9 @@ final class SidebarPullRequestBadgeView: NSView {
         hoverCard.badgeExited()
     }
 
-    private func currentCountSize() -> NSSize {
-        let key = CountMetricsKey(text: count.stringValue, font: count.font, scale: window?.backingScaleFactor ?? 2)
-        if let cached = cachedCountSize, cached.key == key { return cached.size }
-        let size = count.naturalSize
-        cachedCountSize = (key, size)
-        return size
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        invalidateIntrinsicContentSize()
-        needsLayout = true
-    }
-
     override var intrinsicContentSize: NSSize {
         // The count's frame holds its text and padding (`naturalSize`): the text alone clipped it.
-        let text = currentCountSize(), height = ceil(max(Self.glyphSize, text.height))
+        let text = count.naturalSize, height = ceil(max(Self.glyphSize, text.height))
         guard !count.isHidden else { return NSSize(width: ceil(Self.glyphSize), height: height) }
         return NSSize(width: ceil(Self.glyphSize + Metrics.space1 + text.width), height: height)
     }
@@ -148,7 +127,7 @@ final class SidebarPullRequestBadgeView: NSView {
             count.frame = .zero
             return
         }
-        let text = currentCountSize()
+        let text = count.naturalSize
         count.frame = NSRect(x: side + Metrics.space1, y: (bounds.height - text.height) / 2, width: ceil(text.width), height: ceil(text.height))
     }
 }
@@ -156,15 +135,8 @@ final class SidebarPullRequestBadgeView: NSView {
 /// The Command-number of one of the first rows in the session tree: its digit in a small keycap,
 /// quiet like the shortcut hints. Hidden without a digit.
 final class SidebarKeycapView: NSView {
-    struct DigitMetricsKey: Equatable {
-        let text: String
-        let font: NSFont?
-        let scale: CGFloat
-    }
-
     private let digit = SidebarRowView.label(font: SidebarStyle.badgeFont)
     private(set) var number: Int?
-    private(set) var cachedDigitHeight: (key: DigitMetricsKey, height: CGFloat)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -196,26 +168,9 @@ final class SidebarKeycapView: NSView {
         return NSSize(width: side, height: side)
     }
 
-    private func currentDigitHeight() -> CGFloat {
-        let key = DigitMetricsKey(text: digit.stringValue, font: digit.font, scale: window?.backingScaleFactor ?? 2)
-        if let cached = cachedDigitHeight, cached.key == key { return cached.height }
-        let height = digit.intrinsicContentSize.height
-        cachedDigitHeight = (key, height)
-        return height
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
-    }
-
     override func layout() {
         super.layout()
-        guard !digit.stringValue.isEmpty else {
-            digit.frame = .zero
-            return
-        }
-        let height = currentDigitHeight()
-        digit.frame = NSRect(x: 0, y: (bounds.height - height) / 2, width: bounds.width, height: ceil(height))
+        let text = digit.intrinsicContentSize
+        digit.frame = NSRect(x: 0, y: (bounds.height - text.height) / 2, width: bounds.width, height: ceil(text.height))
     }
 }

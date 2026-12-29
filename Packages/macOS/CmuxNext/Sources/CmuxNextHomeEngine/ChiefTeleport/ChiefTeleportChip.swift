@@ -29,14 +29,7 @@ public final class ChiefTeleportChip: NSView {
         let scale: Int
         let pointSize: CGFloat
     }
-    struct LabelMetricsKey: Equatable {
-        let text: String
-        let font: NSFont?
-        let scale: CGFloat
-    }
-
     private var cachedSymbols: [SymbolKey: NSImage] = [:]
-    private(set) var cachedLabelSize: (key: LabelMetricsKey, size: NSSize)?
     var resolveSymbol: @MainActor (String, NSImage.SymbolScale, CGFloat) -> NSImage? = ChiefTeleportChip.symbol
 
     static let height: CGFloat = 20
@@ -171,26 +164,12 @@ public final class ChiefTeleportChip: NSView {
         if chevron.image !== chevronImage { chevron.image = chevronImage }
     }
 
-    private func currentLabelSize() -> NSSize {
-        let key = LabelMetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
-        if let cached = cachedLabelSize, cached.key == key { return cached.size }
-        let size = label.naturalSize
-        cachedLabelSize = (key, size)
-        return size
-    }
-
-    override public func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        invalidateIntrinsicContentSize()
-        needsLayout = true
-    }
-
     override public var intrinsicContentSize: NSSize {
         var width = padding * 2
         var partCount = 0
         if chip.showsDot { width += Self.dotSize; partCount += 1 }
         if chip.showsGlyph { width += glyph.image?.size.width ?? 0; partCount += 1 }
-        if chip.showsText { width += ceil(currentLabelSize().width); partCount += 1 }
+        if chip.showsText { width += ceil(label.naturalSize.width); partCount += 1 }
         if chip.showsChevron { width += chevron.image?.size.width ?? 0; partCount += 1 }
         width += Self.gap * CGFloat(max(partCount - 1, 0))
         if chip.showsText, chip.showsChevron { width += Self.afterLabel - Self.gap }
@@ -208,7 +187,7 @@ public final class ChiefTeleportChip: NSView {
         if chip.showsDot { place(dot, width: Self.dotSize, height: Self.dotSize) }
         if chip.showsGlyph, let size = glyph.image?.size { place(glyph, width: size.width, height: size.height) }
         if chip.showsText {
-            let size = currentLabelSize()  // the frame the text needs, its 2 pt side padding included
+            let size = label.naturalSize  // the frame the text needs, its 2 pt side padding included
             let chevronWidth = chip.showsChevron ? (chevron.image?.size.width ?? 0) + Self.afterLabel : 0
             place(label, width: max(0, min(ceil(size.width), bounds.width - x - padding - chevronWidth)), height: ceil(size.height))
         }
