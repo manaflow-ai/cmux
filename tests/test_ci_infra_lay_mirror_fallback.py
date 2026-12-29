@@ -113,6 +113,29 @@ class LayMirrorFallback(unittest.TestCase):
 
 
 
+    def test_silent_ls_remote_resolves_via_github_api_when_token_set(self):
+        # When ls-remote fails and LAY_TOKEN is set, the lay resolves the commit SHA via curl
+        # against the GitHub REST API before falling back to a mirror or stale checkout.
+        expected = subprocess.check_output(
+            [GIT, "--git-dir", str(self.mirrors / "cmux.git"), "rev-parse", "refs/heads/ci-infra/stable"],
+            text=True,
+        ).strip()
+        fake_curl = self.bin / "curl"
+        fake_curl.write_text(f"#!/bin/sh\nprintf '%s\\n' '{expected}'\n")
+        fake_curl.chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LAY_PATH": "scripts/ci",
+               "LAY_WHAT": "scripts", "LAY_PIN": "", "LAY_TOKEN": "tok-test", "GIT_TERMINAL_PROMPT": "0",
+               "GIT_CONFIG_COUNT": "0", "GLAEDA_GIT_MIRROR_DIR": str(self.mirrors),
+               "CMUX_CI_INFRA_LAY_MIRRORS": str(self.mirrors / "cmux.git"),
+               "CMUX_CI_INFRA_CACHE": str(self.cache), "GITHUB_WORKSPACE": str(self.ws),
+               "GITHUB_OUTPUT": str(self.out)}
+        r = subprocess.run([*ACTIONS_BASH, lay_script()], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("resolved ci-infra/stable", r.stdout)
+        self.assertIn(f"ref={expected}", self.out.read_text())
+        self.assertEqual((self.ws / "scripts/ci/build_result.py").read_text(), "# ci-stable copy\n")
+
+
 class LayTestsReuseLocalGit(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

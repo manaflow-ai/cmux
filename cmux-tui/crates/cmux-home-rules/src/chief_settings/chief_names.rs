@@ -221,9 +221,9 @@ pub fn next_name(taken: &[String], strings: &Strings) -> String {
     if !taken.contains(base) {
         return base.clone();
     }
-    let mut number = 2;
+    let mut number: usize = 2;
     while taken.contains(&format!("{base} {number}")) {
-        number += 1;
+        number = number.saturating_add(1);
     }
     format!("{base} {number}")
 }
@@ -264,19 +264,29 @@ pub fn title_migration(summary: &Summary, strings: &Strings) -> Option<Value> {
 }
 
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
+    let year = if month <= 2 { year.saturating_sub(1) } else { year };
     let era = year.div_euclid(400);
-    let yoe = year - era * 400;
-    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    let yoe = year.saturating_sub(era.saturating_mul(400));
+    let mp = if month > 2 { month.saturating_sub(3) } else { month.saturating_add(9) };
+    let doy = mp
+        .saturating_mul(153)
+        .saturating_add(2)
+        .div_euclid(5)
+        .saturating_add(day)
+        .saturating_sub(1);
+    let doe = yoe
+        .saturating_mul(365)
+        .saturating_add(yoe.div_euclid(4))
+        .saturating_sub(yoe.div_euclid(100))
+        .saturating_add(doy);
+    era.saturating_mul(146_097).saturating_add(doe).saturating_sub(719_468)
 }
 
 /// `created_at` in milliseconds since 1970, as the app's ISO 8601 reader takes it: internet date-time
 /// with fractional seconds (`2026-11-25T10:00:00.123Z`, or an offset); a number is milliseconds already.
 pub fn created_millis(value: Option<&Value>) -> Option<i64> {
     match value? {
-        Value::Number(number) => number.as_f64().map(|ms| ms as i64),
+        Value::Number(number) => number.as_f64().map(ops::f64_to_i64_saturating),
         Value::String(text) => parse_iso(text),
         _ => None,
     }
@@ -285,7 +295,7 @@ pub fn created_millis(value: Option<&Value>) -> Option<i64> {
 fn parse_iso(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     let digits = |from: usize, len: usize| -> Option<i64> {
-        let part = text.get(from..from + len)?;
+        let part = text.get(from..from.checked_add(len)?)?;
         if part.bytes().all(|b| b.is_ascii_digit()) { part.parse().ok() } else { None }
     };
     let at = |index: usize| bytes.get(index).copied();
@@ -308,7 +318,7 @@ fn parse_iso(text: &str) -> Option<i64> {
     let mut index = 20;
     let start = index;
     while at(index).is_some_and(|byte| byte.is_ascii_digit()) {
-        index += 1;
+        index = index.saturating_add(1);
     }
     if index == start {
         return None;
@@ -321,16 +331,20 @@ fn parse_iso(text: &str) -> Option<i64> {
             && matches!(zone.as_bytes().first(), Some(b'+' | b'-'))
             && zone.as_bytes().get(3) == Some(&b':') =>
         {
-            let hours = digits(index + 1, 2)?;
-            let minutes = digits(index + 4, 2)?;
-            let sign = if zone.starts_with('-') { -1 } else { 1 };
-            sign * (hours * 60 + minutes) * 60
+            let hours = digits(index.saturating_add(1), 2)?;
+            let minutes = digits(index.saturating_add(4), 2)?;
+            let sign: i64 = if zone.starts_with('-') { -1 } else { 1 };
+            sign.saturating_mul(hours.saturating_mul(60).saturating_add(minutes)).saturating_mul(60)
         }
         _ => return None,
     };
-    let seconds =
-        days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
-    Some(seconds * 1000 + millis)
+    let seconds = days_from_civil(year, month, day)
+        .saturating_mul(86_400)
+        .saturating_add(hour.saturating_mul(3600))
+        .saturating_add(minute.saturating_mul(60))
+        .saturating_add(second)
+        .saturating_sub(offset);
+    Some(seconds.saturating_mul(1000).saturating_add(millis))
 }
 
 /// The chief conversation: the oldest conversation with agent_mux, by created_at (unreadable: last), then

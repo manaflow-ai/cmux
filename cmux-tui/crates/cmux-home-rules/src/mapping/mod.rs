@@ -13,12 +13,15 @@
 
 pub mod cloud;
 pub mod core;
+mod core_owned;
 pub mod home;
 pub mod inbox;
 pub mod live;
+mod live_tool;
 pub mod sha256;
 pub mod source;
 pub mod wire;
+mod wire_part;
 
 use crate::ops::Cost::{Constant, Derived};
 use crate::ops::OpError;
@@ -67,10 +70,14 @@ pub const OPS: &[Op] = &[
     op("timeKey", Derived),
 ];
 
-/// Runs `mapping.NAME` from request bytes to reply bytes where the op has a typed path
-/// ([`core::call_bytes`]); `None` sends the caller to [`call`].
+/// Runs `mapping.NAME` from request bytes to reply bytes where the op has a typed path;
+/// `None` sends the caller to [`call`].
 pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
     core::call_bytes(name, bytes)
+        .or_else(|| cloud::call_bytes(name, bytes))
+        .or_else(|| inbox::call_bytes(name, bytes))
+        .or_else(|| live::call_bytes(name, bytes))
+        .or_else(|| source::call_bytes(name, bytes))
 }
 
 /// Runs `mapping.NAME`.
@@ -151,40 +158,61 @@ pub(crate) fn author(identity: Option<&Identity>, id: &str) -> String {
     identity.map_or_else(|| id.to_string(), |identity| identity.to_home(id))
 }
 
+/// Owned version of [`author`]: moves `id` without allocating when unchanged.
+pub(crate) fn author_owned(identity: Option<&Identity>, id: String) -> String {
+    match identity {
+        Some(identity) if id == identity.participant_id || id == identity.cloud_id => {
+            identity.local_id.clone()
+        }
+        _ => id,
+    }
+}
+
 /// `Date.distantPast` in seconds since 1970 (0001-01-01T00:00:00Z).
 pub const DISTANT_PAST: f64 = -62_135_769_600.0;
 
 /// `HomeCoreMapping.date`: an `ISO8601DateFormatter` with `.withInternetDateTime` and
 /// `.withFractionalSeconds`, in seconds since 1970. A time without its fraction does not parse
 /// (the formatter requires it); the fraction counts to the millisecond, as Foundation's does.
+#[inline]
+fn digit2(a: u8, b: u8) -> Option<i64> {
+    let da = a.checked_sub(b'0')?;
+    let db = b.checked_sub(b'0')?;
+    if da > 9 || db > 9 {
+        return None;
+    }
+    Some(i64::from(da).saturating_mul(10).saturating_add(i64::from(db)))
+}
+
+#[inline]
+fn digit4(a: u8, b: u8, c: u8, d: u8) -> Option<i64> {
+    let hi = digit2(a, b)?;
+    let lo = digit2(c, d)?;
+    Some(hi.saturating_mul(100).saturating_add(lo))
+}
+
 pub fn parse_date(text: &str) -> Option<f64> {
     let b = text.as_bytes();
-    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
-        let slice = b.get(range)?;
-        if slice.is_empty() || !slice.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        Some(slice.iter().fold(0i64, |n, d| n * 10 + i64::from(d - b'0')))
-    };
-    let at = |i: usize| b.get(i).copied();
-    if b.len() < 20
-        || at(4) != Some(b'-')
-        || at(7) != Some(b'-')
-        || at(10) != Some(b'T')
-        || at(13) != Some(b':')
-        || at(16) != Some(b':')
+    let head: &[u8; 20] = b.get(..20)?.try_into().ok()?;
+    if head[4] != b'-'
+        || head[7] != b'-'
+        || head[10] != b'T'
+        || head[13] != b':'
+        || head[16] != b':'
+        || head[19] != b'.'
     {
         return None;
     }
-    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
-    let (hour, minute, second) = (digits(11..13)?, digits(14..16)?, digits(17..19)?);
+    let year = digit4(head[0], head[1], head[2], head[3])?;
+    let month = digit2(head[5], head[6])?;
+    let day = digit2(head[8], head[9])?;
+    let hour = digit2(head[11], head[12])?;
+    let minute = digit2(head[14], head[15])?;
+    let second = digit2(head[17], head[18])?;
     if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
         return None;
     }
     if hour > 23 || minute > 59 || second > 60 {
-        return None;
-    }
-    if at(19) != Some(b'.') {
         return None;
     }
     let tail = b.get(20..)?;
@@ -192,31 +220,41 @@ pub fn parse_date(text: &str) -> Option<f64> {
     if count == 0 {
         return None;
     }
-    let end = 20 + count;
     let fraction = tail.get(..count)?;
-    let millis =
-        (0..3).fold(0i64, |n, i| n * 10 + fraction.get(i).map_or(0, |d| i64::from(d - b'0')));
-    let offset = match b.get(end..)? {
+    let d0 = i64::from(fraction.first().copied().unwrap_or(b'0').saturating_sub(b'0'));
+    let d1 = i64::from(fraction.get(1).copied().unwrap_or(b'0').saturating_sub(b'0'));
+    let d2 = i64::from(fraction.get(2).copied().unwrap_or(b'0').saturating_sub(b'0'));
+    let millis = d0.saturating_mul(100).saturating_add(d1.saturating_mul(10)).saturating_add(d2);
+    let offset = match tail.get(count..)? {
         [b'Z'] => 0,
-        [sign @ (b'+' | b'-'), _, _, b':', _, _] => {
-            let hours = digits(end + 1..end + 3)?;
-            let minutes = digits(end + 4..end + 6)?;
+        [sign @ (b'+' | b'-'), h0, h1, b':', m0, m1] => {
+            let hours = digit2(*h0, *h1)?;
+            let minutes = digit2(*m0, *m1)?;
             if hours > 23 || minutes > 59 {
                 return None;
             }
-            let total = hours * 3600 + minutes * 60;
-            if *sign == b'+' { total } else { -total }
+            let total = hours.saturating_mul(3600).saturating_add(minutes.saturating_mul(60));
+            if *sign == b'+' { total } else { total.saturating_neg() }
         }
         _ => return None,
     };
     let days = days_from_civil(year, month, day);
-    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset;
+    let seconds = days
+        .saturating_mul(86_400)
+        .saturating_add(hour.saturating_mul(3600))
+        .saturating_add(minute.saturating_mul(60))
+        .saturating_add(second)
+        .saturating_sub(offset);
     Some(seconds as f64 + millis as f64 / 1000.0)
 }
 
 fn days_in_month(year: i64, month: i64) -> i64 {
     match month {
-        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 if (year.rem_euclid(4) == 0 && year.rem_euclid(100) != 0)
+            || year.rem_euclid(400) == 0 =>
+        {
+            29
+        }
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
@@ -225,13 +263,22 @@ fn days_in_month(year: i64, month: i64) -> i64 {
 
 /// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    let y = if month <= 2 { year.saturating_sub(1) } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.saturating_sub(era.saturating_mul(400));
+    let mp = month.saturating_add(9).rem_euclid(12);
+    let doy = mp
+        .saturating_mul(153)
+        .saturating_add(2)
+        .div_euclid(5)
+        .saturating_add(day)
+        .saturating_sub(1);
+    let doe = yoe
+        .saturating_mul(365)
+        .saturating_add(yoe.div_euclid(4))
+        .saturating_sub(yoe.div_euclid(100))
+        .saturating_add(doy);
+    era.saturating_mul(146_097).saturating_add(doe).saturating_sub(719_468)
 }
 
 /// Swift's `trimmingCharacters(in: .whitespacesAndNewlines)`.
@@ -250,14 +297,4 @@ pub fn is_home_internal_id(text: &str) -> bool {
     PREFIXES.contains(&prefix)
         && !rest.is_empty()
         && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-/// Deserializes a field that may be any JSON: a wrong type reads as absent (Swift's `try?` decode).
-pub(crate) fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: serde::de::DeserializeOwned,
-{
-    let value = Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok())
 }
