@@ -86,6 +86,7 @@ final class EmptyGroupRowView: SidebarRowView {
     }
 
     override func hoverChanged() {
+        guard onAdd != nil else { return }
         super.hoverChanged()
         updateText()
     }
