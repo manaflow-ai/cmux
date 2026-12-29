@@ -81,13 +81,32 @@ def probe_command(app, pid, socket, evidence, cu_host=None, phase=None):
                 ["--cu-host", cu_host] if cu_host else []) + (["--phase", phase] if phase else [])
 
 
-def launch_app(app, values, env, cli_env):
-    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
-    socket names this exact bundle, within 90 seconds."""
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_values(socket, state, config, credentials=None):
+    """Environment overrides passed via `open --env` for the private NIGHTLY instance."""
+    values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
+              "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+              "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DISABLE_AUTO_UPDATE": "1",
+              "CMUX_DEV_AUTH_PROFILE": "agent"}
+    if credentials is not None:
+        values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
+    return values
+
+
+def launch_command(app, values):
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
     command = ["/usr/bin/open", "-W", "-g", "-n"]
     for key, value in values.items():
         command += ["--env", f"{key}={value}"]
-    command += [str(app), "--args", "--cloud-backend", "prod"]
+    return command + [str(app), "--args", "--cloud-backend", "prod", *SELF_UPDATE_OFF_ARGS]
+
+
+def launch_app(app, values, env, cli_env):
+    """Open APP with VALUES in its environment and return (the open -W helper, the app's own pid) once its private
+    socket names this exact bundle, within 90 seconds."""
+    command = launch_command(app, values)
     launcher = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     cli = str(app / "Contents/Resources/bin/cmux")
     deadline = time.monotonic() + 90
@@ -172,11 +191,7 @@ def main():
         config.write_text("{}\n")
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
-                  "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_DEV_AUTH_PROFILE": "agent"}
-        if not sign_in_flow:
-            values["CMUX_AUTH_CREDENTIALS_FILE"] = str(credentials)
+        values = launch_values(socket, state, config, None if sign_in_flow else credentials)
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
         launcher, owned_pid = launch_app(app, values, env, cli_env)
         if owned_pid is None:

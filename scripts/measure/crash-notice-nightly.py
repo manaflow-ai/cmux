@@ -153,6 +153,29 @@ def fetch(work: Path) -> tuple[Path, dict]:
     return app, selected
 
 
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_values(socket: str, work: Path) -> dict[str, str]:
+    """Environment overrides passed via `open --env` for the private NIGHTLY instance."""
+    return {
+        "CMUX_NEXT_SOCKET_PATH": socket,
+        "CMUX_NEXT_STATE_ROOT": str(work / "state"),
+        "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"),
+        "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+        "CMUX_NEXT_NO_ACTIVATE": "1",
+        "CMUX_DISABLE_AUTO_UPDATE": "1",
+    }
+
+
+def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+    command = ["/usr/bin/open", "-W", "-g", "-n"]
+    for key, value in values.items():
+        command += ["--env", f"{key}={value}"]
+    return command + [str(app), "--args", *SELF_UPDATE_OFF_ARGS]
+
+
 class Launch:
     """One launch of `app` in the shared private state root; `pid` once its socket answers.
 
@@ -167,14 +190,9 @@ class Launch:
         socket = str((sockets or work) / "control.sock")
         (work / "t").mkdir(exist_ok=True)
         env = {**env, "TMPDIR": f"{work / 't'}/"}
-        self.values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(work / "state"),
-                       "CMUX_NEXT_CONFIG_FILE": str(work / "cmux-next.json"), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                       "CMUX_NEXT_NO_ACTIVATE": "1"}
+        self.values = launch_values(socket, work)
         self.env = {**env, **self.values, "CMUX_SOCKET_PATH": socket}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in self.values.items():
-            command += ["--env", f"{key}={value}"]
-        self.launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.launcher = subprocess.Popen(launch_command(app, self.values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.started = dt.datetime.now(dt.timezone.utc)
         self.pid = None
         began = time.monotonic()

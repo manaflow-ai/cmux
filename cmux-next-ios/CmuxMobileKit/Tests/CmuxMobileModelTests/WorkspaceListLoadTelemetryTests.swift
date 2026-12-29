@@ -37,16 +37,17 @@ import Testing
         return try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url.appending(path: path)))
     }
 
-    /// The attempt's origin; `ahead` moves "now" past the marks a test placed in the future.
+    /// Virtual attempt clock; `ahead` moves "now" forward deterministically with no wall-clock drift.
     private final class Origin: @unchecked Sendable {
+        private let lock = NSLock()
         let start = ContinuousClock.now
-        var ahead: Double = 0
-        var ms: Double { WorkspaceListLoadRecorder.ms(ContinuousClock.now - start) + ahead }
-    }
-
-    private func near(_ field: TelemetryRecord.Field?, _ value: Double) -> Bool {
-        guard case .number(let got)? = field else { return false }
-        return abs(got - value) < 5
+        private var offsetMs: Double = 0
+        var ahead: Double {
+            get { lock.withLock { offsetMs } }
+            set { lock.withLock { offsetMs = newValue } }
+        }
+        var ms: Double { ahead }
+        var now: ContinuousClock.Instant { start + .milliseconds(Int64(ahead.rounded())) }
     }
 
     /// A cold load over TURN on cellular: link up at 900 ms, setup sent at 1 s, three slim
@@ -75,7 +76,7 @@ import Testing
     private func setUp() -> (Sink, Origin, WorkspaceListLoadRecorder, LatencyRecorder, WorkspaceListLoadTelemetry) {
         let sink = Sink()
         let origin = Origin()
-        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" })
+        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" }, now: { origin.now })
         let latency = LatencyRecorder(clock: ForegroundClock(), submit: { sink.add($0) }, observesClock: false)
         let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) }, team: { true })
         telemetry.start(loads)
@@ -85,7 +86,7 @@ import Testing
     @Test func anAccountOutsideTheTeamGateSendsNoSampleAndNoRecord() {
         let sink = Sink()
         let origin = Origin()
-        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" })
+        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" }, now: { origin.now })
         let latency = LatencyRecorder(clock: ForegroundClock(), submit: { sink.add($0) }, observesClock: false)
         let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) },
                                                    team: { false })
@@ -131,14 +132,14 @@ import Testing
         #expect(record.fields["slim"] == .flag(true))
         #expect(record.fields["paged"] == .flag(true))
         #expect(record.fields["handshake_ms"] == .number(120))
-        #expect(near(record.fields["link_up_ms"], 900))
-        #expect(near(record.fields["channel_open_ms"], 1_000))
+        #expect(record.fields["link_up_ms"] == .number(900))
+        #expect(record.fields["channel_open_ms"] == .number(1_000))
         #expect(record.fields["first_row_ms"] == .number(500))
         #expect(record.fields["whole_ms"] == .number(1_700))
         #expect(record.fields["setup_ms"] == .number(400))
         #expect(record.fields["apply_ms"] == .number(100))
         #expect(record.fields["biggest_phase"] == .code("pages"))
-        #expect(near(record.fields["updating_ms"], 2_500))
+        #expect(record.fields["updating_ms"] == .number(2_500))
         // Its wait ending later sends nothing more.
         sink.runLater()
         loads.updatingCleared()

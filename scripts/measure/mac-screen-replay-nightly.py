@@ -41,6 +41,32 @@ FFMPEG = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
 # The movie with no ffmpeg: the same size, rate, codec and bitrate, drawn and encoded by AVFoundation.
 SWIFT_MOVIE = ROOT / "scripts/measure/screen-share-test-movie.swift"
 SWIFT_TEST_MOVIE = "cgpattern-1920x1080-60fps-h264-10s.mp4"
+# Keep Sparkle and cmux NEXT's own updater off for this private launch:
+# - CMUX_DISABLE_AUTO_UPDATE=1 acts as a forced DisableAutoUpdate policy (ManagedUpdatePolicy.environmentKey),
+#   so Sparkle never starts, downloads, or quits/restarts the app mid-replay even when measuring an older build=N.
+# - -SUEnableAutomaticChecks NO / -SUAutomaticallyUpdate NO apply in NSUserDefaults's argument domain for this
+#   process alone (never writing host defaults) as defense-in-depth for older builds.
+SELF_UPDATE_OFF_ARGS = ("-SUEnableAutomaticChecks", "NO", "-SUAutomaticallyUpdate", "NO")
+
+
+def launch_values(socket: str, state: Path, config: Path) -> dict[str, str]:
+    """Environment overrides passed via `open --env` for the private NIGHTLY instance."""
+    return {
+        "CMUX_NEXT_SOCKET_PATH": socket,
+        "CMUX_NEXT_STATE_ROOT": str(state),
+        "CMUX_NEXT_CONFIG_FILE": str(config),
+        "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
+        "CMUX_NEXT_NO_ACTIVATE": "1",
+        "CMUX_DISABLE_AUTO_UPDATE": "1",
+    }
+
+
+def launch_command(app: Path, values: dict[str, str]) -> list[str]:
+    """`/usr/bin/open` command for the private NIGHTLY instance with Sparkle/auto-update suppressed."""
+    command = ["/usr/bin/open", "-W", "-g", "-n"]
+    for key, value in values.items():
+        command += ["--env", f"{key}={value}"]
+    return command + [str(app), "--args", *SELF_UPDATE_OFF_ARGS]
 
 
 def module(name: str, path: Path):
@@ -242,13 +268,8 @@ def main() -> int:
         config.write_text("{}\n")
         env = module("app_launch_env", ROOT / "scripts/cmux-next/app_launch_env.py").launch_env(os.environ)
         env = {k: v for k, v in env.items() if not k.startswith(("CMUX_UITEST_", "CMUX_DOGFOOD_", "CMUX_GITHUB_TEST_", "CMUX_AUTH_"))}
-        values = {"CMUX_NEXT_SOCKET_PATH": socket, "CMUX_NEXT_STATE_ROOT": str(state),
-                  "CMUX_NEXT_CONFIG_FILE": str(config), "CMUX_NEXT_ALLOW_SECOND_INSTANCE": "1",
-                  "CMUX_NEXT_NO_ACTIVATE": "1"}
-        command = ["/usr/bin/open", "-W", "-g", "-n"]
-        for key, value in values.items():
-            command += ["--env", f"{key}={value}"]
-        launcher = subprocess.Popen(command + [str(app)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        values = launch_values(socket, state, config)
+        launcher = subprocess.Popen(launch_command(app, values), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         cli = str(app / "Contents/Resources/bin/cmux")
         cli_env = {**env, **values, "CMUX_SOCKET_PATH": socket}
         deadline = time.monotonic() + 90
