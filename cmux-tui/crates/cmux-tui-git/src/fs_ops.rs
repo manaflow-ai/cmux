@@ -23,7 +23,11 @@ mod sweep;
 mod sys;
 mod write;
 
+use std::borrow::Cow;
+use std::fmt;
 use std::sync::OnceLock;
+
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 pub use encoding::{
     DEFLATE, FS_WRITE_DEFLATE_CAPABILITY, FS_WRITE_ZSTD_CAPABILITY, ZSTD, ZSTD_WINDOW_LOG_MAX,
@@ -132,17 +136,111 @@ pub fn advertised() -> Vec<&'static str> {
     }
 }
 
+#[inline]
+fn lookup_fs_command(cmd: &str) -> Option<&'static str> {
+    FS_COMMANDS.iter().chain(&FS_SYMLINK_COMMANDS).copied().find(|known| *known == cmd)
+}
+
+enum CmdField {
+    Matched(&'static str),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for CmdField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct CmdVisitor;
+        impl<'de> Visitor<'de> for CmdVisitor {
+            type Value = CmdField;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any JSON value")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(lookup_fs_command(v).map_or(CmdField::Other, CmdField::Matched))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(CmdField::Other)
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(CmdField::Other)
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(CmdField::Other)
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(CmdField::Other)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(CmdField::Other)
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(CmdField::Other)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(CmdField::Other)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(CmdField::Other)
+            }
+        }
+        deserializer.deserialize_any(CmdVisitor)
+    }
+}
+
+struct FrameCmd(Option<&'static str>);
+
+impl<'de> Deserialize<'de> for FrameCmd {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct FrameVisitor;
+        impl<'de> Visitor<'de> for FrameVisitor {
+            type Value = FrameCmd;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut has_protocol = false;
+                let mut cmd: Option<&'static str> = None;
+                while let Some(key) = map.next_key::<Cow<'de, str>>()? {
+                    if key == "protocol" {
+                        has_protocol = true;
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    } else if key == "cmd" {
+                        cmd = match map.next_value::<CmdField>()? {
+                            CmdField::Matched(known) => Some(known),
+                            CmdField::Other => None,
+                        };
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(FrameCmd(if has_protocol { None } else { cmd }))
+            }
+        }
+        deserializer.deserialize_map(FrameVisitor)
+    }
+}
+
 /// The `cmd` of `line` when it is one of [`FS_COMMANDS`] or
 /// [`FS_SYMLINK_COMMANDS`], exactly.
 #[must_use]
 pub fn frame_command(line: &str) -> Option<&'static str> {
-    let value: serde_json::Value = serde_json::from_str(line).ok()?;
-    let object = value.as_object()?;
-    // A frame with `protocol` goes to the resource router, never to the
-    // fs adapter: it is not an fs frame.
-    if object.contains_key("protocol") {
+    // Every fs command starts with `"fs."`; skip non-fs frames without JSON parsing
+    // unless a backslash could hide Unicode escapes (e.g. `"fs.\u0073tat"`).
+    if !line.contains("fs.") && !line.contains('\\') {
         return None;
     }
-    let cmd = object.get("cmd")?.as_str()?;
-    FS_COMMANDS.iter().chain(&FS_SYMLINK_COMMANDS).copied().find(|known| *known == cmd)
+    serde_json::from_str::<FrameCmd>(line).ok()?.0
 }

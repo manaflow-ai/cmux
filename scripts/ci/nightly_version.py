@@ -50,6 +50,19 @@ import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
+_HTTP_POOL = None
+
+
+def _http_pool():
+    global _HTTP_POOL
+    if _HTTP_POOL is None:
+        script_dir = os.path.dirname(os.path.abspath(__file__))
+        if script_dir not in sys.path:
+            sys.path.insert(0, script_dir)
+        import deadline_http  # noqa: PLC0415 - lazy so minimal checkouts without deadline_http can import marketing/next_base
+        _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+    return _HTTP_POOL
+
 SPARKLE_NS = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 # Feed prefixes, bound on the <rss> root when a feed uses one without declaring
 # it there (publish-nightly-next-r2.py bind_feed_prefixes writes them since 11-01).
@@ -131,10 +144,11 @@ def fetch(source):
     # The feed CDN refuses the default Python user agent.
     request = urllib.request.Request(source, headers={"User-Agent": "cmux-nightly-ci"})
     delays = retry_delays()
+    pool = _http_pool()
     for attempt in range(len(delays) + 1):
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return response.read()
+            _, body, _ = pool.request(request, 30.0, follow_redirects=True, raise_errors=True)
+            return body
         except (OSError, http.client.HTTPException) as error:
             if not transient(error) or attempt == len(delays):
                 raise

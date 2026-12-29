@@ -280,7 +280,7 @@ impl Repository {
     ) -> Result<Self, GitFailure> {
         let mut blanked = BTreeSet::new();
         let mut pending = vec![self.root.clone()];
-        let mut found = 0;
+        let mut found = 0usize;
         while let Some(root) = pending.pop() {
             let arguments = ["ls-files", "--stage", "-z"];
             let left = remaining(self.deadline);
@@ -299,11 +299,12 @@ impl Repository {
             for entry in output.stdout.split(|byte| *byte == 0) {
                 // Checked out: an uninitialized one is an empty folder.
                 let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else { continue };
-                let checkout = root.join(path_from_bytes(&entry[tab + 1..]));
+                let checkout = root
+                    .join(path_from_bytes(entry.get(tab.saturating_add(1)..).unwrap_or_default()));
                 if !checkout.join(".git").exists() {
                     continue;
                 }
-                found += 1;
+                found = found.saturating_add(1);
                 if found > MAX_SUBMODULES {
                     return Err(GitFailure::Exit("too many submodules".to_string()));
                 }

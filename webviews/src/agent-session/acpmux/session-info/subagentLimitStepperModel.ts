@@ -68,37 +68,44 @@ export function useSubagentLimitController({
     const start = Date.now();
     const dueAt = start + REFUSAL_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let active = true;
+    let done = false;
+    let unsubscribe = () => {};
     const clear = () => {
       if (timer !== undefined) {
         clearTimeout(timer);
         timer = undefined;
       }
     };
-    const dismiss = () => {
-      timer = undefined;
-      if (!active) return;
-      active = false;
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
       setRefused(undefined);
     };
-    const arm = (at: number) => {
-      if (!active || timer !== undefined) return;
-      const left = dueAt - at;
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
       if (left <= 0) {
-        dismiss();
+        fire();
         return;
       }
-      // timeout: 4s refusal-clear timer for subagent limit stepper; hibernates while hidden.
-      timer = setTimeout(dismiss, left);
+      // timeout: clear subagent-limit refusal notice; hibernates while hidden.
+      timer = setTimeout(() => {
+        timer = undefined;
+        fire();
+      }, left);
     };
-    const unsubscribe = onPageVisibilityChange((hidden) => {
-      if (!active) return;
-      if (hidden) clear();
-      else arm(Date.now());
-    });
     if (!isPageHidden()) arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
     return () => {
-      active = false;
+      done = true;
       clear();
       unsubscribe();
     };

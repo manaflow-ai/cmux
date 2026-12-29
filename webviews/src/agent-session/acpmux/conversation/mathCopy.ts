@@ -9,6 +9,7 @@
 // the copy cannot read) copies as the page would copy it. Installed when KaTeX first loads.
 // A cmux link's chip in it copies as its link, as every copy of a chip does (chipCopy.ts).
 
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { chipsAsLinks, LINK_CHIP, withWholeChips } from "./chipCopy";
 
 const MATH = "[data-tex]";
@@ -16,11 +17,30 @@ const BLOCK = /^(P|DIV|LI|PRE|BLOCKQUOTE|H[1-6]|UL|OL|TABLE|TR|FIGURE)$/;
 const CELL = /^(TD|TH)$/;
 
 let installed = false;
+const installedDocs = new WeakSet<Document>();
 
 export function installMathCopy() {
-  if (installed || typeof document === "undefined") return;
+  if (typeof document === "undefined") return;
+  const doc = document;
   installed = true;
-  document.addEventListener("copy", onCopy);
+  if (installedDocs.has(doc)) return;
+  installedDocs.add(doc);
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    doc.addEventListener("copy", onCopy);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    doc.removeEventListener("copy", onCopy);
+  };
+  if (!isPageHidden(doc)) attach();
+  onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
 }
 
 function elementOf(node: Node): Element | null {

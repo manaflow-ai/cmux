@@ -28,17 +28,21 @@ export function capBanner(cap: SpendCap | null | undefined): CapBanner | undefin
   const spent = num(cap.spent_usd);
   const limit = num(cap.cap_usd);
   const periodEnd = num(cap.period_end);
-  const amounts = {
-    ...(spent !== undefined ? { spent } : {}),
-    ...(limit !== undefined ? { cap: limit } : {}),
-    ...(periodEnd !== undefined ? { periodEnd } : {}),
-  };
   const pauseAt = num(cap.pause_at);
-  if (num(cap.paused_at) !== undefined && cap.state === "at_cap") return { kind: "paused", ...amounts };
-  if (pauseAt !== undefined) return { kind: "pausing", pauseAt, ...amounts };
-  if (cap.state === "at_cap") return { kind: "reached", ...amounts };
-  if (cap.state === "near" && spent !== undefined && limit !== undefined)
-    return { kind: "near", spent, cap: limit, ...(periodEnd !== undefined ? { periodEnd } : {}) };
+  const attachAmounts = (target: Exclude<CapBanner, { kind: "near" }>): CapBanner => {
+    if (spent !== undefined) target.spent = spent;
+    if (limit !== undefined) target.cap = limit;
+    if (periodEnd !== undefined) target.periodEnd = periodEnd;
+    return target;
+  };
+  if (num(cap.paused_at) !== undefined && cap.state === "at_cap") return attachAmounts({ kind: "paused" });
+  if (pauseAt !== undefined) return attachAmounts({ kind: "pausing", pauseAt });
+  if (cap.state === "at_cap") return attachAmounts({ kind: "reached" });
+  if (cap.state === "near" && spent !== undefined && limit !== undefined) {
+    const near: CapBanner = { kind: "near", spent, cap: limit };
+    if (periodEnd !== undefined) near.periodEnd = periodEnd;
+    return near;
+  }
   return undefined;
 }
 
@@ -66,7 +70,12 @@ export function askLine(periodEnd: number | undefined, t: Translate, language: s
   return periodEnd === undefined ? t(L.capAskAdmin) : format(t(L.capAsk), { date: day(periodEnd, language) });
 }
 
-const join = (...parts: string[]) => parts.filter(Boolean).join(" ");
+function join(a: string, b: string, c = ""): string {
+  let out = a;
+  if (b) out = out ? `${out} ${b}` : b;
+  if (c) out = out ? `${out} ${c}` : c;
+  return out;
+}
 
 /** The banner's title and line. */
 export function capBannerText(banner: CapBanner, t: Translate, language: string): { title: string; message: string } {

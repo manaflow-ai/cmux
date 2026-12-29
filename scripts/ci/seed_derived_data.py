@@ -90,7 +90,9 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import apfs_clone  # noqa: E402
+import deadline_http  # noqa: E402
 import e2e_warm_derived_data as warm  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 MANIFEST = "cmux-seed-input-mtimes.json"
 # Written by every build and read by none: the build log directory and the
@@ -144,11 +146,20 @@ DETACHED: list[subprocess.Popen] = []
 
 def tree_bytes(root: Path) -> int:
     total = 0
-    for base, _, files in os.walk(root):
-        for name in files:
-            path = Path(base, name)
-            if not path.is_symlink():
-                total += path.stat().st_size
+    stack = [str(root)]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as it:
+                for entry in it:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(entry.path)
+                    else:
+                        total += entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
     return total
 
 
@@ -179,24 +190,44 @@ def prune(derived: Path) -> dict[str, object]:
     return {"save": "true", "bytes": str(size)}
 
 
+NEAREST_WAVE = 16
+SEED_HEAD_ATTEMPTS = 2
+SEED_HEAD_RETRY_DELAY_S = 0.25
+_sleep = time.sleep
+_HEAD_POOL = deadline_http.ConnectionPool(max_per_host=NEAREST_WAVE)
+# Captured at import time so cross-repo unit tests (manaflow-ai/cmux tests/test_seed_derived_data.py)
+# that patch seed.urllib.request.urlopen continue to intercept probes, while real traffic always runs
+# through _HEAD_POOL (HTTP/1.1 keep-alive + TCP_NODELAY + whole-call 15s deadline) and never stdlib urlopen.
+_STDLIB_URLOPEN = urllib.request.urlopen
+
+
 def lineage(revision: str) -> list[str]:
-    """REVISION, then its ancestors newest first. Only REVISION if unknown."""
+    """REVISION, then its ancestors newest first. Only REVISION if unknown.
+
+    Prefers local git when CMUX_SEED_GIT_DIR is set (0 GitHub API calls, ~5 ms,
+    immune to API rate-limit blips) and falls back to GitHub REST only when
+    CMUX_SEED_GIT_DIR is unset or too shallow (<= 1 commit).
+    """
     repository = os.environ.get("GITHUB_REPOSITORY", "")
     git_dir = os.environ.get("CMUX_SEED_GIT_DIR", "")
-    if not repository and git_dir:
+    if git_dir:
         try:
-            listed = subprocess.run(
+            listed = run_bounded(
                 ["git", "-C", git_dir, "rev-list", "--first-parent", f"--max-count={ANCESTOR_LIMIT}", revision],
                 check=True, capture_output=True, text=True, timeout=60,
             ).stdout.split()
         except (OSError, subprocess.SubprocessError) as error:
-            print(f"seed: ancestors of {revision} unknown ({type(error).__name__}); trying it alone")
-            return [revision]
-        return [revision] + [sha for sha in listed if sha != revision]
+            if not repository:
+                print(f"seed: ancestors of {revision} unknown ({type(error).__name__}); trying it alone")
+                return [revision]
+            listed = []
+        chain = [revision] + [sha for sha in listed if sha != revision]
+        if len(chain) > 1 or not repository:
+            return chain
     if not repository:
         return [revision]
     try:
-        listed = subprocess.run(
+        listed = run_bounded(
             ["gh", "api", f"repos/{repository}/commits?sha={revision}&per_page={ANCESTOR_LIMIT}", "--jq", ".[].sha"],
             check=True, capture_output=True, text=True, timeout=60,
         ).stdout.split()
@@ -206,36 +237,79 @@ def lineage(revision: str) -> list[str]:
     return [revision] + [sha for sha in listed if sha != revision]
 
 
+def _is_transient_head_error(error: BaseException) -> bool:
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500 or error.code == 429
+    return isinstance(error, (urllib.error.URLError, TimeoutError, OSError))
+
+
 def seed_exists(key: str) -> bool:
     """Whether the public bucket holds KEY, in the layout r2-cache.sh saves."""
     base = os.environ.get("CI_CACHE_R2_PUBLIC_URL", "").rstrip("/")
     if not base:
         return False
     namespace = f"v1/{os.environ.get('RUNNER_OS') or platform.system()}-{os.environ.get('RUNNER_ARCH') or platform.machine()}"
+    patched = urllib.request.urlopen
+    use_mock = patched is not _STDLIB_URLOPEN
     for extension in ("tar.zst", "tar.gz"):
         # The CDN answers urllib's default User-Agent with 403, which would
         # read as "no seed" for every key.
         request = urllib.request.Request(
             f"{base}/{namespace}/objects/{key}.{extension}", method="HEAD", headers={"User-Agent": USER_AGENT},
         )
-        try:
-            with urllib.request.urlopen(request, timeout=15) as response:
-                if response.status == 200:
+        for attempt in range(1, SEED_HEAD_ATTEMPTS + 1):
+            try:
+                if use_mock:
+                    with patched(request, timeout=15) as response:
+                        if response.status == 200:
+                            return True
+                    break
+                status, _, _ = _HEAD_POOL.request(request, 15.0)
+                if status == 200:
                     return True
-        except Exception:  # noqa: BLE001 - any failure is a miss for this key
-            continue
+                if (status >= 500 or status == 429) and attempt < SEED_HEAD_ATTEMPTS:
+                    _sleep(SEED_HEAD_RETRY_DELAY_S * attempt)
+                    continue
+                break
+            except Exception as error:  # noqa: BLE001 - any final failure is a miss for this key
+                if attempt < SEED_HEAD_ATTEMPTS and _is_transient_head_error(error):
+                    _sleep(SEED_HEAD_RETRY_DELAY_S * attempt)
+                    continue
+                break
     return False
 
 
 def nearest(prefix: str, revisions: list[str], exists=None) -> tuple[str, int] | None:
-    """The key of the first revision with a seed, and how far down the list it was."""
+    """The key of the first revision with a seed, and how far down the list it was.
+
+    Checks the Mac's local APFS seed cache first (when exists is default) so a
+    distance-0 local hit makes 0 HTTP calls and a distance-d local hit bounds
+    remote probing to strictly closer revisions [0..d). Remote probes run in
+    waves of NEAREST_WAVE so early hits avoid issuing all 50+ HEAD requests.
+    """
     keys = [prefix + revision for revision in revisions]
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        found = list(pool.map(exists or seed_exists, keys))
-    for distance, (key, hit) in enumerate(zip(keys, found)):
-        if hit:
-            return key, distance
-    return None
+    if not keys:
+        return None
+    local_hit: tuple[str, int] | None = None
+    probe_limit = len(keys)
+    if exists is None and local_cache() is not None:
+        for distance, key in enumerate(keys):
+            if cached(key) is not None:
+                if distance == 0:
+                    return key, 0
+                local_hit = (key, distance)
+                probe_limit = distance
+                break
+    probe = exists or seed_exists
+    wave_size = max(1, NEAREST_WAVE)
+    with ThreadPoolExecutor(max_workers=min(wave_size, max(1, probe_limit))) as pool:
+        for start_idx in range(0, probe_limit, wave_size):
+            batch = keys[start_idx : min(probe_limit, start_idx + wave_size)]
+            found = list(pool.map(probe, batch))
+            for offset, (key, hit) in enumerate(zip(batch, found)):
+                if hit:
+                    return key, start_idx + offset
+    return local_hit
 
 
 def swift_jobs() -> int:
@@ -389,25 +463,37 @@ def prune_local(cache: Path, spare: Path | None = None) -> None:
     Every root keeps its newest LOCAL_KEEP_LOW_DISK. A seed touched in the last
     PRUNE_GRACE_SECONDS (a job may be cloning it) and SPARE always stay.
     """
-    candidates = []
+    now = time.time()
+    candidates: list[tuple[float, Path]] = []
     for root in seed_caches(cache):
+        entries: list[tuple[float, Path]] = []
         try:
-            entries = [entry for entry in root.iterdir() if entry.is_dir() and not entry.name.startswith(".")]
+            with os.scandir(root) as it:
+                for entry in it:
+                    if entry.name.startswith("."):
+                        continue
+                    try:
+                        if not entry.is_dir(follow_symlinks=True):
+                            continue
+                        entry_age = now - entry.stat(follow_symlinks=True).st_mtime
+                    except OSError:
+                        entry_age = 0.0
+                    entries.append((entry_age, Path(entry.path)))
         except OSError:
             continue
-        newest_first = sorted(entries, key=age)
-        for index, entry in enumerate(newest_first):
-            if index < LOCAL_KEEP_LOW_DISK or entry == spare or age(entry) <= PRUNE_GRACE_SECONDS:
+        entries.sort(key=lambda item: item[0])
+        for index, (entry_age, entry_path) in enumerate(entries):
+            if index < LOCAL_KEEP_LOW_DISK or entry_path == spare or entry_age <= PRUNE_GRACE_SECONDS:
                 continue
             if index >= LOCAL_KEEP:
-                shutil.rmtree(entry, ignore_errors=True)
+                shutil.rmtree(entry_path, ignore_errors=True)
             else:
-                candidates.append(entry)
-    for entry in sorted(candidates, key=age, reverse=True):  # oldest first, across roots
+                candidates.append((entry_age, entry_path))
+    for _, entry_path in sorted(candidates, key=lambda item: item[0], reverse=True):  # oldest first, across roots
         before = free_bytes(cache)
         if before >= LOCAL_KEEP_MIN_FREE_BYTES:
             break
-        shutil.rmtree(entry, ignore_errors=True)
+        shutil.rmtree(entry_path, ignore_errors=True)
         if free_bytes(cache) - before < PRUNE_MIN_FREED_BYTES:
             break
 

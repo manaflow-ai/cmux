@@ -1,9 +1,8 @@
 public import AppKit
 import CMUXAuthCore
-public import CmuxNextAgentPane
 public import CmuxNextCompat
 public import CmuxNextDesign
-import CmuxNextDaemon
+public import CmuxNextDaemon
 import CmuxNextKeepAwake
 import CmuxNextWakeups
 public import CmuxNextMobile
@@ -78,7 +77,7 @@ public final class IPhoneHostService {
         var newChatPicks: @MainActor @Sendable () -> NewChatPicks = { NewChatPicks() }
         var computerName: @Sendable () async -> String
         /// The app's acpmux, for the phones' approval keys; nil without agents.
-        var acpmuxEnvironment: AcpmuxEnvironment?
+        var acpmuxEnvironment: (any AcpmuxLineEnvironment)?
         /// The app's browser hosts for the phone's streamed browser tabs; nil when this build has none.
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
@@ -157,7 +156,7 @@ public final class IPhoneHostService {
     /// The app's record of the state files the last quit cut off (set by the app before `wire`): asked,
     /// off the main thread on the paired file's queue, whether it names the paired file, and told when
     /// that fact is safe without it.
-    @ObservationIgnored public var pairedQuitRecord: AgentPaneStateLoss?
+    @ObservationIgnored public var pairedQuitRecord: (any PairedQuitRecordChecking)?
     /// That file for a quit deadline's end, on its own thread: a save it cuts off is marked.
     @ObservationIgnored public let pairedQuitWatch = MobileHostPairedQuitWatch()
     @ObservationIgnored private var listing: Task<Void, Never>?

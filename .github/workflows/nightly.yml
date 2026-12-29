@@ -7409,28 +7409,17 @@ jobs:
     environment: release-next
     runs-on: *nightly-jit-runs-on
     timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
+    permissions: {contents: read, actions: read}
     steps:
       - *github-token-for-git
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with: {persist-credentials: false, sparse-checkout: scripts}
+      - uses: *a-checkout
+        with: {persist-credentials: false, sparse-checkout-cone-mode: false, sparse-checkout: "scripts/ci/nightly-steps/variant-from-r2.sh\nscripts/ci/upload-r2-object.py\nscripts/ci/api_call_log/"}
       - uses: *a-download
         with: {name: cmux-nightly-feed-files-arm64, path: feed-files}
       - uses: *a-download
         with: {name: cmux-nightly-tested-arm64, path: tested}
       - name: Rebuild the variant artifact from R2
-        env:
-          CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
-          NIGHTLY_BUILD: ${{ needs.nightly-next-one.outputs.build }}
-          AWS_ACCESS_KEY_ID: *next-r2-access-key
-          AWS_SECRET_ACCESS_KEY: *next-r2-secret-key
-          R2_ENDPOINT: *next-r2-endpoint
-          PUBLISH_TOOLING: scripts
-          FEED_FILES: feed-files
-          TESTED: tested
-          OUT: variant
+        env: {CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10, NIGHTLY_BUILD: "${{ needs.nightly-next-one.outputs.build }}", AWS_ACCESS_KEY_ID: *next-r2-access-key, AWS_SECRET_ACCESS_KEY: *next-r2-secret-key, R2_ENDPOINT: *next-r2-endpoint, PUBLISH_TOOLING: scripts, FEED_FILES: feed-files, TESTED: tested, OUT: variant}
         run: bash scripts/ci/nightly-steps/variant-from-r2.sh
       - name: Upload the variant artifact
         id: up-variant-from-r2
