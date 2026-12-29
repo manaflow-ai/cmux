@@ -333,7 +333,7 @@ pub fn now_ms() -> i64 {
     now.saturating_add(test_clock_offset())
 }
 
-#[cfg(debug_assertions)]
+#[cfg(debug_assertions)] // dev-nightly: debug builds allow a test clock offset file; release builds have no seam
 fn test_clock_offset() -> i64 {
     std::env::var_os("CMUX_TUI_TEST_AGENT_MESSAGE_CLOCK_FILE")
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -341,7 +341,7 @@ fn test_clock_offset() -> i64 {
         .unwrap_or(0)
 }
 
-#[cfg(not(debug_assertions))]
+#[cfg(not(debug_assertions))] // dev-nightly: release builds omit the test clock offset seam
 fn test_clock_offset() -> i64 {
     0
 }

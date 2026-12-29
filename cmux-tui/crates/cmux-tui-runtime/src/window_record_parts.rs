@@ -719,3 +719,7 @@ pub fn write_whole_copies(connection: &Connection) -> anyhow::Result<usize> {
     transaction.commit()?;
     Ok(written)
 }
+
+#[cfg(test)]
+#[path = "window_record_parts_tests.rs"]
+mod window_record_parts_tests;
