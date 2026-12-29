@@ -166,7 +166,7 @@ R2 | cmux-tui/crates/cmux-tui/src/cli/agents_doctor.rs | d3d32b7da5c6 | let mut 
 R2 | cmux-tui/crates/cmux-tui/src/cli/app/open_link.rs | 585fd5845ca7 | let mut child = Command::new("/bin/sh")
 R2 | cmux-tui/crates/cmux-tui/src/cli/automation/teleport.rs | d4b8b648fdc9 | let spawned = cmux_process::Command::new(SSH)
 R2 | cmux-tui/crates/cmux-tui/src/cli/codex_app_server.rs | 7adecbec8593 | let mut child = Command::new(program)
-R2 | cmux-tui/crates/cmux-tui/src/cli/ext/dev.rs | ac158d9debe9 | let child = Command::new(exe)
+R2 | cmux-tui/crates/cmux-tui-customize-cli/src/ext/dev/session.rs | ac158d9debe9 | let child = Command::new(exe)
 R2 | cmux-tui/crates/cmux-tui/src/cli/inference_gateway.rs | 1989c9305afc | let mut child = cmux_process::Command::new(&program)
 R2 | cmux-tui/crates/cmux-tui/src/cli/machine_join/bootstrap.rs | 0ab500846d4f | let mut command = cmux_process::Command::new(program);
 R2 | cmux-tui/crates/cmux-tui/src/cli/mcp/upstream.rs | e3d690ac4243 | let mut child = Command::new(&self.spec.command)

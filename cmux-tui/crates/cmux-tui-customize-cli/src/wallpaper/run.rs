@@ -29,7 +29,7 @@ fn is_json(global: &GlobalArgs) -> bool {
     matches!(global.output, OutputMode::Json | OutputMode::JsonLines)
 }
 
-pub(crate) fn run(global: &GlobalArgs, prefix: &[String], request: Request) -> i32 {
+pub fn run(global: &GlobalArgs, prefix: &[String], request: Request) -> i32 {
     let env = Env::current();
     match &request {
         Request::Show => return show(global),

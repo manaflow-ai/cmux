@@ -54,9 +54,9 @@ Examples:
   cmux wallpaper use-macos-dynamic catalina
   cmux wallpaper rotate ~/Pictures/Walls --every 30m";
 
-pub(super) const BACKGROUND: &str = "appearance.background";
-pub(super) const LIGHT: &str = "appearance.backgroundLight";
-pub(super) const DARK: &str = "appearance.backgroundDark";
+pub const BACKGROUND: &str = "appearance.background";
+pub const LIGHT: &str = "appearance.backgroundLight";
+pub const DARK: &str = "appearance.backgroundDark";
 pub(super) const SCHEDULE: &str = "appearance.backgroundSchedule";
 pub(super) const DYNAMIC: &str = "appearance.backgroundDynamic";
 pub(super) const LOCATION: &str = "appearance.backgroundLocation";
@@ -70,7 +70,7 @@ const SYSTEM_ROOTS: [&str; 2] = ["/System/Library/Desktop Pictures/", "/Library/
 const SUN_EVENTS: [&str; 5] = ["sunrise", "sunset", "dawn", "dusk", "noon"];
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Request {
+pub enum Request {
     Show,
     Set {
         background: String,
@@ -214,14 +214,14 @@ pub(super) fn parse(args: &[String]) -> Result<Request, String> {
 /// What the verbs resolve against: the home folder, the working folder and
 /// the folder of macOS wallpapers (a temporary one in tests).
 #[derive(Debug, Clone)]
-pub(super) struct Env {
+pub struct Env {
     pub home: PathBuf,
     pub cwd: PathBuf,
     pub pictures: PathBuf,
 }
 
 impl Env {
-    pub(super) fn current() -> Env {
+    pub fn current() -> Env {
         Env {
             home: std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default(),
             cwd: std::env::current_dir().unwrap_or_default(),
@@ -256,7 +256,7 @@ impl Env {
 
 /// One settings edit, as `settings.edit` takes it.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Edit {
+pub enum Edit {
     Set(&'static str, Value),
     Reset(&'static str),
     /// Reset only while the file still holds this value.
@@ -277,7 +277,7 @@ impl Edit {
 
 /// A write: its edits and the one line that says what is now set.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Plan {
+pub struct Plan {
     pub mode: &'static str,
     pub edits: Vec<Edit>,
     pub summary: String,
@@ -285,7 +285,7 @@ pub(super) struct Plan {
 
 /// Whether a background may shuffle (`folder:`, `daily`) or must be one picture.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Use {
+pub enum Use {
     Main,
     Fixed,
 }
@@ -294,7 +294,7 @@ pub(super) enum Use {
 /// painting id, a YouTube address (`youtube:`), a path (`file:`, `system:`
 /// under the macOS wallpapers, `folder:` for a folder), an id with its
 /// prefix, a macOS wallpaper name, or a bare YouTube video id.
-pub(super) fn background_id(arg: &str, env: &Env, usage: Use) -> Result<String, String> {
+pub fn background_id(arg: &str, env: &Env, usage: Use) -> Result<String, String> {
     let word = arg.trim();
     let lower = word.to_ascii_lowercase();
     let not_fixed = |what: &str| {
@@ -609,7 +609,7 @@ pub(super) fn find_system_picture(
 }
 
 /// The edits and summary for a write request. `Show` and the listing are not writes.
-pub(super) fn plan(request: &Request, env: &Env) -> Result<Plan, String> {
+pub fn plan(request: &Request, env: &Env) -> Result<Plan, String> {
     Ok(match request {
         Request::Show
         | Request::MacosDynamic { name: None, .. }
@@ -833,7 +833,7 @@ pub(super) fn mode_words(mode: &str) -> &'static str {
 
 /// Every edit checked against this build's schema, so a refusal names the
 /// key and what it takes before anything is written.
-pub(super) fn validate(edits: &[Edit]) -> Result<(), String> {
+pub fn validate(edits: &[Edit]) -> Result<(), String> {
     let schema = Schema::embedded();
     for edit in edits {
         let (key, value) = match edit {
@@ -856,7 +856,7 @@ pub(super) fn validate(edits: &[Edit]) -> Result<(), String> {
 
 
 mod run;
-use run::run;
+pub use run::run;
 #[cfg(test)]
 use run::{from_snapshot, is_conflict};
 
