@@ -113,16 +113,43 @@ pub fn nest(value: Value, path: &[String]) -> Value {
     })
 }
 
+/// Sets `value` at `path` inside `root` in place, creating objects along the
+/// way and replacing any non-object in the way (same semantics as [`with_value`]).
+pub fn set_value_in_place<S: AsRef<str>>(root: &mut Value, value: Value, path: &[S]) {
+    let Some((head, rest)) = path.split_first() else {
+        *root = value;
+        return;
+    };
+    if !root.is_object() {
+        *root = Value::Object(Map::new());
+    }
+    let Some(members) = root.as_object_mut() else {
+        return;
+    };
+    let key = head.as_ref();
+    if rest.is_empty() {
+        if let Some(slot) = members.get_mut(key) {
+            *slot = value;
+        } else {
+            members.insert(key.to_owned(), value);
+        }
+        return;
+    }
+    if let Some(child) = members.get_mut(key) {
+        set_value_in_place(child, value, rest);
+    } else {
+        let mut child = Value::Object(Map::new());
+        set_value_in_place(&mut child, value, rest);
+        members.insert(key.to_owned(), child);
+    }
+}
+
 /// A copy of `root` with `value` at `path`, creating objects along the way;
 /// a non-object in the way is replaced (Swift `JSONValue.setting`).
 pub fn with_value(root: &Value, value: Value, path: &[String]) -> Value {
-    let Some((head, rest)) = path.split_first() else {
-        return value;
-    };
-    let mut members = root.as_object().cloned().unwrap_or_default();
-    let child = members.get(head).cloned().unwrap_or_else(|| Value::Object(Map::new()));
-    members.insert(head.clone(), with_value(&child, value, rest));
-    Value::Object(members)
+    let mut out = root.clone();
+    set_value_in_place(&mut out, value, path);
+    out
 }
 
 /// Whether `value` is an object with no members.
