@@ -215,8 +215,9 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             let top: CGFloat = isFlipped ? -.pi / 2 : .pi / 2
             built.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: min(rect.width, rect.height) / 2,
                          startAngle: top, endAngle: isFlipped ? top + 2 * .pi : top - 2 * .pi, clockwise: !isFlipped)
-            cachedRingPath = (bounds, isFlipped, built)
-            return built
+            let immutable = built.copy() ?? built
+            cachedRingPath = (bounds, isFlipped, immutable)
+            return immutable
         }()
         for ring in [track, arc] {
             if ring.frame != layer.bounds { ring.frame = layer.bounds }

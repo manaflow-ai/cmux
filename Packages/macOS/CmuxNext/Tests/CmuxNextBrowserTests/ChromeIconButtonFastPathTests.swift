@@ -35,11 +35,14 @@ import Testing
         #expect(onFill != restingFill)
         #expect(button.layer?.backgroundColor == onFill.fillColor)
 
-        // Progress ring updates cleanly across progress ticks and hides when cleared.
+        // Progress ring caches an immutable CGPath across progress ticks and hides when cleared.
         button.progress = 0.25
-        button.progress = 0.75
         let shapeLayers = (button.layer?.sublayers ?? []).compactMap { $0 as? CAShapeLayer }
         #expect(shapeLayers.count == 2)
+        let firstPath = try #require(shapeLayers.last?.path)
+        button.progress = 0.75
+        #expect(shapeLayers.last?.path === firstPath)
+        #expect(shapeLayers.first?.path === firstPath)
         #expect(shapeLayers.last?.strokeEnd == 0.75)
         button.progress = nil
         #expect(shapeLayers.allSatisfy(\.isHidden))
