@@ -193,7 +193,7 @@ describe("Wave 77 hidden-tab deferred reveals and measurements", () => {
     expect(label.style.left).toBe("50px");
   });
 
-  test("useTrayToggle skips hidden clicks and cancels pending rAF + releases trayToggled on hide", async () => {
+  test("useTrayToggle skips hidden clicks, pauses rAF on hide without releasing early, and resumes height check on visible return", async () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     root = createRoot(host);
@@ -212,6 +212,11 @@ describe("Wave 77 hidden-tab deferred reveals and measurements", () => {
     };
     globalThis.cancelAnimationFrame = (id) => {
       frames.delete(id);
+    };
+    const flushOneFrame = () => {
+      const pending = [...frames.values()];
+      frames.clear();
+      for (const cb of pending) cb(0);
     };
 
     function Harness() {
@@ -235,15 +240,16 @@ describe("Wave 77 hidden-tab deferred reveals and measurements", () => {
       const tray = host.querySelector<HTMLElement>(".acpmux-running-tray")!;
       const btn = host.querySelector<HTMLButtonElement>("button")!;
       let rectReads = 0;
+      let trayHeight = 32;
       tray.getBoundingClientRect = () => {
         rectReads += 1;
         return {
           top: 0,
-          bottom: 32,
+          bottom: trayHeight,
           left: 0,
           right: 200,
           width: 200,
-          height: 32,
+          height: trayHeight,
           x: 0,
           y: 0,
           toJSON: () => ({}),
@@ -251,14 +257,14 @@ describe("Wave 77 hidden-tab deferred reveals and measurements", () => {
       };
 
       // Hidden click does nothing (no rect read, no trayToggled, no rAF).
-      setHidden(document, true);
+      dispatchVisibility(document, true);
       btn.click();
       expect(rectReads).toBe(0);
       expect(toggledCalls).toEqual([]);
       expect(frames.size).toBe(0);
 
-      // Visible click holds trayToggled(true) and queues rAF; hiding cancels rAF and releases trayToggled(false).
-      setHidden(document, false);
+      // Visible click holds trayToggled(true); hiding cancels rAF WITHOUT releasing early.
+      dispatchVisibility(document, false);
       btn.click();
       expect(rectReads).toBe(1);
       expect(toggledCalls).toEqual([true]);
@@ -266,7 +272,26 @@ describe("Wave 77 hidden-tab deferred reveals and measurements", () => {
 
       dispatchVisibility(document, true);
       expect(frames.size).toBe(0);
-      expect(toggledCalls).toEqual([true, false]);
+      expect(toggledCalls).toEqual([true]);
+
+      // Tray expanded while hidden: returning visible measures new height and keeps trayToggled(true).
+      trayHeight = 96;
+      dispatchVisibility(document, false);
+      expect(frames.size).toBe(1);
+      flushOneFrame();
+      flushOneFrame();
+      expect(toggledCalls).toEqual([true]);
+
+      // Click with unchanged height across hide/show releases trayToggled(false) after visible 2-frame check.
+      btn.click();
+      expect(toggledCalls).toEqual([true, true]);
+      dispatchVisibility(document, true);
+      expect(frames.size).toBe(0);
+      expect(toggledCalls).toEqual([true, true]);
+      dispatchVisibility(document, false);
+      flushOneFrame();
+      flushOneFrame();
+      expect(toggledCalls).toEqual([true, true, false]);
     } finally {
       globalThis.requestAnimationFrame = origRaf;
       globalThis.cancelAnimationFrame = origCancel;
