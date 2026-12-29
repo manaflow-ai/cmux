@@ -1,17 +1,19 @@
 import CmuxNextCompat
-public import CmuxNextDaemon
-import Foundation
+public import CmuxNextPageContract
+public import Foundation
 import os
 
 /// The home daemon's routed `bookmarks.*` ops (cmux-tui spec/page-router.md, owner
 /// `bookmarks.tree`): the Netscape file, the imports, the search and the omnibar rank run there
 /// (cmux-bookmarks-ops), on the tree the daemon stores. The app only sends and decodes.
 public nonisolated struct BookmarkRoutedClient: Sendable {
-    /// The home daemon's connection; nil while it is down.
-    public let connection: DaemonConnection?
+    /// Sends one routed op as UTF-8 JSON params and returns the UTF-8 JSON result bytes.
+    public typealias SendJSON = @Sendable (_ operation: String, _ paramsData: Data, _ idempotencyKey: String?) async throws -> Data
 
-    public init(connection: DaemonConnection?) {
-        self.connection = connection
+    private let sendJSON: SendJSON
+
+    public init(sendJSON: @escaping SendJSON) {
+        self.sendJSON = sendJSON
     }
 
     /// What one browser source's import did.
@@ -21,34 +23,38 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
     }
 
     /// A Netscape file with no bookmark in it.
-    public nonisolated struct FileEmpty: Error {}
+    public nonisolated struct FileEmpty: Error, Sendable {
+        public init() {}
+    }
+
+    /// A routed bookmark reply lacked an expected field.
+    public nonisolated struct MalformedReply: LocalizedError, Sendable {
+        public let reason: String
+        public var errorDescription: String? { reason }
+    }
 
     /// Runs one routed op. Mutations carry a fresh idempotency key.
     func send(_ operation: String, _ params: [String: JSONValue], mutation: Bool = false) async throws -> JSONValue {
-        guard let connection else { throw DaemonError.notConnected }
-        return try await ResourceRelayClient(connection: connection).send(
-            operation: operation, params: params, idempotencyKey: mutation ? UUID().uuidString.lowercased() : nil)
+        let data = try JSONCoders.encode(params)
+        let reply = try await sendJSON(operation, data, mutation ? UUID().uuidString.lowercased() : nil)
+        return try JSONCoders.decode(JSONValue.self, from: reply)
     }
 
     /// `profile`'s tree as a Netscape bookmark file.
     @concurrent public func exportHTML(profile: String) async throws -> String {
         let result = try await send("bookmarks.export", ["browser_profile_id": .string(profile),
                                                          "bar_title": .string(BookmarkStrings.barTitle)])
-        guard let html = result["html"]?.stringValue else { throw DaemonError.connectionClosed(reason: "bookmarks.export answered without html") }
+        guard let html = result["html"]?.stringValue else { throw MalformedReply(reason: "bookmarks.export answered without html") }
         return html
     }
 
     /// A Netscape file into one new `folderTitle` folder at the end of the bar. Throws
     /// ``FileEmpty`` when the file holds no bookmark.
     @concurrent public func importHTML(_ html: String, folderTitle: String, profile: String) async throws {
-        do {
-            _ = try await send("bookmarks.import_html", [
-                "browser_profile_id": .string(profile), "html": .string(html),
-                "folder_title": .string(folderTitle), "bar_title": .string(BookmarkStrings.barTitle),
-            ], mutation: true)
-        } catch let error as DaemonError where Self.ownerCode(error) == "bookmarks.empty" {
-            throw FileEmpty()
-        }
+        _ = try await send("bookmarks.import_html", [
+            "browser_profile_id": .string(profile), "html": .string(html),
+            "folder_title": .string(folderTitle), "bar_title": .string(BookmarkStrings.barTitle),
+        ], mutation: true)
     }
 
     /// One browser source's bookmarks replace its folder on the bar (one folder per source,
@@ -114,9 +120,4 @@ public nonisolated struct BookmarkRoutedClient: Sendable {
         return try JSONCoders.decode([BookmarkNode].self, from: JSONCoders.encode(value))
     }
 
-    /// The routed owner's own code (`details.extra.code`), if the daemon refused with one.
-    static func ownerCode(_ error: DaemonError) -> String? {
-        guard case .command(_, _, _, let details, _) = error else { return nil }
-        return details?["extra"]?["code"]?.stringValue
-    }
 }
