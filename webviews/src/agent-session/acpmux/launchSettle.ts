@@ -130,9 +130,15 @@ export function readSettleBoxes(doc: Document, hostTag: string): Map<string, Set
   const host = drawn && drawn.style.visibility !== "hidden" && drawn.style.opacity !== "0" ? drawn : null;
   if (!host && doc.getElementById("root")?.style.opacity === "0") return boxes;
   const scope: ParentNode = host?.shadowRoot ?? doc;
-  const composer = [...scope.querySelectorAll(".acpmux-composer-box")]
-    .map((element) => element.getBoundingClientRect())
-    .find((rect) => rect.height > 0);
+  const composerNodes = scope.querySelectorAll(".acpmux-composer-box");
+  let composer: DOMRect | undefined;
+  for (let i = 0; i < composerNodes.length; i += 1) {
+    const rect = composerNodes[i]!.getBoundingClientRect();
+    if (rect.height > 0) {
+      composer = rect;
+      break;
+    }
+  }
   if (composer) boxes.set("composer", boxOf(composer));
   const scroller = scope.querySelector<HTMLElement>(".acpmux-scroll");
   const view = scroller?.getBoundingClientRect();

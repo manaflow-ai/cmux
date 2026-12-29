@@ -273,14 +273,28 @@ export function AgentsStep({
   const status = agentsStatus(strings, agents);
   // A harness that runs Particle's inference is left out while its release flag is off (experiments/particleGate.ts).
   const particleOn = useReleaseFlag("particleInferenceRelease");
-  const rows = (agents?.rows ?? []).filter((row) => particleOn || !isParticle(row));
-  const readyFor = (family: string | null) =>
-    family == null ? undefined : readiness?.rows.find((ready) => ready.family === family);
+  let readinessByFamily: Map<string, ProviderReadinessProps["rows"][number]> | undefined;
+  if (readiness && readiness.rows.length > 0) {
+    readinessByFamily = new Map();
+    for (let i = 0; i < readiness.rows.length; i += 1) {
+      const ready = readiness.rows[i]!;
+      if (!readinessByFamily.has(ready.family)) readinessByFamily.set(ready.family, ready);
+    }
+  }
+  const readyFor = (family: string | null) => (family == null ? undefined : readinessByFamily?.get(family));
   // Installed agents on top; below them, under "More agents", the ones cmux can install that are not on this Mac
   // (Leo: "should the thing show other ones like gemini ? to install/connect"). An install moves its row up.
-  const missing = (row: AgentRow) => row.install != null && row.install.state !== "installed";
-  const found = rows.filter((row) => !missing(row));
-  const more = rows.filter(missing);
+  const found: AgentRow[] = [];
+  const more: AgentRow[] = [];
+  const rawRows = agents?.rows;
+  if (rawRows) {
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const row = rawRows[i]!;
+      if (!particleOn && isParticle(row)) continue;
+      if (row.install != null && row.install.state !== "installed") more.push(row);
+      else found.push(row);
+    }
+  }
   const renderRow = (row: AgentRow) => {
     // A row acpmux could not check keeps its own Sign In, not the provider's state.
     const ready = !row.problem && row.install?.state !== "failed" ? readyFor(agentFamily(row.id)) : undefined;

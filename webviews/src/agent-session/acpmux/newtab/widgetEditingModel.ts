@@ -8,17 +8,28 @@ import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterva
 /// `order` with `id` moved `by` places (-1 earlier, 1 later), clamped to the grid.
 export function movedCell(order: readonly string[], id: string, by: number): string[] {
   const from = order.indexOf(id);
-  if (from < 0) return [...order];
-  const next = order.filter((item) => item !== id);
+  if (from < 0) return order.slice();
+  const next: string[] = [];
+  for (let i = 0; i < order.length; i += 1) {
+    const item = order[i]!;
+    if (item !== id) next.push(item);
+  }
   next.splice(Math.max(0, Math.min(order.length - 1, from + by)), 0, id);
   return next;
 }
 
 /// `order` with `id` dropped before `target` (or after it, `after`).
 export function droppedCell(order: readonly string[], id: string, target: string, after: boolean): string[] {
-  if (id === target || !order.includes(id)) return [...order];
-  const next = order.filter((item) => item !== id);
-  next.splice(next.indexOf(target) + (after ? 1 : 0), 0, id);
+  if (id === target || order.indexOf(id) < 0) return order.slice();
+  const next: string[] = [];
+  let targetIndex = -1;
+  for (let i = 0; i < order.length; i += 1) {
+    const item = order[i]!;
+    if (item === id) continue;
+    if (targetIndex < 0 && item === target) targetIndex = next.length;
+    next.push(item);
+  }
+  next.splice(targetIndex + (after ? 1 : 0), 0, id);
   return next;
 }
 

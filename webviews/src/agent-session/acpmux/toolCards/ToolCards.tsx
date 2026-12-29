@@ -37,7 +37,6 @@ function ToolCardRow({
 }) {
   const [value, setValue] = useState("");
   const input = card.state === "ask" ? card.input : undefined;
-  const submit = input ? card.actions.find((action) => action.submitsInput) : undefined;
   // The host takes at most `maxBytes` UTF-8 bytes; `maxLength` counts UTF-16 units, so check bytes here.
   const fits = !input || !utf8ExceedsBytes(value, input.maxBytes);
   const send = (action: string, submitsInput: boolean | undefined) => {
@@ -47,20 +46,32 @@ function ToolCardRow({
     onAnswer(card.id, action, typed);
   };
   const kind = toolCardKind(card.state);
-  const check = card.actions.find((action) => action.check !== undefined);
-  const buttons = card.actions.filter((action) => action !== check);
+  let submit: (typeof card.actions)[number] | undefined;
+  let check: (typeof card.actions)[number] | undefined;
   // A stopped run's Retry leads (the error kind's rule); the rest keep the host's order.
-  const retry = kind === "error" ? buttons.find((action) => action.id === "retry") : undefined;
-  const actions: NoticeAction[] = buttons
-    .filter((action) => action !== retry)
-    .map((action) => ({
+  let retry: (typeof card.actions)[number] | undefined;
+  for (let i = 0; i < card.actions.length; i += 1) {
+    const action = card.actions[i]!;
+    if (input && submit === undefined && action.submitsInput) submit = action;
+    if (check === undefined && action.check !== undefined) {
+      check = action;
+      continue;
+    }
+    if (kind === "error" && retry === undefined && action.id === "retry") retry = action;
+  }
+  const actions: NoticeAction[] = [];
+  for (let i = 0; i < card.actions.length; i += 1) {
+    const action = card.actions[i]!;
+    if (action === check || action === retry) continue;
+    actions.push({
       id: action.id,
       label: action.title,
       hint: action.hint,
       submit: action.submitsInput === true && input !== undefined,
       disabled: action.submitsInput === true && (!input || !value || !fits),
       onSelect: () => send(action.id, action.submitsInput),
-    }));
+    });
+  }
   return (
     <form
       className="acpmux-tool-card"

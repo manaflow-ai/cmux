@@ -94,8 +94,13 @@ export const Walkthrough = memo(function Walkthrough({
   const fold = useAnchoredCollapse({ open, onOpenChange: setOpen });
   const { headerRef } = fold;
   const { steps, passed, error, url } = walkthrough;
-  const done = steps.filter((s) => s.ok).length;
-  const failedAt = steps.find((s) => !s.ok && !s.skipped);
+  let done = 0;
+  let failedAt: (typeof steps)[number] | undefined;
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i]!;
+    if (step.ok) done += 1;
+    else if (failedAt === undefined && !step.skipped) failedAt = step;
+  }
   const head = passed
     ? t("walkthrough.passed", { done, total: steps.length })
     : error

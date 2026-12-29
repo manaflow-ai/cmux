@@ -107,13 +107,15 @@ const FOLDER_MOCK = 4;
 const FOLDER_TEST = 8;
 const FOLDER_DOC = 16;
 
-const FOLDER_BITS: ReadonlyMap<string, number> = new Map<string, number>([
-  ...[...GENERATED_FOLDERS].map((name): [string, number] => [name, FOLDER_GENERATED]),
-  ...[...EVAL_FOLDERS].map((name): [string, number] => [name, FOLDER_EVAL]),
-  ...[...MOCK_FOLDERS].map((name): [string, number] => [name, FOLDER_MOCK]),
-  ...[...TEST_FOLDERS].map((name): [string, number] => [name, FOLDER_TEST]),
-  ...[...DOC_FOLDERS].map((name): [string, number] => [name, FOLDER_DOC]),
-]);
+const FOLDER_BITS: ReadonlyMap<string, number> = (() => {
+  const map = new Map<string, number>();
+  for (const name of GENERATED_FOLDERS) map.set(name, FOLDER_GENERATED);
+  for (const name of EVAL_FOLDERS) map.set(name, FOLDER_EVAL);
+  for (const name of MOCK_FOLDERS) map.set(name, FOLDER_MOCK);
+  for (const name of TEST_FOLDERS) map.set(name, FOLDER_TEST);
+  for (const name of DOC_FOLDERS) map.set(name, FOLDER_DOC);
+  return map;
+})();
 
 // Translation catalogs (`.xcstrings`, `.strings`, `.stringsdict`) are included so 21 locales of
 // one string never swamp the code beside it.
