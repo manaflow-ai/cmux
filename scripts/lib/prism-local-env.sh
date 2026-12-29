@@ -90,11 +90,20 @@ cmux_prism_detect_socket() {
   return 1
 }
 
-# Export PRISM_DAEMON_SOCKET iff unset and a live local prismd socket responds.
+# Export PRISM_DAEMON_SOCKET (and PRISM_ARTIFACT_BIN) iff unset and available.
 # Always returns 0 so sourcing/calling never fails a dev script.
 cmux_prism_export_daemon_socket() {
   if cmux_prism__is_disabled; then
     return 0
+  fi
+  if [[ -z "${PRISM_ARTIFACT_BIN+set}" ]]; then
+    local real_home
+    real_home="$(cmux_prism__real_home)"
+    if [[ -n "$real_home" && -x "$real_home/.local/bin/prism-artifact" ]]; then
+      export PRISM_ARTIFACT_BIN="$real_home/.local/bin/prism-artifact"
+    elif [[ -n "${HOME:-}" && -x "$HOME/.local/bin/prism-artifact" ]]; then
+      export PRISM_ARTIFACT_BIN="$HOME/.local/bin/prism-artifact"
+    fi
   fi
   if [[ -n "${PRISM_DAEMON_SOCKET+set}" ]]; then
     return 0
@@ -301,4 +310,72 @@ PY
   else
     git -C "$repo" worktree add --detach "$dest" "$commit" >/dev/null
   fi
+}
+
+# Incrementally sync an existing checkout at DEST to COMMIT using
+# `prism-bench workspace --git --sync`, refusing dirty tracked edits unless
+# --force is passed and transparently falling back to `git checkout --detach`.
+#
+# Usage:
+#   cmux_prism_git_sync --repo REPO --dest DEST --commit SHA \
+#     [--preserve PATH]... [--force] [--store STORE] [--no-prism]
+cmux_prism_git_sync() {
+  local repo="" dest="" commit="" store="" force="0" no_prism="0"
+  local -a preserves=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --repo) repo="${2:?missing --repo}"; shift 2 ;;
+      --dest) dest="${2:?missing --dest}"; shift 2 ;;
+      --commit) commit="${2:?missing --commit}"; shift 2 ;;
+      --preserve) preserves+=("${2:?missing --preserve}"); shift 2 ;;
+      --force) force="1"; shift ;;
+      --store) store="${2:?missing --store}"; shift 2 ;;
+      --no-prism) no_prism="1"; shift ;;
+      *) echo "cmux_prism_git_sync: unknown option: $1" >&2; return 2 ;;
+    esac
+  done
+
+  if [[ -z "$repo" || -z "$dest" || -z "$commit" ]]; then
+    echo "cmux_prism_git_sync: --repo, --dest, and --commit are required" >&2
+    return 2
+  fi
+  if [[ ! -d "$dest" ]]; then
+    echo "cmux_prism_git_sync: destination does not exist: $dest" >&2
+    return 1
+  fi
+  if [[ "$force" != "1" && -e "$dest/.git" ]]; then
+    if [[ -n "$(git -C "$dest" status --porcelain --untracked-files=no 2>/dev/null || true)" ]]; then
+      echo "cmux_prism_git_sync: refusing to sync dirty checkout $dest without --force" >&2
+      return 1
+    fi
+  fi
+
+  local prism_flag
+  prism_flag="$(printf '%s' "${CMUX_PRISM_CHECKOUT:-1}" | tr '[:upper:]' '[:lower:]')"
+  case "$prism_flag" in
+    0|off|false|no) no_prism="1" ;;
+  esac
+
+  if [[ "$no_prism" != "1" ]] && command -v prism-bench >/dev/null 2>&1; then
+    [[ -n "$store" ]] || store="$(cmux_prism__default_store)"
+    local common_git_dir
+    common_git_dir="$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s' "$repo")"
+    if (
+      cmux_prism_export_daemon_socket
+      export PRISM_STORE="$store"
+      local -a cmd=(prism-bench workspace "$common_git_dir" "$commit" "$dest" --git --sync)
+      local p
+      for p in "${preserves[@]}"; do
+        cmd+=(--preserve "$p")
+      done
+      "${cmd[@]}" >/dev/null 2>&1
+    ); then
+      return 0
+    fi
+  fi
+
+  local -a fb=(git -C "$dest" checkout -q --detach)
+  [[ "$force" == "1" ]] && fb+=(--force)
+  fb+=("$commit")
+  "${fb[@]}"
 }
