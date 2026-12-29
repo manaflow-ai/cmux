@@ -56,7 +56,7 @@ final class WindowKeyFamily {
     }
 
     /// Someone besides the one watcher reads the state: a material view, a follower, or the page key look.
-    private var hasReaders: Bool { views.anyObject() != nil || followers.anyObject() != nil || keepsPageKeyLook }
+    private var hasReaders: Bool { views.anyObject != nil || followers.anyObject != nil || keepsPageKeyLook }
 
     func follow(_ follower: any KeyFamilyFollowing) {
         followers.add(follower)
@@ -110,7 +110,7 @@ final class WindowKeyFamily {
 
     func remove(_ view: WindowMaterialView) {
         views.remove(view)
-        guard views.anyObject() == nil else { return }
+        guard views.anyObject == nil else { return }
         DesignSettings.shared.dimFollowers.remove(self)
         // The last view left: no one reads the state, so no notice should cost a check.
         if onInactiveChange == nil, !hasReaders { observers.removeAll() }
@@ -177,7 +177,7 @@ final class WindowKeyFamily {
             // eases then, so a reversal one pass later does not flash.
             self.forEachView { $0.updateInactiveTint(fades: !settled) }
             self.onInactiveChange?(inactive)
-            if self.followers.anyObject() != nil {
+            if self.followers.anyObject != nil {
                 for follower in self.followers.allObjects { (follower as? any KeyFamilyFollowing)?.keyFamilyChanged(inactive: inactive) }
             }
         }
