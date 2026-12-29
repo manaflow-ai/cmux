@@ -331,7 +331,11 @@ final class SidebarPullRequestCardRow: NSView {
         let space1 = Metrics.space1, space2 = Metrics.space2
         let key = LayoutKey(bounds: bounds, item: item, pillText: pillLabel.stringValue, space1: space1, space2: space2,
                             titleFont: title.font, pillFont: pillLabel.font, placeFont: place.font)
-        if appliedLayoutKey == key { return }
+        if appliedLayoutKey == key {
+            let pillRadius = Metrics.chipCornerRadius(height: pill.frame.height)
+            if pill.layer?.cornerRadius != pillRadius { pill.layer?.cornerRadius = pillRadius }
+            return
+        }
         let inset = space2, gap = space2, cy = bounds.midY
         // Right to left: deletions, additions, place, pill; the title takes what is left.
         var trailing = bounds.width - inset
