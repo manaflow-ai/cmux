@@ -14,13 +14,18 @@ export interface ChiefWorkSnapshot {
 export class ChiefWorkStore {
   private state: ChiefWorkSnapshot = { loading: false, failed: false };
   private readonly listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private generation = 0;
 
   constructor(private readonly client: PageClient | null) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      this.listeners.delete(listener);
+      this.listenersSnapshot = null;
+    };
   };
 
   getSnapshot = () => this.state;
@@ -50,6 +55,11 @@ export class ChiefWorkStore {
 
   private set(state: ChiefWorkSnapshot): void {
     this.state = state;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    if (this.listenersSnapshot === null) {
+      this.listenersSnapshot = Array.from(this.listeners);
+    }
+    const snapshot = this.listenersSnapshot;
+    for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
   }
 }

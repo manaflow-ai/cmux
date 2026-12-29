@@ -27,7 +27,7 @@ let stores = 0;
 export function createRowsStore(initial: readonly AcpmuxRow[] = []): RowsStore {
   let rows = initial;
   const listeners = new Set<() => void>();
-  let listenerSnapshot: readonly (() => void)[] | undefined;
+  let listenersSnapshot: (() => void)[] | null = null;
   const key = `rows:${(stores += 1)}`;
   const snapshot = () => rows;
   const notifyListeners = () => {
@@ -37,8 +37,13 @@ export function createRowsStore(initial: readonly AcpmuxRow[] = []): RowsStore {
       listeners.values().next().value!();
       return;
     }
-    const current = (listenerSnapshot ??= Array.from(listeners));
-    for (let i = 0; i < current.length; i += 1) current[i]!();
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   };
   return {
     get current() {
@@ -48,16 +53,15 @@ export function createRowsStore(initial: readonly AcpmuxRow[] = []): RowsStore {
       // The same array is no news: a subscriber renders only when the rows did change.
       if (next === rows) return;
       rows = next;
-      if (listeners.size === 0) return;
       // Not while the pane's draw is pending: a reader's update then restarted that render
       // (paneSettle.ts).
       whenSettled(key, notifyListeners);
     },
     subscribe(listener) {
       listeners.add(listener);
-      listenerSnapshot = undefined;
+      listenersSnapshot = null;
       return () => {
-        if (listeners.delete(listener)) listenerSnapshot = undefined;
+        if (listeners.delete(listener)) listenersSnapshot = null;
       };
     },
     snapshot,

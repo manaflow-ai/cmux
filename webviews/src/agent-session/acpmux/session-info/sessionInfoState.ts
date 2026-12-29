@@ -134,7 +134,11 @@ const widthOf = (value: unknown) =>
 /// (folded in 3, open again since 4), Context again from 5 (one line since 5, its breakdown a fold).
 const SECTIONS_VERSION = 5;
 const SINCE: Partial<Record<SessionInfoSectionId, number>> = { context: 5, sources: 3, outputs: 4 };
-const DEFAULT_SECTION_IDS = Object.keys(DEFAULT_SECTIONS) as SessionInfoSectionId[];
+const DEFAULT_SECTION_IDS = Object.keys(DEFAULT_SECTIONS) as BuiltInSessionInfoSectionId[];
+
+function compareIndexEntry(a: [string, number], b: [string, number]): number {
+  return b[1] - a[1];
+}
 
 function sectionsOf(value: unknown): SessionInfoSections {
   if (!value || typeof value !== "object") return DEFAULT_SECTIONS;
@@ -143,7 +147,8 @@ function sectionsOf(value: unknown): SessionInfoSections {
   const sections = { ...DEFAULT_SECTIONS };
   for (let i = 0; i < DEFAULT_SECTION_IDS.length; i += 1) {
     const id = DEFAULT_SECTION_IDS[i]!;
-    if (typeof stored[id] === "boolean" && version >= (SINCE[id] ?? 0)) sections[id] = stored[id];
+    const raw = stored[id];
+    if (typeof raw === "boolean" && version >= (SINCE[id] ?? 0)) sections[id] = raw;
   }
   return sections;
 }
@@ -232,7 +237,9 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
     const known = new Set<string>();
     for (let i = 0; i < index.length; i += 1) known.add(index[i]![0]);
     const strays: [string, number][] = [];
-    for (const key of paneKeys()) {
+    const keys = paneKeys();
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i]!;
       const sessionId = key.slice(SESSION_INFO_PANE_PREFIX.length);
       if (known.has(sessionId)) continue;
       const at = (parse(read(key)) as Stored | undefined)?.at;
@@ -253,10 +260,15 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
     const ids = tab ? [tabEntry(sessionId, tab), sessionId] : [sessionId];
     const value = JSON.stringify({ ...next, sections: savedSections(next.sections), at: now });
     for (const id of ids) write(SESSION_INFO_PANE_PREFIX + id, value);
-    const others = adoptStrays(indexOf())
-      .filter(([id]) => !ids.includes(id))
-      .sort((a, b) => b[1] - a[1]);
-    const kept: [string, number][] = ids.map((id) => [id, now]);
+    const allEntries = adoptStrays(indexOf());
+    const others: [string, number][] = [];
+    for (let i = 0; i < allEntries.length; i += 1) {
+      const entry = allEntries[i]!;
+      if (!ids.includes(entry[0])) others.push(entry);
+    }
+    others.sort(compareIndexEntry);
+    const kept: [string, number][] = [];
+    for (let i = 0; i < ids.length; i += 1) kept.push([ids[i]!, now]);
     for (const [id, at] of others) {
       if (kept.length < PANES_KEPT && now - at < PANE_DAYS * 86_400_000) {
         kept.push([id, at]);
@@ -284,6 +296,17 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
   /// stays the same object while nothing changed.
   let peeked: { key: string; raw: string | null; state: State | undefined } | undefined;
   const listeners = new Set<() => void>();
+  let listenersSnapshot: (() => void)[] | null = null;
+  const notifyListeners = () => {
+    if (listeners.size === 0) return;
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
+    }
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
+  };
   const current = (): State => (state ??= defaults());
   /// Chat key `key`'s saved state for this pane: its tab's own, else the chat's (``tabEntry``), with
   /// the raw value it was read from (``shownFor``'s cache). A tab with no entry of its own takes the
@@ -315,7 +338,7 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
     if (persist && pane) save(pane, next);
     const changed = next !== state;
     state = next;
-    if (changed) for (const listener of listeners) listener();
+    if (changed) notifyListeners();
   };
   const store = {
     current,
@@ -339,7 +362,10 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
-      return () => void listeners.delete(listener);
+      listenersSnapshot = null;
+      return () => {
+        if (listeners.delete(listener)) listenersSnapshot = null;
+      };
     },
     /// The pane shows chat `sessionId` (a relaunch, a new chat's first session, another chat in the
     /// pane): it shows that chat's saved state, or starts closed and saves that as the chat's.
@@ -371,7 +397,7 @@ export function createSessionInfoStore(storage: () => Storage | undefined = () =
       const shown = pane;
       pane = undefined;
       if (shown) store.bind(shown);
-      else for (const listener of listeners) listener();
+      else notifyListeners();
     },
     setOpen(open: boolean) {
       if (!pane) unboundChoice = true;
