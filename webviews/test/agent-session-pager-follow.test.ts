@@ -5,7 +5,7 @@
 // that held the list whole asks a reconnect's or a lag's watch with `afterSeq` and reads only the
 // rows changed and gone since, never the whole list again. An older acpmux is read as before.
 import { expect, test } from "bun:test";
-import { SessionPager } from "../src/agent-session/acpmux/sessionPages";
+import { SESSION_LIST_FIELDS, SessionPager } from "../src/agent-session/acpmux/sessionPages";
 
 type Row = { sessionId: string; updatedAt: number; title?: string; peer?: string };
 type Call = { method: string; params: Record<string, unknown> };
@@ -49,7 +49,7 @@ test("a reconnect asks one watch from its cursor and no session pages", async ()
   calls.length = 0;
   const again = await pager.first();
   expect(calls).toEqual([
-    { method: "_acpmux/watch", params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1" } },
+    { method: "_acpmux/watch", params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1", fields: SESSION_LIST_FIELDS } },
   ]);
   // Nothing changed: the held rows, whole, with no page after.
   expect(again?.sessions.map((s) => s.sessionId)).toEqual(["a", "b"]);
@@ -237,8 +237,8 @@ test("a list not yet whole leaves no cursor: the next is read anew", async () =>
   // The connection dropped before the later pages came (no `done`).
   await pager.first();
   expect(calls.map((call) => call.params)).toEqual([
-    { enabled: true, limit: 200 },
-    { enabled: true, limit: 200 },
+    { enabled: true, limit: 200, fields: SESSION_LIST_FIELDS },
+    { enabled: true, limit: 200, fields: SESSION_LIST_FIELDS },
   ]);
 });
 
@@ -249,16 +249,16 @@ test("an older acpmux is asked as before", async () => {
   await listed(old.pager, old.client);
   await old.pager.first();
   expect(old.calls.map((call) => call.params)).toEqual([
-    { enabled: true, limit: 200 },
-    { enabled: true, limit: 200 },
+    { enabled: true, limit: 200, fields: SESSION_LIST_FIELDS },
+    { enabled: true, limit: 200, fields: SESSION_LIST_FIELDS },
   ]);
   // The capability but no positions in its replies (nothing to follow from).
   const bare = scripted([], { sessions: [row("a", 1)] }, { sessions: [row("a", 1)] });
   await listed(bare.pager, bare.client);
   await bare.pager.first();
   expect(bare.calls.map((call) => call.params)).toEqual([
-    { enabled: true, limit: 200 },
-    { enabled: true, limit: 200 },
+    { enabled: true, limit: 200, fields: SESSION_LIST_FIELDS },
+    { enabled: true, limit: 200, fields: SESSION_LIST_FIELDS },
   ]);
   expect(bare.pager.fresh(3)).toBe(true);
 });
@@ -291,7 +291,7 @@ test("a paused watch keeps its cursor and the next read follows from it", async 
   const shown = await pager.first();
   expect(calls).toEqual([
     { method: "_acpmux/watch", params: { enabled: false, limit: 1 } },
-    { method: "_acpmux/watch", params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1" } },
+    { method: "_acpmux/watch", params: { enabled: true, limit: 200, afterSeq: 5, listEpoch: "e1", fields: SESSION_LIST_FIELDS } },
   ]);
   expect(pager.paused).toBe(false);
   expect(shown?.sessions.find((s) => s.sessionId === "b")?.title).toBe("renamed while hidden");

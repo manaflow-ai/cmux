@@ -23,6 +23,10 @@ import type { StatsStore } from "./store";
 import { RANGES, type StatsSummary, type UsagePatterns } from "./types";
 import { intl } from "../../ui/intl";
 
+const RATIO_FORMAT_OPTS: Intl.NumberFormatOptions = { maximumFractionDigits: 2 };
+const MULTIPLE_FORMAT_OPTS: Intl.NumberFormatOptions = { minimumFractionDigits: 1, maximumFractionDigits: 1 };
+const EMPTY_HEAT_CELLS: ReturnType<typeof heatmap> = [];
+
 export function StatsPage({ store, strings }: { store: StatsStore; strings: Strings }) {
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { summary, range } = snapshot;
@@ -73,9 +77,14 @@ function Summary({ summary, strings }: { summary: StatsSummary; strings: Strings
   const duration = (ms: number) => formatDuration(ms, language);
   const empty = summary.turns === 0 && summary.workingMs === 0;
   const attention = attentionRows(summary);
-  const ratio = intl.NumberFormat(language, { maximumFractionDigits: 2 });
+  const ratio = intl.NumberFormat(language, RATIO_FORMAT_OPTS);
   const cells = heatmap(summary.days, summary.until, summary.tzOffsetMinutes, range);
-  const days = cells.filter((cell) => cell.day);
+  let days: typeof cells = EMPTY_HEAT_CELLS;
+  if (range <= 31) {
+    let firstDay = 0;
+    while (firstDay < cells.length && !cells[firstDay]!.day) firstDay += 1;
+    days = firstDay === 0 ? cells : cells.slice(firstDay);
+  }
   const tiles: { key: string; value: string; detail?: string }[] = [
     { key: "stats.tile.agentTime", value: duration(summary.workingMs) },
     { key: "stats.tile.waiting", value: duration(summary.waitingMs) },
@@ -102,7 +111,7 @@ function Summary({ summary, strings }: { summary: StatsSummary; strings: Strings
           <div className="stats-payoff-value">
             {strings.format(
               "stats.payoff.multiple",
-              intl.NumberFormat(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(multiple),
+              intl.NumberFormat(language, MULTIPLE_FORMAT_OPTS).format(multiple),
             )}
           </div>
           <div className="stats-payoff-detail">

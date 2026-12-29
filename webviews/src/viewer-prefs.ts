@@ -33,6 +33,16 @@ export type ViewerPrefs = Partial<Omit<DiffViewerOptions, "collapsed">> & {
 const persistedOptionsKey = "cmux.diffViewer.options";
 // Layout-only key from before options were persisted as one object.
 const legacyLayoutKey = "cmux.diffViewer.layout";
+const BOOLEAN_PREF_KEYS = [
+  "wordWrap",
+  "wordDiffs",
+  "lineNumbers",
+  "showBackgrounds",
+  "expandUnchanged",
+  "groupByKind",
+  "hideWhitespace",
+  "showBulkActions",
+] as const;
 
 export function sanitizeViewerPrefs(raw: unknown): ViewerPrefs {
   if (raw == null || typeof raw !== "object") {
@@ -49,16 +59,8 @@ export function sanitizeViewerPrefs(raw: unknown): ViewerPrefs {
   if (source.colors === "theme" || source.colors === "muted" || source.colors === "standard") {
     prefs.colors = source.colors;
   }
-  for (const key of [
-    "wordWrap",
-    "wordDiffs",
-    "lineNumbers",
-    "showBackgrounds",
-    "expandUnchanged",
-    "groupByKind",
-    "hideWhitespace",
-    "showBulkActions",
-  ] as const) {
+  for (let i = 0; i < BOOLEAN_PREF_KEYS.length; i += 1) {
+    const key = BOOLEAN_PREF_KEYS[i]!;
     if (typeof source[key] === "boolean") {
       prefs[key] = source[key];
     }
