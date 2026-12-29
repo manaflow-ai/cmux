@@ -137,6 +137,14 @@ const SHAPES: Record<MinimapKind, { left: number; width: number; alpha: number }
   tool: { left: 0.06, width: 0.55, alpha: 0.5 },
 };
 const KINDS: readonly MinimapKind[] = ["tool", "reply", "prompt"];
+// Encodes each row's kind index + 1 (0 = none, 1 = tool, 2 = reply, 3 = prompt) in a reusable typed
+// buffer so 120Hz minimap repaints do not allocate a fresh per-row string array on every draw.
+let kindCodes = new Uint8Array(0);
+function minimapKindCode(row: AcpmuxRow): number {
+  if (row.kind === "user") return 3;
+  if (row.kind === "assistant") return row.text && !row.streaming ? 2 : 0;
+  return TOOL_KINDS.has(row.kind) ? 1 : 0;
+}
 
 /// A row's seed for its lines' lengths, from its id: rows inserted or removed before it leave it alone.
 function seedOf(id: string): number {
@@ -173,10 +181,17 @@ export function paintMinimap(
   if (scale <= 0) return 0;
   const { tops, heights } = rowPlaces(layout);
   const count = Math.min(rows.length, tops.length);
-  const kinds = Array.from({ length: count }, (_, index) => minimapKind(rows[index]!));
+  if (count > kindCodes.length) {
+    kindCodes = new Uint8Array(Math.max(count, kindCodes.length * 2));
+  }
+  for (let index = 0; index < count; index += 1) {
+    kindCodes[index] = minimapKindCode(rows[index]!);
+  }
   const pixel = 1 / dpr;
   let drawn = 0;
-  for (const kind of KINDS) {
+  for (let kindIndex = 0; kindIndex < KINDS.length; kindIndex += 1) {
+    const kind = KINDS[kindIndex]!;
+    const expectedCode = kindIndex + 1;
     const shape = SHAPES[kind];
     const left = shape.left * width;
     const full = shape.width * width;
@@ -184,7 +199,7 @@ export function paintMinimap(
     // The last device pixel line this kind drew on: a row starting on it merges into what is there.
     let lastLine = -1;
     for (let index = 0; index < count; index += 1) {
-      if (kinds[index] !== kind) continue;
+      if (kindCodes[index] !== expectedCode) continue;
       const rowHeight = heights[index]! * scale;
       if (rowHeight <= 0) continue;
       const top = (tops[index]! + THREAD_PADDING_TOP) * scale;

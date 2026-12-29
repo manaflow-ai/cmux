@@ -741,8 +741,14 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
             }
           },
           needsBytes: (indices) => {
-            const ids = new Set(indices.filter(owns).map((index) => shown[index]!.id));
-            setPending((chips) => chips.map((chip) => (ids.has(chip.id) ? { ...chip, resolvingPath: false } : chip)));
+            const ids = new Set<string>();
+            for (let i = 0; i < indices.length; i += 1) {
+              const index = indices[i]!;
+              if (owns(index)) ids.add(shown[index]!.id);
+            }
+            if (ids.size > 0) {
+              setPending((chips) => chips.map((chip) => (ids.has(chip.id) ? { ...chip, resolvingPath: false } : chip)));
+            }
             // No path: the bytes become its preview, so its own picture shows meanwhile, as an upload's does (Leo, 2026-11-07: "can't we make this all "appear" a lot faster").
             if (lookup)
               for (const index of indices)
@@ -976,15 +982,52 @@ export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   }, [retryOriginal]);
   /// An image no longer in the strip has nothing to retry: its original's file and failure go. Only for one a commit drew (`everDrawn`): this runs after paint, and an original failing in between belongs to a chip not yet drawn, which is not gone (same race as inlineAttachments.tsx `drawnLoading`).
   useEffect(() => {
-    const left = [...originals.current.keys()].filter(
-      (id) => everDrawn.current.has(id) && !attachments.some((chip) => chip.id === id),
-    );
+    if (originals.current.size === 0) return;
+    let attachedIds: Set<string> | undefined;
+    if (attachments.length > 4) {
+      attachedIds = new Set<string>();
+      for (let i = 0; i < attachments.length; i += 1) attachedIds.add(attachments[i]!.id);
+    }
+    let left: Set<string> | undefined;
+    for (const id of originals.current.keys()) {
+      if (!everDrawn.current.has(id)) continue;
+      let stillAttached = false;
+      if (attachedIds) {
+        stillAttached = attachedIds.has(id);
+      } else {
+        for (let i = 0; i < attachments.length; i += 1) {
+          if (attachments[i]!.id === id) {
+            stillAttached = true;
+            break;
+          }
+        }
+      }
+      if (!stillAttached) {
+        left ??= new Set();
+        left.add(id);
+      }
+    }
+    if (!left) return;
     for (const id of left) {
       originals.current.delete(id);
       originalRetriesRef.current?.end(id);
     }
-    if (left.length)
-      setOriginalFailures((now) => Object.fromEntries(Object.entries(now).filter(([id]) => !left.includes(id))));
+    const gone = left;
+    setOriginalFailures((now) => {
+      let hasGone = false;
+      for (const id in now) {
+        if (Object.hasOwn(now, id) && gone.has(id)) {
+          hasGone = true;
+          break;
+        }
+      }
+      if (!hasGone) return now;
+      const next: Record<string, string> = {};
+      for (const id in now) {
+        if (Object.hasOwn(now, id) && !gone.has(id)) next[id] = now[id]!;
+      }
+      return next;
+    });
   }, [attachments]);
   /// A failed chip retried (uploadRetry.ts): its file is re-read (and re-uploaded if it was) as the same chip, in place; a retry read as a new paste went in at the caret or nowhere (review of #26545). A staged image: its original is re-uploaded.
   const [retry] = useState(() => (id: string) => {
