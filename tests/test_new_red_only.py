@@ -4,6 +4,7 @@
 Each case builds a two-commit repo (HEAD^1 the base, HEAD the change) whose checker prints what the file `out`
 holds and exits red when it holds a line, and runs the wrapper in it.
 """
+import atexit
 import fnmatch
 import os
 import re
@@ -50,8 +51,46 @@ def without_gate_env(env):
             if key not in names and not re.match(r"(?:CI_|CMUX_)?NEW_RED_ONLY_", key)}
 
 
-ENV = {**without_gate_env(os.environ), "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x", "GIT_COMMITTER_NAME": "t",
-       "GIT_COMMITTER_EMAIL": "t@x", "ROUTER_ONLY": "", "CMUX_CI_SHARED_CACHE_DIR": "", "PRISM_DAEMON_SOCKET": ""}
+ENV = git_fixture_env.fixture_env({
+    **without_gate_env(os.environ),
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@x",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@x",
+    "ROUTER_ONLY": "",
+    "CMUX_CI_SHARED_CACHE_DIR": "",
+    "PRISM_DAEMON_SOCKET": "",
+})
+# Keep ENV free of gate-owned variables (checked by GateEnvTest), while disabling
+# base-cache lookup subprocesses in wrapper tests that do not exercise base caching.
+WRAPPER_ENV = {**ENV, "CMUX_NEW_RED_ONLY_BASE_CACHE": "0"}
+
+_TEMPLATE_GIT_DIR = None
+_TEMPLATE_OWNER_PID = None
+
+
+def _template_git_dir() -> Path:
+    global _TEMPLATE_GIT_DIR, _TEMPLATE_OWNER_PID
+    if _TEMPLATE_GIT_DIR is None or not (_TEMPLATE_GIT_DIR / ".git").is_dir():
+        tmp = Path(tempfile.mkdtemp(prefix="nro-git-tpl."))
+        owner_pid = os.getpid()
+        _TEMPLATE_GIT_DIR = tmp
+        _TEMPLATE_OWNER_PID = owner_pid
+
+        def _cleanup(path: Path = tmp, pid: int = owner_pid) -> None:
+            if os.getpid() == pid:
+                shutil.rmtree(path, True)
+
+        atexit.register(_cleanup)
+        subprocess.run(["git", "init", "-q"], cwd=tmp, check=True, capture_output=True, env=ENV)
+        cfg = tmp / ".git" / "config"
+        cfg.write_text(cfg.read_text(encoding="utf-8") + "\n" + git_fixture_env.CONFIG_FILE_OPT_OUT, encoding="utf-8")
+    return _TEMPLATE_GIT_DIR / ".git"
+
+
+def init_repo(cwd: Path) -> None:
+    """Populate a fresh temp git repo from the pre-initialized template (avoids ~40 git-init forks)."""
+    shutil.copytree(_template_git_dir(), cwd / ".git")
 
 
 def git(cwd, *args):
@@ -77,7 +116,7 @@ class WrapperTest(unittest.TestCase):
         d = Path(where) if where else Path(tempfile.mkdtemp(prefix="nro-test."))
         d.mkdir(parents=True, exist_ok=True)
         self.addCleanup(shutil.rmtree, d, True)
-        git(d, "init", "-q")
+        init_repo(d)
         (d / "check.sh").write_text(
             '#!/usr/bin/env bash\nf="$(dirname "$0")/out"\ng="$(dirname "$0")/scripts/ci/finding"\n'
             '[ -s "$f" ] || [ -s "$g" ] || exit 0\nsed "s#@ROOT@#$(pwd)#g" "$f"\n[ ! -f "$g" ] || cat "$g"\nexit 1\n')
@@ -89,7 +128,7 @@ class WrapperTest(unittest.TestCase):
             (d / path).parent.mkdir(parents=True, exist_ok=True)
             (d / path).write_text(text)
         p = subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
-                           text=True, env={**ENV, **(env or {})}, stdin=subprocess.DEVNULL)
+                           text=True, env={**WRAPPER_ENV, **(env or {})}, stdin=subprocess.DEVNULL)
         return p.returncode, p.stdout + p.stderr
 
     def test_runner_lines_judge_a_shell_guard_run_not_its_setup_chatter(self):
@@ -340,7 +379,7 @@ class WrapperTest(unittest.TestCase):
         env = {"GITHUB_ACTIONS": "true", "NEW_RED_ONLY_BASE_CACHE": str(cache)}
         d = Path(tempfile.mkdtemp(prefix="nro-shared."))
         self.addCleanup(shutil.rmtree, d, True)
-        git(d, "init", "-q")
+        init_repo(d)
         (d / "out.txt").write_text("FAIL: test_a (m.C)\n")
         (d / "run.sh").write_text("#!/usr/bin/env bash\ncat out.txt; [ -f scripts/ci/finding ] && cat scripts/ci/finding; exit 1\n")
         git(d, "add", "-A")
@@ -354,7 +393,7 @@ class WrapperTest(unittest.TestCase):
         try:
             for step in ("step-one", "step-two"):
                 p = subprocess.run(["bash", str(WRAPPER), step, "--", "bash", "run.sh"], cwd=d,
-                                   capture_output=True, text=True, env={**ENV, **env}, stdin=subprocess.DEVNULL)
+                                   capture_output=True, text=True, env={**WRAPPER_ENV, **env}, stdin=subprocess.DEVNULL)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertIn("laid the head's cmux-infra overlay (1 file(s)", p.stdout + p.stderr)
             self.assertTrue((cache / f"{base_sha}.tree").is_dir())
@@ -374,7 +413,7 @@ class WrapperTest(unittest.TestCase):
     def test_base_run_receives_head_output_path_and_head_run_clears_inherited_value(self):
         d = Path(tempfile.mkdtemp(prefix="nro-head-out."))
         self.addCleanup(shutil.rmtree, d, True)
-        git(d, "init", "-q")
+        init_repo(d)
         head_marker = d / "head-saw-env.txt"
         base_marker = d / "seen-head-out.txt"
         script = (
@@ -402,7 +441,7 @@ class WrapperTest(unittest.TestCase):
             cwd=d,
             capture_output=True,
             text=True,
-            env={**ENV, "CMUX_NEW_RED_ONLY_HEAD_OUT": "/stale/outer/head.out"}, stdin=subprocess.DEVNULL
+            env={**WRAPPER_ENV, "CMUX_NEW_RED_ONLY_HEAD_OUT": "/stale/outer/head.out"}, stdin=subprocess.DEVNULL
         )
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertTrue(head_marker.is_file(), "head pass must unset inherited CMUX_NEW_RED_ONLY_HEAD_OUT")
@@ -420,7 +459,7 @@ class PythonComparisonRetry(unittest.TestCase):
             tools = root / "tools"
             tools.mkdir()
             (root / "kill-base").touch()
-            git(repo, "init", "-q")
+            init_repo(repo)
             (repo / "check.sh").write_text(
                 'if [[ -n "${CMUX_GUARDS_HEAD_SHA:-}" ]]; then\n'
                 '  echo base >> "$FIXTURE/calls"\n'
@@ -445,7 +484,7 @@ class PythonComparisonRetry(unittest.TestCase):
             argv = ["bash", str(WRAPPER), "python-tests-reading-changes", "--", "bash", "check.sh"]
             paths = tools / "changed-paths.txt"
             paths.write_text("a.yml\n")
-            env = {**ENV, "CI_TOOLS": str(tools), "RUNNER_TEMP": str(root), "FIXTURE": str(root),
+            env = {**WRAPPER_ENV, "CI_TOOLS": str(tools), "RUNNER_TEMP": str(root), "FIXTURE": str(root),
                    "CI_PATHS_FILE": str(paths)}
             first = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True,
                                    start_new_session=True, timeout=15)
@@ -502,7 +541,7 @@ class HeadRecheckAloneTest(unittest.TestCase):
             root = Path(temp)
             repo = root / "repo"
             repo.mkdir()
-            git(repo, "init", "-q")
+            init_repo(repo)
             (repo / "check.sh").write_text(
                 'if [[ -n "${CMUX_NEW_RED_ONLY_RECHECK_PATHS:-}" ]]; then\n'
                 '  echo recheck >> "$FIXTURE/calls"\n'
@@ -523,7 +562,7 @@ class HeadRecheckAloneTest(unittest.TestCase):
             git(repo, "add", "-A")
             git(repo, "commit", "-qm", "base")
             git(repo, "commit", "-q", "--allow-empty", "-m", "head")
-            env = {**ENV, "RUNNER_TEMP": str(root), "FIXTURE": str(root), "ALONE": alone, **(extra_env or {})}
+            env = {**WRAPPER_ENV, "RUNNER_TEMP": str(root), "FIXTURE": str(root), "ALONE": alone, **(extra_env or {})}
             result = subprocess.run(["bash", str(WRAPPER), step, "--", "bash", "check.sh"],
                                     cwd=repo, env=env, capture_output=True, text=True, timeout=30)
             calls = (root / "calls").read_text().split() if (root / "calls").exists() else []
@@ -557,7 +596,7 @@ class BaseRerunBoundTest(unittest.TestCase):
     def repo(self, base_script: str, head_script: str) -> Path:
         d = Path(tempfile.mkdtemp(prefix="nro-bound."))
         self.addCleanup(shutil.rmtree, d, True)
-        git(d, "init", "-q")
+        init_repo(d)
         for text in (base_script, head_script):
             (d / "check.sh").write_text(text)
             git(d, "add", "-A")
@@ -567,7 +606,7 @@ class BaseRerunBoundTest(unittest.TestCase):
     def run_wrapper(self, d: Path, left_s: int, extra_env=None, *, step="chk"):
         import time
         # short knob: left_s is the seconds left the test hands the wrapper to test its own margin check; the wrapper bounds a stub (check.sh), no real call.
-        env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0", **(extra_env or {})}
+        env = {**WRAPPER_ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0", **(extra_env or {})}
         return subprocess.run(["bash", str(WRAPPER), step, "--", "bash", "check.sh"], cwd=d, capture_output=True,
                               text=True, env=env, timeout=60)
 
@@ -644,9 +683,11 @@ class BaseRerunBoundTest(unittest.TestCase):
             spy.write_text(
                 "#!/usr/bin/env bash\n"
                 "if [[ \"$1\" == worktree && \"$2\" == add ]]; then\n"
-                "  printf 'args=%s %s\ncount=%s\nk0=%s\nv0=%s\nk1=%s\nv1=%s\n' "
+                "  printf 'args=%s %s\ncount=%s\nk0=%s\nv0=%s\nk1=%s\nv1=%s\nk2=%s\nv2=%s\nk3=%s\nv3=%s\n' "
                 "\"$1\" \"$2\" \"${GIT_CONFIG_COUNT:-}\" \"${GIT_CONFIG_KEY_0:-}\" \"${GIT_CONFIG_VALUE_0:-}\" "
-                "\"${GIT_CONFIG_KEY_1:-}\" \"${GIT_CONFIG_VALUE_1:-}\" > \"$WORKTREE_ENV_LOG\"\n"
+                "\"${GIT_CONFIG_KEY_1:-}\" \"${GIT_CONFIG_VALUE_1:-}\" "
+                "\"${GIT_CONFIG_KEY_2:-}\" \"${GIT_CONFIG_VALUE_2:-}\" "
+                "\"${GIT_CONFIG_KEY_3:-}\" \"${GIT_CONFIG_VALUE_3:-}\" > \"$WORKTREE_ENV_LOG\"\n"
                 "fi\n"
                 "exec \"$REAL_GIT\" \"$@\"\n",
                 encoding="utf-8",
@@ -668,11 +709,15 @@ class BaseRerunBoundTest(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             recorded = log.read_text(encoding="utf-8")
             self.assertIn("args=worktree add\n", recorded)
-            self.assertIn("count=2\n", recorded)
+            self.assertIn("count=4\n", recorded)
             self.assertIn("k0=gc.auto\n", recorded)
             self.assertIn("v0=0\n", recorded)
             self.assertIn("k1=checkout.workers\n", recorded)
             self.assertIn("v1=0\n", recorded)
+            self.assertIn("k2=gc.auto\n", recorded)
+            self.assertIn("v2=0\n", recorded)
+            self.assertIn("k3=maintenance.auto\n", recorded)
+            self.assertIn("v3=false\n", recorded)
 
     def test_no_time_left_skips_the_base_rerun(self):
         d = self.repo("#!/usr/bin/env bash\necho ran > ran-on-base\nexit 1\n", self.HEAD)
@@ -708,12 +753,12 @@ class BaseRerunBoundTest(unittest.TestCase):
         step = ci_steps.Step(name="chk", job="linux", timeout=30,
                              run=f"cd {shlex.quote(str(d))} && NEW_RED_ONLY_MARGIN_S=12 bash {shlex.quote(str(WRAPPER))} "
                                  "chk -- bash check.sh")
-        result = ci_steps.run_step(step, {**ENV})
+        result = ci_steps.run_step(step, {**WRAPPER_ENV})
         self.assertTrue(result.skipped, result.output)
         self.assertTrue(result.ok)
         self.assertLess(result.seconds, 30, "the base re-run ended inside the step's time")
         # 75 without the marker line is a red, not a skipped step.
-        plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**ENV})
+        plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**WRAPPER_ENV})
         self.assertFalse(plain.ok)
 
 
@@ -721,7 +766,7 @@ class ExcusedMarkerTest(unittest.TestCase):
     def run_case(self, base_out, head_out, *, check_script=None):
         d = Path(tempfile.mkdtemp(prefix="nro-excused."))
         self.addCleanup(shutil.rmtree, d, True)
-        git(d, "init", "-q")
+        init_repo(d)
         script = check_script or (
             '#!/usr/bin/env bash\n'
             'f="$(dirname "$0")/out"\n'
@@ -738,7 +783,7 @@ class ExcusedMarkerTest(unittest.TestCase):
         p = subprocess.run(
             ["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"],
             cwd=d, capture_output=True, text=True,
-            env={**ENV, "CI_NEW_RED_ONLY_EXCUSED_FILE": str(excused_file)},
+            env={**WRAPPER_ENV, "CI_NEW_RED_ONLY_EXCUSED_FILE": str(excused_file)},
             stdin=subprocess.DEVNULL,
         )
         return p.returncode, p.stdout + p.stderr, excused_file
@@ -888,6 +933,8 @@ def _maybe_run_parallel() -> None:
     workers = min(_available_cpus(), 8, len(work))
     if workers <= 1 or len(work) < 4:
         return
+    # Pre-warm the shared template .git directory before fork so all workers copy it without running git init.
+    _template_git_dir()
     started = time.monotonic()
     total_run = 0
     all_failures: list[tuple[str, str]] = []

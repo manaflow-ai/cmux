@@ -1135,30 +1135,37 @@ def tree_is_clean() -> bool:
     return git("status", "--porcelain", "--untracked-files=normal") == ""
 
 
-def write_stamp(head_sha: str, groups: list[str], skipped: list[str], seconds: float) -> Path:
+def write_stamp(
+    head_sha: str,
+    groups: list[str],
+    skipped: list[str],
+    seconds: float,
+    overlay_digest: str = "",
+) -> Path:
     directory = cache_root() / "pass"
     directory.mkdir(parents=True, exist_ok=True)
-    stamp = directory / head_sha
+    suffix = f"-overlay-{overlay_digest[:16]}" if overlay_digest else ""
+    stamp = directory / f"{head_sha}{suffix}"
     # The tree stamp covers a squash of this exact content pushed as another
-    # commit (`git push <cmux remote> <squash>:main`).
+    # commit (`git push <cmux remote> <squash>:main`). When a ci-stable overlay
+    # is active under scripts/ci or tests, bind its cryptographic digest into
+    # both the stamp filenames and payload so an overlaid pass can never be
+    # mistaken for an un-overlaid tree stamp.
     tree = git("rev-parse", f"{head_sha}^{{tree}}")
-    body = (
-        json.dumps(
-            {
-                "sha": head_sha,
-                "tree": tree,
-                "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "seconds": round(seconds, 1),
-                "platform": sys.platform,
-                "groups": groups,
-                "skipped_steps": skipped,
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    payload: dict[str, object] = {
+        "sha": head_sha,
+        "tree": tree,
+        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "seconds": round(seconds, 1),
+        "platform": sys.platform,
+        "groups": groups,
+        "skipped_steps": skipped,
+    }
+    if overlay_digest:
+        payload["overlay_digest"] = overlay_digest
+    body = json.dumps(payload, indent=2) + "\n"
     stamp.write_text(body)
-    (directory / f"tree-{tree}").write_text(body)
+    (directory / f"tree-{tree}{suffix}").write_text(body)
     return stamp
 
 
@@ -1355,7 +1362,10 @@ def main(argv: list[str]) -> int:
                 safe_print(f"  - {step.name}{note}")
         return 0
 
-    clean_at_start = tree_is_clean()
+    # Single clean/overlay probe at start: "" when completely clean, a 64-char
+    # sha256 when only regular files under scripts/ci or tests are overlaid
+    # (RFD 0284 ci-stable), or None on any non-overlay dirty path / symlink.
+    overlay_start = _prism_repo_overlay_digest(ROOT)
     env = dict(os.environ)
     env.setdefault("CI", "true")
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -1396,15 +1406,21 @@ def main(argv: list[str]) -> int:
         deadline.daemon = True
         deadline.start()
     prism_ctx: dict | None = None
-    prism_overlay_start: str | None = None
-    if not args.no_prism_cache:
-        prism_overlay_start = "" if clean_at_start else _prism_repo_overlay_digest(ROOT)
+    prism_overlay_start: str | None = None if args.no_prism_cache else overlay_start
     if prism_overlay_start is not None and not args.no_prism_cache:
         prism_sock = _prism_resolve_socket(env)
         if prism_sock:
-            head_tree = _git_optional("rev-parse", "HEAD^{tree}")
-            base_tree = _git_optional("rev-parse", f"{base_sha}^{{tree}}") if base_sha else ""
-            parent_tree = _git_optional("rev-parse", "HEAD^1^{tree}")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as git_pool:
+                head_tree_fut = git_pool.submit(_git_optional, "rev-parse", "HEAD^{tree}")
+                base_tree_fut = (
+                    git_pool.submit(_git_optional, "rev-parse", f"{base_sha}^{{tree}}")
+                    if base_sha
+                    else None
+                )
+                parent_tree_fut = git_pool.submit(_git_optional, "rev-parse", "HEAD^1^{tree}")
+                head_tree = head_tree_fut.result()
+                base_tree = base_tree_fut.result() if base_tree_fut is not None else ""
+                parent_tree = parent_tree_fut.result()
             cmux_now = env.get("CMUX_NOW_EPOCH", "")
             today_key = {"cmux_now_epoch": cmux_now} if cmux_now else {
                 "utc_date": datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -1498,17 +1514,42 @@ def main(argv: list[str]) -> int:
     if deadline is not None:
         deadline.cancel()
     pool.shutdown()
-    if (
+    seconds = time.monotonic() - started
+    failed = [r for r in results if r.ok is False]
+    skipped = sorted({r.step.name for r in results if r.ok is None})
+    passed = sum(1 for r in results if r.ok)
+    cached_count = sum(1 for r in results if r.cached)
+    want_prism_write = bool(
         prism_ctx is not None
         and prism_ctx["pending_writes"]
         and not STOPPING.is_set()
         and prism_overlay_start is not None
-        and _prism_repo_overlay_digest(ROOT) == prism_overlay_start
-        and _git_optional("rev-parse", "HEAD") == head_sha
-    ):
-        for cache_key, out_text, step_checks in prism_ctx["pending_writes"]:
+    )
+    want_stamp = not (
+        failed
+        or args.no_stamp
+        or args.group
+        or args.step
+        or args.root
+        or args.feat_routes
+        or args.affected is not None
+    )
+    overlay_end: str | None = None
+    end_head = ""
+    if (want_prism_write or want_stamp) and overlay_start is not None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as end_pool:
+            ov_fut = end_pool.submit(_prism_repo_overlay_digest, ROOT)
+            hd_fut = end_pool.submit(_git_optional, "rev-parse", "HEAD")
+            overlay_end = ov_fut.result()
+            end_head = hd_fut.result()
+    if want_prism_write and overlay_end == prism_overlay_start and end_head == head_sha:
+        pending_writes = prism_ctx["pending_writes"]
+        sock_path = prism_ctx["sock"]
+
+        def _put_one(item: tuple[str, str, dict[str, bool]]) -> None:
+            cache_key, out_text, step_checks = item
             _prism_ac_put(
-                prism_ctx["sock"],
+                sock_path,
                 cache_key,
                 {
                     "schema": _PRISM_GUARDS_AC_SCHEMA,
@@ -1517,11 +1558,12 @@ def main(argv: list[str]) -> int:
                     "checks": step_checks,
                 },
             )
-    seconds = time.monotonic() - started
-    failed = [r for r in results if r.ok is False]
-    skipped = sorted({r.step.name for r in results if r.ok is None})
-    passed = sum(1 for r in results if r.ok)
-    cached_count = sum(1 for r in results if r.cached)
+
+        if len(pending_writes) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(pending_writes))) as put_pool:
+                list(put_pool.map(_put_one, pending_writes))
+        else:
+            _put_one(pending_writes[0])
     if args.results:
         write_step_results(Path(args.results), results, ROOT)
     cached_note = f", {cached_count} cached (prismd)" if cached_count else ""
@@ -1531,13 +1573,13 @@ def main(argv: list[str]) -> int:
     if failed:
         safe_print("failed: " + "; ".join(f"{r.unit.label}: {r.step.name}" for r in failed), file=sys.stderr)
         return 1
-    if args.no_stamp or args.group or args.step or args.root or args.feat_routes or args.affected is not None:
+    if not want_stamp:
         return 0
-    if not (clean_at_start and tree_is_clean()) or git("rev-parse", "HEAD") != head_sha:
+    if overlay_start is None or overlay_end != overlay_start or end_head != head_sha:
         safe_print("tree has uncommitted or untracked files (or HEAD moved); no pass stamp written. Commit, then rerun to stamp.")
         return 0
     groups = sorted({u.group or u.job for u in units})
-    safe_print(f"pass stamp: {write_stamp(head_sha, groups, skipped, seconds)}")
+    safe_print(f"pass stamp: {write_stamp(head_sha, groups, skipped, seconds, overlay_digest=overlay_start)}")
     return 0
 
 

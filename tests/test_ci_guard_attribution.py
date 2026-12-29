@@ -20,6 +20,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -946,6 +947,69 @@ class PrismActionCache(unittest.TestCase):
                 self.assertEqual(len(srv.ac_store), 2)
             finally:
                 srv.close()
+
+    def test_write_stamp_clean_and_ci_stable_overlay_bound_and_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            cache_home = root / "xdg-cache"
+            (repo / "scripts" / "ci").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "src").mkdir(parents=True)
+            (repo / "scripts" / "ci" / "g1.py").write_text("print('v1')\n", encoding="utf-8")
+            (repo / "tests" / "t1.py").write_text("print('t1')\n", encoding="utf-8")
+            (repo / "src" / "app.py").write_text("print('app')\n", encoding="utf-8")
+
+            git_env = git_fixture_env.fixture_env()
+            subprocess.run(
+                ["git", "init", "-q", str(repo)],
+                check=True, timeout=10, env=git_env,
+            )
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10, env=git_env)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                check=True, timeout=10, env=git_env,
+            )
+            head_sha = subprocess.check_output(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True, timeout=10, env=git_env
+            ).strip()
+            tree_sha = subprocess.check_output(
+                ["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"], text=True, timeout=10, env=git_env
+            ).strip()
+
+            with mock.patch.object(run_ci_guards, "ROOT", repo), \
+                    mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache_home)}):
+                # 1. Clean tree: writes plain pass/<sha> and pass/tree-<tree> with no overlay_digest.
+                self.assertEqual(run_ci_guards._prism_repo_overlay_digest(repo), "")
+                clean_stamp = run_ci_guards.write_stamp(head_sha, ["ci"], [], 1.2)
+                self.assertEqual(clean_stamp, cache_home / "cmux-guards" / "pass" / head_sha)
+                self.assertTrue((cache_home / "cmux-guards" / "pass" / f"tree-{tree_sha}").is_file())
+                clean_doc = json.loads(clean_stamp.read_text(encoding="utf-8"))
+                self.assertNotIn("overlay_digest", clean_doc)
+
+                # 2. Pure RFD 0284 ci-stable overlay under scripts/ci + tests: binds digest in filename & payload.
+                (repo / "scripts" / "ci" / "g1.py").write_text("print('overlaid')\n", encoding="utf-8")
+                (repo / "tests" / "overlay_new.py").write_text("print('new')\n", encoding="utf-8")
+                ov_digest = run_ci_guards._prism_repo_overlay_digest(repo)
+                self.assertIsNotNone(ov_digest)
+                self.assertEqual(len(ov_digest), 64)
+                ov_stamp = run_ci_guards.write_stamp(head_sha, ["ci"], [], 1.5, overlay_digest=ov_digest)
+                self.assertEqual(ov_stamp.name, f"{head_sha}-overlay-{ov_digest[:16]}")
+                ov_tree_stamp = cache_home / "cmux-guards" / "pass" / f"tree-{tree_sha}-overlay-{ov_digest[:16]}"
+                self.assertTrue(ov_tree_stamp.is_file())
+                ov_doc = json.loads(ov_stamp.read_text(encoding="utf-8"))
+                self.assertEqual(ov_doc["overlay_digest"], ov_digest)
+                self.assertEqual(ov_doc["sha"], head_sha)
+                self.assertEqual(ov_doc["tree"], tree_sha)
+
+                # 3. Symlink under scripts/ci or dirty file outside scripts/ci & tests fails closed (returns None).
+                os.symlink(str(repo / "tests" / "t1.py"), str(repo / "scripts" / "ci" / "sym.py"))
+                self.assertIsNone(run_ci_guards._prism_repo_overlay_digest(repo))
+                (repo / "scripts" / "ci" / "sym.py").unlink()
+                self.assertEqual(run_ci_guards._prism_repo_overlay_digest(repo), ov_digest)
+                (repo / "src" / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+                self.assertIsNone(run_ci_guards._prism_repo_overlay_digest(repo))
+
 
 if __name__ == "__main__":
     unittest.main()
