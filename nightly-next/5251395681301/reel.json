@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "build": "5251395681301",
+  "notes": "notes/5251395681301.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 91082,
+      "title": "perf(ci): add fail-open cross-commit prismd L1 AC to swift-isolation-typecheck.sh",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91071,
+      "title": "perf(macos): zero-alloc CGContext swatch/profile/EnvBox drawing, hoisted pane-shape attrs & ExtensionsMenu layout guards (Wave 75)",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91064,
+      "title": "perf(ci): sync resident_release_helpers, toolchain-r2 & cargo-mem-env from cmux-infra",
+      "author": "quota-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91073,
+      "title": "perf(webviews): optimize 8 pure TypeScript data/store/parser hot paths (Wave 46A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/91073/hv-acd9c6e6dda5-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 91084,
+      "title": "perf(ci): sync parallel HTTP Range r2-cache.sh, r2_parallel_fetch.py & lan_cache_fetch.py from cmux-infra",
+      "author": "cmux-agents-ci-watch-3[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91067,
+      "title": "perf(macos): cache AppFailure, LoadError, PageGone, HomeChiefOnboardingAvatar, HomeRecipientAvatar & SidebarTreeRollUp (PR #35)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91066,
+      "title": "perf(webviews): hibernate parked FileSearch/Review/HarnessStatus/loginWatch timers and cut textCodec/toolPaths/TurnWaterfall allocations (Wave 4O-2)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91043,
+      "title": "perf(swift): decouple 10 module edges in Wave 30 (-1 layer_hard, -183k regular / -215k all transitive Swift LOC)",
+      "author": "quota-goblin-9002[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91070,
+      "title": "perf(cmux-mobile-ffi): zero-alloc mirror mark/origin checks, skip unused view builds, direct install_auth JSON, and panic-ratchet burn-down",
+      "author": "(withheld: shows a personal machine or account name)",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91069,
+      "title": "perf(rust): optimize hot paths in cmux-wallpaper-signature, cmux-braid-session, and cmux-nat-probe (Wave 45A)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91057,
+      "title": "perf(macos): cache hot-path AppKit badges, switches, progress lines, and popups (PR #33)",
+      "author": "quota-goblin-9012[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 90996,
+      "title": "perf(webviews): wave 100 120Hz hot-path allocations in diff-viewer, markdown, and setup-card",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/90996/hv-e60b624f8ab8-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 91068,
+      "title": "perf(webviews): hibernate parked attention/hover/drop/send/theme/keyboard/font timers and cut hot-path allocations (wave 4q)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/91068/hv-f2cbceafeb9e-flow-after.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 91045,
+      "title": "perf(webviews): optimize 8 pure TypeScript data/store/parser hot paths (Wave 44B)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 91033,
+      "title": "perf(macos): reuse UpdatedCardView rim masks & TextKit draw stack, zero-alloc SidebarAvatarView ellipses & WorkspaceStatusView fast path (Wave 71)",
+      "author": "cmux-agents-ci-watch-4[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
