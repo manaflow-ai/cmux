@@ -22,6 +22,7 @@ final class PaletteClickView: NSView {
         didSet { if isHovered != oldValue { needsDisplay = true } }
     }
     private var hoverArea: NSTrackingArea?
+    private var cachedFillPath: (bounds: NSRect, radius: CGFloat, path: NSBezierPath)?
 
     override func mouseDown(with event: NSEvent) {
         onClick?()
@@ -53,14 +54,20 @@ final class PaletteClickView: NSView {
         if window == nil { isHovered = false }
     }
 
+    func fillPath(radius: CGFloat) -> NSBezierPath {
+        if let cached = cachedFillPath, cached.bounds == bounds, cached.radius == radius { return cached.path }
+        let path = NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius)
+        cachedFillPath = (bounds, radius, path)
+        return path
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         if highlightsOnHover {
             guard isHovered else { return }
             performWithTheme {
                 Palette.hoverFill.setFill()
                 // A capsule inside the foot's capsule pill, concentric with it (radius-allow: Yab's foot button).
-                let radius = bounds.height / 2
-                NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+                fillPath(radius: bounds.height / 2).fill()
             }
             return
         }
@@ -68,7 +75,7 @@ final class PaletteClickView: NSView {
         performWithTheme {
             Palette.selectionFill.setFill()
             let radius = fillCornerRadius ?? Metrics.buttonCornerRadius(fitting: bounds.size)
-            NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+            fillPath(radius: radius).fill()
         }
     }
 }
