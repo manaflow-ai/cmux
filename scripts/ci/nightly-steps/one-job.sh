@@ -226,15 +226,19 @@ case "${1:-}" in
     # no record, which the publisher refuses; it does not stop this hand-off.
     bash "$(dirname "$0")/publish-require-computer-use-helper.sh" attest ||
       echo "::warning::the Computer Use helper record was not written; the publisher will refuse this build"
-    if [ "$CEF" = true ]; then cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; fi
+    if [ "$CEF" = true ]; then
+      cp -c -R "$RUNNER_TEMP/cef-runtime" cef-runtime 2>/dev/null || { rm -rf cef-runtime; cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; }
+    fi
     # The packs and their pin only (not the split's stage/), as the language-packs artifact carries.
     if [ "${LANGUAGE_PACKS:-false}" = true ]; then
       mkdir -p language-packs
-      cp "$RUNNER_TEMP"/language-packs/*.tar.zst "$RUNNER_TEMP/language-packs/language-packs.json" language-packs/
+      cp -c "$RUNNER_TEMP"/language-packs/*.tar.zst "$RUNNER_TEMP/language-packs/language-packs.json" language-packs/ 2>/dev/null || \
+        cp "$RUNNER_TEMP"/language-packs/*.tar.zst "$RUNNER_TEMP/language-packs/language-packs.json" language-packs/
       # The tool packs (tool-packs.py, sign-cmux-bundle.sh 4c) sit in its tools/ when the app has them.
       if [ -f "$RUNNER_TEMP/language-packs/tools/tool-packs.json" ]; then
         mkdir -p language-packs/tools
-        cp "$RUNNER_TEMP"/language-packs/tools/*.tar.zst "$RUNNER_TEMP/language-packs/tools/tool-packs.json" language-packs/tools/
+        cp -c "$RUNNER_TEMP"/language-packs/tools/*.tar.zst "$RUNNER_TEMP/language-packs/tools/tool-packs.json" language-packs/tools/ 2>/dev/null || \
+          cp "$RUNNER_TEMP"/language-packs/tools/*.tar.zst "$RUNNER_TEMP/language-packs/tools/tool-packs.json" language-packs/tools/
       fi
     fi
     printf '%s\n' source=own "build=$NIGHTLY_BUILD" "build_sha=$BUILD_SHA" "build_short_sha=${BUILD_SHA:0:7}" \
