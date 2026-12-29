@@ -164,16 +164,46 @@ pub struct ResumeTicket {
     pub dormant_since_unix_ms: Option<u64>,
 }
 
-#[derive(Serialize, Deserialize)]
+const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+
+struct Hex32([u8; 32]);
+
+impl<'de> Deserialize<'de> for Hex32 {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Hex32Visitor;
+        impl serde::de::Visitor<'_> for Hex32Visitor {
+            type Value = Hex32;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a 64-character hex string")
+            }
+
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                unhex32_bytes(v.as_bytes())
+                    .map(Hex32)
+                    .ok_or_else(|| E::custom("invalid 32-byte hex key"))
+            }
+        }
+        deserializer.deserialize_str(Hex32Visitor)
+    }
+}
+
+#[derive(Deserialize)]
 struct WireTicket {
     v: u8,
-    peer_static: String,
+    peer_static: Hex32,
     #[serde(default)]
     caps: Capabilities,
     issued_unix_ms: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     dormant_hold_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     dormant_since_unix_ms: Option<u64>,
 }
 
@@ -181,32 +211,56 @@ impl ResumeTicket {
     /// The ticket as JSON: `{"v":1,"peer_static":"<64 hex>","caps":{"ik":true},"issued_unix_ms":N}`,
     /// plus `dormant_hold_ms` and `dormant_since_unix_ms` when the peer holds a dormant session.
     pub fn encode(&self) -> Vec<u8> {
-        let wire = WireTicket {
-            v: TICKET_VERSION,
-            peer_static: hex(&self.peer_static),
-            caps: self.capabilities,
-            issued_unix_ms: self.issued_unix_ms,
-            dormant_hold_ms: self.dormant_hold_ms,
-            dormant_since_unix_ms: self.dormant_since_unix_ms,
-        };
         // Strings, bools and integers only: serializing it cannot fail.
-        serde_json::to_vec(&wire).unwrap_or_default()
+        // Max encoded ticket is 264 bytes; serialize into a stack buffer first so only one
+        // exact-sized Vec allocation and memcpy occurs.
+        let mut buf = [0_u8; 288];
+        let mut writer = StackWriter::new(&mut buf);
+        writer.put_bytes(b"{\"v\":");
+        writer.put_u64(u64::from(TICKET_VERSION));
+        writer.put_bytes(b",\"peer_static\":\"");
+        writer.put_hex32(&self.peer_static);
+        writer.put_bytes(b"\",\"caps\":{");
+        let mut any_cap = false;
+        if self.capabilities.ik {
+            writer.put_bytes(b"\"ik\":true");
+            any_cap = true;
+        }
+        if self.capabilities.wg_resume {
+            if any_cap {
+                writer.put_byte(b',');
+            }
+            writer.put_bytes(b"\"wg_resume\":true");
+            any_cap = true;
+        }
+        if self.capabilities.early_data {
+            if any_cap {
+                writer.put_byte(b',');
+            }
+            writer.put_bytes(b"\"early_data\":true");
+        }
+        writer.put_bytes(b"},\"issued_unix_ms\":");
+        writer.put_u64(self.issued_unix_ms);
+        if let Some(hold) = self.dormant_hold_ms {
+            writer.put_bytes(b",\"dormant_hold_ms\":");
+            writer.put_u64(hold);
+        }
+        if let Some(since) = self.dormant_since_unix_ms {
+            writer.put_bytes(b",\"dormant_since_unix_ms\":");
+            writer.put_u64(since);
+        }
+        writer.put_byte(b'}');
+        let len = writer.written();
+        buf.get(..len).unwrap_or(&[]).to_vec()
     }
 
     /// A ticket this build can use, or `None` for one it cannot read (garbage, or a newer
     /// version): the client then meets the peer again with XX and writes a fresh one.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let wire: WireTicket = serde_json::from_slice(bytes).ok()?;
-        if wire.v != TICKET_VERSION {
-            return None;
+        if let Some(ticket) = decode_canonical(bytes) {
+            return Some(ticket);
         }
-        Some(Self {
-            peer_static: unhex32(&wire.peer_static)?,
-            capabilities: wire.caps,
-            issued_unix_ms: wire.issued_unix_ms,
-            dormant_hold_ms: wire.dormant_hold_ms,
-            dormant_since_unix_ms: wire.dormant_since_unix_ms,
-        })
+        decode_serde(bytes)
     }
 
     /// Whether the peer still holds the dormant session at `now_unix_ms`, so a WireGuard resume
@@ -224,28 +278,210 @@ impl ResumeTicket {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
-    for byte in bytes {
-        // Writing to a String never fails.
-        let _ = write!(out, "{byte:02x}");
+/// Fast single-pass decoder for the canonical compact JSON emitted by [`ResumeTicket::encode`].
+/// Any non-canonical formatting (whitespace, reordered/extra fields, escapes, other versions)
+/// returns `None` and falls back to [`decode_serde`].
+fn decode_canonical(bytes: &[u8]) -> Option<ResumeTicket> {
+    let rest = bytes.strip_prefix(b"{\"v\":1,\"peer_static\":\"")?;
+    let (hex_bytes, rest) = rest.split_first_chunk::<64>()?;
+    let peer_static = unhex32_array(hex_bytes)?;
+    let mut rest = rest.strip_prefix(b"\",\"caps\":{")?;
+    let mut capabilities = Capabilities::default();
+    let mut need_comma = false;
+    if let Some(after) = rest.strip_prefix(b"\"ik\":true") {
+        capabilities.ik = true;
+        rest = after;
+        need_comma = true;
     }
-    out
-}
-
-fn unhex32(text: &str) -> Option<[u8; 32]> {
-    let text = text.as_bytes();
-    if text.len() != 64 {
+    if need_comma {
+        if let Some(after) = rest.strip_prefix(b",\"wg_resume\":true") {
+            capabilities.wg_resume = true;
+            rest = after;
+        }
+    } else if let Some(after) = rest.strip_prefix(b"\"wg_resume\":true") {
+        capabilities.wg_resume = true;
+        rest = after;
+        need_comma = true;
+    }
+    if need_comma {
+        if let Some(after) = rest.strip_prefix(b",\"early_data\":true") {
+            capabilities.early_data = true;
+            rest = after;
+        }
+    } else if let Some(after) = rest.strip_prefix(b"\"early_data\":true") {
+        capabilities.early_data = true;
+        rest = after;
+    }
+    let rest = rest.strip_prefix(b"},\"issued_unix_ms\":")?;
+    let (issued_unix_ms, mut rest) = parse_json_u64(rest)?;
+    let mut dormant_hold_ms = None;
+    if let Some(after) = rest.strip_prefix(b",\"dormant_hold_ms\":") {
+        let (hold, next) = parse_json_u64(after)?;
+        dormant_hold_ms = Some(hold);
+        rest = next;
+    }
+    let mut dormant_since_unix_ms = None;
+    if let Some(after) = rest.strip_prefix(b",\"dormant_since_unix_ms\":") {
+        let (since, next) = parse_json_u64(after)?;
+        dormant_since_unix_ms = Some(since);
+        rest = next;
+    }
+    if rest != b"}" {
         return None;
     }
-    let digit = |c: u8| (c as char).to_digit(16).and_then(|d| u8::try_from(d).ok());
-    let mut out = [0_u8; 32];
-    for (slot, pair) in out.iter_mut().zip(text.chunks_exact(2)) {
-        let [hi, lo] = pair else { return None };
-        *slot = digit(*hi)? << 4 | digit(*lo)?;
+    Some(ResumeTicket {
+        peer_static,
+        capabilities,
+        issued_unix_ms,
+        dormant_hold_ms,
+        dormant_since_unix_ms,
+    })
+}
+
+fn decode_serde(bytes: &[u8]) -> Option<ResumeTicket> {
+    let wire: WireTicket = serde_json::from_slice(bytes).ok()?;
+    if wire.v != TICKET_VERSION {
+        return None;
     }
-    Some(out)
+    Some(ResumeTicket {
+        peer_static: wire.peer_static.0,
+        capabilities: wire.caps,
+        issued_unix_ms: wire.issued_unix_ms,
+        dormant_hold_ms: wire.dormant_hold_ms,
+        dormant_since_unix_ms: wire.dormant_since_unix_ms,
+    })
+}
+
+fn parse_json_u64(bytes: &[u8]) -> Option<(u64, &[u8])> {
+    let (&first, tail) = bytes.split_first()?;
+    if first == b'0' {
+        if tail.first().is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        return Some((0, tail));
+    }
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let mut value = u64::from(first.saturating_sub(b'0'));
+    let mut rest = tail;
+    while let Some((&b, next)) = rest.split_first() {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        value = value.checked_mul(10)?.checked_add(u64::from(b.saturating_sub(b'0')))?;
+        rest = next;
+    }
+    Some((value, rest))
+}
+
+struct StackWriter<'a> {
+    rest: &'a mut [u8],
+    cap: usize,
+}
+
+impl<'a> StackWriter<'a> {
+    #[inline]
+    fn new(buf: &'a mut [u8]) -> Self {
+        let cap = buf.len();
+        Self { rest: buf, cap }
+    }
+
+    #[inline]
+    fn written(&self) -> usize {
+        self.cap.saturating_sub(self.rest.len())
+    }
+
+    #[inline]
+    fn put_byte(&mut self, b: u8) {
+        let slice = std::mem::take(&mut self.rest);
+        if let Some((slot, tail)) = slice.split_first_mut() {
+            *slot = b;
+            self.rest = tail;
+        }
+    }
+
+    #[inline]
+    fn put_bytes(&mut self, src: &[u8]) {
+        let slice = std::mem::take(&mut self.rest);
+        if let Some((dst, tail)) = slice.split_at_mut_checked(src.len()) {
+            dst.copy_from_slice(src);
+            self.rest = tail;
+        }
+    }
+
+    #[inline]
+    fn put_hex32(&mut self, bytes: &[u8; 32]) {
+        let slice = std::mem::take(&mut self.rest);
+        if let Some((dst, tail)) = slice.split_at_mut_checked(64) {
+            for (pair, &byte) in dst.chunks_exact_mut(2).zip(bytes.iter()) {
+                if let [hi, lo] = pair {
+                    *hi = HEX_LOWER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+                    *lo = HEX_LOWER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0');
+                }
+            }
+            self.rest = tail;
+        }
+    }
+
+    #[inline]
+    fn put_u64(&mut self, mut n: u64) {
+        if n == 0 {
+            self.put_byte(b'0');
+            return;
+        }
+        let mut buf = [0_u8; 20];
+        let mut written = 0_usize;
+        for slot in buf.iter_mut().rev() {
+            if n == 0 {
+                break;
+            }
+            *slot = b'0' | u8::try_from(n % 10).unwrap_or(0);
+            n /= 10;
+            written = written.saturating_add(1);
+        }
+        if let Some(digits) = buf.get(buf.len().saturating_sub(written)..) {
+            self.put_bytes(digits);
+        }
+    }
+}
+
+const HEX_DECODE: [u8; 256] = [
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+];
+
+#[inline]
+fn unhex32_array(bytes: &[u8; 64]) -> Option<[u8; 32]> {
+    let mut out = [0_u8; 32];
+    let mut invalid = 0_u8;
+    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let [hi, lo] = pair else { return None };
+        let h = HEX_DECODE.get(usize::from(*hi)).copied().unwrap_or(0xFF);
+        let l = HEX_DECODE.get(usize::from(*lo)).copied().unwrap_or(0xFF);
+        invalid |= h | l;
+        *slot = (h << 4) | l;
+    }
+    (invalid & 0xF0 == 0).then_some(out)
+}
+
+fn unhex32_bytes(bytes: &[u8]) -> Option<[u8; 32]> {
+    let arr: &[u8; 64] = bytes.try_into().ok()?;
+    unhex32_array(arr)
 }
 
 #[cfg(test)]
@@ -388,5 +624,135 @@ mod tests {
             !ResumeTicket { capabilities: Capabilities::default(), ..ticket }
                 .dormant_resumable(2_001)
         );
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct RefWireTicket {
+        v: u8,
+        peer_static: String,
+        #[serde(default)]
+        caps: Capabilities,
+        issued_unix_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dormant_hold_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dormant_since_unix_ms: Option<u64>,
+    }
+
+    fn ref_encode(t: &ResumeTicket) -> Vec<u8> {
+        use std::fmt::Write as _;
+        let mut peer_static = String::with_capacity(64);
+        for b in t.peer_static {
+            let _ = write!(peer_static, "{b:02x}");
+        }
+        serde_json::to_vec(&RefWireTicket {
+            v: TICKET_VERSION,
+            peer_static,
+            caps: t.capabilities,
+            issued_unix_ms: t.issued_unix_ms,
+            dormant_hold_ms: t.dormant_hold_ms,
+            dormant_since_unix_ms: t.dormant_since_unix_ms,
+        })
+        .unwrap_or_default()
+    }
+
+    fn ref_decode(bytes: &[u8]) -> Option<ResumeTicket> {
+        let wire: RefWireTicket = serde_json::from_slice(bytes).ok()?;
+        if wire.v != TICKET_VERSION {
+            return None;
+        }
+        let raw = wire.peer_static.as_bytes();
+        if raw.len() != 64 {
+            return None;
+        }
+        let mut peer_static = [0_u8; 32];
+        for (slot, pair) in peer_static.iter_mut().zip(raw.chunks_exact(2)) {
+            let hi = (pair[0] as char).to_digit(16)? as u8;
+            let lo = (pair[1] as char).to_digit(16)? as u8;
+            *slot = (hi << 4) | lo;
+        }
+        Some(ResumeTicket {
+            peer_static,
+            capabilities: wire.caps,
+            issued_unix_ms: wire.issued_unix_ms,
+            dormant_hold_ms: wire.dormant_hold_ms,
+            dormant_since_unix_ms: wire.dormant_since_unix_ms,
+        })
+    }
+
+    #[test]
+    fn encode_decode_differential_parity_all_combinations_and_edges() {
+        let mut opt_fnv = 0xcbf2_9ce4_8422_2325_u64;
+        let mut ref_fnv = 0xcbf2_9ce4_8422_2325_u64;
+        let mix = |h: &mut u64, bytes: &[u8]| {
+            for &b in bytes {
+                *h ^= u64::from(b);
+                *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        let timestamps = [0_u64, 1, 9, 10, 123_456_789, u64::MAX];
+        for cap_bits in 0_u8..8 {
+            let caps = Capabilities {
+                ik: cap_bits & 1 != 0,
+                wg_resume: cap_bits & 2 != 0,
+                early_data: cap_bits & 4 != 0,
+            };
+            for (idx, &ts) in timestamps.iter().enumerate() {
+                for hold in [None, Some(0), Some(150_000), Some(u64::MAX)] {
+                    for since in [None, Some(0), Some(2_000), Some(u64::MAX)] {
+                        let mut key = [0_u8; 32];
+                        for (k, slot) in key.iter_mut().enumerate() {
+                            *slot =
+                                ((k as u8).wrapping_mul(17)).wrapping_add(cap_bits ^ (idx as u8));
+                        }
+                        let ticket = ResumeTicket {
+                            peer_static: key,
+                            capabilities: caps,
+                            issued_unix_ms: ts,
+                            dormant_hold_ms: hold,
+                            dormant_since_unix_ms: since,
+                        };
+                        let opt_bytes = ticket.encode();
+                        let ref_bytes = ref_encode(&ticket);
+                        assert_eq!(opt_bytes, ref_bytes);
+                        mix(&mut opt_fnv, &opt_bytes);
+                        mix(&mut ref_fnv, &ref_bytes);
+                        assert_eq!(ResumeTicket::decode(&opt_bytes), Some(ticket.clone()));
+                        assert_eq!(ResumeTicket::decode(&opt_bytes), ref_decode(&opt_bytes));
+                    }
+                }
+            }
+        }
+        assert_eq!(opt_fnv, ref_fnv);
+
+        // Non-canonical JSON inputs: whitespace, reordered keys, uppercase hex, escapes, invalids.
+        let upper = "AB".repeat(32);
+        let escaped = "\\u0061b".to_owned() + &"ab".repeat(31);
+        let cases = [
+            format!(r#" {{ "issued_unix_ms" : 42 , "peer_static" : "{upper}" , "v" : 1 }} "#),
+            format!(
+                r#"{{"v":1,"peer_static":"{escaped}","caps":{{"ik":true}},"issued_unix_ms":7}}"#
+            ),
+            format!(
+                r#"{{"v":1,"peer_static":"{upper}","caps":{{"ik":false,"early_data":true}},"issued_unix_ms":0,"dormant_hold_ms":null}}"#
+            ),
+            format!(r#"{{"v":1,"peer_static":"{upper}","caps":{{}},"issued_unix_ms":01}}"#),
+            format!(
+                r#"{{"v":1,"peer_static":"{upper}","caps":{{}},"issued_unix_ms":999999999999999999999}}"#
+            ),
+            format!(r#"{{"v":1,"peer_static":"{upper}","caps":{{}},"issued_unix_ms":1}}trailing"#),
+            format!(
+                r#"{{"v":1,"peer_static":"{}zz","caps":{{}},"issued_unix_ms":1}}"#,
+                "ab".repeat(31)
+            ),
+            format!(r#"{{"v":0,"peer_static":"{upper}","caps":{{}},"issued_unix_ms":1}}"#),
+        ];
+        for raw in &cases {
+            assert_eq!(
+                ResumeTicket::decode(raw.as_bytes()),
+                ref_decode(raw.as_bytes()),
+                "decode mismatch on {raw}"
+            );
+        }
     }
 }

@@ -74,18 +74,42 @@ export function createSettingsQueryClient(): QueryClient {
   });
 }
 
+const EMPTY_PROBLEMS: ReadonlyArray<{ path: string; message: string }> = Object.freeze([]);
+
 /** A transport read as the page's scope data. */
 export function scopeData({ rows, snapshot }: ScopeRead): ScopeData {
+  const rowMap = new Map<string, ListRow>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    rowMap.set(row.key, row);
+  }
+  const managedMap = new Map<string, ManagedInfo>();
+  const managedRaw = snapshot.managed;
+  if (managedRaw) {
+    for (const key in managedRaw) {
+      if (Object.prototype.hasOwnProperty.call(managedRaw, key)) managedMap.set(key, managedRaw[key]!);
+    }
+  }
+  const rawDiagnostics = snapshot.diagnostics;
+  let problems: ReadonlyArray<{ path: string; message: string }> = EMPTY_PROBLEMS;
+  if (rawDiagnostics && rawDiagnostics.length > 0) {
+    const list: Array<{ path: string; message: string }> = [];
+    for (let i = 0; i < rawDiagnostics.length; i += 1) {
+      const diagnostic = rawDiagnostics[i]!;
+      list.push({
+        path: Array.isArray(diagnostic.path) ? diagnostic.path.join(".") : diagnostic.path,
+        message: diagnostic.message,
+      });
+    }
+    problems = list;
+  }
   return {
     revision: revisionNumber(snapshot.revision),
-    rows: new Map(rows.map((row) => [row.key, row])),
-    managed: new Map(Object.entries(snapshot.managed ?? {})),
-    diagnostics: diagnosticsByKey(snapshot.diagnostics ?? []),
-    notes: notesByKey(snapshot.notes ?? []),
-    problems: (snapshot.diagnostics ?? []).map((diagnostic) => ({
-      path: Array.isArray(diagnostic.path) ? diagnostic.path.join(".") : diagnostic.path,
-      message: diagnostic.message,
-    })),
+    rows: rowMap,
+    managed: managedMap,
+    diagnostics: rawDiagnostics && rawDiagnostics.length > 0 ? diagnosticsByKey(rawDiagnostics) : new Map(),
+    notes: snapshot.notes && snapshot.notes.length > 0 ? notesByKey(snapshot.notes) : new Map(),
+    problems,
     domains: publishedDomains(snapshot),
   };
 }
@@ -138,7 +162,7 @@ export function deepEqual(a: unknown, b: unknown): boolean {
 }
 
 function shareMap<V>(previous: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
-  if (previous.size === 0 && next.size === 0) return previous;
+  if (previous === next || (previous.size === 0 && next.size === 0)) return previous;
   let changed = previous.size !== next.size;
   const out = new Map<string, V>();
   for (const [key, value] of next) {

@@ -3,17 +3,12 @@
 //! worktree's files and never lists them all (`git worktree list`), and
 //! gives what the listing gives.
 
-#![cfg(unix)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use cmux_worktree_care::inventory::{self, FinishedMemo};
-
-// PATH is process-global: one test at a time puts its shim in front.
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -85,7 +80,7 @@ fn listings(trace: &Path) -> usize {
 
 #[test]
 fn rescan_gives_what_the_listing_gives_and_never_lists() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let (root, common, paths) = repository(12);
     let repo = inventory::scan_with_memo(&common, &[], Arc::new(FinishedMemo::memory())).unwrap();
     assert_eq!(repo.worktrees.len(), paths.len());
@@ -120,7 +115,7 @@ fn rescan_gives_what_the_listing_gives_and_never_lists() {
 
 #[test]
 fn rescan_of_a_removed_worktree_still_says_so() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let (_root, common, paths) = repository(3);
     let repo = inventory::scan_with_memo(&common, &[], Arc::new(FinishedMemo::memory())).unwrap();
     let main = common.parent().unwrap();
@@ -139,7 +134,7 @@ fn rescan_of_a_removed_worktree_still_says_so() {
 /// HEAD took 0.05 to 0.12 s.)
 #[test]
 fn rescan_runs_the_same_git_whatever_the_count() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let mut runs = Vec::new();
     for count in [10, 150] {
         let (root, common, _paths) = repository(count);
@@ -175,7 +170,7 @@ fn a_pass_for_one_folder_reads_only_that_folder() {
     use cmux_worktree_care::Store;
     use cmux_worktree_care::pass::{self, Options};
     use cmux_worktree_care::policy::{Pressure, Settings};
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _env = crate::ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
     let mut runs = Vec::new();
     for count in [10, 120] {
         let (root, _common, paths) = repository(count);

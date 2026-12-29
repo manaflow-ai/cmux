@@ -106,16 +106,16 @@ pub fn previous(kept: &[Kept], running: &str) -> Option<usize> {
             (a.kept_at.unwrap_or(f64::NEG_INFINITY), b.kept_at.unwrap_or(f64::NEG_INFINITY));
         if x != y { x > y } else { is_newer(&a.build, &b.build) }
     };
-    let mut best: Option<usize> = None;
+    let mut best: Option<(usize, &Kept)> = None;
     for (i, k) in kept.iter().enumerate() {
         if !is_newer(running, &k.build) {
             continue;
         }
-        if best.is_none_or(|b| before(k, &kept[b])) {
-            best = Some(i);
+        if best.is_none_or(|(_, b)| before(k, b)) {
+            best = Some((i, k));
         }
     }
-    best
+    best.map(|(i, _)| i)
 }
 
 /// Picks the rollback target or refuses.
@@ -144,7 +144,9 @@ pub fn decide(
             _ => Refusal::NothingKept,
         });
     };
-    let target = &kept[index];
+    let Some(target) = kept.get(index) else {
+        return Err(Refusal::NothingKept);
+    };
     if team_id.is_none() || target.team_id.as_deref() != team_id {
         return Err(Refusal::Signature { index });
     }

@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation; public import CmuxNextWakeups
 
 /// The deleted profiles whose engine data is being removed now (SW-08, #30757). An in-flight

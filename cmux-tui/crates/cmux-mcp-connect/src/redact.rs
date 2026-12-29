@@ -18,27 +18,46 @@ const PREFIXES: [[u8; 2]; 8] = [
     clippy::indexing_slicing,
     reason = "compile-time const table construction over fixed-size ASCII prefix arrays"
 )]
-const fn build_prefix_table(pos: usize) -> [u8; 128] {
-    let mut table = [0u8; 128];
+const fn build_prefix_table(pos: usize) -> [u8; 256] {
+    let mut table = [0u8; 256];
     let mut idx = 0usize;
     while idx < PREFIXES.len() {
         let b = PREFIXES[idx][pos];
         let bit = 1u8 << idx;
         table[b as usize] |= bit;
         if b >= b'a' && b <= b'z' {
-            table[(b - 32) as usize] |= bit;
+            table[b.saturating_sub(32) as usize] |= bit;
         }
-        idx += 1;
+        idx = idx.saturating_add(1);
     }
     table
 }
 
-const B0_MASK: [u8; 128] = build_prefix_table(0);
-const B1_MASK: [u8; 128] = build_prefix_table(1);
+#[allow(
+    clippy::indexing_slicing,
+    reason = "compile-time const 256-byte LUT construction for secret byte classification"
+)]
+const fn build_secret_byte_table() -> [bool; 256] {
+    let mut table = [false; 256];
+    let mut byte = 0u8;
+    loop {
+        table[byte as usize] = byte.is_ascii_alphanumeric()
+            || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=' | b'%');
+        if byte == u8::MAX {
+            break;
+        }
+        byte = byte.saturating_add(1);
+    }
+    table
+}
+
+const B0_MASK: [u8; 256] = build_prefix_table(0);
+const B1_MASK: [u8; 256] = build_prefix_table(1);
+const SECRET_BYTE: [bool; 256] = build_secret_byte_table();
 
 #[inline]
 fn is_secret_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=' | b'%')
+    SECRET_BYTE.get(usize::from(b)).copied().unwrap_or(false)
 }
 
 #[inline]
@@ -48,7 +67,7 @@ fn is_ident_byte(b: u8) -> bool {
 
 #[inline]
 fn match_key_sep(bytes: &[u8], i: usize, key: &[u8]) -> Option<usize> {
-    let after_key = i + key.len();
+    let after_key = i.saturating_add(key.len());
     let head = bytes.get(i..after_key)?;
     if !head.eq_ignore_ascii_case(key) {
         return None;
@@ -60,24 +79,25 @@ fn match_key_sep(bytes: &[u8], i: usize, key: &[u8]) -> Option<usize> {
         match b {
             b':' | b'=' => {
                 has_delim = true;
-                sep += 1;
+                sep = sep.saturating_add(1);
             }
-            b'"' | b'\'' | b' ' => sep += 1,
+            b'"' | b'\'' | b' ' => sep = sep.saturating_add(1),
             _ => break,
         }
     }
-    has_delim.then_some(after_key + sep)
+    has_delim.then_some(after_key.saturating_add(sep))
 }
 
 #[inline]
 fn check_candidate(bytes: &[u8], i: usize, mask: u8) -> Option<usize> {
     if mask == 1 {
+        let after_bearer = i.saturating_add(7);
         return bytes
-            .get(i..i + 7)
+            .get(i..after_bearer)
             .is_some_and(|s| s.eq_ignore_ascii_case(b"bearer "))
-            .then_some(i + 7);
+            .then_some(after_bearer);
     }
-    if i > 0 && bytes.get(i - 1).is_some_and(|&p| is_ident_byte(p)) {
+    if i.checked_sub(1).and_then(|prev| bytes.get(prev)).is_some_and(|&p| is_ident_byte(p)) {
         return None;
     }
     match mask {
@@ -104,7 +124,7 @@ pub fn redact(text: &str) -> String {
     let mut copied = 0usize;
     let mut i = 0usize;
 
-    while let (Some(&b0), Some(&b1)) = (bytes.get(i), bytes.get(i + 1)) {
+    while let (Some(&b0), Some(&b1)) = (bytes.get(i), bytes.get(i.saturating_add(1))) {
         let mask = B0_MASK.get(usize::from(b0)).copied().unwrap_or(0)
             & B1_MASK.get(usize::from(b1)).copied().unwrap_or(0);
         if mask != 0
@@ -112,7 +132,7 @@ pub fn redact(text: &str) -> String {
         {
             let mut end = start;
             while bytes.get(end).is_some_and(|&c| is_secret_byte(c)) {
-                end += 1;
+                end = end.saturating_add(1);
             }
             if end > start {
                 let buf = out.get_or_insert_with(|| String::with_capacity(text.len()));
@@ -125,7 +145,7 @@ pub fn redact(text: &str) -> String {
             i = end;
             continue;
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
 
     match out {

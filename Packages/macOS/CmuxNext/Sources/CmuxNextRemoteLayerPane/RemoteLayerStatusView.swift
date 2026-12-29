@@ -29,7 +29,8 @@ final class RemoteLayerStatusView: NSView {
     let previewStrip = NSStackView()
     let previewLabel = NSTextField(wrappingLabelWithString: "")
     let previewUse = NSButton(title: "", target: nil, action: nil)
-    private let previewIcon = NSImageView(image: NSImage(systemSymbolName: "eye", accessibilityDescription: nil) ?? NSImage())
+    private static let previewEyeImage: NSImage = NSImage(systemSymbolName: "eye", accessibilityDescription: nil) ?? NSImage()
+    private let previewIcon = NSImageView(image: RemoteLayerStatusView.previewEyeImage)
     private var dims = false
     private var primaryAction: (() -> Void)?
     private(set) var shownState = "running"
@@ -142,13 +143,38 @@ final class RemoteLayerStatusView: NSView {
         !card.isHidden || (!previewStrip.isHidden && previewStrip.frame.contains(point))
     }
 
+    struct PreviewRoomKey: Equatable {
+        let width: CGFloat
+        let spacing: CGFloat
+        let insetLeft: CGFloat
+        let insetRight: CGFloat
+        let buttonTitle: String
+        let scale: CGFloat
+    }
+
+    private(set) var cachedPreviewRoomKey: PreviewRoomKey?
+    private var hasShownPreview = false
+
     /// The notice wraps at the room the strip leaves it beside the button.
     override func layout() {
-        let insets = previewStrip.edgeInsets
-        let room = max(0, bounds.width - insets.left - insets.right - 2 * previewStrip.spacing - previewIcon.intrinsicContentSize.width - previewUse.intrinsicContentSize.width)
-        if previewLabel.preferredMaxLayoutWidth != room {
-            previewLabel.preferredMaxLayoutWidth = room
-            previewLabel.invalidateIntrinsicContentSize()
+        if !previewStrip.isHidden {
+            let insets = previewStrip.edgeInsets
+            let key = PreviewRoomKey(
+                width: bounds.width,
+                spacing: previewStrip.spacing,
+                insetLeft: insets.left,
+                insetRight: insets.right,
+                buttonTitle: previewUse.title,
+                scale: window?.backingScaleFactor ?? 2
+            )
+            if cachedPreviewRoomKey != key {
+                cachedPreviewRoomKey = key
+                let room = max(0, bounds.width - insets.left - insets.right - 2 * previewStrip.spacing - previewIcon.intrinsicContentSize.width - previewUse.intrinsicContentSize.width)
+                if previewLabel.preferredMaxLayoutWidth != room {
+                    previewLabel.preferredMaxLayoutWidth = room
+                    previewLabel.invalidateIntrinsicContentSize()
+                }
+            }
         }
         super.layout()
     }
@@ -157,12 +183,17 @@ final class RemoteLayerStatusView: NSView {
     /// the notice says before the person's Use This Build that cmux will go on asking at each start. The button is
     /// named with what it acts on: read aloud alone, "Use This Build" says nothing of which build or what it gives.
     func showPreview(_ shown: Bool, notSealed: Bool = false) {
-        previewStrip.isHidden = !shown
+        let nextNotSealed = shown && notSealed
+        if hasShownPreview, shownPreview == shown, shownPreviewNotSealed == nextNotSealed { return }
+        hasShownPreview = true
+        if previewStrip.isHidden != !shown { previewStrip.isHidden = !shown }
         shownPreview = shown
-        shownPreviewNotSealed = shown && notSealed
-        previewLabel.stringValue = notSealed ? RemoteLayerStrings.previewNoticeNotSealed : RemoteLayerStrings.previewNotice
+        shownPreviewNotSealed = nextNotSealed
+        let nextNotice = notSealed ? RemoteLayerStrings.previewNoticeNotSealed : RemoteLayerStrings.previewNotice
+        if previewLabel.stringValue != nextNotice { previewLabel.stringValue = nextNotice }
         previewUse.setAccessibilityLabel(previewUse.title)
-        previewUse.setAccessibilityHelp(previewLabel.stringValue)
+        previewUse.setAccessibilityHelp(nextNotice)
+        cachedPreviewRoomKey = nil
         needsLayout = true
     }
 
@@ -280,14 +311,16 @@ final class RemoteLayerStatusView: NSView {
 
     /// The commands a status names, which every language keeps as written (the strings' comments say so).
     static let commands = ["codesign --sign -", "codesign --options runtime"]
+    private static let unbreakableCommands: [(raw: String, whole: String)] = commands.map { command in
+        (command, command.replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "-\u{2060}"))
+    }
 
     /// `text` with each command it names drawn as one unbreakable word: a line breaks before or after the command,
     /// never at its spaces or hyphens ("codesign --" / "sign -" read as two other commands). What is read aloud
     /// stays the plain text.
     static func keepingCommandsWhole(_ text: String) -> String {
-        commands.reduce(text) { text, command in
-            let whole = command.replacingOccurrences(of: " ", with: "\u{00A0}").replacingOccurrences(of: "-", with: "-\u{2060}")
-            return text.replacingOccurrences(of: command, with: whole)
+        unbreakableCommands.reduce(text) { text, pair in
+            text.replacingOccurrences(of: pair.raw, with: pair.whole)
         }
     }
 

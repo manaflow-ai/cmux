@@ -215,6 +215,7 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
   private readonly settled = new Set<string>();
   private errorList: IntentError[] = [];
   private readonly listeners = new Set<() => void>();
+  private listenerSnapshot: readonly (() => void)[] | undefined;
   private readonly traceRing: (IntentTrace | undefined)[] = [];
   private traceHead = 0;
   private traceCount = 0;
@@ -233,8 +234,10 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
     this.prefix = options.opidPrefix ?? randomPrefix();
     if (!isOpid(`${this.prefix}-1`)) throw new Error(`invalid opid prefix ${this.prefix}`);
     if (!options.echoesOpids) {
-      for (const [name, kind] of Object.entries(options.kinds as KindMap<S>)) {
-        if (kind.confirm === "event") {
+      const kinds = options.kinds as KindMap<S>;
+      for (const name in kinds) {
+        if (!Object.hasOwn(kinds, name)) continue;
+        if (kinds[name]!.confirm === "event") {
           throw new Error(`intent kind ${name} confirms by event, but its sender does not echo opids`);
         }
       }
@@ -317,7 +320,10 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+    this.listenerSnapshot = undefined;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenerSnapshot = undefined;
+    };
   };
 
   /** The last trace entries (oldest first). */
@@ -491,6 +497,7 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
       this.retire(record, { status: "superseded" });
     }
     this.listeners.clear();
+    this.listenerSnapshot = undefined;
   }
 
   // Internals.
@@ -645,11 +652,12 @@ export class IntentStore<S, K extends KindMap<S> = KindMap<S>> {
   private changed(stateChanged: boolean): void {
     if (stateChanged) this.dirty = true;
     this.meta = null;
-    if (this.listeners.size === 1) {
-      const only = this.listeners.values().next().value!;
-      only();
-    } else if (this.listeners.size > 1) {
-      for (const listener of Array.from(this.listeners)) listener();
+    const size = this.listeners.size;
+    if (size === 1) {
+      this.listeners.values().next().value!();
+    } else if (size > 1) {
+      const snapshot = (this.listenerSnapshot ??= Array.from(this.listeners));
+      for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
     }
   }
 

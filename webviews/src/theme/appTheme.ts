@@ -370,7 +370,10 @@ function derive(colors: TerminalColors, accent: AppAccent, tint: number): AppThe
   tokens.warning = fit(colorful(palette, 3, 11), on(STATUS_SURFACES, TEXT_MINIMUM), away);
   tokens.success = fit(colorful(palette, 2, 10), on(STATUS_SURFACES, TEXT_MINIMUM), away);
 
-  const hex = Object.fromEntries(Object.entries(tokens).map(([name, color]) => [name, toHex(color)]));
+  const hex: Record<string, string> = {};
+  for (const name in tokens) {
+    if (Object.hasOwn(tokens, name)) hex[name] = toHex(tokens[name as AppTokenName]!);
+  }
   return { isDark, tokens: hex as Record<AppTokenName, string> };
 }
 
@@ -384,12 +387,14 @@ export function contrastReport(theme: AppTheme): ContrastResult[] {
   });
 }
 
+const APP_THEME_TOKEN_NAMES = Object.keys(APP_THEME_TOKENS) as AppTokenName[];
+
 /** The tokens as CSS custom properties (`--cmux-app-*`), for a page or a preview element. */
 export function appThemeVariables(theme: AppTheme): Record<string, string> {
-  return Object.fromEntries(
-    (Object.keys(APP_THEME_TOKENS) as AppTokenName[]).map((name) => [
-      APP_THEME_TOKENS[name].variable,
-      theme.tokens[name],
-    ]),
-  );
+  const out: Record<string, string> = {};
+  for (let i = 0; i < APP_THEME_TOKEN_NAMES.length; i += 1) {
+    const name = APP_THEME_TOKEN_NAMES[i]!;
+    out[APP_THEME_TOKENS[name].variable] = theme.tokens[name];
+  }
+  return out;
 }

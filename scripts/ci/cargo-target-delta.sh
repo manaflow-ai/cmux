@@ -62,24 +62,38 @@ if [[ "$triple" != host ]]; then
   export CMUX_TESTBOX_CPUINFO="$cpuinfo"
 fi
 
-# Hard links where TARGET and the other tree share a filesystem (both under the workspace), else copies.
+# Hard links where TARGET and the other tree share a filesystem (both under the workspace),
+# APFS clonefile on macOS, else copies.
 copy_tree() { # <from> <to>: every entry, mtimes kept
-  cp -a --link --remove-destination "$1/." "$2/" 2>/dev/null || cp -a --remove-destination "$1/." "$2/"
+  cp -a --link --remove-destination "$1/." "$2/" 2>/dev/null \
+    || cp -c -a "$1/." "$2/" 2>/dev/null \
+    || cp -a --remove-destination "$1/." "$2/"
 }
 
 apply() {
   mkdir -p "$target" "$(dirname "$stamp")"
   : > "$list"
   if [[ -d "$overlay" && ! -L "$overlay" && -f "$overlay/$manifest_name" && ! -L "$overlay/$manifest_name" ]]; then
-    (cd "$overlay" && find . \( -type f -o -type l \) ! -name "$manifest_name" ! -name "$source_name" -printf '%P\n') > "$list"
+    # Overlap listing $overlay (read-only -> $list) with hardlinking $overlay into $target.
+    local find_pid="" find_rc=0 rm_pid="" mtimes_rc=0
+    (cd "$overlay" && find . \( -type f -o -type l \) ! -name "$manifest_name" ! -name "$source_name" -printf '%P\n') > "$list" &
+    find_pid=$!
     copy_tree "$overlay" "$target"
+    wait "$find_pid" || find_rc=$?
+    (( find_rc == 0 )) || return "$find_rc"
     echo "cargo delta: hit, $(wc -l < "$list") files built from $(head -c 40 "$overlay/$source_name" 2>/dev/null | tr -cd '0-9a-f')"
-    python3 -I "$mtimes" restore "$repo" "$target/$manifest_name"
+    # Overlap deleting the 77k-file $overlay scratch tree with restoring repo source mtimes
+    # from $target/$manifest_name (preserves exact CPU-mismatch drop semantics on $target).
+    rm -rf -- "$overlay" &
+    rm_pid=$!
+    python3 -I "$mtimes" restore "$repo" "$target/$manifest_name" || mtimes_rc=$?
+    wait "$rm_pid" || true
+    (( mtimes_rc == 0 )) || return "$mtimes_rc"
   else
     echo "cargo delta: miss (no delta restored); the workspace crates build cold"
+    [[ -z "$overlay" || ! -d "$overlay" ]] || rm -rf -- "$overlay"
   fi
   rm -f -- "$target/$manifest_name" "$target/$source_name"
-  [[ -z "$overlay" || ! -d "$overlay" ]] || rm -rf -- "$overlay"
   # Last: whatever the build writes from here on is newer than STAMP.
   touch "$stamp"
 }
@@ -147,7 +161,13 @@ pack() {
   fi
   rm -rf -- "$out"
   mkdir -p "$out"
-  local files="$out.files"
+  local files="$out.files" mtimes_pid="" rev_pid="" mtimes_rc=0
+  # Overlap recording repo source mtimes & HEAD SHA with scanning/hardlinking $target into $out:
+  # $files explicitly excludes $manifest_name and $source_name so there is zero path overlap.
+  python3 -I "$mtimes" record "$repo" "$out/$manifest_name" &
+  mtimes_pid=$!
+  (git -C "$repo" rev-parse HEAD > "$out/$source_name" 2>/dev/null || true) &
+  rev_pid=$!
   {
     # rustc's incremental cache hard-links every codegen unit it reuses into a new session directory
     # (target/<triple>/release/incremental/<crate>/s-*), keeping the old mtime: -cnewer (the link
@@ -163,9 +183,17 @@ pack() {
     (cd "$target" && tr '\n' '\0' < "$files" | xargs -0 -r cp -a --parents --link -t "$out" 2>/dev/null) \
       || (cd "$target" && tr '\n' '\0' < "$files" | xargs -0 -r cp -a --parents --remove-destination -t "$out")
   fi
-  python3 -I "$mtimes" record "$repo" "$out/$manifest_name"
-  git -C "$repo" rev-parse HEAD > "$out/$source_name" 2>/dev/null || true
-  echo "cargo delta: packed $(wc -l < "$files") files, $(du -sxh "$out" | cut -f1) (target $(du -sxh "$target/" | cut -f1))"
+  wait "$mtimes_pid" || mtimes_rc=$?
+  wait "$rev_pid" || true
+  (( mtimes_rc == 0 )) || { rm -f -- "$files"; return "$mtimes_rc"; }
+  local du_out="" du_target="" du1="$out.du1" du2="$out.du2"
+  (du -sxh "$out" | cut -f1 > "$du1") &
+  (du -sxh "$target/" | cut -f1 > "$du2") &
+  wait
+  du_out="$(cat "$du1" 2>/dev/null || true)"
+  du_target="$(cat "$du2" 2>/dev/null || true)"
+  rm -f -- "$du1" "$du2"
+  echo "cargo delta: packed $(wc -l < "$files") files, $du_out (target $du_target)"
   rm -f -- "$files"
 }
 

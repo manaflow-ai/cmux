@@ -15,7 +15,7 @@ final class DensityOverlayView: NSView {
 
     private let reference = ThemedPopUpButton(frame: .zero, pullsDown: true)
     private let modePicker = NSSegmentedControl()
-    private let live = NSButton(checkboxWithTitle: DensityOverlayStrings.live, target: nil, action: nil)
+    let live = NSButton(checkboxWithTitle: DensityOverlayStrings.live, target: nil, action: nil)
     private var buttons: [DensityOverlayButton] = []
     private let opacity = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
     private let zoom = NSSlider(value: 2, minValue: 1, maxValue: 8, target: nil, action: nil)
@@ -34,10 +34,9 @@ final class DensityOverlayView: NSView {
     private var toolbarInsets: [NSLayoutConstraint] = []
     private var statusInsets: [NSLayoutConstraint] = []
     private var separatorHeights: [NSLayoutConstraint] = []
-    private struct ChromeStyleKey: Equatable { let tokens: ThemeTokens; let drawsLines: Bool; let density: DensityTokens; let font: NSFont; let liveTitle: String }
+    private struct ChromeStyleKey: Equatable { let tokens: ThemeTokens; let drawsLines: Bool; let font: NSFont; let liveTitle: String; let titlebar, divider, space1, space2, space3, space5: CGFloat }
     private var builtMenu: (references: [URL], title: String)?
     private var chromeStyleKey: ChromeStyleKey?
-    private(set) var chromeApplyCount = 0
     private var appeared = false
     // task-owner: the view's `following` and `chrome`, started when it joins a window and cancelled when it leaves.
     private var following: Task<Void, Never>?
@@ -266,12 +265,12 @@ final class DensityOverlayView: NSView {
     func render() {
         let tokens = SettingsTheme.shared.tokens
         let space1 = Metrics.space1, space2 = Metrics.space2, space3 = Metrics.space3, space5 = Metrics.space5
+        let titlebar = Metrics.titlebarHeight, divider = Metrics.dividerThickness
         let bodyFont = Typography.body, liveTitle = DensityOverlayStrings.live
-        let styleKey = ChromeStyleKey(tokens: tokens, drawsLines: Borders.drawsLines, density: Metrics.tokens, font: bodyFont, liveTitle: liveTitle)
+        let styleKey = ChromeStyleKey(tokens: tokens, drawsLines: Borders.drawsLines, font: bodyFont, liveTitle: liveTitle, titlebar: titlebar, divider: divider, space1: space1, space2: space2, space3: space3, space5: space5)
         if chromeStyleKey != styleKey {
             chromeStyleKey = styleKey
-            chromeApplyCount += 1
-            toolbarInsets[0].constant = Metrics.titlebarHeight
+            toolbarInsets[0].constant = titlebar
             toolbarInsets[1].constant = space5
             toolbarInsets[2].constant = space5
             toolbarInsets[3].constant = space3
@@ -279,7 +278,7 @@ final class DensityOverlayView: NSView {
             statusInsets[1].constant = space5
             statusInsets[2].constant = space5
             statusInsets[3].constant = space3
-            for height in separatorHeights { height.constant = Metrics.dividerThickness }
+            for height in separatorHeights { height.constant = divider }
             toolbar.spacing = space3
             firstRow.spacing = space3
             secondRow.spacing = space5

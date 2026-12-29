@@ -18,8 +18,12 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     }
     // The box sits one column in from the transcript edge so its corners
     // do not touch the sidebar rule.
-    let bx =
-        Rect { x: area.x + 1, y: area.y, width: area.width.saturating_sub(2), height: area.height };
+    let bx = Rect {
+        x: area.x.saturating_add(1),
+        y: area.y,
+        width: area.width.saturating_sub(2),
+        height: area.height,
+    };
     let border = Style::default().fg(if focused {
         c.composer_border_focus_fg
     } else {
@@ -34,13 +38,19 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
             .map(|i| format!("📎 {}", i.name))
             .collect::<Vec<_>>()
             .join("  ");
-        buf.set_stringn(bx.x + 2, bx.y + 1, &label, bx.width.saturating_sub(4) as usize, c.muted());
+        buf.set_stringn(
+            bx.x.saturating_add(2),
+            bx.y.saturating_add(1),
+            &label,
+            bx.width.saturating_sub(4) as usize,
+            c.muted(),
+        );
     }
     let text_area = Rect {
-        x: bx.x + 2,
-        y: bx.y + 1 + attachment_rows,
+        x: bx.x.saturating_add(2),
+        y: bx.y.saturating_add(1).saturating_add(attachment_rows),
         width: bx.width.saturating_sub(4),
-        height: bx.height.saturating_sub(3 + attachment_rows),
+        height: bx.height.saturating_sub(3u16.saturating_add(attachment_rows)),
     };
     if app.focus == Focus::Command {
         let content = format!("{}{}", app.palette_prefix, app.command.text());
@@ -52,10 +62,10 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
             Style::default().fg(c.warn_fg),
         );
         if focused {
-            let col = app.palette_prefix.width() as u16
-                + app.command.text().chars().take(app.command.cursor()).collect::<String>().width()
-                    as u16;
-            let p: (u16, u16) = (text_area.x + col.min(text_area.width), text_area.y);
+            let col = sat_u16(app.palette_prefix.width()).saturating_add(sat_u16(
+                app.command.text().chars().take(app.command.cursor()).collect::<String>().width(),
+            ));
+            let p: (u16, u16) = (text_area.x.saturating_add(col.min(text_area.width)), text_area.y);
             app.cursor_pos = Some(p);
             f.set_cursor_position(p);
         }
@@ -67,8 +77,8 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         let mut scroll = app.editor().scroll.min(rows.len().saturating_sub(1));
         if cur_row < scroll {
             scroll = cur_row;
-        } else if cur_row >= scroll + visible {
-            scroll = cur_row + 1 - visible;
+        } else if cur_row >= scroll.saturating_add(visible) {
+            scroll = cur_row.saturating_add(1).saturating_sub(visible);
         }
         app.editor_mut().scroll = scroll;
         if app.editor().is_empty() {
@@ -83,7 +93,7 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         }
         let sel = app.composer_sel.map(|(a, b)| (a.min(b), a.max(b))).filter(|(a, b)| a != b);
         for (i, row) in rows.iter().enumerate().skip(scroll).take(visible) {
-            let y = text_area.y + (i - scroll) as u16;
+            let y = text_area.y.saturating_add(sat_u16(i.saturating_sub(scroll)));
             buf.set_stringn(text_area.x, y, app.editor().row_text(*row), width, Style::default());
             if let Some((a, b)) = sel {
                 let (rs, re) = *row;
@@ -91,11 +101,12 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
                 let to = b.min(re);
                 if from < to {
                     let text = app.editor().row_text(*row);
-                    let col_of =
-                        |n: usize| text.chars().take(n - rs).collect::<String>().width() as u16;
+                    let col_of = |n: usize| {
+                        sat_u16(text.chars().take(n.saturating_sub(rs)).collect::<String>().width())
+                    };
                     let (x0, x1) = (col_of(from), col_of(to));
                     for x in x0..x1.min(text_area.width) {
-                        if let Some(cell) = buf.cell_mut((text_area.x + x, y)) {
+                        if let Some(cell) = buf.cell_mut((text_area.x.saturating_add(x), y)) {
                             cell.set_bg(c.selection_bg);
                         }
                     }
@@ -103,8 +114,12 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
             }
         }
         if rows.len() > visible {
-            let track =
-                Rect { x: bx.x + bx.width - 2, y: text_area.y, width: 1, height: text_area.height };
+            let track = Rect {
+                x: bx.right().saturating_sub(2),
+                y: text_area.y,
+                width: 1,
+                height: text_area.height,
+            };
             let thumb = crate::scroll::thumb_geometry(rows.len(), visible, scroll, track.height);
             draw_thumb(
                 buf,
@@ -117,8 +132,8 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
         }
         if focused {
             let p: (u16, u16) = (
-                text_area.x + (cur_col as u16).min(text_area.width),
-                text_area.y + (cur_row - scroll) as u16,
+                text_area.x.saturating_add(sat_u16(cur_col).min(text_area.width)),
+                text_area.y.saturating_add(sat_u16(cur_row.saturating_sub(scroll))),
             );
             app.cursor_pos = Some(p);
             f.set_cursor_position(p);
@@ -126,7 +141,12 @@ pub(super) fn draw_composer(f: &mut ratatui::Frame, area: Rect, app: &mut App) {
     }
     draw_controls(
         f,
-        Rect { x: bx.x + 2, y: bx.y + bx.height - 2, width: bx.width.saturating_sub(4), height: 1 },
+        Rect {
+            x: bx.x.saturating_add(2),
+            y: bx.bottom().saturating_sub(2),
+            width: bx.width.saturating_sub(4),
+            height: 1,
+        },
         app,
         hover,
     );
@@ -137,15 +157,15 @@ pub fn rounded_border(buf: &mut Buffer, r: Rect, style: Style) {
     if r.width < 2 || r.height < 2 {
         return;
     }
-    let (x0, y0, x1, y1) = (r.x, r.y, r.x + r.width - 1, r.y + r.height - 1);
-    for x in x0 + 1..x1 {
+    let (x0, y0, x1, y1) = (r.x, r.y, r.right().saturating_sub(1), r.bottom().saturating_sub(1));
+    for x in x0.saturating_add(1)..x1 {
         for y in [y0, y1] {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.set_symbol("─").set_style(style);
             }
         }
     }
-    for y in y0 + 1..y1 {
+    for y in y0.saturating_add(1)..y1 {
         for x in [x0, x1] {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.set_symbol("│").set_style(style);
@@ -212,9 +232,8 @@ fn draw_controls(f: &mut ratatui::Frame, area: Rect, app: &mut App, hover: Optio
     };
     let buf = f.buffer_mut();
     let mut chips: Vec<(Rect, ButtonAction)> = Vec::new();
-    let hovered_at = |r: Rect| {
-        hover.map(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.x + r.width).unwrap_or(false)
-    };
+    let hovered_at =
+        |r: Rect| hover.is_some_and(|(hx, hy)| hy == r.y && hx >= r.x && hx < r.right());
     // Left side.
     let mut x = area.x;
     let put = |buf: &mut Buffer,
@@ -223,7 +242,7 @@ fn draw_controls(f: &mut ratatui::Frame, area: Rect, app: &mut App, hover: Optio
                style: Style,
                action: Option<ButtonAction>,
                chips: &mut Vec<(Rect, ButtonAction)>| {
-        let w = (text.width() as u16).min((area.x + area.width).saturating_sub(*x));
+        let w = sat_u16(text.width()).min(area.right().saturating_sub(*x));
         if w == 0 {
             return;
         }
@@ -237,7 +256,7 @@ fn draw_controls(f: &mut ratatui::Frame, area: Rect, app: &mut App, hover: Optio
         if let Some(a) = action {
             chips.push((r, a));
         }
-        *x += w;
+        *x = x.saturating_add(w);
     };
     let (policy_text, policy_style) = policy_visual(&policy, c);
     put(buf, &mut x, &policy_text, policy_style, Some(ButtonAction::PickPolicy), &mut chips);
@@ -255,7 +274,7 @@ fn draw_controls(f: &mut ratatui::Frame, area: Rect, app: &mut App, hover: Optio
     } else {
         Style::default().fg(c.status_active_fg).add_modifier(Modifier::BOLD)
     };
-    let right_edge = area.x + area.width;
+    let right_edge = area.right();
     let mut rx = right_edge.saturating_sub(1);
     {
         let r = Rect { x: rx, y: area.y, width: 1, height: 1 };
@@ -290,10 +309,12 @@ fn draw_controls(f: &mut ratatui::Frame, area: Rect, app: &mut App, hover: Optio
     if !effort_text.is_empty() {
         pieces.push((effort_text, ButtonAction::PickThinking));
     }
-    let total: u16 = pieces.iter().map(|(t, _)| t.width() as u16).sum::<u16>()
-        + (pieces.len() as u16 - 1) * 3
-        + 3;
-    if rx > x + total {
+    let total: u16 = pieces
+        .iter()
+        .fold(0u16, |acc, (t, _)| acc.saturating_add(sat_u16(t.width())))
+        .saturating_add(sat_u16(pieces.len().saturating_sub(1)).saturating_mul(3))
+        .saturating_add(3);
+    if rx > x.saturating_add(total) {
         rx = rx.saturating_sub(total);
         let mut cx = rx;
         for (i, (text, action)) in pieces.iter().enumerate() {

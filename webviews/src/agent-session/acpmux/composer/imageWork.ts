@@ -29,6 +29,9 @@ export const MAX_DECODE_PIXELS = 100_000_000;
 /// can pass 64 KiB), at most this far.
 const JPEG_SCAN_BYTES = 16 * 1024 * 1024;
 
+type Base64Uint8Array = Uint8Array & { toBase64?: () => string };
+type Base64Uint8ArrayConstructor = Uint8ArrayConstructor & { fromBase64?: (base64: string) => Uint8Array<ArrayBuffer> };
+
 /// A PNG, GIF, JPEG or WebP's size from its header, without decoding it: `known` with no size when
 /// it is one of those but its size cannot be read (it is then not decoded either); undefined for
 /// another type.
@@ -37,29 +40,63 @@ export async function imageSize(
   cancelled?: () => boolean,
 ): Promise<{ known: true; width?: number; height?: number } | undefined> {
   const bytes = new Uint8Array(await file.slice(0, 64).arrayBuffer());
-  const view = new DataView(bytes.buffer);
-  const at = (offset: number, ...sig: number[]) => sig.every((byte, index) => bytes[offset + index] === byte);
-  const u24 = (offset: number) => bytes[offset]! | (bytes[offset + 1]! << 8) | (bytes[offset + 2]! << 16);
-  if (at(0, 0x89, 0x50, 0x4e, 0x47))
-    return bytes.length >= 24 && at(12, 0x49, 0x48, 0x44, 0x52)
-      ? { known: true, width: view.getUint32(16), height: view.getUint32(20) }
-      : { known: true };
-  if (at(0, 0x47, 0x49, 0x46))
-    return bytes.length >= 10
-      ? { known: true, width: view.getUint16(6, true), height: view.getUint16(8, true) }
-      : { known: true };
-  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) {
-    if (at(12, 0x56, 0x50, 0x38, 0x58) && bytes.length >= 30)
-      return { known: true, width: 1 + u24(24), height: 1 + u24(27) };
-    if (at(12, 0x56, 0x50, 0x38, 0x4c) && bytes.length >= 25) {
-      const bits = view.getUint32(21, true);
-      return { known: true, width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+  const len = bytes.length;
+  if (len < 2) return undefined;
+  const b0 = bytes[0]!;
+  const b1 = bytes[1]!;
+  if (b0 === 0x89 && b1 === 0x50 && len >= 4 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    if (len >= 24 && bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52) {
+      return {
+        known: true,
+        width: ((bytes[16]! << 24) | (bytes[17]! << 16) | (bytes[18]! << 8) | bytes[19]!) >>> 0,
+        height: ((bytes[20]! << 24) | (bytes[21]! << 16) | (bytes[22]! << 8) | bytes[23]!) >>> 0,
+      };
     }
-    if (at(12, 0x56, 0x50, 0x38, 0x20) && bytes.length >= 30)
-      return { known: true, width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
     return { known: true };
   }
-  if (at(0, 0xff, 0xd8)) return { known: true, ...(await jpegSize(file, cancelled)) };
+  if (b0 === 0x47 && b1 === 0x49 && len >= 3 && bytes[2] === 0x46) {
+    return len >= 10
+      ? { known: true, width: bytes[6]! | (bytes[7]! << 8), height: bytes[8]! | (bytes[9]! << 8) }
+      : { known: true };
+  }
+  if (
+    b0 === 0x52 &&
+    b1 === 0x49 &&
+    len >= 12 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    if (len >= 16 && bytes[12] === 0x56 && bytes[13] === 0x50 && bytes[14] === 0x38) {
+      const tag = bytes[15]!;
+      if (tag === 0x58 && len >= 30) {
+        return {
+          known: true,
+          width: 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16)),
+          height: 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16)),
+        };
+      }
+      if (tag === 0x4c && len >= 25) {
+        const bits = (bytes[21]! | (bytes[22]! << 8) | (bytes[23]! << 16) | (bytes[24]! << 24)) >>> 0;
+        return { known: true, width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+      }
+      if (tag === 0x20 && len >= 30) {
+        return {
+          known: true,
+          width: (bytes[26]! | (bytes[27]! << 8)) & 0x3fff,
+          height: (bytes[28]! | (bytes[29]! << 8)) & 0x3fff,
+        };
+      }
+    }
+    return { known: true };
+  }
+  if (b0 === 0xff && b1 === 0xd8) {
+    const dims = await jpegSize(file, cancelled);
+    return dims ? { known: true, width: dims.width, height: dims.height } : { known: true };
+  }
   return undefined;
 }
 
@@ -104,6 +141,8 @@ export type Thumb = { url: string; width: number; height: number };
 export type PreparedImage = { mimeType: "image/png" | "image/jpeg"; data: string; thumb?: Thumb };
 
 export function base64(bytes: Uint8Array): string {
+  const native = (bytes as Base64Uint8Array).toBase64;
+  if (typeof native === "function") return native.call(bytes);
   let binary = "";
   for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return btoa(binary);
@@ -151,7 +190,7 @@ export async function prepareImage(file: Blob): Promise<PreparedImage | undefine
     const fitted = await fit(bitmap, file.type);
     if (!fitted) return undefined;
     const thumb = await drawThumb(bitmap);
-    return { ...fitted, ...(thumb ? { thumb } : {}) };
+    return thumb ? { mimeType: fitted.mimeType, data: fitted.data, thumb } : fitted;
   } catch {
     return undefined;
   } finally {
@@ -260,9 +299,15 @@ export async function thumbnailOf(image: { mimeType: string; data: string }): Pr
   if (!canDraw()) return undefined;
   let bitmap: ImageBitmap | undefined;
   try {
-    const binary = atob(image.data);
-    const bytes = new Uint8Array(binary.length);
-    for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at);
+    const fromBase64 = (Uint8Array as Base64Uint8ArrayConstructor).fromBase64;
+    let bytes: Uint8Array<ArrayBuffer>;
+    if (typeof fromBase64 === "function") {
+      bytes = fromBase64(image.data);
+    } else {
+      const binary = atob(image.data);
+      bytes = new Uint8Array(binary.length);
+      for (let at = 0; at < binary.length; at += 1) bytes[at] = binary.charCodeAt(at);
+    }
     bitmap = await createImageBitmap(new Blob([bytes], { type: image.mimeType }));
     return await drawThumb(bitmap);
   } catch {

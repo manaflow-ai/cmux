@@ -17,6 +17,7 @@
 //   never streaks across the list.
 // - Retarget: a change during a slide cancels it after reading the drawn transform; nothing jumps.
 import { prefersReducedMotion } from "../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isAgentMotionOff } from "../agent-session/shared/motion";
 import { planSyncChange, springSamples, SYNC_FADES, SYNC_SPRINGS, type SyncPlan, type SyncRow } from "./syncMotion";
@@ -80,6 +81,17 @@ export function useSyncListMotion<R extends SyncRow>(
   const drawnRows = useRef<readonly R[] | undefined>(undefined);
   const places = useRef(new Map<string, Place>());
   const running = useRef(new Map<string, Animation>());
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearVisibility = () => {
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
+  const cancelAllRunning = () => {
+    clearVisibility();
+    const active = Array.from(running.current.values());
+    running.current.clear();
+    for (const animation of active) animation.cancel();
+  };
   // Rows fading out, with their place and index at removal.
   const [exiting, setExiting] = useState<ReadonlyMap<string, { row: R; index: number; place: Place }>>(new Map());
   const reduced = reducedMotion();
@@ -129,9 +141,19 @@ export function useSyncListMotion<R extends SyncRow>(
   }, [rows, exiting]);
 
   const drawnPlan = useRef<SyncPlan | undefined>(undefined);
+  const pageHidden = isPageHidden(typeof document === "undefined" ? undefined : document);
   useLayoutEffect(() => {
     const root = list.current;
     if (!root) return;
+    const doc = root.ownerDocument;
+    if (isPageHidden(doc)) {
+      cancelAllRunning();
+      places.current = new Map();
+      drawnPlan.current = undefined;
+      drawnRows.current = undefined;
+      if (exiting.size > 0) setExiting(new Map());
+      return;
+    }
     if (getComputedStyle(root).position === "static") root.style.position = "relative";
     // Live rows by id, fading copies by their exit key.
     const elements = new Map<string, HTMLElement>();
@@ -168,7 +190,7 @@ export function useSyncListMotion<R extends SyncRow>(
       }
     }
     // Fading copies mounted by the last exit state start their fade in every render.
-    startExits(elements);
+    startExits(elements, doc);
     // A render that only adds or drops a fading row (the exit state) does nothing else: the
     // slides of the change itself keep running.
     if (drawnPlan.current === plan) return;
@@ -242,7 +264,7 @@ export function useSyncListMotion<R extends SyncRow>(
         });
       }
     }
-    if (plan.still !== undefined || reduced || motionOff) return;
+    if (!previousRows || plan.still !== undefined || reduced || motionOff) return;
 
     // Moves and pushes: every surviving row that changed place slides from where it is drawn.
     const move = spring("move");
@@ -257,6 +279,7 @@ export function useSyncListMotion<R extends SyncRow>(
           track(
             id,
             element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SYNC_FADES.fadeIn, easing: "ease-out" }),
+            doc,
           );
         continue;
       }
@@ -280,21 +303,36 @@ export function useSyncListMotion<R extends SyncRow>(
           transform: `translate(${(dx * factor).toFixed(2)}px, ${(dy * factor).toFixed(2)}px)`,
         });
       }
-      track(id, element.animate(frames, { duration: move.durationMs }));
+      track(id, element.animate(frames, { duration: move.durationMs }), doc);
     }
+    ensureVisibilityWatch(doc);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `rows` is represented by `plan`.
-  }, [list, plan, items]);
+  }, [list, plan, items, pageHidden]);
 
-  function track(id: string, animation: Animation) {
+  function ensureVisibilityWatch(doc: Document | null | undefined) {
+    if (stopVisibility.current || running.current.size === 0 || typeof doc?.addEventListener !== "function") return;
+    stopVisibility.current = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      cancelAllRunning();
+      places.current = new Map();
+      drawnPlan.current = undefined;
+      drawnRows.current = undefined;
+      setExiting((current) => (current.size > 0 ? new Map() : current));
+    }, doc);
+  }
+
+  function track(id: string, animation: Animation, doc?: Document | null) {
     running.current.set(id, animation);
     const done = () => {
       if (running.current.get(id) === animation) running.current.delete(id);
+      if (running.current.size === 0) clearVisibility();
     };
     animation.onfinish = done;
     animation.oncancel = done;
+    if (doc) ensureVisibilityWatch(doc);
   }
 
-  function startExits(elements: Map<string, HTMLElement>) {
+  function startExits(elements: Map<string, HTMLElement>, doc: Document | null | undefined) {
     for (const [id, gone] of exiting) {
       const key = exitKey(id);
       const element = elements.get(key);
@@ -311,9 +349,10 @@ export function useSyncListMotion<R extends SyncRow>(
         easing: "ease-out",
         fill: "forwards",
       });
-      track(key, fade);
+      track(key, fade, doc);
       fade.onfinish = () => {
-        running.current.delete(key);
+        if (running.current.get(key) === fade) running.current.delete(key);
+        if (running.current.size === 0) clearVisibility();
         setExiting((current) => {
           const next = new Map(current);
           next.delete(id);
@@ -325,7 +364,7 @@ export function useSyncListMotion<R extends SyncRow>(
 
   useLayoutEffect(
     () => () => {
-      for (const animation of running.current.values()) animation.cancel();
+      cancelAllRunning();
     },
     [],
   );

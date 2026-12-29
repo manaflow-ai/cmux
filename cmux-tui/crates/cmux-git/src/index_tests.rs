@@ -196,3 +196,22 @@ fn malformed_and_unknown_mandatory_extensions_fail_closed() {
     ok.extend_from_slice(&[0u8; SHA1_LEN]);
     assert!(parse_bytes(&ok, SHA1_LEN, |_| {}).is_ok());
 }
+
+#[test]
+fn config_hash_len_handles_mixed_case_comments_and_split_sparse() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cfg = tmp.path().join("config");
+
+    fs::write(
+        &cfg,
+        "[Core]\n\trepositoryformatversion = 1\n[Extensions]\n\tObjectFormat = \"SHA256\" # inline\n",
+    )
+    .unwrap();
+    assert_eq!(config_hash_len(&cfg).unwrap(), SHA256_LEN);
+
+    fs::write(&cfg, "[CORE]\n\tSplitIndex = TRUE ; comment\n").unwrap();
+    assert!(matches!(config_hash_len(&cfg), Err(IndexError::Unsupported(_))));
+
+    fs::write(&cfg, "[Index]\n\tSparse = true\n").unwrap();
+    assert!(matches!(config_hash_len(&cfg), Err(IndexError::Unsupported(_))));
+}

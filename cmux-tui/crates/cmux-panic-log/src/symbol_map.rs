@@ -57,7 +57,7 @@ impl SymbolMap {
         let count = file.u32()?;
         for _ in 0..count {
             let slice = file.take(16)?;
-            let size = file.u32()? as usize;
+            let size = usize::try_from(file.u32()?).ok()?;
             let payload = file.take(size)?;
             if slice != uuid {
                 continue;
@@ -72,7 +72,7 @@ impl SymbolMap {
                     return None;
                 }
             } else {
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(payload.len().saturating_mul(4));
                 flate2::read::DeflateDecoder::new(payload).read_to_end(&mut out).ok()?;
                 out
             };
@@ -83,7 +83,10 @@ impl SymbolMap {
 
     fn table(payload: &[u8], shared_prefixes: bool) -> Option<Self> {
         let mut payload = Reader { bytes: payload, at: 0 };
-        let count = payload.u32()? as usize;
+        let count = usize::try_from(payload.u32()?).ok()?;
+        if count == 0 {
+            return None;
+        }
         // Each entry takes at least one byte, so a corrupt count never reserves more than the file.
         let capacity = count.min(payload.bytes.len());
         let mut offsets = Vec::with_capacity(capacity);
@@ -92,41 +95,44 @@ impl SymbolMap {
             offset = offset.wrapping_add(payload.leb128()?);
             offsets.push(offset);
         }
-        let names = if shared_prefixes {
-            Self::expand(payload.bytes.get(payload.at..)?, count)?
+        let tail = payload.bytes.get(payload.at..)?;
+        let (names, starts) = if shared_prefixes {
+            Self::expand_with_starts(tail, count, capacity)?
         } else {
-            payload.bytes.get(payload.at..)?.to_vec()
+            let names = tail.to_vec();
+            let starts = collect_nul_starts(&names, capacity)?;
+            (names, starts)
         };
-        let mut starts = Vec::with_capacity(capacity);
-        starts.push(0u32);
-        for (index, byte) in names.iter().enumerate() {
-            if *byte == 0 {
-                starts.push(u32::try_from(index.checked_add(1)?).ok()?);
-            }
-        }
         (starts.len() == offsets.len()).then_some(Self { offsets, names, starts })
     }
 
-    /// The names of a shared-prefix block (`count` prefix lengths, then `count` NUL-ended rests)
-    /// as the first format held them: whole names joined by NUL, the last without one.
-    fn expand(block: &[u8], count: usize) -> Option<Vec<u8>> {
+    /// Expands a shared-prefix block (`count` prefix lengths, then `count` NUL-ended rests)
+    /// into whole NUL-separated names and their start offsets in a single pass.
+    fn expand_with_starts(
+        block: &[u8],
+        count: usize,
+        capacity: usize,
+    ) -> Option<(Vec<u8>, Vec<u32>)> {
         const HASH_MARK: u8 = 0x01;
         const NO_HASH: &[u8] = b"17h0000000000000000E";
         let (shared, rests) = block.split_at_checked(count)?;
         let mut rests = rests.split(|byte| *byte == 0);
         let mut names = Vec::with_capacity(block.len().saturating_mul(3));
+        let mut starts = Vec::with_capacity(capacity);
         // The previous name as stored (with its hash mark), which the next one shares a prefix of.
-        let mut previous: Vec<u8> = Vec::new();
-        for (index, shared) in shared.iter().enumerate() {
+        let mut previous: Vec<u8> = Vec::with_capacity(256);
+        for (index, &shared_len) in shared.iter().enumerate() {
             let rest = rests.next()?;
-            previous.truncate(usize::from(*shared));
-            if previous.len() != usize::from(*shared) {
+            let shared_usize = usize::from(shared_len);
+            if previous.len() < shared_usize {
                 return None;
             }
+            previous.truncate(shared_usize);
             previous.extend_from_slice(rest);
             if index != 0 {
                 names.push(0);
             }
+            starts.push(u32::try_from(names.len()).ok()?);
             match previous.split_last() {
                 Some((&HASH_MARK, name)) => {
                     names.extend_from_slice(name);
@@ -135,7 +141,7 @@ impl SymbolMap {
                 _ => names.extend_from_slice(&previous),
             }
         }
-        Some(names)
+        Some((names, starts))
     }
 
     /// The function holding `offset` (from the image header): its mangled
@@ -155,6 +161,35 @@ impl SymbolMap {
     }
 }
 
+/// Collects start offsets of NUL-separated names using 8-byte SWAR fast-skip scanning.
+fn collect_nul_starts(names: &[u8], capacity: usize) -> Option<Vec<u32>> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut starts = Vec::with_capacity(capacity);
+    starts.push(0u32);
+    let mut offset = 0usize;
+    let mut chunks = names.chunks_exact(8);
+    for chunk in &mut chunks {
+        let word = u64::from_le_bytes(chunk.try_into().ok()?);
+        if (word.wrapping_sub(LO) & !word & HI) != 0 {
+            for (i, &byte) in chunk.iter().enumerate() {
+                if byte == 0 {
+                    let next_start = offset.checked_add(i)?.checked_add(1)?;
+                    starts.push(u32::try_from(next_start).ok()?);
+                }
+            }
+        }
+        offset = offset.checked_add(8)?;
+    }
+    for (i, &byte) in chunks.remainder().iter().enumerate() {
+        if byte == 0 {
+            let next_start = offset.checked_add(i)?.checked_add(1)?;
+            starts.push(u32::try_from(next_start).ok()?);
+        }
+    }
+    Some(starts)
+}
+
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -172,14 +207,23 @@ impl<'a> Reader<'a> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
 
+    #[inline]
     fn leb128(&mut self) -> Option<u64> {
-        let mut value = 0u64;
-        for shift in (0..70).step_by(7) {
-            let byte = *self.take(1)?.first()?;
+        let b0 = *self.bytes.get(self.at)?;
+        self.at = self.at.checked_add(1)?;
+        if b0 < 0x80 {
+            return Some(u64::from(b0));
+        }
+        let mut value = u64::from(b0 & 0x7F);
+        let mut shift = 7u32;
+        while shift < 70 {
+            let byte = *self.bytes.get(self.at)?;
+            self.at = self.at.checked_add(1)?;
             value |= u64::from(byte & 0x7F).checked_shl(shift)?;
             if byte < 0x80 {
                 return Some(value);
             }
+            shift = shift.saturating_add(7);
         }
         None
     }
@@ -280,7 +324,7 @@ fn decompress_lzma(payload: &[u8]) -> Option<Vec<u8>> {
     guard.stream.src_ptr = payload.as_ptr();
     guard.stream.src_size = payload.len();
 
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(payload.len().saturating_mul(4).min(MAX_DECOMPRESSED_BYTES));
     let mut chunk = vec![0u8; 64 * 1024];
     loop {
         guard.stream.dst_ptr = chunk.as_mut_ptr();
@@ -293,7 +337,7 @@ fn decompress_lzma(payload: &[u8]) -> Option<Vec<u8>> {
         if out.len().checked_add(written)? > MAX_DECOMPRESSED_BYTES {
             return None;
         }
-        out.extend_from_slice(&chunk[..written]);
+        out.extend_from_slice(chunk.get(..written)?);
         match status {
             COMPRESSION_STATUS_END => return (guard.stream.src_size == 0).then_some(out),
             COMPRESSION_STATUS_OK => {

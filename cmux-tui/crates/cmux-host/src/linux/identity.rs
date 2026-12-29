@@ -45,7 +45,7 @@ fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex_lower(bytes)
 }
 
 /// Mixes the instance id, fresh random bytes, the time and the pid into

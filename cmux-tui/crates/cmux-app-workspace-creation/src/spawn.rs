@@ -7,7 +7,8 @@
 
 use crate::env::terminal_environment;
 use crate::path::{expand_tilde, folder_name};
-use serde::{Deserialize, Serialize};
+use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 /// The origin of a run the person made (`ActionInvocation.origin == .user`).
@@ -79,17 +80,104 @@ fn non_empty(value: Option<&str>) -> Option<String> {
     value.filter(|text| !text.is_empty()).map(str::to_owned)
 }
 
+struct MaybeString(Option<String>);
+
+impl<'de> Deserialize<'de> for MaybeString {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StringOrIgnore;
+
+        impl<'de> Visitor<'de> for StringOrIgnore {
+            type Value = MaybeString;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(MaybeString(Some(v.to_owned())))
+            }
+
+            fn visit_string<E: de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(MaybeString(Some(v)))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(MaybeString(None))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(MaybeString(None))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(MaybeString(None))
+            }
+        }
+
+        deserializer.deserialize_any(StringOrIgnore)
+    }
+}
+
+struct EnvObject(BTreeMap<String, String>);
+
+impl<'de> Deserialize<'de> for EnvObject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EnvVisitor;
+
+        impl<'de> Visitor<'de> for EnvVisitor {
+            type Value = EnvObject;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((key, value)) = map.next_entry::<String, MaybeString>()? {
+                    match value.0 {
+                        Some(text) => {
+                            out.insert(key, text);
+                        }
+                        None if !out.is_empty() => {
+                            out.remove(&key);
+                        }
+                        None => {}
+                    }
+                }
+                Ok(EnvObject(out))
+            }
+        }
+
+        deserializer.deserialize_map(EnvVisitor)
+    }
+}
+
 /// The string values of a JSON object `text`; nil for text that is not one. Values that are not
 /// strings are dropped (`compactMapValues { $0 as? String }`).
 pub fn parse_env(text: &str) -> Option<BTreeMap<String, String>> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let object = value.as_object()?;
-    Some(
-        object
-            .iter()
-            .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_owned())))
-            .collect(),
-    )
+    serde_json::from_str::<EnvObject>(text).ok().map(|env| env.0)
 }
 
 impl Spawn {
@@ -283,4 +371,28 @@ pub struct TerminalStart {
     pub keep: Option<bool>,
     /// The folder it starts in.
     pub cwd: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_env_streaming_matches_value_semantics() {
+        assert_eq!(parse_env("[]"), None);
+        assert_eq!(parse_env("null"), None);
+        assert_eq!(parse_env("123"), None);
+        assert_eq!(parse_env(r#""str""#), None);
+        assert_eq!(parse_env("{bad"), None);
+
+        // Duplicate keys: last key wins, so a later non-string drops an earlier string and vice versa.
+        let parsed = parse_env(
+            r#"{"A":"first","A":42,"B":false,"B":"kept","C":[1,{"k":"v"}],"D":{"nested":1},"E":"ok"}"#,
+        )
+        .expect("valid JSON object");
+        let mut expected = BTreeMap::new();
+        expected.insert("B".to_owned(), "kept".to_owned());
+        expected.insert("E".to_owned(), "ok".to_owned());
+        assert_eq!(parsed, expected);
+    }
 }

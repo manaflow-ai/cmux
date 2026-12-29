@@ -101,8 +101,15 @@ public final class AgentPaneActAsMeCard: CmuxFloatingDialogPanel {
 /// (person-only: no key), or Turn Off (Return) while it is on.
 @MainActor
 public final class AgentPaneActAsMeCardView: CmuxDialogHostView {
+    private struct RebuildKey: Equatable {
+        let isOn: Bool
+        let isManaged: Bool
+    }
+
     let grant: AgentPaneActAsMe
     var close: () -> Void = {}
+    private var appliedRebuildKey: RebuildKey?
+    var rebuildApplyCount = 0
     /// The Allow button now shown (``AgentPaneActAsMeCard/endClick(_:)`` reads the person's click on it).
     var allow: NSControl? { card?.buttonView("allow") }
 
@@ -115,6 +122,12 @@ public final class AgentPaneActAsMeCardView: CmuxDialogHostView {
 
     func rebuild() {
         let on = grant.isOn
+        let isManaged = grant.holder == .managed
+        let key = RebuildKey(isOn: on, isManaged: isManaged)
+        guard appliedRebuildKey != key else { return }
+        appliedRebuildKey = key
+        rebuildApplyCount += 1
+
         let buttons = on
             ? [CmuxDialogButton(id: "turnOff", title: AgentPaneActAsMeStrings.turnOff, role: .default)]
             : [CmuxDialogButton(id: "notNow", title: AgentPaneActAsMeStrings.notNow, role: .cancel),
@@ -122,7 +135,7 @@ public final class AgentPaneActAsMeCardView: CmuxDialogHostView {
         let spec = CmuxDialogSpec(
             title: on ? AgentPaneActAsMeStrings.onTitle : AgentPaneActAsMeStrings.askTitle,
             lines: [AgentPaneActAsMeStrings.askBody,
-                    grant.holder == .managed ? AgentPaneActAsMeStrings.managedNote : AgentPaneActAsMeStrings.askNote],
+                    isManaged ? AgentPaneActAsMeStrings.managedNote : AgentPaneActAsMeStrings.askNote],
             buttons: buttons, identifier: "cmux.actAsMeCard.card")
         let card = draw(spec) { [weak self] id in
             switch id {
@@ -148,15 +161,26 @@ public final class AgentPaneActAsMeCardView: CmuxDialogHostView {
 /// one observation task that ends with the pill (``stop()``, the pane's teardown).
 @MainActor
 final class AgentPaneActAsMeBadge: NSView {
+    private struct RenderKey: Equatable {
+        let isOn: Bool
+        let isManaged: Bool
+        let font: NSFont?
+    }
+
     let grant: AgentPaneActAsMe
     private let text = ThemedLabel(labelWithString: "")
     private var following: Task<Void, Never>?
     private var row: NSStackView?
     private var width: NSLayoutConstraint?
     private var height: NSLayoutConstraint?
+    private var appliedRenderKey: RenderKey?
+    var renderApplyCount = 0
     /// The pill showed, hid, resized or moved: a Chromium page (a window above the pane) leaves its rect
     /// uncovered (``AgentPaneView/applyNativeRects()``), so it stays visible and Turn Off takes clicks.
     var onFrameChange: (@MainActor () -> Void)?
+
+    /// theme-scoped: evaluated inside `ThemedLabel.performWithTheme`.
+    private static func toastPrimaryColor() -> NSColor { Palette.toastText(.primary) }
 
     init(grant: AgentPaneActAsMe) {
         self.grant = grant
@@ -165,7 +189,7 @@ final class AgentPaneActAsMeBadge: NSView {
         setAccessibilityIdentifier("cmux.agentPane.actAsMe")
         text.font = Typography.caption
         // Fitted to the toast glass it draws on, in the theme's tint, again on every theme change.
-        text.themeColor = { Palette.toastText(.primary) }
+        text.themeColor = Self.toastPrimaryColor
         let turnOff = NSButton(title: AgentPaneActAsMeStrings.turnOff, target: self, action: #selector(turnOffPressed))
         turnOff.bezelStyle = .inline
         turnOff.controlSize = .small
@@ -203,13 +227,23 @@ final class AgentPaneActAsMeBadge: NSView {
     }
 
     /// Sized from the filled label, so a holder change (the managed text is longer) still fits.
-    private func render() {
-        isHidden = !grant.isOn
-        text.stringValue = grant.holder == .managed ? AgentPaneActAsMeStrings.badgeManaged : AgentPaneActAsMeStrings.badge
+    func render() {
+        let isOn = grant.isOn
+        let isManaged = grant.holder == .managed
+        let key = RenderKey(isOn: isOn, isManaged: isManaged, font: text.font)
+        guard appliedRenderKey != key else { return }
+        appliedRenderKey = key
+        renderApplyCount += 1
+
+        let hide = !isOn
+        if isHidden != hide { isHidden = hide }
+        let nextText = isManaged ? AgentPaneActAsMeStrings.badgeManaged : AgentPaneActAsMeStrings.badge
+        if text.stringValue != nextText { text.stringValue = nextText }
         if let row {
             let fit = row.fittingSize
-            width?.constant = fit.width + 8
-            height?.constant = fit.height
+            let nextWidth = fit.width + 8
+            if width?.constant != nextWidth { width?.constant = nextWidth }
+            if height?.constant != fit.height { height?.constant = fit.height }
         }
         onFrameChange?()
     }

@@ -26,6 +26,7 @@ import {
   hasDeliveredInitialResize,
   hasResizeObserver,
 } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { sliceWhole, sliceWholeEnd } from "../../../ui/wholeChars";
 import { type CoveredCandidates, useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { hostGlassCover } from "../chatUnderGlass";
@@ -369,12 +370,12 @@ export const PreviewCard = React.forwardRef<
     timer: undefined,
     beforePaint: false,
   });
-  const cancelPlaceLater = () => {
+  const cancelPlaceLater = useCallback(() => {
     const waiting = placeLater.current;
     if (waiting.frame !== 0) cancelAnimationFrame(waiting.frame);
     if (waiting.timer !== undefined) clearTimeout(waiting.timer);
     placeLater.current = { token: 0, frame: 0, timer: undefined, beforePaint: false };
-  };
+  }, []);
   const placeTokens = useRef(0);
   const placeSoon = useCallback(
     (beforePaint: boolean) => {
@@ -481,11 +482,21 @@ export const PreviewCard = React.forwardRef<
   useLayoutEffect(() => {
     const node = self.current;
     if (!node || !hasResizeObserver(node)) return;
+    const doc = (layer ?? node).ownerDocument;
     const rail = anchor.current?.parentElement;
     // Reuse the containing block already resolved during the placement layout effect above.
     const base = layer ? (originAt.current?.layer === layer ? originAt.current.base : layer) : null;
     const seen = new WeakSet<Element>();
+    let pendingHidden = isPageHidden(doc);
     const observer = createSharedResizeBatchObserver((entries) => {
+      if (isPageHidden(doc)) {
+        for (const entry of entries) {
+          if (entry.target !== node) seen.add(entry.target);
+        }
+        originAt.current = null;
+        pendingHidden = true;
+        return;
+      }
       let originChanged = false;
       let nextHeight: number | undefined;
       for (const entry of entries) {
@@ -505,11 +516,27 @@ export const PreviewCard = React.forwardRef<
         place(nextHeight);
       }
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (placeLater.current.token !== 0) {
+          cancelPlaceLater();
+          pendingHidden = true;
+        }
+        return;
+      }
+      if (!pendingHidden) return;
+      pendingHidden = false;
+      originAt.current = null;
+      placedHeight.current = -1;
+      place();
+    }, doc);
     observer.observe(node);
     if (!layer || !scroller) {
-      return () => observer.disconnect();
+      return () => {
+        stopVisibility();
+        observer.disconnect();
+      };
     }
-    const doc = layer.ownerDocument;
     for (const target of new Set([layer, scroller, rail, base])) {
       if (target instanceof Element && target !== node) {
         if (hasDeliveredInitialResize(target)) seen.add(target);
@@ -524,16 +551,18 @@ export const PreviewCard = React.forwardRef<
     };
     const resized = () => {
       originAt.current = null;
+      if (isPageHidden(doc)) pendingHidden = true;
     };
     doc.addEventListener("scroll", scrolled, { capture: true, passive: true });
     doc.defaultView?.addEventListener("resize", resized, { passive: true });
     return () => {
+      stopVisibility();
       observer.disconnect();
       doc.removeEventListener("scroll", scrolled, { capture: true });
       doc.defaultView?.removeEventListener("resize", resized);
       originAt.current = null;
     };
-  }, [layer, scroller, place]);
+  }, [layer, scroller, place, cancelPlaceLater]);
   const promptCard = prompt !== undefined && !pending;
   const canOpen = promptCard && reply.length > 0;
   const openCard = () => {

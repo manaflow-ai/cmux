@@ -46,6 +46,7 @@ the reply text. The chat prompt always includes a browser proof against example.
 run demonstrates that the agent on the Cloud machine drove its browser and read the page back.
 Nothing here reads the credentials file; the app does.
 """
+from __future__ import annotations
 import argparse
 import atexit
 import collections

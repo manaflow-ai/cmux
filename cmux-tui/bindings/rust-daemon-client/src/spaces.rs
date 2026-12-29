@@ -81,8 +81,9 @@ impl Spaces {
     /// without `pins` (an older daemon) has none.
     pub fn from_personal(personal: &Value) -> Result<Self, String> {
         let revision = personal.get("personal_revision").and_then(Value::as_u64).unwrap_or(0);
-        let mut indexed = Vec::new();
-        for row in rows(personal, "profiles")? {
+        let profile_rows = rows(personal, "profiles")?;
+        let mut indexed = Vec::with_capacity(profile_rows.len());
+        for row in profile_rows {
             let follows = match row.get("follows") {
                 None | Some(Value::Null) => Vec::new(),
                 Some(Value::Array(ids)) => ids
@@ -107,8 +108,9 @@ impl Spaces {
         }
         // Stable: equal indexes keep the reply's order.
         indexed.sort_by_key(|(index, _)| *index);
-        let mut pins = HashMap::new();
-        for row in rows(personal, "pins")? {
+        let pin_rows = rows(personal, "pins")?;
+        let mut pins = HashMap::with_capacity(pin_rows.len());
+        for row in pin_rows {
             let workspace = WorkspaceRef {
                 session: string(row, "session_id")?,
                 key: string(row, "workspace_key")?,
@@ -160,7 +162,19 @@ impl Spaces {
     }
 
     pub fn contains(&self, workspace: &WorkspaceRef, space: &str) -> bool {
-        self.spaces_of(workspace).iter().any(|s| s == space)
+        if let Some(pinned) = self.pins.get(workspace) {
+            return pinned == space;
+        }
+        let mut any_follower = false;
+        for candidate in &self.spaces {
+            if candidate.follows.iter().any(|s| s == &workspace.session) {
+                if candidate.id == space {
+                    return true;
+                }
+                any_follower = true;
+            }
+        }
+        !any_follower && space == DEFAULT_SPACE
     }
 
     /// Whether deleting `space` (with no `move_to`) closes `workspace`: no
@@ -168,7 +182,23 @@ impl Spaces {
     /// `room_archive::closing_keys`). The daemon also never closes the home
     /// workspace or another session's; callers filter those.
     pub fn closes(&self, workspace: &WorkspaceRef, deleting: &str) -> bool {
-        deleting != DEFAULT_SPACE && self.spaces_of(workspace) == [deleting]
+        if deleting == DEFAULT_SPACE {
+            return false;
+        }
+        if let Some(pinned) = self.pins.get(workspace) {
+            return pinned == deleting;
+        }
+        let mut matched_deleting = false;
+        for candidate in &self.spaces {
+            if candidate.follows.iter().any(|s| s == &workspace.session) {
+                if candidate.id == deleting && !matched_deleting {
+                    matched_deleting = true;
+                } else {
+                    return false;
+                }
+            }
+        }
+        matched_deleting
     }
 
     /// Pins `workspace` to `space` (`pin-workspace`, Move Workspace to
@@ -188,6 +218,52 @@ impl Spaces {
                 }
             }
             None => self.pins.retain(|_, pinned| pinned != space),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn contains_and_closes_match_spaces_of_without_allocating() {
+        let personal = json!({
+            "personal_revision": 7,
+            "profiles": [
+                {"id": "default", "name": "Default", "index": 0, "follows": ["s1"]},
+                {"id": "prof_a", "name": "A", "index": 1, "follows": ["s1", "s2"]},
+                {"id": "prof_b", "name": "B", "index": 2, "follows": ["s3"]}
+            ],
+            "pins": [
+                {"session_id": "s1", "workspace_key": "pinned_b", "profile": "prof_b"},
+                {"session_id": "s3", "workspace_key": "pinned_default", "profile": "default"}
+            ]
+        });
+        let spaces = Spaces::from_personal(&personal).unwrap();
+        let cases = [
+            WorkspaceRef { session: "s1".into(), key: "w1".into() },
+            WorkspaceRef { session: "s2".into(), key: "w2".into() },
+            WorkspaceRef { session: "s3".into(), key: "w3".into() },
+            WorkspaceRef { session: "unfollowed".into(), key: "w4".into() },
+            WorkspaceRef { session: "s1".into(), key: "pinned_b".into() },
+            WorkspaceRef { session: "s3".into(), key: "pinned_default".into() },
+        ];
+        for ws in &cases {
+            let expected = spaces.spaces_of(ws);
+            for candidate in ["default", "prof_a", "prof_b", "prof_missing"] {
+                assert_eq!(
+                    spaces.contains(ws, candidate),
+                    expected.iter().any(|s| s == candidate),
+                    "contains mismatch for {ws:?} / {candidate}"
+                );
+                assert_eq!(
+                    spaces.closes(ws, candidate),
+                    candidate != DEFAULT_SPACE && expected == [candidate],
+                    "closes mismatch for {ws:?} / {candidate}"
+                );
+            }
         }
     }
 }

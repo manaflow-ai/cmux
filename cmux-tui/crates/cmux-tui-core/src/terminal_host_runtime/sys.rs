@@ -4,50 +4,9 @@
 //! code (GPUI lane). `windows_stubs` holds what Windows v1 does not have:
 //! PTY custody, adopted sessions, signal breadcrumbs.
 
-/// The host connection socket: the std Unix stream on Unix, and the same
-/// AF_UNIX stream through uds_windows on Windows (the transport
-/// `platform::transport` already uses there). Same API on both: clone,
-/// shutdown, read/write timeouts.
-#[cfg(unix)]
-pub(crate) type HostStream = std::os::unix::net::UnixStream;
-#[cfg(windows)]
-pub(crate) type HostStream = uds_windows::UnixStream;
-
-/// How `open_private` opens a record file. Creating opens give the file
-/// owner-only access; the `NoFollow` kinds refuse a symlink at `path`.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum PrivateOpen {
-    /// Read and write an existing file (the liveness lease probe).
-    ExistingNoFollow,
-    /// Create a new file; fail if it exists.
-    CreateNew,
-    CreateNewNoFollow,
-    /// Create or truncate.
-    TruncateNoFollow,
-}
-
-/// The result of a non-blocking try of a host's exclusive lease.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LeaseProbe {
-    /// Nobody holds it: the host that took it has ended.
-    Free,
-    /// A live process holds it.
-    Held,
-    /// The probe failed; no conclusion.
-    Unknown,
-}
-
-/// A signal to a terminal's process groups (the ProcessTree seam).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GroupSignal {
-    /// A graceful hangup (SIGHUP on Unix).
-    Hangup,
-    /// A polite request to end, for programs that outlived the hangup
-    /// (SIGTERM on Unix).
-    Terminate,
-    /// An unconditional kill (SIGKILL on Unix).
-    Kill,
-}
+pub(crate) use cmux_tui_runtime::terminal_host_sys::{
+    GroupSignal, HostStream, LeaseProbe, PrivateOpen,
+};
 
 #[cfg(unix)]
 mod unix;

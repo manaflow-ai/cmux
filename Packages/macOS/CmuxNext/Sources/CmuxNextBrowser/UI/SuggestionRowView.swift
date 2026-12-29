@@ -40,6 +40,7 @@ final class SuggestionRowView: NSView {
     private static let kindIconCacheLimit = 16
     private var cachedKindIcons: [KindIconKey: NSImage] = [:]
     private var renderedTextKey: TextRenderKey?
+    private var cachedLabelHeight: (scale: CGFloat, height: CGFloat)?
     var resolveKindIcon: @MainActor (IconName, CGFloat) -> NSImage = { NSImage.icon($0, size: $1) }
     private var iconKind: IconName?
     /// The match shown now.
@@ -221,13 +222,26 @@ final class SuggestionRowView: NSView {
         if isHighlighted { onFaviconLoaded?() }
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedLabelHeight = nil
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         layer?.cornerRadius = OmnibarStyle.rowCornerRadius
         // 16 pt at Standard (13 pt glyph size), larger with the bar's text.
         let side = OmnibarStyle.iconSide
         icon.frame = NSRect(x: (leadingIconCenter - side / 2).rounded(), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
-        let height = label.intrinsicContentSize.height
+        let scale = window?.backingScaleFactor ?? 2
+        let height: CGFloat
+        if let cached = cachedLabelHeight, cached.scale == scale {
+            height = cached.height
+        } else {
+            height = label.intrinsicContentSize.height
+            cachedLabelHeight = (scale, height)
+        }
         label.frame = NSRect(
             x: textLeading,
             y: ((bounds.height - height) / 2).rounded(),
@@ -324,6 +338,7 @@ final class SuggestionRowView: NSView {
             }
             label.attributedStringValue = text
             renderedTextKey = key
+            cachedLabelHeight = nil
         }
         updateFill()
     }

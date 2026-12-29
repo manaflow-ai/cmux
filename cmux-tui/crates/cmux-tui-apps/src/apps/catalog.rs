@@ -50,13 +50,7 @@ impl Package {
     /// The export implementing `interface` (`cmux.section/1`, …), if the
     /// app implements it with a scene export.
     pub fn export_for(&self, interface: &str) -> Option<String> {
-        self.manifest
-            .pointer(&format!(
-                "/implements/{}/export",
-                interface.replace('~', "~0").replace('/', "~1")
-            ))?
-            .as_str()
-            .map(str::to_string)
+        self.manifest.get("implements")?.get(interface)?.get("export")?.as_str().map(str::to_string)
     }
 
     /// The app's catalog ops as `(name, entry)`: the `operations` list of

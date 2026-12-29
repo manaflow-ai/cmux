@@ -4,58 +4,72 @@
 //! names keys like the app's parser (`Shortcut` in CmuxNextSettings), so
 //! the app reads every stroke this module accepts.
 
-/// Key names the app understands besides one character and `f1`..`f20`.
-const NAMED_KEYS: &[&str] = &[
-    "left",
-    "right",
-    "up",
-    "down",
-    "tab",
-    "return",
-    "escape",
-    "delete",
-    "space",
-    "home",
-    "end",
-    "pageup",
-    "pagedown",
-    "plus",
-    "comma",
-    "period",
-    "slash",
-    "backslash",
-    "semicolon",
-    "quote",
-    "backtick",
-    "minus",
-    "leftbracket",
-    "rightbracket",
-];
+/// Longest key or alias name in ASCII bytes (`"rightbracket"` / `"closebracket"`).
+const MAX_NAMED_KEY_LEN: usize = 12;
 
-/// Aliases of key names, mapped to the name in [`NAMED_KEYS`].
-const KEY_ALIASES: &[(&str, &str)] = &[
-    ("arrowleft", "left"),
-    ("leftarrow", "left"),
-    ("arrowright", "right"),
-    ("rightarrow", "right"),
-    ("arrowup", "up"),
-    ("uparrow", "up"),
-    ("arrowdown", "down"),
-    ("downarrow", "down"),
-    ("enter", "return"),
-    ("esc", "escape"),
-    ("backspace", "delete"),
-    ("spacebar", "space"),
-    ("dot", "period"),
-    ("apostrophe", "quote"),
-    ("grave", "backtick"),
-    ("hyphen", "minus"),
-    ("equals", "plus"),
-    ("openbracket", "leftbracket"),
-    ("closebracket", "rightbracket"),
-];
+/// Maps an already-lowercased ASCII key or alias token to its canonical key name.
+#[inline]
+fn lookup_lowered_named_key(lower: &str) -> Option<&'static str> {
+    match lower {
+        "left" | "arrowleft" | "leftarrow" => Some("left"),
+        "right" | "arrowright" | "rightarrow" => Some("right"),
+        "up" | "arrowup" | "uparrow" => Some("up"),
+        "down" | "arrowdown" | "downarrow" => Some("down"),
+        "tab" => Some("tab"),
+        "return" | "enter" => Some("return"),
+        "escape" | "esc" => Some("escape"),
+        "delete" | "backspace" => Some("delete"),
+        "space" | "spacebar" => Some("space"),
+        "home" => Some("home"),
+        "end" => Some("end"),
+        "pageup" => Some("pageup"),
+        "pagedown" => Some("pagedown"),
+        "plus" | "equals" => Some("plus"),
+        "comma" => Some("comma"),
+        "period" | "dot" => Some("period"),
+        "slash" => Some("slash"),
+        "backslash" => Some("backslash"),
+        "semicolon" => Some("semicolon"),
+        "quote" | "apostrophe" => Some("quote"),
+        "backtick" | "grave" => Some("backtick"),
+        "minus" | "hyphen" => Some("minus"),
+        "leftbracket" | "openbracket" => Some("leftbracket"),
+        "rightbracket" | "closebracket" => Some("rightbracket"),
+        _ => None,
+    }
+}
 
-use std::borrow::Cow;
+enum KeyName<'a> {
+    AsciiByte(u8),
+    Borrowed(&'a str),
+    AsciiLower(&'a str),
+    Owned(String),
+}
+
+impl KeyName<'_> {
+    #[inline]
+    fn len(&self) -> usize {
+        match self {
+            Self::Borrowed(s) | Self::AsciiLower(s) => s.len(),
+            Self::AsciiByte(_) => 1,
+            Self::Owned(s) => s.len(),
+        }
+    }
+
+    #[inline]
+    fn push_into(self, out: &mut String) {
+        match self {
+            Self::Borrowed(s) => out.push_str(s),
+            Self::AsciiByte(b) => out.push(char::from(b)),
+            Self::AsciiLower(s) => {
+                for b in s.bytes() {
+                    out.push(char::from(b.to_ascii_lowercase()));
+                }
+            }
+            Self::Owned(s) => out.push_str(&s),
+        }
+    }
+}
 
 /// `text` in normal form, or `None` when it is not one stroke.
 pub fn normalize(text: &str) -> Option<String> {
@@ -70,43 +84,41 @@ pub fn normalize(text: &str) -> Option<String> {
     };
     let (mut cmd, mut shift, mut opt, mut ctrl) = (false, false, false, false);
     for token in modifiers_text.split('+').filter(|token| !token.is_empty()) {
-        if token.eq_ignore_ascii_case("cmd")
-            || token.eq_ignore_ascii_case("command")
-            || token.eq_ignore_ascii_case("meta")
-            || token == "⌘"
-        {
-            cmd = true;
-        } else if token.eq_ignore_ascii_case("shift") || token == "⇧" {
-            shift = true;
-        } else if token.eq_ignore_ascii_case("opt")
-            || token.eq_ignore_ascii_case("option")
-            || token.eq_ignore_ascii_case("alt")
-            || token == "⌥"
-        {
-            opt = true;
-        } else if token.eq_ignore_ascii_case("ctrl")
-            || token.eq_ignore_ascii_case("control")
-            || token.eq_ignore_ascii_case("ctl")
-            || token == "⌃"
-        {
-            ctrl = true;
-        } else {
-            return None;
+        match token {
+            "cmd" | "CMD" | "Cmd" | "command" | "meta" | "⌘" => cmd = true,
+            "shift" | "SHIFT" | "Shift" | "⇧" => shift = true,
+            "opt" | "OPT" | "Opt" | "option" | "alt" | "ALT" | "Alt" | "⌥" => opt = true,
+            "ctrl" | "CTRL" | "Ctrl" | "control" | "ctl" | "⌃" => ctrl = true,
+            other if other.is_ascii() && other.len() <= 7 => {
+                let mut lower = [0u8; 7];
+                for (dst, &src) in lower.iter_mut().zip(other.as_bytes()) {
+                    *dst = src.to_ascii_lowercase();
+                }
+                let slice = lower.get(..other.len()).unwrap_or_default();
+                match std::str::from_utf8(slice).unwrap_or_default() {
+                    "cmd" | "command" | "meta" => cmd = true,
+                    "shift" => shift = true,
+                    "opt" | "option" | "alt" => opt = true,
+                    "ctrl" | "control" | "ctl" => ctrl = true,
+                    _ => return None,
+                }
+            }
+            _ => return None,
         }
     }
     let key = key_name(key)?;
     let mut cap = key.len();
     if cmd {
-        cap += 4;
+        cap = cap.saturating_add(4);
     }
     if shift {
-        cap += 6;
+        cap = cap.saturating_add(6);
     }
     if opt {
-        cap += 4;
+        cap = cap.saturating_add(4);
     }
     if ctrl {
-        cap += 5;
+        cap = cap.saturating_add(5);
     }
     let mut out = String::with_capacity(cap);
     for (on, name) in [(cmd, "cmd"), (shift, "shift"), (opt, "opt"), (ctrl, "ctrl")] {
@@ -115,55 +127,52 @@ pub fn normalize(text: &str) -> Option<String> {
             out.push('+');
         }
     }
-    out.push_str(&key);
+    key.push_into(&mut out);
     Some(out)
 }
 
-fn key_name(token: &str) -> Option<Cow<'_, str>> {
-    if token == "+" {
-        return Some(Cow::Borrowed("plus"));
-    }
+#[inline]
+fn key_name(token: &str) -> Option<KeyName<'_>> {
     if token.is_ascii() {
-        if let Some(&named) = NAMED_KEYS.iter().find(|&&k| k.eq_ignore_ascii_case(token)) {
-            return Some(Cow::Borrowed(named));
-        }
-        if let Some(&(_, name)) =
-            KEY_ALIASES.iter().find(|&&(alias, _)| alias.eq_ignore_ascii_case(token))
-        {
-            return Some(Cow::Borrowed(name));
+        let bytes = token.as_bytes();
+        if let &[single] = bytes {
+            return Some(if single == b'+' {
+                KeyName::Borrowed("plus")
+            } else {
+                KeyName::AsciiByte(single.to_ascii_lowercase())
+            });
         }
         if let Some(digits) = token.strip_prefix(['f', 'F'])
             && let Ok(number) = digits.parse::<u8>()
             && (1..=20).contains(&number)
         {
-            return if token.starts_with('f') {
-                Some(Cow::Borrowed(token))
+            return Some(if bytes.first() == Some(&b'f') {
+                KeyName::Borrowed(token)
             } else {
-                Some(Cow::Owned(token.to_ascii_lowercase()))
-            };
+                KeyName::AsciiLower(token)
+            });
         }
-        if token.len() == 1 {
-            return if token.bytes().all(|b| !b.is_ascii_uppercase()) {
-                Some(Cow::Borrowed(token))
-            } else {
-                Some(Cow::Owned(token.to_ascii_lowercase()))
-            };
+        if bytes.len() > MAX_NAMED_KEY_LEN {
+            return None;
         }
-        return None;
+        let mut lower = [0u8; MAX_NAMED_KEY_LEN];
+        for (dst, &src) in lower.iter_mut().zip(bytes) {
+            *dst = src.to_ascii_lowercase();
+        }
+        let slice = lower.get(..bytes.len())?;
+        let lowered = std::str::from_utf8(slice).ok()?;
+        return lookup_lowered_named_key(lowered).map(KeyName::Borrowed);
     }
     let lower = token.to_lowercase();
-    if NAMED_KEYS.contains(&lower.as_str()) {
-        return Some(Cow::Owned(lower));
-    }
-    if let Some((_, name)) = KEY_ALIASES.iter().find(|(alias, _)| *alias == lower) {
-        return Some(Cow::Borrowed(name));
+    if let Some(named) = lookup_lowered_named_key(&lower) {
+        return Some(KeyName::Borrowed(named));
     }
     if let Some(number) = lower.strip_prefix('f').and_then(|digits| digits.parse::<u8>().ok())
         && (1..=20).contains(&number)
     {
-        return Some(Cow::Owned(lower));
+        return Some(KeyName::Owned(lower));
     }
-    (lower.chars().count() == 1).then_some(Cow::Owned(lower))
+    (lower.chars().count() == 1).then_some(KeyName::Owned(lower))
 }
 
 /// Whether the stroke has Command or Control (only those start a binding).

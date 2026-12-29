@@ -1,4 +1,4 @@
-import CmuxNextCompat
+public import CmuxNextCompat
 
 /// The main-thread scheduler's runner of ``ObservationStream`` evaluations (plans/cmux-next/main-thread-scheduling.md,
 /// G1): each evaluation is one ``MainWorkClass/visible`` task of ``MainFrameBudget``, owned by its stream's site

@@ -1,5 +1,5 @@
 import { isDefaultChoice } from "./defaultChoice";
-import { catalogModel, harnessRefusal, normalizeCatalog } from "./harnessCatalog";
+import { catalogModel, normalizeCatalog } from "./harnessCatalog";
 import type { AcpmuxSnapshot } from "./model";
 
 // The composer's model catalog. acpmux keeps its harness list (`_acpmux/harnesses`: names,
@@ -8,6 +8,37 @@ import type { AcpmuxSnapshot } from "./model";
 
 type Catalog = AcpmuxSnapshot["catalog"];
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
+
+type ProbedEntry = {
+  harness?: unknown;
+  models?: unknown;
+  topModels?: unknown;
+  probeError?: unknown;
+  probeChecking?: unknown;
+  probeErrorConfirmed?: unknown;
+  probeSignIn?: unknown;
+  peer?: unknown;
+};
+
+type ProbedHarness = {
+  models?: Catalog[number]["models"];
+  hasNonDefaultModel: boolean;
+  topModels?: string[];
+  refused?: string;
+  // Harnesses acpmux is retrying a failed probe of (`probeChecking`): checking, not unavailable.
+  checking: boolean;
+  // Harnesses whose chat start was refused (`probeErrorConfirmed`): unavailable until acpmux clears it.
+  confirmed: boolean;
+  // Harnesses whose probe acpmux refused for the agent's own sign-in (`probeSignIn`).
+  signIn: boolean;
+};
+
+function hasNonDefaultChoice(models: readonly Catalog[number]["models"][number][]): boolean {
+  for (let i = 0; i < models.length; i += 1) {
+    if (!isDefaultChoice(models[i]!)) return true;
+  }
+  return false;
+}
 
 /// `names` (_acpmux/harnesses) with each harness's models from `probed` (_acpmux/models);
 /// the local harness list alone determines what can start here. Peer model probes never add
@@ -18,78 +49,84 @@ type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 export function mergeModelCatalog(names: unknown, probed: unknown): Catalog {
   const catalog = normalizeCatalog(names);
   const entries = (probed as { harnesses?: unknown } | undefined)?.harnesses;
-  if (!Array.isArray(entries)) return catalog;
-  const byHarness = new Map<string, Catalog[number]["models"]>();
-  const refused = new Map<string, string>();
-  // Harnesses acpmux is retrying a failed probe of (`probeChecking`): checking, not unavailable.
-  const checking = new Set<string>();
-  // Harnesses whose chat start was refused (`probeErrorConfirmed`): unavailable until acpmux clears it.
-  const confirmed = new Set<string>();
-  // Harnesses whose probe acpmux refused for the agent's own sign-in (`probeSignIn`).
-  const signIn = new Set<string>();
-  const topModels = new Map<string, string[]>();
-  for (const entry of entries as {
-    harness?: unknown;
-    models?: unknown;
-    topModels?: unknown;
-    probeError?: unknown;
-    probeChecking?: unknown;
-    probeErrorConfirmed?: unknown;
-    probeSignIn?: unknown;
-    peer?: unknown;
-  }[]) {
-    if (entry?.peer != null && entry.peer !== "") continue;
-    if (typeof entry?.harness === "string" && entry.probeChecking === true) checking.add(entry.harness);
-    if (typeof entry?.harness === "string" && entry.probeErrorConfirmed === true) confirmed.add(entry.harness);
-    if (typeof entry?.harness === "string" && entry.probeSignIn === true) signIn.add(entry.harness);
-    const reason = harnessRefusal({ probeError: entry?.probeError });
-    if (typeof entry?.harness === "string" && reason) refused.set(entry.harness, reason);
-    if (typeof entry?.harness !== "string" || !Array.isArray(entry.models)) continue;
-    if (Array.isArray(entry.topModels) && entry.topModels.every((id) => typeof id === "string"))
-      topModels.set(entry.harness, entry.topModels as string[]);
-    byHarness.set(
-      entry.harness,
-      (entry.models as unknown[]).map((model) => catalogModel(model)),
-    );
+  if (!Array.isArray(entries) || entries.length === 0) return catalog;
+  const byHarness = new Map<string, ProbedHarness>();
+  const probedEntries = entries as ProbedEntry[];
+  for (let i = 0; i < probedEntries.length; i += 1) {
+    const entry = probedEntries[i];
+    if (!entry || (entry.peer != null && entry.peer !== "")) continue;
+    const harnessId = entry.harness;
+    if (typeof harnessId !== "string") continue;
+    const isChecking = entry.probeChecking === true;
+    const isConfirmed = entry.probeErrorConfirmed === true;
+    const isSignIn = entry.probeSignIn === true;
+    const probeError = entry.probeError;
+    const reason = typeof probeError === "string" && probeError ? probeError : undefined;
+    const rawModels = Array.isArray(entry.models) ? entry.models : undefined;
+    if (!isChecking && !isConfirmed && !isSignIn && !reason && !rawModels) continue;
+    let info = byHarness.get(harnessId);
+    if (!info) {
+      info = { hasNonDefaultModel: false, checking: false, confirmed: false, signIn: false };
+      byHarness.set(harnessId, info);
+    }
+    if (isChecking) info.checking = true;
+    if (isConfirmed) info.confirmed = true;
+    if (isSignIn) info.signIn = true;
+    if (reason) info.refused = reason;
+    if (!rawModels) continue;
+    const rawTop = entry.topModels;
+    if (Array.isArray(rawTop)) {
+      let allStrings = true;
+      for (let j = 0; j < rawTop.length; j += 1) {
+        if (typeof rawTop[j] !== "string") {
+          allStrings = false;
+          break;
+        }
+      }
+      if (allStrings) info.topModels = rawTop as string[];
+    }
+    const mapped: Catalog[number]["models"] = [];
+    let hasReal = false;
+    for (let j = 0; j < rawModels.length; j += 1) {
+      const m = catalogModel(rawModels[j]);
+      if (!hasReal && !isDefaultChoice(m)) hasReal = true;
+      mapped.push(m);
+    }
+    info.models = mapped;
+    info.hasNonDefaultModel = hasReal;
   }
-  const withReason = (harness: Catalog[number]): Catalog[number] => {
+  if (byHarness.size === 0) return catalog;
+  for (let i = 0; i < catalog.length; i += 1) {
+    const harness = catalog[i]!;
+    const info = byHarness.get(harness.id);
+    if (!info) continue;
+    if (info.models && info.models.length > 0 && !hasNonDefaultChoice(harness.models)) {
+      harness.models = info.models;
+    }
+    if (info.topModels !== undefined) harness.topModels = info.topModels;
     if (harness.unavailable) {
-      return !harness.signInRefusal && harness.probeFailed && signIn.has(harness.id)
-        ? { ...harness, signInRefusal: true as const }
-        : harness;
-    }
-    const reason = refused.get(harness.id);
-    if (reason)
-      return {
-        ...harness,
-        unavailable: reason,
-        probeFailed: true,
-        ...(confirmed.has(harness.id) ? { refusalConfirmed: true as const } : {}),
-        ...(signIn.has(harness.id) ? { signInRefusal: true as const } : {}),
-      };
-    if (signIn.has(harness.id)) {
-      const { checking: _checking, ...rest } = harness;
-      return { ...rest, signInRefusal: true as const };
-    }
-    if (checking.has(harness.id)) return { ...harness, checking: true };
-    if (harness.checking && byHarness.get(harness.id)?.some((model) => !isDefaultChoice(model))) {
+      if (!harness.signInRefusal && harness.probeFailed && info.signIn) harness.signInRefusal = true;
+    } else if (info.refused) {
+      harness.unavailable = info.refused;
+      harness.probeFailed = true;
+      if (info.confirmed) harness.refusalConfirmed = true;
+      if (info.signIn) harness.signInRefusal = true;
+    } else if (info.signIn) {
+      if (harness.checking !== undefined) {
+        const { checking: _checking, ...rest } = harness;
+        rest.signInRefusal = true;
+        catalog[i] = rest;
+      } else {
+        harness.signInRefusal = true;
+      }
+    } else if (info.checking) {
+      harness.checking = true;
+    } else if (harness.checking && info.hasNonDefaultModel) {
       const { checking: _checking, ...ready } = harness;
-      return ready;
+      catalog[i] = ready;
     }
-    return harness;
-  };
-  const merged = catalog.map((harness) =>
-    withReason({
-      ...harness,
-      models: harness.models.some((model) => !isDefaultChoice(model))
-        ? harness.models
-        : byHarness.get(harness.id)?.length
-          ? byHarness.get(harness.id)!
-          : harness.models,
-      ...(topModels.has(harness.id) ? { topModels: topModels.get(harness.id) } : {}),
-    }),
-  );
-  return merged;
+  }
+  return catalog;
 }
 
 /// The models offered for the session: its harness's catalog entry, else the choices of the
@@ -98,12 +135,40 @@ export function sessionModels(
   catalog: Catalog,
   summary: Pick<Summary, "harness" | "configOptions"> | undefined,
 ): { id: string; name: string }[] {
-  const listed = catalog.find((harness) => harness.id === summary?.harness)?.models ?? [];
-  if (listed.length > 0) return listed.map((model) => ({ id: model.id, name: modelLabel(model) }));
-  const option = summary?.configOptions?.find(
-    (candidate) => candidate.category === "model" || candidate.id === "model",
-  );
-  return (option?.options ?? []).map((choice) => ({ id: choice.value, name: choice.name || choice.value }));
+  const targetHarness = summary?.harness;
+  if (targetHarness !== undefined) {
+    for (let i = 0; i < catalog.length; i += 1) {
+      const harness = catalog[i]!;
+      if (harness.id === targetHarness) {
+        const listed = harness.models;
+        if (listed.length > 0) {
+          const out: { id: string; name: string }[] = [];
+          for (let j = 0; j < listed.length; j += 1) {
+            const model = listed[j]!;
+            out.push({ id: model.id, name: modelLabel(model) });
+          }
+          return out;
+        }
+        break;
+      }
+    }
+  }
+  const configOptions = summary?.configOptions;
+  if (!configOptions) return [];
+  for (let i = 0; i < configOptions.length; i += 1) {
+    const candidate = configOptions[i]!;
+    if (candidate.category === "model" || candidate.id === "model") {
+      const options = candidate.options;
+      if (!options || options.length === 0) return [];
+      const out: { id: string; name: string }[] = [];
+      for (let j = 0; j < options.length; j += 1) {
+        const choice = options[j]!;
+        out.push({ id: choice.value, name: choice.name || choice.value });
+      }
+      return out;
+    }
+  }
+  return [];
 }
 
 /// A model's label; one acpmux will not run says so, with the start of the reason.

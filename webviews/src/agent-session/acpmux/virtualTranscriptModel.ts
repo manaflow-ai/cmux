@@ -36,14 +36,23 @@ function sameFields(previous: AcpmuxRow, next: AcpmuxRow, heard?: ReadonlySet<st
   if (previous === next) return true;
   const before = previous as unknown as Record<string, unknown>;
   const after = next as unknown as Record<string, unknown>;
-  const keys = Object.keys(after);
-  return (
-    keys.length === Object.keys(before).length &&
-    keys.every(
-      (key) =>
-        heard?.has(key) || Object.is(before[key], after[key]) || (SAME_FIELD[key]?.(before[key], after[key]) ?? false),
-    )
-  );
+  let afterCount = 0;
+  for (const key in after) {
+    if (!Object.prototype.hasOwnProperty.call(after, key)) continue;
+    afterCount += 1;
+    if (
+      !heard?.has(key) &&
+      !Object.is(before[key], after[key]) &&
+      !(SAME_FIELD[key]?.(before[key], after[key]) ?? false)
+    ) {
+      return false;
+    }
+  }
+  let beforeCount = 0;
+  for (const key in before) {
+    if (Object.prototype.hasOwnProperty.call(before, key)) beforeCount += 1;
+  }
+  return afterCount === beforeCount;
 }
 
 /// Whether `next` is a clone of `previous`: every field the same value (the copy snapshot rebuilding
@@ -88,22 +97,35 @@ function sameRowDraw(before: AcpmuxRow, after: AcpmuxRow): boolean {
 }
 
 export function sameRowFrame(previous: Record<string, unknown>, next: Record<string, unknown>): boolean {
-  const keys = Object.keys(next);
-  if (keys.length !== Object.keys(previous).length) return false;
-  return keys.every((key) => {
-    if (key === "children") return true;
-    // Read by the frame's first mount only (VirtualTranscript `RowFrame`, conversation/offscreenRows.ts).
-    if (key === "offscreen" || key === "placedHeight" || key === "enterUnseen") return true;
+  let nextCount = 0;
+  for (const key in next) {
+    if (!Object.prototype.hasOwnProperty.call(next, key)) continue;
+    nextCount += 1;
+    if (key === "children" || key === "offscreen" || key === "placedHeight" || key === "enterUnseen") continue;
     // Snapshot rebuilding can clone unchanged rows when a prompt is sent; comparing the object here
     // made every mounted frame repaint on that send even though its content had not changed.
-    if (key === "row") return sameRowDraw(previous.row as AcpmuxRow, next.row as AcpmuxRow);
-    if (key === "referenceScope")
-      return sameReferenceScope(
-        previous.referenceScope as ReferenceScope | undefined,
-        next.referenceScope as ReferenceScope | undefined,
-      );
-    return Object.is(previous[key], next[key]);
-  });
+    if (key === "row") {
+      if (!previous.row || !next.row || !sameRowDraw(previous.row as AcpmuxRow, next.row as AcpmuxRow)) return false;
+      continue;
+    }
+    if (key === "referenceScope") {
+      if (
+        !sameReferenceScope(
+          previous.referenceScope as ReferenceScope | undefined,
+          next.referenceScope as ReferenceScope | undefined,
+        )
+      ) {
+        return false;
+      }
+      continue;
+    }
+    if (!Object.is(previous[key], next[key])) return false;
+  }
+  let prevCount = 0;
+  for (const key in previous) {
+    if (Object.prototype.hasOwnProperty.call(previous, key)) prevCount += 1;
+  }
+  return nextCount === prevCount;
 }
 
 export const rowKind = (row: AcpmuxRow) => (isEditRow(row) ? "editedFiles" : row.kind);

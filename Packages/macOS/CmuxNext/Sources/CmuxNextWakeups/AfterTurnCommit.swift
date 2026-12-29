@@ -7,6 +7,7 @@
 /// let afterTurn = AfterTurnCommit(owner: "WindowRecordSaver.afterTurn", deadline: .milliseconds(100))
 /// afterTurn.wait { [weak self] in self?.startSave() }
 /// ```
+public import CmuxNextCompat
 @MainActor
 public final class AfterTurnCommit {
     private let deadline: Duration

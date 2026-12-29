@@ -251,7 +251,9 @@ pub(super) fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
 /// again for a short while.
 #[cfg(target_os = "linux")]
 pub(super) fn whole_again(at: &Path) -> Result<(), Refusal> {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let until = std::time::Instant::now()
+        .checked_add(std::time::Duration::from_secs(2))
+        .unwrap_or_else(std::time::Instant::now);
     loop {
         match BarrierSync::begin(at) {
             Ok(sync) => {
@@ -375,7 +377,9 @@ pub(super) fn watch_head_alone(name: String, projected: Arc<Projected>) {
     }
     let _ = std::thread::Builder::new().name("projection-head-alone".into()).spawn(move || {
         let grace = head_alone_grace(&name);
-        let step = (grace / 20)
+        let step = grace
+            .checked_div(20)
+            .unwrap_or(grace)
             .clamp(std::time::Duration::from_millis(10), std::time::Duration::from_secs(1));
         let mut quiet_since = std::time::Instant::now();
         loop {
@@ -631,7 +635,7 @@ pub(super) fn mount(
                 let (named, folder, mine) = (name.to_owned(), at.to_path_buf(), projected.clone());
                 let _ = std::thread::Builder::new().name("projection-barrier-reopen".into()).spawn(
                     move || {
-                        let until = std::time::Instant::now() + REOPEN_WAIT;
+                        let until = std::time::Instant::now().checked_add(REOPEN_WAIT).unwrap_or_else(std::time::Instant::now);
                         while std::time::Instant::now() < until {
                             std::thread::sleep(std::time::Duration::from_secs(1));
                             let live = projections()
@@ -744,13 +748,31 @@ pub fn fsname_for(from: Option<&str>) -> String {
     }) else {
         return FSNAME.to_owned();
     };
-    let mut name = format!("{FSNAME}:");
-    for byte in from.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/._~+-".contains(&byte) {
-            name.push(char::from(byte));
-        } else {
-            name.push_str(&format!("%{byte:02X}"));
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+    #[inline]
+    fn hex_upper(nibble: u8) -> u8 {
+        HEX_UPPER.get(usize::from(nibble & 0x0f)).copied().unwrap_or(b'0')
+    }
+    let mut name = String::with_capacity(FSNAME.len().saturating_add(1).saturating_add(from.len()));
+    name.push_str(FSNAME);
+    name.push(':');
+    let mut run_start = 0usize;
+    for (idx, &byte) in from.as_bytes().iter().enumerate() {
+        if !(byte.is_ascii_alphanumeric()
+            || matches!(byte, b'/' | b'.' | b'_' | b'~' | b'+' | b'-'))
+        {
+            if let Some(plain) = from.get(run_start..idx) {
+                name.push_str(plain);
+            }
+            let enc = [b'%', hex_upper(byte >> 4), hex_upper(byte & 0x0f)];
+            if let Ok(text) = std::str::from_utf8(&enc) {
+                name.push_str(text);
+            }
+            run_start = idx.saturating_add(1);
         }
+    }
+    if let Some(tail) = from.get(run_start..) {
+        name.push_str(tail);
     }
     name
 }

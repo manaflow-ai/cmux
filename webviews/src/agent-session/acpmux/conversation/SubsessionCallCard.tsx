@@ -6,6 +6,7 @@
 // the session list (subagents/subsessions.ts). The call's JSON stays behind "Raw"; the prompt or
 // reply a card shows copies from its top-right corner (CardCopy.tsx).
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { ReactNode } from "react";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Translate, usePaneLanguage, useT } from "../i18n";
@@ -254,13 +255,33 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node || open) return;
+    const doc = node.ownerDocument;
     const readLong = () => node.scrollHeight - node.clientHeight > 1;
     let lastLong: boolean | undefined;
-    if (node.clientHeight > 0) {
-      lastLong = readLong();
-      setLong(lastLong);
+    let pendingHidden = false;
+    const syncNow = () => {
+      if (node.clientHeight <= 0) return;
+      const next = readLong();
+      if (next === lastLong) return;
+      lastLong = next;
+      setLong(next);
+    };
+    if (isPageHidden(doc)) {
+      pendingHidden = true;
+    } else {
+      syncNow();
     }
-    return observeElementResize(node, () => {
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pendingHidden) {
+        pendingHidden = false;
+        syncNow();
+      }
+    }, doc);
+    const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(doc)) {
+        pendingHidden = true;
+        return;
+      }
       if (node.clientHeight <= 0) return;
       const next = readLong();
       if (next === lastLong) return;
@@ -269,6 +290,10 @@ export function Cut({ text, prompt, disclosureKey }: { text: string; prompt?: bo
         setLong(next);
       };
     });
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [text, open]);
   return (
     <div className="cv-subsession__cut">

@@ -7,6 +7,7 @@
 // state."). Every such mark is held here instead, and lets go past its deadline: the ask is still
 // shown, so it takes an answer again, which is what is true.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 
 /// How long an answered ask waits for its owner to take it away before it takes clicks again.
 export const ANSWER_HOLD_MS = 10_000;
@@ -32,11 +33,54 @@ export function useAnswerHold<T>(
   }, [onRelease]);
   useEffect(() => {
     if (!mark) return;
-    const timer = setTimeout(() => {
+    const start = Date.now();
+    const dueAt = start + ms;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const fire = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
       setMark((current) => (current === mark ? undefined : current));
       release.current?.(mark.value);
-    }, ms);
-    return () => clearTimeout(timer);
+    };
+    const arm = (now: number, initial: boolean) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (!initial && left <= 0) {
+        fire();
+        return;
+      }
+      // timeout: release held answer/retry mark past bound; hibernates while hidden.
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          fire();
+        },
+        Math.max(0, left),
+      );
+    };
+    if (!isPageHidden()) arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now(), false);
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [mark, ms]);
   const set = useCallback((next: T | undefined | ((current: T | undefined) => T | undefined)) => {
     setMark((current) => {
@@ -60,21 +104,73 @@ export function useAnswerHoldSet(ms: number = ANSWER_HOLD_MS): {
   const [held, setHeld] = useState<ReadonlyMap<string, number>>(() => new Map());
   useEffect(() => {
     if (held.size === 0) return;
-    const now = Date.now();
-    const timers = [...held].map(([id, at]) =>
-      setTimeout(
-        () => {
-          setHeld((current) => {
-            if (current.get(id) !== at) return current;
-            const next = new Map(current);
+    // Coalesce all held entries onto one soonest timer instead of N timers, hibernated while hidden.
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const at of held.values()) {
+      const due = at + ms;
+      if (due < soonest) soonest = due;
+    }
+    const start = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const expireDue = () => {
+      if (done) return;
+      const now = Date.now();
+      if (now < soonest) {
+        clear();
+        if (!isPageHidden()) arm(now, false);
+        return;
+      }
+      done = true;
+      clear();
+      unsubscribe();
+      setHeld((current) => {
+        let next: Map<string, number> | undefined;
+        for (const [id, at] of current) {
+          if (at + ms <= now) {
+            if (!next) next = new Map(current);
             next.delete(id);
-            return next;
-          });
+          }
+        }
+        return next ?? current;
+      });
+    };
+    const arm = (now: number, initial: boolean) => {
+      if (done || timer !== undefined) return;
+      const left = soonest - now;
+      if (!initial && left <= 0) {
+        expireDue();
+        return;
+      }
+      // timeout: coalesce held answer expiries onto one soonest timer; hibernates while hidden.
+      timer = setTimeout(
+        () => {
+          timer = undefined;
+          expireDue();
         },
-        Math.max(0, at + ms - now),
-      ),
-    );
-    return () => timers.forEach(clearTimeout);
+        Math.max(0, left),
+      );
+    };
+    if (!isPageHidden()) arm(start, true);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (done) return;
+        if (hidden) clear();
+        else arm(Date.now(), false);
+      });
+    }
+    return () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
   }, [held, ms]);
   const add = useCallback((id: string) => {
     setHeld((current) => new Map(current).set(id, Date.now()));

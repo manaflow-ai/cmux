@@ -76,35 +76,37 @@ pub fn claims(token: &str) -> Option<Map<String, Value>> {
 /// Base64 with the URL alphabet (or the standard one), padding optional.
 fn base64url_decode(text: &str) -> Option<Vec<u8>> {
     fn value(byte: u8) -> Option<u32> {
-        Some(match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
+        Some(u32::from(match byte {
+            b'A'..=b'Z' => byte.saturating_sub(b'A'),
+            b'a'..=b'z' => byte.saturating_sub(b'a').saturating_add(26),
+            b'0'..=b'9' => byte.saturating_sub(b'0').saturating_add(52),
             b'-' | b'+' => 62,
             b'_' | b'/' => 63,
             _ => return None,
-        } as u32)
+        }))
     }
     let trimmed = text.trim_end_matches('=');
-    if text.len() - trimmed.len() > 2 {
+    if text.len().saturating_sub(trimmed.len()) > 2 {
         return None;
     }
     let bytes = trimmed.as_bytes();
     if bytes.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(bytes.len() * 3 / 4);
+    let mut out = Vec::with_capacity(bytes.len().saturating_mul(3) / 4);
     for chunk in bytes.chunks(4) {
         let mut acc = 0u32;
         for (i, &b) in chunk.iter().enumerate() {
-            acc |= value(b)? << (18 - 6 * i);
+            let shift = 18usize.saturating_sub(6usize.saturating_mul(i));
+            acc |= value(b)?.wrapping_shl(u32::try_from(shift).unwrap_or(0));
         }
-        out.push((acc >> 16) as u8);
+        let [_, b0, b1, b2] = acc.to_be_bytes();
+        out.push(b0);
         if chunk.len() > 2 {
-            out.push((acc >> 8) as u8);
+            out.push(b1);
         }
         if chunk.len() > 3 {
-            out.push(acc as u8);
+            out.push(b2);
         }
     }
     Some(out)
@@ -116,7 +118,7 @@ pub fn expiry(token: &str, now_ms: f64) -> Option<u64> {
     let exp = claims(token)?.get("exp")?.as_f64()?;
     let now = now_ms / 1000.0;
     (exp.is_finite() && exp > 0.0 && exp <= now + MAX_LIFETIME_SECS)
-        .then_some((exp * 1000.0) as u64)
+        .then(|| crate::ops::f64_to_u64_saturating(exp * 1000.0))
 }
 
 fn string_claim(token: &str, key: &str) -> Option<String> {
@@ -138,7 +140,7 @@ pub fn team(token: &str) -> Option<String> {
 
 /// The expiry a token without a readable `exp` is leased until.
 pub fn fallback_expiry(now_ms: f64) -> u64 {
-    (now_ms + FALLBACK_LIFETIME_SECS * 1000.0) as u64
+    crate::ops::f64_to_u64_saturating(now_ms + FALLBACK_LIFETIME_SECS * 1000.0)
 }
 
 /// `cloud.jwt_claims` request.

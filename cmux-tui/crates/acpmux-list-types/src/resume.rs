@@ -173,10 +173,6 @@ impl ResumeErrorClass {
             _ => ResumeErrorClass::Unknown,
         }
     }
-
-    fn index(self) -> usize {
-        self as usize
-    }
 }
 
 impl std::fmt::Display for ResumeErrorClass {
@@ -212,17 +208,43 @@ impl ResumeBudget {
         Self::default()
     }
 
+    #[inline]
+    fn slot(&self, class: ResumeErrorClass) -> u32 {
+        let [gap, deadline, clean, auth, transient, unknown] = self.used;
+        match class {
+            ResumeErrorClass::GapTooOld => gap,
+            ResumeErrorClass::DeadlineExceeded => deadline,
+            ResumeErrorClass::CleanClose => clean,
+            ResumeErrorClass::Auth => auth,
+            ResumeErrorClass::Transient => transient,
+            ResumeErrorClass::Unknown => unknown,
+        }
+    }
+
+    #[inline]
+    fn slot_mut(&mut self, class: ResumeErrorClass) -> &mut u32 {
+        let [gap, deadline, clean, auth, transient, unknown] = &mut self.used;
+        match class {
+            ResumeErrorClass::GapTooOld => gap,
+            ResumeErrorClass::DeadlineExceeded => deadline,
+            ResumeErrorClass::CleanClose => clean,
+            ResumeErrorClass::Auth => auth,
+            ResumeErrorClass::Transient => transient,
+            ResumeErrorClass::Unknown => unknown,
+        }
+    }
+
     /// The answer to a failure of `class`.
     pub fn on_failure(&mut self, class: ResumeErrorClass) -> Decision {
         let policy = class.policy();
-        let mut spent = 0;
-        let used = self.used.get_mut(class.index()).unwrap_or(&mut spent);
+        let used = self.slot_mut(class);
         if *used >= policy.attempts {
             return Decision::Surface { class, attempts: *used };
         }
         let attempt = *used;
-        *used += 1;
-        Decision::Act { step: policy.step, after: policy.wait(attempt), attempt: attempt + 1 }
+        let next = attempt.saturating_add(1);
+        *used = next;
+        Decision::Act { step: policy.step, after: policy.wait(attempt), attempt: next }
     }
 
     /// A resume succeeded: every class has its whole budget again.
@@ -238,7 +260,7 @@ impl ResumeBudget {
 
     /// The attempts `class` has spent since the last success.
     pub fn used(&self, class: ResumeErrorClass) -> u32 {
-        self.used.get(class.index()).copied().unwrap_or_default()
+        self.slot(class)
     }
 }
 

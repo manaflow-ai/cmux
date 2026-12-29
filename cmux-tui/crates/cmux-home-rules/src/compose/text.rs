@@ -92,13 +92,112 @@ pub fn folded_prefix(a: &str, b: &str) -> bool {
     fold(a).starts_with(&fold(b))
 }
 
+#[inline]
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    if haystack.len() < needle.len() {
+        return false;
+    }
+    let first_lo = first.to_ascii_lowercase();
+    let first_hi = first.to_ascii_uppercase();
+    if rest.is_empty() {
+        return haystack.iter().any(|&b| b == first_lo || b == first_hi);
+    }
+    haystack.windows(needle.len()).any(|w| {
+        w.split_first().is_some_and(|(&b, tail)| {
+            (b == first_lo || b == first_hi) && tail.eq_ignore_ascii_case(rest)
+        })
+    })
+}
+
+/// Pre-folded search needle so scanning a contact list folds the query once instead of per item.
+pub(crate) enum FoldedNeedle<'a> {
+    Ascii(std::borrow::Cow<'a, [u8]>),
+    Unicode(String),
+}
+
+impl<'a> FoldedNeedle<'a> {
+    #[inline]
+    pub(crate) fn new(needle: &'a str) -> Self {
+        if needle.is_ascii() {
+            Self::Ascii(std::borrow::Cow::Borrowed(needle.as_bytes()))
+        } else {
+            let folded = fold(needle);
+            if folded.is_ascii() {
+                Self::Ascii(std::borrow::Cow::Owned(folded.into_bytes()))
+            } else {
+                Self::Unicode(folded)
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_equal(&self, candidate: &str) -> bool {
+        match self {
+            Self::Ascii(needle) => {
+                if candidate.is_ascii() {
+                    candidate.as_bytes().eq_ignore_ascii_case(needle)
+                } else {
+                    fold(candidate).as_bytes().eq_ignore_ascii_case(needle)
+                }
+            }
+            Self::Unicode(needle) => fold(candidate) == *needle,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_prefix_of(&self, candidate: &str) -> bool {
+        match self {
+            Self::Ascii(needle) => {
+                if candidate.is_ascii() {
+                    candidate
+                        .as_bytes()
+                        .get(..needle.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(needle))
+                } else {
+                    let folded = fold(candidate);
+                    folded
+                        .as_bytes()
+                        .get(..needle.len())
+                        .is_some_and(|head| head.eq_ignore_ascii_case(needle))
+                }
+            }
+            Self::Unicode(needle) => fold(candidate).starts_with(needle.as_str()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn is_in(&self, candidate: &str) -> bool {
+        match self {
+            Self::Ascii(needle) => {
+                if needle.is_empty() {
+                    return true;
+                }
+                if candidate.is_ascii() {
+                    contains_ascii_ci(candidate.as_bytes(), needle)
+                } else {
+                    contains_ascii_ci(fold(candidate).as_bytes(), needle)
+                }
+            }
+            Self::Unicode(needle) => {
+                if needle.is_empty() {
+                    return true;
+                }
+                fold(candidate).contains(needle.as_str())
+            }
+        }
+    }
+}
+
 /// `a.range(of: b, options: [.caseInsensitive, .diacriticInsensitive]) != nil`.
 pub fn folded_contains(a: &str, b: &str) -> bool {
     if b.is_empty() {
         return true;
     }
     if a.is_ascii() && b.is_ascii() {
-        return a.as_bytes().windows(b.len()).any(|w| w.eq_ignore_ascii_case(b.as_bytes()));
+        return contains_ascii_ci(a.as_bytes(), b.as_bytes());
     }
     fold(a).contains(&fold(b))
 }

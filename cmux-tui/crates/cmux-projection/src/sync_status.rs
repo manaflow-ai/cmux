@@ -67,19 +67,19 @@ pub struct Counts {
 impl Counts {
     /// Counts one file of `size` bytes.
     pub fn add(&mut self, size: u64, held: bool) {
-        self.files += 1;
+        self.files = self.files.saturating_add(1);
         self.bytes = self.bytes.saturating_add(size);
         if held {
-            self.held_files += 1;
+            self.held_files = self.held_files.saturating_add(1);
             self.held_bytes = self.held_bytes.saturating_add(size);
         }
     }
 
     /// Adds `other` in.
     pub fn merge(&mut self, other: &Self) {
-        self.files += other.files;
+        self.files = self.files.saturating_add(other.files);
         self.bytes = self.bytes.saturating_add(other.bytes);
-        self.held_files += other.held_files;
+        self.held_files = self.held_files.saturating_add(other.held_files);
         self.held_bytes = self.held_bytes.saturating_add(other.held_bytes);
     }
 
@@ -341,7 +341,28 @@ impl Rate {
 
     #[must_use]
     pub fn bytes_per_s(&self) -> u64 {
-        self.bytes_per_s.max(0.0) as u64
+        let v = self.bytes_per_s;
+        if v.is_nan() || v <= 0.0 {
+            return 0;
+        }
+        if v.is_infinite() {
+            return u64::MAX;
+        }
+        let bits = v.to_bits();
+        let exp = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0).saturating_sub(1023);
+        if exp < 0 {
+            return 0;
+        }
+        if exp >= 64 {
+            return u64::MAX;
+        }
+        let mantissa = (bits & ((1u64 << 52).saturating_sub(1))) | (1u64 << 52);
+        let shift = u32::try_from(exp).unwrap_or(0);
+        if shift >= 52 {
+            mantissa.checked_shl(shift.saturating_sub(52)).unwrap_or(u64::MAX)
+        } else {
+            mantissa >> 52u32.saturating_sub(shift)
+        }
     }
 }
 

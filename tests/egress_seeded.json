@@ -195,10 +195,10 @@
    "test": "cmux-tui/crates/cmux-tui/src/devices/setup_tests.rs::seeded_feed_read_sends_no_credential"
   },
   "cmux_tui::link::sync_cli::memory_http": {
-   "test": "cmux-tui/crates/cmux-tui/src/link/sync_cli/memory_http_tests.rs::seeded_secrets_beside_the_carried_files_never_reach_the_wire"
+   "test": "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/memory_http_tests.rs::seeded_secrets_beside_the_carried_files_never_reach_the_wire"
   },
   "cmux_tui::link::sync_cli::store": {
-   "test": "cmux-tui/crates/cmux-tui/src/link/sync_cli/store_seeded_tests.rs::the_store_credential_rides_only_in_authorization"
+   "test": "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/store_seeded_tests.rs::the_store_credential_rides_only_in_authorization"
   },
   "cmux_tui::nightly::feed": {
    "none": "GETs of the public nightly release notes and their signatures under files-next.cmux.com with the cmux user-agent: no token, cookie or person data"

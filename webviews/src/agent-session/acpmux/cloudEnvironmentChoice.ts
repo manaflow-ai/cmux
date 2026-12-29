@@ -38,17 +38,27 @@ export function cloudStartEnvironment(explicit: string | undefined, pick: string
 /// able to make sure arbitrary paying users/teammates can properly use it with the way that we
 /// properly use it".
 export function autoEnvironment(environments: readonly CloudEnvironment[]): CloudEnvironmentChoice | undefined {
-  const found =
-    environments.find((environment) => environment.is_default && environment.scope === "team") ??
-    environments.find((environment) => environment.is_default && environment.scope === "personal") ??
-    environments.find((environment) => environment.is_default);
+  let personalDefault: CloudEnvironment | undefined;
+  let anyDefault: CloudEnvironment | undefined;
+  for (let i = 0; i < environments.length; i += 1) {
+    const environment = environments[i]!;
+    if (!environment.is_default) continue;
+    if (environment.scope === "team") return { id: environment.id, name: environment.name };
+    if (personalDefault === undefined && environment.scope === "personal") personalDefault = environment;
+    if (anyDefault === undefined) anyDefault = environment;
+  }
+  const found = personalDefault ?? anyDefault;
   return found ? { id: found.id, name: found.name } : undefined;
 }
 
 /// What Edit opens while Auto is the pick: in a team's context the team's Default (`autoEnvironment`)
 /// by id; else none, so the editor opens the personal Default as it always has.
 export function autoEditEnvironment(environments: readonly CloudEnvironment[]): string | undefined {
-  return environments.find((environment) => environment.is_default && environment.scope === "team")?.id;
+  for (let i = 0; i < environments.length; i += 1) {
+    const environment = environments[i]!;
+    if (environment.is_default && environment.scope === "team") return environment.id;
+  }
+  return undefined;
 }
 
 /// A new chat's pick, held with its run mode (`RunModeRows.environment`): App.tsx keeps it per chat

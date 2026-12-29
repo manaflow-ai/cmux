@@ -94,3 +94,29 @@ fn c_abi_the_codes() {
     // SAFETY: a null buffer is ignored.
     unsafe { cmux_update_prewarm_bytes_free(empty()) };
 }
+
+#[test]
+fn c_abi_error_precedence_and_escaped_json_strings() {
+    // Unknown op with malformed or non-object JSON still reports ERR_INVALID (matching Value parse order).
+    assert_eq!(call_bytes("nope", b"{not json"), Err(CMUX_UPDATE_PREWARM_ERR_INVALID));
+    assert_eq!(call_bytes("nope", b"[1, 2]"), Err(CMUX_UPDATE_PREWARM_ERR_INVALID));
+    assert_eq!(call_bytes("nope", b""), Err(CMUX_UPDATE_PREWARM_ERR_UNKNOWN_OP));
+    assert_eq!(call_bytes("nope", b"  { } "), Err(CMUX_UPDATE_PREWARM_ERR_UNKNOWN_OP));
+
+    // Escaped JSON strings force Cow::Owned during deserialization and round-trip cleanly.
+    let encoded = call(
+        "marker.encode",
+        &json!({"build": "4382263402601", "state": "skipped", "reason": "line1\nline2\t\"quoted\""}),
+    );
+    assert_eq!(encoded, Ok(json!({"line": "4382263402601 skipped line1 line2 \"quoted\"\n"})));
+    let verdict = call(
+        "marker.verdict",
+        &json!({"build": "4382263402601", "marker": "4382263402601 skipped line1 line2 \"quoted\"\n"}),
+    );
+    assert_eq!(
+        verdict,
+        Ok(
+            json!({"pre_warmed": false, "reason": "skipped:line1 line2 \"quoted\"", "consume": true})
+        )
+    );
+}

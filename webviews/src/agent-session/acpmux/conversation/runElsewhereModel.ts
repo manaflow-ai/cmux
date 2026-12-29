@@ -4,10 +4,31 @@
 // crates/acpmux/src/run_elsewhere.rs); this module holds what the rows share: when the chip
 // shows, the client the rows call, and one small store of each row's run, keyed by tool call, so
 // a run's change re-renders only its own row.
-import { createContext, useSyncExternalStore } from "react";
+import { createContext, useCallback, useSyncExternalStore } from "react";
 
 let offerOn = false;
 const offerListeners = new Set<() => void>();
+let offerListenersSnapshot: (() => void)[] | null = null;
+const RUN_IN_BACKGROUND_RE = /"run_in_background"\s*:\s*true/;
+const DECODE_STREAM_OPTS = { stream: true } as const;
+
+function notifyOfferListeners(): void {
+  const size = offerListeners.size;
+  if (size === 0) return;
+  if (size === 1) {
+    offerListeners.values().next().value!();
+    return;
+  }
+  let snapshot = offerListenersSnapshot;
+  if (snapshot === null) {
+    snapshot = [...offerListeners];
+    offerListenersSnapshot = snapshot;
+  }
+  for (let i = 0; i < snapshot.length; i += 1) {
+    const listener = snapshot[i]!;
+    if (offerListeners.has(listener)) listener();
+  }
+}
 
 /** The host pushed the theme (`runElsewhere`): only `true` turns the "Run on a bigger machine" offer
  * on. Off by default: Leo, 2026-11-30, said to stop showing that line, so no chip, no timer and no
@@ -16,12 +37,15 @@ export function configureRunElsewhere(value: unknown): void {
   const next = value === true;
   if (next === offerOn) return;
   offerOn = next;
-  for (const listener of offerListeners) listener();
+  notifyOfferListeners();
 }
 
 const subscribeOffer = (listener: () => void) => {
   offerListeners.add(listener);
-  return () => void offerListeners.delete(listener);
+  offerListenersSnapshot = null;
+  return () => {
+    if (offerListeners.delete(listener)) offerListenersSnapshot = null;
+  };
 };
 const offerSnapshot = () => offerOn;
 
@@ -118,7 +142,9 @@ let hostRelays = true;
 export class RunElsewhereStore {
   private runs = new Map<string, RunState>();
   private listeners = new Map<string, Set<() => void>>();
+  private listenersSnapshots = new Map<string, (() => void)[]>();
   private relayListeners = new Set<() => void>();
+  private relayListenersSnapshot: (() => void)[] | null = null;
   /** A chat opened after the host refused starts knowing it. */
   private relaying = hostRelays;
   /** Each tool call's `offerNow` answer, asked once per row. */
@@ -142,12 +168,29 @@ export class RunElsewhereStore {
     hostRelays = false;
     if (!this.relaying) return;
     this.relaying = false;
-    for (const listener of this.relayListeners) listener();
+    const size = this.relayListeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.relayListeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.relayListenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.relayListeners];
+      this.relayListenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.relayListeners.has(listener)) listener();
+    }
   }
 
   subscribeRelays(listener: () => void): () => void {
     this.relayListeners.add(listener);
-    return () => this.relayListeners.delete(listener);
+    this.relayListenersSnapshot = null;
+    return () => {
+      if (this.relayListeners.delete(listener)) this.relayListenersSnapshot = null;
+    };
   }
 
   get(toolCallId: string): RunState | undefined {
@@ -157,15 +200,32 @@ export class RunElsewhereStore {
   set(toolCallId: string, state: RunState | undefined) {
     if (state) this.runs.set(toolCallId, state);
     else this.runs.delete(toolCallId);
-    for (const listener of this.listeners.get(toolCallId) ?? []) listener();
+    const set = this.listeners.get(toolCallId);
+    if (!set) return;
+    const size = set.size;
+    if (size === 0) return;
+    if (size === 1) {
+      set.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenersSnapshots.get(toolCallId);
+    if (!snapshot) {
+      snapshot = [...set];
+      this.listenersSnapshots.set(toolCallId, snapshot);
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (set.has(listener)) listener();
+    }
   }
 
   subscribe(toolCallId: string, listener: () => void): () => void {
     let set = this.listeners.get(toolCallId);
     if (!set) this.listeners.set(toolCallId, (set = new Set()));
     set.add(listener);
+    this.listenersSnapshots.delete(toolCallId);
     return () => {
-      set.delete(listener);
+      if (set.delete(listener)) this.listenersSnapshots.delete(toolCallId);
       if (set.size === 0) this.listeners.delete(toolCallId);
     };
   }
@@ -183,15 +243,22 @@ const NONE = () => () => undefined;
 
 /** Tool call `toolCallId`'s run, re-read only when it changes. */
 export function useRun(runs: RunElsewhere | undefined, toolCallId: string): RunState | undefined {
-  const read = () => runs?.store.get(toolCallId);
+  const store = runs?.store;
+  const subscribe = useCallback(
+    (listener: () => void) => (store ? store.subscribe(toolCallId, listener) : NONE()),
+    [store, toolCallId],
+  );
+  const read = useCallback(() => store?.get(toolCallId), [store, toolCallId]);
   // The same read serves a server render (renderToString), which has no store to wait on.
-  return useSyncExternalStore(runs ? (listener) => runs.store.subscribe(toolCallId, listener) : NONE, read, read);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 /** Whether the pane's host relays the run's requests, re-read when it refuses one. */
 export function useHostRelays(runs: RunElsewhere | undefined): boolean {
-  const read = () => runs?.store.relays() ?? false;
-  return useSyncExternalStore(runs ? (listener) => runs.store.subscribeRelays(listener) : NONE, read, read);
+  const store = runs?.store;
+  const subscribe = useCallback((listener: () => void) => (store ? store.subscribeRelays(listener) : NONE()), [store]);
+  const read = useCallback(() => store?.relays() ?? false, [store]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 /** Back to a fresh page: stores made from now on take the host as relaying (tests, the gallery). */
@@ -204,7 +271,7 @@ export function resetHostRelays() {
  * command already leaves the chat free, so it is never offered another machine. */
 export function inBackground(tool: { background?: unknown; inputSummary?: string }): boolean {
   if (tool.background) return true;
-  return /"run_in_background"\s*:\s*true/.test(tool.inputSummary ?? "");
+  return tool.inputSummary ? RUN_IN_BACKGROUND_RE.test(tool.inputSummary) : false;
 }
 
 /** When the chip shows: a shell call with a command line, still running in the foreground, from
@@ -232,8 +299,14 @@ export function chipDueAt(tool: {
 /** The machine a panel picks first: the one chosen last time if it can still take the run, else
  * the first that can. */
 export function firstMachine(machines: RunMachine[], last?: string): string | undefined {
-  const ok = machines.filter((m) => m.ok);
-  return ok.find((m) => m.name === last)?.name ?? ok[0]?.name;
+  let firstOk: string | undefined;
+  for (let i = 0; i < machines.length; i += 1) {
+    const m = machines[i]!;
+    if (!m.ok) continue;
+    if (m.name === last) return m.name;
+    if (firstOk === undefined) firstOk = m.name;
+  }
+  return firstOk;
 }
 
 /** The most output a run row keeps: its newest bytes, as a terminal's scrollback would. */
@@ -255,7 +328,7 @@ export function decodeChunk(decoder: TextDecoder, base64: string): string {
   const raw = atob(base64);
   const bytes = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return decoder.decode(bytes, { stream: true });
+  return decoder.decode(bytes, DECODE_STREAM_OPTS);
 }
 
 /** The wait before the next output read: short while bytes arrive, backing off to 2 s while the

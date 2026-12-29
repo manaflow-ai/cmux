@@ -25,22 +25,45 @@ type Site = { count: number; sample: string };
 
 const SITE_FRAMES = 3;
 
+const KEYFRAME_META_KEYS: ReadonlySet<string> = new Set(["offset", "easing", "composite", "computedOffset"]);
+
 /** The first frames of the caller's stack outside this file, as one short key. */
 function callSite(): string {
-  const lines = (new Error().stack ?? "").split("\n").slice(1);
-  const own = lines.filter((line) => !line.includes("idleProbe"));
-  return own
-    .slice(0, SITE_FRAMES)
-    .map((line) => line.trim().replace(/^at /, "").slice(0, 160))
-    .join(" < ");
+  const stack = new Error().stack;
+  if (!stack) return "";
+  const firstNl = stack.indexOf("\n");
+  if (firstNl < 0) return "";
+  let out = "";
+  let count = 0;
+  let start = firstNl + 1;
+  while (start <= stack.length && count < SITE_FRAMES) {
+    const nl = stack.indexOf("\n", start);
+    const end = nl < 0 ? stack.length : nl;
+    const raw = stack.slice(start, end);
+    if (!raw.includes("idleProbe")) {
+      let frame = raw.trim();
+      if (frame.startsWith("at ")) frame = frame.slice(3);
+      if (frame.length > 160) frame = frame.slice(0, 160);
+      out = count === 0 ? frame : `${out} < ${frame}`;
+      count += 1;
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  return out;
 }
 
 function describe(node: Node | null): string {
   if (!node) return "?";
   const element = node instanceof Element ? node : node.parentElement;
   if (!element) return node.nodeName;
-  const classes = [...element.classList].slice(0, 3).join(".");
-  return `${element.tagName.toLowerCase()}${classes ? `.${classes}` : ""}`;
+  const classList = element.classList;
+  const limit = Math.min(classList.length, 3);
+  let tag = element.tagName.toLowerCase();
+  for (let i = 0; i < limit; i += 1) {
+    tag += `.${classList[i]}`;
+  }
+  return tag;
 }
 
 /** A host push frame's key: its JSON-RPC method (and a session update's kind), or "reply". */
@@ -58,8 +81,8 @@ export function pushKey(frame: string): string {
 /** Posts made between two `peekNativePosts` counts, by method. */
 export function postsBetween(before: Record<string, number>, after: Record<string, number>): Map<string, Site> {
   const out = new Map<string, Site>();
-  for (const [method, count] of Object.entries(after)) {
-    const added = count - (before[method] ?? 0);
+  for (const method in after) {
+    const added = after[method]! - (before[method] ?? 0);
     if (added > 0) out.set(method, { count: added, sample: "" });
   }
   return out;
@@ -68,10 +91,16 @@ export function postsBetween(before: Record<string, number>, after: Record<strin
 type Transport = { receive(event: { frames?: string[] }): void };
 
 function top(map: Map<string, Site>, limit = 12) {
-  return [...map.entries()]
-    .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, limit)
-    .map(([site, { count, sample }]) => ({ site, count, sample }));
+  if (map.size === 0) return [];
+  const entries = [...map.entries()];
+  entries.sort((a, b) => b[1].count - a[1].count);
+  const count = Math.min(entries.length, limit);
+  const out: { site: string; count: number; sample: string }[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const [site, data] = entries[i]!;
+    out.push({ site, count: data.count, sample: data.sample });
+  }
+  return out;
 }
 
 /** A probe in its window: a second one would save the first one's wrappers and put them back for good. */
@@ -178,23 +207,38 @@ async function probe(options: IdleProbeOptions): Promise<Record<string, unknown>
     loafObserver?.disconnect();
   }
   const seconds = (performance.now() - started) / 1000;
-  const animations = (document.getAnimations?.() ?? [])
-    .filter((animation) => animation.playState === "running")
-    .map((animation) => {
-      const effect = animation.effect as KeyframeEffect | null;
-      const properties = new Set<string>();
-      for (const frame of effect?.getKeyframes?.() ?? [])
-        for (const key of Object.keys(frame))
-          if (!["offset", "easing", "composite", "computedOffset"].includes(key)) properties.add(key);
-      return {
-        name: (animation as CSSAnimation).animationName ?? animation.id ?? animation.constructor.name,
-        target: describe(effect?.target ?? null),
-        properties: [...properties],
-        visible: effect?.target ? ((effect.target as Element).checkVisibility?.() ?? null) : null,
-      };
+  const allAnimations = document.getAnimations?.() ?? [];
+  const animations: { name: string; target: string; properties: string[]; visible: boolean | null }[] = [];
+  let runningAnimationCount = 0;
+  for (let i = 0; i < allAnimations.length; i += 1) {
+    const animation = allAnimations[i]!;
+    if (animation.playState !== "running") continue;
+    runningAnimationCount += 1;
+    if (animations.length >= 20) continue;
+    const effect = animation.effect as KeyframeEffect | null;
+    const properties = new Set<string>();
+    const keyframes = effect?.getKeyframes?.();
+    if (keyframes) {
+      for (let k = 0; k < keyframes.length; k += 1) {
+        const frame = keyframes[k]!;
+        for (const key in frame) {
+          if (!KEYFRAME_META_KEYS.has(key)) properties.add(key);
+        }
+      }
+    }
+    animations.push({
+      name: (animation as CSSAnimation).animationName ?? animation.id ?? animation.constructor.name,
+      target: describe(effect?.target ?? null),
+      properties: [...properties],
+      visible: effect?.target ? ((effect.target as Element).checkVisibility?.() ?? null) : null,
     });
+  }
   const posts = postsBetween(postsBefore, peekNativePosts());
-  const sum = (map: Map<string, Site>) => [...map.values()].reduce((total, site) => total + site.count, 0);
+  const sum = (map: Map<string, Site>) => {
+    let total = 0;
+    for (const site of map.values()) total += site.count;
+    return total;
+  };
   return {
     seconds: Math.round(seconds * 10) / 10,
     visibility: document.visibilityState,
@@ -213,8 +257,8 @@ async function probe(options: IdleProbeOptions): Promise<Record<string, unknown>
     mutations: top(mutations),
     pushes: top(pushes),
     posts: top(posts),
-    animations: animations.slice(0, 20),
-    animation_count: animations.length,
+    animations,
+    animation_count: runningAnimationCount,
     long_frames: loafs,
   };
 }

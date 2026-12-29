@@ -44,6 +44,15 @@ final class HomeChiefOnboardingBubble: NSView {
     var hasTail = true { didSet { if hasTail != oldValue { needsLayout = true } } }
     private var scale: CGFloat = 1
     private var textColor = NSColor.labelColor
+    struct BubbleLayoutKey: Equatable {
+        let bounds: CGRect
+        let hasTail: Bool
+        let scale: CGFloat
+        let backing: CGFloat
+    }
+    private var lastGradientKey: (topY: CGFloat, height: CGFloat, span: CGFloat, topDown: Bool)?
+    private(set) var cachedLayout: (key: BubbleLayoutKey, path: CGPath)?
+    private var cachedTextSize: (maxWidth: CGFloat, text: String, scale: CGFloat, size: CGSize)?
     private struct StyleKey: Equatable {
         let text: String
         let scale: CGFloat
@@ -52,21 +61,8 @@ final class HomeChiefOnboardingBubble: NSView {
         let b: CGFloat
         let a: CGFloat
     }
-    private struct LayoutKey: Equatable {
-        let bounds: CGRect
-        let outgoing: Bool
-        let hasTail: Bool
-        let scale: CGFloat
-        let backing: CGFloat
-    }
-    private var lastGradientKey: (topY: CGFloat, height: CGFloat, span: CGFloat, topDown: Bool)?
     private var styledKey: StyleKey?
-    private var cachedTextSize: (maxWidth: CGFloat, size: CGSize)?
-    private var cachedLayoutKey: LayoutKey?
-    private(set) var restyleBuildCount = 0
-    private(set) var textMeasureCount = 0
-    private(set) var pathBuildCount = 0
-    private var attributed = NSAttributedString()
+    private(set) var attributed = NSAttributedString()
 
     static var padX: CGFloat { HomeBubbleStyle.padX }
     static var padY: CGFloat { HomeBubbleStyle.padY }
@@ -172,21 +168,19 @@ final class HomeChiefOnboardingBubble: NSView {
             .font: NSFont.systemFont(ofSize: size), .foregroundColor: textColor, .paragraphStyle: paragraph, .kern: Self.kern * scale,
         ])
         styledKey = key
-        cachedTextSize = nil
-        restyleBuildCount += 1
         ink.attributed = attributed
         needsLayout = true
     }
 
     private func textSize(maxWidth: CGFloat) -> CGSize {
-        let clamped = max(1, maxWidth)
-        if let cached = cachedTextSize, cached.maxWidth == clamped { return cached.size }
-        textMeasureCount += 1
-        let rect = attributed.boundingRect(with: CGSize(width: clamped, height: .greatestFiniteMagnitude),
+        if let cached = cachedTextSize, cached.maxWidth == maxWidth, cached.text == text, cached.scale == scale {
+            return cached.size
+        }
+        let rect = attributed.boundingRect(with: CGSize(width: max(1, maxWidth), height: .greatestFiniteMagnitude),
                                            options: [.usesLineFragmentOrigin])
-        let measured = CGSize(width: ceil(rect.width), height: ceil(rect.height))
-        cachedTextSize = (clamped, measured)
-        return measured
+        let size = CGSize(width: ceil(rect.width), height: ceil(rect.height))
+        cachedTextSize = (maxWidth, text, scale, size)
+        return size
     }
 
     /// The body's size when it may be up to `width` wide: its text's widest line plus the padding.
@@ -195,14 +189,18 @@ final class HomeChiefOnboardingBubble: NSView {
         return CGSize(width: text.width + 2 * Self.padX * scale, height: text.height + 2 * Self.padY * scale)
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let backing = window?.backingScaleFactor ?? 2
-        let layoutKey = LayoutKey(bounds: bounds, outgoing: outgoing, hasTail: hasTail, scale: scale, backing: backing)
-        if cachedLayoutKey != layoutKey || shape.path == nil {
-            cachedLayoutKey = layoutKey
-            pathBuildCount += 1
+        let key = BubbleLayoutKey(bounds: bounds, hasTail: hasTail, scale: scale, backing: backing)
+        if cachedLayout?.key != key {
             let path = Self.path(body: bounds, outgoing: outgoing, tail: hasTail, scale: scale)
+            cachedLayout = (key, path)
             let drop = hasTail ? ceil(HomeBubbleStyle.tailDrop(outgoing: outgoing) * scale) : 0
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -216,10 +214,11 @@ final class HomeChiefOnboardingBubble: NSView {
             gradientMask.frame = gradient.bounds
             gradientMask.path = path
             CATransaction.commit()
-            ink.frame = CGRect(x: Self.padX * scale, y: Self.padY * scale, width: max(0, bounds.width - 2 * Self.padX * scale),
-                               height: max(0, bounds.height - 2 * Self.padY * scale))
         }
         updateGradientPoints()
+        let inkRect = CGRect(x: Self.padX * scale, y: Self.padY * scale, width: max(0, bounds.width - 2 * Self.padX * scale),
+                             height: max(0, bounds.height - 2 * Self.padY * scale))
+        if ink.frame != inkRect { ink.frame = inkRect }
     }
 
     /// The shared `MessagesLabHome` bubble outline (`BubblePath.make`) in this view's flipped space.

@@ -8,6 +8,12 @@ const HEADER: usize = 24;
 const DESCRIPTOR: usize = 12;
 /// Big enough for any protocol message plus the kernel's trailer.
 const RECV_CAP: usize = 1024;
+const RECV_CAP_U32: u32 = 1024;
+/// Stack buffer capacity in `u64` words (256 B): covers every protocol message (`<= 108` B)
+/// without heap allocation on the 120 Hz frame and input hot paths.
+const SEND_STACK_U64: usize = 32;
+/// Most inline port rights held without heap allocation (`MAX_BUFFERS` = 4, plus headroom).
+pub const MAX_INCOMING_PORTS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MachError(pub kern_return_t);
@@ -78,14 +84,15 @@ pub struct Outgoing<'a> {
     pub body: &'a [u8],
 }
 
-pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
+fn write_and_send(
+    storage: &mut [u64],
+    size: usize,
+    size_u32: u32,
+    msg: &Outgoing<'_>,
+    timeout_ms: u32,
+) -> Result<(), MachError> {
     let complex = !msg.ports.is_empty();
-    let size = HEADER
-        + if complex { 4 + DESCRIPTOR * msg.ports.len() } else { 0 }
-        + msg.body.len().next_multiple_of(4);
-    // u64 storage: mach_msg wants the buffer naturally aligned.
-    let mut storage = vec![0u64; size.div_ceil(8)];
-    // SAFETY: `storage` holds at least `size` bytes.
+    // SAFETY: caller ensured `storage.len() * 8 >= size`.
     let buf = unsafe { std::slice::from_raw_parts_mut(storage.as_mut_ptr().cast::<u8>(), size) };
     let mut bits = msg.remote_disposition | (msg.local_disposition << 8);
     if complex {
@@ -99,13 +106,14 @@ pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
         at = at.saturating_add(4);
     };
     put(buf, bits);
-    put(buf, size as u32);
+    put(buf, size_u32);
     put(buf, msg.remote);
     put(buf, msg.local);
     put(buf, 0); // voucher
     put(buf, msg.id as u32);
     if complex {
-        put(buf, msg.ports.len() as u32);
+        let port_count = u32::try_from(msg.ports.len()).map_err(|_| MachError(-1))?;
+        put(buf, port_count);
         for &(name, disposition) in msg.ports {
             put(buf, name);
             put(buf, 0); // pad1
@@ -116,12 +124,12 @@ pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
     if let Some(dst) = buf.get_mut(at..at.saturating_add(msg.body.len())) {
         dst.copy_from_slice(msg.body);
     }
-    // SAFETY: a well-formed message of `size` bytes in a buffer we own.
+    // SAFETY: a well-formed message of `size_u32` bytes in a buffer we own.
     let kr = unsafe {
         mach_msg(
             storage.as_mut_ptr().cast::<c_void>(),
             MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-            size as u32,
+            size_u32,
             0,
             MACH_PORT_NULL,
             timeout_ms,
@@ -131,14 +139,38 @@ pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
     check(kr)
 }
 
-/// One received message. Port rights in `ports` belong to the caller from here on.
-#[derive(Debug, Default)]
+pub fn send(msg: &Outgoing<'_>, timeout_ms: u32) -> Result<(), MachError> {
+    let complex = !msg.ports.is_empty();
+    let desc_bytes =
+        if complex { 4usize.saturating_add(DESCRIPTOR.saturating_mul(msg.ports.len())) } else { 0 };
+    let body_aligned = msg.body.len().checked_next_multiple_of(4).ok_or(MachError(-1))?;
+    let size = HEADER
+        .checked_add(desc_bytes)
+        .and_then(|n| n.checked_add(body_aligned))
+        .ok_or(MachError(-1))?;
+    let size_u32 = u32::try_from(size).map_err(|_| MachError(-1))?;
+    let words = size.div_ceil(8);
+    // u64 storage: mach_msg wants the buffer naturally aligned.
+    if words <= SEND_STACK_U64 {
+        let mut storage = [0u64; SEND_STACK_U64];
+        write_and_send(&mut storage, size, size_u32, msg, timeout_ms)
+    } else {
+        let mut storage = vec![0u64; words];
+        write_and_send(&mut storage, size, size_u32, msg, timeout_ms)
+    }
+}
+
+/// One received message stored inline on the stack (zero heap allocations per frame/event).
+/// Port rights in `ports` belong to the caller from here on.
+#[derive(Debug)]
 pub struct Incoming {
     pub id: i32,
     /// After the kernel's swap: the sender's reply port (a send right), or 0.
     pub reply: mach_port_t,
-    pub ports: Vec<mach_port_t>,
-    pub body: Vec<u8>,
+    ports: [mach_port_t; MAX_INCOMING_PORTS],
+    port_count: usize,
+    body: [u8; RECV_CAP],
+    body_len: usize,
 }
 
 /// Waits up to `timeout_ms` (0: just look) for one message. `Ok(None)` on timeout.
@@ -150,7 +182,7 @@ pub fn receive(port: mach_port_t, timeout_ms: u32) -> Result<Option<Incoming>, M
             storage.as_mut_ptr().cast::<c_void>(),
             MACH_RCV_MSG | MACH_RCV_TIMEOUT,
             0,
-            RECV_CAP as u32,
+            RECV_CAP_U32,
             port,
             timeout_ms,
             MACH_PORT_NULL,
@@ -169,31 +201,47 @@ pub fn receive(port: mach_port_t, timeout_ms: u32) -> Result<Option<Incoming>, M
     };
     let bits = word(0);
     let size = (word(4) as usize).min(RECV_CAP);
-    let mut msg =
-        Incoming { id: word(20) as i32, reply: word(8), ports: Vec::new(), body: Vec::new() };
+    let mut msg = Incoming {
+        id: word(20) as i32,
+        reply: word(8),
+        ports: [MACH_PORT_NULL; MAX_INCOMING_PORTS],
+        port_count: 0,
+        body: [0u8; RECV_CAP],
+        body_len: 0,
+    };
     let mut at = HEADER;
     if bits & MACH_MSGH_BITS_COMPLEX != 0 {
         let count = word(at) as usize;
-        at += 4;
+        at = at.saturating_add(4);
         for _ in 0..count {
-            if at + DESCRIPTOR > size {
+            if at.saturating_add(DESCRIPTOR) > size {
                 break;
             }
-            let kind = word(at + 8) >> 24;
+            let kind = word(at.saturating_add(8)) >> 24;
             if kind == MACH_MSG_PORT_DESCRIPTOR {
-                msg.ports.push(word(at));
+                let name = word(at);
+                if let Some(slot) = msg.ports.get_mut(msg.port_count) {
+                    *slot = name;
+                    msg.port_count = msg.port_count.saturating_add(1);
+                } else {
+                    deallocate(name);
+                }
             }
-            at += DESCRIPTOR;
+            at = at.saturating_add(DESCRIPTOR);
         }
     }
-    msg.body = buf.get(at.min(size)..size).unwrap_or_default().to_vec();
+    let slice = buf.get(at.min(size)..size).unwrap_or_default();
+    if let Some(dst) = msg.body.get_mut(..slice.len()) {
+        dst.copy_from_slice(slice);
+        msg.body_len = slice.len();
+    }
     Ok(Some(msg))
 }
 
 impl Drop for Incoming {
     fn drop(&mut self) {
         // Rights nobody took are released, so a stray message never leaks a port.
-        for &p in &self.ports {
+        for &p in self.ports.get(..self.port_count).unwrap_or(&[]) {
             deallocate(p);
         }
         deallocate(self.reply);
@@ -201,9 +249,16 @@ impl Drop for Incoming {
 }
 
 impl Incoming {
-    pub fn take_ports(&mut self) -> Vec<mach_port_t> {
-        std::mem::take(&mut self.ports)
+    pub fn body(&self) -> &[u8] {
+        self.body.get(..self.body_len).unwrap_or(&[])
     }
+
+    pub fn take_ports(&mut self) -> ([mach_port_t; MAX_INCOMING_PORTS], usize) {
+        let count = std::mem::replace(&mut self.port_count, 0);
+        let ports = std::mem::replace(&mut self.ports, [MACH_PORT_NULL; MAX_INCOMING_PORTS]);
+        (ports, count)
+    }
+
     pub fn take_reply(&mut self) -> mach_port_t {
         std::mem::replace(&mut self.reply, MACH_PORT_NULL)
     }

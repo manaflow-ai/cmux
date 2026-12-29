@@ -397,8 +397,18 @@ impl Schema {
         static SCHEMA: OnceLock<Schema> = OnceLock::new();
         SCHEMA.get_or_init(|| {
             let parsed = Schema::parse_embedded(EMBEDDED.inflate());
-            // crash-allow: the schema is compiled in; the behavior tests parse it on every run.
-            let schema = parsed.expect("the embedded settings schema parses");
+            let schema = parsed.unwrap_or_else(|error| {
+                eprintln!("cmux-config: embedded settings schema failed to parse: {error}");
+                Schema {
+                    version: 0,
+                    schema_hash: String::new(),
+                    sections: Vec::new(),
+                    rows: Vec::new(),
+                    by_key: HashMap::new(),
+                    by_path: HashMap::new(),
+                    build_defaults: std::collections::BTreeMap::new(),
+                }
+            });
             // The build's defaults the app named (`CMUX_NEXT_SETTINGS_BUILD_DEFAULTS`, build_defaults.rs).
             let defaults = std::env::var(BUILD_DEFAULTS_ENV).ok();
             schema.with_build_defaults(&build_defaults_from(defaults.as_deref()))
@@ -490,12 +500,12 @@ impl Schema {
 
     /// The row with dotted key `key`.
     pub fn row(&self, key: &str) -> Option<&Row> {
-        self.by_key.get(key).map(|index| &self.rows[*index])
+        self.by_key.get(key).and_then(|&index| self.rows.get(index))
     }
 
     /// The row at key path `path`.
     pub fn row_at(&self, path: &[String]) -> Option<&Row> {
-        self.by_path.get(path).map(|index| &self.rows[*index])
+        self.by_path.get(path).and_then(|&index| self.rows.get(index))
     }
 
     /// Rows of one section, in schema order (every row for `None`).

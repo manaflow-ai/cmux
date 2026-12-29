@@ -92,20 +92,13 @@ export function browserPickRows(
   if (pick.comment) {
     if (pick.tag) caption.push({ part: "element", text: pick.tag });
     if (pick.host) caption.push({ part: "host", text: pick.host });
-    return {
-      ...(pick.number === undefined ? {} : { number: pick.number }),
-      title: [{ part: "comment", text: pick.comment }],
-      caption,
-    };
+    const title: ChipLabelPart[] = [{ part: "comment", text: pick.comment }];
+    return pick.number === undefined ? { title, caption } : { number: pick.number, title, caption };
   }
   const title: ChipLabelPart[] = [{ part: "name", text: pick.tag ?? name }];
   if (pick.text) title.push({ part: "snippet", text: t("composer.uiPick.snippet", { text: pickSnippet(pick.text) }) });
   if (pick.host) caption.push({ part: "host", text: pick.host });
-  return {
-    ...(pick.number === undefined ? {} : { number: pick.number }),
-    title,
-    caption,
-  };
+  return pick.number === undefined ? { title, caption } : { number: pick.number, title, caption };
 }
 
 const FAST_PICK_HOST_RE =

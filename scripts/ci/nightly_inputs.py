@@ -30,6 +30,7 @@ committed file) with this tree's notices, as the build copied them before.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -62,12 +63,48 @@ class NotUsable(Exception):
     pass
 
 
+class _HashingWriter:
+    def __init__(self, target) -> None:
+        self._target = target
+        self._digest = hashlib.sha256()
+        self.size = 0
+
+    def write(self, data: bytes) -> int:
+        written = self._target.write(data)
+        if written:
+            self._digest.update(memoryview(data)[:written])
+            self.size += written
+        return written
+
+    def flush(self) -> None:
+        self._target.flush()
+
+    def tell(self) -> int:
+        return self.size
+
+    def hexdigest(self) -> str:
+        return self._digest.hexdigest()
+
+
 def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()
         for block in iter(lambda: handle.read(1 << 20), b""):
             digest.update(block)
-    return digest.hexdigest()
+        return digest.hexdigest()
+
+
+def _copy_and_sha256(src: Path, dst: Path) -> tuple[str, int]:
+    digest = hashlib.sha256()
+    size = 0
+    with src.open("rb") as inp, dst.open("wb") as out:
+        for block in iter(lambda: inp.read(1 << 20), b""):
+            out.write(block)
+            digest.update(block)
+            size += len(block)
+    return digest.hexdigest(), size
 
 
 def git(*args: str) -> str:
@@ -94,13 +131,19 @@ def read_record(directory: Path, name: str, payload: str) -> dict:
 
 def pack_web(out: Path, source_key: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(out / WEB_TAR, "w", format=tarfile.PAX_FORMAT) as archive:
-        for relative in WEB_OUTPUTS:
-            if not (ROOT / relative).exists():
-                raise SystemExit(f"error: the web bundle build left no {relative}")
-            archive.add(ROOT / relative, arcname=relative)
-    write_record(out / WEB_RECORD, {"commit": head(), "source_key": source_key, "sha256": sha256(out / WEB_TAR)})
-    print(f"packed the web bundles of source key {source_key[:12]} ({(out / WEB_TAR).stat().st_size} bytes)")
+    for relative in WEB_OUTPUTS:
+        if not (ROOT / relative).exists():
+            raise SystemExit(f"error: the web bundle build left no {relative}")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        head_fut = pool.submit(head)
+        with (out / WEB_TAR).open("wb") as raw_out:
+            writer = _HashingWriter(raw_out)
+            with tarfile.open(fileobj=writer, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+                for relative in WEB_OUTPUTS:
+                    archive.add(ROOT / relative, arcname=relative)
+        commit = head_fut.result()
+    write_record(out / WEB_RECORD, {"commit": commit, "source_key": source_key, "sha256": writer.hexdigest()})
+    print(f"packed the web bundles of source key {source_key[:12]} ({writer.size} bytes)")
 
 
 def safe_members(archive: tarfile.TarFile):
@@ -115,9 +158,20 @@ def safe_members(archive: tarfile.TarFile):
 
 
 def install_web(directory: Path) -> None:
-    record = read_record(directory, WEB_RECORD, WEB_TAR)
-    here = subprocess.run([sys.executable, str(ROOT / "scripts/cmux-next/web-bundle-key.py"), str(ROOT), "--source"],
-                          check=True, capture_output=True, text=True).stdout.strip()
+    if not (directory / WEB_RECORD).is_file() or not (directory / WEB_TAR).is_file():
+        raise NotUsable(f"no hand-off in {directory}")
+    def _source_key() -> str:
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts/cmux-next/web-bundle-key.py"), str(ROOT), "--source"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rec_fut = pool.submit(read_record, directory, WEB_RECORD, WEB_TAR)
+        key_fut = pool.submit(_source_key)
+        record = rec_fut.result()
+        here = key_fut.result()
     if record.get("source_key") != here:
         raise NotUsable(f"built for source key {str(record.get('source_key'))[:12]} (commit "
                         f"{str(record.get('commit'))[:11]}), this checkout is {here[:12]}")
@@ -130,14 +184,22 @@ def install_web(directory: Path) -> None:
 
 def pack_notices(out: Path, source: Path | None = None) -> None:
     out.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source or ROOT / NOTICES, out / NOTICES)
-    write_record(out / NOTICES_RECORD, {"commit": head(), "sha256": sha256(out / NOTICES)})
-    print(f"packed THIRD_PARTY_LICENSES.md ({(out / NOTICES).stat().st_size} bytes)")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        head_fut = pool.submit(head)
+        digest, size = _copy_and_sha256(source or ROOT / NOTICES, out / NOTICES)
+        commit = head_fut.result()
+    write_record(out / NOTICES_RECORD, {"commit": commit, "sha256": digest})
+    print(f"packed THIRD_PARTY_LICENSES.md ({size} bytes)")
 
 
 def install_notices(directory: Path) -> None:
-    record = read_record(directory, NOTICES_RECORD, NOTICES)
-    commit = head()
+    if not (directory / NOTICES_RECORD).is_file() or not (directory / NOTICES).is_file():
+        raise NotUsable(f"no hand-off in {directory}")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        rec_fut = pool.submit(read_record, directory, NOTICES_RECORD, NOTICES)
+        head_fut = pool.submit(head)
+        record = rec_fut.result()
+        commit = head_fut.result()
     if record.get("commit") != commit:
         raise NotUsable(f"generated at {str(record.get('commit'))[:11]}, this checkout is {commit[:11]}")
     shutil.copyfile(directory / NOTICES, ROOT / NOTICES)
@@ -146,14 +208,23 @@ def install_notices(directory: Path) -> None:
 
 def bundle_notices(app: Path) -> None:
     bundled = app / APP_NOTICES
-    committed = subprocess.run(["git", "-C", str(ROOT), "show", f"HEAD:{NOTICES}"], check=True, capture_output=True).stdout
     if not bundled.is_file():
         raise SystemExit(f"error: {bundled} is missing: the Release build did not copy {NOTICES}")
-    if bundled.read_bytes() != committed:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        committed_fut = pool.submit(
+            lambda: subprocess.run(
+                ["git", "-C", str(ROOT), "show", f"HEAD:{NOTICES}"],
+                check=True,
+                capture_output=True,
+            ).stdout
+        )
+        bundled_bytes = bundled.read_bytes()
+        committed = committed_fut.result()
+    if bundled_bytes != committed:
         raise SystemExit(f"error: {bundled} is not the committed {NOTICES} the Release build copies; refusing to replace it")
-    shutil.copyfile(ROOT / NOTICES, bundled)
+    digest, size = _copy_and_sha256(ROOT / NOTICES, bundled)
     os.chmod(bundled, 0o644)
-    print(f"bundled this tree's {NOTICES} ({bundled.stat().st_size} bytes, sha256 {sha256(bundled)[:12]})")
+    print(f"bundled this tree's {NOTICES} ({size} bytes, sha256 {digest[:12]})")
 
 
 def main(argv: list[str]) -> int:

@@ -74,14 +74,28 @@ extension SidebarListView {
         forwardWorkspaceHover(workspace)
     }
 
-    /// Forwards a hovered workspace target (from a list row, a pinned block item, or the Needs You tray)
-    /// to both `onHoverWorkspace` and `onHoverTab` (resolving focused tab across both list and pinned blocks).
+    /// Forwards a hovered workspace target (from a list row, pinned block item, Needs You tray, or minimal rail)
+    /// to both `onHoverWorkspace` and `onHoverTab` (resolving focused tab across list, pinned blocks, and model).
     func forwardWorkspaceHover(_ workspace: WorkspaceID?) {
         onHoverWorkspace?(workspace)
         guard let onHoverTab else { return }
-        let tab = workspace.flatMap { workspaces[$0]?.focusedTab ?? hoverCardRow($0)?.focusedTab }
+        let tab = workspace.flatMap { workspaces[$0]?.focusedTab ?? hoverCardRow($0)?.focusedTab ?? model.workspace($0)?.focusedTab }
         hoverTabSent = tab
         onHoverTab(tab)
+    }
+
+    /// Forwards a hovered or keyboard-highlighted tab inside a workspace hover card so non-focused
+    /// tabs prewarm before click/Return, restoring the hovered sidebar row (or clearing) on leave.
+    func forwardHoverCardTab(_ tab: TabID?, workspace: WorkspaceID) {
+        if let tab {
+            onHoverWorkspace?(workspace)
+            hoverTabSent = tab
+            onHoverTab?(tab)
+        } else if hoveredKey != nil {
+            forwardHover(hoveredKey)
+        } else {
+            forwardWorkspaceHover(nil)
+        }
     }
 
     /// After a reload: the hovered row's workspace (listed or pinned) may have disappeared or switched
@@ -130,5 +144,10 @@ extension SidebarViewComponents {
     public var onHoverTab: ((TabID?) -> Void)? {
         get { list.onHoverTab }
         set { list.onHoverTab = newValue }
+    }
+
+    /// Forwards a hovered workspace target from an external sidebar view (such as the minimal rail).
+    func forwardExternalWorkspaceHover(_ workspace: WorkspaceID?) {
+        list.forwardWorkspaceHover(workspace)
     }
 }

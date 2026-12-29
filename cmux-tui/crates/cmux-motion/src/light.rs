@@ -342,7 +342,8 @@ struct Sample {
 fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
     let radius = (width.max(height) / 9).max(1);
     let (peak, peak_value) = box_blur_peak(samples, width, height, radius);
-    let (peak_x, peak_y) = (peak % width, peak / width);
+    let (peak_x, peak_y) =
+        (peak.checked_rem(width).unwrap_or(0), peak.checked_div(width).unwrap_or(0));
 
     let mut lumas: Vec<f64> = Vec::with_capacity(samples.len());
     for s in samples {
@@ -375,8 +376,10 @@ fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
     // Weight, the weighted x, y, x squared and y squared (pixel centers), and the weighted color.
     let mut sum = (0.0, 0.0, 0.0, 0.0, 0.0, [0.0; 3]);
     for y in y_start..=y_end {
-        let row_start = y * width;
-        let Some(slice) = samples.get(row_start + x_start..=row_start + x_end) else {
+        let row_start = y.saturating_mul(width);
+        let Some(slice) =
+            samples.get(row_start.saturating_add(x_start)..=row_start.saturating_add(x_end))
+        else {
             continue;
         };
         let py = y as f64 + 0.5;
@@ -386,7 +389,7 @@ fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
                 continue;
             }
             let w = (s.luma - threshold + 1e-4) * s.weight;
-            let px = (x_start + dx) as f64 + 0.5;
+            let px = x_start.saturating_add(dx) as f64 + 0.5;
             sum.0 += w;
             sum.1 += w * px;
             sum.2 += w * py;
@@ -416,7 +419,8 @@ fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
     let strength = (contrast / (contrast + 0.75)).clamp(0.0, 1.0);
     // How far the bright region reaches: its RMS radius against a quarter of the picture's
     // diagonal, so a sun a few pixels wide is narrow and a lit sky across the top is wide.
-    let diagonal = ((width * width + height * height) as f64).sqrt();
+    let diagonal =
+        (width.saturating_mul(width).saturating_add(height.saturating_mul(height)) as f64).sqrt();
     let spread = (rms / (0.25 * diagonal)).clamp(0.0, 1.0);
     KeyLight { color, x: cx, y: cy, strength, spread }
 }
@@ -425,25 +429,23 @@ fn key_light(samples: &[Sample], width: usize, height: usize) -> KeyLight {
 /// of `radius` around each pixel, through summed-area tables (one row and one
 /// column of zeros first) streamed without allocating an output image.
 fn box_blur_peak(samples: &[Sample], width: usize, height: usize, radius: usize) -> (usize, f64) {
-    let stride = width + 1;
-    let cells = stride * (height + 1);
-    let mut sum_v: Vec<f64> = Vec::with_capacity(cells);
-    let mut sum_w: Vec<f64> = Vec::with_capacity(cells);
-    sum_v.resize(stride, 0.0);
-    sum_w.resize(stride, 0.0);
+    let stride = width.saturating_add(1);
+    let cells = stride.saturating_mul(height.saturating_add(1));
+    let mut sat: Vec<(f64, f64)> = Vec::with_capacity(cells);
+    sat.resize(stride, (0.0, 0.0));
     for (row_idx, row) in samples.chunks(width).take(height).enumerate() {
-        let prev_start = row_idx * stride;
+        let prev_start = row_idx.saturating_mul(stride);
         let mut row_v = 0.0_f64;
         let mut row_w = 0.0_f64;
-        sum_v.push(0.0);
-        sum_w.push(0.0);
+        sat.push((0.0, 0.0));
         for (x, s) in row.iter().enumerate() {
             row_v += s.luma * s.weight;
             row_w += s.weight;
-            let up_v = sum_v.get(prev_start + x + 1).copied().unwrap_or(0.0);
-            let up_w = sum_w.get(prev_start + x + 1).copied().unwrap_or(0.0);
-            sum_v.push(up_v + row_v);
-            sum_w.push(up_w + row_w);
+            let (up_v, up_w) = sat
+                .get(prev_start.saturating_add(x).saturating_add(1))
+                .copied()
+                .unwrap_or((0.0, 0.0));
+            sat.push((up_v + row_v, up_w + row_w));
         }
     }
     let mut best_idx = 0usize;
@@ -451,39 +453,29 @@ fn box_blur_peak(samples: &[Sample], width: usize, height: usize, radius: usize)
     let mut idx = 0usize;
     for y in 0..height {
         let y0 = y.saturating_sub(radius);
-        let y1 = (y + radius + 1).min(height);
-        let r0 = y0 * stride;
-        let r1 = y1 * stride;
-        let (Some(v_r0), Some(v_r1), Some(w_r0), Some(w_r1)) = (
-            sum_v.get(r0..r0 + stride),
-            sum_v.get(r1..r1 + stride),
-            sum_w.get(r0..r0 + stride),
-            sum_w.get(r1..r1 + stride),
-        ) else {
+        let y1 = y.saturating_add(radius).saturating_add(1).min(height);
+        let r0 = y0.saturating_mul(stride);
+        let r1 = y1.saturating_mul(stride);
+        let (Some(row0), Some(row1)) =
+            (sat.get(r0..r0.saturating_add(stride)), sat.get(r1..r1.saturating_add(stride)))
+        else {
             idx = idx.saturating_add(width);
             continue;
         };
         for x in 0..width {
             let x0 = x.saturating_sub(radius);
-            let x1 = (x + radius + 1).min(width);
-            let w = w_r1.get(x1).copied().unwrap_or(0.0)
-                - w_r0.get(x1).copied().unwrap_or(0.0)
-                - w_r1.get(x0).copied().unwrap_or(0.0)
-                + w_r0.get(x0).copied().unwrap_or(0.0);
-            let val = if w > 0.0 {
-                let v = v_r1.get(x1).copied().unwrap_or(0.0)
-                    - v_r0.get(x1).copied().unwrap_or(0.0)
-                    - v_r1.get(x0).copied().unwrap_or(0.0)
-                    + v_r0.get(x0).copied().unwrap_or(0.0);
-                v / w
-            } else {
-                0.0
-            };
+            let x1 = x.saturating_add(radius).saturating_add(1).min(width);
+            let (v11, w11) = row1.get(x1).copied().unwrap_or((0.0, 0.0));
+            let (v01, w01) = row0.get(x1).copied().unwrap_or((0.0, 0.0));
+            let (v10, w10) = row1.get(x0).copied().unwrap_or((0.0, 0.0));
+            let (v00, w00) = row0.get(x0).copied().unwrap_or((0.0, 0.0));
+            let w = w11 - w01 - w10 + w00;
+            let val = if w > 0.0 { (v11 - v01 - v10 + v00) / w } else { 0.0 };
             if val > best_val {
                 best_idx = idx;
                 best_val = val;
             }
-            idx += 1;
+            idx = idx.saturating_add(1);
         }
     }
     (best_idx, best_val)
@@ -561,7 +553,7 @@ fn dominant_colors(samples: &[Sample]) -> Dominant {
         if let Some(slot) = centers.get_mut(center_count) {
             *slot = best_seed;
         }
-        center_count += 1;
+        center_count = center_count.saturating_add(1);
         if center_count < LIGHT_DOMINANT_COUNT {
             for (n, m) in nearest.iter_mut().zip(&members) {
                 let d = distance2(m.lab, best_seed);
@@ -624,7 +616,7 @@ fn dominant_colors(samples: &[Sample]) -> Dominant {
             && let Some(slot) = kept.get_mut(kept_len)
         {
             *slot = (linear, weight);
-            kept_len += 1;
+            kept_len = kept_len.saturating_add(1);
         }
     }
     if let Some(slice) = kept.get_mut(..kept_len) {

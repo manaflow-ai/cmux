@@ -1,5 +1,5 @@
 import CmuxNextBridge
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextWindowRules
 
 /// Whether closing some tabs earns an undo toast: the rule is Rust's

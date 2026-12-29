@@ -1060,5 +1060,27 @@ class HotVerifyBaselineCacheIntegrationTest(unittest.TestCase):
         self.assertTrue(captured["fresh_before"])
 
 
+
+
+class HotVerifyOriginHeadsAndShortCommitTest(unittest.TestCase):
+    def test_origin_heads_prefers_local_refs_before_ls_remote(self):
+        hv = _hv()
+        head = "a" * 40
+        calls = []
+        def fake_git(repo, *args, **kwargs):
+            calls.append(args)
+            if args[:2] == ("for-each-ref", "--format=%(objectname)"):
+                return head + "\n"
+            raise AssertionError(f"unexpected git call: {args}")
+        with unittest.mock.patch.object(hv, "git", side_effect=fake_git):
+            tips = hv.origin_heads(Path("/tmp"), head, pr=90863)
+        self.assertIn(head, tips)
+        self.assertEqual(len(calls), 1)
+
+    def test_short_7char_nightly_commit_resolves_from_planned_base(self):
+        src = (Path(__file__).resolve().parents[1] / "hot-verify.py").read_text()
+        self.assertIn("re.fullmatch(r\"[0-9a-fA-F]{7,39}\", nightly_sha_raw)", src)
+        self.assertIn("planned_base.lower().startswith(nightly_sha_raw.lower())", src)
+
 if __name__ == "__main__":
     unittest.main()

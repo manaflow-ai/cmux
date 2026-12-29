@@ -166,25 +166,74 @@ fi
 rust_version=1.94.0
 # Use a complete pinned toolchain on a warm runner without syncing the release channel.
 # Disable the probe's implicit installation so a cold runner still takes the minimal install below.
+need_base=0
 if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
   || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
-  rustup_locked "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+  need_base=1
 fi
-# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
-# wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
-# rename 'downloaded' file", phone-speed-icount, pr pipeline / linux on blacksmith-16vcpu, run 49526752885): install
-# each here, one at a time. A warm runner only probes (no install, no channel sync).
-git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
-  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
-done | sort -u | while IFS= read -r ch; do
+# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Installing all 5
+# serially under rustup_locked spent ~28 s on cold Blacksmith VMs because rustup empties its shared downloads/ after
+# each install. Install missing repo toolchains in parallel into isolated per-channel staging RUSTUP_HOMEs beside the
+# primary install under one host-level cmux-toolchain.lock, then atomically rename staged toolchains into $rustup_home.
+missing_extra=()
+while IFS= read -r ch; do
+  [ -n "$ch" ] && [ "$ch" != "$rust_version" ] || continue
   ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
   if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
     || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
     || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
-    rustup_locked "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+    missing_extra+=("$ch")
   fi
-done
+done < <(git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
+done | sort -u)
+if [ "$need_base" = 1 ] || [ "${#missing_extra[@]}" -gt 0 ]; then
+  rustup_locked bash -euo pipefail -c '
+    cargo_bin="$1"; rustup_home="$2"; rust_version="$3"; need_base="$4"; shift 4
+    stage_root="$rustup_home/.cmux-stage-$$"
+    trap "rm -rf \"\$stage_root\"" EXIT
+    base_pid=""
+    if [ "$need_base" = 1 ]; then
+      RUSTUP_HOME="$rustup_home" "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt &
+      base_pid=$!
+    fi
+    extra_pids=()
+    for ch in "$@"; do
+      stage="$stage_root/$ch"
+      mkdir -p "$stage"
+      [ -f "$rustup_home/settings.toml" ] && cp "$rustup_home/settings.toml" "$stage/settings.toml" || true
+      ( RUSTUP_HOME="$stage" "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt ) &
+      extra_pids+=("$!:$ch")
+    done
+    base_rc=0
+    if [ -n "$base_pid" ]; then
+      wait "$base_pid" || base_rc=$?
+    fi
+    mkdir -p "$rustup_home/toolchains" "$rustup_home/update-hashes"
+    for item in ${extra_pids[@]+"${extra_pids[@]}"}; do
+      pid="${item%%:*}"; ch="${item#*:}"
+      if wait "$pid"; then
+        stage="$stage_root/$ch"
+        if [ -d "$stage/toolchains" ]; then
+          for tc in "$stage/toolchains"/*; do
+            [ -e "$tc" ] || continue
+            dest="$rustup_home/toolchains/$(basename "$tc")"
+            [ -e "$dest" ] || mv "$tc" "$dest"
+          done
+        fi
+        if [ -d "$stage/update-hashes" ]; then
+          for uh in "$stage/update-hashes"/*; do
+            [ -e "$uh" ] || continue
+            dest="$rustup_home/update-hashes/$(basename "$uh")"
+            [ -e "$dest" ] || mv "$uh" "$dest"
+          done
+        fi
+      fi
+    done
+    exit "$base_rc"
+  ' _ "$cargo_bin" "$rustup_home" "$rust_version" "$need_base" ${missing_extra[@]+"${missing_extra[@]}"}
+fi
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"
@@ -1572,6 +1621,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -3925,6 +3975,7 @@ inputs = [
   "cmux-tui/bindings/rust/tests/cases/*",
   "cmux-tui/bindings/rust/tests/common/*",
   "cmux-tui/bindings/rust/tests/it/*",
+  "cmux-tui/bindings/rust/tests/it_live/*",
   "cmux-tui/crates/cmux-json/*",
   "cmux-tui/crates/cmux-json/src/*",
   "cmux-tui/crates/cmux-link/*",
@@ -3933,9 +3984,11 @@ inputs = [
   "cmux-tui/crates/cmux-link/src/caller/supervised/*",
   "cmux-tui/crates/cmux-link/src/root_bootstrap/*",
   "cmux-tui/crates/cmux-link/tests/*",
+  "cmux-tui/crates/cmux-link/tests/it/*",
   "cmux-tui/crates/cmux-process/*",
   "cmux-tui/crates/cmux-process/src/*",
   "cmux-tui/crates/cmux-process/tests/*",
+  "cmux-tui/crates/cmux-process/tests/it/*",
   "cmux-tui/crates/cmux-process/tests/support/*",
   "cmux-tui/crates/cmux-pty/*",
   "cmux-tui/crates/cmux-pty/src/*",
@@ -4416,8 +4469,9 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/session_journal/*",
   "cmux-tui/crates/cmux-tui-core/src/workspace_registry/tests/*",
   "cmux-tui/crates/cmux-tui-core/tests/*",
-  "cmux-tui/crates/cmux-tui-core/tests/it/*",
   "cmux-tui/crates/cmux-tui-core/tests/fixtures/*",
+  "cmux-tui/crates/cmux-tui-core/tests/it/*",
+  "cmux-tui/crates/cmux-tui-core/tests/it_env/*",
   "cmux-tui/crates/cmux-tui-core/tests/support/*",
   "cmux-tui/persisted-formats/*",
   "cmux-tui/persisted-formats/agent-host-record/*",
@@ -4612,12 +4666,9 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/link/access_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/agent_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/machine_update/*",
-  "cmux-tui/crates/cmux-tui/src/link/seed/*",
   "cmux-tui/crates/cmux-tui/src/link/seed_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/*",
   "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/spare_warm/*",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/*",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/remote/*",
   "cmux-tui/crates/cmux-tui/src/local_owner/*",
   "cmux-tui/crates/cmux-tui/src/localization/*",
   "cmux-tui/crates/cmux-tui/src/localization/app_control/*",
@@ -4649,6 +4700,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui/tests/holder_terminals/*",
   "cmux-tui/crates/cmux-tui/tests/it/*",
   "cmux-tui/crates/cmux-tui/tests/it/modules/*",
+  "cmux-tui/crates/cmux-tui/tests/it_env/*",
+  "cmux-tui/crates/cmux-tui/tests/it_stand_in/*",
   "cmux-tui/crates/cmux-tui/tests/journey_support/*",
   "cmux-tui/crates/cmux-tui/tests/link_sync/*",
   "cmux-tui/crates/cmux-tui/tests/projection_roundtrip_matrix/*",
@@ -5044,6 +5097,7 @@ scripts/ci/new_red_only.sh "ObjC selector table" -- python3 -I scripts/cmux-next
 
 # The job's 2026-11 runs took about 2 min (its bound was 30). Its tests need no database.
 [step.cmux-vm-cloud]
+reads_diff = false
 job = "linux"
 # reuse = false: narrow routing inputs (workers/cmux-vm/ and team-vm-api*) intentionally omit
 # backend/**, clients/ts/cloud/**, and cmux-tui/crates/cmux-cloud-wire/** that typecheck,
@@ -5093,6 +5147,9 @@ job = "linux"
 tier = "push"
 timeout = 900
 alone = true
+# reads_diff = false: pure-tree rustfmt, clippy, cargo test, and musl build of cmux-cloud-cli and cmux-cloud-wire;
+# never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux cloud CLI"
 about = "cmux-cloud-cli and cmux-cloud-wire are rustfmt-clean, pass clippy and their tests, and the CLI builds for x86_64 musl"
 needs = ["rust"]
@@ -5104,6 +5161,7 @@ inputs = [
   "backend/catalog/cloud-operations.json",
   "backend/catalog/cloud-vectors.json",
   "cmux-tui/Cargo.*",
+  "cmux-tui/rust-toolchain.toml",
   ".github/actions/setup-cmux-tui-rust/action.yml",
   "scripts/ci/warnings_policy.py",
   ".github/workflows/cmux-cloud-cli.yml",
@@ -5162,6 +5220,7 @@ rustup toolchain install "$channel" --profile minimal
 export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_INCREMENTAL=0
 export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC=""
 unset CMUX_ZIG ZIG
+export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}" CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}" CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
 bash scripts/ci/app-store-shelf-check.sh
 '''
 
@@ -5229,6 +5288,9 @@ job = "linux"
 tier = "push"
 timeout = 1800
 alone = true
+# reads_diff = false: pure-tree toolchain parity, provider grep, clippy, cargo test, and openapi regenerate check
+# over the standalone workers/cmux-vm/cli workspace; never reads git diff, HEAD^1, or CI_PATHS_FILE.
+reads_diff = false
 title = "cmux VM Rust clients"
 about = "the cmux VM CLI workspace's toolchain pin matches cmux-tui's, it passes clippy and its tests, its generated client matches openapi.json, and the clients never name the upstream provider"
 needs = ["rust"]
@@ -5237,6 +5299,7 @@ inputs = [
   "workers/cmux-vm/openapi.json",
   "workers/cmux-vm/cli/**",
   "cmux-tui/crates/cmux-cloud-config/**",
+  "cmux-tui/crates/cmux-lifeline/**",
   "workers/cmux-vm/sdk/**",
   "skills/cmux-cloud-vm/references/headless.md",
   "cmux-tui/rust-toolchain.toml",
@@ -6204,7 +6267,7 @@ land_gate = true
 timeout = 900
 title = "Swift typecheck (changed targets)"
 about = "swift build --target of every SwiftPM target the change reaches, Swift 6 mode: actor-isolation errors and a missing await fail here in minutes (scripts/cmux-next/swift-isolation-typecheck.sh)"
-inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh"]
+inputs = ["Packages/**/*.swift", "Packages/**/Package.swift", "scripts/cmux-next/swift-isolation-typecheck.sh", "scripts/cmux-next/swift_typecheck_prism_cache.py"]
 run = '''
 [ "${CI_STEP_NAMED:-}" = swift-isolation-typecheck ] || { echo "runs only by name: cmux-ci run --step swift-isolation-typecheck"; exit 0; }
 bash scripts/cmux-next/swift-isolation-typecheck.sh

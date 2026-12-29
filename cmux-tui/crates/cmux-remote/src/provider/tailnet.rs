@@ -38,10 +38,15 @@ pub enum TailnetCarrierMode {
 impl TailnetCarrierMode {
     /// Parse the setting value. Unknown values remain safely disabled.
     pub fn parse(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "direct-only" | "direct_only" => Self::DirectOnly,
-            "on" => Self::On,
-            _ => Self::Off,
+        let trimmed = value.trim();
+        if trimmed.eq_ignore_ascii_case("direct-only")
+            || trimmed.eq_ignore_ascii_case("direct_only")
+        {
+            Self::DirectOnly
+        } else if trimmed.eq_ignore_ascii_case("on") {
+            Self::On
+        } else {
+            Self::Off
         }
     }
 

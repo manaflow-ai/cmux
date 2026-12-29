@@ -3,6 +3,7 @@
 // line-numbered monospace output that follows new lines while running unless the reader scrolled up.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Button } from "../../../ui/Button";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useLiveBackgroundTaskOutput } from "../conversation/backgroundTaskOutput";
 import { copyTextResult } from "../conversation/clipboard";
 import { COPIED_MS } from "../conversation/copyButtonModel";
@@ -41,6 +42,53 @@ async function runCopyText(text: string): Promise<boolean> {
   }
 }
 
+function scheduleVisibleCopyReset(ms: number, onDone: () => void): () => void {
+  const start = Date.now();
+  const dueAt = start + ms;
+  let timer: number | undefined;
+  let done = false;
+  let unsubscribe = () => {};
+  const clear = () => {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clear();
+    unsubscribe();
+    onDone();
+  };
+  const arm = (now: number) => {
+    if (done || timer !== undefined) return;
+    const left = dueAt - now;
+    if (left <= 0) {
+      finish();
+      return;
+    }
+    // timeout: reset Copied badge on background task output; hibernates while hidden.
+    timer = window.setTimeout(() => {
+      timer = undefined;
+      finish();
+    }, left);
+  };
+  if (!isPageHidden()) arm(start);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) clear();
+      else arm(Date.now());
+    });
+  }
+  return () => {
+    done = true;
+    clear();
+    unsubscribe();
+  };
+}
+
 export function BackgroundTaskOutputView({
   task,
   readsOutput = true,
@@ -61,24 +109,31 @@ export function BackgroundTaskOutputView({
 
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedOut, setCopiedOut] = useState(false);
-  const cmdTimer = useRef<number | undefined>(undefined);
-  const outTimer = useRef<number | undefined>(undefined);
+  const cmdCleanup = useRef<(() => void) | undefined>(undefined);
+  const outCleanup = useRef<(() => void) | undefined>(undefined);
   const mounted = useRef(true);
   const cmdRequest = useRef(0);
   const outRequest = useRef(0);
   const prevTaskId = useRef(task.id);
   const scroller = useRef<HTMLDivElement>(null);
   const stickBottom = useRef(true);
+  const pendingScrollCleanup = useRef<(() => void) | undefined>(undefined);
+  const clearPendingScroll = () => {
+    pendingScrollCleanup.current?.();
+    pendingScrollCleanup.current = undefined;
+  };
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       cmdRequest.current += 1;
       outRequest.current += 1;
-      window.clearTimeout(cmdTimer.current);
-      window.clearTimeout(outTimer.current);
-      cmdTimer.current = undefined;
-      outTimer.current = undefined;
+      cmdCleanup.current?.();
+      outCleanup.current?.();
+      cmdCleanup.current = undefined;
+      outCleanup.current = undefined;
+      pendingScrollCleanup.current?.();
+      pendingScrollCleanup.current = undefined;
     };
   }, []);
   useEffect(() => {
@@ -86,11 +141,13 @@ export function BackgroundTaskOutputView({
     prevTaskId.current = task.id;
     cmdRequest.current += 1;
     outRequest.current += 1;
-    window.clearTimeout(cmdTimer.current);
-    window.clearTimeout(outTimer.current);
-    cmdTimer.current = undefined;
-    outTimer.current = undefined;
+    cmdCleanup.current?.();
+    outCleanup.current?.();
+    cmdCleanup.current = undefined;
+    outCleanup.current = undefined;
     stickBottom.current = true;
+    pendingScrollCleanup.current?.();
+    pendingScrollCleanup.current = undefined;
     setCopiedCmd(false);
     setCopiedOut(false);
   }, [task.id]);
@@ -98,13 +155,29 @@ export function BackgroundTaskOutputView({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !running || !stickBottom.current) return;
+    const doc = el.ownerDocument;
+    if (isPageHidden(doc)) {
+      if (!pendingScrollCleanup.current) {
+        const stop = onPageVisibilityChange((hidden) => {
+          if (hidden) return;
+          pendingScrollCleanup.current = undefined;
+          stop();
+          const node = scroller.current;
+          if (node?.isConnected && stickBottom.current) node.scrollTop = node.scrollHeight;
+        }, doc);
+        pendingScrollCleanup.current = stop;
+      }
+      return;
+    }
+    clearPendingScroll();
     el.scrollTop = el.scrollHeight;
   }, [plainOutput, running]);
 
   const onScroll = () => {
     const el = scroller.current;
-    if (!el) return;
+    if (!el || isPageHidden(el.ownerDocument)) return;
     stickBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_STICKY_PX;
+    if (!stickBottom.current) clearPendingScroll();
   };
 
   const digits = Math.max(2, String(startLine + visibleLines.length).length);
@@ -127,17 +200,17 @@ export function BackgroundTaskOutputView({
               const id = ++cmdRequest.current;
               const ok = await runCopyText(commandText);
               if (!mounted.current || cmdRequest.current !== id) return;
-              window.clearTimeout(cmdTimer.current);
-              cmdTimer.current = undefined;
+              cmdCleanup.current?.();
+              cmdCleanup.current = undefined;
               setCopiedCmd(ok);
               if (ok) {
-                const handle = window.setTimeout(() => {
-                  if (mounted.current && cmdTimer.current === handle) {
-                    cmdTimer.current = undefined;
+                const cleanup = scheduleVisibleCopyReset(COPIED_MS, () => {
+                  if (mounted.current && cmdCleanup.current === cleanup) {
+                    cmdCleanup.current = undefined;
                     setCopiedCmd(false);
                   }
-                }, COPIED_MS);
-                cmdTimer.current = handle;
+                });
+                cmdCleanup.current = cleanup;
               }
             }}
           >
@@ -154,17 +227,17 @@ export function BackgroundTaskOutputView({
                 const id = ++outRequest.current;
                 const ok = await runCopyText(plainOutput);
                 if (!mounted.current || outRequest.current !== id) return;
-                window.clearTimeout(outTimer.current);
-                outTimer.current = undefined;
+                outCleanup.current?.();
+                outCleanup.current = undefined;
                 setCopiedOut(ok);
                 if (ok) {
-                  const handle = window.setTimeout(() => {
-                    if (mounted.current && outTimer.current === handle) {
-                      outTimer.current = undefined;
+                  const cleanup = scheduleVisibleCopyReset(COPIED_MS, () => {
+                    if (mounted.current && outCleanup.current === cleanup) {
+                      outCleanup.current = undefined;
                       setCopiedOut(false);
                     }
-                  }, COPIED_MS);
-                  outTimer.current = handle;
+                  });
+                  outCleanup.current = cleanup;
                 }
               }}
             >

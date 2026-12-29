@@ -97,11 +97,7 @@ fn has_tag(meta: &SessionMeta, key: &str, now: u64) -> bool {
 
 /// When `meta`'s chat last did anything of its own: its last turn's end, else its start.
 pub(crate) fn last_active(meta: &SessionMeta) -> u64 {
-    meta.last_turn
-        .as_ref()
-        .and_then(|t| t.get("endedAt"))
-        .and_then(Value::as_u64)
-        .unwrap_or(meta.created_at)
+    meta.last_turn.as_ref().and_then(|t| t.get_u64("endedAt")).unwrap_or(meta.created_at)
 }
 
 /// Whether `meta` names a pull request still open: opened (or, with no time kept, created)

@@ -7,7 +7,7 @@ import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextBridge
 import CmuxNextCloud
-import CmuxNextDaemon
+import CmuxNextDaemon; import CmuxNextDaemonService
 import CmuxNextHomeEngine
 import CmuxNextHomeModel
 import CmuxNextLayout

@@ -90,11 +90,17 @@ function summaryParts(
   const time = spanTime(t, total);
   if (summary === "total") return { time: t("turn.timeline.summary.total", { time }) };
   if (summary === "turn") return { lead: t("turn.timeline.summary.turn"), time };
-  const calls = spans.filter((span) => span.item.tool);
-  if (!calls.length) return { time };
-  const commands = calls.every((span) => span.tone === "shell");
+  let callCount = 0;
+  let allShell = true;
+  for (let i = 0; i < spans.length; i += 1) {
+    const span = spans[i]!;
+    if (!span.item.tool) continue;
+    callCount += 1;
+    if (span.tone !== "shell") allShell = false;
+  }
+  if (callCount === 0) return { time };
   return {
-    lead: t(commands ? "turn.timeline.summary.commands" : "turn.timeline.summary.calls", { n: calls.length }),
+    lead: t(allShell ? "turn.timeline.summary.commands" : "turn.timeline.summary.calls", { n: callCount }),
     time,
   };
 }
@@ -139,26 +145,17 @@ export function TurnWaterfall({
     const label = spanLabel(t, span.item);
     const time = spanTime(t, span.to - span.from);
     const isSlowest = span === slowest;
-    const className = [
-      "cv-waterfall__span",
-      `is-${span.tone}`,
-      span.failed && "is-failed",
-      isSlowest && "is-slowest",
-      span.toolId && showCall && "is-link",
-    ]
-      .filter(Boolean)
-      .join(" ");
+    const className =
+      `cv-waterfall__span is-${span.tone}` +
+      (span.failed ? " is-failed" : "") +
+      (isSlowest ? " is-slowest" : "") +
+      (span.toolId && showCall ? " is-link" : "");
     // A model call's wait for its first byte, of its time from request to last token.
     const wait = modelWait(span.item);
-    const title = [
-      label,
-      time,
-      wait !== undefined && t("turn.timeline.firstToken", { time: spanTime(t, wait) }),
-      span.failed && t("turn.timeline.failed"),
-      isSlowest && t("turn.timeline.slowest"),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    let title = label ? `${label} · ${time}` : time;
+    if (wait !== undefined) title = `${title} · ${t("turn.timeline.firstToken", { time: spanTime(t, wait) })}`;
+    if (span.failed) title = `${title} · ${t("turn.timeline.failed")}`;
+    if (isSlowest) title = `${title} · ${t("turn.timeline.slowest")}`;
     const body = (
       <>
         {withLabel && (
@@ -225,7 +222,15 @@ export function TurnWaterfall({
   const lanes = useMemo(() => {
     if (look !== "lanes") return [];
     const byTone = new Map<WaterfallTone, WaterfallSpan[]>();
-    for (const span of chart.spans) byTone.set(span.tone, [...(byTone.get(span.tone) ?? []), span]);
+    for (let i = 0; i < chart.spans.length; i += 1) {
+      const span = chart.spans[i]!;
+      let list = byTone.get(span.tone);
+      if (!list) {
+        list = [];
+        byTone.set(span.tone, list);
+      }
+      list.push(span);
+    }
     return [...byTone];
   }, [look, chart]);
   const head = (
@@ -256,9 +261,8 @@ export function TurnWaterfall({
                 </li>
               );
             const label = spanLabel(t, span.item);
-            const className = ["cv-waterfall__line", span.failed && "is-failed", span.toolId && showCall && "is-link"]
-              .filter(Boolean)
-              .join(" ");
+            const className =
+              "cv-waterfall__line" + (span.failed ? " is-failed" : "") + (span.toolId && showCall ? " is-link" : "");
             const body = (
               <>
                 <span className="cv-waterfall__name">{label}</span>

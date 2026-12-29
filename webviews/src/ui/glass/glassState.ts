@@ -57,20 +57,38 @@ function validRect(value: unknown): BackdropRect | null | undefined {
 
 /** Merges one host payload into the state: absent or malformed fields keep their value, and a new
  * `key` without an `image` keeps the old image (the host sends the image only when it changes). */
+function sameRect(a: BackdropRect | null, b: BackdropRect | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 export function mergeBackdrop(state: BackdropState, partial: unknown): BackdropState {
   if (typeof partial !== "object" || partial === null) return state;
-  const next: BackdropState = { ...state };
   const input = partial as Record<string, unknown>;
-  if ("image" in input && (input.image === null || typeof input.image === "string")) next.image = input.image || null;
+  let image = state.image;
+  let key = state.key;
+  let rect = state.rect;
+  let blur = state.blur;
+  let tint = state.tint;
+  if ("image" in input && (input.image === null || typeof input.image === "string")) image = input.image || null;
   if ("key" in input && (input.key === null || typeof input.key === "string" || finite(input.key)))
-    next.key = input.key === null ? null : String(input.key);
+    key = input.key === null ? null : String(input.key);
   if ("rect" in input) {
-    const rect = validRect(input.rect);
-    if (rect !== undefined) next.rect = rect;
+    const parsedRect = validRect(input.rect);
+    if (parsedRect !== undefined) rect = parsedRect;
   }
-  if (finite(input.blur) && input.blur >= 0) next.blur = input.blur;
-  if (typeof input.tint === "string" && input.tint.trim()) next.tint = input.tint;
-  return next;
+  if (finite(input.blur) && input.blur >= 0) blur = input.blur;
+  if (typeof input.tint === "string" && input.tint.trim()) tint = input.tint;
+  if (
+    image === state.image &&
+    key === state.key &&
+    blur === state.blur &&
+    tint === state.tint &&
+    sameRect(rect, state.rect)
+  )
+    return state;
+  return { image, key, rect, blur, tint };
 }
 
 /** The mode the page draws: plain under Reduce Transparency (the system's or the host's), else the
@@ -132,11 +150,15 @@ type BackdropWindow = Window & {
  * dispatch `cmux-backdrop`. Never replaces the host's. */
 export function installBackdropFallback(view: Window): void {
   const win = view as BackdropWindow;
-  win.cmuxBackdropState ??= { ...EMPTY_BACKDROP };
+  if (!win.cmuxBackdropState) win.cmuxBackdropState = { ...EMPTY_BACKDROP };
   // The host's bootstrap is a document-start script, so in the app it has run by now. A page with
   // no host (tests, the dev loop) gets a stand-in whose `apply` does nothing, as callers that write
   // `cmuxTheme?.apply(...)` found before.
-  const theme = (win.cmuxTheme ??= { current: null, apply: () => undefined });
+  let theme = win.cmuxTheme;
+  if (!theme) {
+    theme = { current: null, apply: () => undefined };
+    win.cmuxTheme = theme;
+  }
   if (typeof theme.backdrop === "function") return;
   theme.backdrop = (partial: unknown) => {
     win.cmuxBackdropState = mergeBackdrop(win.cmuxBackdropState ?? EMPTY_BACKDROP, partial);

@@ -24,7 +24,11 @@ final class FileIconGridView: NSObject, FileContentView, NSCollectionViewDataSou
     private var entries: [FileEntry] = []
     private var folder: URL?
     private var applyingSelection = false
-    private var fontSize = TypeScale.caption
+    private var appliedUserScale = Typography.userScale
+    private var indexByName: [String: Int]?
+    private var appliedSelection: (selection: Set<String>, paths: Set<IndexPath>)?
+    var onSelectionResolve: (@MainActor () -> Void)?
+    var onTypographyRefresh: (@MainActor () -> Void)?
 
     init(actions: FilesPaneActions, icons: FileIconProvider, tileSize: CGFloat = 96) {
         self.actions = actions
@@ -62,19 +66,44 @@ final class FileIconGridView: NSObject, FileContentView, NSCollectionViewDataSou
         SystemScrollers.follow(scroll)
     }
 
+    private func indexMap() -> [String: Int] {
+        if let indexByName { return indexByName }
+        var map = [String: Int](minimumCapacity: entries.count)
+        for (index, entry) in entries.enumerated() where map[entry.name] == nil {
+            map[entry.name] = index
+        }
+        indexByName = map
+        return map
+    }
+
     func show(_ entries: [FileEntry], of folder: URL, selection: Set<String>) {
         let same = self.folder == folder && self.entries == entries
         self.entries = entries
         self.folder = folder
-        if !same { collection.reloadData() }
-        if fontSize != TypeScale.caption {
-            fontSize = TypeScale.caption
+        if !same {
+            indexByName = nil
+            appliedSelection = nil
+            collection.reloadData()
+        }
+        let userScale = Typography.userScale
+        if appliedUserScale != userScale {
+            appliedUserScale = userScale
             for case let item as FileIconItem in collection.visibleItems() { item.refreshTypography() }
+            onTypographyRefresh?()
+        }
+        if same, let cached = appliedSelection, cached.selection == selection, collection.selectionIndexPaths == cached.paths {
+            return
         }
         var paths = Set<IndexPath>()
         if !selection.isEmpty {
-            for (index, entry) in entries.enumerated() where selection.contains(entry.name) { paths.insert(IndexPath(item: index, section: 0)) }
+            let map = indexMap()
+            paths.reserveCapacity(selection.count)
+            for name in selection {
+                if let index = map[name] { paths.insert(IndexPath(item: index, section: 0)) }
+            }
         }
+        appliedSelection = (selection, paths)
+        onSelectionResolve?()
         guard paths != collection.selectionIndexPaths else { return }
         applyingSelection = true
         collection.selectionIndexPaths = paths
@@ -83,7 +112,7 @@ final class FileIconGridView: NSObject, FileContentView, NSCollectionViewDataSou
     }
 
     func reveal(_ name: String) {
-        guard let index = entries.firstIndex(where: { $0.name == name }) else { return }
+        guard let index = indexMap()[name] else { return }
         collection.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestHorizontalEdge)
     }
 

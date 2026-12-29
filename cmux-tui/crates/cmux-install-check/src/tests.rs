@@ -382,3 +382,42 @@ fn cli_holds_and_shows_once() {
     assert!(run(&args(&["show", "--record", &record]), "").is_err());
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn single_pass_decide_picks_first_readable_past_unreadable_and_due_emits_compact_json() {
+    // Newest kept build is unreadable, second is pinned, third is readable and passing.
+    let history: Vec<Entry> = (0..HISTORY_LIMIT)
+        .map(|i| Entry { build: format!("b{i}"), result: Outcome::Passed })
+        .collect();
+    assert!(!due(true, "b63", &history));
+    assert!(due(true, "b999", &history));
+    assert!(!due(false, "b999", &history));
+
+    let d = decide(&Input {
+        nightly: true,
+        build: "b999".into(),
+        canary: Canary::Refused { reason: "bad".into(), retryable: false },
+        history: history.clone(),
+        pinned: vec!["b62".into()],
+        kept: vec![
+            Kept { build: "b63".into(), reads_store: false },
+            Kept { build: "b62".into(), reads_store: true },
+            Kept { build: "b61".into(), reads_store: true },
+        ],
+    });
+    assert_eq!(d.action, Action::RollBack { to: "b61".into() });
+
+    // Only unreadable passing kept builds -> StoreUnreadable.
+    let d2 = decide(&Input {
+        nightly: true,
+        build: "b999".into(),
+        canary: Canary::Refused { reason: "bad".into(), retryable: false },
+        history,
+        pinned: vec!["b62".into()],
+        kept: vec![
+            Kept { build: "b63".into(), reads_store: false },
+            Kept { build: "b62".into(), reads_store: true },
+        ],
+    });
+    assert_eq!(d2.action, Action::Report { why: Why::StoreUnreadable });
+}

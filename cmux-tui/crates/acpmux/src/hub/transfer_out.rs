@@ -394,11 +394,11 @@ pub(super) fn after_turn_wait(params: &Value) -> std::time::Duration {
 }
 
 /// What a chat that moved away answers a start: where it went.
-pub(crate) fn moved_error(to: &Value) -> RpcError {
-    let host = to["host"].as_str().map(|h| format!(" to {h}")).unwrap_or_default();
-    let id = to["sessionId"].as_str().map(|s| format!(" as {s}")).unwrap_or_default();
+pub(crate) fn moved_error(to: &crate::store::CompactJson) -> RpcError {
+    let host = to.get_str("host").map(|h| format!(" to {h}")).unwrap_or_default();
+    let id = to.get_str("sessionId").map(|s| format!(" as {s}")).unwrap_or_default();
     transfer_error("moved", format!("this chat moved{host}{id}; it runs there, never here"))
-        .with_data(json!({"movedTo": to}))
+        .with_data(json!({"movedTo": to.to_value()}))
 }
 
 impl Hub {
@@ -1119,7 +1119,7 @@ impl Hub {
         // Committed already (by the source's own watch, or a retried commit — including after an
         // acpmux restart, which restores `session.moving` as `MOVED_AWAY` rather than
         // `transfer_id`). Only the exact transfer that committed this chat answers idempotently.
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.read_meta(|m| m.moved_to.is_some()) {
             if session.moving().as_deref() == Some(transfer_id)
                 || self.committed_as(&session.id, transfer_id)
             {
@@ -1147,7 +1147,7 @@ impl Hub {
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             meta.composer_draft = None;
             meta.bookmarks.clear();
-            meta.moved_to = Some(if to.is_object() { to.clone() } else { json!({}) });
+            meta.moved_to = Some(if to.is_object() { (&to).into() } else { json!({}).into() });
         }
         self.forget_draft_attachments(session);
         // Saved now: a stopped chat is closed already, so `kill` below saves nothing, and the
@@ -1202,7 +1202,7 @@ impl Hub {
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
         Self::moving_as(session, transfer_id)?;
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.read_meta(|m| m.moved_to.is_some()) {
             return Err(transfer_error(
                 "closed",
                 "the move committed; the chat lives on the target",

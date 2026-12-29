@@ -114,43 +114,43 @@ final class PaletteActionsMenuView: NSView {
         needsLayout = true
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        glass.frame = bounds
-        glass.cornerRadius = PaletteLayout.actionsMenuCornerRadius
-        content.frame = CGRect(origin: .zero, size: glass.bounds.size)
+        place(glass, bounds)
+        let menuRadius = PaletteLayout.actionsMenuCornerRadius
+        if glass.cornerRadius != menuRadius { glass.cornerRadius = menuRadius }
+        place(content, CGRect(origin: .zero, size: glass.bounds.size))
         // The list's side padding (8) and a row's own (8): text and icons 16 from the panel's edge.
-        let inset = PaletteLayout.listInset
-        let padding = PaletteLayout.horizontalPadding
-        let rowHeight = PaletteLayout.actionsMenuRowHeight
-        let titleInset = PaletteText.textInset(title)
-        let titleHeight = PaletteText.height(title)
-        title.frame = content.pixelAligned(NSRect(x: padding - titleInset, y: PaletteLayout.actionsMenuSubjectTop,
-                                                  width: bounds.width - 2 * padding + titleInset * 2, height: titleHeight))
+        let inset = PaletteLayout.listInset, padding = PaletteLayout.horizontalPadding, rowHeight = PaletteLayout.actionsMenuRowHeight
+        let titleInset = PaletteText.textInset(title), titleHeight = PaletteText.height(title)
+        place(title, content.pixelAligned(NSRect(x: padding - titleInset, y: PaletteLayout.actionsMenuSubjectTop,
+                                                 width: bounds.width - 2 * padding + titleInset * 2, height: titleHeight)))
         var y = PaletteLayout.actionsMenuSubjectHeight
-        let emptyHeight = PaletteText.height(empty)
-        let emptyInset = PaletteText.textInset(empty)
-        empty.frame = content.pixelAligned(NSRect(x: padding - emptyInset, y: y + (rowHeight - emptyHeight) / 2,
-                                                  width: bounds.width - 2 * padding + emptyInset * 2, height: emptyHeight))
+        let emptyHeight = PaletteText.height(empty), emptyInset = PaletteText.textInset(empty)
+        place(empty, content.pixelAligned(NSRect(x: padding - emptyInset, y: y + (rowHeight - emptyHeight) / 2,
+                                                 width: bounds.width - 2 * padding + emptyInset * 2, height: emptyHeight)))
         if rowViews.isEmpty { y += rowHeight }
         let lineHeight = Self.groupLineHeight
+        var groupCursor = 0
         for (index, row) in rowViews.enumerated() {
-            row.frame = NSRect(x: inset, y: y, width: bounds.width - 2 * inset, height: rowHeight)
+            place(row, NSRect(x: inset, y: y, width: bounds.width - 2 * inset, height: rowHeight))
             y += rowHeight
-            if let line = groupLines.first(where: { $0.after == index })?.view {
-                line.frame = NSRect(x: inset, y: y + PaletteLayout.actionsMenuDividerPadding, width: bounds.width - 2 * inset,
-                                    height: Metrics.dividerThickness)
+            if groupCursor < groupLines.count, groupLines[groupCursor].after == index {
+                place(groupLines[groupCursor].view, NSRect(x: inset, y: y + PaletteLayout.actionsMenuDividerPadding,
+                                                           width: bounds.width - 2 * inset, height: Metrics.dividerThickness))
+                groupCursor += 1
                 y += lineHeight
             }
         }
         y += PaletteLayout.actionsMenuDividerPadding
-        separator.frame = NSRect(x: 0, y: y, width: bounds.width, height: Metrics.dividerThickness)
+        place(separator, NSRect(x: 0, y: y, width: bounds.width, height: Metrics.dividerThickness))
         applyColors()
         y += Metrics.dividerThickness
-        let filterHeight = PaletteText.height(filter)
-        let filterInset = PaletteText.textInset(filter)
-        filter.frame = content.pixelAligned(NSRect(x: padding - filterInset, y: y + (PaletteLayout.actionsMenuSearchHeight - filterHeight) / 2,
-                                                   width: bounds.width - 2 * padding + filterInset * 2, height: filterHeight))
+        let filterHeight = PaletteText.height(filter), filterInset = PaletteText.textInset(filter)
+        place(filter, content.pixelAligned(NSRect(x: padding - filterInset, y: y + (PaletteLayout.actionsMenuSearchHeight - filterHeight) / 2,
+                                                  width: bounds.width - 2 * padding + filterInset * 2, height: filterHeight)))
         let font = filter.font ?? PaletteLayout.rowFont
         let typed: CGFloat
         if filterText.isEmpty {
@@ -163,8 +163,8 @@ final class PaletteActionsMenuView: NSView {
             typed = measured
         }
         let caretHeight = ceil(font.ascender - font.descender)
-        caret.frame = content.pixelAligned(NSRect(x: padding + typed - 1, y: filter.frame.midY - caretHeight / 2,
-                                                  width: 2, height: caretHeight))
+        place(caret, content.pixelAligned(NSRect(x: padding + typed - 1, y: filter.frame.midY - caretHeight / 2,
+                                                 width: 2, height: caretHeight)))
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -275,21 +275,22 @@ final class PaletteMenuRow: NSView {
     override func layout() {
         super.layout()
         let maxRadius = min(bounds.width, bounds.height) / 2
-        layer?.cornerRadius = min(cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius, maxRadius)
-        let padding = PaletteLayout.listInset
-        let glyph = PaletteLayout.actionsMenuGlyph
-        icon.frame = pixelAligned(NSRect(x: padding, y: (bounds.height - glyph) / 2, width: glyph, height: glyph))
+        let nextRadius = min(cornerRadius ?? PaletteLayout.actionsMenuRowCornerRadius, maxRadius)
+        if layer?.cornerRadius != nextRadius { layer?.cornerRadius = nextRadius }
+        let padding = PaletteLayout.listInset, glyph = PaletteLayout.actionsMenuGlyph
+        let iconFrame = pixelAligned(NSRect(x: padding, y: (bounds.height - glyph) / 2, width: glyph, height: glyph))
+        if icon.frame != iconFrame { icon.frame = iconFrame }
         var right = bounds.maxX - padding
         if !keys.isHidden {
             let size = keys.intrinsicContentSize
             right -= size.width
-            keys.frame = pixelAligned(NSRect(x: right, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
+            let kFrame = pixelAligned(NSRect(x: right, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
+            if keys.frame != kFrame { keys.frame = kFrame }
             right -= PaletteLayout.actionsMenuSpacer
         }
-        let inset = PaletteText.textInset(label)
-        let x = icon.frame.maxX + PaletteLayout.iconGap
-        let height = PaletteText.height(label)
-        label.frame = pixelAligned(NSRect(x: x - inset, y: (bounds.height - height) / 2, width: max(0, right - x + inset * 2), height: height))
+        let inset = PaletteText.textInset(label), x = iconFrame.maxX + PaletteLayout.iconGap, height = PaletteText.height(label)
+        let lFrame = pixelAligned(NSRect(x: x - inset, y: (bounds.height - height) / 2, width: max(0, right - x + inset * 2), height: height))
+        if label.frame != lFrame { label.frame = lFrame }
     }
 }
 

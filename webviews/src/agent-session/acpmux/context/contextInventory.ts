@@ -57,9 +57,7 @@ function part(value: unknown): InventoryPart | undefined {
   const id = text(row?.id);
   if (!row || !id) return undefined;
   const measurement = text(row.measurement);
-  const channel = text(row.channel);
-  const body = text(row.text);
-  return {
+  const out: InventoryPart = {
     id,
     source: text(row.source) ?? "",
     label: text(row.label) || id,
@@ -68,53 +66,64 @@ function part(value: unknown): InventoryPart | undefined {
     editable: row.editable === true,
     measurement:
       measurement && MEASUREMENTS.has(measurement) ? (measurement as InventoryPart["measurement"]) : "measured",
-    ...(channel ? { channel } : {}),
-    ...(body !== undefined ? { text: body } : {}),
   };
+  const channel = text(row.channel);
+  if (channel) out.channel = channel;
+  const body = text(row.text);
+  if (body !== undefined) out.text = body;
+  return out;
 }
 
 /// The inventory in `value`, or none when it is not one.
 export function parseInventory(value: unknown): Inventory | undefined {
   const root = record(value);
   if (!root || !Array.isArray(root.parts)) return undefined;
-  const overrides = record(root.overrides) ?? {};
+  const overrides = record(root.overrides);
   const prompts: Record<string, PromptOverride> = {};
-  for (const [id, raw] of Object.entries(record(overrides.parts) ?? {})) {
-    const prompt = record(raw);
-    const defaultText = text(prompt?.defaultText);
-    if (!prompt || defaultText === undefined) continue;
-    const user = text(prompt.user);
-    const project = text(prompt.project);
-    prompts[id] = {
-      label: text(prompt.label) || id,
-      defaultText,
-      ...(user !== undefined ? { user } : {}),
-      ...(project !== undefined ? { project } : {}),
-    };
+  const rawParts = overrides ? record(overrides.parts) : undefined;
+  if (rawParts) {
+    for (const id in rawParts) {
+      if (!Object.prototype.hasOwnProperty.call(rawParts, id)) continue;
+      const prompt = record(rawParts[id]);
+      const defaultText = text(prompt?.defaultText);
+      if (!prompt || defaultText === undefined) continue;
+      const entry: PromptOverride = {
+        label: text(prompt.label) || id,
+        defaultText,
+      };
+      const user = text(prompt.user);
+      if (user !== undefined) entry.user = user;
+      const project = text(prompt.project);
+      if (project !== undefined) entry.project = project;
+      prompts[id] = entry;
+    }
   }
-  const defaultText = text(overrides.defaultText);
-  const user = text(overrides.user);
-  const project = text(overrides.project);
-  const providerTotalTokens = optionalCount(root.providerTotalTokens);
-  const maxTokens = optionalCount(root.maxTokens);
   const parts: InventoryPart[] = [];
   for (let i = 0; i < root.parts.length; i += 1) {
     const parsedPart = part(root.parts[i]);
     if (parsedPart !== undefined) parts.push(parsedPart);
   }
-  return {
+  const inv: Inventory = {
     parts,
     totalTokens: count(root.totalTokens),
-    ...(providerTotalTokens !== undefined ? { providerTotalTokens } : {}),
     cmuxTokens: count(root.cmuxTokens),
-    ...(maxTokens !== undefined ? { maxTokens } : {}),
     canEdit: root.canEditOverrides === true,
-    ...(defaultText !== undefined ? { defaultText } : {}),
-    ...(user !== undefined ? { user } : {}),
-    ...(project !== undefined ? { project } : {}),
-    cwd: text(overrides.cwd) ?? "",
+    cwd: text(overrides?.cwd) ?? "",
     prompts,
   };
+  const providerTotalTokens = optionalCount(root.providerTotalTokens);
+  if (providerTotalTokens !== undefined) inv.providerTotalTokens = providerTotalTokens;
+  const maxTokens = optionalCount(root.maxTokens);
+  if (maxTokens !== undefined) inv.maxTokens = maxTokens;
+  if (overrides) {
+    const defaultText = text(overrides.defaultText);
+    if (defaultText !== undefined) inv.defaultText = defaultText;
+    const user = text(overrides.user);
+    if (user !== undefined) inv.user = user;
+    const project = text(overrides.project);
+    if (project !== undefined) inv.project = project;
+  }
+  return inv;
 }
 
 /// The group a part is listed under: everything cmux adds (its guidance, MCP instructions, a moved

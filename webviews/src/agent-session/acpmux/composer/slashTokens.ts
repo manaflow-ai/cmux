@@ -19,6 +19,9 @@ import { INLINE_NODE } from "./inlineNode";
 
 /// The class a command word draws with (markdownField.css).
 export const SLASH_TOKEN_CLASS = "acpmux-slash-token";
+const NON_WS_RE = /\S/;
+const NEWLINE_RE = /\n/g;
+const PLAIN_TOKEN_ATTRS: Record<string, string> = { class: SLASH_TOKEN_CLASS };
 
 /// A line break reads as one; an attachment placed in the text (or any other leaf) as U+FFFC.
 export const leafChar = (node: ProseNode) => (node.type.name === "hardbreak" ? "\n" : "\uFFFC");
@@ -55,7 +58,7 @@ export function promptLead(doc: ProseNode): number | undefined {
     for (let child = 0; child < block.childCount; child++) {
       const node = block.child(child);
       if (node.isText) {
-        const word = node.text!.search(/\S/);
+        const word = node.text!.search(NON_WS_RE);
         if (word >= 0) return node.marks.length ? undefined : at + word;
       } else if (node.type.name !== "hardbreak" && node.type.name !== INLINE_NODE) return undefined;
       at += node.nodeSize;
@@ -76,7 +79,10 @@ export function slashTriggerAt(state: EditorState): SlashTrigger | undefined {
   const { $from } = selection;
   const block = $from.parent;
   if (!block.isTextblock || block.type.spec.code) return undefined;
-  if ($from.marks().some((mark) => mark.type.spec.code)) return undefined;
+  const marks = $from.marks();
+  for (let i = 0; i < marks.length; i += 1) {
+    if (marks[i]!.type.spec.code) return undefined;
+  }
   const offset = $from.parentOffset;
   const start = $from.start();
   const lo = Math.max(0, offset - SLASH_WORD_MAX - 1);
@@ -103,14 +109,32 @@ export function commandEdit(state: EditorState, name: string, insert?: string): 
   const tr = closeHistory(state.tr);
   const hardbreak = state.schema.nodes.hardbreak;
   if (splice.text.includes("\n") && hardbreak) {
-    const nodes = splice.text
-      .split("\n")
-      .flatMap((line, index) => [...(index ? [hardbreak.create()] : []), ...(line ? [state.schema.text(line)] : [])]);
+    const nodes: ProseNode[] = [];
+    let size = 0;
+    let start = 0;
+    let lineIndex = 0;
+    const raw = splice.text;
+    while (start <= raw.length) {
+      const nl = raw.indexOf("\n", start);
+      const end = nl < 0 ? raw.length : nl;
+      if (lineIndex > 0) {
+        const br = hardbreak.create();
+        nodes.push(br);
+        size += br.nodeSize;
+      }
+      if (end > start) {
+        const textNode = state.schema.text(raw.slice(start, end));
+        nodes.push(textNode);
+        size += textNode.nodeSize;
+      }
+      if (nl < 0) break;
+      start = nl + 1;
+      lineIndex += 1;
+    }
     tr.replaceWith(from, to, nodes);
-    const size = nodes.reduce((sum, node) => sum + node.nodeSize, 0);
     return tr.setSelection(TextSelection.create(tr.doc, from + size)).scrollIntoView();
   }
-  const text = splice.text.replace(/\n/g, " ");
+  const text = splice.text.includes("\n") ? splice.text.replace(NEWLINE_RE, " ") : splice.text;
   tr.insertText(text, from, to);
   return tr.setSelection(TextSelection.create(tr.doc, from + text.length)).scrollIntoView();
 }
@@ -130,7 +154,7 @@ function tokenAttrs(name: string, names: SlashNames): Record<string, string> {
         "data-tooltip-side": "top",
         "aria-description": description,
       }
-    : { class: SLASH_TOKEN_CLASS };
+    : PLAIN_TOKEN_ATTRS;
 }
 
 /// Tells the plugin the command names changed: every command word is read again (rare: a chat's
@@ -169,12 +193,14 @@ function redecorate(
   const old = set.find(lo + found.from, lo + found.to);
   const next = old.length ? set.remove(old) : set;
   if (!found.tokens.length) return next;
-  return next.add(
-    doc,
-    found.tokens.map(([tokenFrom, tokenTo]) =>
+  const decorations: Decoration[] = [];
+  for (let i = 0; i < found.tokens.length; i += 1) {
+    const [tokenFrom, tokenTo] = found.tokens[i]!;
+    decorations.push(
       Decoration.inline(lo + tokenFrom, lo + tokenTo, tokenAttrs(text.slice(tokenFrom + 1, tokenTo), names)),
-    ),
-  );
+    );
+  }
+  return next.add(doc, decorations);
 }
 
 /// Runs `visit` on each textblock (not code) that `from...to` touches. The top-level blocks are

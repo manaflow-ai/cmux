@@ -6,9 +6,11 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::sync::OnceLock;
 
 use cmux_remote_protocol::{
     FrameFlags, Lane, REMOTE_PROTOCOL_VERSION, Service, ServiceControl, SessionId, WireFrame,
+    WireFrameHeader,
 };
 use serde::{Deserialize, Serialize};
 use snow::params::NoiseParams;
@@ -20,6 +22,8 @@ const MAX_MESSAGE_BYTES: usize = 65_535;
 const MAX_HANDSHAKE_PAYLOAD: usize = 16 * 1024;
 const NONCE_BYTES: usize = 8;
 const TAG_BYTES: usize = 16;
+/// Noise_XX_25519_ChaChaPoly_BLAKE2s max handshake overhead is 96 bytes (e + s + 2 tags).
+const MAX_HANDSHAKE_OVERHEAD: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteWebConfig {
@@ -51,6 +55,19 @@ pub enum ClientState {
     AwaitingWelcome,
     Established,
     Closed,
+}
+
+impl ClientState {
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::AwaitingServerHandshake => "awaitingserverhandshake",
+            Self::AwaitingWelcome => "awaitingwelcome",
+            Self::Established => "established",
+            Self::Closed => "closed",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -99,10 +116,10 @@ struct ClientPrelude {
     name: &'static str,
     protocol: u8,
     auth: AuthKind,
-    invitation_id: Option<String>,
+    invitation_id: Option<&'static str>,
     session: SessionId,
     lane: Lane,
-    lanes: Vec<Lane>,
+    lanes: &'static [Lane],
     generation: u64,
     connection_attempt: [u8; 16],
 }
@@ -115,11 +132,11 @@ enum AuthKind {
 }
 
 #[derive(Debug, Serialize)]
-struct ClientHello {
-    device_name: String,
-    resume: BTreeMap<Lane, u64>,
+struct ClientHello<'a> {
+    device_name: &'a str,
+    resume: &'a BTreeMap<Lane, u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    grant: Option<String>,
+    grant: Option<&'a str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,6 +157,7 @@ struct SecureState {
     transport: snow::StatelessTransportState,
     send_nonce: u64,
     receive_nonce: u64,
+    decrypt_buf: Vec<u8>,
 }
 
 /// Queue-based browser remote session. Each outbound item is one WebSocket
@@ -193,7 +211,7 @@ impl RemoteWebClient {
         }
         let prelude = self.prelude()?;
         let prelude_bytes = serde_json::to_vec(&prelude)?;
-        let params: NoiseParams = NOISE_PATTERN.parse().map_err(RemoteWebError::Noise)?;
+        let params = noise_params()?.clone();
         let mut handshake = snow::Builder::new(params)
             .prologue(&prelude_bytes)
             .map_err(RemoteWebError::Noise)?
@@ -250,9 +268,9 @@ impl RemoteWebClient {
                     ));
                 }
                 let hello = ClientHello {
-                    device_name: self.config.device_name.clone(),
-                    resume: self.config.resume.clone(),
-                    grant: (self.generation == 0).then(|| self.config.grant.clone()).flatten(),
+                    device_name: self.config.device_name.as_str(),
+                    resume: &self.config.resume,
+                    grant: if self.generation == 0 { self.config.grant.as_deref() } else { None },
                 };
                 let hello_payload = serde_json::to_vec(&hello)?;
                 let message = write_handshake(&mut handshake, &hello_payload)?;
@@ -263,12 +281,15 @@ impl RemoteWebClient {
                     transport,
                     send_nonce: 0,
                     receive_nonce: 0,
+                    decrypt_buf: Vec::new(),
                 });
                 Ok(())
             }
             HandshakeState::AwaitingWelcome(mut secure) => {
-                let welcome = decrypt_record(&mut secure, message)?;
-                let welcome: ServerWelcome = serde_json::from_slice(&welcome)?;
+                let welcome: ServerWelcome = {
+                    let welcome = decrypt_record(&mut secure, message)?;
+                    serde_json::from_slice(welcome)?
+                };
                 if !welcome.accepted {
                     return Err(RemoteWebError::Protocol(format!(
                         "daemon rejected device: {}",
@@ -279,10 +300,13 @@ impl RemoteWebClient {
                 Ok(())
             }
             HandshakeState::Established(mut secure) => {
-                let plaintext = decrypt_record(&mut secure, message)?;
-                let frame = WireFrame::decode(&plaintext)
-                    .map_err(|error| RemoteWebError::Protocol(error.to_string()))?;
-                self.events.push_back(frame.payload);
+                let payload = {
+                    let plaintext = decrypt_record(&mut secure, message)?;
+                    let (_, payload) = WireFrame::decode_header(plaintext)
+                        .map_err(|error| RemoteWebError::Protocol(error.to_string()))?;
+                    payload.to_vec()
+                };
+                self.events.push_back(payload);
                 self.state = HandshakeState::Established(secure);
                 Ok(())
             }
@@ -308,7 +332,8 @@ impl RemoteWebClient {
             .checked_add(2)
             .ok_or_else(|| RemoteWebError::Protocol("service stream id exhausted".into()))?;
         let control = ServiceControl::Open { service: Service::Acpmux, metadata: BTreeMap::new() };
-        self.send_frame(Lane::Tunnel, stream, FrameFlags::OPEN, serde_json::to_vec(&control)?)?;
+        let encoded_control = serde_json::to_vec(&control)?;
+        self.send_frame(Lane::Tunnel, stream, FrameFlags::OPEN, &encoded_control)?;
         self.acpmux_stream = Some(stream);
         Ok(())
     }
@@ -320,7 +345,7 @@ impl RemoteWebClient {
         if payload.len() > cmux_remote_protocol::MAX_FRAME_PAYLOAD {
             return Err(RemoteWebError::MessageTooLarge(payload.len()));
         }
-        self.send_frame(Lane::Tunnel, stream, FrameFlags::empty(), payload.to_vec())
+        self.send_frame(Lane::Tunnel, stream, FrameFlags::empty(), payload)
     }
 
     pub fn next_outbound(&mut self) -> Option<Vec<u8>> {
@@ -339,7 +364,7 @@ impl RemoteWebClient {
             invitation_id: None,
             session: self.config.session,
             lane: Lane::Interactive,
-            lanes: Lane::ALL.to_vec(),
+            lanes: &Lane::ALL,
             generation: self.generation,
             connection_attempt: self.connection_attempt.to_be_bytes(),
         })
@@ -350,7 +375,7 @@ impl RemoteWebClient {
         lane: Lane,
         stream: u64,
         flags: FrameFlags,
-        payload: Vec<u8>,
+        payload: &[u8],
     ) -> Result<(), RemoteWebError> {
         let HandshakeState::Established(secure) = &mut self.state else {
             return Err(RemoteWebError::InvalidState {
@@ -359,7 +384,7 @@ impl RemoteWebClient {
             });
         };
         let sequence = secure.send_nonce;
-        let frame = WireFrame {
+        let header = WireFrameHeader {
             session: self.config.session,
             generation: self.generation,
             lane,
@@ -367,10 +392,10 @@ impl RemoteWebClient {
             sequence,
             acknowledgement: secure.receive_nonce,
             stream,
-            payload,
         };
-        let encoded =
-            frame.encode().map_err(|error| RemoteWebError::Protocol(error.to_string()))?;
+        let encoded = header
+            .encode_with_payload(REMOTE_PROTOCOL_VERSION, payload)
+            .map_err(|error| RemoteWebError::Protocol(error.to_string()))?;
         self.outbound.push_back(encrypt_record(secure, &encoded)?);
         Ok(())
     }
@@ -386,6 +411,15 @@ fn state_for(state: &HandshakeState) -> ClientState {
     }
 }
 
+fn noise_params() -> Result<&'static NoiseParams, RemoteWebError> {
+    static PARAMS: OnceLock<NoiseParams> = OnceLock::new();
+    if let Some(params) = PARAMS.get() {
+        return Ok(params);
+    }
+    let parsed: NoiseParams = NOISE_PATTERN.parse().map_err(RemoteWebError::Noise)?;
+    Ok(PARAMS.get_or_init(|| parsed))
+}
+
 fn write_handshake(
     handshake: &mut snow::HandshakeState,
     payload: &[u8],
@@ -393,7 +427,8 @@ fn write_handshake(
     if payload.len() > MAX_HANDSHAKE_PAYLOAD {
         return Err(RemoteWebError::MessageTooLarge(payload.len()));
     }
-    let mut output = vec![0; MAX_MESSAGE_BYTES];
+    let cap = payload.len().saturating_add(MAX_HANDSHAKE_OVERHEAD).min(MAX_MESSAGE_BYTES);
+    let mut output = vec![0; cap];
     let size = handshake.write_message(payload, &mut output).map_err(RemoteWebError::Noise)?;
     output.truncate(size);
     Ok(output)
@@ -403,7 +438,7 @@ fn read_handshake(
     handshake: &mut snow::HandshakeState,
     message: &[u8],
 ) -> Result<Vec<u8>, RemoteWebError> {
-    let mut payload = vec![0; MAX_MESSAGE_BYTES];
+    let mut payload = vec![0; message.len()];
     let size = handshake.read_message(message, &mut payload).map_err(RemoteWebError::Noise)?;
     payload.truncate(size);
     Ok(payload)
@@ -415,19 +450,22 @@ fn encrypt_record(secure: &mut SecureState, plaintext: &[u8]) -> Result<Vec<u8>,
         .send_nonce
         .checked_add(1)
         .ok_or_else(|| RemoteWebError::Protocol("Noise send nonce exhausted".into()))?;
-    let mut body = vec![0; plaintext.len().saturating_add(TAG_BYTES)];
-    let size = secure
-        .transport
-        .write_message(nonce, plaintext, &mut body)
-        .map_err(RemoteWebError::Noise)?;
-    body.truncate(size);
-    let mut output = Vec::with_capacity(NONCE_BYTES.saturating_add(body.len()));
-    output.extend_from_slice(&nonce.to_be_bytes());
-    output.extend_from_slice(&body);
+    let total = NONCE_BYTES.saturating_add(plaintext.len()).saturating_add(TAG_BYTES);
+    let mut output = vec![0_u8; total];
+    let Some((nonce_slot, body)) = output.split_at_mut_checked(NONCE_BYTES) else {
+        return Err(RemoteWebError::Protocol("Noise output buffer underflow".into()));
+    };
+    nonce_slot.copy_from_slice(&nonce.to_be_bytes());
+    let size =
+        secure.transport.write_message(nonce, plaintext, body).map_err(RemoteWebError::Noise)?;
+    output.truncate(NONCE_BYTES.saturating_add(size));
     Ok(output)
 }
 
-fn decrypt_record(secure: &mut SecureState, message: &[u8]) -> Result<Vec<u8>, RemoteWebError> {
+fn decrypt_record<'a>(
+    secure: &'a mut SecureState,
+    message: &[u8],
+) -> Result<&'a [u8], RemoteWebError> {
     let Some((nonce_bytes, ciphertext)) = message.split_first_chunk::<NONCE_BYTES>() else {
         return Err(RemoteWebError::InvalidMessage("encrypted record is truncated".into()));
     };
@@ -441,17 +479,17 @@ fn decrypt_record(secure: &mut SecureState, message: &[u8]) -> Result<Vec<u8>, R
             secure.receive_nonce
         )));
     }
-    let mut output = vec![0; ciphertext.len()];
+    let plain_len = ciphertext.len().saturating_sub(TAG_BYTES);
+    secure.decrypt_buf.resize(plain_len, 0);
     let size = secure
         .transport
-        .read_message(nonce, ciphertext, &mut output)
+        .read_message(nonce, ciphertext, &mut secure.decrypt_buf)
         .map_err(RemoteWebError::Noise)?;
     secure.receive_nonce = secure
         .receive_nonce
         .checked_add(1)
         .ok_or_else(|| RemoteWebError::Protocol("Noise receive nonce exhausted".into()))?;
-    output.truncate(size);
-    Ok(output)
+    Ok(secure.decrypt_buf.get(..size).unwrap_or_default())
 }
 
 fn js_error(error: RemoteWebError) -> JsValue {
@@ -480,7 +518,7 @@ impl RemoteWebClient {
 
     #[wasm_bindgen(js_name = state)]
     pub fn wasm_state(&self) -> String {
-        format!("{:?}", self.state()).to_lowercase()
+        self.state().as_str().to_owned()
     }
 
     #[wasm_bindgen(js_name = start)]

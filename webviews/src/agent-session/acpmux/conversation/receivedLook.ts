@@ -9,22 +9,31 @@ import { useSyncExternalStore } from "react";
 /// sends no value, so the default holds there.
 export type ReceivedLook = "line" | "card";
 
-const LOOKS: readonly ReceivedLook[] = ["line", "card"];
-
 let current: ReceivedLook = "line";
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The theme carried a look: the transcript follows at once. Anything else keeps the default.
 export function configureReceivedLook(value: unknown): void {
-  const next = LOOKS.find((look) => look === value) ?? "line";
+  const next: ReceivedLook = value === "card" ? "card" : "line";
   if (next === current) return;
   current = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => void listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 };
 const snapshot = () => current;
 

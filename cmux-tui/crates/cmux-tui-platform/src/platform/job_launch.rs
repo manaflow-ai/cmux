@@ -30,30 +30,17 @@ pub fn foreground_job_launch(pid: u32, env_keys: &[&str]) -> Option<JobLaunch> {
 #[cfg(target_os = "macos")]
 pub fn process_launch(pid: u32, env_keys: &[&str]) -> Option<JobLaunch> {
     let pid = libc::c_int::try_from(pid).ok()?;
-    let mut argmax: libc::c_int = 0;
-    let mut size = size_of::<libc::c_int>();
-    let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
-    // SAFETY: sysctl writes at most `size` bytes into `argmax`.
-    let result = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
-            (&mut argmax as *mut libc::c_int).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    let argmax = usize::try_from(argmax).ok().filter(|max| result == 0 && *max > 0)?;
+    let argmax = crate::mac_arg_max()?;
     // An agent's argv and environment fit easily; a longer one is cut and refused.
     let mut buffer = vec![0u8; argmax.min(256 * 1024)];
     let mut size = buffer.len();
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mib_len = libc::c_uint::try_from(mib.len()).ok()?;
     // SAFETY: sysctl writes at most `size` bytes into `buffer`.
     let result = unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
-            mib.len() as libc::c_uint,
+            mib_len,
             buffer.as_mut_ptr().cast(),
             &mut size,
             std::ptr::null_mut(),
@@ -63,7 +50,7 @@ pub fn process_launch(pid: u32, env_keys: &[&str]) -> Option<JobLaunch> {
     if result != 0 {
         return None;
     }
-    parse_procargs2(&buffer[..size.min(buffer.len())], env_keys)
+    parse_procargs2(buffer.get(..size.min(buffer.len()))?, env_keys)
 }
 
 #[cfg(target_os = "linux")]
@@ -88,17 +75,18 @@ pub fn process_launch(_pid: u32, _env_keys: &[&str]) -> Option<JobLaunch> {
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn parse_procargs2(bytes: &[u8], env_keys: &[&str]) -> Option<JobLaunch> {
     let argc = usize::try_from(i32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?)).ok()?;
-    let mut cursor = 4;
-    cursor += bytes.get(cursor..)?.iter().position(|byte| *byte == 0)? + 1;
+    let mut cursor = 4usize;
+    let path_end = bytes.get(cursor..)?.iter().position(|byte| *byte == 0)?;
+    cursor = cursor.checked_add(path_end)?.checked_add(1)?;
     while bytes.get(cursor) == Some(&0) {
-        cursor += 1;
+        cursor = cursor.saturating_add(1);
     }
     let mut argv = Vec::with_capacity(argc.min(bytes.len()));
     for _ in 0..argc {
         let rest = bytes.get(cursor..)?;
         let end = rest.iter().position(|byte| *byte == 0)?;
-        argv.push(std::str::from_utf8(&rest[..end]).ok()?.to_string());
-        cursor += end + 1;
+        argv.push(std::str::from_utf8(rest.get(..end)?).ok()?.to_string());
+        cursor = cursor.checked_add(end)?.checked_add(1)?;
     }
     if argv.is_empty() {
         return None;
@@ -123,8 +111,10 @@ fn pick_env<'a>(entries: impl Iterator<Item = &'a str>, keys: &[&str]) -> Vec<(S
     let mut found = vec![None; keys.len()];
     for entry in entries {
         let Some((key, value)) = entry.split_once('=') else { continue };
-        if let Some(index) = keys.iter().position(|wanted| *wanted == key) {
-            found[index].get_or_insert_with(|| value.to_string());
+        if let Some(index) = keys.iter().position(|wanted| *wanted == key)
+            && let Some(slot) = found.get_mut(index)
+        {
+            slot.get_or_insert_with(|| value.to_string());
         }
     }
     keys.iter()

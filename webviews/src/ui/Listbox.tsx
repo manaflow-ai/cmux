@@ -13,6 +13,7 @@
 // changed (data its closure reads) re-renders that row.
 import { flushSync } from "react-dom";
 import { observeElementResize } from "./sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 import {
   memo,
   useCallback,
@@ -220,6 +221,8 @@ export function Listbox<T>({
   } | null>(null);
   const scrollFrame = useRef(0);
   const lastViewRef = useRef({ top: 0, height: 0 });
+  const hiddenViewDirty = useRef(false);
+  const hiddenRowDirty = useRef(false);
   const applyView = useCallback((top: number, height: number) => {
     lastViewRef.current = { top, height };
     setView((previous) => {
@@ -235,11 +238,21 @@ export function Listbox<T>({
   const readView = useCallback(() => {
     const node = scroller.current;
     if (!node) return;
+    if (isPageHidden(node.ownerDocument)) {
+      hiddenViewDirty.current = true;
+      return;
+    }
+    hiddenViewDirty.current = false;
     applyView(node.scrollTop, node.clientHeight);
   }, [applyView]);
   const scheduleReadView = useCallback(() => {
+    const node = scroller.current;
+    if (node && isPageHidden(node.ownerDocument)) {
+      hiddenViewDirty.current = true;
+      return;
+    }
     if (scrollFrame.current) return;
-    const win = scroller.current?.ownerDocument.defaultView;
+    const win = node?.ownerDocument.defaultView;
     if (win?.requestAnimationFrame) {
       scrollFrame.current = win.requestAnimationFrame(() => {
         scrollFrame.current = 0;
@@ -249,6 +262,9 @@ export function Listbox<T>({
       readView();
     }
   }, [readView]);
+  // A mounted row that changes height on its own (an interface scale or text size change, a line
+  // added to it) reads the heights again: one observer for the list, each row observed once.
+  const [resized, setResized] = useState(0);
   useLayoutEffect(() => {
     if (!ownWindow) return;
     readView();
@@ -256,6 +272,10 @@ export function Listbox<T>({
     if (!node) return;
     let observing = false;
     const stopResize = observeElementResize(node, () => {
+      if (isPageHidden(node.ownerDocument)) {
+        hiddenViewDirty.current = true;
+        return;
+      }
       const height = node.clientHeight;
       if (height <= 0) return;
       const top = node.scrollTop;
@@ -264,7 +284,23 @@ export function Listbox<T>({
       return observing ? () => flushSync(commit) : commit;
     });
     observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (scrollFrame.current) {
+          node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
+          scrollFrame.current = 0;
+          hiddenViewDirty.current = true;
+        }
+        return;
+      }
+      if (hiddenViewDirty.current) readView();
+      if (hiddenRowDirty.current) {
+        hiddenRowDirty.current = false;
+        setResized((count) => count + 1);
+      }
+    }, node.ownerDocument);
     return () => {
+      stopVisibility();
       stopResize();
       if (scrollFrame.current) {
         node.ownerDocument.defaultView?.cancelAnimationFrame?.(scrollFrame.current);
@@ -272,9 +308,6 @@ export function Listbox<T>({
       }
     };
   }, [ownWindow, readView, applyView]);
-  // A mounted row that changes height on its own (an interface scale or text size change, a line
-  // added to it) reads the heights again: one observer for the list, each row observed once.
-  const [resized, setResized] = useState(0);
   const rowObserver = useRef<
     | { onRowResize: (entry: ResizeObserverEntry | undefined) => void | (() => void); rows: Map<Element, () => void> }
     | undefined
@@ -285,12 +318,20 @@ export function Listbox<T>({
     const watch = {
       onRowResize: (entry: ResizeObserverEntry | undefined): (() => void) | undefined => {
         const listNode = scroller.current;
+        if (isPageHidden(listNode?.ownerDocument)) {
+          hiddenRowDirty.current = true;
+          return;
+        }
         if (listNode && listNode.clientHeight <= 0) return;
         if (entry?.contentRect && entry.contentRect.height <= 0 && entry.contentRect.width <= 0) return;
         if (scheduled) return;
         scheduled = true;
         return () => {
           scheduled = false;
+          if (isPageHidden(scroller.current?.ownerDocument)) {
+            hiddenRowDirty.current = true;
+            return;
+          }
           flushSync(() => setResized((count) => count + 1));
         };
       },
@@ -327,6 +368,10 @@ export function Listbox<T>({
           watch.rows.set(prev, observeElementResize(prev, watch.onRowResize));
         }
       }
+    }
+    if (isPageHidden(scroller.current?.ownerDocument)) {
+      hiddenRowDirty.current = true;
+      return;
     }
     let measured = 0;
     let changed = 0;
@@ -439,46 +484,53 @@ export function Listbox<T>({
     >
       {/* One flat keyed array: a row that moves between segments keeps its element. Rows, headers and
           spacers key apart ("row:", "header:", "spacer:"), so a caller's key never collides. */}
-      {segments.flatMap((segment, place) => [
-        segment.before > 0 && <div key={`spacer:${place}`} aria-hidden="true" style={{ height: segment.before }} />,
-        ...items.slice(segment.start, segment.end).flatMap((item, offset) => {
-          const index = segment.start + offset;
-          const itemKey = getKey(item);
-          const header = renderGroupHeader?.(item, index);
-          const row = (
-            <ListboxRow
-              key={`row:${itemKey}`}
-              item={item}
-              index={index}
-              id={getItemId?.(item, index) ?? `${id}-${index}`}
-              className={rowClassName}
-              selected={index === current}
-              setSize={windowed ? items.length : undefined}
-              renderItem={renderItem}
-              itemAttributes={itemAttributes}
-              content={renderItem(item, index, index === current)}
-              attributes={itemAttributes?.(item, index)}
-              onHover={hoverRow}
-              onOpen={openRow}
-            />
-          );
-          if (header == null || typeof header === "boolean" || header === "") return [row];
-          return [
-            <div
-              key={`header:${itemKey}`}
-              data-listbox-header=""
-              aria-hidden="true"
-              onMouseDown={(event) => {
-                // Keep focus in a controlling input when the pointer lands on a non-interactive heading.
-                if (event.button === 0 && !event.ctrlKey) event.preventDefault();
-              }}
-            >
-              {header}
-            </div>,
-            row,
-          ];
-        }),
-      ])}
+      {(() => {
+        const rendered: ReactNode[] = [];
+        for (let place = 0; place < segments.length; place += 1) {
+          const segment = segments[place]!;
+          if (segment.before > 0) {
+            rendered.push(<div key={`spacer:${place}`} aria-hidden="true" style={{ height: segment.before }} />);
+          }
+          for (let index = segment.start; index < segment.end; index += 1) {
+            const item = items[index]!;
+            const itemKey = getKey(item);
+            const header = renderGroupHeader?.(item, index);
+            if (header != null && typeof header !== "boolean" && header !== "") {
+              rendered.push(
+                <div
+                  key={`header:${itemKey}`}
+                  data-listbox-header=""
+                  aria-hidden="true"
+                  onMouseDown={(event) => {
+                    // Keep focus in a controlling input when the pointer lands on a non-interactive heading.
+                    if (event.button === 0 && !event.ctrlKey) event.preventDefault();
+                  }}
+                >
+                  {header}
+                </div>,
+              );
+            }
+            rendered.push(
+              <ListboxRow
+                key={`row:${itemKey}`}
+                item={item}
+                index={index}
+                id={getItemId?.(item, index) ?? `${id}-${index}`}
+                className={rowClassName}
+                selected={index === current}
+                setSize={windowed ? items.length : undefined}
+                renderItem={renderItem}
+                itemAttributes={itemAttributes}
+                content={renderItem(item, index, index === current)}
+                attributes={itemAttributes?.(item, index)}
+                onHover={hoverRow}
+                onOpen={openRow}
+              />,
+            );
+          }
+        }
+        return rendered;
+      })()}
       {after > 0 && <div aria-hidden="true" style={{ height: after }} />}
       {items.length === 0 && empty}
       {footer}
@@ -561,9 +613,11 @@ const ListboxRow = memo(
     );
   },
   (previous, next) => {
-    for (const key of Object.keys(next) as (keyof ListboxRowProps)[]) {
-      if (DRAWN_BY.has(key)) continue;
-      if (!Object.is(previous[key], next[key])) return false;
+    for (const key in next) {
+      if (!Object.hasOwn(next, key)) continue;
+      const propKey = key as keyof ListboxRowProps;
+      if (DRAWN_BY.has(propKey)) continue;
+      if (!Object.is(previous[propKey], next[propKey])) return false;
     }
     const sameItem = Object.is(previous.item, next.item);
     return (
@@ -601,6 +655,15 @@ function sameAttributes(
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
+  let countA = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    countA += 1;
+    if (!Object.hasOwn(b, key) || a[key] !== b[key]) return false;
+  }
+  let countB = 0;
+  for (const key in b) {
+    if (Object.hasOwn(b, key)) countB += 1;
+  }
+  return countA === countB;
 }

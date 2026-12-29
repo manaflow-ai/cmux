@@ -12,8 +12,33 @@ public final class WindowSurfaceView: NSView, WindowSurfacePainting {
     public let content: NSView
     /// The window's one material and tint.
     public let backdropView: WindowMaterialView
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedSurfaceKey: Equatable {
+        let windowID: ObjectIdentifier
+        let windowNumber: Int
+        let appearanceName: NSAppearance.Name
+        let backdrop: WindowBackdrop
+        let surface: ColorKey
+    }
+
     private let reduceTransparency: @MainActor () -> Bool
     private var displayOptionsObserver: MainActorObservation?
+    private var appliedSurfaceKey: AppliedSurfaceKey?
+    var onPaintWindowSurface: (@MainActor () -> Void)?
 
     /// - Parameter activeLook: The app's ``ActiveLookScope`` (made once by `AppServices`): the
     ///   backdrop's glass keeps its key look while the window is not key; nil follows the key state.
@@ -49,9 +74,19 @@ public final class WindowSurfaceView: NSView, WindowSurfacePainting {
 
     public func paintWindowSurface(of window: NSWindow) {
         let backdrop = backdrop(in: window)
-        let surface = window.themeScope.perform { Palette.surfaceBackground }
+        let (surface, surfaceKey): (NSColor, ColorKey?) = window.themeScope.perform {
+            let color = Palette.surfaceBackground
+            return (color, ColorKey(color))
+        }
+        let key = surfaceKey.map {
+            AppliedSurfaceKey(windowID: ObjectIdentifier(window), windowNumber: window.windowNumber,
+                              appearanceName: window.effectiveAppearance.name, backdrop: backdrop, surface: $0)
+        }
+        if let key, appliedSurfaceKey == key { return }
         paintBackdropSheet(backdrop, surface: surface, backdropView: backdropView)
         window.applyBackdrop(backdrop, surface: surface)
+        appliedSurfaceKey = key
+        onPaintWindowSurface?()
     }
 
     override public func viewDidMoveToWindow() {

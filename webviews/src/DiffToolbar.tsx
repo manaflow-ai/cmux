@@ -1,13 +1,14 @@
 // Diff toolbar controls: the source menu pill, the jump-to-file palette, the
 // floating toolbar pill and its "..." options menu. State lives in App; the
 // models (what each control shows and does) are in toolbar-model.ts.
-import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useInPlaceGlassBlur } from "./ui/glass/pageGlassBlur";
 import { useScrollEdges } from "./ui/scrollEdges";
 import { VirtualList } from "./ui/VirtualList";
 import { useHoverSubmenu } from "./ui/useHoverSubmenu";
 import { usePopupSettle } from "./ui/popupSettle";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
 import "./ui/popupSurface.css";
 import type { DiffItem } from "./diff-stream";
 import { diffStatParts } from "./file-tree-stats";
@@ -42,12 +43,20 @@ const VIEWPORT_MARGIN = 8;
  */
 function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, width: number) {
   const [style, setStyle] = useState<AnchorStyle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setStyle(null);
       return;
     }
+    const doc = anchorRef.current?.ownerDocument ?? document;
+    let frame = 0;
+    let pending = false;
     const reposition = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
@@ -63,12 +72,36 @@ function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElemen
           : { top, left, width: fitted, maxHeight },
       );
     };
+    const scheduleReposition = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        reposition();
+      });
+    };
     reposition();
-    window.addEventListener("resize", reposition);
-    window.addEventListener("scroll", reposition, true);
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (frame) {
+          window.cancelAnimationFrame(frame);
+          frame = 0;
+          pending = true;
+        }
+        return;
+      }
+      if (pending) reposition();
+    }, doc);
+    window.addEventListener("resize", scheduleReposition, { passive: true });
+    window.addEventListener("scroll", scheduleReposition, { capture: true, passive: true });
     return () => {
-      window.removeEventListener("resize", reposition);
-      window.removeEventListener("scroll", reposition, true);
+      stopVisibility();
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", scheduleReposition);
+      window.removeEventListener("scroll", scheduleReposition, true);
     };
   }, [anchorRef, open, width]);
   return style;
@@ -100,11 +133,17 @@ function onMenuKeyDown(event: React.KeyboardEvent<HTMLElement>, onEscape: () => 
     return;
   }
   const menu = event.currentTarget;
-  const items = Array.from(menu.querySelectorAll<HTMLElement>("[role^='menuitem']")).filter(
-    (item) => item.closest("[role='menu']") === menu,
-  );
-  const current = items.indexOf(document.activeElement as HTMLElement);
-  const next = rovingIndex(event.key, current < 0 ? -1 : current, items.length, "vertical");
+  const nodes = menu.querySelectorAll<HTMLElement>("[role^='menuitem']");
+  const active = document.activeElement;
+  const items: HTMLElement[] = [];
+  let current = -1;
+  for (let i = 0; i < nodes.length; i += 1) {
+    const item = nodes[i]!;
+    if (item.closest("[role='menu']") !== menu) continue;
+    if (item === active) current = items.length;
+    items.push(item);
+  }
+  const next = rovingIndex(event.key, current, items.length, "vertical");
   if (next != null) {
     event.preventDefault();
     items[next]?.focus();

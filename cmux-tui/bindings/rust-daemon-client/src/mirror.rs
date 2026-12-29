@@ -24,7 +24,7 @@ use cmux::{
     TerminalSnapshot, WorkspaceGroupSnapshot, WorkspaceId, WorkspacePlacementSnapshot,
     WorkspaceSnapshot,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 /// What one applied change did to one mirrored resource.
@@ -136,14 +136,17 @@ fn keyed<I: Ord, T>(items: Vec<T>, id: impl Fn(&T) -> I) -> BTreeMap<I, T> {
 }
 
 fn upsert<I: Ord + Clone, T>(map: &mut BTreeMap<I, T>, id: I, value: T) -> Change<I> {
-    match map.insert(id.clone(), value) {
-        Some(_) => Change::Updated(id),
-        None => Change::Added(id),
+    if let Some(slot) = map.get_mut(&id) {
+        *slot = value;
+        Change::Updated(id)
+    } else {
+        map.insert(id.clone(), value);
+        Change::Added(id)
     }
 }
 
-fn remove<I: Ord + Clone, T>(map: &mut BTreeMap<I, T>, id: &I) -> Option<Change<I>> {
-    map.remove(id).map(|_| Change::Removed(id.clone()))
+fn remove<I: Ord, T>(map: &mut BTreeMap<I, T>, id: &I) -> Option<Change<I>> {
+    map.remove_entry(id).map(|(key, _)| Change::Removed(key))
 }
 
 impl Mirror {
@@ -154,8 +157,8 @@ impl Mirror {
     }
 
     /// Replaces everything with `snapshot`.
-    pub fn reset(&mut self, snapshot: ResourceSnapshot) {
-        let state = mirror_state::from_extra(&snapshot.extra);
+    pub fn reset(&mut self, mut snapshot: ResourceSnapshot) {
+        let state = mirror_state::take_from_extra(&mut snapshot.extra);
         *self = Self {
             cursor: Some(snapshot.cursor),
             session: Some(snapshot.session),
@@ -210,26 +213,38 @@ impl Mirror {
             });
         }
         // Validate (and decode state changes) before mutating so a bad delta
-        // leaves the mirror intact.
-        let mut states = Vec::with_capacity(delta.changes.len());
-        for change in &delta.changes {
-            states.push(match change {
+        // leaves the mirror intact. Only allocate decoded state slots when an
+        // unknown/state change is actually present in the delta.
+        let mut decoded_states: Vec<(usize, StateChange)> = Vec::new();
+        for (idx, change) in delta.changes.iter().enumerate() {
+            match change {
                 ResourceChange::Upsert { resource, value, .. } => {
                     if !value_matches(*resource, value) {
                         return Err(MirrorError::Mismatch(*resource));
                     }
-                    None
                 }
-                ResourceChange::Unknown { kind, raw } => mirror_state::decode(kind, raw)?,
-                ResourceChange::Delete { .. } => None,
-            });
+                ResourceChange::Unknown { kind, raw } => {
+                    if let Some(state) = mirror_state::decode(kind, raw)? {
+                        decoded_states.push((idx, state));
+                    }
+                }
+                ResourceChange::Delete { .. } => {}
+            }
         }
         let mut applied = Vec::with_capacity(delta.changes.len());
-        for (change, state) in delta.changes.into_iter().zip(states) {
-            applied.push(match state {
-                Some(state) => self.apply_state(state),
-                None => self.apply_change(change),
-            });
+        if decoded_states.is_empty() {
+            for change in delta.changes {
+                applied.push(self.apply_change(change));
+            }
+        } else {
+            let mut states_iter = decoded_states.into_iter().peekable();
+            for (idx, change) in delta.changes.into_iter().enumerate() {
+                if let Some((_, state)) = states_iter.next_if(|(s_idx, _)| *s_idx == idx) {
+                    applied.push(self.apply_state(state));
+                } else {
+                    applied.push(self.apply_change(change));
+                }
+            }
         }
         self.cursor = Some(delta.cursor);
         if let Some(session) = &mut self.session {
@@ -354,27 +369,43 @@ impl Mirror {
     /// The live workspaces of this session in a group, in personal order.
     /// Members from other sessions are left out.
     pub fn group_members(&self, group: &str) -> Vec<WorkspaceId> {
-        self.placements_ordered()
-            .into_iter()
-            .filter(|p| p.group_id.as_deref() == Some(group))
-            .filter_map(|p| p.workspace.workspace_id.clone())
-            .filter(|id| self.workspaces.contains_key(id))
-            .collect()
+        let mut matching: Vec<_> = self
+            .workspace_placements
+            .values()
+            .filter(|p| {
+                p.group_id.as_deref() == Some(group)
+                    && p.workspace
+                        .workspace_id
+                        .as_ref()
+                        .is_some_and(|id| self.workspaces.contains_key(id))
+            })
+            .collect();
+        matching.sort_by(|a, b| {
+            a.index
+                .cmp(&b.index)
+                .then_with(|| a.workspace.placement_id().cmp(&b.workspace.placement_id()))
+        });
+        matching.into_iter().filter_map(|p| p.workspace.workspace_id.clone()).collect()
     }
 
     /// This session's workspaces in the personal sidebar order: placed ones
     /// by placement index, then the unplaced ones in daemon order.
     pub fn workspaces_in_personal_order(&self) -> Vec<&WorkspaceSnapshot> {
-        let mut out: Vec<&WorkspaceSnapshot> = self
-            .placements_ordered()
-            .into_iter()
-            .filter_map(|p| p.workspace.workspace_id.as_ref())
-            .filter_map(|id| self.workspaces.get(id))
-            .collect();
-        for workspace in self.workspaces_ordered() {
-            if !out.iter().any(|w| w.id == workspace.id) {
+        let mut out: Vec<&WorkspaceSnapshot> = Vec::with_capacity(self.workspaces.len());
+        let mut seen: HashSet<&WorkspaceId> = HashSet::with_capacity(self.workspaces.len());
+        for placement in self.placements_ordered() {
+            if let Some(id) = placement.workspace.workspace_id.as_ref()
+                && let Some(workspace) = self.workspaces.get(id)
+            {
+                seen.insert(&workspace.id);
                 out.push(workspace);
             }
+        }
+        if seen.len() < self.workspaces.len() {
+            let mut unplaced: Vec<_> =
+                self.workspaces.values().filter(|w| !seen.contains(&w.id)).collect();
+            unplaced.sort_by(|a, b| a.index.cmp(&b.index).then_with(|| a.id.cmp(&b.id)));
+            out.extend(unplaced);
         }
         out
     }
@@ -398,13 +429,16 @@ impl Mirror {
     /// Panes of a screen, in its layout's leaf order when the layout names
     /// them, then any others by ID.
     pub fn panes_of(&self, screen: &ScreenId) -> Vec<&PaneSnapshot> {
-        let mut out: Vec<_> = self.panes.values().filter(|p| &p.screen_id == screen).collect();
         let order =
             self.screens.get(screen).map(|s| layout_pane_order(&s.layout.root)).unwrap_or_default();
-        out.sort_by_key(|p| {
-            (order.iter().position(|id| id == &p.id).unwrap_or(usize::MAX), p.id.clone())
-        });
-        out
+        let mut ranked: Vec<_> = self
+            .panes
+            .values()
+            .filter(|p| &p.screen_id == screen)
+            .map(|p| (order.iter().position(|id| *id == &p.id).unwrap_or(usize::MAX), p))
+            .collect();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        ranked.into_iter().map(|(_, p)| p).collect()
     }
 
     pub fn tabs_of(&self, pane: &PaneId) -> Vec<&TabSnapshot> {
@@ -416,24 +450,38 @@ impl Mirror {
     /// The tab groups of `pane` in strip order (by their first member's tab
     /// index; a group whose members the mirror lacks sorts last).
     pub fn tab_groups_of(&self, pane: &PaneId) -> Vec<&TabGroupSnapshot> {
-        let first = |group: &TabGroupSnapshot| {
-            group.tab_ids.iter().filter_map(|id| self.tabs.get(id)).map(|t| t.index).min()
-        };
-        let mut out: Vec<_> = self.tab_groups.values().filter(|g| &g.pane_id == pane).collect();
-        out.sort_by_key(|g| (first(g).unwrap_or(u32::MAX), g.id.clone()));
-        out
+        let mut ranked: Vec<_> = self
+            .tab_groups
+            .values()
+            .filter(|g| &g.pane_id == pane)
+            .map(|g| {
+                let first = g
+                    .tab_ids
+                    .iter()
+                    .filter_map(|id| self.tabs.get(id))
+                    .map(|t| t.index)
+                    .min()
+                    .unwrap_or(u32::MAX);
+                (first, g)
+            })
+            .collect();
+        ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        ranked.into_iter().map(|(_, g)| g).collect()
     }
 
     /// One line per node, for logs.
     pub fn render_tree(&self) -> String {
         use std::fmt::Write;
         let mut out = String::new();
-        let rev = self
-            .cursor
-            .as_ref()
-            .map_or("-".to_string(), |c| format!("{}@{}", c.revision, c.generation));
-        let name = self.session.as_ref().and_then(|s| s.name.clone()).unwrap_or_default();
-        let _ = writeln!(out, "session {name} rev {rev}");
+        let name = self.session.as_ref().and_then(|s| s.name.as_deref()).unwrap_or("");
+        match self.cursor.as_ref() {
+            Some(c) => {
+                let _ = writeln!(out, "session {name} rev {}@{}", c.revision, c.generation);
+            }
+            None => {
+                let _ = writeln!(out, "session {name} rev -");
+            }
+        }
         let focus = |f: bool| if f { " *" } else { "" };
         for ws in self.workspaces_ordered() {
             let _ = writeln!(out, "  workspace {} {:?}{}", ws.id, ws.name, focus(ws.focused));
@@ -450,10 +498,10 @@ impl Mirror {
                     for tab in self.tabs_of(&pane.id) {
                         let title = match &tab.content_id {
                             cmux::TabContentId::Terminal(id) => {
-                                self.terminals.get(id).map(|t| t.title.clone()).unwrap_or_default()
+                                self.terminals.get(id).map_or("", |t| t.title.as_str())
                             }
                             cmux::TabContentId::Browser(id) => {
-                                self.browsers.get(id).map(|b| b.url.clone()).unwrap_or_default()
+                                self.browsers.get(id).map_or("", |b| b.url.as_str())
                             }
                         };
                         let _ = writeln!(
@@ -471,21 +519,21 @@ impl Mirror {
     }
 }
 
-fn layout_pane_order(node: &cmux::LayoutNode) -> Vec<PaneId> {
+fn layout_pane_order(node: &cmux::LayoutNode) -> Vec<&PaneId> {
     let mut out = Vec::new();
     collect_panes(node, &mut out);
     out
 }
 
-fn collect_panes(node: &cmux::LayoutNode, out: &mut Vec<PaneId>) {
+fn collect_panes<'a>(node: &'a cmux::LayoutNode, out: &mut Vec<&'a PaneId>) {
     use cmux::LayoutNode as N;
     match node {
-        N::Leaf(leaf) => out.push(leaf.pane_id.clone()),
+        N::Leaf(leaf) => out.push(&leaf.pane_id),
         N::Split(split) => {
             collect_panes(&split.first, out);
             collect_panes(&split.second, out);
         }
-        N::Stack(stack) => out.extend(stack.pane_ids.iter().cloned()),
+        N::Stack(stack) => out.extend(stack.pane_ids.iter()),
         N::Viewport(viewport) => viewport.columns.iter().for_each(|c| collect_panes(&c.root, out)),
     }
 }

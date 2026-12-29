@@ -660,13 +660,14 @@ async fn hub_tasks_that_ignore_cancellation_are_cut_at_one_shared_deadline() {
 /// the worker still fences late writes and drains the audit once its disk is released.
 #[tokio::test]
 async fn handoff_persistence_does_not_block_the_runtime_and_still_seals_the_store() {
-    use crate::store::{EventRecord, SessionMeta, Store};
+    use crate::store::{EventRecord, SessionMeta, Store, StoreOps};
 
     struct HeldSeal {
         inner: Box<dyn Store>,
         entered: Arc<Notify>,
         release: StdMutex<std::sync::mpsc::Receiver<()>>,
     }
+    impl StoreOps for HeldSeal {}
     impl Store for HeldSeal {
         fn list(&self) -> anyhow::Result<Vec<SessionMeta>> {
             self.inner.list()

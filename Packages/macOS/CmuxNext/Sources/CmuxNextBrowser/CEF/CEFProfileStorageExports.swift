@@ -1,0 +1,3 @@
+public import CmuxNextBrowserCore
+
+public typealias CEFProfileStorage = CmuxNextBrowserCore.CEFProfileStorage

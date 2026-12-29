@@ -209,22 +209,53 @@ export function endsTurnBefore(events: readonly EventRecord[], at: number): bool
 /// are appended, others merged into the newest part from the oldest of them, so a read of a recent
 /// hole costs O(hole), not a copy of every held record. A record already held is replaced.
 export function mergeIntoHeld(events: EventRecord[], added: readonly EventRecord[]): void {
-  if (added.length === 0) return;
-  const sorted = [...added].sort((left, right) => left.seq - right.seq);
+  const count = added.length;
+  if (count === 0) return;
+  if (count === 1) {
+    const one = added[0]!;
+    const len = events.length;
+    if (len === 0 || one.seq > events[len - 1]!.seq) {
+      events.push(one);
+      return;
+    }
+    if (one.seq === events[len - 1]!.seq) {
+      events[len - 1] = one;
+      return;
+    }
+    const from = firstHeldFrom(events, one.seq);
+    if (events[from]!.seq === one.seq) {
+      events[from] = one;
+      return;
+    }
+    events.splice(from, 0, one);
+    return;
+  }
+  let isSorted = true;
+  for (let i = 1; i < count; i += 1) {
+    if (added[i]!.seq < added[i - 1]!.seq) {
+      isSorted = false;
+      break;
+    }
+  }
+  const sorted = isSorted ? added : [...added].sort((left, right) => left.seq - right.seq);
   const from = firstHeldFrom(events, sorted[0]!.seq);
   if (from === events.length) {
-    let last = events.at(-1)?.seq ?? -Infinity;
-    for (const event of sorted)
+    let last = events.length > 0 ? events[events.length - 1]!.seq : -Infinity;
+    for (let i = 0; i < sorted.length; i += 1) {
+      const event = sorted[i]!;
       if (event.seq > last) {
         events.push(event);
         last = event.seq;
-      } else events[events.length - 1] = event;
+      } else {
+        events[events.length - 1] = event;
+      }
+    }
     return;
   }
-  const tail = mergeEventRecords(events.slice(from), sorted);
+  const tail = mergeEventRecords(events.slice(from), sorted as EventRecord[]);
   // Not `splice(from, n, ...tail)`: a spread of a long tail overflows the call's argument limit.
   events.length = from;
-  for (const event of tail) events.push(event);
+  for (let i = 0; i < tail.length; i += 1) events.push(tail[i]!);
 }
 
 export function applySupersededMessage(
@@ -234,6 +265,9 @@ export function applySupersededMessage(
   oldMessageId: string,
 ): void {
   superseded.add(oldMessageId);
-  for (const rowId of messageRows.get(oldMessageId) ?? []) rows.delete(rowId);
-  messageRows.delete(oldMessageId);
+  const rowIds = messageRows.get(oldMessageId);
+  if (rowIds) {
+    for (let i = 0; i < rowIds.length; i += 1) rows.delete(rowIds[i]!);
+    messageRows.delete(oldMessageId);
+  }
 }

@@ -83,11 +83,21 @@ pub struct Step {
 }
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
-    u16::from_be_bytes([bytes[offset], bytes[offset + 1]])
+    let pair: [u8; 2] = offset
+        .checked_add(2)
+        .and_then(|end| bytes.get(offset..end))
+        .and_then(|s| s.try_into().ok())
+        .unwrap_or([0; 2]);
+    u16::from_be_bytes(pair)
 }
 
 fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_be_bytes([bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]])
+    let quad: [u8; 4] = offset
+        .checked_add(4)
+        .and_then(|end| bytes.get(offset..end))
+        .and_then(|s| s.try_into().ok())
+        .unwrap_or([0; 4]);
+    u32::from_be_bytes(quad)
 }
 
 /// The server's pixel format: 32-bit little-endian BGRX, as the scene draws.
@@ -116,10 +126,12 @@ pub fn receive(
 ) -> Step {
     let mut step = Step::default();
     loop {
-        let rest = &input[step.consumed..];
+        let Some(rest) = input.get(step.consumed..) else {
+            return step;
+        };
         let take = |count: usize, step: &mut Step| -> Option<usize> {
             (rest.len() >= count).then(|| {
-                step.consumed += count;
+                step.consumed = step.consumed.saturating_add(count);
                 count
             })
         };
@@ -133,10 +145,13 @@ pub fn receive(
                 connection.phase = Phase::Security;
             }
             Phase::Security => {
+                let Some(&selected) = rest.first() else {
+                    return step;
+                };
                 if take(1, &mut step).is_none() {
                     return step;
                 }
-                match (rest[0], config.password.is_some()) {
+                match (selected, config.password.is_some()) {
                     (2, true) => {
                         connection.challenge = challenge.to_vec();
                         step.reply.extend(challenge);
@@ -153,12 +168,15 @@ pub fn receive(
                 }
             }
             Phase::Auth => {
+                let Some(response) = rest.get(..16) else {
+                    return step;
+                };
                 if take(16, &mut step).is_none() {
                     return step;
                 }
                 let sent: [u8; 16] = connection.challenge.as_slice().try_into().unwrap_or([0; 16]);
                 let password = config.password.as_deref().unwrap_or("");
-                if rest[..16] != des::vnc_response(password.as_bytes(), sent) {
+                if response != des::vnc_response(password.as_bytes(), sent) {
                     step.failure = Some("Authentication failed".into());
                     return step;
                 }
@@ -170,10 +188,12 @@ pub fn receive(
                 if take(1, &mut step).is_none() {
                     return step;
                 }
+                let name_len = u32::try_from(config.name.len()).unwrap_or(u32::MAX);
+                step.reply.reserve(config.name.len().saturating_add(24));
                 step.reply.extend(config.width.to_be_bytes());
                 step.reply.extend(config.height.to_be_bytes());
                 step.reply.extend(pixel_format().encode());
-                step.reply.extend((config.name.len() as u32).to_be_bytes());
+                step.reply.extend(name_len.to_be_bytes());
                 step.reply.extend(config.name.as_bytes());
                 connection.phase = Phase::Normal;
             }
@@ -192,18 +212,25 @@ pub fn receive(
                         if rest.len() < 4 {
                             return step;
                         }
-                        let count = u16_at(rest, 2) as usize;
-                        if take(4 + count * 4, &mut step).is_none() {
+                        let count = usize::from(u16_at(rest, 2));
+                        let total = count.saturating_mul(4).saturating_add(4);
+                        if take(total, &mut step).is_none() {
                             return step;
                         }
-                        connection.encodings =
-                            (0..count).map(|i| u32_at(rest, 4 + i * 4) as i32).collect();
+                        connection.encodings.clear();
+                        connection.encodings.reserve(count);
+                        if let Some(body) = rest.get(4..total) {
+                            let (chunks, _) = body.as_chunks::<4>();
+                            connection
+                                .encodings
+                                .extend(chunks.iter().map(|&c| i32::from_be_bytes(c)));
+                        }
                     }
                     3 => {
                         if take(10, &mut step).is_none() {
                             return step;
                         }
-                        if rest[1] == 0 {
+                        if rest.get(1).copied() == Some(0) {
                             step.events.push(Event::FullUpdate);
                         }
                         connection.requested = true;
@@ -214,7 +241,7 @@ pub fn receive(
                             return step;
                         }
                         let keysym = u32_at(rest, 4);
-                        let down = rest[1] != 0;
+                        let down = rest.get(1).copied().unwrap_or(0) != 0;
                         if keysym == 0xFFE1 || keysym == 0xFFE2 {
                             connection.shift = down;
                         }
@@ -224,11 +251,12 @@ pub fn receive(
                         if take(6, &mut step).is_none() {
                             return step;
                         }
-                        connection.buttons = rest[1];
+                        let buttons = rest.get(1).copied().unwrap_or(0);
+                        connection.buttons = buttons;
                         step.events.push(Event::Pointer {
                             x: u16_at(rest, 2),
                             y: u16_at(rest, 4),
-                            left_down: rest[1] & 1 != 0,
+                            left_down: buttons & 1 != 0,
                         });
                     }
                     // ClientCutText: skipped.
@@ -236,7 +264,11 @@ pub fn receive(
                         if rest.len() < 8 {
                             return step;
                         }
-                        if take(8 + u32_at(rest, 4) as usize, &mut step).is_none() {
+                        let text_len = usize::try_from(u32_at(rest, 4)).unwrap_or(usize::MAX);
+                        let Some(total) = text_len.checked_add(8) else {
+                            return step;
+                        };
+                        if take(total, &mut step).is_none() {
                             return step;
                         }
                     }
@@ -253,9 +285,11 @@ pub fn receive(
 /// The bytes that end a connection with `reason` (a security result of 1 and
 /// the reason string).
 pub fn failure(reason: &str) -> Vec<u8> {
-    let mut out = 1u32.to_be_bytes().to_vec();
-    out.extend((reason.len() as u32).to_be_bytes());
-    out.extend(reason.as_bytes());
+    let mut out = Vec::with_capacity(reason.len().saturating_add(8));
+    out.extend_from_slice(&1u32.to_be_bytes());
+    let len = u32::try_from(reason.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(reason.as_bytes());
     out
 }
 
@@ -276,9 +310,8 @@ pub fn flush(connection: &mut Connection, damage_pending: bool) -> Option<bool> 
 
 /// A FramebufferUpdate's header for `count` rectangles.
 pub fn update_header(count: u16) -> Vec<u8> {
-    let mut out = vec![0, 0];
-    out.extend(count.to_be_bytes());
-    out
+    let [c0, c1] = count.to_be_bytes();
+    vec![0, 0, c0, c1]
 }
 
 /// A rectangle's 12-byte header.
@@ -298,37 +331,48 @@ pub fn uses_zrle(connection: &Connection) -> bool {
 
 /// A rectangle of `pixels` (BGRX values, `width` a row) as raw RFB pixels.
 pub fn raw(pixels: &[u32]) -> Vec<u8> {
-    pixels.iter().flat_map(|p| p.to_le_bytes()).collect()
+    let mut out = Vec::with_capacity(pixels.len().saturating_mul(4));
+    for &p in pixels {
+        out.extend_from_slice(&p.to_le_bytes());
+    }
+    out
 }
 
 fn cpixel(pixel: u32, out: &mut Vec<u8>) {
-    out.extend(&pixel.to_le_bytes()[..3]);
+    let [b0, b1, b2, _] = pixel.to_le_bytes();
+    out.extend_from_slice(&[b0, b1, b2]);
 }
 
-fn tile(tile: &[u32], out: &mut Vec<u8>) {
-    if tile.iter().all(|p| *p == tile[0]) {
+fn tile(tile: &[u32], runs: &mut Vec<(u32, usize)>, out: &mut Vec<u8>) {
+    let Some(&first) = tile.first() else {
+        return;
+    };
+    if tile.iter().all(|&p| p == first) {
         out.push(1);
-        cpixel(tile[0], out);
+        cpixel(first, out);
         return;
     }
-    let mut runs: Vec<(u32, usize)> = Vec::new();
+    runs.clear();
     for &pixel in tile {
         match runs.last_mut() {
-            Some((last, length)) if *last == pixel => *length += 1,
+            Some((last, length)) if *last == pixel => *length = length.saturating_add(1),
             _ => runs.push((pixel, 1)),
         }
     }
-    let rle_size: usize = runs.iter().map(|(_, length)| 3 + (length - 1) / 255 + 1).sum();
-    if rle_size < tile.len() * 3 {
+    let rle_size: usize = runs.iter().fold(0usize, |acc, &(_, length)| {
+        let len_bytes = length.saturating_sub(1).checked_div(255).unwrap_or(0).saturating_add(1);
+        acc.saturating_add(3).saturating_add(len_bytes)
+    });
+    if rle_size < tile.len().saturating_mul(3) {
         out.push(128);
-        for (pixel, length) in runs {
+        for &(pixel, length) in runs.iter() {
             cpixel(pixel, out);
-            let mut remaining = length - 1;
+            let mut remaining = length.saturating_sub(1);
             while remaining >= 255 {
                 out.push(255);
-                remaining -= 255;
+                remaining = remaining.saturating_sub(255);
             }
-            out.push(remaining as u8);
+            out.push(u8::try_from(remaining).unwrap_or(255));
         }
         return;
     }
@@ -344,15 +388,19 @@ fn tile(tile: &[u32], out: &mut Vec<u8>) {
 pub fn zrle_tiles(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut scratch = Vec::with_capacity(64 * 64);
+    let mut runs = Vec::new();
     for tile_y in (0..height).step_by(64) {
-        let h = 64.min(height - tile_y);
+        let h = 64.min(height.saturating_sub(tile_y));
         for tile_x in (0..width).step_by(64) {
-            let w = 64.min(width - tile_x);
+            let w = 64.min(width.saturating_sub(tile_x));
             scratch.clear();
-            for row in tile_y..tile_y + h {
-                scratch.extend_from_slice(&pixels[row * width + tile_x..row * width + tile_x + w]);
+            for row in tile_y..tile_y.saturating_add(h) {
+                let start = row.saturating_mul(width).saturating_add(tile_x);
+                if let Some(slice) = pixels.get(start..start.saturating_add(w)) {
+                    scratch.extend_from_slice(slice);
+                }
             }
-            tile(&scratch, &mut out);
+            tile(&scratch, &mut runs, &mut out);
         }
     }
     out
@@ -362,24 +410,29 @@ pub fn zrle_tiles(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
 pub fn cursor_rectangle() -> Vec<u8> {
     const W: usize = 12;
     const H: usize = 18;
-    let mut colours = Vec::with_capacity(W * H * 4);
-    let mut mask = Vec::new();
+    const MASK_STRIDE: usize = W.div_ceil(8);
+    let mut out = Vec::with_capacity(12 + W * H * 4 + H * MASK_STRIDE);
+    for v in [0_u16, 0, 12, 18] {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
+    out.extend_from_slice(&ENCODING_CURSOR.to_be_bytes());
+    let mut mask = [0u8; H * MASK_STRIDE];
     for row in 0..H {
-        let mut mask_row = vec![0u8; W.div_ceil(8)];
+        let row_mask_start = row.saturating_mul(MASK_STRIDE);
         for col in 0..W {
-            let inside = col <= row && row < H - 4 || (row >= H - 4 && (3..=6).contains(&col));
-            let edge = col == 0 || col == row || row == H - 5 && col > 6;
+            let inside = col <= row && row < H.saturating_sub(4)
+                || (row >= H.saturating_sub(4) && (3..=6).contains(&col));
+            let edge = col == 0 || col == row || (row == H.saturating_sub(5) && col > 6);
             let colour = if inside && !edge { 255 } else { 0 };
-            colours.extend([colour, colour, colour, 0]);
-            if inside || edge {
-                mask_row[col / 8] |= 0x80 >> (col % 8);
+            out.extend_from_slice(&[colour, colour, colour, 0]);
+            if (inside || edge)
+                && let Some(slot) = mask.get_mut(row_mask_start.saturating_add(col >> 3))
+            {
+                *slot |= 0x80_u8 >> (col & 7);
             }
         }
-        mask.extend(mask_row);
     }
-    let mut out = rect_header(0, 0, W as u16, H as u16, ENCODING_CURSOR);
-    out.extend(colours);
-    out.extend(mask);
+    out.extend_from_slice(&mask);
     out
 }
 

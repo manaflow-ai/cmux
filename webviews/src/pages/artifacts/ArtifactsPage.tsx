@@ -77,9 +77,11 @@ export function ArtifactsPage({ store, strings }: { store: ArtifactsStore; strin
 /** Every folder of `paths`, so the tree opens fully at first. */
 function foldersOf(paths: readonly string[]): Set<string> {
   const folders = new Set<string>();
-  for (const path of paths) {
-    const parts = path.split("/");
-    for (let end = 1; end < parts.length; end++) folders.add(parts.slice(0, end).join("/"));
+  for (let i = 0; i < paths.length; i += 1) {
+    const path = paths[i]!;
+    for (let slash = path.indexOf("/"); slash >= 0; slash = path.indexOf("/", slash + 1)) {
+      folders.add(path.slice(0, slash));
+    }
   }
   return folders;
 }
@@ -100,10 +102,19 @@ function FileTree({
   const [seen, setSeen] = useState(() => foldersOf(paths));
   useEffect(() => {
     const folders = foldersOf(paths);
-    const fresh = [...folders].filter((folder) => !seen.has(folder));
+    const fresh: string[] = [];
+    for (const folder of folders) {
+      if (!seen.has(folder)) fresh.push(folder);
+    }
     if (fresh.length === 0) return;
-    setSeen(new Set([...seen, ...fresh]));
-    setExpanded((current) => new Set([...current, ...fresh]));
+    const nextSeen = new Set(seen);
+    for (let i = 0; i < fresh.length; i += 1) nextSeen.add(fresh[i]!);
+    setSeen(nextSeen);
+    setExpanded((current) => {
+      const next = new Set(current);
+      for (let i = 0; i < fresh.length; i += 1) next.add(fresh[i]!);
+      return next;
+    });
   }, [paths, seen]);
   // The store may choose another file (a refresh removed this one): the tree follows it.
   useEffect(() => setFocused(selected), [selected]);
@@ -112,17 +123,23 @@ function FileTree({
   const children = useMemo(() => {
     const byFolder = new Map<string, { name: string; path: string; folder: boolean }[]>();
     const known = new Set<string>();
-    for (const path of paths) {
-      const parts = path.split("/");
-      parts.forEach((name, index) => {
-        const child = parts.slice(0, index + 1).join("/");
-        if (known.has(child)) return;
-        known.add(child);
-        const parent = parts.slice(0, index).join("/");
-        const list = byFolder.get(parent) ?? [];
-        list.push({ name, path: child, folder: index < parts.length - 1 });
-        byFolder.set(parent, list);
-      });
+    for (let p = 0; p < paths.length; p += 1) {
+      const parts = paths[p]!.split("/");
+      let parent = "";
+      for (let index = 0; index < parts.length; index += 1) {
+        const name = parts[index]!;
+        const child = parent ? `${parent}/${name}` : name;
+        if (!known.has(child)) {
+          known.add(child);
+          let list = byFolder.get(parent);
+          if (!list) {
+            list = [];
+            byFolder.set(parent, list);
+          }
+          list.push({ name, path: child, folder: index < parts.length - 1 });
+        }
+        parent = child;
+      }
     }
     for (const list of byFolder.values())
       list.sort((a, b) => Number(b.folder) - Number(a.folder) || compareLocale(a.name, b.name));

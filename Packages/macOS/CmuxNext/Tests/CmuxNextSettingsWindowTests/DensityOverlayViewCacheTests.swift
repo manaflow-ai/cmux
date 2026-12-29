@@ -3,14 +3,14 @@ import AppKit
 import Testing
 
 @MainActor @Suite struct DensityOverlayViewCacheTests {
-    @Test func renderSkipsChromeStyleRewritesAcrossSliderUpdates() {
+    @Test func renderReusesLiveAttributedTitleAcrossSliderUpdates() {
         let model = DensityOverlayModel()
         let view = DensityOverlayView(model: model, openControls: {})
-        #expect(view.chromeApplyCount == 1)
+        let initialTitle = view.live.attributedTitle
         model.opacity = 0.75
         view.render()
         model.zoom = 4
         view.render()
-        #expect(view.chromeApplyCount == 1)
+        #expect(view.live.attributedTitle === initialTitle)
     }
 }

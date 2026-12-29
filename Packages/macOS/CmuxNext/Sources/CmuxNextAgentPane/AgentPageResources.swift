@@ -24,6 +24,8 @@ final class AgentPageResources: PageDynamicResourceSource, PageRangedResourceSou
     var agentTheme: @MainActor () -> JSONValue? = { nil }
     /// The page's app sections, whose bundle images it serves under `__appbundle/` (``AppsPanelsPageProvider``).
     weak var appBundles: (any PageDynamicResourceSource)?
+    /// The page's `chat.rows.*` provider, wired from `AgentPaneShared`.
+    weak var chatRows: AgentPaneChatRows?
 
     /// - Parameters:
     ///   - session: The chat the page shows now, nil for none.

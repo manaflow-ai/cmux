@@ -10,9 +10,19 @@ export function workflowPaneRequest(id: string | undefined): WorkflowDetailReque
   if (!id?.startsWith(PREFIX)) return undefined;
   try {
     const parts: unknown = JSON.parse(id.slice(PREFIX.length));
-    if (!Array.isArray(parts) || parts.length !== 3 || parts.some((part) => typeof part !== "string" || !part))
+    if (!Array.isArray(parts) || parts.length !== 3) return undefined;
+    const sessionId = parts[0];
+    const runId = parts[1];
+    const agentId = parts[2];
+    if (
+      typeof sessionId !== "string" ||
+      !sessionId ||
+      typeof runId !== "string" ||
+      !runId ||
+      typeof agentId !== "string" ||
+      !agentId
+    )
       return undefined;
-    const [sessionId, runId, agentId] = parts as [string, string, string];
     return { sessionId, runId, agentId };
   } catch {
     return undefined;
@@ -31,12 +41,18 @@ type Page = {
   truncated: boolean;
   offset: number;
 };
+function isNonNegativeInt(n: unknown): n is number {
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+}
+
 function pageOf(value: unknown): Page {
   const page = value as Page | null;
   if (
     !page ||
     !Array.isArray(page.updates) ||
-    ![page.start, page.end, page.lines].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    !isNonNegativeInt(page.start) ||
+    !isNonNegativeInt(page.end) ||
+    !isNonNegativeInt(page.lines) ||
     page.start > page.end ||
     page.end > page.lines
   )
@@ -168,11 +184,19 @@ export class WorkflowTranscript {
     }
     this.version += 1;
     const entries: ChildEntry[] = [];
-    for (const chunk of this.pages)
-      chunk.updates.forEach((update, index) => entries.push({ event: { seq: chunk.offset + index, at: 0 }, update }));
-    this.rows = childRows(this.paneId, entries, new Map(), this.version).map((row) => ({
-      ...row,
-      version: this.version,
-    }));
+    for (let p = 0; p < this.pages.length; p += 1) {
+      const chunk = this.pages[p]!;
+      const updates = chunk.updates;
+      for (let index = 0; index < updates.length; index += 1) {
+        entries.push({ event: { seq: chunk.offset + index, at: 0 }, update: updates[index] });
+      }
+    }
+    const built = childRows(this.paneId, entries, new Map(), this.version);
+    const rows: AcpmuxRow[] = [];
+    for (let i = 0; i < built.length; i += 1) {
+      const row = built[i]!;
+      rows.push(row.version === this.version ? row : { ...row, version: this.version });
+    }
+    this.rows = rows;
   }
 }

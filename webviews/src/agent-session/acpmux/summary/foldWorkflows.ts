@@ -12,6 +12,8 @@ export type WorkflowCapacitySignal = {
 };
 
 const STATES = new Set(["pending", "running", "waiting", "completed", "failed", "paused", "cancelled"]);
+const MODEL_NAME_RE = /^(?:claude-)?([a-z]+)(?:-(\d+)(?:-(\d+))?)?(?:-\d{8})?$/i;
+const CAPACITY_REASON_RE = /(?:\b503\b|\b429\b|exhausted)/i;
 /// Claude's workflow agent states as the pane's: queued waits; blocked (a dependency failed) failed;
 /// skipped ended without running, as a cancelled agent did.
 const ALIASES: Record<string, WorkflowAgent["state"]> = { queued: "waiting", blocked: "failed", skipped: "cancelled" };
@@ -98,58 +100,60 @@ export function phaseAgents(workflow: WorkflowSummary, phase: WorkflowPhase): Wo
 
 /// A model id as people say it: `claude-opus-5-5` -> "Opus 5.5", `sonnet` -> "Sonnet"; else as is.
 export function modelName(model: string): string {
-  const match = /^(?:claude-)?([a-z]+)(?:-(\d+)(?:-(\d+))?)?(?:-\d{8})?$/i.exec(model.trim());
+  const match = MODEL_NAME_RE.exec(model.trim());
   if (!match) return model;
   const [, family, major, minor] = match;
   const name = family!.charAt(0).toUpperCase() + family!.slice(1);
   return major ? `${name} ${major}${minor ? `.${minor}` : ""}` : name;
 }
 
-/// The node's workflow agents, in order. A node restored from the page's cached snapshot carries the
-/// map as `{}` (JSON has no Map): none.
-const foldAgents = (node: Subagent): FoldAgent[] =>
-  node.workflowAgents instanceof Map ? [...node.workflowAgents.values()] : [];
-
 /// One workflow node's summary, uncached (a transcript card; the panel's list uses the adapter).
 export const workflowOf = (node: Subagent, sessionId: string): WorkflowSummary => summarize(node, sessionId);
 
 function summarize(node: Subagent, sessionId: string): WorkflowSummary {
-  const rawAgents = foldAgents(node);
-  const agents: WorkflowAgent[] = new Array(rawAgents.length);
+  const agents: WorkflowAgent[] = [];
   const byPhase = new Map<number, WorkflowAgent[]>();
   let sampledCount = 0;
   let sampledTokens = 0;
-  for (let i = 0; i < rawAgents.length; i += 1) {
-    const raw = rawAgents[i]!;
-    const built = agentOf(node, raw);
-    agents[i] = built;
-    if (raw.phaseIndex !== undefined) {
-      let group = byPhase.get(raw.phaseIndex);
-      if (!group) {
-        group = [];
-        byPhase.set(raw.phaseIndex, group);
+  if (node.workflowAgents instanceof Map) {
+    for (const raw of node.workflowAgents.values()) {
+      const built = agentOf(node, raw);
+      agents.push(built);
+      if (raw.phaseIndex !== undefined) {
+        let group = byPhase.get(raw.phaseIndex);
+        if (!group) {
+          group = [];
+          byPhase.set(raw.phaseIndex, group);
+        }
+        group.push(built);
       }
-      group.push(built);
-    }
-    if (raw.state === "completed" && !raw.cached && raw.tokens !== undefined) {
-      sampledCount += 1;
-      sampledTokens += raw.tokens;
+      if (raw.state === "completed" && !raw.cached && raw.tokens !== undefined) {
+        sampledCount += 1;
+        sampledTokens += raw.tokens;
+      }
     }
   }
   const assigned = new Set<string>();
-  const phases: WorkflowPhase[] = (node.phases ?? []).map((phase) => {
-    const members = byPhase.get(phase.index) ?? [];
-    const agentIds = members.map((agent) => {
-      assigned.add(agent.id);
-      return agent.id;
-    });
-    return {
-      id: String(phase.index),
-      name: phase.title,
-      state: phaseState(members),
-      agentIds,
-    };
-  });
+  const rawPhases = node.phases;
+  const phases: WorkflowPhase[] = [];
+  if (rawPhases) {
+    for (let p = 0; p < rawPhases.length; p += 1) {
+      const phase = rawPhases[p]!;
+      const members = byPhase.get(phase.index) ?? [];
+      const agentIds: string[] = [];
+      for (let m = 0; m < members.length; m += 1) {
+        const id = members[m]!.id;
+        assigned.add(id);
+        agentIds.push(id);
+      }
+      phases.push({
+        id: String(phase.index),
+        name: phase.title,
+        state: phaseState(members),
+        agentIds,
+      });
+    }
+  }
   // Unassigned agents remain visible; an absent phase is not evidence of a completed phase.
   if (assigned.size < agents.length) {
     const unassigned: WorkflowAgent[] = [];
@@ -246,26 +250,42 @@ export function createWorkflowAdapter() {
 
 export function workflowSignals(workflows: readonly WorkflowSummary[], now: number, daemon?: WorkflowCapacitySignal) {
   const idle = new Set<string>();
-  const erroring = new Set(
-    daemon?.errors
-      .filter(
-        (error) =>
-          error.daemonId === daemon.daemonId &&
-          now >= error.at &&
-          now - error.at <= 120_000 &&
-          /(?:\b503\b|\b429\b|exhausted)/i.test(error.reason),
-      )
-      .map((error) => error.agentId),
-  );
-  for (const workflow of workflows)
-    for (const agent of workflow.agents) {
+  let capacity = false;
+  if (daemon && daemon.errors.length >= 2) {
+    const erroring = new Set<string>();
+    for (let i = 0; i < daemon.errors.length; i += 1) {
+      const error = daemon.errors[i]!;
+      if (
+        error.daemonId === daemon.daemonId &&
+        now >= error.at &&
+        now - error.at <= 120_000 &&
+        CAPACITY_REASON_RE.test(error.reason)
+      ) {
+        erroring.add(error.agentId);
+        if (erroring.size >= 2) {
+          capacity = true;
+          break;
+        }
+      }
+    }
+  }
+  for (let w = 0; w < workflows.length; w += 1) {
+    const agents = workflows[w]!.agents;
+    for (let a = 0; a < agents.length; a += 1) {
+      const agent = agents[a]!;
       const age = agent.lastProgressAt === undefined ? undefined : now - agent.lastProgressAt;
       if (agent.state === "running" && age !== undefined && age >= 120_000) idle.add(agent.id);
     }
-  return { capacity: erroring.size >= 2, idle };
+  }
+  return { capacity, idle };
 }
 
 export function workflowDraft(launch: WorkflowLaunch | undefined, runId?: string): string | undefined {
   if (!launch?.scriptPath || (runId !== undefined && !runId)) return undefined;
-  return `Workflow(${JSON.stringify({ scriptPath: launch.scriptPath, ...(runId ? { resumeFromRunId: runId } : {}), ...(launch.args !== undefined ? { args: launch.args } : {}) })})`;
+  const payload: { scriptPath: string; resumeFromRunId?: string; args?: unknown } = {
+    scriptPath: launch.scriptPath,
+  };
+  if (runId) payload.resumeFromRunId = runId;
+  if (launch.args !== undefined) payload.args = launch.args;
+  return `Workflow(${JSON.stringify(payload)})`;
 }

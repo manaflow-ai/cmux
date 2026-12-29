@@ -550,9 +550,7 @@ impl Hub {
             .filter(|s| {
                 !idle_dead_lane(s.status(), || {
                     s.read_meta(|m| {
-                        m.last_turn.as_ref().is_some_and(|t| {
-                            t.get("status").and_then(Value::as_str) == Some("failed")
-                        })
+                        m.last_turn.as_ref().is_some_and(|t| t.get_str_eq("status", "failed"))
                     }) && lane_failed(&self.session_summary(s))
                 })
             })

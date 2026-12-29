@@ -99,8 +99,14 @@ function remembered(value: CloudOptionsState): CloudOptionsState {
   if (typeof value.size === "string" && value.size) kept.size = value.size;
   if (typeof value.snapshot === "string" && value.snapshot) kept.snapshot = value.snapshot;
   if (typeof value.environment === "string" && value.environment) kept.environment = value.environment;
-  if (Array.isArray(value.mcpServers))
-    kept.mcpServers = value.mcpServers.filter((id): id is string => typeof id === "string" && id.length > 0);
+  if (Array.isArray(value.mcpServers)) {
+    const servers: string[] = [];
+    for (let i = 0; i < value.mcpServers.length; i += 1) {
+      const id = value.mcpServers[i];
+      if (typeof id === "string" && id.length > 0) servers.push(id);
+    }
+    kept.mcpServers = servers;
+  }
   return kept;
 }
 
@@ -143,9 +149,19 @@ export function saveProjectCloudOptions(project: string | undefined, value: Clou
   delete all[key];
   const kept = remembered(value);
   if (hasOwnKeys(kept)) all[key] = kept;
-  const keys = Object.keys(all);
-  const excess = keys.length - MAX_REMEMBERED_PROJECTS;
-  for (let i = 0; i < excess; i += 1) delete all[keys[i]!];
+  let count = 0;
+  for (const id in all) {
+    if (Object.hasOwn(all, id)) count += 1;
+  }
+  if (count > MAX_REMEMBERED_PROJECTS) {
+    let excess = count - MAX_REMEMBERED_PROJECTS;
+    for (const old in all) {
+      if (!Object.hasOwn(all, old)) continue;
+      delete all[old];
+      excess -= 1;
+      if (excess === 0) break;
+    }
+  }
   try {
     const storage = globalThis.localStorage;
     if (storage) {

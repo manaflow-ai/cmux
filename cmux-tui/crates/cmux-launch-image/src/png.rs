@@ -10,6 +10,7 @@ const MAX_SIDE: u32 = 0x7fff_ffff;
 
 /// The width and height a PNG's IHDR names, or `None` when `bytes` does not start with a PNG
 /// signature and an IHDR of 13 bytes, or a side is 0 or over 2^31 - 1.
+#[inline]
 pub fn png_pixel_size(bytes: &[u8]) -> Option<(u32, u32)> {
     let header: &[u8; HEADER_BYTES] = bytes.get(..HEADER_BYTES)?.try_into().ok()?;
     let [

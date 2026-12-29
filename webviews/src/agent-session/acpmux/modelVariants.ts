@@ -209,8 +209,6 @@ export function groupVariants<T extends VariantModel>(models: readonly T[], curr
     const providerLower = providerLowers[i]!;
     const key = keys[i]!;
     const tag = tags[i];
-    const offer: ProviderOffer<T> = { model, provider: provider ?? "" };
-
     let identity: string | undefined;
     if (provider) {
       const owner = rowOwners[i];
@@ -234,7 +232,7 @@ export function groupVariants<T extends VariantModel>(models: readonly T[], curr
       joined.ids.push(model.id);
       const duplicateIndex = offerProvs.indexOf(providerLower);
       if (duplicateIndex < 0) {
-        joined.offers.push(offer);
+        joined.offers.push({ model, provider: provider ?? "" });
         offerProvs.push(providerLower);
       } else {
         const existing = joined.offers[duplicateIndex]!;
@@ -242,10 +240,10 @@ export function groupVariants<T extends VariantModel>(models: readonly T[], curr
         const incomingUnavailable = Boolean((model as T & { unavailable?: unknown }).unavailable);
         const existingRank = (existingUnavailable ? 0 : 2) + (existing.model.id === current ? 1 : 0);
         const incomingRank = (incomingUnavailable ? 0 : 2) + (model.id === current ? 1 : 0);
-        if (incomingRank > existingRank) joined.offers[duplicateIndex] = offer;
+        if (incomingRank > existingRank) joined.offers[duplicateIndex] = { model, provider: provider ?? "" };
       }
       if (model.id === current) joined.model = model;
-      joined.tag ??= tag;
+      if (joined.tag === undefined && tag !== undefined) joined.tag = tag;
       continue;
     }
 
@@ -253,7 +251,7 @@ export function groupVariants<T extends VariantModel>(models: readonly T[], curr
     const next: ModelGroup<T> = {
       model,
       name: displayName,
-      offers: [offer],
+      offers: [{ model, provider: provider ?? "" }],
       count: 1,
       ids: [model.id],
     };

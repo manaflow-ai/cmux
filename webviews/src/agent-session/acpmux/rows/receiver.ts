@@ -4,13 +4,51 @@ import { StorePart } from "./store";
 import { changeSid, parseChange } from "./wire";
 import { createDocumentPump, type DocumentPumpPost } from "../documentPump";
 import type { Lanes } from "../schedule";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// A `taken` whose post failed goes again after each of `delays` (ms), so one dropped bridge call
 /// does not leave the host waiting out its own deadline (AcpmuxChatRowsHost.ackWait). Tests replace
 /// `schedule`.
+function scheduleVisibleRetry(run: () => void, ms: number): void {
+  const start = Date.now();
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unsubscribe = () => {};
+  const fire = () => {
+    if (done) return;
+    done = true;
+    timer = undefined;
+    unsubscribe();
+    run();
+  };
+  const arm = (now = Date.now()) => {
+    if (done || timer !== undefined || isPageHidden()) return;
+    const remaining = Math.max(0, ms - Math.max(0, now - start));
+    if (remaining === 0) {
+      fire();
+      return;
+    }
+    // timeout: retry dropped chat.rows.taken ack after backoff delay (hibernates while hidden)
+    timer = setTimeout(fire, remaining);
+  };
+  arm(start);
+  if (!done) {
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      arm();
+    });
+  }
+}
+
 export const chatRowsTakenRetry = {
   delays: [100, 500, 2000] as readonly number[],
-  schedule: (run: () => void, ms: number): void => void setTimeout(run, ms),
+  schedule: (run: () => void, ms: number): void => scheduleVisibleRetry(run, ms),
 };
 
 function postTaken(post: DocumentPumpPost, batch: number, attempt = 0): void {

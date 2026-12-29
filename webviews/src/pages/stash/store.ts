@@ -247,7 +247,11 @@ export class StashStore {
       const records = await this.client.call<StashRecord[]>(StashOps.list, {});
       if (generation !== this.generation) return;
       // Unchanged members keep their objects, so the page's memoized rows draw only the changed ones.
-      this.loaded = keepUnchanged(this.loaded, (records ?? []).map(normalized));
+      const normalizedRecords: StashGroup[] = [];
+      if (records) {
+        for (let i = 0; i < records.length; i += 1) normalizedRecords.push(normalized(records[i]!));
+      }
+      this.loaded = keepUnchanged(this.loaded, normalizedRecords);
       this.readRetry?.succeed();
       const clearRead = this.noticeIsRead ? { notice: undefined } : {};
       this.noticeIsRead = false;
@@ -304,14 +308,17 @@ export class StashStore {
    * The members always go by id: an absent list means the daemon's whole stash, which would also
    * reopen a member whose delete still waits on its Undo toast. */
   restore(group: StashGroup, members: StashMember[] = group.members, newWorkspace = false): Promise<void> {
-    const shown = this.hidden.has(group.id)
-      ? []
-      : members.filter((member) => !this.hidden.has(memberKey(group.id, member.id)));
-    if (!shown.length) return Promise.resolve();
+    if (this.hidden.has(group.id)) return Promise.resolve();
+    const memberIds: string[] = [];
+    for (let i = 0; i < members.length; i += 1) {
+      const member = members[i]!;
+      if (!this.hidden.has(memberKey(group.id, member.id))) memberIds.push(member.id);
+    }
+    if (memberIds.length === 0) return Promise.resolve();
     return this.run((client) =>
       client.call(StashOps.restore, {
         stash: group.id,
-        members: shown.map((member) => member.id),
+        members: memberIds,
         new_workspace: newWorkspace,
       }),
     );

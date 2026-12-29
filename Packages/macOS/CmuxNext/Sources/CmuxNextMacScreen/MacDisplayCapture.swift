@@ -1,5 +1,4 @@
 import CmuxNextCompat
-public import CmuxNextPhone
 import CmuxNextWakeups
 import CmuxScreenKit
 public import CoreGraphics
@@ -33,17 +32,6 @@ public final class MacDisplayCapture {
         var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
         guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return nil }
         return ids.prefix(Int(count)).contains(id) ? id : nil
-    }
-
-    /// The iPhone's view-only Mac display sources: a start is granted only while `sharing` (Share This
-    /// Mac) reads true and this app may capture a connected display; each source captures with this type.
-    public static func surfaceSources(sharing: @escaping @MainActor () -> Bool) -> MacDisplaySurfaceSources {
-        MacDisplaySurfaceSources(sharing: sharing) { display in
-            if let why = unavailableReason() { throw MacDisplaySurfaceSources.Failure.noScreenRecording(why) }
-            guard let id = connected(display) else { throw MacDisplaySurfaceSources.Failure.noDisplay }
-            let capture = MacDisplayCapture(display: id, maximumLongEdge: MacDisplaySurfaceSources.maximumLongEdge)
-            return SurfaceFrameFeed(start: { frame, ended in capture.start(frame: frame, ended: ended) }, stop: { capture.stop() })
-        }
     }
 
     private let display: CGDirectDisplayID

@@ -41,43 +41,48 @@ pub fn is_bare(stroke: &str) -> bool {
     !stroke.split('+').any(|part| matches!(part, "cmd" | "ctrl" | "opt"))
 }
 
-/// Whether an entry whose first stroke is bare may bind under `when`.
-pub fn may_bind(when: Option<&str>) -> bool {
-    let Some(clause) = when.and_then(parse) else {
-        return false;
-    };
-    let mut required = Vec::new();
-    clause.required_keys(&mut required);
-    required.iter().any(|key| OWNER_KEYS.contains(key) || *key == MODE_KEY)
-        && !required.iter().any(|key| TEXT_KEYS.contains(key))
-}
+/// Bitmask of required key classes across top-level `&&` terms (zero allocation).
+#[derive(Clone, Copy, Default)]
+struct Reqs(u8);
 
-/// What this reader keeps of a parsed clause.
-enum Clause {
-    /// The key is set and truthy.
-    Has(String),
-    And(Vec<Clause>),
-    /// Anything else (`||`, `!`, comparisons, constants): requires no key.
-    Other,
-}
+impl Reqs {
+    const NONE: Self = Self(0);
+    const OWNER: Self = Self(1);
+    const TEXT: Self = Self(2);
 
-impl Clause {
-    /// The keys every `&&` term of the clause requires.
-    fn required_keys<'a>(&'a self, out: &mut Vec<&'a str>) {
-        match self {
-            Clause::Has(key) => out.push(key),
-            Clause::And(clauses) => clauses.iter().for_each(|clause| clause.required_keys(out)),
-            Clause::Other => {}
+    #[inline]
+    fn from_key(key: &[u8]) -> Self {
+        if key == MODE_KEY.as_bytes() || OWNER_KEYS.iter().any(|owner| owner.as_bytes() == key) {
+            Self::OWNER
+        } else if TEXT_KEYS.iter().any(|text| text.as_bytes() == key) {
+            Self::TEXT
+        } else {
+            Self::NONE
         }
+    }
+
+    #[inline]
+    fn merge(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline]
+    fn allows_bare(self) -> bool {
+        (self.0 & Self::OWNER.0) != 0 && (self.0 & Self::TEXT.0) == 0
     }
 }
 
-/// `text` as a clause, or `None` when it does not parse.
-fn parse(text: &str) -> Option<Clause> {
+/// Whether an entry whose first stroke is bare may bind under `when`.
+pub fn may_bind(when: Option<&str>) -> bool {
+    let Some(text) = when else {
+        return false;
+    };
     let mut parser = Parser { bytes: text.as_bytes(), index: 0 };
-    let clause = parser.or()?;
+    let Some(reqs) = parser.or() else {
+        return false;
+    };
     parser.skip_space();
-    (parser.index >= parser.bytes.len()).then_some(clause)
+    parser.index >= parser.bytes.len() && reqs.allows_bare()
 }
 
 struct Parser<'a> {
@@ -86,30 +91,35 @@ struct Parser<'a> {
 }
 
 /// Context key bytes: letters, digits, `.`, `_`, `-`, `:`.
+#[inline]
 fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b':')
 }
 
 /// Bare value bytes: key bytes plus `/`, `@`, `+`, `#`.
+#[inline]
 fn is_value_byte(byte: u8) -> bool {
     is_word_byte(byte) || matches!(byte, b'/' | b'@' | b'+' | b'#')
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    #[inline]
     fn peek(&self, offset: usize) -> Option<u8> {
-        self.bytes.get(self.index + offset).copied()
+        self.index.checked_add(offset).and_then(|pos| self.bytes.get(pos)).copied()
     }
 
+    #[inline]
     fn skip_space(&mut self) {
         while matches!(self.peek(0), Some(b' ' | b'\t')) {
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
         }
     }
 
-    fn take(&mut self, token: &str) -> bool {
+    #[inline]
+    fn take(&mut self, token: &[u8]) -> bool {
         self.skip_space();
-        if self.bytes[self.index..].starts_with(token.as_bytes()) {
-            self.index += token.len();
+        if self.bytes.get(self.index..).is_some_and(|rest| rest.starts_with(token)) {
+            self.index = self.index.saturating_add(token.len());
             true
         } else {
             false
@@ -118,6 +128,7 @@ impl Parser<'_> {
 
     /// A keyword followed by a non-word byte (`in` must not eat `inbox`).
     fn take_word(&mut self, word: &str) -> bool {
+        let word = word.as_bytes();
         let start = self.index;
         if !self.take(word) {
             return false;
@@ -129,79 +140,83 @@ impl Parser<'_> {
         true
     }
 
-    fn or(&mut self) -> Option<Clause> {
+    fn or(&mut self) -> Option<Reqs> {
         let first = self.and()?;
         let mut alternatives = false;
-        while self.take("||") {
+        while self.take(b"||") {
             self.and()?;
             alternatives = true;
         }
-        Some(if alternatives { Clause::Other } else { first })
+        Some(if alternatives { Reqs::NONE } else { first })
     }
 
-    fn and(&mut self) -> Option<Clause> {
-        let mut clauses = vec![self.unary()?];
-        while self.take("&&") {
-            clauses.push(self.unary()?);
+    fn and(&mut self) -> Option<Reqs> {
+        let mut combined = self.unary()?;
+        while self.take(b"&&") {
+            combined = combined.merge(self.unary()?);
         }
-        Some(if clauses.len() == 1 { clauses.swap_remove(0) } else { Clause::And(clauses) })
+        Some(combined)
     }
 
-    fn unary(&mut self) -> Option<Clause> {
+    fn unary(&mut self) -> Option<Reqs> {
         self.skip_space();
         if self.peek(0) == Some(b'!') && self.peek(1).is_some_and(|byte| byte != b'=') {
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
             self.unary()?;
-            return Some(Clause::Other);
+            return Some(Reqs::NONE);
         }
         self.primary()
     }
 
-    fn primary(&mut self) -> Option<Clause> {
-        if self.take("(") {
+    fn primary(&mut self) -> Option<Reqs> {
+        if self.take(b"(") {
             let inner = self.or()?;
-            return self.take(")").then_some(inner);
+            return self.take(b")").then_some(inner);
         }
         if self.take_word("true") || self.take_word("false") {
-            return Some(Clause::Other);
+            return Some(Reqs::NONE);
         }
         let key = self.key()?;
-        if self.take("==") {
+        if self.take(b"==") {
             let named = self.value()?;
             // `keyMode == 'resize'` requires the mode key as `keyMode` does.
-            return Some(if key == MODE_KEY && named { Clause::Has(key) } else { Clause::Other });
+            return Some(if key == MODE_KEY.as_bytes() && named {
+                Reqs::OWNER
+            } else {
+                Reqs::NONE
+            });
         }
-        if self.take("!=") {
+        if self.take(b"!=") {
             self.value()?;
-            return Some(Clause::Other);
+            return Some(Reqs::NONE);
         }
-        if self.take("=~") {
+        if self.take(b"=~") {
             self.regex()?;
-            return Some(Clause::Other);
+            return Some(Reqs::NONE);
         }
         let before_not = self.index;
         if self.take_word("not") {
             if !self.take_word("in") {
                 self.index = before_not;
-                return Some(Clause::Has(key));
+                return Some(Reqs::from_key(key));
             }
             self.key()?;
-            return Some(Clause::Other);
+            return Some(Reqs::NONE);
         }
         if self.take_word("in") {
             self.key()?;
-            return Some(Clause::Other);
+            return Some(Reqs::NONE);
         }
-        Some(Clause::Has(key))
+        Some(Reqs::from_key(key))
     }
 
-    fn key(&mut self) -> Option<String> {
+    fn key(&mut self) -> Option<&'a [u8]> {
         self.skip_space();
         let start = self.index;
         while self.peek(0).is_some_and(is_word_byte) {
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
         }
-        (self.index > start).then(|| String::from_utf8_lossy(&self.bytes[start..self.index]).into())
+        if self.index > start { self.bytes.get(start..self.index) } else { None }
     }
 
     /// A quoted or bare value: whether it is not empty (`''` is), or `None`
@@ -210,18 +225,18 @@ impl Parser<'_> {
         self.skip_space();
         let quote = self.peek(0)?;
         if quote == b'\'' || quote == b'"' {
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
             let start = self.index;
             while self.peek(0)? != quote {
-                self.index += 1;
+                self.index = self.index.saturating_add(1);
             }
             let named = self.index > start;
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
             return Some(named);
         }
         let start = self.index;
         while self.peek(0).is_some_and(is_value_byte) {
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
         }
         (self.index > start).then_some(true)
     }
@@ -231,16 +246,16 @@ impl Parser<'_> {
         if self.peek(0)? != b'/' {
             return None;
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
         while self.peek(0)? != b'/' {
             if self.peek(0) == Some(b'\\') && self.peek(1).is_some() {
-                self.index += 1;
+                self.index = self.index.saturating_add(1);
             }
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
         }
-        self.index += 1;
+        self.index = self.index.saturating_add(1);
         while self.peek(0).is_some_and(is_word_byte) {
-            self.index += 1;
+            self.index = self.index.saturating_add(1);
         }
         Some(())
     }

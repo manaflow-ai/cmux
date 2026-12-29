@@ -16,6 +16,8 @@ export type DocumentPumpOptions<Batch, Change, Host, Part> = {
 };
 
 /** The document-owned queue and frame-paced drain shared by page list consumers. */
+const EMPTY_CHANGES: readonly unknown[] = [];
+
 export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentPumpOptions<Batch, Change, Host, Part>) {
   const hosts = new Set<Host>();
   let takenPost: DocumentPumpPost | undefined;
@@ -45,7 +47,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
   function listen(lanes?: Lanes): void {
     if (lanes) documentLanes = lanes;
     const scope = globalThis as unknown as Global;
-    scope[options.globalKey] ??= { receive: receiveDocument };
+    if (scope[options.globalKey] === undefined) scope[options.globalKey] = { receive: receiveDocument };
   }
 
   function reset(): void {
@@ -94,7 +96,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
           pending = pending.slice(pendingHead);
           pendingHead = 0;
         }
-        const changes = (batch as { changes?: readonly unknown[] }).changes ?? [];
+        const changes = (batch as { changes?: readonly unknown[] }).changes ?? EMPTY_CHANGES;
         current = { batch, key: options.key?.(batch), changes, next: 0, parts: new Map() };
       }
       const { batch, key, changes, parts } = current;
@@ -107,7 +109,7 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
           const change = options.parse(line);
           if (change) options.route(change, hosts, parts);
         } catch (error) {
-          failed ??= { error };
+          if (failed === undefined) failed = { error };
         }
       }
       current = undefined;
@@ -116,12 +118,12 @@ export function createDocumentPump<Batch, Change, Host, Part>(options: DocumentP
         try {
           options.commit(host, part);
         } catch (error) {
-          failed ??= { error };
+          if (failed === undefined) failed = { error };
         }
       try {
         options.take(takenPost, batch);
       } catch (error) {
-        failed ??= { error };
+        if (failed === undefined) failed = { error };
       }
     }
     draining = false;

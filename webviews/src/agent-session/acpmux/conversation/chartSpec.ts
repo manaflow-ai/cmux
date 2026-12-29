@@ -20,9 +20,15 @@ const ISO_DATE = /^\d{4}-\d{2}(?:-\d{2})?(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?
 
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
-const numeric = (rows: readonly Row[], field: string) =>
-  rows.some((row) => typeof row[field] === "number") &&
-  rows.every((row) => row[field] == null || typeof row[field] === "number");
+function numeric(rows: readonly Row[], field: string): boolean {
+  let hasNumber = false;
+  for (let i = 0; i < rows.length; i += 1) {
+    const value = rows[i]![field];
+    if (typeof value === "number") hasNumber = true;
+    else if (value != null) return false;
+  }
+  return hasNumber;
+}
 
 /// The rows a chart's `data`, or its `labels` and `series` (or `datasets`), name; undefined when neither does.
 function chartRows(chart: Row): Row[] | undefined {
@@ -34,14 +40,20 @@ function chartRows(chart: Row): Row[] | undefined {
       : undefined;
   if (!Array.isArray(chart.labels) || !series?.every(isRow)) return undefined;
   const labels = chart.labels as unknown[];
-  return labels.map((label, index) => {
-    const row: Row = { label };
-    series.forEach((entry, at) => {
-      const values = Array.isArray(entry.values) ? entry.values : Array.isArray(entry.data) ? entry.data : [];
-      row[text(entry.name) ?? text(entry.label) ?? `series ${at + 1}`] = values[index];
-    });
-    return row;
-  });
+  const names: string[] = [];
+  const valueLists: (readonly unknown[])[] = [];
+  for (let at = 0; at < series.length; at += 1) {
+    const entry = series[at]!;
+    names.push(text(entry.name) ?? text(entry.label) ?? `series ${at + 1}`);
+    valueLists.push(Array.isArray(entry.values) ? entry.values : Array.isArray(entry.data) ? entry.data : []);
+  }
+  const out: Row[] = [];
+  for (let index = 0; index < labels.length; index += 1) {
+    const row: Row = { label: labels[index] };
+    for (let at = 0; at < series.length; at += 1) row[names[at]!] = valueLists[at]![index];
+    out.push(row);
+  }
+  return out;
 }
 
 const chartSpecCache = createStringLru<string | undefined>(128);
@@ -63,44 +75,91 @@ function computeChartSpec(source: string): string | undefined {
   if (!TYPES.has(type)) return undefined;
   const rows = chartRows(chart);
   if (!rows?.length || rows.length > MAX_ROWS) return undefined;
-  const fields = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+  const fieldSet = new Set<string>();
+  const fields: string[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    for (const key in row) {
+      if (Object.prototype.hasOwnProperty.call(row, key) && !fieldSet.has(key)) {
+        fieldSet.add(key);
+        fields.push(key);
+      }
+    }
+  }
   const series = text(chart.series);
-  const x = text(chart.x) ?? fields.find((field) => field !== series);
+  let x = text(chart.x);
+  if (!x) {
+    for (let i = 0; i < fields.length; i += 1) {
+      if (fields[i] !== series) {
+        x = fields[i];
+        break;
+      }
+    }
+  }
   if (!x) return undefined;
-  const ys = (Array.isArray(chart.y) ? chart.y.map(text) : [text(chart.y)]).filter((y): y is string => !!y);
-  const y = ys.length ? ys : fields.filter((field) => field !== x && field !== series && numeric(rows, field));
-  if (!y.length || !y.every((field) => numeric(rows, field))) return undefined;
+  const y: string[] = [];
+  if (Array.isArray(chart.y)) {
+    for (let i = 0; i < chart.y.length; i += 1) {
+      const name = text(chart.y[i]);
+      if (name) y.push(name);
+    }
+  } else {
+    const singleY = text(chart.y);
+    if (singleY) y.push(singleY);
+  }
+  if (y.length === 0) {
+    for (let i = 0; i < fields.length; i += 1) {
+      const fieldName = fields[i]!;
+      if (fieldName !== x && fieldName !== series && numeric(rows, fieldName)) y.push(fieldName);
+    }
+    if (y.length === 0) return undefined;
+  } else {
+    for (let i = 0; i < y.length; i += 1) {
+      if (!numeric(rows, y[i]!)) return undefined;
+    }
+  }
 
   // Several y fields fold into one value per row and field, a series each.
   const folded = y.length > 1;
   const value = folded ? "value" : y[0]!;
   const color = folded ? "series" : series;
-  const xValues = rows.map((row) => row[x]);
-  const xType = xValues.every((v) => typeof v === "number")
+  let allNum = true;
+  let allDate = true;
+  for (let i = 0; i < rows.length; i += 1) {
+    const v = rows[i]![x];
+    if (allNum && typeof v !== "number") allNum = false;
+    if (allDate && (typeof v !== "string" || !ISO_DATE.test(v))) allDate = false;
+    if (!allNum && !allDate) break;
+  }
+  const xType = allNum
     ? "quantitative"
-    : xValues.every((v) => typeof v === "string" && ISO_DATE.test(v))
+    : allDate
       ? "temporal"
       : type === "line" || type === "area"
         ? "ordinal"
         : "nominal";
   const title = text(chart.title);
   const stacked = chart.stacked === true;
-  const field = (name: string, kind: string, extra: Row = {}) => ({ field: name, type: kind, ...extra });
-  const encoding: Row =
-    type === "pie"
-      ? { theta: field(value, "quantitative", { stack: true }), color: field(x, "nominal", { sort: null }) }
-      : {
-          x: field(x, type === "scatter" ? (xType === "nominal" ? "nominal" : xType) : xType, {
-            ...(xType === "nominal" || xType === "ordinal" ? { sort: null } : {}),
-            ...(text(chart.xTitle) ? { title: text(chart.xTitle) } : {}),
-          }),
-          y: field(value, "quantitative", {
-            ...(text(chart.yTitle) ? { title: text(chart.yTitle) } : folded ? { title: null } : {}),
-            ...((type === "bar" || type === "area") && color && !stacked ? { stack: null } : {}),
-          }),
-          ...(color ? { color: field(color, "nominal", { sort: null, title: null }) } : {}),
-          ...(type === "bar" && color && !stacked ? { xOffset: field(color, "nominal", { sort: null }) } : {}),
-        };
+  let encoding: Row;
+  if (type === "pie") {
+    encoding = {
+      theta: { field: value, type: "quantitative", stack: true },
+      color: { field: x, type: "nominal", sort: null },
+    };
+  } else {
+    const xField: Row = { field: x, type: xType };
+    if (xType === "nominal" || xType === "ordinal") xField.sort = null;
+    const xTitle = text(chart.xTitle);
+    if (xTitle) xField.title = xTitle;
+    const yField: Row = { field: value, type: "quantitative" };
+    const yTitle = text(chart.yTitle);
+    if (yTitle) yField.title = yTitle;
+    else if (folded) yField.title = null;
+    if ((type === "bar" || type === "area") && color && !stacked) yField.stack = null;
+    encoding = { x: xField, y: yField };
+    if (color) encoding.color = { field: color, type: "nominal", sort: null, title: null };
+    if (type === "bar" && color && !stacked) encoding.xOffset = { field: color, type: "nominal", sort: null };
+  }
   const mark =
     type === "pie"
       ? { type: "arc", innerRadius: 0 }
@@ -111,16 +170,15 @@ function computeChartSpec(source: string): string | undefined {
           : type === "area"
             ? { type: "area", opacity: color && !stacked ? 0.5 : 0.85, line: true }
             : { type: "bar", cornerRadiusEnd: 2 };
-  const spec: Row = {
-    ...(title ? { title } : {}),
-    // Fixed sizes: Vega draws into a detached element, so "container" would measure nothing; the chat's
-    // `.cv-diagram__chart svg { max-width: 100% }` scales a wide chart down in a narrow pane.
-    width: type === "pie" ? 220 : 480,
-    height: type === "pie" ? 220 : 240,
-    data: { values: rows },
-    ...(folded ? { transform: [{ fold: y, as: ["series", "value"] }] } : {}),
-    mark,
-    encoding,
-  };
+  const spec: Row = {};
+  if (title) spec.title = title;
+  // Fixed sizes: Vega draws into a detached element, so "container" would measure nothing; the chat's
+  // `.cv-diagram__chart svg { max-width: 100% }` scales a wide chart down in a narrow pane.
+  spec.width = type === "pie" ? 220 : 480;
+  spec.height = type === "pie" ? 220 : 240;
+  spec.data = { values: rows };
+  if (folded) spec.transform = [{ fold: y, as: ["series", "value"] }];
+  spec.mark = mark;
+  spec.encoding = encoding;
   return JSON.stringify(spec);
 }

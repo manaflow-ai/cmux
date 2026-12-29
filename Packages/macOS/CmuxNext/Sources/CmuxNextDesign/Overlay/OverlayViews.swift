@@ -23,6 +23,16 @@ final class OverlayContainerView: NSView {
 
 /// Clips a `.pane` overlay to its pane minus the occluders (a mask with holes).
 final class OverlayClipView: NSView {
+    private struct ClipKey: Equatable {
+        let whole: Bool
+        let rects: [NSRect]
+        let bounds: NSRect
+    }
+
+    private var appliedClipKey: ClipKey?
+    var clipMaskUpdateCount = 0
+    var onApplyClip: (@MainActor () -> Void)?
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -36,25 +46,42 @@ final class OverlayClipView: NSView {
     /// when no occluder touches the clip (no mask).
     func setVisibleRects(_ rects: [NSRect], whole: Bool) {
         guard let layer else { return }
+        let key = ClipKey(whole: whole, rects: whole ? [] : rects, bounds: whole ? .zero : bounds)
+        if appliedClipKey == key, whole ? (layer.mask == nil) : (layer.mask is CAShapeLayer) {
+            return
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        appliedClipKey = key
+        clipMaskUpdateCount += 1
         guard !whole else {
-            layer.mask = nil
+            if layer.mask != nil { layer.mask = nil }
+            onApplyClip?()
             return
         }
         let mask = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
         let path = CGMutablePath()
         for rect in rects { path.addRect(rect) }
-        mask.frame = bounds
-        mask.fillRule = .nonZero
-        mask.path = path
-        layer.mask = mask
+        if mask.frame != bounds { mask.frame = bounds }
+        if mask.fillRule != .nonZero { mask.fillRule = .nonZero }
+        mask.path = path.copy() ?? path
+        if layer.mask !== mask { layer.mask = mask }
+        onApplyClip?()
     }
 }
 
 /// A scrim over the whole window under a dimming overlay, in the theme's ``Scrim`` strength.
 final class OverlayScrimView: NSView {
+    private struct AppliedScrimKey: Equatable {
+        let alpha: CGFloat
+        let scale: CGFloat
+    }
+
+    private var appliedScrimKey: AppliedScrimKey?
+    var scrimPaintCount = 0
+    var onUpdateLayer: (@MainActor () -> Void)?
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -65,8 +92,19 @@ final class OverlayScrimView: NSView {
     nonisolated override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
+        let scale = window?.backingScaleFactor ?? 2
         let alpha = performWithTheme { (ThemeContext.active ?? ThemeScope.app.tokens).scrimAlpha }
+        let key = AppliedScrimKey(alpha: alpha, scale: scale)
+        if appliedScrimKey == key { return }
         layer?.backgroundColor = NSColor.black.withAlphaComponent(alpha).cgColor
+        appliedScrimKey = key
+        scrimPaintCount += 1
+        onUpdateLayer?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {

@@ -254,11 +254,16 @@ pub(super) fn recovers(record: &Value) -> bool {
 /// A later turn ended cleanly at `at` (a background turn, [`recovers`], or a trigger turn that
 /// completed): a `lastTurn` that did not complete is marked `recoveredAt`, so the status dot
 /// stops reading `failed` or `lost` (the module doc). Its status, error and the unread mark stay.
-pub(super) fn recover_last_turn(last: &mut Option<Value>, at: u64) -> bool {
-    let Some(last) = last.as_mut() else { return false };
-    let status = last.get("status").and_then(Value::as_str);
-    if status.is_some_and(|s| s != "completed") && last.get("recoveredAt").is_none() {
-        last.set("recoveredAt", json!(at));
+pub(super) fn recover_last_turn(last: &mut Option<crate::store::CompactJson>, at: u64) -> bool {
+    let Some(compact) = last.as_ref() else { return false };
+    if compact.get_str_eq("status", "completed") || compact.get_u64("recoveredAt").is_some() {
+        return false;
+    }
+    let mut val = compact.to_value();
+    let status = val.get("status").and_then(Value::as_str);
+    if status.is_some_and(|s| s != "completed") && val.get("recoveredAt").is_none() {
+        val.set("recoveredAt", json!(at));
+        *last = Some(crate::store::CompactJson::from(val));
         return true;
     }
     false

@@ -20,8 +20,9 @@
 // `motionMode()`, the pane's motion gate (the host's Motion switch for the agent pane, which sets
 // `--agent-motion-in` to 0 when its animations are off, `data-agent-motion`, Reduce Motion and a
 // hidden page): off draws every end state at once; Reduce Motion keeps the fades and drops the travel.
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { motionMode, springEasing } from "../../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { MOTION_EASE_OUT, MOTION_MS, MOTION_SPRING } from "../../../motion/scale.generated";
 
 /** The header motion styles, in Debug Settings order. */
@@ -70,11 +71,48 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
   // Where each icon was laid out at the last render, relative to the host.
   const lefts = useRef(new Map<string, number>());
   const mounted = useRef(false);
+  const activeAnimations = useRef<Set<Animation>>(new Set());
+  const stopVisibility = useRef<(() => void) | undefined>(undefined);
+  const clearVisibility = () => {
+    stopVisibility.current?.();
+    stopVisibility.current = undefined;
+  };
+  const cancelAllActive = () => {
+    clearVisibility();
+    const active = Array.from(activeAnimations.current);
+    activeAnimations.current.clear();
+    for (const running of active) running.cancel();
+  };
+  const ensureVisibilityWatch = (doc: Document | undefined) => {
+    if (stopVisibility.current || activeAnimations.current.size === 0 || typeof doc?.addEventListener !== "function")
+      return;
+    stopVisibility.current = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      cancelAllActive();
+      lefts.current = new Map();
+      mounted.current = false;
+    }, doc);
+  };
+  const trackAnimation = (animation: Animation, doc: Document | undefined) => {
+    activeAnimations.current.add(animation);
+    const done = () => {
+      activeAnimations.current.delete(animation);
+      if (activeAnimations.current.size === 0) clearVisibility();
+    };
+    animation.onfinish = done;
+    animation.oncancel = done;
+    if (animation.finished && typeof animation.finished.then === "function") {
+      void animation.finished.then(done, done);
+    }
+    ensureVisibilityWatch(doc);
+  };
   const key = ids.join(" ");
   useLayoutEffect(() => {
     const root = host.current;
-    // `still` and `animated-cue` read no boxes at all: the shipped header pays nothing.
-    if (!root || !motionSprings(style)) {
+    const doc = root?.ownerDocument;
+    // `still`, `animated-cue`, and hidden tabs read no boxes at all: the shipped header pays nothing.
+    if (!root || !motionSprings(style) || isPageHidden(doc)) {
+      cancelAllActive();
       lefts.current = new Map();
       mounted.current = false;
       return;
@@ -83,7 +121,7 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
     const buttons = [...root.querySelectorAll<HTMLElement>("[data-quick-action]")];
     const before = lefts.current;
     const after = new Map<string, number>();
-    const mode = mounted.current ? motionMode() : "none";
+    const mode = mounted.current ? motionMode(doc) : "none";
     for (const button of buttons) {
       const id = button.dataset.quickAction!;
       // The box includes a running glide's offset; the layout position is without it.
@@ -94,17 +132,20 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
       const was = before.get(id);
       if (was === undefined) {
         for (const running of button.getAnimations()) running.cancel();
-        button.animate(
-          mode === "full"
-            ? [
-                { transform: "scale(0.4)", opacity: 0 },
-                { transform: "scale(1)", opacity: 1 },
-              ]
-            : [{ opacity: 0 }, { opacity: 1 }],
-          {
-            duration: mode === "full" ? MOTION_MS.large : MOTION_MS.micro,
-            easing: mode === "full" ? springEasing(MOTION_SPRING, MOTION_EASE_OUT) : MOTION_EASE_OUT,
-          },
+        trackAnimation(
+          button.animate(
+            mode === "full"
+              ? [
+                  { transform: "scale(0.4)", opacity: 0 },
+                  { transform: "scale(1)", opacity: 1 },
+                ]
+              : [{ opacity: 0 }, { opacity: 1 }],
+            {
+              duration: mode === "full" ? MOTION_MS.large : MOTION_MS.micro,
+              easing: mode === "full" ? springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc) : MOTION_EASE_OUT,
+            },
+          ),
+          doc,
         );
         continue;
       }
@@ -112,31 +153,43 @@ export function useIconArrivals(host: RefObject<HTMLElement | null>, style: Head
       const from = was + offset - laidOut;
       if (mode !== "full" || Math.abs(from) < 0.5) continue;
       for (const running of button.getAnimations()) running.cancel();
-      button.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0)" }], {
-        duration: MOTION_MS.standard,
-        easing: springEasing(MOTION_SPRING, MOTION_EASE_OUT),
-      });
+      trackAnimation(
+        button.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0)" }], {
+          duration: MOTION_MS.standard,
+          easing: springEasing(MOTION_SPRING, MOTION_EASE_OUT, doc),
+        }),
+        doc,
+      );
     }
     lefts.current = after;
     mounted.current = true;
+    ensureVisibilityWatch(doc);
     // `key` stands for `ids`: rerun only when the icons change.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [key, style, host]);
+
+  useEffect(
+    () => () => {
+      cancelAllActive();
+    },
+    [],
+  );
 }
 
 /** The ghost a morph is drawing, so a second click finishes it before starting its own. */
-let ghost: { element: HTMLElement; animation: Animation } | undefined;
+let ghost: { element: HTMLElement; animation: Animation; stopVisibility?: () => void } | undefined;
 
 /**
  * Sends `button`'s glyph to the right edge of the page, where it widens into a tab named `label`
  * and fades: the panel the click opened lands there, beside the chat. Only with full motion.
  */
 export function morphIntoTab(button: HTMLElement, label: string): void {
-  if (motionMode() !== "full") return;
   const doc = button.ownerDocument;
+  if (isPageHidden(doc) || motionMode(doc, button) !== "full") return;
   const view = doc.defaultView;
   if (!view || typeof button.animate !== "function") return;
   if (ghost) {
+    ghost.stopVisibility?.();
     ghost.animation.cancel();
     ghost.element.remove();
     ghost = undefined;
@@ -169,12 +222,21 @@ export function morphIntoTab(button: HTMLElement, label: string): void {
     ],
     { duration: MOTION_MS.large, easing: MOTION_EASE_OUT },
   );
-  const current = { element, animation };
+  const current: { element: HTMLElement; animation: Animation; stopVisibility?: () => void } = { element, animation };
   ghost = current;
   const done = () => {
+    current.stopVisibility?.();
+    current.stopVisibility = undefined;
     element.remove();
     if (ghost === current) ghost = undefined;
   };
   animation.onfinish = done;
   animation.oncancel = done;
+  if (typeof doc.addEventListener === "function") {
+    current.stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      done();
+      animation.cancel();
+    }, doc);
+  }
 }

@@ -191,15 +191,19 @@ export function parseRecord(raw: string | null | undefined, dropped?: Set<string
   if (!raw) return out;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    for (const [session, list] of Object.entries(parsed)) {
-      const annotations = Array.isArray(list)
-        ? list.flatMap((item) => {
-            const annotation = annotationOf(item);
-            if (annotation && dropped && (item as Record<string, unknown>)[BYTES_DROPPED] === true)
-              dropped.add(annotation.id);
-            return annotation ?? [];
-          })
-        : [];
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return out;
+    for (const session in parsed) {
+      if (!Object.hasOwn(parsed, session)) continue;
+      const list = parsed[session];
+      if (!Array.isArray(list) || list.length === 0) continue;
+      const annotations: ResponseAnnotation[] = [];
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        const annotation = annotationOf(item);
+        if (!annotation) continue;
+        if (dropped && (item as Record<string, unknown>)[BYTES_DROPPED] === true) dropped.add(annotation.id);
+        annotations.push(annotation);
+      }
       if (annotations.length) out.set(session, annotations);
     }
   } catch {
@@ -247,7 +251,10 @@ function heardStorage(event: StorageEvent) {
   lastRaw = event.newValue;
   const dropped = new Set<string>();
   const stored = parseRecord(event.newValue, dropped);
-  for (const session of new Set([...drafts.keys(), ...stored.keys()])) {
+  const sessions = new Set<string>();
+  for (const session of drafts.keys()) sessions.add(session);
+  for (const session of stored.keys()) sessions.add(session);
+  for (const session of sessions) {
     if (dirty.has(session)) continue;
     const draft = drafts.get(session);
     // A words-only write (another pane's storage was full) left the bytes out, it did not remove
@@ -300,10 +307,12 @@ export function resetAnnotationStore() {
 
 /** The characters an annotation's crop and files take in the record (field names counted loosely). */
 function bytesOf(item: ResponseAnnotation): number {
-  return (
-    (item.image?.data.length ?? 0) +
-    (item.attachments ?? []).reduce((sum, file) => sum + attachmentChars(file) + 200, 0)
-  );
+  let total = item.image?.data.length ?? 0;
+  const attachments = item.attachments;
+  if (attachments) {
+    for (let i = 0; i < attachments.length; i += 1) total += attachmentChars(attachments[i]!) + 200;
+  }
+  return total;
 }
 
 // One annotation's JSON, made once per object (a save of a chat re-writes the ones it did not change as they were).
@@ -351,42 +360,55 @@ export function flushAnnotationDrafts() {
       lastRaw = null;
       return;
     }
-    const all = [...record.values()].flat();
-    let total = all.reduce((sum, item) => sum + jsonOf(item, false, false).length + 2, 2);
-    for (const item of all) total += bytesOf(item);
-    const dropped = new Set<string>();
-    if (total > STORAGE_BUDGET_CHARS)
-      for (const item of all.filter(holdsBytes).sort((one, two) => bytesOf(two) - bytesOf(one))) {
-        if (total <= STORAGE_BUDGET_CHARS) break;
-        dropped.add(item.id);
-        total -= bytesOf(item);
+    let total = 2;
+    let byteHolders: { item: ResponseAnnotation; bytes: number }[] | undefined;
+    for (const list of record.values()) {
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i]!;
+        total += jsonOf(item, false, false).length + 2;
+        if (holdsBytes(item)) {
+          const bytes = bytesOf(item);
+          total += bytes;
+          byteHolders ??= [];
+          byteHolders.push({ item, bytes });
+        }
       }
-    const build = (bytesOut: (item: ResponseAnnotation) => boolean) =>
-      "{" +
-      [...record]
-        .map(
-          ([session, list]) =>
-            JSON.stringify(session) +
-            ":[" +
-            list
-              .map((item) =>
-                jsonOf(
-                  item,
-                  !bytesOut(item) && holdsBytes(item),
-                  marked.has(item.id) || (bytesOut(item) && holdsBytes(item)),
-                ),
-              )
-              .join(",") +
-            "]",
-        )
-        .join(",") +
-      "}";
-    let text = build((item) => dropped.has(item.id));
+    }
+    let dropped: Set<string> | undefined;
+    if (total > STORAGE_BUDGET_CHARS && byteHolders) {
+      if (byteHolders.length > 1) byteHolders.sort((one, two) => two.bytes - one.bytes);
+      dropped = new Set<string>();
+      for (let i = 0; i < byteHolders.length; i += 1) {
+        if (total <= STORAGE_BUDGET_CHARS) break;
+        const holder = byteHolders[i]!;
+        dropped.add(holder.item.id);
+        total -= holder.bytes;
+      }
+    }
+    const build = (dropAllBytes: boolean) => {
+      let out = "{";
+      let firstSession = true;
+      for (const [session, list] of record) {
+        if (!firstSession) out += ",";
+        firstSession = false;
+        out += JSON.stringify(session) + ":[";
+        for (let i = 0; i < list.length; i += 1) {
+          if (i > 0) out += ",";
+          const item = list[i]!;
+          const hasBytes = holdsBytes(item);
+          const dropBytes = dropAllBytes || (dropped !== undefined && dropped.has(item.id));
+          out += jsonOf(item, !dropBytes && hasBytes, marked.has(item.id) || (dropBytes && hasBytes));
+        }
+        out += "]";
+      }
+      return out + "}";
+    };
+    let text = build(false);
     try {
       if (store && store.getItem(STORAGE_KEY) !== text) store.setItem(STORAGE_KEY, text);
     } catch {
       // Full still (other pages' data share the quota): the words alone, the bytes only live for this page.
-      text = build(() => true);
+      text = build(true);
       if (store && store.getItem(STORAGE_KEY) !== text) store.setItem(STORAGE_KEY, text);
     }
     lastRaw = text;

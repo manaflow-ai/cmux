@@ -8,6 +8,12 @@ const SESSION = /^(?!\.+$)[A-Za-z0-9._:-]{1,256}$/;
 const PEER_SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/(?!\.+$)[A-Za-z0-9._:-]{1,256}$/;
 const ROW = /^(?!\.+$)[A-Za-z0-9._-]{1,200}$/;
 const MACHINE = /^machine_[0-9a-f]{32}$/;
+const AMP_ENTITY_RE = /&amp;/g;
+const APP_PATH_RE = /^\/app\/?$/;
+
+function decodeAmp(value: string): string {
+  return value.includes("&amp;") ? value.replace(AMP_ENTITY_RE, "&") : value;
+}
 
 function single(params: URLSearchParams, key: string): string | undefined {
   const values = params.getAll(key);
@@ -34,13 +40,13 @@ function sessionRoute(value: string): BrowserChatRoute | undefined {
     params.set("session", target.session);
   } else if (target.session) {
     // The resolver accepts a harness-free link by its session id, as sessionRefs.agentRef does.
-    const query = new URL(value.replace(/&amp;/g, "&")).searchParams;
+    const query = new URL(decodeAmp(value)).searchParams;
     const message = row(query, "message");
     return { session: target.session, ...(message && { message }) };
   } else return undefined;
   if (target.host) params.set("host", target.host);
   if (target.name) params.set("name", target.name);
-  const query = new URL(value.replace(/&amp;/g, "&")).searchParams;
+  const query = new URL(decodeAmp(value)).searchParams;
   const machine = single(query, "machine");
   if (machine && MACHINE.test(machine)) params.set("machine", machine);
   const message = row(query, "message");
@@ -59,11 +65,11 @@ export function browserChatRoute(href: string, baseURL: string): BrowserChatRout
   let base: URL;
   try {
     base = new URL(baseURL);
-    url = new URL(href, base);
+    url = href === baseURL ? base : new URL(href, base);
   } catch {
     return undefined;
   }
-  if (url.origin !== base.origin || url.username || url.password || !/^\/app\/?$/.test(url.pathname)) return undefined;
+  if (url.origin !== base.origin || url.username || url.password || !APP_PATH_RE.test(url.pathname)) return undefined;
   const session = single(url.searchParams, "session");
   if (!session) return undefined;
   const route = sessionRoute(session);

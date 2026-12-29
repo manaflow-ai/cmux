@@ -31,7 +31,9 @@ export async function settleBehindSend(chip: ComposerAttachment): Promise<Behind
   try {
     const settled = await result;
     // Its place in the prompt's text stays the stand-in's.
-    return "chip" in settled ? { chip: { ...settled.chip, ...(chip.inline ? { inline: true } : {}) } } : settled;
+    return "chip" in settled
+      ? { chip: chip.inline ? { ...settled.chip, inline: true } : { ...settled.chip } }
+      : settled;
   } finally {
     waiting.delete(chip.id);
   }
@@ -42,9 +44,12 @@ export async function settleAllBehindSend(
   attachments: readonly ComposerAttachment[],
 ): Promise<{ attachments: ComposerAttachment[]; error?: string }> {
   const results = await Promise.all(attachments.map(settleBehindSend));
-  const error = results.find((result): result is { error: string } => "error" in result)?.error;
-  return {
-    attachments: results.flatMap((result) => ("chip" in result ? [result.chip] : [])),
-    ...(error !== undefined ? { error } : {}),
-  };
+  const chips: ComposerAttachment[] = [];
+  let error: string | undefined;
+  for (let i = 0; i < results.length; i += 1) {
+    const result = results[i]!;
+    if ("chip" in result) chips.push(result.chip);
+    else if (error === undefined) error = result.error;
+  }
+  return error !== undefined ? { attachments: chips, error } : { attachments: chips };
 }

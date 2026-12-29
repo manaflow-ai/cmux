@@ -35,7 +35,8 @@ pub fn normalize(input: &str) -> Result<String> {
             return Err(invalid());
         }
         let symbol = decode_symbol(upper).ok_or_else(invalid)?;
-        out.push(char::from(ALPHABET[usize::from(symbol)]));
+        let &ch = ALPHABET.get(usize::from(symbol)).ok_or_else(invalid)?;
+        out.push(char::from(ch));
     }
     if out.len() == INVITE_LEN { Ok(out) } else { Err(invalid()) }
 }

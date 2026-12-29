@@ -21,17 +21,21 @@ export interface KillGesture {
 }
 
 export const EMPTY_SNAPSHOT: TaskManagerSnapshot = { revision: 0, rows: [], total: "" };
+const EMPTY_INITIAL: { snapshot?: TaskManagerSnapshot; order?: SortOrder | null; selected?: string | null } = {};
+const EMPTY_IDS: string[] = [];
+const IGNORE = () => {};
 
 export class TaskManagerStore {
   private state: TaskManagerState;
   private listeners = new Set<() => void>();
+  private listenersSnapshot: (() => void)[] | null = null;
   private unsubscribe?: () => void;
   /** The selection the app holds, as last heard (a snapshot's `selected`) or last told. */
   private hostSelected: string | null;
 
   constructor(
     private readonly client: PageClient | null,
-    initial: { snapshot?: TaskManagerSnapshot; order?: SortOrder | null; selected?: string | null } = {},
+    initial: { snapshot?: TaskManagerSnapshot; order?: SortOrder | null; selected?: string | null } = EMPTY_INITIAL,
   ) {
     const snapshot = initial.snapshot ?? EMPTY_SNAPSHOT;
     const order = initial.order ?? null;
@@ -47,7 +51,10 @@ export class TaskManagerStore {
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    this.listenersSnapshot = null;
+    return () => {
+      if (this.listeners.delete(listener)) this.listenersSnapshot = null;
+    };
   };
 
   getState = () => this.state;
@@ -105,18 +112,21 @@ export class TaskManagerStore {
   kill(event: KillGesture): boolean {
     const row = killableRow(this.state.snapshot.rows, this.state.selected);
     if (!event.isTrusted || !row || !this.client) return false;
-    void this.client.call(TaskManagerOps.kill, { id: row.id }).catch(() => {});
+    void this.client.call(TaskManagerOps.kill, { id: row.id }).catch(IGNORE);
     return true;
   }
 
   private tellSelection() {
     this.hostSelected = this.state.selected;
-    const ids = this.state.selected === null ? [] : [this.state.selected];
-    void this.client?.call(TaskManagerOps.select, { ids }).catch(() => {});
+    const ids = this.state.selected === null ? EMPTY_IDS : [this.state.selected];
+    void this.client?.call(TaskManagerOps.select, { ids }).catch(IGNORE);
   }
 
   private set(state: TaskManagerState) {
     this.state = state;
-    for (const listener of this.listeners) listener();
+    if (this.listeners.size === 0) return;
+    this.listenersSnapshot ??= Array.from(this.listeners);
+    const listeners = this.listenersSnapshot;
+    for (let i = 0; i < listeners.length; i += 1) listeners[i]!();
   }
 }

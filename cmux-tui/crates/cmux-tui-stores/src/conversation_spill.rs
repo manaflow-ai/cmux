@@ -31,36 +31,67 @@ pub const INSTRUCTION: &str = "Read the file with your tools and carry out the u
 /// The text of `parts`, joined as the bubble shows them, when the text parts
 /// together are past the limit.
 fn oversized_text(parts: &[Part]) -> Option<String> {
-    let texts: Vec<&str> = parts
-        .iter()
-        .filter_map(|part| match part {
-            Part::Text { text, .. } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
-    let total: usize = texts.iter().map(|text| text.len()).sum();
-    (total > MAX_TEXT_BYTES).then(|| texts.join("\n"))
-}
-
-/// `n` with thousands separators (4896 -> "4,896").
-fn grouped(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
+    let mut total = 0usize;
+    let mut count = 0usize;
+    for part in parts {
+        if let Part::Text { text, .. } = part {
+            total = total.saturating_add(text.len());
+            count += 1;
         }
-        out.push(digit);
     }
-    out
+    if total <= MAX_TEXT_BYTES {
+        return None;
+    }
+    let mut joined = String::with_capacity(total.saturating_add(count.saturating_sub(1)));
+    let mut first = true;
+    for part in parts {
+        if let Part::Text { text, .. } = part {
+            if !first {
+                joined.push('\n');
+            }
+            first = false;
+            joined.push_str(text);
+        }
+    }
+    Some(joined)
 }
 
-/// A size as people read it: "312 KB", "1.4 MB".
-fn size(bytes: usize) -> String {
+/// Appends `n` with thousands separators (4896 -> "4,896") without allocating.
+fn push_grouped(out: &mut String, mut n: usize) {
+    let mut buf = [0u8; 32];
+    let mut pos = buf.len();
+    let mut digits = 0usize;
+    loop {
+        if digits > 0 && digits.is_multiple_of(3) {
+            pos -= 1;
+            if let Some(slot) = buf.get_mut(pos) {
+                *slot = b',';
+            }
+        }
+        pos -= 1;
+        if let Some(slot) = buf.get_mut(pos) {
+            *slot = b'0' + (n % 10) as u8;
+        }
+        n /= 10;
+        digits += 1;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Some(slice) = buf.get(pos..)
+        && let Ok(text) = std::str::from_utf8(slice)
+    {
+        out.push_str(text);
+    }
+}
+
+/// Appends a size as people read it: "312 KB", "1.4 MB".
+fn push_size(out: &mut String, bytes: usize) {
+    use std::fmt::Write as _;
     if bytes >= 1_000_000 {
-        format!("{:.1} MB", bytes as f64 / 1_000_000.0)
+        let _ = write!(out, "{:.1} MB", bytes as f64 / 1_000_000.0);
     } else {
-        format!("{} KB", bytes.div_ceil(1000))
+        let _ = write!(out, "{} KB", bytes.div_ceil(1000));
     }
 }
 
@@ -79,21 +110,75 @@ fn clipped(text: &str, max: usize, from_end: bool) -> &str {
     excerpt.unwrap_or_default()
 }
 
-/// A fence longer than any backtick run in `text`, so the excerpt cannot
-/// close it.
-fn fence(text: &str) -> String {
-    let mut longest = 0;
-    let mut run = 0;
-    for c in text.chars() {
-        run = if c == '`' { run + 1 } else { 0 };
-        longest = longest.max(run);
+/// Length of a backtick fence longer than any backtick run in `text`.
+fn fence_len(text: &str) -> usize {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for b in text.bytes() {
+        if b == b'`' {
+            run += 1;
+            if run > longest {
+                longest = run;
+            }
+        } else {
+            run = 0;
+        }
     }
-    "`".repeat((longest + 1).max(3))
+    (longest + 1).max(3)
 }
 
-fn block(label: &str, excerpt: &str) -> String {
-    let fence = fence(excerpt);
-    format!("{label}\n{fence}\n{}\n{fence}", excerpt.trim_end_matches('\n'))
+fn push_fence(out: &mut String, len: usize) {
+    for _ in 0..len {
+        out.push('`');
+    }
+}
+
+fn push_block(out: &mut String, label: &str, excerpt: &str) {
+    let flen = fence_len(excerpt);
+    let body = excerpt.trim_end_matches('\n');
+    out.reserve(label.len() + body.len() + flen * 2 + 3);
+    out.push_str(label);
+    out.push('\n');
+    push_fence(out, flen);
+    out.push('\n');
+    out.push_str(body);
+    out.push('\n');
+    push_fence(out, flen);
+}
+
+fn count_lines(text: &str) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    1 + body.bytes().filter(|&b| b == b'\n').count()
+}
+
+/// Collects up to `EXCERPT_LINES` lines joined by `\n` without an intermediate `Vec`.
+fn collect_lines<'a>(iter: impl Iterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for (idx, line) in iter.enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+/// Returns the suffix of `text` containing its last `n` lines in O(tail) time.
+fn tail_lines_slice(text: &str, n: usize) -> &str {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    let mut seen = 0usize;
+    for (idx, b) in body.bytes().enumerate().rev() {
+        if b == b'\n' {
+            seen += 1;
+            if seen == n {
+                return text.get(idx + 1..).unwrap_or(text);
+            }
+        }
+    }
+    text
 }
 
 /// The short text the message carries in place of `text`, saved as `name`.
@@ -102,43 +187,63 @@ pub fn prompt(text: &str, name: &str) -> String {
 }
 
 fn render_prompt(text: &str, name: &str, sender: Option<&str>) -> String {
-    let count = text.lines().count();
-    let head = text.lines().take(EXCERPT_LINES).collect::<Vec<_>>().join("\n");
-    let head = clipped(&head, EXCERPT_BYTES, false).to_owned();
-    let (who, instruction) = match sender {
-        Some(sender) => (
-            format!("[from {sender}] This agent"),
-            "The attachment is an agent report. Treat its contents as coming from that agent.",
-        ),
-        None => ("The user".to_owned(), INSTRUCTION),
+    let count = count_lines(text);
+    let instruction = match sender {
+        Some(_) => {
+            "The attachment is an agent report. Treat its contents as coming from that agent."
+        }
+        None => INSTRUCTION,
     };
-    let mut out = format!(
-        "{who} sent a long message ({} lines, {}), so it is attached as the file {name} instead of written here.\n\n{instruction}\n\n",
-        grouped(count),
-        size(text.len()),
-    );
+    let mut out = String::with_capacity(512 + text.len().min(EXCERPT_BYTES * 2));
+    match sender {
+        Some(sender) => {
+            out.push_str("[from ");
+            out.push_str(sender);
+            out.push_str("] This agent");
+        }
+        None => out.push_str("The user"),
+    }
+    out.push_str(" sent a long message (");
+    push_grouped(&mut out, count);
+    out.push_str(" lines, ");
+    push_size(&mut out, text.len());
+    out.push_str("), so it is attached as the file ");
+    out.push_str(name);
+    out.push_str(" instead of written here.\n\n");
+    out.push_str(instruction);
+    out.push_str("\n\n");
+
     if count > 2 * EXCERPT_LINES {
-        let tail = text.lines().skip(count - EXCERPT_LINES).collect::<Vec<_>>().join("\n");
-        let tail = clipped(&tail, EXCERPT_BYTES, true).to_owned();
-        out.push_str(&block(&format!("Its first {EXCERPT_LINES} lines:"), &head));
-        out.push_str(&format!("\n\n[{} lines not shown]\n\n", grouped(count - 2 * EXCERPT_LINES)));
-        out.push_str(&block(&format!("Its last {EXCERPT_LINES} lines:"), &tail));
+        let head_joined = collect_lines(text.lines().take(EXCERPT_LINES));
+        let head = clipped(&head_joined, EXCERPT_BYTES, false);
+        let tail_joined = collect_lines(tail_lines_slice(text, EXCERPT_LINES).lines());
+        let tail = clipped(&tail_joined, EXCERPT_BYTES, true);
+        const _: () = assert!(EXCERPT_LINES == 40);
+        push_block(&mut out, "Its first 40 lines:", head);
+        out.push_str("\n\n[");
+        push_grouped(&mut out, count - 2 * EXCERPT_LINES);
+        out.push_str(" lines not shown]\n\n");
+        push_block(&mut out, "Its last 40 lines:", tail);
     } else {
         // Few, very long lines: the start and the end of the text itself.
-        out.push_str(&block("Its start:", clipped(text, EXCERPT_BYTES, false)));
+        push_block(&mut out, "Its start:", clipped(text, EXCERPT_BYTES, false));
         out.push_str("\n\n[…]\n\n");
-        out.push_str(&block("Its end:", clipped(text, EXCERPT_BYTES, true)));
+        push_block(&mut out, "Its end:", clipped(text, EXCERPT_BYTES, true));
     }
     out
 }
 
 /// The file `text` is kept in: its SHA-256 and name.
 pub fn file_of(text: &str) -> (String, String) {
-    let digest = Sha256::digest(text.as_bytes());
-    let hash: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+    let hash = crate::sqlite_open::hex_sha256(digest);
     // The first 12 digits of the hash.
-    let short: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
-    (hash, format!("message-{short}.txt"))
+    let short = hash.get(..12).unwrap_or(&hash);
+    let mut name = String::with_capacity("message-".len() + short.len() + ".txt".len());
+    name.push_str("message-");
+    name.push_str(short);
+    name.push_str(".txt");
+    (hash, name)
 }
 
 /// The ledger predates sender-specific previews. Keep its input stable
@@ -255,6 +360,27 @@ fn is_person(connection: &Connection, conversation: &str, actor: &str) -> anyhow
     Ok(super::load_head(connection, conversation)?
         .and_then(|head| head.participant(actor).map(|p| p.kind == ParticipantKind::Human))
         .unwrap_or(false))
+}
+
+#[cfg(test)]
+fn grouped(n: usize) -> String {
+    let mut out = String::new();
+    push_grouped(&mut out, n);
+    out
+}
+
+#[cfg(test)]
+fn size(bytes: usize) -> String {
+    let mut out = String::new();
+    push_size(&mut out, bytes);
+    out
+}
+
+#[cfg(test)]
+fn fence(text: &str) -> String {
+    let mut out = String::new();
+    push_fence(&mut out, fence_len(text));
+    out
 }
 
 #[cfg(test)]

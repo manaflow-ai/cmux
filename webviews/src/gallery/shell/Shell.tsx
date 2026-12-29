@@ -38,6 +38,44 @@ const VIEW_LABELS: Record<View, string> = {
   browse: "Browse gallery",
 };
 
+const FULL_SHA_RE = /^[0-9a-f]{40}$/;
+const FILTER_WORD_SPLIT_RE = /\s+/;
+const VIEW_SET: ReadonlySet<string> = new Set(VIEWS);
+const ALL_VIEW_OPTIONS = VIEWS.map((view) => ({ value: view, label: VIEW_LABELS[view] }));
+const NON_COMPARE_VIEW_OPTIONS = VIEWS.filter((view) => view !== "compare").map((view) => ({
+  value: view,
+  label: VIEW_LABELS[view],
+}));
+const ALL_LOCALES = [...LOCALES, ...PSEUDO_LOCALES];
+
+let cachedShellThemesByName: Map<string, (typeof themes)[number]> | undefined;
+
+function getShellThemesByName(): Map<string, (typeof themes)[number]> {
+  if (!cachedShellThemesByName) {
+    cachedShellThemesByName = new Map();
+    for (let i = 0; i < themes.length; i += 1) {
+      const candidate = themes[i]!;
+      if (!cachedShellThemesByName.has(candidate.name)) cachedShellThemesByName.set(candidate.name, candidate);
+    }
+  }
+  return cachedShellThemesByName;
+}
+
+function firstVariantKey(variants: Record<string, unknown>): string | undefined {
+  for (const key in variants) {
+    if (Object.hasOwn(variants, key)) return key;
+  }
+  return undefined;
+}
+
+function variantCountOf(variants: Record<string, unknown>): number {
+  let count = 0;
+  for (const key in variants) {
+    if (Object.hasOwn(variants, key)) count += 1;
+  }
+  return count;
+}
+
 export const { router } = createGalleryRouter(Layout);
 
 type Address = { entry: string; variant: string; search: ShellSearch; sourcePath?: string };
@@ -109,13 +147,26 @@ function useAddress(states: readonly EntryState[]): Address & { state: EntryStat
   return useMemo(() => {
     const [, entryId = "", variantId = ""] = location.pathname.split("/").map(decodeURIComponent);
     const named = states.find((state) => known(state)?.id === entryId);
-    const fallback = sidebarGroups(states)
-      .flatMap((group) => group.states)
-      .find((state) => state.status === "ready" && state.entry);
+    let fallback: EntryState | undefined;
+    if (!named) {
+      const grouped = sidebarGroups(states);
+      outer: for (let g = 0; g < grouped.length; g += 1) {
+        const groupStates = grouped[g]!.states;
+        for (let i = 0; i < groupStates.length; i += 1) {
+          const candidate = groupStates[i]!;
+          if (candidate.status === "ready" && candidate.entry) {
+            fallback = candidate;
+            break outer;
+          }
+        }
+      }
+    }
     const state = named ?? fallback;
     const entry = state && known(state);
-    const variants = entry ? Object.keys(entry.variants) : [];
-    const variant = variants.includes(variantId) ? variantId : (variants[0] ?? variantId);
+    const variant =
+      entry && Object.hasOwn(entry.variants, variantId)
+        ? variantId
+        : ((entry ? firstVariantKey(entry.variants) : undefined) ?? variantId);
     const search = validateShellSearch(location.search as Record<string, unknown>);
     return { entry: entry?.id ?? entryId, variant, search, state, sourcePath: state?.path };
   }, [location, states]);
@@ -142,7 +193,7 @@ function Sidebar({ address, states, status }: { address: Address; states: readon
   const [active, setActive] = useState(-1);
   const [browseAll, setBrowseAll] = useState(false);
   const needle = filter.trim().toLowerCase();
-  const words = needle.split(/\s+/).filter(Boolean);
+  const words = needle ? needle.split(FILTER_WORD_SPLIT_RE) : [];
   const entries = readyEntries(states);
   const groups = sidebarGroups(states);
   const experimental = experimentalLabel(address.search.locale);
@@ -150,39 +201,63 @@ function Sidebar({ address, states, status }: { address: Address; states: readon
   const focused = !needle && !browseAll;
   // Every word of the filter must appear somewhere in the entry's text or the variant's: "columns
   // iphone" finds the iPhone variant of the columns sidebar. Options' labels and choices count too.
-  const entryText = (entry: GalleryEntry) =>
-    [
-      entry.area,
-      entry.title,
-      entry.id,
-      entry.experimental ? experimental : "",
-      ...(entry.keywords ?? []),
-      ...(entry.options ?? []).flatMap((option) => [
-        option.label,
-        ...(option.kind === "choice" ? option.choices.map((choice) => choiceLabel(choice)) : []),
-      ]),
-    ]
-      .join(" ")
-      .toLowerCase();
-  const variantsOf = (entry: GalleryEntry) => {
-    const text = entryText(entry);
-    return Object.keys(entry.variants).filter((variant) => {
+  const computeVariantsOf = (entry: GalleryEntry): string[] => {
+    if (words.length === 0) return Object.keys(entry.variants);
+    const parts: string[] = [entry.area, entry.title, entry.id];
+    if (entry.experimental) parts.push(experimental);
+    if (entry.keywords) {
+      for (let i = 0; i < entry.keywords.length; i += 1) parts.push(entry.keywords[i]!);
+    }
+    if (entry.options) {
+      for (let i = 0; i < entry.options.length; i += 1) {
+        const option = entry.options[i]!;
+        parts.push(option.label);
+        if (option.kind === "choice") {
+          for (let c = 0; c < option.choices.length; c += 1) parts.push(choiceLabel(option.choices[c]!));
+        }
+      }
+    }
+    const text = parts.join(" ").toLowerCase();
+    const matched: string[] = [];
+    for (const variant in entry.variants) {
+      if (!Object.hasOwn(entry.variants, variant)) continue;
       const haystack = `${text} ${variant} ${entry.variants[variant]?.note ?? ""}`.toLowerCase();
-      return words.every((word) => haystack.includes(word));
-    });
+      let allMatch = true;
+      for (let w = 0; w < words.length; w += 1) {
+        if (!haystack.includes(words[w]!)) {
+          allMatch = false;
+          break;
+        }
+      }
+      if (allMatch) matched.push(variant);
+    }
+    return matched;
   };
   // The filter's arrow keys walk every visible variant in order; Return opens the active one.
-  const visibleGroups = groups.filter(
-    (group) => !focused || group.states.some((state) => known(state)?.id === address.entry),
-  );
-  const flat = visibleGroups.flatMap((group) =>
-    group.states.flatMap((state) =>
-      state.status === "ready" && state.entry
-        ? variantsOf(state.entry).map((variant) => ({ entry: state.entry!.id, variant }))
-        : [],
-    ),
-  );
-  const total = entries.reduce((sum, entry) => sum + Object.keys(entry.variants).length, 0);
+  const visibleGroups = focused
+    ? groups.filter((group) => group.states.some((state) => known(state)?.id === address.entry))
+    : groups;
+  const matchedByEntry = new Map<GalleryEntry, string[]>();
+  const flat: Array<{ entry: string; variant: string }> = [];
+  const flatIndex = new Map<string, number>();
+  for (let g = 0; g < visibleGroups.length; g += 1) {
+    const groupStates = visibleGroups[g]!.states;
+    for (let s = 0; s < groupStates.length; s += 1) {
+      const state = groupStates[s]!;
+      if (state.status !== "ready" || !state.entry) continue;
+      const matched = computeVariantsOf(state.entry);
+      matchedByEntry.set(state.entry, matched);
+      for (let v = 0; v < matched.length; v += 1) {
+        const variant = matched[v]!;
+        const key = `${state.entry.id} ${variant}`;
+        if (!flatIndex.has(key)) flatIndex.set(key, flat.length);
+        flat.push({ entry: state.entry.id, variant });
+      }
+    }
+  }
+  const variantsOf = (entry: GalleryEntry) => matchedByEntry.get(entry) ?? computeVariantsOf(entry);
+  let total = 0;
+  for (let i = 0; i < entries.length; i += 1) total += variantCountOf(entries[i]!.variants);
   /** Options belong to the stage they were set on: opening another variant or entry drops them, so
    *  every variant link opens the variant's own named state. */
   const searchFor = (entryId: string, variantName: string) =>
@@ -242,8 +317,11 @@ function Sidebar({ address, states, status }: { address: Address; states: readon
         // A broken or loading file always shows (its card names the file); a loaded one when it matches.
         const items = scoped.filter((state) => state.status !== "ready" || variantsOf(state.entry!).length > 0);
         if (needle && items.length === 0) return null;
-        const loaded = scoped.flatMap((state) => (state.entry ? [state.entry] : []));
-        const variantCount = loaded.reduce((sum, entry) => sum + Object.keys(entry.variants).length, 0);
+        let variantCount = 0;
+        for (let i = 0; i < scoped.length; i += 1) {
+          const loadedEntry = scoped[i]!.entry;
+          if (loadedEntry) variantCount += variantCountOf(loadedEntry.variants);
+        }
         return (
           <section key={area} className="gallery-group">
             <h2>
@@ -268,7 +346,7 @@ function Sidebar({ address, states, status }: { address: Address; states: readon
                     <ul className="gallery-variants">
                       {variantsOf(entry).map((variant) => {
                         const current = entry.id === address.entry && variant === address.variant;
-                        const index = flat.findIndex((item) => item.entry === entry.id && item.variant === variant);
+                        const index = flatIndex.get(`${entry.id} ${variant}`) ?? -1;
                         return (
                           <li key={variant}>
                             <a
@@ -302,9 +380,7 @@ function Sidebar({ address, states, status }: { address: Address; states: readon
 function Revision({ status }: { status: LiveStatus }) {
   const now = useMinuteClock();
   const short = status.sha.slice(0, 12);
-  const url = /^[0-9a-f]{40}$/.test(status.sha)
-    ? `https://github.com/manaflow-ai/cmux/commit/${status.sha}`
-    : undefined;
+  const url = FULL_SHA_RE.test(status.sha) ? `https://github.com/manaflow-ai/cmux/commit/${status.sha}` : undefined;
   return (
     <div className="gallery-revision" title={`${status.branch ? `${status.branch}: ` : ""}${status.subject}`}>
       <span className={status.live ? "gallery-revision-live" : undefined}>{status.live ? "live" : "build"}</span>{" "}
@@ -322,10 +398,23 @@ function Revision({ status }: { status: LiveStatus }) {
 
 /** Compile errors outside the shell (live server) and entry files that failed to load. */
 function ErrorBanner({ states, status }: { states: readonly EntryState[]; status: LiveStatus }) {
-  const failed = states.filter((state) => state.status === "error").map((state) => state.path);
-  const compile = status.errors.filter(
-    (error) => error.kind === "stage" || !failed.some((path) => error.entries.includes(path)),
-  );
+  const failed: string[] = [];
+  let failedSet: Set<string> | undefined;
+  for (let i = 0; i < states.length; i += 1) {
+    const state = states[i]!;
+    if (state.status === "error") {
+      failed.push(state.path);
+      if (!failedSet) failedSet = new Set();
+      failedSet.add(state.path);
+    }
+  }
+  const compile = status.errors.filter((error) => {
+    if (error.kind === "stage" || !failedSet) return true;
+    for (let i = 0; i < error.entries.length; i += 1) {
+      if (failedSet.has(error.entries[i]!)) return false;
+    }
+    return true;
+  });
   if (failed.length === 0 && compile.length === 0) return null;
   return (
     <div className="gallery-banner" role="alert" data-gallery-banner="">
@@ -361,9 +450,8 @@ const useMinuteClock = () => useSyncExternalStore(subscribeMinute, () => minuteN
 
 /** The shell's chrome colors from the current theme (the gallery's own token pipeline). */
 function shellColors(search: ShellSearch): Record<string, string> {
-  const theme =
-    themes.find((candidate) => candidate.name === search.theme) ??
-    themes.find((candidate) => candidate.name === DEFAULT_DARK_THEME);
+  const byName = getShellThemesByName();
+  const theme = byName.get(search.theme) ?? byName.get(DEFAULT_DARK_THEME);
   if (!theme) return {};
   const tokens = themeTokens(theme);
   return {
@@ -424,6 +512,12 @@ function BrowseEntryView({ address, states }: { address: Address; states: readon
   const current = states.find((state) => known(state)?.id === address.entry);
   const canCompare = Boolean(current && known(current)?.experiment);
   const env: GalleryEnv = search;
+  const pathByEntryId = new Map<string, string>();
+  for (let i = 0; i < states.length; i += 1) {
+    const state = states[i]!;
+    const id = state.entry?.id;
+    if (id !== undefined && !pathByEntryId.has(id)) pathByEntryId.set(id, state.path);
+  }
   return (
     <>
       <header className="gallery-header">
@@ -475,7 +569,7 @@ function BrowseEntryView({ address, states }: { address: Address; states: readon
         hrefFor={(target, targetVariant) =>
           href({ entry: target.id, variant: targetVariant, search: { ...search, view: "variant", opts: "" } })
         }
-        sourceFor={(target) => states.find((state) => state.entry?.id === target.id)?.path}
+        sourceFor={(target) => pathByEntryId.get(target.id)}
       />
     </>
   );
@@ -485,7 +579,7 @@ function BrowseEntryView({ address, states }: { address: Address; states: readon
 function EntryView({ entry, address, status }: { entry: GalleryEntry; address: Address; status: LiveStatus }) {
   const [stagesRef, room] = useRoom();
   const { search } = address;
-  const variant = entry.variants[address.variant] ? address.variant : Object.keys(entry.variants)[0]!;
+  const variant = entry.variants[address.variant] ? address.variant : firstVariantKey(entry.variants)!;
   const env: GalleryEnv = search;
   let stages: { key: string; variant: string; env: GalleryEnv; label?: string }[];
   switch (search.view) {
@@ -493,21 +587,28 @@ function EntryView({ entry, address, status }: { entry: GalleryEntry; address: A
       stages = Object.keys(entry.variants).map((name) => ({ key: name, variant: name, env }));
       break;
     case "locales":
-      stages = [...LOCALES, ...PSEUDO_LOCALES].map((locale) => ({
+      stages = ALL_LOCALES.map((locale) => ({
         key: locale,
         variant,
         env: { ...env, locale },
         label: `${variant} · ${locale}`,
       }));
       break;
-    case "themes":
-      stages = SAMPLE_THEMES.filter((name) => themes.some((theme) => theme.name === name)).map((name) => ({
-        key: name,
-        variant,
-        env: { ...env, theme: name, colorScheme: "auto" as const },
-        label: `${variant} · ${name}`,
-      }));
+    case "themes": {
+      const byName = getShellThemesByName();
+      stages = [];
+      for (let i = 0; i < SAMPLE_THEMES.length; i += 1) {
+        const name = SAMPLE_THEMES[i]!;
+        if (!byName.has(name)) continue;
+        stages.push({
+          key: name,
+          variant,
+          env: { ...env, theme: name, colorScheme: "auto" as const },
+          label: `${variant} · ${name}`,
+        });
+      }
       break;
+    }
     default:
       stages = [{ key: variant, variant, env }];
   }
@@ -522,13 +623,9 @@ function EntryView({ entry, address, status }: { entry: GalleryEntry; address: A
           <ToolbarToggleGroup
             label="View"
             value={search.view}
-            options={VIEWS.filter((view) => view !== "compare" || entry.experiment).map((view) => ({
-              value: view,
-              label: VIEW_LABELS[view],
-            }))}
+            options={entry.experiment ? ALL_VIEW_OPTIONS : NON_COMPARE_VIEW_OPTIONS}
             onValueChange={(value) => {
-              if ((VIEWS as readonly string[]).includes(value))
-                go({ ...address, search: { ...search, view: value as View } });
+              if (VIEW_SET.has(value)) go({ ...address, search: { ...search, view: value as View } });
             }}
           />
           <Controls

@@ -97,8 +97,20 @@ public final class ScrollEdgeFadeView: NSView {
     private weak var observedDocument: NSView?
     /// The layer size and band fractions the mask geometry was last set for; a scroll that finds
     /// either changed (a tunable edit, a resize with no layout yet) sets the geometry again.
+    private struct MaskGeometryKey: Equatable {
+        let bounds: CGRect
+        let rendersTopDown: Bool
+        let fractions: Fractions
+        let topClip: CGFloat
+        let holdsTopEdge: Bool
+        let topCurve: [CGPoint]?
+    }
+
     private var maskedSize: CGSize = .zero
     private var maskedFractions = Fractions(top: -1, bottom: -1)
+    private var appliedMaskGeometry: MaskGeometryKey?
+    private var appliedTopCurve: [CGPoint]?
+    var onApplyMaskGeometry: (@MainActor () -> Void)?
 
     /// Each band's share of the list height.
     struct Fractions: Equatable {
@@ -185,19 +197,34 @@ public final class ScrollEdgeFadeView: NSView {
         return t * t * (3 - 2 * t)
     }
 
+    private static let defaultColorsByMask: [[CGColor]] = (0..<4).map { raw in
+        alphas(for: ScrollEdges(rawValue: raw), topCurve: nil).map { NSColor.black.withAlphaComponent($0).cgColor }
+    }
+
     /// Mask alphas top to bottom, one per stop of ``locations(height:fractions:topClip:holdsTop:)``:
     /// at an edge with hidden content the band eases from transparent to opaque; elsewhere opaque.
     static func alphas(for edges: ScrollEdges, topCurve: [CGPoint]? = nil) -> [CGFloat] {
         let n = bandSamples
-        let eased = (0...n).map { ease(CGFloat($0) / CGFloat(n)) }
-        let top = (topCurve.map { $0.map(\.y) } ?? eased).map { edges.contains(.top) ? $0 : 1 }
-        let bottom = (0...n).map { edges.contains(.bottom) ? ease(CGFloat(n - $0) / CGFloat(n)) : 1 }
-        return top + bottom
+        let topCount = topCurve?.count ?? (n + 1)
+        var result: [CGFloat] = []
+        result.reserveCapacity(topCount + n + 1)
+        let hasTop = edges.contains(.top)
+        if let topCurve {
+            for point in topCurve { result.append(hasTop ? point.y : 1) }
+        } else {
+            for i in 0...n { result.append(hasTop ? ease(CGFloat(i) / CGFloat(n)) : 1) }
+        }
+        let hasBottom = edges.contains(.bottom)
+        for i in 0...n { result.append(hasBottom ? ease(CGFloat(n - i) / CGFloat(n)) : 1) }
+        return result
     }
 
     /// Mask colors top to bottom (``alphas(for:)`` as black at that alpha).
     static func colors(for edges: ScrollEdges, topCurve: [CGPoint]? = nil) -> [CGColor] {
-        alphas(for: edges, topCurve: topCurve).map { NSColor.black.withAlphaComponent($0).cgColor }
+        if topCurve == nil {
+            return defaultColorsByMask[edges.rawValue & 0b11]
+        }
+        return alphas(for: edges, topCurve: topCurve).map { NSColor.black.withAlphaComponent($0).cgColor }
     }
 
     /// Re-reads the scroll position.
@@ -209,23 +236,31 @@ public final class ScrollEdgeFadeView: NSView {
         observeDocument(scrollView.documentView)
         let next = fades ? Self.hiddenEdges(of: scrollView) : []
         let fade = Self.fadeFractions(height: layer.bounds.height, topLength: topCurve?.last?.x)
-        maskedSize = layer.bounds.size
-        maskedFractions = fade
-        Motion.feedback.transaction(nil) {
-            if layer.mask !== fadeMask { layer.mask = fadeMask }
-            fadeMask.frame = layer.bounds
-            // Gradient location 0 is the list's top on screen.
-            let top: CGFloat = Self.rendersTopDown(layer) ? 0 : 1
-            fadeMask.startPoint = CGPoint(x: 0.5, y: top)
-            fadeMask.endPoint = CGPoint(x: 0.5, y: 1 - top)
-        }
-        let stops = Self.locations(height: layer.bounds.height, fractions: fade, topClip: topClip, holdsTop: holdsTopEdge, topCurve: topCurve)
-        Motion.feedback.transaction(movesStops && animated ? .hover : nil) {
-            fadeMask.locations = stops.map { NSNumber(value: Double($0)) }
-        }
-        // A new curve can change the number of stops: the colors follow at once, one per stop.
-        if fadeMask.colors?.count != stops.count {
-            Motion.feedback.transaction(nil) { fadeMask.colors = Self.colors(for: edges, topCurve: topCurve) }
+        let rendersTopDown = Self.rendersTopDown(layer)
+        let geometryKey = MaskGeometryKey(bounds: layer.bounds, rendersTopDown: rendersTopDown, fractions: fade,
+                                          topClip: topClip, holdsTopEdge: holdsTopEdge, topCurve: topCurve)
+        if layer.mask !== fadeMask || appliedMaskGeometry != geometryKey {
+            maskedSize = layer.bounds.size
+            maskedFractions = fade
+            appliedMaskGeometry = geometryKey
+            Motion.feedback.transaction(nil) {
+                if layer.mask !== fadeMask { layer.mask = fadeMask }
+                fadeMask.frame = layer.bounds
+                // Gradient location 0 is the list's top on screen.
+                let top: CGFloat = rendersTopDown ? 0 : 1
+                fadeMask.startPoint = CGPoint(x: 0.5, y: top)
+                fadeMask.endPoint = CGPoint(x: 0.5, y: 1 - top)
+            }
+            let stops = Self.locations(height: layer.bounds.height, fractions: fade, topClip: topClip, holdsTop: holdsTopEdge, topCurve: topCurve)
+            Motion.feedback.transaction(movesStops && animated ? .hover : nil) {
+                fadeMask.locations = stops.map { NSNumber(value: Double($0)) }
+            }
+            // A new curve can change the number of stops or per-stop alphas: the colors follow at once.
+            if fadeMask.colors?.count != stops.count || appliedTopCurve != topCurve {
+                Motion.feedback.transaction(nil) { fadeMask.colors = Self.colors(for: edges, topCurve: topCurve) }
+                appliedTopCurve = topCurve
+            }
+            onApplyMaskGeometry?()
         }
         setEdges(next, animated: animated)
     }
@@ -253,18 +288,20 @@ public final class ScrollEdgeFadeView: NSView {
                           topCurve: [CGPoint]? = nil) -> [CGFloat] {
         let clip = min(max(0, topClip) / max(height, 1), max(0, 1 - fractions.top - fractions.bottom))
         let n = CGFloat(bandSamples), topSpan = holdsTop ? 0 : fractions.top
-        let top: [CGFloat]
+        let topCount = topCurve?.count ?? (bandSamples + 1)
+        var stops: [CGFloat] = []
+        stops.reserveCapacity(topCount + bandSamples + 1)
         if let topCurve {
             let clampedHeight = max(height, 1)
-            top = topCurve.map { point in
+            for point in topCurve {
                 let position = max(0, point.x) / clampedHeight
-                return holdsTop ? 0 : min(position, fractions.top)
+                stops.append(holdsTop ? 0 : min(position, fractions.top))
             }
         } else {
-            top = (0...bandSamples).map { clip + topSpan * CGFloat($0) / n }
+            for i in 0...bandSamples { stops.append(clip + topSpan * CGFloat(i) / n) }
         }
-        let bottom = (0...bandSamples).map { 1 - fractions.bottom + fractions.bottom * CGFloat($0) / n }
-        return top + bottom
+        for i in 0...bandSamples { stops.append(1 - fractions.bottom + fractions.bottom * CGFloat(i) / n) }
+        return stops
     }
 
     private func setEdges(_ next: ScrollEdges, animated: Bool) {

@@ -1899,6 +1899,8 @@ fn normalize_remote_resource_args(raw_args: &mut Vec<String>) -> Result<(), Stri
 /// Windows with the `windows-thin-exe` feature the thin `cmux-tui.exe` calls
 /// it through [`cmux_tui_dll_main`] in `cmux_tui.dll`.
 pub fn main() -> std::process::ExitCode {
+    #[cfg(unix)]
+    link::install_sync_hooks();
     // A measurement build's heap profile (`dhat-heap`); nothing otherwise.
     heap_profile::start();
     // glibc builds: two malloc arenas, not eight per core (malloc_arenas.rs).

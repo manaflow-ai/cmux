@@ -371,3 +371,86 @@ fn motion_contract_is_exported() {
     assert_eq!(parsed, motion::Motion::Spring { response: 0.3, damping_fraction: 1.0 });
     assert!(motion::normalize_prop("transition", &json!("zoom")).expect("owned").is_err());
 }
+
+#[test]
+fn event_and_signal_lookups_match_linear_scan_for_all_entries_and_misses() {
+    for ev in EVENTS {
+        assert_eq!(event(ev.name), Some(ev));
+        assert_eq!(event(&ev.name.to_uppercase()), None);
+    }
+    for sig in SIGNALS {
+        assert_eq!(cmux_extension_sdk::signal(sig.name), Some(sig));
+        assert_eq!(cmux_extension_sdk::signal(&sig.name.to_uppercase()), None);
+    }
+    for miss in ["", "workspace", "workspace.changed ", " workspace.changed", "no.such.item"] {
+        assert_eq!(event(miss), None);
+        assert_eq!(cmux_extension_sdk::signal(miss), None);
+    }
+}
+
+#[test]
+fn manifest_builder_validate_matches_to_json_and_deduplicates_activations() {
+    let manifest = Manifest::new("local/parity", "Parity", "0.2.0", "Checks builder parity.")
+        .section("renderSec", "Sec", "sparkles", Region::Top)
+        .section("renderSec2", "Sec2", "sparkles", Region::Middle)
+        .sidebar("renderSide", "Side", "sidebar.left")
+        .pane("renderPane", "Pane", "rectangle")
+        .new_tab("renderNew", "New", "plus")
+        .widget(
+            "renderWidget",
+            "Widget",
+            "square.grid.2x2",
+            &["small", "medium"],
+            Some(60),
+            &["sidebar"],
+        )
+        .slash_command("one", "First", "first")
+        .slash_command("two", "Second", "second")
+        .composer_toolbar_button("act.a", None)
+        .composer_toolbar_button("act.b", Some("B"))
+        .composer_chip("c1", "Chip 1", "ins1", None)
+        .composer_chip("c2", "Chip 2", "ins2", Some("Detail"))
+        .mention("pr", "1", "PR 1", None)
+        .mention("pr", "2", "PR 2", Some("#2"))
+        .chat_widget("renderChat", "Chat", "bubble.left", &["mcp__gh__*"])
+        .scope("actions:run", "Custom reason")
+        .listen("workspace.changed")
+        .unwrap()
+        .listen("workspace.changed")
+        .unwrap()
+        .field("license", serde_json::json!("MIT"));
+
+    let via_self = manifest.validate();
+    let via_json = cmux_extension_sdk::validate(&manifest.to_json());
+    assert_eq!(via_self, via_json);
+
+    let json = manifest.to_json();
+    let activations = json["activation"].as_array().unwrap();
+    let sec_count =
+        activations.iter().filter(|v| v.as_str() == Some("onInterface:cmux.section/1")).count();
+    assert_eq!(sec_count, 1, "duplicate section call must not duplicate activation");
+    assert_eq!(
+        json["implements"]["cmux.composer.command/1"]["options"]["commands"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        json["implements"]["cmux.composer.toolbar/1"]["options"]["buttons"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        json["implements"]["cmux.composer.chip/1"]["options"]["chips"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        json["implements"]["cmux.composer.mention/1"]["options"]["items"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(json["implements"]["cmux.composer.mention/1"]["options"]["prefix"], "pr");
+    assert_eq!(json["license"], "MIT");
+}

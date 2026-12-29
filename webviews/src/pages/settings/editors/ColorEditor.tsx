@@ -1,5 +1,6 @@
 import { getMediaQuery } from "../../../ui/mediaQuery";
 import { observeRootAttributes } from "../../../ui/rootAttributeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useEffect, useState } from "react";
 import { Input } from "../../../ui/Input";
 import { useSettingsSelector, useStore } from "../context";
@@ -11,18 +12,22 @@ import type { EditorProps } from "./types";
 
 /** The window's own color, which an unset surface color shows in its swatch. */
 const WINDOW_COLOR = "var(--cmux-window-background, var(--cmux-surface-background, Canvas))";
+const DARK_MEDIA_QUERY = "(prefers-color-scheme: dark)";
+const THEME_ATTRS = ["style", "class", "data-theme"] as const;
+const HEX_RE = /^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i;
+const RGB_RE = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i;
 
 type RGB = [number, number, number];
 
 function parseRgb(raw: string): RGB | null {
   const value = raw.trim();
   if (!value) return null;
-  const hex = value.match(/^#([0-9a-f]{6})(?:[0-9a-f]{2})?$/i);
+  const hex = value.match(HEX_RE);
   if (hex) {
     const n = Number.parseInt(hex[1]!, 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
-  const rgb = value.match(/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
+  const rgb = value.match(RGB_RE);
   if (rgb) {
     return [
       Math.max(0, Math.min(255, Math.round(Number(rgb[1])))),
@@ -61,7 +66,7 @@ function readThemeVar(name: string): RGB | null {
 function isDarkAppearance(): boolean {
   const bg = readThemeVar("--cmux-window-background") ?? readThemeVar("--cmux-surface-background");
   if (bg) return luminance(bg) <= 0.5;
-  return getMediaQuery("(prefers-color-scheme: dark)")?.matches ?? false;
+  return getMediaQuery(DARK_MEDIA_QUERY)?.matches ?? false;
 }
 
 /** Resolved #RRGGBB default for a Chief bubble color (matches HomeThemePalette + HomePalette). */
@@ -138,17 +143,36 @@ export function ColorEditor({ row, value, disabled, labelId }: EditorProps) {
   const [, setThemeTick] = useState(0);
   useEffect(() => {
     if (!isBubbleColor || typeof window === "undefined") return;
+    const doc = typeof document !== "undefined" ? document : undefined;
     const bump = () => setThemeTick((n) => n + 1);
-    const media = getMediaQuery("(prefers-color-scheme: dark)");
-    media?.addEventListener?.("change", bump);
-    const stopRoot = observeRootAttributes(
-      typeof document !== "undefined" ? document : undefined,
-      ["style", "class", "data-theme"],
-      bump,
-    );
-    return () => {
+    const media = getMediaQuery(DARK_MEDIA_QUERY);
+    let stopRoot: (() => void) | undefined;
+    let attached = false;
+    const attach = () => {
+      if (attached) return;
+      attached = true;
+      media?.addEventListener?.("change", bump);
+      stopRoot = observeRootAttributes(doc, THEME_ATTRS, bump);
+    };
+    const detach = () => {
+      if (!attached) return;
+      attached = false;
       media?.removeEventListener?.("change", bump);
-      stopRoot();
+      stopRoot?.();
+      stopRoot = undefined;
+    };
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        detach();
+      } else {
+        attach();
+        bump();
+      }
+    }, doc);
+    if (!isPageHidden(doc)) attach();
+    return () => {
+      stopVisibility();
+      detach();
     };
   }, [isBubbleColor]);
   // A surface color while unset shows the window's color, dimmed, with a badge (never the

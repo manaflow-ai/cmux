@@ -29,6 +29,7 @@ import { CodeBlock } from "./CodeBlock";
 import { DiagramViewer } from "./DiagramViewer";
 import { Button } from "../../../ui/Button";
 import { Tooltip } from "../../../ui/Tooltip";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { COPIED_MS } from "./copyButtonModel";
 import { Check, Expand, SaveTray } from "./icons";
 import { useUnsettledHeight } from "./unsettledHeights";
@@ -66,15 +67,15 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
   const mounted = useRef(true);
   const saveGeneration = useRef(0);
   const savingRef = useRef(false);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const saveCleanup = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
       saveGeneration.current += 1;
       savingRef.current = false;
-      clearTimeout(saveTimer.current);
-      saveTimer.current = undefined;
+      saveCleanup.current?.();
+      saveCleanup.current = undefined;
     };
   }, []);
   const [drawn, setDrawn] = useState(false);
@@ -96,8 +97,8 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
     let live = true;
     saveGeneration.current += 1;
     savingRef.current = false;
-    clearTimeout(saveTimer.current);
-    saveTimer.current = undefined;
+    saveCleanup.current?.();
+    saveCleanup.current = undefined;
     setFailure(undefined);
     setDrawn(false);
     setSaved(false);
@@ -143,16 +144,57 @@ export function DiagramBlock({ lang, code, actions }: { lang: string; code: stri
       if (saveGeneration.current !== id) return;
       savingRef.current = false;
       if (!mounted.current) return;
-      clearTimeout(saveTimer.current);
-      saveTimer.current = undefined;
+      saveCleanup.current?.();
+      saveCleanup.current = undefined;
       if (outcome === "saved") {
         setSaved(true);
-        const handle = setTimeout(() => {
-          if (saveTimer.current !== handle) return;
-          saveTimer.current = undefined;
+        const start = Date.now();
+        const dueAt = start + COPIED_MS;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let done = false;
+        let unsubscribe = () => {};
+        const clear = () => {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+        };
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clear();
+          unsubscribe();
+          if (saveCleanup.current !== cleanup) return;
+          saveCleanup.current = undefined;
           if (mounted.current) setSaved(false);
-        }, COPIED_MS);
-        saveTimer.current = handle;
+        };
+        const arm = (now: number) => {
+          if (done || timer !== undefined) return;
+          const left = dueAt - now;
+          if (left <= 0) {
+            finish();
+            return;
+          }
+          // timeout: reset Saved badge on diagram block; hibernates while hidden.
+          timer = setTimeout(() => {
+            timer = undefined;
+            finish();
+          }, left);
+        };
+        const cleanup = () => {
+          done = true;
+          clear();
+          unsubscribe();
+        };
+        saveCleanup.current = cleanup;
+        if (!isPageHidden()) arm(start);
+        if (!done) {
+          unsubscribe = onPageVisibilityChange((hidden) => {
+            if (done) return;
+            if (hidden) clear();
+            else arm(Date.now());
+          });
+        }
       } else {
         setSaved(false);
       }

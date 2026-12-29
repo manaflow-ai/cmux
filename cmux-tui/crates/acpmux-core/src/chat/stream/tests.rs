@@ -1085,15 +1085,8 @@ fn a_subscriber_its_connection_let_go_is_forgotten_at_the_idle_check() {
     let config = chat.config.lock().unwrap().clone();
     let mut state = crate::chat::open_state(config).unwrap();
     for (sid, held) in [("gone", false), ("kept", true), ("stopped", false)] {
-        state.subs.list.push(Subscriber {
-            conn: 1,
-            sid: sid.to_owned(),
-            sink: Arc::new(Held(held)),
-            person: person_id(None),
-            edition: state.edition,
-            phase: if sid == "stopped" { Phase::Stopped } else { Phase::Live },
-            taken: 0,
-        });
+        let phase = if sid == "stopped" { Phase::Stopped } else { Phase::Live };
+        state.subs.list.push(subscriber(&state, sid, Arc::new(Held(held)), phase));
     }
     prune(&mut state);
     let left: Vec<&str> = state.subs.list.iter().map(|sub| sub.sid.as_str()).collect();
@@ -1473,6 +1466,7 @@ fn subscriber(state: &ActorState, sid: &str, sink: Arc<dyn OfferSink>, phase: Ph
     Subscriber {
         conn: 1,
         sid: sid.to_owned(),
+        encoded_sid: serde_json::to_vec(sid).unwrap().into_boxed_slice(),
         sink,
         person: person_id(None),
         edition: state.edition,

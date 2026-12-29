@@ -21,10 +21,12 @@ export function isPageHidden(
 
 type VisibilityHub = {
   listeners: Set<(hidden: boolean) => void>;
+  snapshot: ((hidden: boolean) => void)[] | null;
   hidden: boolean;
   stop: () => void;
 };
 
+const PAGE_HIDDEN_ATTRS = [PAGE_HIDDEN_ATTRIBUTE] as const;
 const hubs = new WeakMap<Document, VisibilityHub>();
 const NOOP = () => {};
 
@@ -42,6 +44,7 @@ export function onPageVisibilityChange(
     const listeners = new Set<(hidden: boolean) => void>();
     const current: VisibilityHub = {
       listeners,
+      snapshot: null,
       hidden: isPageHidden(doc),
       stop: () => {},
     };
@@ -53,10 +56,18 @@ export function onPageVisibilityChange(
       if (size === 1) {
         listeners.values().next().value!(next);
       } else if (size > 1) {
-        for (const fn of Array.from(listeners)) fn(next);
+        let snapshot = current.snapshot;
+        if (snapshot === null) {
+          snapshot = [...listeners];
+          current.snapshot = snapshot;
+        }
+        for (let i = 0; i < snapshot.length; i += 1) {
+          const fn = snapshot[i]!;
+          if (listeners.has(fn)) fn(next);
+        }
       }
     };
-    const stopRoot = observeRootAttributes(doc, [PAGE_HIDDEN_ATTRIBUTE], sync);
+    const stopRoot = observeRootAttributes(doc, PAGE_HIDDEN_ATTRS, sync);
     doc.addEventListener("visibilitychange", sync);
     current.stop = () => {
       stopRoot();
@@ -67,11 +78,12 @@ export function onPageVisibilityChange(
   }
   const current = hub;
   current.listeners.add(listener);
+  current.snapshot = null;
   let active = true;
   return () => {
     if (!active) return;
     active = false;
-    current.listeners.delete(listener);
+    if (current.listeners.delete(listener)) current.snapshot = null;
     if (current.listeners.size === 0) {
       current.stop();
       if (hubs.get(doc) === current) hubs.delete(doc);

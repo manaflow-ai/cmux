@@ -15,11 +15,14 @@ import Testing
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = ctx
         view.draw(view.bounds)
+        let firstLine = try #require(view.cachedLines?.items.first?.line)
         view.draw(view.bounds)
-        #expect(view.lineBuildCount == 1)
+        let secondLine = try #require(view.cachedLines?.items.first?.line)
+        #expect(firstLine === secondLine)
         view.appearance = NSAppearance(named: .aqua)
         view.draw(view.bounds)
-        #expect(view.lineBuildCount == 2)
+        let lightLine = try #require(view.cachedLines?.items.first?.line)
+        #expect(lightLine !== firstLine)
         NSGraphicsContext.restoreGraphicsState()
     }
 }

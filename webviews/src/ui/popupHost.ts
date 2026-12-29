@@ -14,6 +14,7 @@ import type { NativePopupEvent } from "./popupProtocol";
 import { onVisualViewport, visualViewportScale } from "./visualViewportBox";
 import { listPlacement } from "./listPlacement";
 import { ROW_ATTRIBUTE } from "./menuWindow";
+import { isPageHidden, onPageVisibilityChange } from "./visibleInterval";
 
 export interface PopupItem {
   id: string;
@@ -373,8 +374,10 @@ export function useEscapingPopup(
     };
     // Measure every row against the room, after the page placed the surface (one frame) and
     // again whenever its rows change (a list's results arrive after it opens).
+    const doc = element.ownerDocument;
+    let pendingMeasure = false;
     const measure = () => {
-      if (!alive || escaped) return;
+      if (!alive || escaped || isPageHidden(doc)) return;
       // Another surface shows the panel: this one stays in the page.
       if (host.owner() && host.owner() !== me) return;
       const at = anchorRef.current();
@@ -466,17 +469,47 @@ export function useEscapingPopup(
       });
     };
     const schedule = () => {
+      if (isPageHidden(doc)) {
+        pendingMeasure = true;
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        return;
+      }
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
+        if (!alive || escaped) return;
+        if (isPageHidden(doc)) {
+          pendingMeasure = true;
+          return;
+        }
+        pendingMeasure = false;
         measure();
       });
     };
+    const stopVisibility =
+      typeof doc.addEventListener === "function"
+        ? onPageVisibilityChange((hidden) => {
+            if (hidden) {
+              if (frame) {
+                cancelAnimationFrame(frame);
+                frame = 0;
+                pendingMeasure = true;
+              }
+            } else if (pendingMeasure && alive && !escaped) {
+              pendingMeasure = false;
+              schedule();
+            }
+          }, doc)
+        : undefined;
     schedule();
     observer = new MutationObserver(schedule);
     observer.observe(element, { subtree: true, childList: true, characterData: true });
     return () => {
       alive = false;
+      stopVisibility?.();
       cancelAnimationFrame(frame);
       restore();
     };

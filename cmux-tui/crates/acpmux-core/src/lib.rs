@@ -11,6 +11,7 @@
 pub mod boot;
 pub mod chat;
 pub mod conn;
+pub(crate) mod encode;
 #[cfg(test)]
 #[path = "../../cmux-unix-socket/src/one_test.rs"]
 mod one_test;

@@ -813,6 +813,7 @@ def modules_that_build_events(names: set[str]) -> dict[str, list[str]]:
         TUI / "crates/cmux-tui-apps/src",
         TUI / "crates/cmux-tui-git/src",
         TUI / "crates/cmux-tui-stores/src",
+        TUI / "crates/cmux-tui-runtime/src",
     ]
     for root in roots:
         for path in sorted(root.rglob("*.rs")) if root.is_dir() else []:

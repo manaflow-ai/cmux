@@ -9,10 +9,14 @@ let timeFormat: Intl.DateTimeFormat | undefined;
 const timeLabelCache = new Map<number, string>();
 
 export function timeLabel(at: number): string {
-  const formatter = (timeFormat ??= intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  }));
+  let formatter = timeFormat;
+  if (!formatter) {
+    formatter = intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    timeFormat = formatter;
+  }
   if (!Number.isFinite(at)) return formatter.format(new Date(at));
   const minute = Math.floor(at / 60_000);
   const hit = timeLabelCache.get(minute);

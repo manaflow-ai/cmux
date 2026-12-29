@@ -21,7 +21,7 @@ let client: PageClient | null = null;
 /// The page host client when the page runs on the shared page host, else null (the old host).
 export function pageHostClient(): PageClient | null {
   // Only a found client is kept: it owns the page's receive hook, so there is one per page.
-  client ??= createPageClient();
+  if (!client) client = createPageClient();
   return client;
 }
 

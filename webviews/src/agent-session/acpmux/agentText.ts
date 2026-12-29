@@ -77,8 +77,17 @@ function addSignal(found: AgentText, signal: string) {
   if (!found.signals.includes(signal)) found.signals.push(signal);
 }
 
+const WS_CHAR_RE = /\s/;
+
+function firstWord(text: string): string {
+  for (let i = 0; i < text.length; i += 1) {
+    if (WS_CHAR_RE.test(text[i]!)) return text.slice(0, i);
+  }
+  return text;
+}
+
 function setFrom(found: AgentText, name: string) {
-  found.from ??= name.trim();
+  if (found.from === undefined) found.from = name.trim();
 }
 
 function scanChunk(chunk: string, found: AgentText) {
@@ -122,7 +131,7 @@ function scan(line: string, found: AgentText) {
   const header = HEADER.exec(line)?.[1]?.trim();
   if (header) {
     const lower = header.toLowerCase();
-    if (!NOT_NAMES.has(lower.split(/\s+/)[0] ?? "") && !NOT_NAMES.has(lower)) {
+    if (!NOT_NAMES.has(firstWord(lower)) && !NOT_NAMES.has(lower)) {
       addSignal(found, "header");
       setFrom(found, header);
     }

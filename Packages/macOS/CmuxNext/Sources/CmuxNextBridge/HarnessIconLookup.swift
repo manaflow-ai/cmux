@@ -1,4 +1,3 @@
-import CmuxAgentBrands
 public import CmuxNextSidebar
 public import CmuxNextTabs
 
@@ -30,7 +29,7 @@ public struct HarnessIconLookup: Equatable, Sendable {
     /// or acpmux's pick for a harness whose id names no known mark.
     func custom(for harness: String?) -> Art? {
         guard let harness, let entry = art[harness] else { return nil }
-        return entry.isOwn || AgentBrandCatalog.brand(for: harness) == nil ? entry.art : nil
+        return entry.isOwn || TabAgentBrandLookup.brandID(for: harness) == nil ? entry.art : nil
     }
 
     /// The tab strip's icon for a chat on `harness`, or nil to keep the usual one.

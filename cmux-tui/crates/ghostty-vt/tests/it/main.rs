@@ -4,6 +4,8 @@
 mod clipboard_read;
 #[path = "../cloud_replay.rs"]
 mod cloud_replay;
+#[path = "../frame_build_bench.rs"]
+mod frame_build_bench;
 #[path = "../kitty_graphics.rs"]
 mod kitty_graphics;
 #[path = "../latest_input.rs"]
@@ -20,6 +22,8 @@ mod prompt_phase;
 mod render_row_reuse;
 #[path = "../render_v7.rs"]
 mod render_v7;
+#[path = "../resize_reflow_bench.rs"]
+mod resize_reflow_bench;
 #[path = "../screen_digest.rs"]
 mod screen_digest;
 #[path = "../tmux_conformance.rs"]

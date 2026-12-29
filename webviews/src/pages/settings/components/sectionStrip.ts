@@ -33,6 +33,7 @@ export function revealOffset(
 
 /** The narrow pane's layout, where the list is a strip (layout.css). */
 import { getMediaQuery } from "../../../ui/mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 export const NARROW_STRIP = "(max-width: 600px)";
 
@@ -65,6 +66,25 @@ export function followStripWheel(node: HTMLElement): () => void {
     // At an end the wheel goes on to the page (it scrolls the content as before).
     if (node.scrollLeft !== before) event.preventDefault();
   };
-  node.addEventListener("wheel", wheel, { passive: false });
-  return () => node.removeEventListener("wheel", wheel);
+  const doc = node.ownerDocument;
+  let attached = false;
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    node.addEventListener("wheel", wheel, { passive: false });
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    node.removeEventListener("wheel", wheel);
+  };
+  if (!isPageHidden(doc)) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) detach();
+    else attach();
+  }, doc);
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }

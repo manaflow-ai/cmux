@@ -275,10 +275,18 @@ pub const CUTE_WORDS: [&str; 256] = [
 /// bytes 0 and 1 index `CUTE_WORDS`, byte 2 mod 100 is the two-digit suffix.
 pub fn derive_cute_code(relay_public_key: &str) -> String {
     let digest = Sha256::digest(relay_public_key.as_bytes());
-    let first = CUTE_WORDS[usize::from(digest[0])];
-    let second = CUTE_WORDS[usize::from(digest[1])];
-    let number = digest[2] % 100;
-    format!("{first}-{second}-{number:02}")
+    let bytes = digest.as_slice();
+    let first = bytes.first().and_then(|&b| CUTE_WORDS.get(usize::from(b))).copied().unwrap_or("");
+    let second = bytes.get(1).and_then(|&b| CUTE_WORDS.get(usize::from(b))).copied().unwrap_or("");
+    let number = bytes.get(2).copied().unwrap_or(0) % 100;
+    let mut out = String::with_capacity(first.len().saturating_add(second.len()).saturating_add(4));
+    out.push_str(first);
+    out.push('-');
+    out.push_str(second);
+    out.push('-');
+    out.push(char::from(b'0'.saturating_add(number / 10)));
+    out.push(char::from(b'0'.saturating_add(number % 10)));
+    out
 }
 
 #[cfg(test)]

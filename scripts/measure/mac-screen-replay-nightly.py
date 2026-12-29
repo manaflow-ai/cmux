@@ -219,6 +219,30 @@ def result_line(report: dict, selected: dict, movie: str) -> str:
                                    sort_keys=True)
 
 
+def detach_mount(mount: Path, attempts: int = 5, base_delay: float = 0.5, runner=subprocess.run, sleeper=time.sleep) -> bool:
+    """Detach a mounted DMG with backoff and a final -force fallback.
+
+    macOS Spotlight/MDS or fseventsd can transiently hold a freshly mounted DMG
+    busy right after ``ditto`` finishes, causing ``hdiutil detach`` to exit 16
+    (Resource busy) even though our process has already closed every handle.
+    """
+    last_rc = 0
+    for idx in range(attempts):
+        cmd = ["hdiutil", "detach", str(mount)]
+        if idx == attempts - 1:
+            cmd = ["hdiutil", "detach", "-force", str(mount)]
+        try:
+            proc = runner(cmd, capture_output=True, timeout=30)
+            last_rc = proc.returncode
+        except (OSError, subprocess.TimeoutExpired):
+            last_rc = 1
+        if last_rc == 0:
+            return True
+        if idx + 1 < attempts:
+            sleeper(base_delay * (2 ** idx))
+    return False
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="mac-screen-replay-"))
     status, launcher, owned_pid, mounted, selected = 1, None, None, False, {}
@@ -241,7 +265,8 @@ def main() -> int:
             raise RuntimeError("expected exactly one app in the NIGHTLY DMG")
         app = (work / "cmux NIGHTLY.app").resolve()
         run(["ditto", str(apps[0]), str(app)], timeout=300)
-        run(["hdiutil", "detach", str(mount)], stdout=subprocess.DEVNULL)
+        if not detach_mount(mount):
+            raise RuntimeError(f"hdiutil detach failed for {mount}")
         mounted = False
         (work / "nightly.dmg").unlink()
         with (app / "Contents/Info.plist").open("rb") as handle:
@@ -353,7 +378,7 @@ def main() -> int:
                 launcher.terminate()  # only our open -W helper
         if mounted:
             try:
-                cleanup_ok &= subprocess.run(["hdiutil", "detach", str(work / "mount")], capture_output=True, timeout=30).returncode == 0
+                cleanup_ok &= detach_mount(work / "mount")
             except (OSError, subprocess.TimeoutExpired):
                 cleanup_ok = False
         if cleanup_ok:

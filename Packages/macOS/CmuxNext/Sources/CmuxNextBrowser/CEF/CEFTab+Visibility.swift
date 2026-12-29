@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 public import AppKit; public import CmuxNextWakeups
 
 extension CEFTab: BrowserContentVisibilityReporting {

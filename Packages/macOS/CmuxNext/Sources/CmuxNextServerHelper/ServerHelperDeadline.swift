@@ -1,5 +1,5 @@
 import Foundation
-import CmuxNextCompat
+import os
 
 /// A helper call or a `pmset` run took longer than its limit.
 public nonisolated struct ServerHelperTimedOut: Error, Equatable {
@@ -48,7 +48,7 @@ public struct ServerHelperDeadline {
             var cleanup: (@Sendable () -> Void)?
         }
 
-        private let state = Mutex(State())
+        private let state = OSAllocatedUnfairLock(initialState: State())
 
         func begin(_ continuation: CheckedContinuation<T, any Error>) {
             state.withLock { $0.continuation = continuation }

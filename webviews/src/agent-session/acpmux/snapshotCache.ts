@@ -250,7 +250,10 @@ export function saveSnapshot(next: AcpmuxSnapshot, view: string | null = null): 
     window.addEventListener("pagehide", writeSnapshot);
     subscribePageVisibilityWake(() => isPageHidden(document) && writeSnapshot());
   }
-  snapshotSave.timer ??= setTimeout(writeSnapshot, SNAPSHOT_SAVE_MS);
+  if (snapshotSave.timer === undefined) {
+    // timeout: coalesce sessionStorage snapshot writes behind one debounce timer.
+    snapshotSave.timer = setTimeout(writeSnapshot, SNAPSHOT_SAVE_MS);
+  }
 }
 
 export function cachedSnapshot(view: string | null = null): AcpmuxSnapshot {

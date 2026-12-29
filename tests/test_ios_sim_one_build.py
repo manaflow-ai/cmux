@@ -8,6 +8,7 @@ kit tests (only=) the side-by-side prebuild stays, since the kit tests need the 
 The stale-module retry clears a kept .build/ios-sim-dd folder, which clear-stale-scheme-build-state.sh
 must accept (it refused one, so the retry could not clear on the fleet).
 """
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -110,9 +111,23 @@ class ClearKeptDerivedDataTests(unittest.TestCase):
     """The retry may clear one kept ios-sim DerivedData folder of its own checkout, nothing wider."""
 
     def run_clear(self, rel):
-        # Outside /tmp, which the clear script allows on its own.
-        base = Path.home() / ".cache"
-        base.mkdir(exist_ok=True)
+        # Outside /tmp and Library/Caches/cmux-next-ci, which the clear script allows on its own.
+        base = None
+        for candidate in (Path.home() / ".cache", Path("/var/tmp")):
+            try:
+                candidate.mkdir(parents=True, exist_ok=True)
+                resolved = str(candidate.resolve())
+            except OSError:
+                continue
+            if (
+                resolved not in ("/tmp", "/private/tmp")
+                and not resolved.startswith(("/tmp/", "/private/tmp/"))
+                and "/Library/Caches/cmux-next-ci/" not in (resolved + "/")
+            ):
+                base = candidate
+                break
+        if base is None:
+            self.fail("no non-/tmp directory available for ClearKeptDerivedDataTests")
         tmp = tempfile.TemporaryDirectory(prefix="cmux-ios-sim-clear-", dir=base)
         self.addCleanup(tmp.cleanup)
         checkout = Path(tmp.name).resolve()
@@ -120,8 +135,19 @@ class ClearKeptDerivedDataTests(unittest.TestCase):
         shutil.copy(CLEAR, checkout / "scripts/cmux-next" / CLEAR.name)
         target = checkout / rel
         (target / "Build/Intermediates.noindex").mkdir(parents=True)
-        done = subprocess.run(["bash", str(checkout / "scripts/cmux-next" / CLEAR.name), str(target)],
-                              capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("RUNNER_TEMP", "CMUX_NEXT_RELEASE_CAS_ROOT")
+        }
+        done = subprocess.run(
+            ["bash", str(checkout / "scripts/cmux-next" / CLEAR.name), str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=clean_env,
+            stdin=subprocess.DEVNULL,
+        )
         return done, target
 
     def test_clears_a_kept_folder(self):

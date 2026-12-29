@@ -33,10 +33,6 @@ name = "it"
 path = "tests/it/main.rs"
 required-features = ["index"]
 
-[[test]]
-name = "degenerate_transcripts"
-path = "tests/degenerate_transcripts.rs"
-required-features = ["index"]
 
 [[test]]
 name = "scale_stress"

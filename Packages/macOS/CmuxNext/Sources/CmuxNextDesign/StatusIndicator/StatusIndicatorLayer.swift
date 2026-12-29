@@ -106,14 +106,12 @@ public final class StatusIndicatorLayer {
     /// Braille spinner frames (masks) for the current size and font.
     private var brailleLayer: CALayer?
     private var brailleFrames: [CGImage] = []
-    /// The working dots: a replicator of one dot (`StatusIndicatorLayer+Dots`).
     var dotsLayer: CAReplicatorLayer?
-    /// A status icon set's mark: a tinted layer masked by `StatusMarkArt`
-    /// (`StatusIndicatorLayer+Mark`), and what its mask was drawn for.
+    var dotsGeometryKey: StatusDotsGeometryKey?
     var markLayer: CALayer?
     var markKey: StatusMarkKey?
-    /// Centered unread dot drawn inside the spinner ring (`StatusIndicatorLayer+UnreadOverlay`).
     var centerDotLayer: CAShapeLayer?
+    var centerDotGeometryKey: StatusCenterDotGeometryKey?
     /// Optional unread cue combined onto an active spinner (`StatusIndicatorLayer+UnreadOverlay`).
     public var unreadOverlay: StatusIndicatorUnreadOverlay = .none {
         didSet {

@@ -7,6 +7,9 @@ use std::path::Path;
 #[path = "../drop.rs"]
 mod drop;
 #[cfg(unix)]
+#[path = "../owned.rs"]
+mod owned;
+#[cfg(unix)]
 #[path = "../spawn.rs"]
 mod spawn;
 #[cfg(unix)]

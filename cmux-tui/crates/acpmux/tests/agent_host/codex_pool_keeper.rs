@@ -61,6 +61,7 @@ fn runs(pid: i64) -> bool {
 
 #[tokio::test]
 async fn ending_the_chat_that_started_the_shared_codex_server_leaves_it_to_the_others() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("pool");
     let first = link::spawn(&launcher(), &pooled(&dir, "s-pool-a")).await.expect("spawn host");
     let first_lock = live_lock(&dir, &first);
@@ -145,6 +146,7 @@ async fn ending_the_chat_that_started_the_shared_codex_server_leaves_it_to_the_o
 /// server has started a command. It cannot fence an interrupt by our cursor.
 #[tokio::test]
 async fn a_text_interrupt_never_waits_in_a_paused_codex_relay() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("paused-pool");
     let record =
         link::spawn(&launcher(), &pooled(&dir, "s-paused-pool")).await.expect("spawn host");

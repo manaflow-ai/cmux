@@ -1,6 +1,7 @@
 // The onboarding page's store: the host's whole state (ops.ts), read once with `state` and then
 // replaced by every `cmux.onboarding.changed`. Every gesture is one call; the host answers on the
 // stream within a frame, so nothing here is optimistic.
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import type { PageClient } from "../shared/pageClient";
 import type { AccountRunParams, AccountRunResult } from "../shared/signIn/accountSignIn";
 import { OPS, type OnboardingOps, type OnboardingState } from "./ops";
@@ -14,6 +15,8 @@ export class OnboardingStore {
   private state: OnboardingState | null;
   private readonly listeners = new Set<() => void>();
   private unsubscribe: (() => void) | null = null;
+  private stopFocusVisibility: (() => void) | null = null;
+  private focusAttached = false;
   private stopped = false;
   /** Tells the host the page gained focus (back from a Sign In). */
   private readonly onFocus = (): void => {
@@ -49,7 +52,7 @@ export class OnboardingStore {
       return;
     }
     this.unsubscribe = unsubscribe;
-    if (typeof window !== "undefined") window.addEventListener("focus", this.onFocus);
+    this.startFocusWatch();
     try {
       const first = await client.call<OnboardingState>(OPS.state, {});
       if (!changed) this.set(first);
@@ -58,9 +61,33 @@ export class OnboardingStore {
     }
   }
 
+  private attachFocus(): void {
+    if (this.focusAttached || typeof window === "undefined") return;
+    this.focusAttached = true;
+    window.addEventListener("focus", this.onFocus);
+  }
+
+  private detachFocus(): void {
+    if (!this.focusAttached || typeof window === "undefined") return;
+    this.focusAttached = false;
+    window.removeEventListener("focus", this.onFocus);
+  }
+
+  private startFocusWatch(): void {
+    if (typeof window === "undefined" || this.stopFocusVisibility) return;
+    const doc = window.document;
+    if (!isPageHidden(doc)) this.attachFocus();
+    this.stopFocusVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) this.detachFocus();
+      else this.attachFocus();
+    }, doc);
+  }
+
   stop(): void {
     this.stopped = true;
-    if (typeof window !== "undefined") window.removeEventListener("focus", this.onFocus);
+    this.stopFocusVisibility?.();
+    this.stopFocusVisibility = null;
+    this.detachFocus();
     this.unsubscribe?.();
     this.unsubscribe = null;
   }

@@ -36,6 +36,7 @@ fn written(e: &Entry, text: &str) -> bool {
 
 #[tokio::test]
 async fn claude_output_after_a_carry_waits_for_the_next_turns_prompt() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("carry");
     let record = link::spawn(&launcher(), &claude_spec(&dir, "s-carry")).await.expect("spawn");
     let lock = live_lock(&dir, &record);
@@ -83,6 +84,7 @@ async fn claude_output_after_a_carry_waits_for_the_next_turns_prompt() {
 /// output waits for its prompt too, with a hold of its own.
 #[tokio::test]
 async fn a_second_carry_holds_claude_output_again() {
+    let _env = crate::env_guard::read().await;
     let dir = scratch("carry-twice");
     let record = link::spawn(&launcher(), &claude_spec(&dir, "s-carry-2")).await.expect("spawn");
     let lock = live_lock(&dir, &record);

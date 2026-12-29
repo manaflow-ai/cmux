@@ -198,7 +198,9 @@ pub fn reset_child_file_content_sha256(
             break;
         }
         budget.add_file_bytes(display_path, read as u64)?;
-        hash.update(&buffer[..read]);
+        if let Some(chunk) = buffer.get(..read) {
+            hash.update(chunk);
+        }
     }
     let current = reset_child_stat(parent_fd, name, display_path)?;
     if reset_stat_metadata_fingerprint(&current) != reset_stat_metadata_fingerprint(expected) {
@@ -761,7 +763,9 @@ pub fn reset_file_content_sha256(
             break;
         }
         budget.add_file_bytes(path, read as u64)?;
-        hash.update(&buffer[..read]);
+        if let Some(chunk) = buffer.get(..read) {
+            hash.update(chunk);
+        }
     }
     let current = fs::symlink_metadata(path)
         .with_context(|| format!("inspect reset file {}", path.display()))?;

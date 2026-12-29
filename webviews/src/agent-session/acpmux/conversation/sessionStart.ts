@@ -27,13 +27,14 @@ export function sessionStartOf(
 ): AcpmuxSessionStart | undefined {
   const claude = update?._meta?.claude;
   if (!claude || typeof claude.version !== "string" || !claude.version) return undefined;
-  return {
+  const start: AcpmuxSessionStart = {
     agent: "claude",
     version: claude.version,
-    ...(typeof claude.model === "string" && claude.model ? { model: claude.model } : {}),
-    ...(typeof context.harness === "string" && context.harness ? { harness: context.harness } : {}),
-    ...(typeof context.cwd === "string" && context.cwd ? { cwd: context.cwd } : {}),
   };
+  if (typeof claude.model === "string" && claude.model) start.model = claude.model;
+  if (typeof context.harness === "string" && context.harness) start.harness = context.harness;
+  if (typeof context.cwd === "string" && context.cwd) start.cwd = context.cwd;
+  return start;
 }
 
 export function sameSessionStart(a: AcpmuxSessionStart | undefined, b: AcpmuxSessionStart): boolean {
@@ -54,8 +55,31 @@ export function sameRun(a: AcpmuxSessionStart, b: AcpmuxSessionStart): boolean {
 export type RunChange = { seq: number; at: number; start: AcpmuxSessionStart };
 
 export function insertRunChange(changes: RunChange[], change: RunChange): boolean {
-  let at = changes.length;
-  while (at > 0 && changes[at - 1]!.seq > change.seq) at -= 1;
+  const len = changes.length;
+  if (len === 0) {
+    changes.push(change);
+    return true;
+  }
+  const last = changes[len - 1]!;
+  if (last.seq < change.seq) {
+    if (sameRun(last.start, change.start)) return false;
+    changes.push(change);
+    return true;
+  }
+  let at: number;
+  if (len >= 16) {
+    let lo = 0;
+    let hi = len;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (changes[mid]!.seq > change.seq) hi = mid;
+      else lo = mid + 1;
+    }
+    at = lo;
+  } else {
+    at = len;
+    while (at > 0 && changes[at - 1]!.seq > change.seq) at -= 1;
+  }
   const before = changes[at - 1];
   if (before?.seq === change.seq) {
     if (sameSessionStart(before.start, change.start)) return false;
@@ -76,26 +100,75 @@ export function insertRunChange(changes: RunChange[], change: RunChange): boolea
 /// route, folder), as the transcript's change line and Session Info both say them.
 export function sessionStartLabels(start: AcpmuxSessionStart, t: Translate): { short: string; facts: string } {
   const route = routeOf(start.harness);
-  const short = [
-    t("sessionStart.agent"),
-    start.model ? modelIdName(start.model, t) : undefined,
-    route === "sr2" ? t("sessionStart.routeShort.sr2") : undefined,
-  ].filter((fact): fact is string => !!fact);
-  const facts = [
-    t("sessionStart.claudeCode", { version: start.version }),
-    start.model,
-    route === "sr2" ? t("sessionStart.route.sr2") : t("sessionStart.route.own"),
-    start.cwd ? foldHome(start.cwd) : undefined,
-  ].filter((fact): fact is string => !!fact);
-  return { short: short.join(" · "), facts: facts.join(" · ") };
+  let short = t("sessionStart.agent");
+  if (start.model) {
+    const modelName = modelIdName(start.model, t);
+    if (modelName) short = short ? `${short} · ${modelName}` : modelName;
+  }
+  if (route === "sr2") {
+    const routeShort = t("sessionStart.routeShort.sr2");
+    if (routeShort) short = short ? `${short} · ${routeShort}` : routeShort;
+  }
+
+  let facts = t("sessionStart.claudeCode", { version: start.version });
+  if (start.model) facts = facts ? `${facts} · ${start.model}` : start.model;
+  const routeFact = route === "sr2" ? t("sessionStart.route.sr2") : t("sessionStart.route.own");
+  if (routeFact) facts = facts ? `${facts} · ${routeFact}` : routeFact;
+  if (start.cwd) {
+    const home = foldHome(start.cwd);
+    if (home) facts = facts ? `${facts} · ${home}` : home;
+  }
+  return { short, facts };
 }
 
 /// /Users/me/x -> ~/x, /home/me/x -> ~/x; anything else as is.
 export function foldHome(cwd: string): string {
-  const parts = cwd
-    .replace(/(.)\/+$/, "$1")
-    .split("/")
-    .filter(Boolean);
-  if ((parts[0] === "Users" || parts[0] === "home") && parts.length >= 2) return ["~", ...parts.slice(2)].join("/");
-  return cwd;
+  const len = cwd.length;
+  let i = 0;
+  while (i < len && cwd.charCodeAt(i) === 47 /* / */) i += 1;
+  let rootEnd: number;
+  if (
+    i + 5 < len &&
+    cwd.charCodeAt(i) === 85 /* U */ &&
+    cwd.charCodeAt(i + 1) === 115 /* s */ &&
+    cwd.charCodeAt(i + 2) === 101 /* e */ &&
+    cwd.charCodeAt(i + 3) === 114 /* r */ &&
+    cwd.charCodeAt(i + 4) === 115 /* s */ &&
+    cwd.charCodeAt(i + 5) === 47 /* / */
+  ) {
+    rootEnd = i + 5;
+  } else if (
+    i + 4 < len &&
+    cwd.charCodeAt(i) === 104 /* h */ &&
+    cwd.charCodeAt(i + 1) === 111 /* o */ &&
+    cwd.charCodeAt(i + 2) === 109 /* m */ &&
+    cwd.charCodeAt(i + 3) === 101 /* e */ &&
+    cwd.charCodeAt(i + 4) === 47 /* / */
+  ) {
+    rootEnd = i + 4;
+  } else {
+    return cwd;
+  }
+  let userStart = rootEnd + 1;
+  while (userStart < len && cwd.charCodeAt(userStart) === 47) userStart += 1;
+  if (userStart >= len) return cwd;
+  let userEnd = userStart;
+  while (userEnd < len && cwd.charCodeAt(userEnd) !== 47) userEnd += 1;
+  let restStart = userEnd;
+  while (restStart < len && cwd.charCodeAt(restStart) === 47) restStart += 1;
+  if (restStart >= len) return "~";
+  let end = len;
+  while (end > restStart && cwd.charCodeAt(end - 1) === 47) end -= 1;
+  const dbl = cwd.indexOf("//", restStart);
+  if (dbl < 0 || dbl >= end) return `~/${cwd.slice(restStart, end)}`;
+  let out = "~";
+  let segStart = restStart;
+  while (segStart < end) {
+    const slash = cwd.indexOf("/", segStart);
+    const segEnd = slash < 0 || slash > end ? end : slash;
+    if (segEnd > segStart) out += `/${cwd.slice(segStart, segEnd)}`;
+    segStart = segEnd + 1;
+    while (segStart < end && cwd.charCodeAt(segStart) === 47) segStart += 1;
+  }
+  return out;
 }

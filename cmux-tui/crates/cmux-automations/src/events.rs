@@ -73,22 +73,47 @@ pub fn find(name: &str) -> Option<&'static EventKind> {
 
 /// The names, joined for an error or a help line: `agent-idle, agent-needs-input, pr-opened`.
 pub fn names() -> String {
-    EVENTS.iter().map(|e| e.name).collect::<Vec<_>>().join(", ")
+    let cap =
+        EVENTS.iter().map(|e| e.name.len()).sum::<usize>() + EVENTS.len().saturating_sub(1) * 2;
+    let mut out = String::with_capacity(cap);
+    for (idx, event) in EVENTS.iter().enumerate() {
+        if idx > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(event.name);
+    }
+    out
 }
 
 /// The watch command the runner keeps alive for `name`: `cmux automation
 /// events NAME` through `program` (the runner's own binary), quoted for `/bin/sh -c`.
 pub fn watch_command(program: &str, name: &str) -> String {
-    format!("{} automation events {}", sh_quote(program), sh_quote(name))
+    const MID: &str = " automation events ";
+    let mut out = String::with_capacity(program.len() + MID.len() + name.len() + 4);
+    push_sh_quoted(&mut out, program);
+    out.push_str(MID);
+    push_sh_quoted(&mut out, name);
+    out
 }
 
-fn sh_quote(word: &str) -> String {
+fn push_sh_quoted(out: &mut String, word: &str) {
     if !word.is_empty()
         && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:@+".contains(&b))
     {
-        return word.to_string();
+        out.push_str(word);
+        return;
     }
-    format!("'{}'", word.replace('\'', r"'\''"))
+    out.push('\'');
+    let mut rest = word;
+    while let Some(pos) = rest.find('\'') {
+        if let Some(head) = rest.get(..pos) {
+            out.push_str(head);
+        }
+        out.push_str(r"'\''");
+        rest = rest.get(pos + 1..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out.push('\'');
 }
 
 #[cfg(test)]

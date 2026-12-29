@@ -22,6 +22,7 @@
 // a task) are the only observers here: each disconnects when it fires, once every row on its side is
 // mounted, and on unmount.
 import { hasIntersectionObserver, observeElementIntersection } from "../../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { Button } from "../../../ui/Button";
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { experimentArm } from "../../../experiments/experiment";
@@ -165,6 +166,7 @@ export function SubagentTranscript({
   // place a replacement of the rows keeps (`replaced`), read from the rows drawn before it.
   const place = useRef<Hold | undefined>(undefined);
   const cancelPlaceFrame = useRef<(() => void) | null>(null);
+  const stopHideFlush = useRef<(() => void) | null>(null);
   // Rows removed: the window is taken again before the paint (the layout effect below), around the
   // reader's row when they were scrolled up.
   const [replaced, setReplaced] = useState(false);
@@ -177,8 +179,12 @@ export function SubagentTranscript({
       setRange((current) => sameRange(current, carryRange(before.units, units, current)));
   }
   const placed = useRef(false);
+  const pendingPlaceCapture = useRef(false);
+  const pendingVisibleSync = useRef(false);
+  const stopVisibleSync = useRef<(() => void) | null>(null);
   const first = Math.min(range.start, Math.max(0, units.length - 1));
   const last = range.end === undefined || range.end >= units.length ? undefined : range.end;
+  const layoutState = useRef({ unitsLength: units.length, anchor, last });
   const blocks = units.slice(first, last);
   const tail = blocks.at(-1);
   const lastRun = tail?.type === "run" ? tail.id : undefined;
@@ -186,30 +192,78 @@ export function SubagentTranscript({
 
   // Before the first paint: at the bottom, or the opened task's row in view.
   useLayoutEffect(() => {
+    layoutState.current = { unitsLength: units.length, anchor, last };
     const view = scroller.current;
     if (!view) return;
-    if (!placed.current) {
-      if (units.length === 0) return;
-      placed.current = true;
-      const target = anchor ? view.querySelector<HTMLElement>(`[data-row-id="${cssEscape(anchor)}"]`) : null;
-      if (target) view.scrollTop = Math.max(0, target.offsetTop - view.clientHeight / 3);
-      else view.scrollTop = view.scrollHeight;
+    const runSync = (requireConnected: boolean) => {
+      const liveView = scroller.current;
+      if (!liveView || (requireConnected && !liveView.isConnected) || isPageHidden(liveView.ownerDocument)) return;
+      const { unitsLength, anchor: currentAnchor, last: currentLast } = layoutState.current;
+      if (!placed.current) {
+        if (unitsLength === 0) return;
+        placed.current = true;
+        const target = currentAnchor
+          ? liveView.querySelector<HTMLElement>(`[data-row-id="${cssEscape(currentAnchor)}"]`)
+          : null;
+        if (target) liveView.scrollTop = Math.max(0, target.offsetTop - liveView.clientHeight / 3);
+        else liveView.scrollTop = liveView.scrollHeight;
+        return;
+      }
+      // Flush any rAF-coalesced scroll read or hidden-deferred anchor capture before checking pin-to-bottom or row replacement.
+      if (cancelPlaceFrame.current || pendingPlaceCapture.current) {
+        const hadFrame = cancelPlaceFrame.current !== null;
+        cancelPlaceFrame.current?.();
+        cancelPlaceFrame.current = null;
+        stopHideFlush.current?.();
+        stopHideFlush.current = null;
+        pendingPlaceCapture.current = false;
+        if (hadFrame)
+          atBottom.current = liveView.scrollHeight - liveView.scrollTop - liveView.clientHeight <= BOTTOM_SLACK;
+        if (!atBottom.current && held.current === undefined) place.current = capture(liveView, true);
+      }
+      // The window moved: hold what the reader sees where it was.
+      if (held.current !== undefined) {
+        restore(liveView, held.current);
+        if (held.current.settled) held.current = undefined;
+        return;
+      }
+      if (atBottom.current && currentLast === undefined) liveView.scrollTop = liveView.scrollHeight;
+    };
+    if (isPageHidden(view.ownerDocument)) {
+      if (cancelPlaceFrame.current) {
+        cancelPlaceFrame.current();
+        cancelPlaceFrame.current = null;
+        stopHideFlush.current?.();
+        stopHideFlush.current = null;
+        if (!atBottom.current) pendingPlaceCapture.current = true;
+      }
+      const needsSync =
+        pendingPlaceCapture.current ||
+        (!placed.current && units.length > 0) ||
+        held.current !== undefined ||
+        (atBottom.current && last === undefined);
+      if (needsSync) {
+        pendingVisibleSync.current = true;
+        if (!stopVisibleSync.current) {
+          stopVisibleSync.current = onPageVisibilityChange((hidden) => {
+            if (hidden) return;
+            const stop = stopVisibleSync.current;
+            stopVisibleSync.current = null;
+            stop?.();
+            if (!pendingVisibleSync.current) return;
+            pendingVisibleSync.current = false;
+            runSync(true);
+          }, view.ownerDocument);
+        }
+      }
       return;
     }
-    // Flush any rAF-coalesced scroll read before checking pin-to-bottom or row replacement.
-    if (cancelPlaceFrame.current) {
-      cancelPlaceFrame.current();
-      cancelPlaceFrame.current = null;
-      atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
-      if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
+    pendingVisibleSync.current = false;
+    if (stopVisibleSync.current) {
+      stopVisibleSync.current();
+      stopVisibleSync.current = null;
     }
-    // The window moved: hold what the reader sees where it was.
-    if (held.current !== undefined) {
-      restore(view, held.current);
-      if (held.current.settled) held.current = undefined;
-      return;
-    }
-    if (atBottom.current && last === undefined) view.scrollTop = view.scrollHeight;
+    runSync(false);
   });
 
   // The rows were replaced (a fresh page). Scrolled up, the row the reader is on stays in view when it
@@ -229,6 +283,12 @@ export function SubagentTranscript({
     () => () => {
       cancelPlaceFrame.current?.();
       cancelPlaceFrame.current = null;
+      stopHideFlush.current?.();
+      stopHideFlush.current = null;
+      stopVisibleSync.current?.();
+      stopVisibleSync.current = null;
+      pendingVisibleSync.current = false;
+      pendingPlaceCapture.current = false;
     },
     [],
   );
@@ -251,17 +311,33 @@ export function SubagentTranscript({
     const stops: Array<() => void> = [];
     const watch = (sentinel: HTMLElement | null, margin: string, grow: () => void) => {
       if (!sentinel) return;
-      stops.push(
-        observeElementIntersection(
-          sentinel,
-          (entry, stop) => {
-            if (!entry.isIntersecting) return;
-            stop();
-            grow();
-          },
-          { root: view, rootMargin: margin },
-        ),
+      let stopVisibility: (() => void) | null = null;
+      const stopObserver = observeElementIntersection(
+        sentinel,
+        (entry, stop) => {
+          if (!entry.isIntersecting) return;
+          stop();
+          if (isPageHidden(view.ownerDocument)) {
+            if (!stopVisibility) {
+              stopVisibility = onPageVisibilityChange((hidden) => {
+                if (hidden) return;
+                const cancel = stopVisibility;
+                stopVisibility = null;
+                cancel?.();
+                if (view.isConnected && !isPageHidden(view.ownerDocument)) grow();
+              }, view.ownerDocument);
+            }
+            return;
+          }
+          grow();
+        },
+        { root: view, rootMargin: margin },
       );
+      stops.push(() => {
+        stopObserver();
+        stopVisibility?.();
+        stopVisibility = null;
+      });
     };
     // Each move keeps at most MOUNTED units: a window gained at one end unmounts as many at the other.
     if (first > 0)
@@ -303,12 +379,44 @@ export function SubagentTranscript({
       className="acpmux-bg__transcript"
       onScroll={(event) => {
         const view = event.currentTarget;
+        if (isPageHidden(view.ownerDocument)) return;
         if (cancelPlaceFrame.current) return;
         const win = view.ownerDocument.defaultView;
         const raf = win?.requestAnimationFrame ?? globalThis.requestAnimationFrame;
         const caf = win?.cancelAnimationFrame ?? globalThis.cancelAnimationFrame;
+        const armReturnCapture = () => {
+          pendingPlaceCapture.current = true;
+          pendingVisibleSync.current = true;
+          if (stopVisibleSync.current) return;
+          stopVisibleSync.current = onPageVisibilityChange((hidden) => {
+            if (hidden) return;
+            const stop = stopVisibleSync.current;
+            stopVisibleSync.current = null;
+            stop?.();
+            if (!view.isConnected || isPageHidden(view.ownerDocument)) return;
+            if (pendingPlaceCapture.current) {
+              pendingPlaceCapture.current = false;
+              if (!atBottom.current && held.current === undefined) place.current = capture(view, true);
+            }
+            if (!pendingVisibleSync.current) return;
+            pendingVisibleSync.current = false;
+            if (held.current !== undefined) {
+              restore(view, held.current);
+              if (held.current.settled) held.current = undefined;
+            } else if (atBottom.current && layoutState.current.last === undefined) {
+              view.scrollTop = view.scrollHeight;
+            }
+          }, view.ownerDocument);
+        };
         const readScroll = () => {
+          stopHideFlush.current?.();
+          stopHideFlush.current = null;
           if (!view.isConnected) return;
+          if (isPageHidden(view.ownerDocument)) {
+            if (!atBottom.current) armReturnCapture();
+            return;
+          }
+          pendingPlaceCapture.current = false;
           atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
           if (!atBottom.current) place.current = capture(view, true);
         };
@@ -318,6 +426,22 @@ export function SubagentTranscript({
           readScroll();
         });
         cancelPlaceFrame.current = () => caf?.(id);
+        // If the page hides before the coalesced scroll frame fires, snapshot `atBottom` right as it
+        // hides (before hidden streaming grows `scrollHeight`) and defer `capture()` until return.
+        stopHideFlush.current?.();
+        stopHideFlush.current = onPageVisibilityChange((hidden) => {
+          if (!hidden) return;
+          stopHideFlush.current?.();
+          stopHideFlush.current = null;
+          if (!cancelPlaceFrame.current) return;
+          cancelPlaceFrame.current();
+          cancelPlaceFrame.current = null;
+          if (!view.isConnected) return;
+          if (view.clientHeight > 0) {
+            atBottom.current = view.scrollHeight - view.scrollTop - view.clientHeight <= BOTTOM_SLACK;
+          }
+          if (!atBottom.current) armReturnCapture();
+        }, view.ownerDocument);
       }}
     >
       {notice && <p className="acpmux-bg__notice">{notice}</p>}
