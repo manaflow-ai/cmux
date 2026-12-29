@@ -9,13 +9,16 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -204,6 +207,71 @@ class SentryRead(unittest.TestCase):
         r = health.sentry_read(FEED, None, get)
         self.assertEqual(r["builds"], {})
         self.assertIn("403", r["why"])
+
+    def test_reads_both_builds_sessions_and_hangs_concurrently_and_preserves_partial_error_order(self):
+        barrier = threading.Barrier(4, timeout=5)
+
+        def get_ok(path, params):
+            barrier.wait()
+            q = dict(params)["query"]
+            if path.endswith("/sessions/"):
+                return {"intervals": ["2026-11-19T11:30:00Z"],
+                        "groups": [{"by": {"session.status": "healthy"}, "totals": {"sum(session)": 5},
+                                    "series": {"sum(session)": [5]}}]}
+            return {"data": [{"count()": 2 if "+300" in q else 1}]}
+
+        r = health.sentry_read(FEED, None, get_ok)
+        self.assertIsNone(r["why"])
+        self.assertEqual(sorted(r["builds"]), ["200", "300"])
+        self.assertEqual(r["builds"]["300"]["hangs"], 2)
+        self.assertEqual(r["builds"]["200"]["hangs"], 1)
+
+        # Build 300 succeeds while build 200 fails -> build 300 kept, why records build 200's error.
+        def get_second_fails(path, params):
+            q = dict(params)["query"]
+            if "+200" in q:
+                raise health.SourceError("Sentry answered HTTP 429 for prev")
+            if path.endswith("/sessions/"):
+                return {"intervals": [], "groups": []}
+            return {"data": [{"count()": 0}]}
+
+        partial = health.sentry_read(FEED, None, get_second_fails)
+        self.assertEqual(sorted(partial["builds"]), ["300"])
+        self.assertIn("429", partial["why"])
+
+    def test_sentry_get_uses_keepalive_pool_by_default_and_honors_custom_opener(self):
+        with mock.patch.object(health._HTTP_POOL, "request", return_value=(200, b'{"ok": true}', {})) as pool_req:
+            got = health.sentry_get("/organizations/manaflow/sessions/", [("a", "1")], "tok")
+        self.assertEqual(got, {"ok": True})
+        pool_req.assert_called_once()
+
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        got_custom = health.sentry_get(
+            "/organizations/manaflow/sessions/",
+            [("a", "1")],
+            "tok",
+            opener=lambda req, timeout=30: _Resp(b'{"custom": 1}'),
+        )
+        self.assertEqual(got_custom, {"custom": 1})
+
+    def test_script_runs_standalone_without_sibling_deadline_http(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            standalone = Path(tmp) / "nightly_next_health.py"
+            standalone.write_text(SCRIPT.read_text())
+            result = Path(tmp) / "result.json"
+            result.write_text(json.dumps(health.judge(FEED, reading(why="Sentry answered HTTP 403"), None, NOW)))
+            done = subprocess.run(
+                [sys.executable, "-I", str(standalone), "blind-report", "--result", str(result), "--run-url", "https://x/runs/9"],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual(json.loads(done.stdout)["title"], health.BLIND_TITLE)
 
 
 class Cli(unittest.TestCase):

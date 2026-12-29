@@ -1478,6 +1478,96 @@ class DownloadBatchTests(unittest.TestCase):
                         self.assertEqual(writes.call_count, 2)
                     self.assertEqual([path.read_bytes() for path in self.feeds], original)
 
+    def test_dmg_local_hash_overlaps_dmg_write_in_download_batch(self) -> None:
+        overlap = threading.Barrier(2, timeout=5)
+        hash_calls: list[str] = []
+        orig_sha = r2.file_sha256
+
+        def counting_sha(path: Path) -> str:
+            hash_calls.append(path.name)
+            if path == self.dmg:
+                overlap.wait()
+            return orig_sha(path)
+
+        def write(args, *, check):
+            name = Path(args[args.index("--file") + 1]).name
+            if name == self.dmg.name:
+                overlap.wait()
+
+        with mock.patch.object(r2, "guard_key"), \
+                mock.patch.object(r2, "file_sha256", side_effect=counting_sha), \
+                mock.patch.object(r2.subprocess, "run", side_effect=write), \
+                mock.patch.object(r2, "stored_digest", return_value=(4, hashlib.sha256(b"good").hexdigest())), \
+                mock.patch.object(r2, "public_length", return_value=4):
+            self.assertEqual(self.batch(), 0)
+        self.assertEqual(hash_calls.count(self.dmg.name), 1)
+
+    def test_compiled_artifact_source_and_signed_notes_fetch_in_parallel(self) -> None:
+        prov_barrier = threading.Barrier(3, timeout=5)
+        sha = "a" * 40
+        run_id = 123456
+        attempt = 1
+
+        def fake_prov(path: str, token: str) -> dict:
+            prov_barrier.wait()
+            if path.endswith(f"/attempts/{attempt}"):
+                return {
+                    "id": run_id,
+                    "run_attempt": attempt,
+                    "head_sha": sha,
+                    "head_branch": "nightly-next",
+                    "event": "push",
+                    "path": ".github/workflows/nightly.yml",
+                    "repository": {"full_name": "manaflow-ai/cmux", "id": 7},
+                    "head_repository": {"full_name": "manaflow-ai/cmux"},
+                }
+            if "/jobs?" in path:
+                return {
+                    "total_count": 1,
+                    "jobs": [{
+                        "name": "build-nightly-app",
+                        "run_attempt": attempt,
+                        "conclusion": "success",
+                        "started_at": "2026-12-29T00:00:00Z",
+                        "completed_at": "2026-12-29T01:00:00Z",
+                    }],
+                }
+            return {
+                "total_count": 1,
+                "artifacts": [{
+                    "id": 9,
+                    "name": f"nightly-next-dsyms-{sha}",
+                    "expired": False,
+                    "created_at": "2026-12-29T00:30:00Z",
+                    "digest": "sha256:" + "b" * 64,
+                    "workflow_run": {
+                        "id": run_id,
+                        "head_sha": sha,
+                        "head_branch": "nightly-next",
+                        "repository_id": 7,
+                        "head_repository_id": 7,
+                    },
+                }],
+            }
+
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "NIGHTLY_NEXT_PROVENANCE_TOKEN": "tok"}), \
+                mock.patch.object(r2, "provenance_json", side_effect=fake_prov):
+            self.assertEqual(r2.compiled_artifact_source(int(f"{run_id}{attempt:02d}")), sha)
+
+        notes_barrier = threading.Barrier(2, timeout=5)
+        notes_payload = json.dumps({"build": "200", "head": sha}).encode()
+
+        def fake_pool_request(req, timeout, raise_errors=True):
+            notes_barrier.wait()
+            if req.full_url.endswith(".json"):
+                return 200, notes_payload, {}
+            return 200, b"sig-bytes", {}
+
+        with mock.patch.dict(os.environ, {"NIGHTLY_NEXT_FEED_BASE": BASE, "NIGHTLY_NEXT_CONTENT_PUBLIC_KEY": "pk"}), \
+                mock.patch.object(r2._HTTP_POOL, "request", side_effect=fake_pool_request), \
+                mock.patch.object(r2.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")):
+            self.assertEqual(r2.signed_notes_source(200), sha)
+
 
 class GitHubBlockedSourceOrderTests(unittest.TestCase):
     """RFD 0265 (GitHub Zero): the feed CAS orders sources from the host's git mirror.

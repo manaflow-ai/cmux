@@ -41,6 +41,7 @@ Nothing here waits for a soak: a fail acts on the tick that sees it, and a pass 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import datetime as dt
 import http.client
 import json
@@ -52,6 +53,13 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # sibling imports under `python3 -I`
+try:
+    import deadline_http  # noqa: E402
+    _HTTP_POOL: Any = deadline_http.ConnectionPool(max_per_host=4)
+except ImportError:
+    _HTTP_POOL = None
+_STDLIB_URLOPEN = urllib.request.urlopen
 
 SENTRY_API = "https://sentry.io/api/0"
 SENTRY_ORG = "manaflow"
@@ -119,11 +127,15 @@ def release_name(build: int, short: str) -> str:
 
 
 def sentry_get(path: str, params: List[Tuple[str, str]], token: str,
-               opener: Callable = urllib.request.urlopen) -> Any:
+               opener: Callable = _STDLIB_URLOPEN) -> Any:
     url = f"{SENTRY_API}{path}?{urllib.parse.urlencode(params)}"
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "User-Agent": "cmux-health/1"})
     try:
-        with opener(request, timeout=30) as response:
+        if _HTTP_POOL is not None and opener is _STDLIB_URLOPEN and urllib.request.urlopen is _STDLIB_URLOPEN:
+            _, body, _ = _HTTP_POOL.request(request, 30.0, raise_errors=True)
+            return json.loads(body.decode())
+        effective = opener if opener is not _STDLIB_URLOPEN else urllib.request.urlopen
+        with effective(request, timeout=30) as response:
             return json.loads(response.read().decode())
     except urllib.error.HTTPError as e:
         hint = " (the token needs org:read and event:read)" if e.code in (401, 403) else ""
@@ -168,16 +180,23 @@ def sentry_read(feed: str, build: Optional[int], get: Callable) -> Dict[str, Any
     if build is not None:
         builds = [b for b in builds if b[0] <= build]
     reading: Dict[str, Any] = {"source": "sentry", "builds": {}, "why": None}
-    for number, short in builds[:2]:
-        release = release_name(number, short)
-        try:
-            entry = sessions_of(get, release)
-            entry["hangs"] = hangs_of(get, release)
-        except SourceError as e:
-            reading["why"] = str(e)
-            break
-        entry["release"] = release
-        reading["builds"][str(number)] = entry
+    targets = builds[:2]
+    if not targets:
+        return reading
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(targets) * 2) as pool:
+        pending = []
+        for number, short in targets:
+            release = release_name(number, short)
+            pending.append((number, release, pool.submit(sessions_of, get, release), pool.submit(hangs_of, get, release)))
+        for number, release, sess_fut, hangs_fut in pending:
+            try:
+                entry = sess_fut.result()
+                entry["hangs"] = hangs_fut.result()
+            except SourceError as e:
+                reading["why"] = str(e)
+                break
+            entry["release"] = release
+            reading["builds"][str(number)] = entry
     return reading
 
 
