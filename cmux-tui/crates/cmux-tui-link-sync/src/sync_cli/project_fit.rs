@@ -330,8 +330,10 @@ pub(super) fn select_left_from_tape(
     let mut skip_to: Vec<usize> = vec![0; entries.len()];
 
     let mut total = before;
-    let mut left: Vec<(String, u64)> = Vec::new();
-    let mut saved_by: BTreeMap<String, u64> = BTreeMap::new();
+    // Keyed by index into sorted `entries` so previously picked descendants of `picked` form a
+    // contiguous range `first_desc..desc_end` and are absorbed in O(log P + removed) time.
+    let mut picked_by_idx: BTreeMap<usize, u64> = BTreeMap::new();
+    let mut inner_picked: Vec<usize> = Vec::new();
     while total > budget {
         let excess = total.saturating_sub(budget);
         let choice = by_saved.range((excess, 0)..).next().copied().or_else(|| {
@@ -349,7 +351,6 @@ pub(super) fn select_left_from_tape(
         };
         // Keep `picked_entry.path` intact so `entries` remains strictly sorted for binary search.
         let picked = picked_entry.path.clone();
-        let leaves = picked_entry.leaves;
         picked_entry.saved = 0;
         by_saved.remove(&(saved, picked_idx));
         if let Some(flag) = alive.get_mut(picked_idx) {
@@ -418,19 +419,28 @@ pub(super) fn select_left_from_tape(
             *slot = (*slot).max(j);
         }
 
-        left.retain(|(earlier, _)| !is_inside(earlier, &picked));
         // A folder left before inside this one: its bytes were taken off this one's, so they
         // count again in what leaving this one saved.
         let mut whole = saved;
-        saved_by.retain(|earlier, bytes| {
-            let inner = is_inside(earlier, &picked);
-            if inner {
-                whole = whole.saturating_add(*bytes);
+        inner_picked.clear();
+        for (&inner_idx, &bytes) in picked_by_idx.range(first_desc..j) {
+            if entries.get(inner_idx).is_some_and(|e| is_inside(&e.path, &picked)) {
+                whole = whole.saturating_add(bytes);
+                inner_picked.push(inner_idx);
             }
-            !inner
-        });
-        saved_by.insert(picked.clone(), whole);
-        left.push((picked, leaves));
+        }
+        for inner_idx in inner_picked.drain(..) {
+            picked_by_idx.remove(&inner_idx);
+        }
+        picked_by_idx.insert(picked_idx, whole);
+    }
+    let mut left: Vec<(String, u64)> = Vec::with_capacity(picked_by_idx.len());
+    let mut saved_by: BTreeMap<String, u64> = BTreeMap::new();
+    for (idx, whole) in picked_by_idx {
+        if let Some(entry) = entries.get(idx) {
+            left.push((entry.path.clone(), entry.leaves));
+            saved_by.insert(entry.path.clone(), whole);
+        }
     }
     left.sort_by_erased(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     Ok(Left { folders: left, saved: saved_by, before, after: total })

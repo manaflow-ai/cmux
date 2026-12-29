@@ -254,23 +254,34 @@ fn select_left_from_tape_handles_sibling_prefixes_nested_picks_and_ties() {
     write_rec(&mut tape, "pkg-extra", 20_000, 20);
     write_rec(&mut tape, "pkg.bak", 20_000, 20);
     write_rec(&mut tape, "pkg0", 15_000, 15);
-    write_rec(&mut tape, "alpha", 30_000, 30);
-    write_rec(&mut tape, "beta", 30_000, 30);
+    // Equal-length names with identical subtree_bytes produce identical saved bytes for tie-break.
+    write_rec(&mut tape, "aaaa", 30_000, 30);
+    write_rec(&mut tape, "bbbb", 30_000, 30);
 
     // Already under budget returns empty without picking any folder.
     let under = select_left_from_tape(Path::new("/tmp"), &mut tape, 50_000, 60_000).unwrap();
     assert!(under.folders.is_empty());
     assert_eq!(under.after, 50_000);
 
-    // Single-pick tie between `alpha` and `beta` (same saved bytes): lexicographically smaller `alpha` wins.
+    // Single-pick tie between `aaaa` and `bbbb` (same saved bytes): lexicographically smaller `aaaa` wins.
     let single = select_left_from_tape(Path::new("/tmp"), &mut tape, 100_000, 75_000).unwrap();
-    assert_eq!(single.folders, vec![("alpha".to_owned(), 30)]);
+    assert_eq!(single.folders, vec![("aaaa".to_owned(), 30)]);
     assert!(single.after <= 75_000);
 
-    // Multi-pick needs `pkg`, `alpha`, `beta`, and siblings `pkg-extra` / `pkg.bak` stay selectable.
+    // Multi-pick needs `pkg` (49_952), then `aaaa` (29_951, tie-break over `bbbb`), then `pkg0` (14_951).
     let multi = select_left_from_tape(Path::new("/tmp"), &mut tape, 100_000, 10_000).unwrap();
     assert!(multi.after <= 10_000);
     assert!(multi.folders.iter().any(|(p, _)| p == "pkg"));
     assert!(multi.folders.iter().all(|(p, _)| !p.starts_with("pkg/")));
-    assert!(multi.folders.iter().any(|(p, _)| p == "alpha"));
+    assert!(multi.folders.iter().any(|(p, _)| p == "aaaa"));
+    assert!(multi.folders.iter().any(|(p, _)| p == "pkg0"));
+
+    // Synthetic child-then-parent pick verifies inner pick absorption into parent `saved`.
+    let mut absorbed = tempfile::tempfile().unwrap();
+    write_rec(&mut absorbed, "parent/child", 40_000, 40);
+    write_rec(&mut absorbed, "parent", 60_000, 60);
+    let r = select_left_from_tape(Path::new("/tmp"), &mut absorbed, 100_000, 10_000).unwrap();
+    assert_eq!(r.folders, vec![("parent".to_owned(), 60)]);
+    assert!(r.saved.contains_key("parent"));
+    assert!(!r.saved.contains_key("parent/child"));
 }
