@@ -47,34 +47,43 @@ export function nestedEnvDirectoriesFromFiles(files: readonly EnvironmentFile[] 
 }
 
 /** Reads parsed `KEY=value` pairs from `<directory>/.env` inside `files`. */
+function cloneEnvFile(file: EnvironmentFile): EnvironmentFile {
+  return file.content !== undefined ? { path: file.path, content: file.content } : { path: file.path };
+}
+
 export function readDirectoryEnvVars(
   files: readonly EnvironmentFile[] | undefined,
   directory: string,
 ): EnvironmentVariable[] {
-  if (directory === ROOT_DIRECTORY) return [];
+  if (directory === ROOT_DIRECTORY || !files) return [];
   const target = directoryEnvFilePath(directory);
-  const file = (files ?? []).find((entry) => cleanFilePath(entry.path) === target);
-  if (!file?.content) return [];
-  return parseDotenv(file.content) ?? [];
+  for (let i = 0; i < files.length; i += 1) {
+    const entry = files[i]!;
+    if (cleanFilePath(entry.path) === target) {
+      return entry.content ? (parseDotenv(entry.content) ?? []) : [];
+    }
+  }
+  return [];
 }
 
 /** Serializes variables as a clean `.env` file. */
 export function formatDotenv(variables: readonly EnvironmentVariable[]): string {
   if (variables.length === 0) return "";
-  return (
-    variables
-      .map(({ name, value }) => {
-        const needsQuotes = value === "" || NEEDS_QUOTES_RE.test(value);
-        if (!needsQuotes) return `${name}=${value}`;
-        const escaped = value
-          .replaceAll("\\", "\\\\")
-          .replaceAll('"', '\\"')
-          .replaceAll("\n", "\\n")
-          .replaceAll("\r", "\\r");
-        return `${name}="${escaped}"`;
-      })
-      .join("\n") + "\n"
-  );
+  let out = "";
+  for (let i = 0; i < variables.length; i += 1) {
+    const { name, value } = variables[i]!;
+    if (value === "" || NEEDS_QUOTES_RE.test(value)) {
+      const escaped = value
+        .replaceAll("\\", "\\\\")
+        .replaceAll('"', '\\"')
+        .replaceAll("\n", "\\n")
+        .replaceAll("\r", "\\r");
+      out += `${name}="${escaped}"\n`;
+    } else {
+      out += `${name}=${value}\n`;
+    }
+  }
+  return out;
 }
 
 /** Returns a new `files` array with `<directory>/.env` updated (or removed when empty), keeping other files intact. */
@@ -84,14 +93,16 @@ export function writeDirectoryEnvVars(
   variables: readonly EnvironmentVariable[],
 ): EnvironmentFile[] {
   const target = directoryEnvFilePath(directory);
-  const otherFiles = (files ?? [])
-    .filter((file) => cleanFilePath(file.path) !== target)
-    .map((file): EnvironmentFile => ({
-      path: file.path,
-      ...(file.content !== undefined ? { content: file.content } : {}),
-    }));
+  const out: EnvironmentFile[] = [];
+  if (files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
+      if (cleanFilePath(file.path) !== target) out.push(cloneEnvFile(file));
+    }
+  }
   const content = formatDotenv(variables);
-  return content ? [...otherFiles, { path: target, content }] : otherFiles;
+  if (content) out.push({ path: target, content });
+  return out;
 }
 
 /** Moves `<oldDirectory>/.env` to `<newDirectory>/.env`, preserving all other files and merging if target exists. */
@@ -102,30 +113,37 @@ export function renameDirectoryEnvFile(
   overrideVariables?: readonly EnvironmentVariable[],
 ): EnvironmentFile[] {
   if (oldDirectory === newDirectory || oldDirectory === ROOT_DIRECTORY || newDirectory === ROOT_DIRECTORY) {
-    return (files ?? []).map((file): EnvironmentFile => ({
-      path: file.path,
-      ...(file.content !== undefined ? { content: file.content } : {}),
-    }));
+    const out: EnvironmentFile[] = [];
+    if (files) {
+      for (let i = 0; i < files.length; i += 1) out.push(cloneEnvFile(files[i]!));
+    }
+    return out;
   }
   const oldPath = directoryEnvFilePath(oldDirectory);
   const newPath = directoryEnvFilePath(newDirectory);
   const movedVars = overrideVariables ?? readDirectoryEnvVars(files, oldDirectory);
   const existingTargetVars = readDirectoryEnvVars(files, newDirectory);
   const merged = new Map<string, string>();
-  for (const item of existingTargetVars) merged.set(item.name, item.value);
-  for (const item of movedVars) {
+  for (let i = 0; i < existingTargetVars.length; i += 1) {
+    const item = existingTargetVars[i]!;
+    merged.set(item.name, item.value);
+  }
+  for (let i = 0; i < movedVars.length; i += 1) {
+    const item = movedVars[i]!;
     merged.delete(item.name);
     merged.set(item.name, item.value);
   }
-  const otherFiles = (files ?? [])
-    .filter((file) => {
+  const out: EnvironmentFile[] = [];
+  if (files) {
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
       const cleaned = cleanFilePath(file.path);
-      return cleaned !== oldPath && cleaned !== newPath;
-    })
-    .map((file): EnvironmentFile => ({
-      path: file.path,
-      ...(file.content !== undefined ? { content: file.content } : {}),
-    }));
-  const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
-  return content ? [...otherFiles, { path: newPath, content }] : otherFiles;
+      if (cleaned !== oldPath && cleaned !== newPath) out.push(cloneEnvFile(file));
+    }
+  }
+  const mergedVars: EnvironmentVariable[] = [];
+  for (const [name, value] of merged) mergedVars.push({ name, value });
+  const content = formatDotenv(mergedVars);
+  if (content) out.push({ path: newPath, content });
+  return out;
 }

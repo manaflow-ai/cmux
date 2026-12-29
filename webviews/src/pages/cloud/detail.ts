@@ -297,17 +297,27 @@ export class DetailReader {
   }
 
   private mergePorts(ports: PortForward[], readRevision: number): PortForward[] {
-    const merged = new Map(ports.map((forward) => [forward.port, forward]));
+    const merged = new Map<number, PortForward>();
+    for (let i = 0; i < ports.length; i += 1) {
+      const forward = ports[i]!;
+      merged.set(forward.port, forward);
+    }
     for (const [port, { revision, forward }] of this.portChanges) {
       if (revision <= readRevision) continue;
       if (forward) merged.set(port, forward);
       else merged.delete(port);
     }
-    return [...merged.values()];
+    const out: PortForward[] = [];
+    for (const forward of merged.values()) out.push(forward);
+    return out;
   }
 
   private pendingPorts(machine: string): PendingPort[] {
-    return [...this.portActions.values()].filter((pending) => pending.machine === machine);
+    const out: PendingPort[] = [];
+    for (const pending of this.portActions.values()) {
+      if (pending.machine === machine) out.push(pending);
+    }
+    return out;
   }
 
   /** Lock synchronously, including conflicting actions on the same port, before any host call. */

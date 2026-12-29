@@ -7,7 +7,17 @@
 // when the page scrolls or a watched element changes size.
 import { observeElementResize } from "../ui/sharedResizeObserver";
 import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, memo, useMemo, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  memo,
+  useMemo,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Button } from "../ui/Button";
 import { Tooltip } from "../ui/Tooltip";
@@ -334,15 +344,37 @@ function useScrollerLayers(doc: Document, scrollers: readonly Element[]): Map<El
 /** The scrollers markers (and a shown toolbar) are anchored in, the same array while the set stays the same. */
 function useScrollerSet(placed: readonly Placed[], toolbar?: Element, editor?: Element): Element[] {
   const last = useRef<Element[]>([]);
-  const next = Array.from(
-    new Set([
-      ...placed.flatMap((marker) => (marker.scroller ? [marker.scroller] : [])),
-      ...(toolbar ? [toolbar] : []),
-      ...(editor ? [editor] : []),
-    ]),
-  );
-  if (next.length !== last.current.length || next.some((scroller, index) => scroller !== last.current[index]))
-    last.current = next;
+  if (placed.length === 0 && !toolbar && !editor) {
+    if (last.current.length !== 0) last.current = [];
+    return last.current;
+  }
+  const seen = new Set<Element>();
+  const next: Element[] = [];
+  for (let i = 0; i < placed.length; i += 1) {
+    const scroller = placed[i]!.scroller;
+    if (scroller && !seen.has(scroller)) {
+      seen.add(scroller);
+      next.push(scroller);
+    }
+  }
+  if (toolbar && !seen.has(toolbar)) {
+    seen.add(toolbar);
+    next.push(toolbar);
+  }
+  if (editor && !seen.has(editor)) {
+    seen.add(editor);
+    next.push(editor);
+  }
+  let same = next.length === last.current.length;
+  if (same) {
+    for (let i = 0; i < next.length; i += 1) {
+      if (next[i] !== last.current[i]) {
+        same = false;
+        break;
+      }
+    }
+  }
+  if (!same) last.current = next;
   return last.current;
 }
 
@@ -430,37 +462,56 @@ function useSurfaceChanges(
     // The watched elements, from when the surface has its root (a page can mount it later).
     const watch = (root: Element, rows: string | undefined, mountPoint: Element | null | undefined) => {
       const seen = new Map<Element, () => void>();
-      const rowsOf = (node: Element) => (rows ? Array.from(node.querySelectorAll(rows)) : []);
+      const isLayer = (node: Node) => node instanceof view.Element && node.classList.contains("cv-annotation-layer");
+      const allLayers = (nodes: NodeList): boolean => {
+        for (let i = 0; i < nodes.length; i += 1) {
+          if (!isLayer(nodes[i]!)) return false;
+        }
+        return true;
+      };
+      const unwatchOne = (element: Element) => {
+        const stop = seen.get(element);
+        if (!stop) return;
+        seen.delete(element);
+        stop();
+      };
+      const watchOne = (element: Element) => {
+        if (seen.has(element)) return;
+        seen.set(element, observeElementResize(element, onResize));
+      };
       const watchRows = (records?: MutationRecord[]) => {
         if (!view.ResizeObserver) return;
-        if (records?.length) {
-          const isLayer = (node: Node) =>
-            node instanceof view.Element && node.classList.contains("cv-annotation-layer");
-          if (
-            records.every(
-              (record) =>
-                Array.from(record.addedNodes).every(isLayer) && Array.from(record.removedNodes).every(isLayer),
-            )
-          )
-            return;
-        }
-        // A row the page let go of is no longer watched (nor held).
-        for (const record of records ?? [])
-          for (const node of Array.from(record.removedNodes)) {
-            if (!(node instanceof view.Element)) continue;
-            for (const element of [node, ...rowsOf(node)]) {
-              const stop = seen.get(element);
-              if (!stop) continue;
-              seen.delete(element);
-              stop();
+        if (records && records.length > 0) {
+          let onlyLayers = true;
+          for (let i = 0; i < records.length; i += 1) {
+            const record = records[i]!;
+            if (!allLayers(record.addedNodes) || !allLayers(record.removedNodes)) {
+              onlyLayers = false;
+              break;
             }
           }
+          if (onlyLayers) return;
+          // A row the page let go of is no longer watched (nor held).
+          for (let i = 0; i < records.length; i += 1) {
+            const removed = records[i]!.removedNodes;
+            for (let j = 0; j < removed.length; j += 1) {
+              const node = removed[j]!;
+              if (!(node instanceof view.Element)) continue;
+              unwatchOne(node);
+              if (rows) {
+                const nested = node.querySelectorAll(rows);
+                for (let k = 0; k < nested.length; k += 1) unwatchOne(nested[k]!);
+              }
+            }
+          }
+        }
         const wasObserving = observing;
         observing = false;
         try {
-          for (const element of [root, ...rowsOf(root)]) {
-            if (seen.has(element)) continue;
-            seen.set(element, observeElementResize(element, onResize));
+          watchOne(root);
+          if (rows) {
+            const matched = root.querySelectorAll(rows);
+            for (let i = 0; i < matched.length; i += 1) watchOne(matched[i]!);
           }
         } finally {
           observing = wasObserving;
@@ -747,7 +798,8 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   // The scrollers made containing blocks (`anchorable`) are given back as the overlay goes.
   useEffect(
     () => () => {
-      for (const box of Array.from(doc.querySelectorAll(`[${ANCHOR_ATTR}]`))) box.removeAttribute(ANCHOR_ATTR);
+      const boxes = doc.querySelectorAll(`[${ANCHOR_ATTR}]`);
+      for (let i = 0; i < boxes.length; i += 1) boxes[i]!.removeAttribute(ANCHOR_ATTR);
     },
     [doc],
   );
@@ -772,7 +824,12 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   const width = view?.innerWidth ?? 0;
   const keptPlace = lastPlace !== undefined && editing !== undefined && lastPlace.id === editing.id;
   const editingPlaced = shownPlace ?? (keptPlace ? lastPlace : undefined);
-  const editingAnnotation = editing ? annotations.find((item) => item.id === editing.id) : undefined;
+  const annotationsById = new Map<string, A>();
+  for (let i = 0; i < annotations.length; i += 1) {
+    const item = annotations[i]!;
+    if (!annotationsById.has(item.id)) annotationsById.set(item.id, item);
+  }
+  const editingAnnotation = editing ? annotationsById.get(editing.id) : undefined;
 
   const add = () => {
     if (!candidate) return;
@@ -822,7 +879,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
 
   const originOf = (marker: Placed) => (marker.scroller && layers.get(marker.scroller) ? marker.origin : undefined);
   const markerButton = (marker: Placed) => {
-    const annotation = annotations.find((item) => item.id === marker.id);
+    const annotation = annotationsById.get(marker.id);
     const selected = editing?.id === marker.id || hovered === marker.id;
     const origin = originOf(marker);
     return (
@@ -849,7 +906,7 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
   };
   const previewOf = (marker: Placed) => {
     if (hovered !== marker.id || hovered === editing?.id) return null;
-    const comment = annotations.find((item) => item.id === hovered)?.annotation;
+    const comment = annotationsById.get(hovered)?.annotation;
     if (!comment) return null;
     return (
       <CommentPreview
@@ -861,22 +918,35 @@ export function AnnotationOverlay<A extends OverlayAnnotation, C extends Overlay
       />
     );
   };
-  const fixed = placed.filter((marker) => !(marker.scroller && layers.get(marker.scroller)));
-  const anchored = Array.from(layers, ([scroller, layer]) =>
-    createPortal(
-      placed
-        .filter((marker) => marker.scroller === scroller)
-        .flatMap((marker) => [markerButton(marker), previewOf(marker)]),
-      layer,
-    ),
-  );
+  const fixedNodes: ReactNode[] = [];
+  const anchoredByScroller = layers.size > 0 ? new Map<Element, ReactNode[]>() : undefined;
+  for (let i = 0; i < placed.length; i += 1) {
+    const marker = placed[i]!;
+    const scroller = marker.scroller;
+    let target = fixedNodes;
+    if (scroller && anchoredByScroller && layers.has(scroller)) {
+      let list = anchoredByScroller.get(scroller);
+      if (!list) {
+        list = [];
+        anchoredByScroller.set(scroller, list);
+      }
+      target = list;
+    }
+    target.push(markerButton(marker));
+    const preview = previewOf(marker);
+    if (preview) target.push(preview);
+  }
+  const anchored: ReactNode[] = [];
+  if (anchoredByScroller) {
+    for (const [scroller, layer] of layers) {
+      anchored.push(createPortal(anchoredByScroller.get(scroller) ?? null, layer));
+    }
+  }
 
   return createPortal(
     <div className="cv-annotation-layer">
       {anchored}
-      <div className="cv-annotation-markers">
-        {fixed.flatMap((marker) => [markerButton(marker), previewOf(marker)])}
-      </div>
+      <div className="cv-annotation-markers">{fixedNodes}</div>
       {editing && editingAnnotation && editingPlaced
         ? (() => {
             const editor = (
@@ -991,8 +1061,18 @@ function AnnotationEditor<A extends OverlayAnnotation, C extends OverlayCandidat
   useEffect(() => {
     const node = frame.current;
     if (!node || !attaches) return;
-    const hasFiles = (event: DragEvent) =>
-      Array.from(event.dataTransfer?.types ?? []).includes("Files") || (event.dataTransfer?.files?.length ?? 0) > 0;
+    const hasFiles = (event: DragEvent) => {
+      const transfer = event.dataTransfer;
+      if (!transfer) return false;
+      if (transfer.files && transfer.files.length > 0) return true;
+      const types = transfer.types;
+      if (types) {
+        for (let i = 0; i < types.length; i += 1) {
+          if (types[i] === "Files") return true;
+        }
+      }
+      return false;
+    };
     const own = (event: DragEvent) => {
       if (!hasFiles(event)) return;
       event.preventDefault();
@@ -1451,33 +1531,48 @@ const AttachmentRow = memo(function AttachmentRow({
 
 const PASTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const MIN_PASTED_IMAGE_BYTES = 256;
+const IMG_TAG_TEST_RE = /<img[\s>]/i;
+const IMG_TAG_GLOBAL_RE = /<img\b[^<>]*>/gi;
+const IMG_SRC_RE = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i;
+const DATA_IMAGE_URI_RE = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,([a-z0-9+/=\s]+)$/i;
+const STRIP_WS_RE = /\s+/g;
 
 function extractTransferFiles(transfer: DataTransfer | null | undefined): File[] {
   if (!transfer) return [];
-  const direct = Array.from(transfer.files ?? []);
-  if (direct.length) return direct;
-  return Array.from(transfer.items ?? []).flatMap((item) => {
-    if (item.kind !== "file" || typeof item.getAsFile !== "function") return [];
+  const rawFiles = transfer.files;
+  if (rawFiles && rawFiles.length > 0) {
+    const direct: File[] = [];
+    for (let i = 0; i < rawFiles.length; i += 1) direct.push(rawFiles[i]!);
+    return direct;
+  }
+  const items = transfer.items;
+  if (!items || items.length === 0) return [];
+  const out: File[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (item.kind !== "file" || typeof item.getAsFile !== "function") continue;
     const file = item.getAsFile();
-    return file ? [file] : [];
-  });
+    if (file) out.push(file);
+  }
+  return out;
 }
 
 function extractPastedHtmlImages(html: string): File[] {
-  if (!html || !/<img[\s>]/i.test(html)) return [];
+  if (!html || !IMG_TAG_TEST_RE.test(html)) return [];
   const files: File[] = [];
-  for (const tag of html.match(/<img\b[^<>]*>/gi) ?? []) {
-    const source = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
-    const uri = /^data:(image\/[a-z0-9.+-]+)(?:;[^,;]+)*;base64,([a-z0-9+/=\s]+)$/i.exec(
-      (source?.[1] ?? source?.[2] ?? source?.[3] ?? "").trim(),
-    );
+  const tags = html.match(IMG_TAG_GLOBAL_RE);
+  if (!tags) return files;
+  for (let i = 0; i < tags.length; i += 1) {
+    const source = IMG_SRC_RE.exec(tags[i]!);
+    const uri = DATA_IMAGE_URI_RE.exec((source?.[1] ?? source?.[2] ?? source?.[3] ?? "").trim());
     if (!uri) continue;
     const mimeType = uri[1]!.toLowerCase();
     if (!PASTED_IMAGE_TYPES.has(mimeType)) continue;
     try {
-      const binary = atob(uri[2]!.replace(/\s+/g, ""));
+      const binary = atob(uri[2]!.replace(STRIP_WS_RE, ""));
       if (binary.length < MIN_PASTED_IMAGE_BYTES) continue;
-      const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+      const bytes = new Uint8Array(binary.length);
+      for (let b = 0; b < binary.length; b += 1) bytes[b] = binary.charCodeAt(b);
       files.push(
         new File([bytes], `image.${mimeType === "image/jpeg" ? "jpg" : mimeType.slice(6)}`, { type: mimeType }),
       );
