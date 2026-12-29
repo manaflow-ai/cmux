@@ -1,3 +1,4 @@
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { LayeredMap } from "../conversation/layeredMap";
 import { skippedRow } from "../conversation/offscreenRows";
 import { shelvedRow } from "../conversation/shelvedRows";
@@ -57,6 +58,7 @@ export type QueueDrawn = (
 export const noQueue = () => {};
 
 export function drawnHeightOf(node: HTMLElement): number | undefined {
+  if (isPageHidden(node.ownerDocument)) return undefined;
   // A row whose contents the page skips (mounted away from the view, conversation/offscreenRows.ts)
   // is as high as it was placed: that is no drawn height, and it must not overwrite the estimate.
   if (skippedRow(node)) return undefined;
@@ -74,7 +76,7 @@ export function drawnHeightFromEntry(
   entry: Pick<ResizeObserverEntry, "target"> & { borderBoxSize?: ResizeObserverEntry["borderBoxSize"] },
 ): number | undefined {
   const node = entry.target as HTMLElement;
-  if (skippedRow(node) || shelvedRow(node)) return undefined;
+  if (isPageHidden(node.ownerDocument) || skippedRow(node) || shelvedRow(node)) return undefined;
   const raw = entry.borderBoxSize;
   const box = Array.isArray(raw) ? raw[0] : (raw as ResizeObserverSize | undefined);
   if (box && typeof box.blockSize === "number" && Number.isFinite(box.blockSize)) {
