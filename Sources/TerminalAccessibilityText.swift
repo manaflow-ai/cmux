@@ -65,26 +65,13 @@ final class TerminalAccessibilityText {
     final class Insertion {
         private let requested: Delivery
         private let expected: Delivery
-        private let startedAt: TimeInterval
         private var deliveredBytes = 0
         private var contents = SHA256()
         private(set) var delivery: Delivery?
 
-        fileprivate init(
-            _ text: String,
-            normalized: String,
-            on surface: TerminalClipboardRequestSurfaceIdentity,
-            now: TimeInterval
-        ) {
-            startedAt = now
+        fileprivate init(_ text: String, normalized: String, on surface: TerminalClipboardRequestSurfaceIdentity) {
             requested = Delivery(text, on: surface)
             expected = text.utf8.elementsEqual(normalized.utf8) ? requested : Delivery(normalized, on: surface)
-        }
-
-        // Bound stale evidence from the original write. A late first read or
-        // repeated reads cannot make an old write eligible for another paste.
-        fileprivate func isFresh(at now: TimeInterval) -> Bool {
-            (0..<TerminalAccessibilityText.snapshotLifetime).contains(now - startedAt)
         }
 
         func accept(_ text: String) {
@@ -100,7 +87,7 @@ final class TerminalAccessibilityText {
     private enum Pending {
         case writing(Insertion)
         case awaitingReadback(Insertion, baseline: String)
-        case unchanged(Insertion, baseline: String)
+        case unchanged(Insertion)
     }
     private var pending: Pending?
 
@@ -123,17 +110,20 @@ final class TerminalAccessibilityText {
         if let snapshot, now - snapshotCapturedAt < Self.snapshotLifetime {
             value = snapshot
         } else {
-            value = read() ?? ""
+            let screen = read()
+            value = screen ?? ""
             snapshot = value
             snapshotCapturedAt = now
-        }
-        // Clients verify through AXValue or AXNumberOfCharacters and
-        // AXStringForRange. All three read this same screen snapshot.
-        switch pending {
-        case let .awaitingReadback(write, baseline), let .unchanged(write, baseline):
-            pending = write.isFresh(at: now) && value == baseline ? .unchanged(write, baseline: baseline) : nil
-        default:
-            break
+            // AXValue, AXNumberOfCharacters and AXStringForRange can all use
+            // the same observation. Only the first snapshot verifies a write.
+            switch pending {
+            case let .awaitingReadback(write, baseline):
+                pending = screen == baseline ? .unchanged(write) : nil
+            case .unchanged:
+                pending = nil
+            default:
+                break
+            }
         }
         recordVendedValue(value, at: now)
         return value
@@ -149,13 +139,12 @@ final class TerminalAccessibilityText {
         normalized: String? = nil,
         on surface: TerminalClipboardRequestSurfaceIdentity?,
         for element: NSView,
-        now: TimeInterval = ProcessInfo.processInfo.systemUptime,
         send: (Insertion?) -> Void,
         onComplete: (() -> Void)? = nil
     ) {
         let baseline = snapshot
         let write = baseline == nil ? nil : surface.map {
-            Insertion(text, normalized: normalized ?? text, on: $0, now: now)
+            Insertion(text, normalized: normalized ?? text, on: $0)
         }
         pending = write.map(Pending.writing)
         send(write)
@@ -185,15 +174,10 @@ final class TerminalAccessibilityText {
         return try perform()
     }
 
-    /// The first paste spends the readback, before deferral. Only a fresh
-    /// snapshot can identify a retry. Neither rendering nor notification
-    /// delivery says when the client decided to paste.
-    func takePasteRetry(
-        for event: NSEvent?,
-        now: TimeInterval = ProcessInfo.processInfo.systemUptime
-    ) -> Insertion? {
+    /// The first paste spends the readback before deferral.
+    func takePasteRetry(for event: NSEvent?) -> Insertion? {
         defer { cancelPasteRetry() }
-        guard case let .unchanged(write, _) = pending, write.isFresh(at: now) else { return nil }
+        guard case let .unchanged(write) = pending else { return nil }
         let key: NSEvent?
         if case .keyEquivalent(let equivalent) = dispatch { key = equivalent } else { key = event }
         guard let key, key.type == .keyDown, !key.isARepeat,
@@ -239,6 +223,9 @@ final class TerminalAccessibilityText {
         guard valueChangedTimer != nil else { return false }
         let current = read() ?? ""
         guard let baseline = valueChangedBaseline, current != baseline else { return false }
+        // A client that already saw the old screen may have posted its paste.
+        // A first read after the screen changed belongs to a new observation.
+        if case .awaitingReadback = pending { pending = nil }
         valueChangedTimer?.invalidate()
         valueChangedTimer = nil
         finishValueChangedNotification()
