@@ -90,17 +90,30 @@ export const NEW_TAB_SCREEN_PARTS = [
 /// to the other scores as what the person sees: a row is its kind and text, counted from the
 /// transcript's end among rows that read the same. The copy leaves out-of-view rows out and the live
 /// page renders more above, so counting from the end keeps the names on screen the same in both.
-function rowNames(rows: Element[]): string[] {
+const WHITESPACE_RE = /\s+/g;
+
+function rowKind(row: Element): string {
+  const classes = row.classList;
+  for (let i = 0; i < ROW_KINDS.length; i += 1) {
+    const name = ROW_KINDS[i]!;
+    if (classes.contains(name)) return name;
+  }
+  return "row";
+}
+
+function rowNames(rows: ArrayLike<Element>, from = 0): string[] {
+  const count = rows.length - from;
+  if (count <= 0) return [];
   const seen = new Map<string, number>();
-  const named = Array.from<string>({ length: rows.length });
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
+  const named: string[] = [];
+  for (let index = rows.length - 1; index >= from; index -= 1) {
     const row = rows[index]!;
-    const kind = ROW_KINDS.find((name) => row.classList.contains(name)) ?? "row";
-    const text = (row.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 48);
+    const kind = rowKind(row);
+    const text = (row.textContent ?? "").replace(WHITESPACE_RE, " ").trim().slice(0, 48);
     const key = `${kind}:${text}`;
-    const count = (seen.get(key) ?? 0) + 1;
-    seen.set(key, count);
-    named[index] = count > 1 ? `row#${key}~${count}` : `row#${key}`;
+    const next = (seen.get(key) ?? 0) + 1;
+    seen.set(key, next);
+    named[index - from] = next > 1 ? `row#${key}~${next}` : `row#${key}`;
   }
   return named;
 }
@@ -140,29 +153,38 @@ function read(start: number): Frame {
   add("composer", scope.querySelector(".acpmux-composer"));
   for (const chip of scope.querySelectorAll<HTMLElement>("button[data-menu]")) add(`chip:${chip.dataset.menu}`, chip);
   add("header", scope.querySelector("header, [role=banner]"));
-  const rows = [...scope.querySelectorAll(ROWS)];
-  const named = rowNames(rows);
+  const rows = scope.querySelectorAll(ROWS);
   // The newest rows are the ones on screen when a chat opens at its latest message.
   const from = Math.max(0, rows.length - MAX_ROWS);
-  for (let index = from; index < rows.length; index += 1) add(named[index]!, rows[index]);
+  const named = rowNames(rows, from);
+  for (let index = from; index < rows.length; index += 1) add(named[index - from]!, rows[index]);
   const list = scroller(scope);
-  const tail = rows.slice(-3).map((row, index) => {
-    const box = boxOf(row);
-    return `${named[rows.length - Math.min(3, rows.length) + index]!.slice(0, 40)} h${box ? box.h : 0}`;
-  });
+  const tail: string[] = [];
+  const tailStart = Math.max(from, rows.length - 3);
+  for (let index = tailStart; index < rows.length; index += 1) {
+    const name = named[index - from]!;
+    const box = boxes.get(name);
+    tail.push(`${name.slice(0, 40)} h${box ? box.h : 0}`);
+  }
   const newTab = document.querySelector(".acpmux-newtab");
   add("newtab", newTab);
-  for (const part of NEW_TAB_PARTS) {
-    const nodes = newTab ? [...newTab.querySelectorAll(`.acpmux-${part}`)] : [];
-    for (const [index, node] of nodes.entries()) add(index ? `${part}:${index}` : part, node);
+  if (newTab) {
+    for (let i = 0; i < NEW_TAB_PARTS.length; i += 1) {
+      const part = NEW_TAB_PARTS[i]!;
+      const nodes = newTab.querySelectorAll(`.acpmux-${part}`);
+      for (let index = 0; index < nodes.length; index += 1) add(index ? `${part}:${index}` : part, nodes[index]);
+    }
   }
   const screen = document.querySelector(".nt-screen");
   add("nt-screen", screen);
-  if (screen)
-    for (const part of NEW_TAB_SCREEN_PARTS) {
-      const nodes = [...(part === "nt-rows" ? document : screen).querySelectorAll(`.${part}`)].slice(0, MAX_ROWS);
-      for (const [index, node] of nodes.entries()) add(index ? `${part}:${index}` : part, node);
+  if (screen) {
+    for (let i = 0; i < NEW_TAB_SCREEN_PARTS.length; i += 1) {
+      const part = NEW_TAB_SCREEN_PARTS[i]!;
+      const nodes = (part === "nt-rows" ? document : screen).querySelectorAll(`.${part}`);
+      const limit = Math.min(nodes.length, MAX_ROWS);
+      for (let index = 0; index < limit; index += 1) add(index ? `${part}:${index}` : part, nodes[index]);
     }
+  }
   return {
     at: performance.now() - start,
     boxes,
@@ -176,21 +198,47 @@ function read(start: number): Frame {
 }
 
 /// A snapshot of the scroller's parts now, read when the report asks (the frame's own boxes are read at once).
+function firstToken(value: string): string {
+  const space = value.indexOf(" ");
+  return space < 0 ? value : value.slice(0, space);
+}
+
 function partsOf(list: Element | undefined, scope: ParentNode): () => Record<string, unknown> {
-  const children = list
-    ? [...list.children].slice(0, 6).map((child) => {
-        const style = getComputedStyle(child);
-        return `${(child.className || child.tagName).toString().split(" ")[0]} h${Math.round(child.getBoundingClientRect().height)} t${style.translate} p${style.paddingBottom}`;
-      })
-    : [];
+  const children: string[] = [];
+  if (list) {
+    const count = Math.min(list.children.length, 6);
+    for (let i = 0; i < count; i += 1) {
+      const child = list.children[i]!;
+      const style = getComputedStyle(child);
+      const token = firstToken((child.className || child.tagName).toString());
+      children.push(
+        `${token} h${Math.round(child.getBoundingClientRect().height)} t${style.translate} p${style.paddingBottom}`,
+      );
+    }
+  }
   const dock = scope.querySelector(".acpmux-composer")?.parentElement;
   const dockBox = dock && boxOf(dock);
   const view = list && boxOf(list);
   return () => ({ children, dock: dockBox, view });
 }
 
+function hasRowBox(boxes: ReadonlyMap<string, Box>): boolean {
+  for (const name of boxes.keys()) {
+    if (name.startsWith("row#")) return true;
+  }
+  return false;
+}
+
+function countRowBoxes(boxes: ReadonlyMap<string, Box>): number {
+  let count = 0;
+  for (const name of boxes.keys()) {
+    if (name.startsWith("row#")) count += 1;
+  }
+  return count;
+}
+
 const shown = (frame: Frame) =>
-  (frame.boxes.has("composer") && ([...frame.boxes.keys()].some((name) => name.startsWith("row#")) || frame.empty)) ||
+  (frame.boxes.has("composer") && (frame.empty || hasRowBox(frame.boxes))) ||
   (frame.boxes.has("newtab-box") && frame.boxes.has("newtab-field")) ||
   (frame.boxes.has("nt-box") && frame.boxes.has("nt-field"));
 const emptyChat = (scope: ParentNode) =>
@@ -236,7 +284,21 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
   const appeared: Record<string, unknown>[] = [];
   const seen = new Set(base.boxes.keys());
   const moved = new Set<string>();
-  for (const frame of frames.slice(first + 1)) {
+  // A scroll offset compares within one document only: the copy's scroller and the live page's are two
+  // elements, and their rows' boxes already score the swap.
+  const scrollJumps: { at_ms: number; scroll_top: number }[] = [];
+  // What the transcript's end was when its height changed: a row that came or grew late shows here.
+  const grew: {
+    at_ms: number;
+    scroll_height: number;
+    scroll_top: number;
+    tail: string[];
+    parts: Record<string, unknown>;
+  }[] = [];
+  let swappedFrame: Frame | undefined;
+  let before = base;
+  for (let i = first + 1; i < frames.length; i += 1) {
+    const frame = frames[i]!;
     for (const [name, box] of frame.boxes) {
       const was = base.boxes.get(name);
       if (!was) {
@@ -257,31 +319,24 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
         shifts.push({ element: name, at_ms: Math.round(frame.at), from: was, to: box });
       }
     }
+    if (before.copy === frame.copy) {
+      if (Math.abs(frame.scrollTop - before.scrollTop) > tolerance) {
+        scrollJumps.push({ at_ms: Math.round(frame.at), scroll_top: frame.scrollTop });
+      }
+      if (grew.length < 8 && Math.abs(frame.scrollHeight - before.scrollHeight) > tolerance) {
+        grew.push({
+          at_ms: Math.round(frame.at),
+          scroll_height: frame.scrollHeight,
+          scroll_top: frame.scrollTop,
+          tail: frame.tail,
+          parts: frame.parts(),
+        });
+      }
+    } else if (!swappedFrame && before.copy && !frame.copy) {
+      swappedFrame = frame;
+    }
+    before = frame;
   }
-  // A scroll offset compares within one document only: the copy's scroller and the live page's are two
-  // elements, and their rows' boxes already score the swap.
-  const later = frames.slice(first + 1);
-  const scrollJumps = later
-    .filter((frame, index) => {
-      const before = index ? later[index - 1]! : base;
-      return before.copy === frame.copy && Math.abs(frame.scrollTop - before.scrollTop) > tolerance;
-    })
-    .map((frame) => ({ at_ms: Math.round(frame.at), scroll_top: frame.scrollTop }));
-  // What the transcript's end was when its height changed: a row that came or grew late shows here.
-  const grew = later
-    .filter((frame, index) => {
-      const before = index ? later[index - 1]! : base;
-      return before.copy === frame.copy && Math.abs(frame.scrollHeight - before.scrollHeight) > tolerance;
-    })
-    .slice(0, 8)
-    .map((frame) => ({
-      at_ms: Math.round(frame.at),
-      scroll_height: frame.scrollHeight,
-      scroll_top: frame.scrollTop,
-      tail: frame.tail,
-      parts: frame.parts(),
-    }));
-  const swappedAt = later.find((frame, index) => (index ? later[index - 1]! : base).copy && !frame.copy)?.at;
   return {
     frames: frames.length,
     started_wall_ms: startedWallMs,
@@ -290,7 +345,7 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     ...root,
     // The transcript rows the first paint drew: 0 when it was the empty chat (or a page still loading its
     // transcript, which reads the same), so a caller that opened a chat with messages can tell them apart.
-    first_rows: [...base.boxes.keys()].filter((name) => name.startsWith("row#")).length,
+    first_rows: countRowBoxes(base.boxes),
     elements: base.boxes.size,
     // A New Tab page's first paint: each part's box by name (null on a chat's page).
     new_tab: base.boxes.has("newtab-box") || base.boxes.has("nt-box") ? Object.fromEntries(base.boxes) : null,
@@ -298,12 +353,11 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     // the page's own clock (ms since the document began), or why none drew, and the page's writes.
     snapshot: chatSnapshotReport(),
     first_from_copy: base.copy,
-    swap_ms: swappedAt === undefined ? null : Math.round(swappedAt),
+    swap_ms: swappedFrame ? Math.round(swappedFrame.at) : null,
     first_parts: { scroll_top: base.scrollTop, scroll_height: base.scrollHeight, ...base.parts() },
-    swap_parts: (() => {
-      const frame = later.find((each, index) => (index ? later[index - 1]! : base).copy && !each.copy);
-      return frame ? { scroll_top: frame.scrollTop, scroll_height: frame.scrollHeight, ...frame.parts() } : null;
-    })(),
+    swap_parts: swappedFrame
+      ? { scroll_top: swappedFrame.scrollTop, scroll_height: swappedFrame.scrollHeight, ...swappedFrame.parts() }
+      : null,
     shifts,
     appeared,
     scroll_jumps: scrollJumps,
@@ -321,9 +375,20 @@ export function composerChips(): Record<string, string> {
     chips[name] = label(chip);
   }
   // The access chip (a menu, or its stand-in before the chat reports its modes) has no data-menu.
-  const access = [...document.querySelectorAll<HTMLElement>(".acpmux-access-trigger")].find((node) => boxOf(node));
-  if (access && !("Mode" in chips)) chips.Mode = label(access);
+  if (!("Mode" in chips)) {
+    const access = firstVisible(".acpmux-access-trigger");
+    if (access) chips.Mode = label(access);
+  }
   return chips;
+}
+
+function firstVisible(selector: string): HTMLElement | undefined {
+  const nodes = document.querySelectorAll<HTMLElement>(selector);
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i]!;
+    if (boxOf(node)) return node;
+  }
+  return undefined;
 }
 
 /// The composer's controls' boxes as drawn (CSS pixels, rounded to a tenth): the model chip, the access (mode)
@@ -333,7 +398,7 @@ export function composerFrames(): Record<string, { x: number; y: number; width: 
   const frames: Record<string, { x: number; y: number; width: number; height: number }> = {};
   const round = (value: number) => Math.round(value * 10) / 10;
   const add = (name: string, selector: string) => {
-    const node = [...document.querySelectorAll<HTMLElement>(selector)].find((each) => boxOf(each));
+    const node = firstVisible(selector);
     if (!node) return;
     const rect = node.getBoundingClientRect();
     frames[name] = { x: round(rect.left), y: round(rect.top), width: round(rect.width), height: round(rect.height) };
@@ -348,4 +413,4 @@ export function composerFrames(): Record<string, { x: number; y: number; width: 
 }
 
 const label = (node: HTMLElement) =>
-  (node.innerText || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  (node.innerText || node.getAttribute("aria-label") || "").replace(WHITESPACE_RE, " ").trim();
