@@ -1,12 +1,44 @@
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { useSettingsSelector } from "./context";
 import type { SettingsState } from "./store";
 
 const darkQuery = "(prefers-color-scheme: dark)";
 function subscribeScheme(onChange: () => void): () => void {
   const query = window.matchMedia?.(darkQuery);
-  query?.addEventListener("change", onChange);
-  return () => query?.removeEventListener("change", onChange);
+  if (!query) return () => {};
+  let attached = false;
+  let lastMatches = query.matches;
+  const handleChange = () => {
+    lastMatches = query.matches;
+    onChange();
+  };
+  const attach = () => {
+    if (attached) return;
+    attached = true;
+    query.addEventListener("change", handleChange);
+  };
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    query.removeEventListener("change", handleChange);
+  };
+  if (!isPageHidden()) attach();
+  const stopVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detach();
+    } else {
+      attach();
+      if (query.matches !== lastMatches) {
+        lastMatches = query.matches;
+        onChange();
+      }
+    }
+  });
+  return () => {
+    stopVisibility();
+    detach();
+  };
 }
 const readScheme = (): "dark" | "light" => (window.matchMedia?.(darkQuery).matches ? "dark" : "light");
 

@@ -46,16 +46,14 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::super::access_cli;
-use super::super::sync_cli::{self, Back, SeedBase, SeedPulled, fetch::Shape};
-use super::pull::{keep, partial_reason};
 use cmux_cloud_start_core::moves::promote::{self as rule, Candidate, FROM_CLOUD, PARTIAL_FILE};
+use cmux_tui_link_sync::secrets as access_cli;
+use cmux_tui_link_sync::seed_cli::{is_promoted_record, keep_record as keep, partial_reason};
+use cmux_tui_link_sync::sync_cli::{self, Back, SeedBase, SeedPulled, fetch::Shape};
 use std::path::PathBuf;
 
-use super::record;
-
 /// The CLI's fetch (module docs): its line and exit code.
-pub(super) fn run(
+pub(crate) fn run(
     socket: &Path,
     local: &Path,
     remote: &str,
@@ -214,8 +212,7 @@ fn mark_partial(socket: &Path, local: &Path, remote: &str) -> Option<String> {
 fn keep_sources_alive(local: &Path, remote: &str, reason: &str) {
     let now = sync_cli::now_secs();
     for source in sources(local) {
-        let Some(kept) = record::load(&source, remote).ok().flatten() else { continue };
-        let promoted = kept.promoted.is_some();
+        let Some(promoted) = is_promoted_record(&source, remote) else { continue };
         let candidate = rule::candidate(true, source.exists(), Some(reason)) == Candidate::Yes;
         if promoted || candidate || source == local {
             let _ = sync_cli::keep_root_alive(&source, remote, now);

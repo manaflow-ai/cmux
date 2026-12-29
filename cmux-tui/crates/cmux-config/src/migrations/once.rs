@@ -117,9 +117,12 @@ fn edits_for(file: &Value, entry: &crate::schema::Retired) -> Vec<Edit> {
             if let Some(value) = replaced_value(&new_path, file) {
                 // JSONC set would replace a non-object ancestor. Leave the old setting
                 // and the conflicting user value intact.
-                if (1..new_path.len())
-                    .any(|n| value_at(file, &new_path[..n]).is_some_and(|value| !value.is_object()))
-                {
+                if (1..new_path.len()).any(|n| {
+                    new_path
+                        .get(..n)
+                        .and_then(|prefix| value_at(file, prefix))
+                        .is_some_and(|value| !value.is_object())
+                }) {
                     return edits;
                 }
                 edits.push(Edit {
