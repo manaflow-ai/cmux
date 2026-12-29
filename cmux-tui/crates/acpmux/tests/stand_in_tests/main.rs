@@ -46,6 +46,8 @@ mod conn_auth;
 mod created_by;
 mod cross_host_send_cli;
 mod cwd_pin;
+#[cfg(unix)]
+mod daemon_lifecycle;
 mod daemon_log_blocked;
 mod daemon_open_file_limit;
 mod daemon_page_memory;

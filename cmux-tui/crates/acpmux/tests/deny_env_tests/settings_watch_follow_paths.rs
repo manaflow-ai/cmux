@@ -10,14 +10,6 @@
 //! Its own test binary: it sets CMUX_NEXT_CONFIG_FILE, which the watcher reads, and counts the
 //! inotify watches of the descriptors its hub opened. The tests take turns (`TURN`).
 
-// Unix only until the Windows port runs the daemon (cmux::local_socket).
-#![cfg(unix)]
-
-#[path = "support/daemon_env.rs"]
-mod daemon_env;
-// This process starts no agent.
-const HERMETIC: daemon_env::Process = daemon_env::Process::deny();
-
 use acpmux::config::{Config, ProfileSources, StoreMode};
 use acpmux::hub::Hub;
 use acpmux::rpc::{Message, method};
@@ -27,9 +19,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
-
-/// One test at a time: each sets the settings path and counts the descriptors its hub opened.
-static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn scratch(name: &str) -> PathBuf {
     let root =
@@ -92,8 +81,7 @@ async fn watching(
     root: &Path,
     settings: &Path,
 ) -> (Arc<Hub>, mpsc::Sender<String>, mpsc::Receiver<String>, Vec<String>) {
-    // SAFETY: set while this test holds its turn, before its hub starts.
-    unsafe { std::env::set_var("CMUX_NEXT_CONFIG_FILE", settings) };
+    crate::env_guard::set("CMUX_NEXT_CONFIG_FILE", settings);
     std::fs::write(root.join("home").join("config.json"), "{}").unwrap();
     let mut cfg =
         Config::load_from_with(&root.join("home").join("config.json"), &ProfileSources::none())
@@ -124,7 +112,7 @@ async fn watching(
 /// before, not one more for each folder that ever stood in or moved away.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_settings_folder_moved_away_and_made_again_leaves_no_watch_behind() {
-    let _turn = TURN.lock().await;
+    let _env = crate::env_guard::lock().await;
     let root = scratch("unwatch");
     let folder = root.join("settings").join("cmux");
     let settings = folder.join("cmux-next.json");
@@ -159,7 +147,7 @@ async fn a_settings_folder_moved_away_and_made_again_leaves_no_watch_behind() {
 /// watchers: the watch follows the link's target through its nearest existing folder.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_settings_file_behind_a_link_to_a_folder_made_later_reaches_watchers() {
-    let _turn = TURN.lock().await;
+    let _env = crate::env_guard::lock().await;
     let root = scratch("link");
     let folder = root.join("settings").join("cmux");
     let target = root.join("dots").join("cmux");
