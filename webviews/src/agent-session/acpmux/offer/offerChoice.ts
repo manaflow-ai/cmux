@@ -59,63 +59,114 @@ export function useOfferDefaults(): OfferDefaults | undefined {
   return useContext(OfferDefaultsContext);
 }
 
+function isNonDefaultModelString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !(value.length === 7 && value.toLowerCase() === "default");
+}
+
 /// The active model id of `summary` (e.g. `gemini-4-neon`), resolved past literal `"default"`.
 export function activeOfferModel(
   summary: Pick<NonNullable<Summary>, "model" | "confirmedModel" | "configOptions"> | undefined,
 ): string | undefined {
   const resolved = resolvedModel(summary);
   if (resolved) return resolved;
-  if (typeof summary?.model === "string" && summary.model && summary.model.toLowerCase() !== "default") {
-    return summary.model;
+  if (!summary) return undefined;
+  if (isNonDefaultModelString(summary.model)) return summary.model;
+  const configOptions = summary.configOptions;
+  if (!configOptions) return undefined;
+  for (let i = 0; i < configOptions.length; i += 1) {
+    const candidate = configOptions[i]!;
+    if (candidate.category === "model" || candidate.id === "model") {
+      const current = candidate.currentValue;
+      return isNonDefaultModelString(current) ? current : undefined;
+    }
   }
-  const option = summary?.configOptions?.find(
-    (candidate) => candidate.category === "model" || candidate.id === "model",
-  );
-  const current = option?.currentValue;
-  return typeof current === "string" && current && current.toLowerCase() !== "default" ? current : undefined;
+  return undefined;
 }
 
 /// The defaults of the chat `summary` describes.
 export function offerDefaults(summary: Summary | undefined, catalog: Catalog): OfferDefaults {
-  const effort = summary?.configOptions?.find(isEffortOption);
+  let effort: NonNullable<NonNullable<Summary>["configOptions"]>[number] | undefined;
+  const configOptions = summary?.configOptions;
+  if (configOptions) {
+    for (let i = 0; i < configOptions.length; i += 1) {
+      const candidate = configOptions[i]!;
+      if (isEffortOption(candidate)) {
+        effort = candidate;
+        break;
+      }
+    }
+  }
   const model = activeOfferModel(summary);
-  const unavailable = new Set(
-    (catalog.find((harness) => harness.id === summary?.harness)?.models ?? [])
-      .filter((entry) => entry.unavailable)
-      .map((entry) => entry.id),
-  );
-  const harnesses: OfferHarness[] = catalog
-    .filter((entry) => entry.pickable !== false || entry.id === summary?.harness)
-    .map((entry) => ({
-      value: entry.id,
-      name: entry.name || entry.id,
-      ...(entry.unavailable ? { disabled: true } : {}),
-      models: entry.models.map((item) => ({
-        value: item.id,
-        name: modelLabel(item),
-        ...(item.unavailable ? { disabled: true } : {}),
-      })),
-    }));
-  return {
-    ...(summary?.hostKind === "cloud" || summary?.peer
-      ? { machine: summary.machine ?? summary.peer ?? summary.host }
-      : {}),
-    ...(summary?.harness ? { harness: summary.harness } : {}),
-    ...(model ? { model } : {}),
-    ...(harnesses.length > 0 ? { harnesses } : {}),
-    models: sessionModels(catalog, summary).map((item) => ({
-      value: item.id,
-      name: item.name,
-      ...(unavailable.has(item.id) ? { disabled: true } : {}),
-    })),
-    ...(effort && {
-      effort: {
-        configId: effort.id,
-        options: effort.options.map((option) => ({ value: option.value, name: option.name || option.value })),
-      },
-    }),
-    modes: (summary?.modes?.availableModes ?? []).map((mode) => ({ value: mode.id, name: mode.name || mode.id })),
-  };
+  const summaryHarness = summary?.harness;
+  let unavailable: Set<string> | undefined;
+  const harnesses: OfferHarness[] = [];
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]!;
+    const isSummaryHarness = entry.id === summaryHarness;
+    if (isSummaryHarness) {
+      const entryModels = entry.models;
+      for (let j = 0; j < entryModels.length; j += 1) {
+        const m = entryModels[j]!;
+        if (m.unavailable) {
+          unavailable ??= new Set();
+          unavailable.add(m.id);
+        }
+      }
+    }
+    if (entry.pickable !== false || isSummaryHarness) {
+      const entryModels = entry.models;
+      const mappedModels: Choice[] = [];
+      for (let j = 0; j < entryModels.length; j += 1) {
+        const item = entryModels[j]!;
+        const choice: Choice = { value: item.id, name: modelLabel(item) };
+        if (item.unavailable) choice.disabled = true;
+        mappedModels.push(choice);
+      }
+      const harness: OfferHarness = {
+        value: entry.id,
+        name: entry.name || entry.id,
+        models: mappedModels,
+      };
+      if (entry.unavailable) harness.disabled = true;
+      harnesses.push(harness);
+    }
+  }
+
+  const rawModels = sessionModels(catalog, summary);
+  const models: Choice[] = [];
+  for (let i = 0; i < rawModels.length; i += 1) {
+    const item = rawModels[i]!;
+    const choice: Choice = { value: item.id, name: item.name };
+    if (unavailable !== undefined && unavailable.has(item.id)) choice.disabled = true;
+    models.push(choice);
+  }
+
+  const availableModes = summary?.modes?.availableModes;
+  const modes: Choice[] = [];
+  if (availableModes) {
+    for (let i = 0; i < availableModes.length; i += 1) {
+      const mode = availableModes[i]!;
+      modes.push({ value: mode.id, name: mode.name || mode.id });
+    }
+  }
+
+  const out: OfferDefaults = { models, modes };
+  if (summary?.hostKind === "cloud" || summary?.peer) {
+    out.machine = summary.machine ?? summary.peer ?? summary.host;
+  }
+  if (summaryHarness) out.harness = summaryHarness;
+  if (model) out.model = model;
+  if (harnesses.length > 0) out.harnesses = harnesses;
+  if (effort) {
+    const rawOpts = effort.options;
+    const options: Choice[] = [];
+    for (let i = 0; i < rawOpts.length; i += 1) {
+      const option = rawOpts[i]!;
+      options.push({ value: option.value, name: option.name || option.value });
+    }
+    out.effort = { configId: effort.id, options };
+  }
+  return out;
 }
 
 /// Whether this chat's model, effort and mode lists apply to `offer`: it runs on this chat's agent.
@@ -134,11 +185,10 @@ export function initialChoice(offer: AcpmuxSessionOffer, defaults?: OfferDefault
   const harness = offer.harness ?? defaults?.harness;
   const sameAsChat = !harness || harness === defaults?.harness;
   const model = offer.model ?? (sameAsChat ? defaults?.model : undefined);
-  return {
-    worktree: offer.worktree,
-    ...(harness ? { harness } : {}),
-    ...(model ? { model } : {}),
-  };
+  const out: OfferChoice = { worktree: offer.worktree };
+  if (harness) out.harness = harness;
+  if (model) out.model = model;
+  return out;
 }
 
 /// A pick from Options (Agent, Model, Effort, Permissions).
@@ -156,8 +206,8 @@ export function withPick(
   if (pick.harness && pick.harness !== currentHarness) {
     return { worktree: choice.worktree, harness: pick.harness };
   }
-  const harness = choice.harness ?? offer.harness ?? defaults.harness;
-  return { ...choice, ...(harness ? { harness } : {}), ...pick };
+  const harness = currentHarness;
+  return harness ? { ...choice, harness, ...pick } : { ...choice, ...pick };
 }
 
 /// Resolves the final harness and model for `startOffer`: explicit Options picks win, else the
@@ -175,10 +225,10 @@ export function resolveOfferStart(
     ? undefined
     : (offer.model ?? (sameAsSuggesting ? activeOfferModel(suggesting) : undefined));
   const model = picks.model ?? inheritedModel;
-  return {
-    ...(harness ? { harness } : {}),
-    ...(model ? { model } : {}),
-  };
+  const out: { harness?: string; model?: string } = {};
+  if (harness) out.harness = harness;
+  if (model) out.model = model;
+  return out;
 }
 
 /// A grant's gesture intent (`transport.gesture`): its ticket redeems only that exact pick.
@@ -196,7 +246,10 @@ export function pickIntent(pick: { mode: string } | { effort: { configId: string
 
 /// The last part of a folder path (`/Users/you/Projects` is `Projects`), and the folder holding it.
 export function folderParts(cwd: string): { name: string; parent: string } {
-  const trimmed = cwd.replace(/\/+$/, "") || "/";
+  let end = cwd.length;
+  while (end > 0 && cwd.charCodeAt(end - 1) === 47) end -= 1;
+  if (end === 0) return { name: "/", parent: "" };
+  const trimmed = end === cwd.length ? cwd : cwd.slice(0, end);
   const at = trimmed.lastIndexOf("/");
   if (at <= 0) return { name: trimmed, parent: at === 0 && trimmed !== "/" ? "/" : "" };
   return { name: trimmed.slice(at + 1), parent: trimmed.slice(0, at) };
@@ -208,18 +261,25 @@ export type OfferPicks = Omit<OfferChoice, "worktree"> & { modeTicket?: string; 
 
 /// `chat.offer.start`'s picks, read from its params: only well-formed values.
 export function offerPicks(params: Record<string, unknown>): OfferPicks {
-  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-  const pick =
-    params.effort && typeof params.effort === "object" ? (params.effort as Record<string, unknown>) : undefined;
-  const [configId, value] = [text(pick?.configId), text(pick?.value)];
-  const field = (key: "harness" | "model" | "mode" | "modeTicket" | "effortTicket") =>
-    text(params[key]) ? { [key]: text(params[key]) } : {};
-  return {
-    ...field("harness"),
-    ...field("model"),
-    ...(configId && value ? { effort: { configId, value } } : {}),
-    ...field("mode"),
-    ...field("modeTicket"),
-    ...field("effortTicket"),
-  };
+  const out: OfferPicks = {};
+  const harness = params.harness;
+  if (typeof harness === "string" && harness.length > 0) out.harness = harness;
+  const model = params.model;
+  if (typeof model === "string" && model.length > 0) out.model = model;
+  const effort = params.effort;
+  if (effort && typeof effort === "object") {
+    const pick = effort as Record<string, unknown>;
+    const configId = pick.configId;
+    const value = pick.value;
+    if (typeof configId === "string" && configId.length > 0 && typeof value === "string" && value.length > 0) {
+      out.effort = { configId, value };
+    }
+  }
+  const mode = params.mode;
+  if (typeof mode === "string" && mode.length > 0) out.mode = mode;
+  const modeTicket = params.modeTicket;
+  if (typeof modeTicket === "string" && modeTicket.length > 0) out.modeTicket = modeTicket;
+  const effortTicket = params.effortTicket;
+  if (typeof effortTicket === "string" && effortTicket.length > 0) out.effortTicket = effortTicket;
+  return out;
 }
