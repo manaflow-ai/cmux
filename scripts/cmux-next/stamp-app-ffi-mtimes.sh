@@ -26,6 +26,7 @@ commit="${2:?usage: stamp-app-ffi-mtimes.sh <xcframework dir> <source commit>}"
 [[ -d "$xcf" ]] || { echo "error: $xcf is not a directory" >&2; exit 1; }
 
 python3 -I - "$xcf" "$commit" <<'PY'
+from __future__ import annotations
 import datetime
 import os
 import re

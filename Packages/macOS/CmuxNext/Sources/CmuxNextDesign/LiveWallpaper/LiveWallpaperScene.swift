@@ -239,10 +239,16 @@ nonisolated struct LiveWallpaperBadge: Sendable {
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color,
         ]
         let full = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
-        let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
-        let line = CTLineCreateTruncatedLine(full, Double(maxWidth), .end, ellipsis) ?? full
         var ascent: CGFloat = 0, descent: CGFloat = 0, leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        var line = full
+        var width = CGFloat(CTLineGetTypographicBounds(full, &ascent, &descent, &leading))
+        if width > maxWidth {
+            let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "\u{2026}", attributes: attributes))
+            if let truncated = CTLineCreateTruncatedLine(full, Double(maxWidth), .end, ellipsis) {
+                line = truncated
+                width = CGFloat(CTLineGetTypographicBounds(truncated, &ascent, &descent, &leading))
+            }
+        }
         context.saveGState()
         // CoreText draws bottom-up: flip about the line's baseline.
         context.translateBy(x: center.x - width / 2, y: center.y + (ascent - descent) / 2)

@@ -47,68 +47,90 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
     /// reports under the pointer; rows whose words join into part of it continue whatever their
     /// edge (Ghostty joined a row the terminal wrapped, but underlines only the pointer's row).
     static func find(rows: [String], firstRow: Int, columns: Int, column: Int, row: Int, hint: String? = nil) -> TerminalWrappedLink? {
-        let grid = rows.map { Cells($0, columns: columns) }
         let index = row - firstRow
-        guard grid.indices.contains(index), let hit = grid[index].word(at: column) else { return nil }
+        guard rows.indices.contains(index) else { return nil }
+        let centerCells = Cells(rows[index], columns: columns)
+        guard let hit = centerCells.word(at: column) else { return nil }
+
+        // Build adjacent rows lazily: most hovers never continue beyond the pointer's row.
+        var grid = [Cells?](repeating: nil, count: rows.count)
+        grid[index] = centerCells
+        func cellsAt(_ i: Int) -> Cells {
+            if let cached = grid[i] { return cached }
+            let built = Cells(rows[i], columns: columns)
+            grid[i] = built
+            return built
+        }
 
         var pieces = [(row: row, word: hit)]
-        var chain = grid[index].text(hit)
-        // Whether `text` is part of Ghostty's link, so these rows are one link whatever their edges.
+        var chain = centerCells.text(hit)
         let inHint = { (text: String) in hint?.contains(text) ?? false }
         // Back while the earlier row's last word was broken at the edge and this word starts its row.
         var current = index
-        while current > grid.startIndex, pieces[0].word == grid[current].firstWord,
-              let previous = grid[current - 1].lastWord,
-              grid[current - 1].continues(previous, onto: grid[current].text(pieces[0].word))
-                || inHint(grid[current - 1].text(previous) + chain) {
+        while current > 0 {
+            let curCells = cellsAt(current)
+            guard pieces[0].word == curCells.firstWord else { break }
+            let prevCells = cellsAt(current - 1)
+            guard let previous = prevCells.lastWord else { break }
+            let curFirstText = curCells.text(pieces[0].word)
+            let prevText = prevCells.text(previous)
+            guard prevCells.continues(previous, onto: curFirstText) || inHint(prevText + chain) else { break }
             current -= 1
             pieces.insert((firstRow + current, previous), at: 0)
-            chain = grid[current].text(previous) + chain
+            chain = prevText + chain
         }
         // On while this word was broken at the edge and the next row starts with a word.
         current = index
-        while current + 1 < grid.endIndex, let last = pieces.last?.word, last == grid[current].lastWord,
-              let next = grid[current + 1].firstWord,
-              grid[current].continues(last, onto: grid[current + 1].text(next)) || inHint(chain + grid[current + 1].text(next)) {
+        while current + 1 < rows.count {
+            let curCells = cellsAt(current)
+            guard let last = pieces.last?.word, last == curCells.lastWord else { break }
+            let nextCells = cellsAt(current + 1)
+            guard let next = nextCells.firstWord else { break }
+            let nextText = nextCells.text(next)
+            guard curCells.continues(last, onto: nextText) || inHint(chain + nextText) else { break }
             current += 1
             pieces.append((firstRow + current, next))
-            chain += grid[current].text(next)
+            chain += nextText
         }
-        guard pieces.count > 1 else { return commit(grid[index], hit: hit, row: row) }
+        guard pieces.count > 1 else { return commit(centerCells, hit: hit, row: row) }
 
         // Cell offsets of each piece in the joined text, to find the URL around the pointer.
-        var joined = "", offsets: [Int] = []
+        var offsets: [Int] = []
+        offsets.reserveCapacity(pieces.count)
+        var joinedCharacters: [Character] = []
+        joinedCharacters.reserveCapacity(chain.count)
         for piece in pieces {
-            offsets.append(joined.count)
-            joined += grid[piece.row - firstRow].text(piece.word)
+            offsets.append(joinedCharacters.count)
+            let c = cellsAt(piece.row - firstRow)
+            joinedCharacters.append(contentsOf: c.characters[piece.word.characters])
         }
         let hitOffset = offsets[pieces.firstIndex { $0.row == row } ?? 0]
-            + grid[index].characterOffset(of: column, in: hit)
+            + centerCells.characterOffset(of: column, in: hit)
         let kind: Kind
         let url: Range<Int>
-        if let web = webURL(in: joined, covering: hitOffset) {
+        if let web = webURL(in: joinedCharacters, covering: hitOffset) {
             (kind, url) = (.web, web)
-        } else if let path = path(in: joined, covering: hitOffset) {
+        } else if let path = path(in: joinedCharacters, covering: hitOffset) {
             (kind, url) = (.path, path)
         } else {
             // A hash that ends at the right edge above a row of prose joins it, and the join is
             // no link: the hash on its own row still is one.
-            return commit(grid[index], hit: hit, row: row)
+            return commit(centerCells, hit: hit, row: row)
         }
 
         var segments: [Segment] = []
+        segments.reserveCapacity(pieces.count)
         for (piece, offset) in zip(pieces, offsets) {
             let length = piece.word.characters.count
             let lower = max(url.lowerBound, offset), upper = min(url.upperBound, offset + length)
             guard lower < upper else { continue }
-            let cells = grid[piece.row - firstRow]
+            let cells = cellsAt(piece.row - firstRow)
             segments.append(Segment(row: piece.row,
                                     start: cells.column(ofCharacter: piece.word.characters.lowerBound + lower - offset),
                                     end: cells.endColumn(ofCharacter: piece.word.characters.lowerBound + upper - offset - 1)))
         }
         guard segments.count > 1 else { return nil }
-        let characters = Array(joined)
-        return TerminalWrappedLink(text: String(characters[url]), segments: segments, kind: kind)
+        return TerminalWrappedLink(text: String(joinedCharacters[url]), segments: segments, kind: kind)
     }
 
     /// The hash shortest and longest a program prints: `git log --oneline`'s 7 to a full SHA-1.
@@ -129,32 +151,43 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
         return TerminalWrappedLink(text: String(characters), segments: [segment], kind: .commit)
     }
 
-    /// The path in `text` around character `offset`: the joined word without the quotes,
+    /// The path in `characters` around character `offset`: the joined word without the quotes,
     /// brackets and sentence punctuation around it, when it has a `/` past its first character
     /// or starts at `/` or `~/` (`/Users/me/a.html`, `~/notes.md`, `src/app.ts:3`).
-    private static func path(in text: String, covering offset: Int) -> Range<Int>? {
-        let characters = Array(text)
+    private static func path(in characters: [Character], covering offset: Int) -> Range<Int>? {
         var start = 0, end = characters.count
         while start < end, "\"'`([<{".contains(characters[start]) { start += 1 }
         while end > start, "\"'`)]>}.,;:!?".contains(characters[end - 1]) { end -= 1 }
         guard start <= offset, offset < end else { return nil }
-        let word = characters[start..<end]
-        guard word.first == "/" || word.starts(with: ["~", "/"]) || word.dropFirst().contains("/"),
-              !word.contains(where: { $0 == "@" }), String(word).range(of: "://") == nil else { return nil }
+        var hasSlash = false
+        var i = start
+        while i < end {
+            let c = characters[i]
+            if c == "@" { return nil }
+            if c == "/" { hasSlash = true }
+            if c == ":", i + 2 < end, characters[i + 1] == "/", characters[i + 2] == "/" { return nil }
+            i += 1
+        }
+        guard hasSlash else { return nil }
         return start..<end
     }
 
-    /// The `http(s)://` URL in `text` that covers character `offset`, without trailing
+    /// The `http(s)://` URL in `characters` that covers character `offset`, without trailing
     /// sentence punctuation.
-    private static func webURL(in text: String, covering offset: Int) -> Range<Int>? {
-        let characters = Array(text)
+    private static func webURL(in characters: [Character], covering offset: Int) -> Range<Int>? {
         var searchFrom = 0
         while let start = schemeStart(in: characters, from: searchFrom) {
             var end = start
             while end < characters.count, isLinkCharacter(characters[end]) { end += 1 }
             while end > start, ".,;:!?'\"".contains(characters[end - 1]) { end -= 1 }
-            if end > start, characters[end - 1] == ")", characters[start..<end].filter({ $0 == "(" }).count < characters[start..<end].filter({ $0 == ")" }).count {
-                end -= 1
+            if end > start, characters[end - 1] == ")" {
+                var openParens = 0
+                var closeParens = 0
+                for idx in start..<end {
+                    let c = characters[idx]
+                    if c == "(" { openParens += 1 } else if c == ")" { closeParens += 1 }
+                }
+                if openParens < closeParens { end -= 1 }
             }
             if start <= offset, offset < end { return start..<end }
             searchFrom = max(end, start + 1)
@@ -163,21 +196,41 @@ nonisolated struct TerminalWrappedLink: Equatable, Sendable {
     }
 
     private static func schemeStart(in characters: [Character], from: Int) -> Int? {
-        guard from < characters.count else { return nil }
-        for start in from..<characters.count where characters[start] == "h" {
-            for scheme in ["https://", "http://"] where start + scheme.count <= characters.count
-                && String(characters[start..<start + scheme.count]) == scheme {
+        let count = characters.count
+        guard from + 7 <= count else { return nil }
+        for start in from..<(count - 6) where characters[start] == "h" {
+            guard characters[start + 1] == "t", characters[start + 2] == "t", characters[start + 3] == "p" else { continue }
+            if start + 8 <= count, characters[start + 4] == "s",
+               characters[start + 5] == ":", characters[start + 6] == "/", characters[start + 7] == "/" {
+                return start
+            }
+            if characters[start + 4] == ":", characters[start + 5] == "/", characters[start + 6] == "/" {
                 return start
             }
         }
         return nil
     }
 
+    private static let linkMaskLo: UInt64 = {
+        var m: UInt64 = 0
+        for b in UInt8(0x30)...UInt8(0x39) { m |= 1 << UInt64(b) }
+        for b in "-._~:/?#[]@!$&'()*+,;=%".utf8 where b < 64 { m |= 1 << UInt64(b) }
+        return m
+    }()
+    private static let linkMaskHi: UInt64 = {
+        var m: UInt64 = 0
+        for b in UInt8(0x41)...UInt8(0x5A) { m |= 1 << UInt64(b - 64) }
+        for b in UInt8(0x61)...UInt8(0x7A) { m |= 1 << UInt64(b - 64) }
+        for b in "-._~:/?#[]@!$&'()*+,;=%".utf8 where b >= 64 { m |= 1 << UInt64(b - 64) }
+        return m
+    }()
+
     /// RFC 3986 characters plus `%`: what a printed URL is made of.
+    @inline(__always)
     static func isLinkCharacter(_ character: Character) -> Bool {
-        guard character.isASCII, let ascii = character.asciiValue else { return false }
-        if character.isLetter || character.isNumber { return true }
-        return "-._~:/?#[]@!$&'()*+,;=%".utf8.contains(ascii)
+        guard let ascii = character.asciiValue else { return false }
+        if ascii < 64 { return (linkMaskLo & (1 &<< UInt64(ascii))) != 0 }
+        return (linkMaskHi & (1 &<< UInt64(ascii - 64))) != 0
     }
 
     /// Characters a program draws around text, never part of a link: box drawing
@@ -201,7 +254,11 @@ private nonisolated struct Cells {
     let columns: Int
 
     init(_ text: String, columns: Int) {
+        let cap = min(text.utf8.count, max(columns, 16))
         var characters: [Character] = [], starts: [Int] = [], widths: [Int] = []
+        characters.reserveCapacity(cap)
+        starts.reserveCapacity(cap)
+        widths.reserveCapacity(cap)
         var column = 0
         for character in text where character != "\n" {
             let width = Self.width(of: character)
@@ -216,9 +273,22 @@ private nonisolated struct Cells {
         self.columns = columns
     }
 
+    /// Binary search for the last character index with `starts[idx] <= column`.
+    @inline(__always)
+    private func indexAtOrBefore(_ column: Int, in range: Range<Int>) -> Int? {
+        guard !range.isEmpty, starts[range.lowerBound] <= column else { return nil }
+        var lo = range.lowerBound
+        var hi = range.upperBound - 1
+        while lo < hi {
+            let mid = lo + (hi - lo + 1) / 2
+            if starts[mid] <= column { lo = mid } else { hi = mid - 1 }
+        }
+        return lo
+    }
+
     /// The link word that covers `column`, if that cell holds a link character.
     func word(at column: Int) -> Word? {
-        guard let index = starts.indices.last(where: { starts[$0] <= column }),
+        guard let index = indexAtOrBefore(column, in: 0..<starts.count),
               column < starts[index] + widths[index],
               TerminalWrappedLink.isLinkCharacter(characters[index]) else { return nil }
         var lower = index, upper = index + 1
@@ -269,7 +339,7 @@ private nonisolated struct Cells {
 
     /// The character offset of `column` inside `word`.
     func characterOffset(of column: Int, in word: Word) -> Int {
-        let index = word.characters.last { starts[$0] <= column } ?? word.characters.lowerBound
+        let index = indexAtOrBefore(column, in: word.characters) ?? word.characters.lowerBound
         return index - word.characters.lowerBound
     }
 

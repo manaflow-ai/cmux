@@ -139,3 +139,71 @@ fn a_dump_while_a_slot_is_mid_write_returns_and_skips_only_that_slot() {
     // Release the slot as the stopped hop would have.
     held.store(old, Ordering::Relaxed);
 }
+
+#[test]
+fn format_record_line_matches_writeln_exactly() {
+    let mut record = Record {
+        name: "daemon.send\"bad\\name\n",
+        flow: 987_654_321_012,
+        terminal: [0; TERMINAL_BYTES],
+        terminal_len: 10,
+        tid: 42_000,
+        t_ns: 1_234_567_890_123,
+    };
+    record.terminal[..10].copy_from_slice(b"00ff\"a\nb99");
+    let pid = 7777u32;
+    let pid_mid = format!("\",\"pid\":{pid},\"tid\":");
+    let mut line = Vec::new();
+    format_record_line(&mut line, &record, pid_mid.as_bytes());
+    let expected = format!(
+        "{{\"hop\":\"{}\",\"flow\":{},\"terminal\":\"{}\",\"pid\":{},\"tid\":{},\"t_ns\":{}}}\n",
+        json_safe(record.name),
+        record.flow,
+        json_safe(std::str::from_utf8(&record.terminal[..10]).unwrap()),
+        pid,
+        record.tid,
+        record.t_ns,
+    );
+    assert_eq!(std::str::from_utf8(&line).unwrap(), expected);
+}
+
+#[test]
+fn recent_event_write_json_handles_safe_unsafe_and_rounding() {
+    let mut out = String::new();
+    let mut ev = RecentEvent::EMPTY;
+    ev.name = "host.pty\"write";
+    ev.flow = u64::MAX;
+    ev.tid = 12345;
+    ev.age_ns = 1_234_567;
+    ev.write_json(&mut out).unwrap();
+    assert_eq!(
+        out,
+        format!(
+            "{{\"hop\":\"host.ptywrite\",\"flow\":{},\"terminal\":\"\",\"tid\":12345,\"ago_ms\":1.235}}",
+            u64::MAX
+        )
+    );
+
+    // Zero and exact boundary ages.
+    out.clear();
+    ev.name = "a.b_c-9";
+    ev.flow = 0;
+    ev.age_ns = 0;
+    ev.write_json(&mut out).unwrap();
+    assert_eq!(
+        out,
+        "{\"hop\":\"a.b_c-9\",\"flow\":0,\"terminal\":\"\",\"tid\":12345,\"ago_ms\":0.000}"
+    );
+
+    out.clear();
+    ev.age_ns = 1_000_000;
+    ev.write_json(&mut out).unwrap();
+    assert!(out.ends_with("\"ago_ms\":1.000}"), "{out}");
+}
+
+#[test]
+fn hex_matches_all_byte_values() {
+    let all: Vec<u8> = (0u8..=255).collect();
+    let expected: String = all.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(hex(&all), expected);
+}

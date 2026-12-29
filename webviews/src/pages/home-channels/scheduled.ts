@@ -105,20 +105,42 @@ export class ScheduledBook {
 
   private put(entry: HomeScheduled): void {
     if (entry.conversation !== this.watched) return;
-    const rest = this.list(entry.conversation).filter((held) => held.id !== entry.id);
+    const current = this.list(entry.conversation);
+    const next: HomeScheduled[] = [];
+    for (let i = 0; i < current.length; i += 1) {
+      const held = current[i]!;
+      if (held.id !== entry.id) next.push(held);
+    }
+    // `next` is already sorted by `byTime`; binary-insert `entry` instead of re-sorting.
+    let low = 0;
+    let high = next.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (byTime(next[mid]!, entry) <= 0) low = mid + 1;
+      else high = mid;
+    }
+    next.splice(low, 0, entry);
     this.supersedeReads(entry.conversation);
-    this.lists.set(entry.conversation, [...rest, entry].sort(byTime));
+    this.lists.set(entry.conversation, next);
     this.notify();
   }
 
   private remove(entry: HomeScheduled): void {
     const list = this.list(entry.conversation);
-    if (!list.some((held) => held.id === entry.id)) return;
+    let idx = -1;
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i]!.id === entry.id) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx < 0) return;
+    const next: HomeScheduled[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      if (i !== idx) next.push(list[i]!);
+    }
     this.supersedeReads(entry.conversation);
-    this.lists.set(
-      entry.conversation,
-      list.filter((held) => held.id !== entry.id),
-    );
+    this.lists.set(entry.conversation, next);
     this.notify();
   }
 
@@ -134,7 +156,23 @@ export class ScheduledBook {
     try {
       const reply = await this.client.call<{ scheduled?: HomeScheduled[] }>(HomeOps.scheduled, { conversation });
       if (this.reads.get(conversation) !== read || conversation !== this.watched) return;
-      this.lists.set(conversation, [...(reply.scheduled ?? [])].sort(byTime));
+      const raw = reply.scheduled;
+      if (!raw || raw.length === 0) {
+        this.lists.set(conversation, NONE);
+      } else {
+        const next = raw.slice();
+        if (next.length > 1) {
+          let sorted = true;
+          for (let i = 1; i < next.length; i += 1) {
+            if (byTime(next[i - 1]!, next[i]!) > 0) {
+              sorted = false;
+              break;
+            }
+          }
+          if (!sorted) next.sort(byTime);
+        }
+        this.lists.set(conversation, next);
+      }
       this.notify();
     } catch {
       // An owner without Send Later (or a read that failed) shows no list; the next change reads again.

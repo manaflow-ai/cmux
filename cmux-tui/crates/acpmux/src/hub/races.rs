@@ -459,7 +459,7 @@ impl Hub {
         let turn = turn.as_deref();
         if let Some((ok, error)) = outcome(child, turn) {
             let closed = child.status() == SessionStatus::Closed;
-            let last = child.read_meta(|m| m.last_turn.clone());
+            let last = child.read_meta(|m| m.last_turn.clone()).map(|t| t.to_value());
             let (waits, deciding) = self.retry_row(child, last.as_ref());
             if !ok && !closed && (waits.is_some() || deciding) {
                 return None;
@@ -474,10 +474,9 @@ impl Hub {
     fn continued_turn(&self, child: &Session, turn: Option<&str>) -> Option<String> {
         let turn = turn?;
         let ended_here = child.read_meta(|m| {
-            m.last_turn.as_ref().is_some_and(|t| {
-                t.get("turnId").and_then(Value::as_str) == Some(turn)
-                    && t.get("status").and_then(Value::as_str) != Some("failed")
-            })
+            m.last_turn
+                .as_ref()
+                .is_some_and(|t| t.get_str_eq("turnId", turn) && !t.get_str_eq("status", "failed"))
         });
         if ended_here {
             return Some(turn.to_owned());
@@ -732,11 +731,7 @@ fn recovered_turn(child: &Session, events: &[crate::store::EventRecord]) -> Opti
                 .filter(|e| e.dir == "mux" && matches!(e.kind.as_str(), "queued" | "turn_started"))
                 .find_map(|e| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned))
         })
-        .or_else(|| {
-            child.read_meta(|m| {
-                m.last_turn.as_ref().and_then(|t| t["turnId"].as_str()).map(str::to_owned)
-            })
-        })
+        .or_else(|| child.read_meta(|m| m.last_turn.as_ref().and_then(|t| t.get_str("turnId"))))
 }
 
 fn recovery_prompt_accepted(
@@ -780,12 +775,12 @@ fn child_name(race: &str, candidate: &str) -> String {
 
 fn outcome(child: &Session, expected_turn: Option<&str>) -> Option<(bool, Option<String>)> {
     child.read_meta(|m| {
-        if let Some(turn) = &m.last_turn
+        if let Some(turn) = m.last_turn.as_ref().map(crate::store::CompactJson::to_value)
             && let Some(status) = turn["status"].as_str()
         {
             let turn_id = turn["turnId"].as_str();
             let closed = m.status == SessionStatus::Closed;
-            return turn_outcome(status, turn_id, expected_turn, closed, turn);
+            return turn_outcome(status, turn_id, expected_turn, closed, &turn);
         }
         (m.status == SessionStatus::Closed)
             .then(|| (false, Some("session closed before completing".into())))

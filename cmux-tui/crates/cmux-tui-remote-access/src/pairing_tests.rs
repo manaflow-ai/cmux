@@ -60,3 +60,17 @@ fn a_page_bound_credential_expires_after_two_minutes() {
     elapsed.store(121, Ordering::SeqCst);
     assert_eq!(broker.authenticate_for(&stale, Some("home-channels")), CredentialMatch::None);
 }
+
+#[test]
+fn pairing_code_formatter_and_constant_time_eq_parity() {
+    assert_eq!(format_pairing_code(0), "000 000");
+    assert_eq!(format_pairing_code(42), "000 042");
+    assert_eq!(format_pairing_code(123_456), "123 456");
+    assert_eq!(format_pairing_code(999_999), "999 999");
+
+    assert!(constant_time_eq(b"abc", b"abc"));
+    assert!(!constant_time_eq(b"abc", b"abd"));
+    assert!(!constant_time_eq(b"abc", b"abcd"));
+    assert!(!constant_time_eq(b"", b"a"));
+    assert!(constant_time_eq(b"", b""));
+}

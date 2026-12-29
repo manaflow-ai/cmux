@@ -120,7 +120,20 @@ export function judgeMotion(frames: readonly JudgeFrame[]): MotionVerdict {
       }
       if (flagged.has(id)) continue;
       flagged.add(id);
-      if (moves.length < MAX_LISTED)
+      if (moves.length < MAX_LISTED) {
+        const during: MotionEvent[] = [];
+        if (open.length === 1) {
+          during.push(open[0]!.event);
+        } else if (open.length > 1) {
+          const seenEvents = new Set<MotionEvent>();
+          for (let j = 0; j < open.length; j += 1) {
+            const ev = open[j]!.event;
+            if (!seenEvents.has(ev)) {
+              seenEvents.add(ev);
+              during.push(ev);
+            }
+          }
+        }
         moves.push({
           label: now.label,
           surface: now.surface ?? "tracked",
@@ -129,13 +142,18 @@ export function judgeMotion(frames: readonly JudgeFrame[]): MotionVerdict {
           dy: round(dy),
           dw: round(dw),
           dh: round(dh),
-          during: [...new Set(open.map((declaration) => declaration.event))],
+          during,
         });
+      }
     }
+  }
+  const declared: Partial<Record<MotionEvent, number>> = {};
+  for (const [event, ids] of counted) {
+    declared[event] = ids.size;
   }
   return {
     undeclared: flagged.size,
     moves,
-    declared: Object.fromEntries([...counted].map(([event, ids]) => [event, ids.size])),
+    declared,
   };
 }

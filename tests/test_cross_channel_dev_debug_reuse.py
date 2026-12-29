@@ -177,6 +177,11 @@ class XcodebuildEnvCliAndCasTest(unittest.TestCase):
         self.assertNotEqual(run_fn(fn_cas, "reload_uses_compilation_cache Release", {"CMUX_LIVE_CODE_BUILD": "1"}), 0)
         self.assertNotEqual(run_fn(fn_cas, "reload_uses_compilation_cache Release", {"CMUX_LINK_ORDER_PROBE": "1"}), 0)
         self.assertNotEqual(run_fn(fn_cas, "reload_uses_compilation_cache Release", {"SWIFT_FRONTEND_WORKAROUND_EFFECTIVE": "1"}), 0)
+        self.assertNotEqual(run_fn(fn_cas, "reload_uses_compilation_cache Release", {"BENCH_HOOKS": "1"}), 0)
+        self.assertEqual(
+            run_fn(fn_cas, "reload_uses_compilation_cache Release", {"BENCH_HOOKS": "1", "CMUX_RELOAD_COMPILATION_CACHE": "1"}),
+            0,
+        )
 
         self.assertEqual(run_fn(fn_exp, "reload_disables_explicit_modules Debug", {}), 0)
         self.assertNotEqual(run_fn(fn_exp, "reload_disables_explicit_modules Release", {}), 0)

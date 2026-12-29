@@ -14,8 +14,21 @@ final class SidebarArchivedChatRowView: NSView {
     private let title = ChromeLabel(labelWithString: "")
     private let detail = ChromeLabel(labelWithString: "")
     private let restore = SidebarIconButton(symbol: "arrow.uturn.backward", label: Strings.priorityRestore)
+    struct LineHeightKey: Equatable {
+        let font: NSFont
+        let scale: CGFloat
+    }
+
+    struct DetailWidthKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     private var pointerHover: PointerHover?
     private var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true; needsDisplay = true } } }
+    private(set) var cachedLineHeight: (key: LineHeightKey, height: CGFloat)?
+    private(set) var cachedDetailWidth: (key: DetailWidthKey, width: CGFloat)?
 
     init() {
         super.init(frame: .zero)
@@ -69,12 +82,35 @@ final class SidebarArchivedChatRowView: NSView {
     /// Every row of the fold (its header, a chat, Show More) is one sidebar row high.
     static var height: CGFloat { SidebarDensityTokens.rowHeight }
 
+    private func currentLineHeight(font: NSFont) -> CGFloat {
+        let key = LineHeightKey(font: font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedLineHeight, cached.key == key { return cached.height }
+        let height = ceil(font.boundingRectForFont.height)
+        cachedLineHeight = (key, height)
+        return height
+    }
+
+    private func currentDetailWidth() -> CGFloat {
+        let key = DetailWidthKey(text: detail.stringValue, font: detail.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedDetailWidth, cached.key == key { return cached.width }
+        let width = detail.naturalSize.width
+        cachedDetailWidth = (key, width)
+        return width
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let b = bounds, inset = SidebarStyle.horizontalInset
-        title.font = chat == nil ? SidebarStyle.headerFont : SidebarStyle.titleFont
-        detail.font = SidebarStyle.subtitleFont
-        let lineHeight = ceil(SidebarStyle.titleFont.boundingRectForFont.height)
+        let nextTitleFont = chat == nil ? SidebarStyle.headerFont : SidebarStyle.titleFont
+        if title.font != nextTitleFont { title.font = nextTitleFont }
+        let nextDetailFont = SidebarStyle.subtitleFont
+        if detail.font != nextDetailFont { detail.font = nextDetailFont }
+        let lineHeight = currentLineHeight(font: SidebarStyle.titleFont)
         let y = (b.height - lineHeight) / 2
         let textInset = SidebarStyle.leadingTextX(leading: inset)
         var trailing = b.width - inset
@@ -85,7 +121,7 @@ final class SidebarArchivedChatRowView: NSView {
             restore.frame = NSRect(x: trailing - lineHeight, y: y, width: lineHeight, height: lineHeight)
             trailing = restore.frame.minX - Metrics.space1
         } else if !detail.isHidden {
-            let width = min(detail.naturalSize.width, max(0, trailing - textInset) * 0.45)
+            let width = min(currentDetailWidth(), max(0, trailing - textInset) * 0.45)
             detail.frame = NSRect(x: trailing - width, y: y, width: width, height: lineHeight)
             trailing = detail.frame.minX - Metrics.space2
         }
