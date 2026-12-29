@@ -48,6 +48,7 @@ export function useLinkLanding(
     let spotlightHost: HTMLElement | null = null;
     let dismissed = false;
     let stopHold = () => {};
+    let stopDeferredInitial = () => {};
 
     const removeDismissListeners = () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
@@ -94,44 +95,33 @@ export function useLinkLanding(
     // target slid out of view: Change default size… opened Cloud without Default Machine Size on
     // screen. While the page settles the target is scrolled back each time the page's size changes,
     // until the person wheels, clicks or presses a key, or LINK_HOLD_MS passes.
-    const hold = (element: HTMLElement, initialPending = false, initialBlock?: ScrollLogicalPosition) => {
-      const doc = root instanceof Element ? root.ownerDocument : element.ownerDocument;
-      const block: ScrollLogicalPosition =
-        initialBlock ?? (scroll || !element.hasAttribute("data-row-key") ? "start" : "center");
-      let sawVisibleSize =
-        root instanceof Element && !isPageHidden(doc) && (root.clientWidth > 0 || root.clientHeight > 0);
-      let pendingScroll = initialPending;
-      const stopResize =
-        root instanceof Element
-          ? observeElementResize(root, () => {
-              if (!element.isConnected) return;
-              if (isPageHidden(doc)) {
-                pendingScroll = true;
-                return;
-              }
-              const rect = root.getBoundingClientRect();
-              const hasSize = rect.width > 0 || rect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
-              if (hasSize) sawVisibleSize = true;
-              else if (sawVisibleSize) return;
-              pendingScroll = false;
-              return () => {
-                if (element.isConnected) element.scrollIntoView?.({ block });
-              };
-            })
-          : () => {};
-      const replayPending = () => {
-        if (!pendingScroll || isPageHidden(doc)) return;
+    const hold = (element: HTMLElement) => {
+      if (!(root instanceof Element)) return;
+      const doc = root.ownerDocument;
+      const block: ScrollLogicalPosition = scroll || !element.hasAttribute("data-row-key") ? "start" : "center";
+      let sawVisibleSize = !isPageHidden(doc) && (root.clientWidth > 0 || root.clientHeight > 0);
+      let pendingScroll = false;
+      const stopResize = observeElementResize(root, () => {
+        if (!element.isConnected) return;
+        if (isPageHidden(doc)) {
+          pendingScroll = true;
+          return;
+        }
+        const rect = root.getBoundingClientRect();
+        const hasSize = rect.width > 0 || rect.height > 0 || root.clientWidth > 0 || root.clientHeight > 0;
+        if (hasSize) sawVisibleSize = true;
+        else if (sawVisibleSize) return;
         pendingScroll = false;
-        if (element.isConnected) element.scrollIntoView?.({ block });
-      };
+        return () => {
+          if (element.isConnected) element.scrollIntoView?.({ block });
+        };
+      });
       const stopVisibility = onPageVisibilityChange((hidden) => {
-        if (!hidden) replayPending();
+        if (!hidden && pendingScroll) {
+          pendingScroll = false;
+          if (element.isConnected) element.scrollIntoView?.({ block });
+        }
       }, doc);
-      if (pendingScroll && !isPageHidden(doc)) replayPending();
-      if (!(root instanceof Element) && !pendingScroll) {
-        stopVisibility();
-        return;
-      }
       const release = () => stopHold();
       const until = setTimeout(release, LINK_HOLD_MS);
       for (const type of HOLD_RELEASES) document.addEventListener(type, release, { capture: true, passive: true });
@@ -157,12 +147,32 @@ export function useLinkLanding(
         : element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)
           ? "center"
           : undefined;
-      let deferredInitial = false;
       if (initialBlock) {
-        if (isPageHidden(element.ownerDocument)) deferredInitial = true;
-        else element.scrollIntoView?.({ block: initialBlock });
+        const elementDoc = element.ownerDocument;
+        if (isPageHidden(elementDoc)) {
+          let done = false;
+          let stop = () => {};
+          const revealNow = () => {
+            if (done || isPageHidden(elementDoc)) return;
+            done = true;
+            stop();
+            stopDeferredInitial = () => {};
+            if (element.isConnected) element.scrollIntoView?.({ block: initialBlock });
+          };
+          stop = onPageVisibilityChange((hidden) => {
+            if (!hidden) revealNow();
+          }, elementDoc);
+          stopDeferredInitial = () => {
+            done = true;
+            stop();
+            stopDeferredInitial = () => {};
+          };
+          if (!isPageHidden(elementDoc)) revealNow();
+        } else {
+          element.scrollIntoView?.({ block: initialBlock });
+        }
       }
-      hold(element, deferredInitial, initialBlock);
+      hold(element);
       element.setAttribute("data-link-target", "");
       spotlightHost?.setAttribute("data-spotlight", "active");
       document.addEventListener("pointerdown", onPointerDown, true);
@@ -173,6 +183,7 @@ export function useLinkLanding(
     };
 
     const cleanup = () => {
+      stopDeferredInitial();
       stopHold();
       clearTimeout(cleared);
       clearTimeout(fadeOut);

@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixtures.
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, type AnyRouter } from "@tanstack/react-router";
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, jest, test } from "bun:test";
 import { act, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { installDom } from "../src/pages/settings/testDom";
@@ -11,7 +11,7 @@ afterAll(() => restore());
 
 const { ChatMinimap } = await import("../src/agent-session/acpmux/chatMinimap/ChatMinimap");
 const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
-const { useLinkLanding } = await import("../src/pages/settings/components/linkLandingModel");
+const { LINK_HOLD_MS, useLinkLanding } = await import("../src/pages/settings/components/linkLandingModel");
 const { ModelProviderPicker } = await import("../src/pages/settings/components/ModelProviderPicker");
 const { AllConnections } = await import("../src/pages/settings/components/AllConnections");
 const { SettingsContext, useStore } = await import("../src/pages/settings/context");
@@ -165,15 +165,26 @@ describe("Wave 78 hidden-tab scroll and layout-read guards", () => {
     await act(async () => {
       dispatchVisibility(document, true);
     });
-    await act(async () => {
-      root!.render(<Harness target='[data-row-key="appearance.theme"]' />);
-    });
-    expect(scrolled).toEqual([]);
+    jest.useFakeTimers();
+    try {
+      await act(async () => {
+        root!.render(<Harness target='[data-row-key="appearance.theme"]' />);
+      });
+      expect(scrolled).toEqual([]);
 
-    await act(async () => {
-      dispatchVisibility(document, false);
-    });
-    expect(scrolled).toEqual([{ block: "start" }]);
+      // Staying hidden longer than LINK_HOLD_MS expires the resize hold without dropping the initial reveal.
+      await act(async () => {
+        jest.advanceTimersByTime(LINK_HOLD_MS + 1000);
+      });
+      expect(scrolled).toEqual([]);
+
+      await act(async () => {
+        dispatchVisibility(document, false);
+      });
+      expect(scrolled).toEqual([{ block: "start" }]);
+    } finally {
+      jest.useRealTimers();
+    }
 
     // Subsequent visibility toggles do not re-scroll.
     await act(async () => {
