@@ -8,6 +8,8 @@
 # Leo's ask c-45c37458ea ("surely we dont need to be bottled this hard by a click").
 #   cmux-ci run --class isolated --label measure --os macos --script scripts/measure/pair-allow-readback.sh --ref <sha> [--arg=dmg=URL]
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 dmg=""
 for arg in "$@"; do
   case "$arg" in
@@ -30,7 +32,7 @@ echo "PAR host $(hostname -s) macOS $(sw_vers -productVersion) dmg $dmg step $(g
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/pair-allow-readback.XXXXXX")"
 mnt=""
-cleanup() { [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1; rm -rf "$work"; }
+cleanup() { [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"; rm -rf "$work"; }
 trap cleanup EXIT
 # Every call that can wait on something (the bundled CLI, cargo) runs under a bound: a 2026-11-27 run sat 6 h after the
 # plist read with no output. macOS has no timeout(1). The call runs in its own process group and the bound ends the
@@ -42,12 +44,12 @@ bounded() {
     $SIG{ALRM} = sub { kill "TERM", -$pid; sleep 2; kill "KILL", -$pid; waitpid($pid, 0); exit 142 };
     alarm $s; waitpid($pid, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
 }
-curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "PAR download failed"; exit 3; }
+measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "PAR" || { echo "PAR download failed"; exit 3; }
 mnt="$work/mnt"; mkdir -p "$mnt"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 src="$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)"
 ditto "$src" "$work/app.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 plist="$work/app.app/Contents/Info.plist"
 echo "PAR nightly $(plutil -extract CFBundleShortVersionString raw -o - "$plist") build $(plutil -extract CFBundleVersion raw -o - "$plist")"
 # The tests come from the step's --ref, the CLI from the NIGHTLY: name the NIGHTLY's own commit too.

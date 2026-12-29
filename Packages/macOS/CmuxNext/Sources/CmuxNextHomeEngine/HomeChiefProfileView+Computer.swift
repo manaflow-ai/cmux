@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 import AppKit
 
 /// The Computer tab's gate and control (Chief computer take-over): the note that stands in for a

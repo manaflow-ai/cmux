@@ -197,6 +197,14 @@ extension Glass {
 /// Transparency surface, which is solid already. It never takes a click.
 @MainActor
 public final class GlassMenuVeilView: NSView {
+    private struct AppliedLayerKey: Equatable {
+        let isGlass: Bool
+        let tokens: ThemeTokens?
+    }
+
+    private var appliedLayerKey: AppliedLayerKey?
+    var onApplyLayer: (@MainActor () -> Void)?
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -210,11 +218,24 @@ public final class GlassMenuVeilView: NSView {
 
     public override func updateLayer() {
         let glass = enclosingOverlayMaterial.map { $0 != .opaque } ?? true
-        layer?.backgroundColor = glass
-            ? performWithTheme {
-                Palette.surfaceBackground.withAlphaComponent(GlassMenuMaterial.veil(for: ThemeContext.active ?? ThemeScope.app.tokens))
-            }.cgColor
-            : NSColor.clear.cgColor
+        if !glass {
+            let key = AppliedLayerKey(isGlass: false, tokens: nil)
+            if appliedLayerKey == key, layer?.backgroundColor != nil { return }
+            layer?.backgroundColor = NSColor.clear.cgColor
+            appliedLayerKey = key
+            onApplyLayer?()
+            return
+        }
+        performWithTheme {
+            let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+            let key = AppliedLayerKey(isGlass: true, tokens: tokens)
+            if appliedLayerKey == key, layer?.backgroundColor != nil { return }
+            layer?.backgroundColor = Palette.surfaceBackground
+                .withAlphaComponent(GlassMenuMaterial.veil(for: tokens))
+                .cgColor
+            appliedLayerKey = key
+            onApplyLayer?()
+        }
     }
 
     public override func viewDidChangeEffectiveAppearance() {

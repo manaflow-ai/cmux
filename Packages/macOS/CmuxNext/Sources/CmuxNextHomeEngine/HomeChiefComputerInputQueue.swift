@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 import Foundation
 
 /// The person's inputs to the Chief's computer (Chief computer take-over), sent one at a time in
