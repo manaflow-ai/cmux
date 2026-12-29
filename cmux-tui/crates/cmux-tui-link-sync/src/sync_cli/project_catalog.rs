@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::{FileExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{PoisonError, RwLock};
 
 use anyhow::Context as _;
@@ -61,44 +62,52 @@ struct DiskRecord {
 
 impl DiskRecord {
     fn encode(&self) -> [u8; RECORD_BYTES] {
+        let words: [u64; 8] = [
+            u64::from(self.parent) | (u64::from(self.first_child) << 32),
+            u64::from(self.children) | (u64::from(self.mode) << 32),
+            self.size,
+            self.mtime_ns as u64,
+            self.ino,
+            self.name_off,
+            u64::from(self.name_len)
+                | (u64::from(self.manifest_kind) << 16)
+                | (u64::from(self.serve_kind) << 24)
+                | (u64::from(self.dev_idx) << 32)
+                | (u64::from(self.flags) << 48),
+            self.extra,
+        ];
         let mut buf = [0u8; RECORD_BYTES];
-        put_u32(&mut buf, 0, self.parent);
-        put_u32(&mut buf, 4, self.first_child);
-        put_u32(&mut buf, 8, self.children);
-        put_u32(&mut buf, 12, self.mode);
-        put_u64(&mut buf, 16, self.size);
-        put_i64(&mut buf, 24, self.mtime_ns);
-        put_u64(&mut buf, 32, self.ino);
-        put_u64(&mut buf, 40, self.name_off);
-        put_u16(&mut buf, 48, self.name_len);
-        if let Some(slot) = buf.get_mut(50) {
-            *slot = self.manifest_kind;
+        for (dst, word) in buf.chunks_exact_mut(8).zip(words) {
+            dst.copy_from_slice(&word.to_le_bytes());
         }
-        if let Some(slot) = buf.get_mut(51) {
-            *slot = self.serve_kind;
-        }
-        put_u16(&mut buf, 52, self.dev_idx);
-        put_u16(&mut buf, 54, self.flags);
-        put_u64(&mut buf, 56, self.extra);
         buf
     }
 
     fn decode(buf: &[u8; RECORD_BYTES]) -> Option<Self> {
+        let &[c0, c1, c2, c3, c4, c5, c6, c7] = buf.as_chunks::<8>().0.first_chunk::<8>()?;
+        let w0 = u64::from_le_bytes(c0);
+        let w1 = u64::from_le_bytes(c1);
+        let w2 = u64::from_le_bytes(c2);
+        let w3 = u64::from_le_bytes(c3);
+        let w4 = u64::from_le_bytes(c4);
+        let w5 = u64::from_le_bytes(c5);
+        let w6 = u64::from_le_bytes(c6);
+        let w7 = u64::from_le_bytes(c7);
         Some(Self {
-            parent: get_u32(buf, 0)?,
-            first_child: get_u32(buf, 4)?,
-            children: get_u32(buf, 8)?,
-            mode: get_u32(buf, 12)?,
-            size: get_u64(buf, 16)?,
-            mtime_ns: get_i64(buf, 24)?,
-            ino: get_u64(buf, 32)?,
-            name_off: get_u64(buf, 40)?,
-            name_len: get_u16(buf, 48)?,
-            manifest_kind: *buf.get(50)?,
-            serve_kind: *buf.get(51)?,
-            dev_idx: get_u16(buf, 52)?,
-            flags: get_u16(buf, 54)?,
-            extra: get_u64(buf, 56)?,
+            parent: w0 as u32,
+            first_child: (w0 >> 32) as u32,
+            children: w1 as u32,
+            mode: (w1 >> 32) as u32,
+            size: w2,
+            mtime_ns: w3 as i64,
+            ino: w4,
+            name_off: w5,
+            name_len: w6 as u16,
+            manifest_kind: (w6 >> 16) as u8,
+            serve_kind: (w6 >> 24) as u8,
+            dev_idx: (w6 >> 32) as u16,
+            flags: (w6 >> 48) as u16,
+            extra: w7,
         })
     }
 
@@ -188,8 +197,9 @@ impl CatalogWriter {
     fn append_extra(&mut self, a: u64, b: u64) -> io::Result<u64> {
         let idx = self.extras_count;
         let mut buf = [0u8; EXTRA_BYTES];
-        put_u64(&mut buf, 0, a);
-        put_u64(&mut buf, 8, b);
+        for (dst, word) in buf.chunks_exact_mut(8).zip([a, b]) {
+            dst.copy_from_slice(&word.to_le_bytes());
+        }
         self.extras.write_all(&buf)?;
         self.extras_count = self.extras_count.saturating_add(1);
         Ok(idx)
@@ -296,6 +306,7 @@ impl CatalogWriter {
             kept_count: self.kept_count,
             dir_cache: RwLock::new(HashMap::new()),
             relisted: RwLock::new(HashMap::new()),
+            has_relisted: AtomicBool::new(false),
         })
     }
 }
@@ -314,6 +325,7 @@ pub(in super::super) struct Catalog {
     kept_count: usize,
     dir_cache: RwLock<HashMap<u32, String>>,
     relisted: RwLock<HashMap<u32, (u64, u64)>>,
+    has_relisted: AtomicBool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -411,6 +423,7 @@ impl Catalog {
             kept_count: meta.kept_count,
             dir_cache: RwLock::new(HashMap::new()),
             relisted: RwLock::new(HashMap::new()),
+            has_relisted: AtomicBool::new(false),
         })
     }
 
@@ -439,14 +452,33 @@ impl Catalog {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-utf8 catalog string"))
     }
 
+    fn append_string_into(&self, off: u64, len: usize, out: &mut String) -> io::Result<()> {
+        if len == 0 {
+            return Ok(());
+        }
+        let mut stack = [0u8; 256];
+        if let Some(slot) = stack.get_mut(..len) {
+            read_exact_at(&self.strings, slot, off)?;
+            let text = std::str::from_utf8(slot).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "non-utf8 catalog string")
+            })?;
+            out.push_str(text);
+            return Ok(());
+        }
+        let text = self.read_string(off, len)?;
+        out.push_str(&text);
+        Ok(())
+    }
+
     fn read_extra(&self, idx: u64) -> io::Result<(u64, u64)> {
         let mut buf = [0u8; EXTRA_BYTES];
         read_exact_at(&self.extras, &mut buf, idx.saturating_mul(EXTRA_BYTES as u64))?;
-        let a = get_u64(&buf, 0)
+        let &[c0, c1] = buf
+            .as_chunks::<8>()
+            .0
+            .first_chunk::<2>()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "short extra record"))?;
-        let b = get_u64(&buf, 8)
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "short extra record"))?;
-        Ok((a, b))
+        Ok((u64::from_le_bytes(c0), u64::from_le_bytes(c1)))
     }
 
     pub(in super::super) fn entry(&self, index: u32) -> io::Result<Option<Entry>> {
@@ -482,26 +514,104 @@ impl Catalog {
     }
 
     pub(super) fn lookup(&self, parent: u32, target: &str) -> Option<u32> {
+        const BATCH_RECS: usize = 32;
+        const BATCH_STR_BYTES: usize = 4096;
+
         let folder = self.read_record(parent).ok()??;
         if folder.manifest_kind != KIND_DIR || folder.children == 0 {
             return None;
         }
+        let mut name_buf = [0u8; 256];
         let mut lo = 0u32;
         let mut hi = folder.children;
-        while lo < hi {
+        while hi.saturating_sub(lo) > BATCH_RECS as u32 {
             let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
             let child_idx = folder.first_child.checked_add(mid)?;
             let child = self.read_record(child_idx).ok()??;
-            let name = self.read_string(child.name_off, usize::from(child.name_len)).ok()?;
-            match name.as_str().cmp(target) {
+            let name_len = usize::from(child.name_len);
+            let ord = if let Some(slot) = name_buf.get_mut(..name_len) {
+                read_exact_at(&self.strings, slot, child.name_off).ok()?;
+                std::str::from_utf8(slot).ok()?.cmp(target)
+            } else {
+                let name = self.read_string(child.name_off, name_len).ok()?;
+                name.as_str().cmp(target)
+            };
+            match ord {
                 std::cmp::Ordering::Equal => return Some(child_idx),
                 std::cmp::Ordering::Less => lo = mid.saturating_add(1),
                 std::cmp::Ordering::Greater => hi = mid,
             }
         }
+        let count = usize::try_from(hi.saturating_sub(lo)).ok()?;
+        if count == 0 {
+            return None;
+        }
+        let base_idx = folder.first_child.checked_add(lo)?;
+        let last_idx = base_idx.checked_add(u32::try_from(count).ok()?)?;
+        if last_idx > self.len {
+            return None;
+        }
+        let rec_bytes = count.checked_mul(RECORD_BYTES)?;
+        let mut rec_buf = [0u8; BATCH_RECS * RECORD_BYTES];
+        let rec_slice = rec_buf.get_mut(..rec_bytes)?;
+        read_exact_at(
+            &self.records,
+            rec_slice,
+            u64::from(base_idx).saturating_mul(RECORD_BYTES as u64),
+        )
+        .ok()?;
+
+        // Try a single batched pread of the string arena covering the remaining window.
+        let first_rec = DiskRecord::decode(rec_slice.first_chunk::<RECORD_BYTES>()?)?;
+        let last_off = count.saturating_sub(1).saturating_mul(RECORD_BYTES);
+        let last_rec = DiskRecord::decode(
+            rec_slice.get(last_off..last_off.saturating_add(RECORD_BYTES))?.try_into().ok()?,
+        )?;
+        let mut str_buf = [0u8; BATCH_STR_BYTES];
+        let str_window: Option<(u64, &[u8])> = last_rec
+            .name_off
+            .checked_add(u64::from(last_rec.name_len))
+            .and_then(|end| end.checked_sub(first_rec.name_off))
+            .and_then(|span| usize::try_from(span).ok())
+            .filter(|&span| span > 0 && span <= BATCH_STR_BYTES)
+            .and_then(|span| {
+                let slot = str_buf.get_mut(..span)?;
+                read_exact_at(&self.strings, slot, first_rec.name_off).ok()?;
+                Some((first_rec.name_off, &*slot))
+            });
+
+        let mut wlo = 0usize;
+        let mut whi = count;
+        while wlo < whi {
+            let mid = wlo.saturating_add(whi.saturating_sub(wlo) / 2);
+            let off = mid.saturating_mul(RECORD_BYTES);
+            let rec_chunk: &[u8; RECORD_BYTES] =
+                rec_slice.get(off..off.saturating_add(RECORD_BYTES))?.try_into().ok()?;
+            let child = DiskRecord::decode(rec_chunk)?;
+            let name_len = usize::from(child.name_len);
+            let from_window = str_window.and_then(|(base_off, data)| {
+                let rel = usize::try_from(child.name_off.checked_sub(base_off)?).ok()?;
+                data.get(rel..rel.checked_add(name_len)?)
+            });
+            let ord = if let Some(bytes) = from_window {
+                std::str::from_utf8(bytes).ok()?.cmp(target)
+            } else if let Some(slot) = name_buf.get_mut(..name_len) {
+                read_exact_at(&self.strings, slot, child.name_off).ok()?;
+                std::str::from_utf8(slot).ok()?.cmp(target)
+            } else {
+                let name = self.read_string(child.name_off, name_len).ok()?;
+                name.as_str().cmp(target)
+            };
+            match ord {
+                std::cmp::Ordering::Equal => {
+                    return base_idx.checked_add(u32::try_from(mid).ok()?);
+                }
+                std::cmp::Ordering::Less => wlo = mid.saturating_add(1),
+                std::cmp::Ordering::Greater => whi = mid,
+            }
+        }
         None
     }
-
     pub(in super::super) fn resolve(&self, path: &str) -> Option<u32> {
         let mut at = ROOT;
         for name in path.split('/').filter(|name| !name.is_empty() && *name != ".") {
@@ -517,12 +627,40 @@ impl Catalog {
         let Some(rec) = self.read_record(index)? else {
             return Ok(String::new());
         };
-        let name = self.read_string(rec.name_off, usize::from(rec.name_len))?;
+        let name_len = usize::from(rec.name_len);
         if rec.parent == ROOT {
-            return Ok(name);
+            return self.read_string(rec.name_off, name_len);
         }
-        let parent_path = self.dir_path(rec.parent)?;
-        if parent_path.is_empty() { Ok(name) } else { Ok(format!("{parent_path}/{name}")) }
+        let cached_prefix = {
+            let cache = self.dir_cache.read().unwrap_or_else(PoisonError::into_inner);
+            cache.get(&rec.parent).map(|parent| {
+                let cap = if parent.is_empty() {
+                    name_len
+                } else {
+                    parent.len().saturating_add(1).saturating_add(name_len)
+                };
+                let mut out = String::with_capacity(cap);
+                if !parent.is_empty() {
+                    out.push_str(parent);
+                    out.push('/');
+                }
+                out
+            })
+        };
+        let mut out = match cached_prefix {
+            Some(buf) => buf,
+            None => {
+                let mut parent = self.dir_path(rec.parent)?;
+                if parent.is_empty() {
+                    return self.read_string(rec.name_off, name_len);
+                }
+                parent.reserve(name_len.saturating_add(1));
+                parent.push('/');
+                parent
+            }
+        };
+        self.append_string_into(rec.name_off, name_len, &mut out)?;
+        Ok(out)
     }
 
     fn dir_path(&self, dir_index: u32) -> io::Result<String> {
@@ -534,27 +672,33 @@ impl Catalog {
         {
             return Ok(hit);
         }
-        let mut parts = Vec::new();
+        let mut parts: Vec<(u64, usize)> = Vec::new();
+        let mut extra_bytes = 0usize;
         let mut at = dir_index;
         let mut prefix = String::new();
+        let mut first = true;
         while at != ROOT {
-            if let Some(hit) =
-                self.dir_cache.read().unwrap_or_else(PoisonError::into_inner).get(&at).cloned()
+            if !first
+                && let Some(hit) =
+                    self.dir_cache.read().unwrap_or_else(PoisonError::into_inner).get(&at).cloned()
             {
                 prefix = hit;
                 break;
             }
+            first = false;
             let Some(rec) = self.read_record(at)? else { break };
-            parts.push(self.read_string(rec.name_off, usize::from(rec.name_len))?);
+            let len = usize::from(rec.name_len);
+            extra_bytes = extra_bytes.saturating_add(len).saturating_add(1);
+            parts.push((rec.name_off, len));
             at = rec.parent;
         }
-        parts.reverse();
         let mut full = prefix;
-        for part in parts {
+        full.reserve(extra_bytes);
+        for (off, len) in parts.into_iter().rev() {
             if !full.is_empty() {
                 full.push('/');
             }
-            full.push_str(&part);
+            self.append_string_into(off, len, &mut full)?;
         }
         let mut cache = self.dir_cache.write().unwrap_or_else(PoisonError::into_inner);
         if cache.len() >= DIR_CACHE_LIMIT {
@@ -565,8 +709,9 @@ impl Catalog {
     }
 
     fn identity_of(&self, index: u32, rec: &DiskRecord) -> Option<(u64, u64)> {
-        if let Some(&updated) =
-            self.relisted.read().unwrap_or_else(PoisonError::into_inner).get(&index)
+        if self.has_relisted.load(Ordering::Acquire)
+            && let Some(&updated) =
+                self.relisted.read().unwrap_or_else(PoisonError::into_inner).get(&index)
         {
             return Some(updated);
         }
@@ -583,6 +728,7 @@ impl Catalog {
             cache.clear();
         }
         cache.insert(index, identity);
+        self.has_relisted.store(true, Ordering::Release);
     }
 
     fn relist_beneath(
@@ -790,42 +936,6 @@ fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result
     Ok(())
 }
 
-fn put_u16(buf: &mut [u8], off: usize, value: u16) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(2)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn put_u32(buf: &mut [u8], off: usize, value: u32) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(4)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn put_u64(buf: &mut [u8], off: usize, value: u64) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(8)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn put_i64(buf: &mut [u8], off: usize, value: i64) {
-    if let Some(dst) = buf.get_mut(off..off.saturating_add(8)) {
-        dst.copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn get_u16(buf: &[u8], off: usize) -> Option<u16> {
-    buf.get(off..off.saturating_add(2)).and_then(|s| s.try_into().ok()).map(u16::from_le_bytes)
-}
-
-fn get_u32(buf: &[u8], off: usize) -> Option<u32> {
-    buf.get(off..off.saturating_add(4)).and_then(|s| s.try_into().ok()).map(u32::from_le_bytes)
-}
-
-fn get_u64(buf: &[u8], off: usize) -> Option<u64> {
-    buf.get(off..off.saturating_add(8)).and_then(|s| s.try_into().ok()).map(u64::from_le_bytes)
-}
-
-fn get_i64(buf: &[u8], off: usize) -> Option<i64> {
-    buf.get(off..off.saturating_add(8)).and_then(|s| s.try_into().ok()).map(i64::from_le_bytes)
-}
+#[cfg(test)]
+#[path = "project_catalog_tests.rs"]
+mod tests;
