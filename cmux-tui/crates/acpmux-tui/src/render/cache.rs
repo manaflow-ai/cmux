@@ -146,7 +146,7 @@ pub(super) fn animated_line(t: &Transcript, row: &Row, c: &Chrome) -> Option<Lin
         // A capacity wait's footer counts down while nothing runs.
         return match t.capacity_wait.as_ref() {
             Some(wait) if row.item == usize::MAX && !row.text.is_empty() => {
-                Some(super::transcript_rows::capacity_row(wait, c).line)
+                Some(super::capacity_row(wait, c).line)
             }
             _ => None,
         };

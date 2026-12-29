@@ -37,14 +37,21 @@ fn looks_like_path(tok: &str) -> bool {
     }
     if core.contains('/') && !core.contains("//") {
         // `and/or` and `3/4` are words; `src/main.rs` and `a/b/c` are paths.
-        let segs: Vec<&str> = core.split('/').collect();
-        let has_ext = segs.last().map(|l| l.contains('.') && !l.starts_with('.')).unwrap_or(false);
-        let has_alpha = core.chars().any(|c| c.is_alphabetic());
-        return has_alpha
-            && (has_ext || segs.len() >= 3)
-            && core
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@'));
+        let slash_count = core.as_bytes().iter().filter(|&&b| b == b'/').count();
+        let last = core.rsplit('/').next().unwrap_or("");
+        let has_ext = last.contains('.') && !last.starts_with('.');
+        if !has_ext && slash_count < 2 {
+            return false;
+        }
+        let mut has_alpha = false;
+        for c in core.chars() {
+            if c.is_alphabetic() {
+                has_alpha = true;
+            } else if !(c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@')) {
+                return false;
+            }
+        }
+        return has_alpha;
     }
     if let Some(ext) = Path::new(core).extension().and_then(|e| e.to_str()) {
         let known = [
@@ -65,44 +72,71 @@ fn trim_token(tok: &str) -> &str {
     (t.trim_start_matches(['(', '[', '{', '"', '\'', '<', '`'])) as _
 }
 
+#[inline]
+fn char_width(ch: char) -> usize {
+    if ch.is_ascii() {
+        let b = ch as u8;
+        usize::from((0x20..=0x7e).contains(&b))
+    } else {
+        unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0)
+    }
+}
+
+#[inline]
+fn str_display_width(s: &str) -> usize {
+    if s.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        s.len()
+    } else {
+        unicode_width::UnicodeWidthStr::width(s)
+    }
+}
+
 /// Find links in one row of text. Columns count display cells.
 pub fn find(text: &str) -> Vec<Link> {
+    // Every URL contains `://` and every path contains `/` or `.ext`.
+    if !text.as_bytes().iter().any(|&b| b == b'/' || b == b'.') {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     let mut col = 0usize;
-    let mut start_col = 0usize;
-    let mut tok = String::new();
-    let flush = |tok: &mut String, start_col: usize, out: &mut Vec<Link>| {
-        if tok.is_empty() {
+    let mut tok_start: Option<(usize, usize)> = None;
+    let flush = |tok: &str, start_col: usize, out: &mut Vec<Link>| {
+        if tok.is_empty() || !tok.as_bytes().iter().any(|&b| b == b'/' || b == b'.') {
             return;
         }
         let lead = tok.len() - tok.trim_start_matches(['(', '[', '{', '"', '\'', '<', '`']).len();
         let t = trim_token(tok);
         if !t.is_empty() && (is_url_start(t) || looks_like_path(t)) {
-            let lead_cols =
-                unicode_width::UnicodeWidthStr::width(tok.get(..lead).unwrap_or_default());
-            let w = unicode_width::UnicodeWidthStr::width(t);
+            let lead_cols = str_display_width(tok.get(..lead).unwrap_or_default());
+            let w = str_display_width(t);
             out.push(Link {
                 start: start_col + lead_cols,
                 end: start_col + lead_cols + w,
                 target: t.to_owned(),
             });
         }
-        tok.clear();
     };
-    for ch in text.chars() {
-        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+    for (idx, ch) in text.char_indices() {
+        let w = char_width(ch);
         if ch.is_whitespace() {
-            flush(&mut tok, start_col, &mut out);
+            if let Some((start_byte, start_col)) = tok_start.take()
+                && let Some(tok) = text.get(start_byte..idx)
+            {
+                flush(tok, start_col, &mut out);
+            }
             col += w;
             continue;
         }
-        if tok.is_empty() {
-            start_col = col;
+        if tok_start.is_none() {
+            tok_start = Some((idx, col));
         }
-        tok.push(ch);
         col += w;
     }
-    flush(&mut tok, start_col, &mut out);
+    if let Some((start_byte, start_col)) = tok_start
+        && let Some(tok) = text.get(start_byte..)
+    {
+        flush(tok, start_col, &mut out);
+    }
     out
 }
 

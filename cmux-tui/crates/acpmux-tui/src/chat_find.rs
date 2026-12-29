@@ -120,18 +120,77 @@ fn fold(s: &str) -> String {
     out
 }
 
+/// Find the next byte offset `>= from` where `haystack` matches lowercase ASCII `needle`
+/// case-insensitively.
+#[inline]
+fn find_ascii_icase(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let (&first_lo, rest_needle) = needle.split_first()?;
+    if haystack.len() < from.saturating_add(needle.len()) {
+        return None;
+    }
+    let first_hi = first_lo.to_ascii_uppercase();
+    let limit = haystack.len() - needle.len();
+    let mut i = from;
+    if first_lo == first_hi {
+        while i <= limit {
+            if let Some(&b) = haystack.get(i)
+                && b == first_lo
+                && haystack
+                    .get(i + 1..i + needle.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return Some(i);
+            }
+            i += 1;
+        }
+    } else {
+        while i <= limit {
+            if let Some(&b) = haystack.get(i)
+                && (b == first_lo || b == first_hi)
+                && haystack
+                    .get(i + 1..i + needle.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return Some(i);
+            }
+            i += 1;
+        }
+    }
+    None
+}
+
 /// Every match of `query` in `rows`, in reading order, as display columns.
 pub fn search(rows: &[String], query: &str) -> Vec<Match> {
     let needle = fold(query);
     if needle.trim().is_empty() {
         return Vec::new();
     }
+    let needle_bytes = needle.as_bytes();
+    let needle_is_ascii = needle.is_ascii();
     let mut out = Vec::new();
     let mut folded = String::new();
     // Per folded byte: the display column its char starts at; one extra entry for the end.
     let mut col_at: Vec<usize> = Vec::new();
     let mut end_col: Vec<usize> = Vec::new();
     for (row, text) in rows.iter().enumerate() {
+        if needle_is_ascii && text.is_ascii() {
+            let tb = text.as_bytes();
+            let Some(mut pos) = find_ascii_icase(tb, needle_bytes, 0) else {
+                continue;
+            };
+            // Printable ASCII bytes (0x20..=0x7e) all have display width 1.
+            if !tb.iter().any(|&b| b < 0x20 || b == 0x7f) {
+                loop {
+                    let end = pos + needle_bytes.len();
+                    out.push(Match { row, start: pos, end });
+                    match find_ascii_icase(tb, needle_bytes, end) {
+                        Some(next) => pos = next,
+                        None => break,
+                    }
+                }
+                continue;
+            }
+        }
         folded.clear();
         col_at.clear();
         end_col.clear();

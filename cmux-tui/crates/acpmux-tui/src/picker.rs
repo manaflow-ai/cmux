@@ -63,31 +63,26 @@ impl Picker {
         p
     }
     pub fn refilter(&mut self) {
-        let f = self.filter.text().to_lowercase();
-        let mut vis = Vec::new();
-        for (i, r) in self.rows.iter().enumerate() {
-            if f.is_empty() {
-                vis.push(i);
-                continue;
-            }
-            if r.header {
-                // Keep a header when any of its rows match.
-                let any = self.rows.iter().skip(i + 1).take_while(|x| !x.header).any(|x| {
-                    x.label.to_lowercase().contains(&f)
-                        || x.value.to_lowercase().contains(&f)
-                        || x.group.to_lowercase().contains(&f)
-                });
-                if any {
-                    vis.push(i);
+        self.visible.clear();
+        if self.filter.is_empty() {
+            self.visible.extend(0..self.rows.len());
+        } else {
+            let f = self.filter.text().to_lowercase();
+            let mut pending_header: Option<usize> = None;
+            for (i, r) in self.rows.iter().enumerate() {
+                if r.header {
+                    pending_header = Some(i);
+                } else if render::contains_ignore_case(&r.label, &f)
+                    || render::contains_ignore_case(&r.value, &f)
+                    || render::contains_ignore_case(&r.group, &f)
+                {
+                    if let Some(h) = pending_header.take() {
+                        self.visible.push(h);
+                    }
+                    self.visible.push(i);
                 }
-            } else if r.label.to_lowercase().contains(&f)
-                || r.value.to_lowercase().contains(&f)
-                || r.group.to_lowercase().contains(&f)
-            {
-                vis.push(i);
             }
         }
-        self.visible = vis;
         self.cursor = self.cursor.min(self.visible.len().saturating_sub(1));
         self.snap_cursor(1);
         self.reveal = true;

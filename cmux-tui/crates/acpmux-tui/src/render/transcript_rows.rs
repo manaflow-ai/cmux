@@ -111,22 +111,8 @@ pub(super) fn transcript_rows_range(
                 let open = !detail.is_empty() && is_open(Toggle::Item(i), false);
                 // A diff names its files better than the harness's generic
                 // "Editing files": "Edited calc.py".
-                let files: Vec<String> = detail
-                    .lines()
-                    .filter_map(|l| l.strip_prefix("@@ "))
-                    .map(|p| p.rsplit('/').next().unwrap_or(p).to_owned())
-                    .collect();
-                let shown = if !files.is_empty()
-                    && (kind == "edit" || title.to_lowercase().contains("edit"))
-                {
-                    format!(
-                        "{} {}",
-                        if status == "completed" { "Edited" } else { "Editing" },
-                        files.join(", ")
-                    )
-                } else {
-                    shorten_tool_title(title)
-                };
+                let shown = edited_tool_title(kind, title, status, detail)
+                    .unwrap_or_else(|| shorten_tool_title(title));
                 let title_shown = truncate(&shown, iw.saturating_sub(4));
                 let text = format!("{indent}{glyph} {title_shown}");
                 let mut spans = vec![
@@ -337,21 +323,21 @@ pub(super) fn transcript_rows_range(
                         })
                         .is_some_and(|x| matches!(x, Item::Error { .. }));
                 let work_end = final_reply.unwrap_or(next_pos);
-                let work: Vec<usize> = vis.get(k..work_end).unwrap_or_default().to_vec();
+                let work = vis.get(k..work_end).unwrap_or_default();
                 let mut blocks = 0usize;
                 let mut tools = 0usize;
                 let mut commands = 0usize;
                 let mut failed_tools = 0usize;
                 let mut thoughts = 0usize;
                 let mut prev_group = false;
-                for &j in &work {
+                for &j in work {
                     match t.items.get(j) {
                         Some(Item::Tool { title, kind, status, .. }) => {
                             tools += 1;
                             if matches!(kind.as_str(), "execute" | "terminal" | "shell")
-                                || title.to_ascii_lowercase().contains("command")
-                                || title.to_ascii_lowercase().contains("bash")
-                                || title.to_ascii_lowercase().contains("shell")
+                                || contains_ascii_icase(title, "command")
+                                || contains_ascii_icase(title, "bash")
+                                || contains_ascii_icase(title, "shell")
                             {
                                 commands += 1;
                             }
@@ -478,7 +464,7 @@ pub(super) fn transcript_rows_range(
                     // "Edited 2 files  +21 -2": the turn's file edits, summed, visible even when folded.
                     let mut files: Vec<String> = Vec::new();
                     let (mut plus, mut minus) = (0usize, 0usize);
-                    for &j in &work {
+                    for &j in work {
                         if let Some(Item::Tool { detail, .. }) = t.items.get(j)
                             && let Some((p, m)) = acpmux::transcript::diff_counts(detail)
                         {
@@ -950,16 +936,6 @@ pub(super) fn late_steers_last(
         }
     }
     (vis, late)
-}
-
-/// The footer while acpmux waits out a capacity cut: the GUI's calm line, counting down.
-pub(super) fn capacity_row(wait: &serde_json::Value, c: &Chrome) -> Row {
-    let label = crate::capacity_wait::line(wait, now_ms());
-    let line = Line::from(vec![
-        Span::styled("◷ ".to_owned(), Style::default().fg(c.attention_fg)),
-        Span::styled(label.clone(), c.muted()),
-    ]);
-    Row { line, text: format!("◷ {label}"), item: usize::MAX, toggle: None }
 }
 
 pub(super) fn working_row(t: &Transcript, c: &Chrome) -> Row {

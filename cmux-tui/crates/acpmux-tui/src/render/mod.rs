@@ -59,19 +59,88 @@ pub struct Row {
     pub toggle: Option<Toggle>,
 }
 
+/// Fast zero-alloc ASCII case-insensitive substring check.
+/// `lower_needle` must already be lowercase ASCII.
+#[inline]
+pub(crate) fn contains_ascii_icase(haystack: &str, lower_needle: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = lower_needle.as_bytes();
+    let Some((&first_lo, rest_needle)) = nb.split_first() else {
+        return true;
+    };
+    if hb.len() < nb.len() {
+        return false;
+    }
+    let first_hi = first_lo.to_ascii_uppercase();
+    let limit = hb.len() - nb.len();
+    let mut i = 0;
+    if first_lo == first_hi {
+        while i <= limit {
+            if let Some(&b) = hb.get(i)
+                && b == first_lo
+                && hb.get(i + 1..i + nb.len()).is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    } else {
+        while i <= limit {
+            if let Some(&b) = hb.get(i)
+                && (b == first_lo || b == first_hi)
+                && hb.get(i + 1..i + nb.len()).is_some_and(|s| s.eq_ignore_ascii_case(rest_needle))
+            {
+                return true;
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Case-insensitive substring check matching `haystack.to_lowercase().contains(lower_needle)`,
+/// using a zero-alloc ASCII fast path when both strings are ASCII.
+#[inline]
+pub(crate) fn contains_ignore_case(haystack: &str, lower_needle: &str) -> bool {
+    if lower_needle.is_empty() {
+        return true;
+    }
+    if lower_needle.is_ascii() && haystack.is_ascii() {
+        contains_ascii_icase(haystack, lower_needle)
+    } else {
+        haystack.to_lowercase().contains(lower_needle)
+    }
+}
+
 pub fn truncate(s: &str, max: usize) -> String {
+    if s.bytes().all(|b| (0x20..=0x7e).contains(&b)) {
+        if s.len() <= max {
+            return s.to_owned();
+        }
+        let keep = max.saturating_sub(1);
+        let mut out = String::with_capacity(keep + '…'.len_utf8());
+        if let Some(head) = s.get(..keep) {
+            out.push_str(head);
+        }
+        out.push('…');
+        return out;
+    }
     if s.width() <= max {
         return s.to_owned();
     }
-    let mut out = String::new();
+    let mut cut = 0;
     let mut w = 0;
-    for ch in s.chars() {
+    for (idx, ch) in s.char_indices() {
         let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
         if w + cw + 1 > max {
             break;
         }
-        out.push(ch);
+        cut = idx + ch.len_utf8();
         w += cw;
+    }
+    let mut out = String::with_capacity(cut + '…'.len_utf8());
+    if let Some(head) = s.get(..cut) {
+        out.push_str(head);
     }
     out.push('…');
     out
@@ -210,13 +279,16 @@ pub fn is_system_noise(item: &Item) -> bool {
 /// directory (local or a peer's), so a session started in $HOME does not
 /// read as a project named after the user.
 pub fn project_label(cwd: &str) -> String {
-    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
     let trimmed = cwd.trim_end_matches('/');
-    if !home.is_empty() && trimmed == home.trim_end_matches('/') {
-        return "~".into();
+    if let Some(home) = dirs::home_dir() {
+        let home_str = home.to_string_lossy();
+        if !home_str.is_empty() && trimmed == home_str.trim_end_matches('/') {
+            return "~".into();
+        }
     }
-    let parts: Vec<&str> = trimmed.split('/').filter(|p| !p.is_empty()).collect();
-    if matches!(parts.as_slice(), ["Users" | "home", _]) {
+    let mut parts = trimmed.split('/').filter(|p| !p.is_empty());
+    if matches!((parts.next(), parts.next(), parts.next()), (Some("Users" | "home"), Some(_), None))
+    {
         return "~".into();
     }
     std::path::Path::new(trimmed)
@@ -248,25 +320,57 @@ pub fn session_title(s: &Value) -> String {
 
 /// Tool titles as the Codex app shows them: verbs kept, absolute paths cut
 /// to their last two segments, shell commands left alone.
+pub(super) fn edited_tool_title(
+    kind: &str,
+    title: &str,
+    status: &str,
+    detail: &str,
+) -> Option<String> {
+    if kind != "edit" && !contains_ignore_case(title, "edit") {
+        return None;
+    }
+    let verb = if status == "completed" { "Edited " } else { "Editing " };
+    let mut edited = String::new();
+    for l in detail.lines().filter_map(|l| l.strip_prefix("@@ ")) {
+        edited.push_str(if edited.is_empty() { verb } else { ", " });
+        edited.push_str(l.rsplit('/').next().unwrap_or(l));
+    }
+    (!edited.is_empty()).then_some(edited)
+}
+
+/// The footer while acpmux waits out a capacity cut: the GUI's calm line, counting down.
+pub(super) fn capacity_row(wait: &serde_json::Value, c: &Chrome) -> Row {
+    let label = crate::capacity_wait::line(wait, now_ms());
+    let line = Line::from(vec![
+        Span::styled("◷ ".to_owned(), Style::default().fg(c.attention_fg)),
+        Span::styled(label.clone(), c.muted()),
+    ]);
+    Row { line, text: format!("◷ {label}"), item: usize::MAX, toggle: None }
+}
+
 pub fn shorten_tool_title(title: &str) -> String {
-    let mut out: Vec<String> = Vec::new();
-    for word in title.split(' ') {
-        let w = word.trim_matches(|ch: char| ch == '\'' || ch == '"' || ch == '`' || ch == ',');
+    let mut out = String::with_capacity(title.len());
+    for (i, word) in title.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let w = word.trim_matches(|ch: char| matches!(ch, '\'' | '"' | '`' | ','));
         let is_path = w.starts_with('/') || w.starts_with("~/") || w.starts_with("./");
-        if is_path && w.matches('/').count() >= 2 {
+        if is_path && w.as_bytes().iter().filter(|&&b| b == b'/').count() >= 2 {
             let base = w.rsplit('/').next().unwrap_or(w);
-            out.push(if base.is_empty() { w.to_owned() } else { base.to_owned() });
+            out.push_str(if base.is_empty() { w } else { base });
         } else {
-            out.push(w.to_owned());
+            out.push_str(w);
         }
     }
-    let joined = out.join(" ");
     // "Read file X" reads better as "Read X".
-    joined.replacen("Read file ", "Read ", 1).replacen("Write file ", "Write ", 1).replacen(
-        "Edit file ",
-        "Edit ",
-        1,
-    )
+    for (from, to) in [("Read file ", "Read "), ("Write file ", "Write "), ("Edit file ", "Edit ")]
+    {
+        if let Some(pos) = out.find(from) {
+            out.replace_range(pos..pos + from.len(), to);
+        }
+    }
+    out
 }
 
 /// "just now", "5m ago", "3h ago", "2d ago".
