@@ -103,6 +103,36 @@ pub fn round(synced: &Tree, local: &Tree, remote: &Tree, content: &mut impl Cont
         out.synced.insert(path.to_owned(), hash.to_owned());
     }
     let decisions = three_tree::decide_tree(synced, local, remote);
+    if !decisions.values().any(|d| matches!(d, Decision::Conflict(_))) {
+        for (path, decision) in decisions {
+            match decision {
+                Decision::Nothing | Decision::Conflict(_) => {}
+                Decision::Push(Some(hash)) => {
+                    out.remote_ops.push(Op::Write { path: path.clone(), hash: hash.clone() });
+                    out.synced.insert(path, hash);
+                }
+                Decision::Push(None) => {
+                    out.synced.remove(&path);
+                    out.remote_ops.push(Op::Delete { path });
+                }
+                Decision::Apply(Some(hash)) => {
+                    out.local_ops.push(Op::Write { path: path.clone(), hash: hash.clone() });
+                    out.synced.insert(path, hash);
+                }
+                Decision::Apply(None) => {
+                    out.synced.remove(&path);
+                    out.local_ops.push(Op::Delete { path });
+                }
+                Decision::RecordSynced(Some(hash)) => {
+                    out.synced.insert(path, hash);
+                }
+                Decision::RecordSynced(None) => {
+                    out.synced.remove(&path);
+                }
+            }
+        }
+        return out;
+    }
     for (path, decision) in &decisions {
         match decision {
             Decision::Nothing => {}
@@ -250,6 +280,27 @@ fn encode_tree(tree: &Tree) -> Vec<u8> {
     bytes
 }
 
+#[inline]
+fn parse_decimal_len(bytes: &[u8]) -> Option<(usize, bool)> {
+    let (digits, has_plus) = match bytes.strip_prefix(b"+") {
+        Some(rest) if !rest.is_empty() => (rest, true),
+        _ => (bytes, false),
+    };
+    let &first = digits.first()?;
+    if !first.is_ascii_digit() {
+        return None;
+    }
+    let canonical = !has_plus && (digits.len() == 1 || first != b'0');
+    let mut val = usize::from(first.wrapping_sub(b'0'));
+    for &b in digits.get(1..).unwrap_or_default() {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add(usize::from(b.wrapping_sub(b'0')))?;
+    }
+    Some((val, canonical))
+}
+
 fn decode_tree_with_canonical(bytes: &[u8]) -> Result<(Tree, bool), BadRevision> {
     let mut rest = bytes.strip_prefix(REVISION_MAGIC.as_bytes()).ok_or(BadRevision("magic"))?;
     let mut canonical = true;
@@ -259,15 +310,10 @@ fn decode_tree_with_canonical(bytes: &[u8]) -> Result<(Tree, bool), BadRevision>
         }
         let colon = rest.iter().position(|&b| b == b':').ok_or(BadRevision("length"))?;
         let len_bytes = rest.get(..colon).ok_or(BadRevision("length"))?;
-        if *canonical
-            && !(len_bytes == b"0" || len_bytes.first().is_some_and(|b| (b'1'..=b'9').contains(b)))
-        {
+        let (len, is_canonical) = parse_decimal_len(len_bytes).ok_or(BadRevision("length"))?;
+        if !is_canonical {
             *canonical = false;
         }
-        let len: usize = std::str::from_utf8(len_bytes)
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .ok_or(BadRevision("length"))?;
         let start = colon + 1;
         let end = start.checked_add(len).ok_or(BadRevision("truncated"))?;
         let body = rest.get(start..end).ok_or(BadRevision("truncated"))?;
@@ -304,15 +350,47 @@ impl Revision {
     /// The revision's id: the SHA-256 of its canonical bytes, hex.
     pub fn id(&self) -> String {
         let mut hasher = Sha256::new();
-        hasher.update(REVISION_MAGIC.as_bytes());
+        let mut buf = [0u8; 1024];
+        let mut filled = 0usize;
+        let flush = |hasher: &mut Sha256, buf: &[u8; 1024], filled: &mut usize| {
+            if *filled > 0 {
+                if let Some(slice) = buf.get(..*filled) {
+                    hasher.update(slice);
+                }
+                *filled = 0;
+            }
+        };
+        let write = |hasher: &mut Sha256, buf: &mut [u8; 1024], filled: &mut usize, data: &[u8]| {
+            if data.len() > buf.len().saturating_sub(*filled) {
+                flush(hasher, buf, filled);
+                if data.len() >= buf.len() {
+                    hasher.update(data);
+                    return;
+                }
+            }
+            let end = filled.saturating_add(data.len());
+            if let Some(dst) = buf.get_mut(*filled..end) {
+                dst.copy_from_slice(data);
+                *filled = end;
+            } else {
+                hasher.update(data);
+            }
+        };
+        write(&mut hasher, &mut buf, &mut filled, REVISION_MAGIC.as_bytes());
         let mut num_buf = [0u8; 20];
         for (path, hash) in &self.tree {
             for field in [path.as_str(), hash.as_str()] {
-                hasher.update(format_usize_buf(field.len(), &mut num_buf));
-                hasher.update(b":");
-                hasher.update(field.as_bytes());
+                write(
+                    &mut hasher,
+                    &mut buf,
+                    &mut filled,
+                    format_usize_buf(field.len(), &mut num_buf),
+                );
+                write(&mut hasher, &mut buf, &mut filled, b":");
+                write(&mut hasher, &mut buf, &mut filled, field.as_bytes());
             }
         }
+        flush(&mut hasher, &buf, &mut filled);
         hex(&hasher.finalize())
     }
 }
@@ -384,5 +462,36 @@ impl Store for MemStore {
     }
     fn set_head(&mut self, pair: &str, id: &str) {
         self.heads.insert(pair.to_owned(), id.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod decimal_len_tests {
+    use super::*;
+
+    #[test]
+    fn parse_decimal_len_matches_usize_from_str_and_canonical_flag() {
+        for raw in [
+            b"".as_slice(),
+            b"+",
+            b"0",
+            b"00",
+            b"05",
+            b"+5",
+            b"42",
+            b"123456",
+            b"-1",
+            b"12a",
+            b"999999999999999999999999999999",
+        ] {
+            let expected = std::str::from_utf8(raw).ok().and_then(|s| s.parse::<usize>().ok());
+            let expected_canon =
+                raw == b"0" || raw.first().is_some_and(|b| (b'1'..=b'9').contains(b));
+            let got = parse_decimal_len(raw);
+            assert_eq!(got.map(|(v, _)| v), expected, "value mismatch for {raw:?}");
+            if let Some((_, canon)) = got {
+                assert_eq!(canon, expected_canon, "canonical mismatch for {raw:?}");
+            }
+        }
     }
 }

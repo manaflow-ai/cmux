@@ -172,7 +172,15 @@ impl Shared {
     }
 
     fn log(&mut self, level: &str, message: &str) {
-        let message: String = message.chars().take(MAX_LOG_CHARS).collect();
+        let truncated = if message.len() <= MAX_LOG_CHARS {
+            message
+        } else {
+            match message.char_indices().nth(MAX_LOG_CHARS) {
+                Some((idx, _)) => message.get(..idx).unwrap_or(message),
+                None => message,
+            }
+        };
+        let message = truncated.to_owned();
         let bytes = message.len();
         self.push(FromHost::Log { level: level.to_string(), message }, bytes);
     }
@@ -461,7 +469,7 @@ impl AppVm {
         state: Option<Value>,
     ) -> Result<(), VmError> {
         let state = state.filter(|values| {
-            let bytes = values.to_string().len();
+            let bytes = crate::particles::compact_json_len(values);
             match crate::protocol::kept_state_refusal(values, bytes) {
                 Some(why) => {
                     self.shared.borrow_mut().log("warn", &why);
@@ -506,9 +514,10 @@ impl AppVm {
         export: &str,
         ctx_json: &Value,
     ) -> Result<Option<String>, VmError> {
-        let args = (mount.to_string(), export.to_string(), ctx_json.to_string());
-        let result =
-            self.enter("mount", move |ctx| call_global::<_, String>(ctx, "__cmuxAppMount", args))?;
+        let ctx_str = ctx_json.to_string();
+        let result = self.enter("mount", move |ctx| {
+            call_global::<_, String>(ctx, "__cmuxAppMount", (mount, export, ctx_str))
+        })?;
         Ok(match result {
             Ok(message) if message.is_empty() => None,
             Ok(message) => Some(message),
@@ -517,8 +526,9 @@ impl AppVm {
     }
 
     pub fn unmount(&mut self, mount: &str) -> Result<(), VmError> {
-        let args = (mount.to_string(),);
-        self.entry_unit("unmount", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppUnmount", args))
+        self.entry_unit("unmount", move |ctx| {
+            call_global::<_, ()>(ctx, "__cmuxAppUnmount", (mount,))
+        })
     }
 
     pub fn dispatch(
@@ -528,14 +538,17 @@ impl AppVm {
         event: &str,
         payload: &Value,
     ) -> Result<(), VmError> {
-        let args = (mount.to_string(), node.to_string(), event.to_string(), payload.to_string());
-        self.entry_unit("dispatch", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppDispatch", args))
+        let payload_str = payload.to_string();
+        self.entry_unit("dispatch", move |ctx| {
+            call_global::<_, ()>(ctx, "__cmuxAppDispatch", (mount, node, event, payload_str))
+        })
     }
 
     /// A widget mount's host-owned tick: sets its `now()` clock to `now_ms`.
     pub fn tick(&mut self, mount: &str, now_ms: u64) -> Result<(), VmError> {
-        let args = (mount.to_string(), now_ms as f64);
-        self.entry_unit("tick", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppTick", args))
+        self.entry_unit("tick", move |ctx| {
+            call_global::<_, ()>(ctx, "__cmuxAppTick", (mount, now_ms as f64))
+        })
     }
 
     /// Answers one `call`. Unknown callback ids are ignored.
@@ -584,11 +597,21 @@ impl AppVm {
         gesture: Option<&str>,
     ) -> Result<(), VmError> {
         // The runtime takes the invocation context as JSON (`{gesture?}`).
-        let ctx = serde_json::json!({ "gesture": gesture }).to_string();
-        let call = (export.to_string(), args.to_string(), cb as f64, ctx);
+        let ctx_json = gesture_context_json(gesture);
+        let args_json = args.to_string();
         self.entry_unit("command", move |ctx| {
-            call_global::<_, ()>(ctx, "__cmuxAppRunCommand", call)
+            call_global::<_, ()>(
+                ctx,
+                "__cmuxAppRunCommand",
+                (export, args_json, cb as f64, ctx_json),
+            )
         })
+    }
+
+    /// True when at least one timer is currently armed.
+    #[inline]
+    pub fn has_timers(&self) -> bool {
+        !self.shared.borrow().timers.is_empty()
     }
 
     /// The earliest timer due time, if any timer is armed.
@@ -598,21 +621,26 @@ impl AppVm {
 
     /// Fires every timer due at `now` (repeating ones are re-armed first).
     pub fn fire_due_timers(&mut self, now: Instant) -> Result<(), VmError> {
-        let due: Vec<u64> = {
+        let mut due: Vec<u64> = Vec::new();
+        {
             let mut shared = self.shared.borrow_mut();
-            let ids: Vec<u64> =
-                shared.timers.iter().filter(|(_, t)| t.due <= now).map(|(id, _)| *id).collect();
-            for id in &ids {
-                let repeat = shared.timers[id].repeat;
-                match repeat {
-                    Some(every) => shared.timers.get_mut(id).expect("timer").due = now + every,
-                    None => {
-                        shared.timers.remove(id);
-                    }
-                }
+            if shared.timers.is_empty() {
+                return Ok(());
             }
-            ids
-        };
+            shared.timers.retain(|&id, timer| {
+                if timer.due <= now {
+                    due.push(id);
+                    if let Some(every) = timer.repeat {
+                        timer.due = now.checked_add(every).unwrap_or(now);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                }
+            });
+        }
         for id in due {
             self.shared.borrow_mut().in_timer = true;
             let fired = self.entry_unit("timer", move |ctx| {
@@ -749,11 +777,16 @@ impl AppVm {
                 if self.limit_hit() {
                     return;
                 }
-                let body = json!({"code": "app.limit", "message": "too many pending calls", "retryable": true}).to_string();
+                const APP_LIMIT_BODY: &str =
+                    r#"{"code":"app.limit","message":"too many pending calls","retryable":true}"#;
                 let outcome = self.context.with(|ctx| {
-                    call_global::<_, ()>(&ctx, "__cmuxAppResolve", (cb as f64, false, body))
-                        .catch(&ctx)
-                        .map_err(|e| e.to_string())
+                    call_global::<_, ()>(
+                        &ctx,
+                        "__cmuxAppResolve",
+                        (cb as f64, false, APP_LIMIT_BODY),
+                    )
+                    .catch(&ctx)
+                    .map_err(|e| e.to_string())
                 });
                 if let Err(error) = outcome {
                     self.shared.borrow_mut().log("error", &format!("resolve: {error}"));
@@ -999,11 +1032,8 @@ fn install_native<'js>(
             let (mount, ops) = (text(&mount)?, text(&ops)?);
             let bytes = mount.len() + ops.len();
             let mut ops = parse(&ops);
-            // `Particles {choreography}` (particles.rs): a refused document goes out as null,
-            // with a log line naming the first bad path.
-            let mut refused = crate::particles::sanitize_scene_ops(&mut ops);
-            // Motion props (motion.rs, `cmux.motion/1`): canonical values, an invalid one as null.
-            refused.extend(crate::motion::sanitize_scene_ops(&mut ops));
+            // Single-pass validation of `Particles {choreography}` and `cmux.motion/1` props.
+            let refused = crate::motion::sanitize_scene_batch(&mut ops);
             let mut shared = s.borrow_mut();
             for message in refused {
                 shared.log("warn", &message);
@@ -1054,10 +1084,10 @@ fn install_native<'js>(
                 }
                 let (level, message) = (text(&level)?, text(&message)?);
                 let level = match level.as_str() {
-                    "debug" | "info" | "warn" | "error" => level,
-                    _ => "info".to_string(),
+                    "debug" | "info" | "warn" | "error" => level.as_str(),
+                    _ => "info",
                 };
-                s.borrow_mut().log(&level, &message);
+                s.borrow_mut().log(level, &message);
                 Ok(())
             },
         )?,
@@ -1104,7 +1134,7 @@ fn install_native<'js>(
         "zone",
         Function::new(ctx.clone(), move |name: V<'js>, at: f64| -> rquickjs::Result<String> {
             if g.stopped() {
-                return Ok(json!({ "error": "stopped" }).to_string());
+                return Ok(r#"{"error":"stopped"}"#.to_owned());
             }
             Ok(zone_json(&text(&name)?, at))
         })?,
@@ -1114,6 +1144,29 @@ fn install_native<'js>(
     Ok(())
 }
 
+#[inline]
+fn is_plain_json_str(s: &str) -> bool {
+    s.bytes().all(|b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\')
+}
+
+pub(crate) fn gesture_context_json(gesture: Option<&str>) -> String {
+    let Some(gesture) = gesture else {
+        return r#"{"gesture":null}"#.to_owned();
+    };
+    if is_plain_json_str(gesture) {
+        let mut out = String::with_capacity(14usize.saturating_add(gesture.len()));
+        out.push_str(r#"{"gesture":""#);
+        out.push_str(gesture);
+        out.push_str(r#""}"#);
+        return out;
+    }
+    let mut buf = Vec::with_capacity(16usize.saturating_add(gesture.len()));
+    buf.extend_from_slice(br#"{"gesture":"#);
+    let _ = serde_json::to_writer(&mut buf, gesture);
+    buf.push(b'}');
+    String::from_utf8(buf).unwrap_or_else(|_| r#"{"gesture":null}"#.to_owned())
+}
+
 /// `__cmuxAppNative.zone(name, atMs)`: an IANA zone's UTC offset and abbreviation at
 /// an instant, as JSON (`{"offsetMinutes","abbreviation"}`, or `{"error"}` for a name
 /// the database does not know). QuickJS has no Intl, so this is how an extension shows
@@ -1121,6 +1174,7 @@ fn install_native<'js>(
 pub(crate) fn zone_json(name: &str, at_ms: f64) -> String {
     use chrono::{Offset as _, TimeZone as _};
     use chrono_tz::OffsetName as _;
+    use std::fmt::Write as _;
     let Ok(tz) = name.parse::<chrono_tz::Tz>() else {
         return json!({ "error": format!("{name} is not an IANA time zone") }).to_string();
     };
@@ -1131,5 +1185,60 @@ pub(crate) fn zone_json(name: &str, at_ms: f64) -> String {
     let offset = tz.offset_from_utc_datetime(&instant.naive_utc());
     let minutes = offset.fix().local_minus_utc() / 60;
     let abbreviation = offset.abbreviation().unwrap_or_default();
+    if is_plain_json_str(abbreviation) {
+        let mut out = String::with_capacity(42usize.saturating_add(abbreviation.len()));
+        out.push_str(r#"{"abbreviation":""#);
+        out.push_str(abbreviation);
+        out.push_str(r#"","offsetMinutes":"#);
+        let _ = write!(out, "{minutes}}}");
+        return out;
+    }
     json!({ "offsetMinutes": minutes, "abbreviation": abbreviation }).to_string()
+}
+
+#[cfg(test)]
+mod vm_helper_tests {
+    use super::*;
+
+    #[test]
+    fn zone_json_matches_serde_dom_for_valid_and_invalid_inputs() {
+        use chrono::{Offset as _, TimeZone as _};
+        use chrono_tz::OffsetName as _;
+        for (name, at_ms) in [
+            ("UTC", 0.0),
+            ("Asia/Tokyo", 0.0),
+            ("America/New_York", 1_780_315_200_000.0),
+            ("America/New_York", 1_768_478_400_000.0),
+            ("Asia/Kolkata", 1_700_000_000_000.0),
+            ("Pacific/Kiritimati", 1_700_000_000_000.0),
+        ] {
+            let tz = name.parse::<chrono_tz::Tz>().unwrap();
+            let instant = chrono::DateTime::from_timestamp_millis(at_ms as i64).unwrap();
+            let offset = tz.offset_from_utc_datetime(&instant.naive_utc());
+            let expected = json!({
+                "offsetMinutes": offset.fix().local_minus_utc() / 60,
+                "abbreviation": offset.abbreviation().unwrap_or_default(),
+            })
+            .to_string();
+            assert_eq!(zone_json(name, at_ms), expected, "mismatch for {name}");
+        }
+        let err_zone: Value = serde_json::from_str(&zone_json("Mars/Olympus", 0.0)).unwrap();
+        assert!(err_zone["error"].as_str().unwrap().contains("Mars/Olympus"));
+        let err_time: Value = serde_json::from_str(&zone_json("UTC", 1e300)).unwrap();
+        assert!(err_time["error"].as_str().unwrap().contains("is not a time"));
+    }
+
+    #[test]
+    fn gesture_context_json_matches_serde_dom() {
+        for gesture in [
+            None,
+            Some(""),
+            Some("g_0123456789abcdef"),
+            Some("has \"quotes\" and \\ backslash"),
+            Some("line\nbreak\u{0000}and 日本語"),
+        ] {
+            let expected = json!({ "gesture": gesture }).to_string();
+            assert_eq!(gesture_context_json(gesture), expected, "mismatch for {gesture:?}");
+        }
+    }
 }

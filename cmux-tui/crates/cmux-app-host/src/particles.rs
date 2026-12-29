@@ -150,7 +150,7 @@ impl std::io::Write for CountingWriter {
     }
 }
 
-fn compact_json_len(doc: &Value) -> usize {
+pub(crate) fn compact_json_len(doc: &Value) -> usize {
     let mut counter = CountingWriter(0);
     match serde_json::to_writer(&mut counter, doc) {
         Ok(()) => counter.0,

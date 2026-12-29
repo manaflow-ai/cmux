@@ -91,3 +91,36 @@ fn live_beats_age_their_idle_time() {
     p.beat(beat("a", Kind::Person, "mac", DeviceKind::Mac, 1, Activity::Present), 1_000);
     assert_eq!(p.live_beats(6_000)[0].idle_ms, 5_000);
 }
+
+#[test]
+fn leave_and_expire_clean_up_multi_device_members_deterministically() {
+    let mut p = Presence::default();
+    let alice = Member { id: "person:alice".into(), name: "Alice".into(), kind: Kind::Person };
+    let bob = Member { id: "person:bob".into(), name: "Bob".into(), kind: Kind::Person };
+    let mk = |member: &Member, device: &str, seq: u64| Beat {
+        member: member.clone(),
+        device: device.into(),
+        device_kind: DeviceKind::Mac,
+        seq,
+        activity: Activity::Present,
+        idle_ms: 0,
+        scopes: vec!["chat:1".into()],
+    };
+    assert!(p.beat(mk(&alice, "mac", 1), 1_000));
+    assert!(p.beat(mk(&alice, "phone", 1), 1_000));
+    assert!(p.beat(mk(&bob, "vm", 1), 5_000));
+    // Steady-state beat returns false (no change) and updates seq.
+    assert!(!p.beat(mk(&alice, "mac", 2), 2_000));
+    // Older/equal seq leave is refused; newer seq removes only that device.
+    assert!(!p.leave("person:alice", "mac", 2));
+    assert!(p.leave("person:alice", "mac", 3));
+    assert_eq!(p.here(Some("chat:1"), 2_500).len(), 2);
+    // Expiring alice's remaining device reports alice once and keeps bob.
+    assert_eq!(p.expire(32_000), vec!["person:alice".to_string()]);
+    let remaining = p.here(None, 32_000);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].member.id, "person:bob");
+    // Leaving bob's only device empties the table.
+    assert!(p.leave("person:bob", "vm", 2));
+    assert!(p.here(None, 32_000).is_empty());
+}
