@@ -184,11 +184,23 @@ function sameMembers(kept: readonly AcpmuxRow[], rows: readonly AcpmuxRow[], sta
   return true;
 }
 
+const EMPTY_IDS: readonly string[] = [];
+
 /// The ids of the messages a received row brought: a message's `msgId`, an inbox notice's prompt ids.
 function receivedIds(row: AcpmuxRow): readonly string[] {
-  if (row.incoming?.kind === "inbox") return row.incoming.notice.threads.flatMap((thread) => thread.promptIds);
+  if (row.incoming?.kind === "inbox") {
+    const threads = row.incoming.notice.threads;
+    if (threads.length === 0) return EMPTY_IDS;
+    if (threads.length === 1) return threads[0]!.promptIds;
+    const ids: string[] = [];
+    for (let i = 0; i < threads.length; i += 1) {
+      const promptIds = threads[i]!.promptIds;
+      for (let j = 0; j < promptIds.length; j += 1) ids.push(promptIds[j]!);
+    }
+    return ids;
+  }
   const message = row.incoming?.kind === "message" ? row.incoming.message : undefined;
-  return message?.msgId ? [message.msgId] : [];
+  return message?.msgId ? [message.msgId] : EMPTY_IDS;
 }
 
 function foldedRun(members: readonly AcpmuxRow[]): FoldedRun {
@@ -330,7 +342,9 @@ export function foldMessageRuns(rows: AcpmuxRow[], expanded: Folds, live = false
       continue;
     }
     if (look === "run-end" && stillInRun(rows, end)) {
-      out?.push(...rows.slice(index, end));
+      if (out) {
+        for (let at = index; at < end; at += 1) out.push(rows[at]!);
+      }
       index = end;
       continue;
     }
@@ -343,7 +357,9 @@ export function foldMessageRuns(rows: AcpmuxRow[], expanded: Folds, live = false
     }
     const { members, folded } = kept;
     if (!folded) {
-      out?.push(...members);
+      if (out) {
+        for (let m = 0; m < members.length; m += 1) out.push(members[m]!);
+      }
       index = end;
       continue;
     }
@@ -351,7 +367,17 @@ export function foldMessageRuns(rows: AcpmuxRow[], expanded: Folds, live = false
     // The line's id is its first row's key, or the key of the row Find or a link opened it for
     // (`revealFolds`): while that key is in the fold set the line is open, and a click on it
     // closes it by that same key.
-    const opened = expanded.size ? folded.run.rows.find((rowId) => expanded.has(messageRunRowId(rowId))) : undefined;
+    let opened: string | undefined;
+    if (expanded.size) {
+      const runRows = folded.run.rows;
+      for (let r = 0; r < runRows.length; r += 1) {
+        const rowId = runRows[r]!;
+        if (expanded.has(messageRunRowId(rowId))) {
+          opened = rowId;
+          break;
+        }
+      }
+    }
     const open = opened !== undefined;
     // The line draws in its first row's frame: the run on screen becomes the line in place, with no
     // unmount and no second entrance (Leo, 2026-11-07, on a run whose steered message the agent
@@ -373,7 +399,10 @@ export function foldMessageRuns(rows: AcpmuxRow[], expanded: Folds, live = false
       };
     }
     out.push(kept.line);
-    if (open) out.push({ ...first, frame: `${frame}:${MESSAGE_RUN}` }, ...members.slice(1));
+    if (open) {
+      out.push({ ...first, frame: `${frame}:${MESSAGE_RUN}` });
+      for (let m = 1; m < members.length; m += 1) out.push(members[m]!);
+    }
     index = end;
   }
   return out ?? rows;
@@ -414,33 +443,54 @@ export function messageRunFoldFor(drawn: readonly AcpmuxRow[], rowId: string): s
 /// file, received a message". The work between is counted as a run of tool calls counts
 /// (toolRunSummary.ts).
 export function messageRunSummary(t: Translate, run: AcpmuxMessageRun): string {
-  const sent = run.sent
-    ? [run.sent === 1 ? t("messageRun.sent.one") : t("messageRun.sent.other", { n: run.sent })]
-    : [];
-  const received = run.received
-    ? [run.received === 1 ? t("messageRun.received.one") : t("messageRun.received.other", { n: run.received })]
-    : [];
+  const sentPhrase = run.sent
+    ? run.sent === 1
+      ? t("messageRun.sent.one")
+      : t("messageRun.sent.other", { n: run.sent })
+    : undefined;
+  const receivedPhrase = run.received
+    ? run.received === 1
+      ? t("messageRun.received.one")
+      : t("messageRun.received.other", { n: run.received })
+    : undefined;
   const work = toolRunPhrases(t, run.work);
   // Each phrase in the order its kind first came in the run (`order`), so the line only grows at its
   // end while the run runs, and reads the same once it ended: a message sent after a command never
   // jumps in before it. A finished background task's lead stays first (toolRunSummary.ts).
   const categories = toolRunCategories(run.work) as string[];
-  const lead = work.slice(0, work.length - categories.length);
-  const byKind = new Map<string, string>([
-    ...(sent.length ? [["sent", sent[0]!] as const] : []),
-    ...(received.length ? [["received", received[0]!] as const] : []),
-    ...categories.map((category, at) => [category, work[lead.length + at]!] as const),
-  ]);
-  const ordered = (run.order ?? []).flatMap((kind) => {
-    const phrase = byKind.get(kind);
-    byKind.delete(kind);
-    return phrase === undefined ? [] : [phrase];
-  });
+  const leadCount = work.length - categories.length;
+  const byKind = new Map<string, string>();
+  if (sentPhrase !== undefined) byKind.set("sent", sentPhrase);
+  if (receivedPhrase !== undefined) byKind.set("received", receivedPhrase);
+  for (let i = 0; i < categories.length; i += 1) {
+    byKind.set(categories[i]!, work[leadCount + i]!);
+  }
+  const phrases: string[] = [];
+  for (let i = 0; i < leadCount; i += 1) phrases.push(work[i]!);
+  const order = run.order;
+  if (order) {
+    for (let i = 0; i < order.length; i += 1) {
+      const kind = order[i]!;
+      const phrase = byKind.get(kind);
+      if (phrase !== undefined) {
+        byKind.delete(kind);
+        phrases.push(phrase);
+      }
+    }
+  }
   // A run read before it kept its order draws as it did: messages sent, the work, then received.
-  const rest = [...sent, ...work.slice(lead.length), ...received].filter((phrase) =>
-    [...byKind.values()].includes(phrase),
-  );
-  const phrases = [...lead, ...ordered, ...rest];
+  if (byKind.size > 0) {
+    if (sentPhrase !== undefined && byKind.delete("sent")) phrases.push(sentPhrase);
+    for (let i = 0; i < categories.length; i += 1) {
+      const category = categories[i]!;
+      const phrase = byKind.get(category);
+      if (phrase !== undefined) {
+        byKind.delete(category);
+        phrases.push(phrase);
+      }
+    }
+    if (receivedPhrase !== undefined && byKind.delete("received")) phrases.push(receivedPhrase);
+  }
   const text = phrases.join(t("toolRun.separator"));
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
