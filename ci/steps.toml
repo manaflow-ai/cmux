@@ -166,25 +166,74 @@ fi
 rust_version=1.94.0
 # Use a complete pinned toolchain on a warm runner without syncing the release channel.
 # Disable the probe's implicit installation so a cold runner still takes the minimal install below.
+need_base=0
 if ! components="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$rust_version" --installed 2>/dev/null)" \
   || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$components" \
   || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$components"; then
-  rustup_locked "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt
+  need_base=1
 fi
-# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Two steps of one
-# wave that each need one installed it through the proxy at once and raced on rustup's download cache ("could not
-# rename 'downloaded' file", phone-speed-icount, pr pipeline / linux on blacksmith-16vcpu, run 49526752885): install
-# each here, one at a time. A warm runner only probes (no install, no channel sync).
-git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
-  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
-done | sort -u | while IFS= read -r ch; do
+# A cold runner (an overflow VM) has none of the toolchains the tree's rust-toolchain.toml files pin. Installing all 5
+# serially under rustup_locked spent ~28 s on cold Blacksmith VMs because rustup empties its shared downloads/ after
+# each install. Install missing repo toolchains in parallel into isolated per-channel staging RUSTUP_HOMEs beside the
+# primary install under one host-level cmux-toolchain.lock, then atomically rename staged toolchains into $rustup_home.
+missing_extra=()
+while IFS= read -r ch; do
+  [ -n "$ch" ] && [ "$ch" != "$rust_version" ] || continue
   ch_comp="$(RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" component list --toolchain "$ch" --installed 2>/dev/null || true)"
   if ! RUSTUP_AUTO_INSTALL=0 "$cargo_bin/rustup" run "$ch" rustc -V >/dev/null 2>&1 \
     || ! grep -Eq '^clippy(-[^[:space:]]+)?$' <<<"$ch_comp" \
     || ! grep -Eq '^rustfmt(-[^[:space:]]+)?$' <<<"$ch_comp"; then
-    rustup_locked "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt || true
+    missing_extra+=("$ch")
   fi
-done
+done < <(git ls-files -- '*rust-toolchain.toml' 2>/dev/null | while IFS= read -r f; do
+  sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$f"
+done | sort -u)
+if [ "$need_base" = 1 ] || [ "${#missing_extra[@]}" -gt 0 ]; then
+  rustup_locked bash -euo pipefail -c '
+    cargo_bin="$1"; rustup_home="$2"; rust_version="$3"; need_base="$4"; shift 4
+    stage_root="$rustup_home/.cmux-stage-$$"
+    trap "rm -rf \"\$stage_root\"" EXIT
+    base_pid=""
+    if [ "$need_base" = 1 ]; then
+      RUSTUP_HOME="$rustup_home" "$cargo_bin/rustup" toolchain install "$rust_version" --profile minimal --component clippy,rustfmt &
+      base_pid=$!
+    fi
+    extra_pids=()
+    for ch in "$@"; do
+      stage="$stage_root/$ch"
+      mkdir -p "$stage"
+      [ -f "$rustup_home/settings.toml" ] && cp "$rustup_home/settings.toml" "$stage/settings.toml" || true
+      ( RUSTUP_HOME="$stage" "$cargo_bin/rustup" toolchain install "$ch" --profile minimal --component clippy,rustfmt ) &
+      extra_pids+=("$!:$ch")
+    done
+    base_rc=0
+    if [ -n "$base_pid" ]; then
+      wait "$base_pid" || base_rc=$?
+    fi
+    mkdir -p "$rustup_home/toolchains" "$rustup_home/update-hashes"
+    for item in ${extra_pids[@]+"${extra_pids[@]}"}; do
+      pid="${item%%:*}"; ch="${item#*:}"
+      if wait "$pid"; then
+        stage="$stage_root/$ch"
+        if [ -d "$stage/toolchains" ]; then
+          for tc in "$stage/toolchains"/*; do
+            [ -e "$tc" ] || continue
+            dest="$rustup_home/toolchains/$(basename "$tc")"
+            [ -e "$dest" ] || mv "$tc" "$dest"
+          done
+        fi
+        if [ -d "$stage/update-hashes" ]; then
+          for uh in "$stage/update-hashes"/*; do
+            [ -e "$uh" ] || continue
+            dest="$rustup_home/update-hashes/$(basename "$uh")"
+            [ -e "$dest" ] || mv "$uh" "$dest"
+          done
+        fi
+      fi
+    done
+    exit "$base_rc"
+  ' _ "$cargo_bin" "$rustup_home" "$rust_version" "$need_base" ${missing_extra[@]+"${missing_extra[@]}"}
+fi
 mkdir -p "$CI_TOOLS/bin"
 for tool in rustup cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
   ln -sf "$cargo_bin/$tool" "$CI_TOOLS/bin/$tool"

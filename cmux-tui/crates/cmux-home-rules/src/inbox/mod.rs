@@ -4,6 +4,8 @@
 //! Swift types' own Codable shapes and answers JSON; words stay Swift's (an answer names a kind).
 
 pub mod actions;
+mod bytes;
+pub use bytes::call_bytes;
 pub mod group;
 pub mod layout;
 pub mod list;
@@ -85,176 +87,176 @@ pub const OPS: &[Op] = &[
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SourceRefreshReq {
+pub(super) struct SourceRefreshReq {
     #[serde(default)]
-    is_cloud: bool,
-    event: source::OwnerEvent,
+    pub(super) is_cloud: bool,
+    pub(super) event: source::OwnerEvent,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SourceAcceptReq {
-    reply: source::InboxReply,
+pub(super) struct SourceAcceptReq {
+    pub(super) reply: source::InboxReply,
     #[serde(default)]
-    last: Option<source::InboxReply>,
+    pub(super) last: Option<source::InboxReply>,
     #[serde(default)]
-    pending_writes: u64,
+    pub(super) pending_writes: u64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SourcePinReq {
+pub(super) struct SourcePinReq {
     #[serde(default)]
-    rows: Option<Vec<source::InboxRow>>,
-    id: String,
+    pub(super) rows: Option<Vec<source::InboxRow>>,
+    pub(super) id: String,
     #[serde(default)]
-    on: bool,
+    pub(super) on: bool,
     #[serde(default)]
-    now: u64,
+    pub(super) now: u64,
 }
 
 #[derive(Deserialize)]
-struct SourcePosition {
-    id: String,
-    position: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SourcePlaceReq {
-    #[serde(default)]
-    rows: Option<Vec<source::InboxRow>>,
-    #[serde(default)]
-    positions: Vec<SourcePosition>,
+pub(super) struct SourcePosition {
+    pub(super) id: String,
+    pub(super) position: u64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SourceAdoptReq {
+pub(super) struct SourcePlaceReq {
     #[serde(default)]
-    ids: Vec<String>,
+    pub(super) rows: Option<Vec<source::InboxRow>>,
     #[serde(default)]
-    base: u64,
+    pub(super) positions: Vec<SourcePosition>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SourceFlagReq {
+pub(super) struct SourceAdoptReq {
     #[serde(default)]
-    is_cloud: bool,
+    pub(super) ids: Vec<String>,
     #[serde(default)]
-    rows: Option<Vec<source::InboxRow>>,
-    id: String,
-    #[serde(default)]
-    on: bool,
+    pub(super) base: u64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RowsReq {
-    rows: Vec<Row>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PinsRowReq {
-    pins: pins::Pins,
-    row: Row,
+pub(super) struct SourceFlagReq {
     #[serde(default)]
-    on: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PinsRowsReq {
-    pins: pins::Pins,
-    rows: Vec<Row>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PinsPlaceReq {
-    pins: pins::Pins,
-    id: String,
-    index: i64,
-    shown: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PinsArrangeReq {
-    pins: pins::Pins,
-    order: Vec<String>,
+    pub(super) is_cloud: bool,
     #[serde(default)]
-    positions: Vec<u64>,
+    pub(super) rows: Option<Vec<source::InboxRow>>,
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) on: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PinsLeadingReq {
-    pins: pins::Pins,
-    #[serde(default)]
-    main: Option<String>,
+pub(super) struct RowsReq {
+    pub(super) rows: Vec<Row>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RowsMeReq {
-    rows: Vec<Row>,
-    me: String,
+pub(super) struct PinsRowReq {
+    pub(super) pins: pins::Pins,
+    pub(super) row: Row,
+    #[serde(default)]
+    pub(super) on: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WithoutDmReq {
-    contacts: Vec<Contact>,
-    rows: Vec<Row>,
+pub(super) struct PinsRowsReq {
+    pub(super) pins: pins::Pins,
+    pub(super) rows: Vec<Row>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MergedReq {
-    #[serde(default)]
-    team: Vec<Contact>,
-    #[serde(default)]
-    connections: Vec<Contact>,
-    #[serde(default)]
-    agents: Vec<Contact>,
+pub(super) struct PinsPlaceReq {
+    pub(super) pins: pins::Pins,
+    pub(super) id: String,
+    pub(super) index: i64,
+    pub(super) shown: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RosterReq {
-    contacts: Vec<Contact>,
-    rows: Vec<Row>,
+pub(super) struct PinsArrangeReq {
+    pub(super) pins: pins::Pins,
+    pub(super) order: Vec<String>,
     #[serde(default)]
-    main: Option<String>,
-    #[serde(default)]
-    me: Option<String>,
+    pub(super) positions: Vec<u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChiefDefaultReq {
+pub(super) struct PinsLeadingReq {
+    pub(super) pins: pins::Pins,
     #[serde(default)]
-    setting: Option<String>,
-    #[serde(default)]
-    local_running: bool,
+    pub(super) main: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChiefPlaceReq {
+pub(super) struct RowsMeReq {
+    pub(super) rows: Vec<Row>,
+    pub(super) me: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WithoutDmReq {
+    pub(super) contacts: Vec<Contact>,
+    pub(super) rows: Vec<Row>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MergedReq {
+    #[serde(default)]
+    pub(super) team: Vec<Contact>,
+    #[serde(default)]
+    pub(super) connections: Vec<Contact>,
+    #[serde(default)]
+    pub(super) agents: Vec<Contact>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RosterReq {
+    pub(super) contacts: Vec<Contact>,
+    pub(super) rows: Vec<Row>,
+    #[serde(default)]
+    pub(super) main: Option<String>,
+    #[serde(default)]
+    pub(super) me: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ChiefDefaultReq {
+    #[serde(default)]
+    pub(super) setting: Option<String>,
+    #[serde(default)]
+    pub(super) local_running: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ChiefPlaceReq {
     /// ChiefList's place: `thisMac`, `cloud` or `server` with a name.
-    place: ChiefPlace,
+    pub(super) place: ChiefPlace,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ShortlistReq {
-    statuses: Vec<text::GlanceStatus>,
+pub(super) struct ShortlistReq {
+    pub(super) statuses: Vec<text::GlanceStatus>,
     #[serde(default = "five")]
-    limit: usize,
+    pub(super) limit: usize,
 }
 
 fn five() -> usize {
@@ -263,200 +265,200 @@ fn five() -> usize {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct IndicatorReq {
-    status: text::GlanceStatus,
+pub(super) struct IndicatorReq {
+    pub(super) status: text::GlanceStatus,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ParticipantsMeReq {
-    participants: Vec<Participant>,
+pub(super) struct ParticipantsMeReq {
+    pub(super) participants: Vec<Participant>,
     #[serde(default)]
-    me: Option<String>,
+    pub(super) me: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PreviewReq {
-    preview: String,
+pub(super) struct PreviewReq {
+    pub(super) preview: String,
     #[serde(default)]
-    last: Option<text::LastMessage>,
+    pub(super) last: Option<text::LastMessage>,
     #[serde(default)]
-    participants: Vec<Participant>,
+    pub(super) participants: Vec<Participant>,
     #[serde(default)]
-    me: Option<String>,
+    pub(super) me: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ListTimeReq {
-    time: f64,
-    now: f64,
+pub(super) struct ListTimeReq {
+    pub(super) time: f64,
+    pub(super) now: f64,
     #[serde(default)]
-    utc_offset: f64,
+    pub(super) utc_offset: f64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NameReq {
-    name: String,
+pub(super) struct NameReq {
+    pub(super) name: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MatchReq {
-    row: Row,
-    needle: String,
+pub(super) struct MatchReq {
+    pub(super) row: Row,
+    pub(super) needle: String,
     #[serde(default)]
-    me: Option<String>,
+    pub(super) me: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UnreadReq {
-    pinned: Vec<Row>,
-    rest: Vec<Row>,
+pub(super) struct UnreadReq {
+    pub(super) pinned: Vec<Row>,
+    pub(super) rest: Vec<Row>,
     #[serde(default)]
-    unread_marks: BTreeSet<String>,
+    pub(super) unread_marks: BTreeSet<String>,
     #[serde(default)]
-    main_chief: Option<String>,
+    pub(super) main_chief: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NeighborReq {
-    order: Vec<String>,
+pub(super) struct NeighborReq {
+    pub(super) order: Vec<String>,
     #[serde(default)]
-    current: Option<String>,
-    offset: i64,
+    pub(super) current: Option<String>,
+    pub(super) offset: i64,
     #[serde(default)]
-    wrapping: bool,
+    pub(super) wrapping: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct NumberReq {
-    order: Vec<String>,
-    number: i64,
+pub(super) struct NumberReq {
+    pub(super) order: Vec<String>,
+    pub(super) number: i64,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ClampReq {
-    width: f64,
-    window: f64,
+pub(super) struct ClampReq {
+    pub(super) width: f64,
+    pub(super) window: f64,
     #[serde(default)]
-    minimum: Option<f64>,
+    pub(super) minimum: Option<f64>,
     #[serde(default)]
-    full_minimum: Option<f64>,
+    pub(super) full_minimum: Option<f64>,
     #[serde(default)]
-    transcript_minimum: Option<f64>,
+    pub(super) transcript_minimum: Option<f64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct DragReq {
-    proposed: f64,
-    widest: f64,
+pub(super) struct DragReq {
+    pub(super) proposed: f64,
+    pub(super) widest: f64,
     #[serde(default)]
-    minimum: Option<f64>,
+    pub(super) minimum: Option<f64>,
     #[serde(default)]
-    full_minimum: Option<f64>,
+    pub(super) full_minimum: Option<f64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ColumnReq {
+pub(super) struct ColumnReq {
     #[serde(default)]
-    list_minimum: Option<f64>,
+    pub(super) list_minimum: Option<f64>,
     #[serde(default)]
-    divider: Option<f64>,
+    pub(super) divider: Option<f64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct WorkspaceReq {
-    workspaces: Vec<layout::Workspace>,
+pub(super) struct WorkspaceReq {
+    pub(super) workspaces: Vec<layout::Workspace>,
     #[serde(default)]
-    leftover: Vec<String>,
+    pub(super) leftover: Vec<String>,
     #[serde(default)]
-    home: Option<String>,
+    pub(super) home: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GroupInfoReq {
-    is_group: bool,
+pub(super) struct GroupInfoReq {
+    pub(super) is_group: bool,
     #[serde(default)]
-    can_add_people: Option<bool>,
+    pub(super) can_add_people: Option<bool>,
     #[serde(default)]
-    can_rename: Option<bool>,
+    pub(super) can_rename: Option<bool>,
     #[serde(default)]
-    member_count: Option<i64>,
+    pub(super) member_count: Option<i64>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GroupMemberReq {
-    participant: Participant,
+pub(super) struct GroupMemberReq {
+    pub(super) participant: Participant,
     #[serde(default)]
-    me: Option<String>,
+    pub(super) me: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SheetNewReq {
-    title: String,
+pub(super) struct SheetNewReq {
+    pub(super) title: String,
     #[serde(default)]
-    chief_replies: Option<String>,
+    pub(super) chief_replies: Option<String>,
     #[serde(default)]
-    addable: Vec<Contact>,
+    pub(super) addable: Vec<Contact>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SheetStepReq {
-    sheet: group::Sheet,
-    event: group::Event,
+pub(super) struct SheetStepReq {
+    pub(super) sheet: group::Sheet,
+    pub(super) event: group::Event,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct SheetViewReq {
-    sheet: group::Sheet,
+pub(super) struct SheetViewReq {
+    pub(super) sheet: group::Sheet,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RouterStepReq {
+pub(super) struct RouterStepReq {
     #[serde(default)]
-    state: router::State,
-    event: router::Event,
+    pub(super) state: router::State,
+    pub(super) event: router::Event,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RouterRouteReq {
+pub(super) struct RouterRouteReq {
     #[serde(default)]
-    state: router::State,
-    intent: router::Intent,
+    pub(super) state: router::State,
+    pub(super) intent: router::Intent,
     #[serde(default)]
-    chief: String,
+    pub(super) chief: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ConnectionReq {
-    local: String,
+pub(super) struct ConnectionReq {
+    pub(super) local: String,
     #[serde(default)]
-    cloud: Option<String>,
+    pub(super) cloud: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct UploadReq {
-    owner: router::Owner,
-    reason: String,
+pub(super) struct UploadReq {
+    pub(super) owner: router::Owner,
+    pub(super) reason: String,
 }
 
 fn ids(rows: &[&Row]) -> Vec<String> {
@@ -465,29 +467,29 @@ fn ids(rows: &[&Row]) -> Vec<String> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ActionsAddableReq {
-    contacts: Vec<Contact>,
+pub(super) struct ActionsAddableReq {
+    pub(super) contacts: Vec<Contact>,
     #[serde(default)]
-    present: Vec<String>,
+    pub(super) present: Vec<String>,
     #[serde(default)]
-    people_only: bool,
+    pub(super) people_only: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ActionsNamedReq {
-    text: String,
+pub(super) struct ActionsNamedReq {
+    pub(super) text: String,
     #[serde(default)]
-    contacts: Vec<Contact>,
+    pub(super) contacts: Vec<Contact>,
     #[serde(default)]
-    participants: Vec<Participant>,
+    pub(super) participants: Vec<Participant>,
     #[serde(default)]
-    me: Option<String>,
+    pub(super) me: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct ActionsNamesReq {
-    list: String,
+pub(super) struct ActionsNamesReq {
+    pub(super) list: String,
 }
 
 /// Runs `inbox.NAME`.

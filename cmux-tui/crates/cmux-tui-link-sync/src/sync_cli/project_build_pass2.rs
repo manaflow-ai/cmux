@@ -43,6 +43,9 @@ pub(crate) fn run_pass2(
         BinaryHeap::with_capacity(hot_keep.saturating_add(1));
     let mut kept_entries: Vec<(u32, String)> = Vec::new();
     let mut folded_names: HashMap<String, bool> = HashMap::new();
+    let mut first_child_name = String::new();
+    let mut p_rec = StagedRecord::empty();
+    let mut c_rec = StagedRecord::empty();
 
     let mut parent_ids_in: Option<BufReader<File>> = None;
     let mut cur_depth_file = buckets.take_depth_file(0).map_err(|e| Pass2Error::Fatal(e.into()))?;
@@ -65,11 +68,9 @@ pub(crate) fn run_pass2(
             })
             .transpose()
             .map_err(|e| Pass2Error::Fatal(e.into()))?;
-        let mut c_peek = match c_reader.as_mut() {
-            Some(reader) => {
-                StagedRecord::read_from(reader).map_err(|e| Pass2Error::Fatal(e.into()))?
-            }
-            None => None,
+        let mut has_c = match c_reader.as_mut() {
+            Some(reader) => c_rec.read_into(reader).map_err(|e| Pass2Error::Fatal(e.into()))?,
+            None => false,
         };
         let mut parent_ids_out = if d < max_depth {
             Some(BufWriter::with_capacity(
@@ -83,9 +84,7 @@ pub(crate) fn run_pass2(
         let mut p_idx = depth_starts.get(d).copied().unwrap_or(0);
         let mut c_idx = depth_starts.get(d.saturating_add(1)).copied().unwrap_or(total_u32);
 
-        while let Some(p_rec) =
-            StagedRecord::read_from(&mut p_reader).map_err(|e| Pass2Error::Fatal(e.into()))?
-        {
+        while p_rec.read_into(&mut p_reader).map_err(|e| Pass2Error::Fatal(e.into()))? {
             let parent = if d == 0 {
                 ROOT
             } else {
@@ -99,22 +98,35 @@ pub(crate) fn run_pass2(
             let (first_child, children) = if p_rec.rec_kind == REC_DIR {
                 let first = c_idx;
                 let mut count = 0u32;
-                folded_names.clear();
-                while let Some(child) = c_peek.as_ref() {
-                    if parent_nul_key(&child.nul_key) != p_rec.nul_key.as_slice() {
+                let mut first_child_kept = false;
+                if !folded_names.is_empty() {
+                    folded_names.clear();
+                }
+                while has_c {
+                    if parent_nul_key(&c_rec.nul_key) != p_rec.nul_key.as_slice() {
                         break;
                     }
                     let child_name =
-                        basename_str(&child.nul_key).map_err(|e| Pass2Error::Fatal(e.into()))?;
-                    let child_kept = child.rec_kind == REC_KEPT_FILE;
-                    if let Some(prev_kept) =
-                        folded_names.insert(child_name.to_lowercase(), child_kept)
-                    {
-                        let path = display_nul_key(&child.nul_key);
-                        return Err(Pass2Error::CaseCollision {
-                            error: anyhow::anyhow!("{path} collides by case with another path"),
-                            kept_involved: prev_kept || child_kept,
-                        });
+                        basename_str(&c_rec.nul_key).map_err(|e| Pass2Error::Fatal(e.into()))?;
+                    let child_kept = c_rec.rec_kind == REC_KEPT_FILE;
+                    if count == 0 {
+                        first_child_name.clear();
+                        first_child_name.push_str(child_name);
+                        first_child_kept = child_kept;
+                    } else {
+                        if count == 1 {
+                            folded_names
+                                .insert(fold_case_name(&first_child_name), first_child_kept);
+                        }
+                        if let Some(prev_kept) =
+                            folded_names.insert(fold_case_name(child_name), child_kept)
+                        {
+                            let path = display_nul_key(&c_rec.nul_key);
+                            return Err(Pass2Error::CaseCollision {
+                                error: anyhow::anyhow!("{path} collides by case with another path"),
+                                kept_involved: prev_kept || child_kept,
+                            });
+                        }
                     }
                     if let Some(out) = parent_ids_out.as_mut() {
                         out.write_all(&p_idx.to_le_bytes())
@@ -122,10 +134,11 @@ pub(crate) fn run_pass2(
                     }
                     c_idx = c_idx.saturating_add(1);
                     count = count.saturating_add(1);
-                    c_peek = match c_reader.as_mut() {
-                        Some(reader) => StagedRecord::read_from(reader)
-                            .map_err(|e| Pass2Error::Fatal(e.into()))?,
-                        None => None,
+                    has_c = match c_reader.as_mut() {
+                        Some(reader) => {
+                            c_rec.read_into(reader).map_err(|e| Pass2Error::Fatal(e.into()))?
+                        }
+                        None => false,
                     };
                 }
                 (first, count)
@@ -141,8 +154,9 @@ pub(crate) fn run_pass2(
             let (kind, size, link) = match p_rec.rec_kind {
                 REC_DIR => (Kind::Dir, 0, None),
                 REC_LINK => {
-                    let target = String::from_utf8(p_rec.text_a.clone())
-                        .map_err(|e| Pass2Error::Fatal(e.into()))?;
+                    let target = std::str::from_utf8(&p_rec.text_a)
+                        .map_err(|e| Pass2Error::Fatal(e.into()))?
+                        .to_owned();
                     let len = target.len() as u64;
                     (Kind::Link, len, Some(target))
                 }
@@ -163,17 +177,21 @@ pub(crate) fn run_pass2(
 
             let is_kept = p_rec.rec_kind == REC_KEPT_FILE;
             if is_kept {
-                let reason = String::from_utf8(p_rec.text_a.clone())
-                    .map_err(|e| Pass2Error::Fatal(e.into()))?;
+                let reason = std::str::from_utf8(&p_rec.text_a)
+                    .map_err(|e| Pass2Error::Fatal(e.into()))?
+                    .to_owned();
                 kept_entries.push((p_idx, reason));
             } else if p_rec.rec_kind == REC_FILE && hot_keep > 0 {
-                hot_heap.push(Reverse((entry.mtime_ns, Reverse(p_idx))));
-                if hot_heap.len() > hot_keep {
-                    hot_heap.pop();
+                let cand = Reverse((entry.mtime_ns, Reverse(p_idx)));
+                if hot_heap.len() < hot_keep {
+                    hot_heap.push(cand);
+                } else if let Some(mut worst) = hot_heap.peek_mut()
+                    && cand < *worst
+                {
+                    *worst = cand;
                 }
             }
 
-            let sub_path_str;
             let origin = if is_kept || kind != Kind::File {
                 ServeOrigin::None
             } else {
@@ -182,12 +200,12 @@ pub(crate) fn run_pass2(
                         ServeOrigin::Root { dev: p_rec.dev, ino: p_rec.ino, has_id: p_rec.has_id }
                     }
                     ORIGIN_ALT => {
-                        sub_path_str = String::from_utf8(p_rec.text_a.clone())
+                        let sub_path = std::str::from_utf8(&p_rec.text_a)
                             .map_err(|e| Pass2Error::Fatal(e.into()))?;
                         ServeOrigin::Alt {
                             root_id: u32::try_from(p_rec.aux_a)
                                 .map_err(|e| Pass2Error::Fatal(e.into()))?,
-                            sub_path: &sub_path_str,
+                            sub_path,
                             dev: p_rec.dev,
                             ino: p_rec.ino,
                             has_id: p_rec.has_id,
@@ -278,4 +296,9 @@ pub(crate) fn validate_nul_key(key: &[u8]) -> anyhow::Result<()> {
         anyhow::ensure!(name.len() <= 255, "{}: name longer than 255 bytes", display_nul_key(key));
     }
     Ok(())
+}
+
+#[inline]
+fn fold_case_name(name: &str) -> String {
+    if name.is_ascii() { name.to_ascii_lowercase() } else { name.to_lowercase() }
 }

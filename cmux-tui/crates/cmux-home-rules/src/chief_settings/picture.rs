@@ -135,7 +135,10 @@ pub fn render(crop: &Crop, width: i64, height: i64) -> Option<Render> {
         return None;
     }
     let source = Rect { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-    Some(Render { source, pixels: OUTPUT_PIXELS.min((source.width as i64).max(1)) })
+    Some(Render {
+        source,
+        pixels: OUTPUT_PIXELS.min(ops::f64_to_i64_saturating(source.width).max(1)),
+    })
 }
 
 /// The media type the registry keeps for a picture whose bytes start with `head` and run `length` bytes:
@@ -229,8 +232,8 @@ pub fn square_crop(width: i64, height: i64) -> Option<Rect> {
     }
     let side = width.min(height);
     Some(Rect {
-        x: ((width - side) / 2) as f64,
-        y: ((height - side) / 2) as f64,
+        x: (width.saturating_sub(side) / 2) as f64,
+        y: (height.saturating_sub(side) / 2) as f64,
         width: side as f64,
         height: side as f64,
     })

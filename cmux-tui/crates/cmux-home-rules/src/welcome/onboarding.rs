@@ -156,7 +156,7 @@ impl View {
             state,
             index,
             can_go_back: index > 0,
-            is_last: index == STEPS.len() - 1,
+            is_last: index == STEPS.len().saturating_sub(1),
             holds_welcome: state.shows || !state.decided,
         }
     }

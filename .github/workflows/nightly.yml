@@ -2128,7 +2128,7 @@ jobs:
           path: build-universal/Build/Products/Release/**/*.dSYM
           if-no-files-found: warn
           retention-days: 7  # retention-class: publish
-          compression-level: 6
+          compression-level: 1
           overwrite: true
       - &x49
         name: Keep the cmux-tui client dSYMs for Sentry
@@ -3329,6 +3329,7 @@ jobs:
         uses: *a-upload
         with: &w-retry-11
           name: cef-runtime-pack
+          compression-level: 0
           overwrite: true
           path: ${{ runner.temp }}/cef-runtime
           if-no-files-found: error
@@ -3344,6 +3345,7 @@ jobs:
         uses: *a-upload
         with: &w-retry-12
           name: language-packs
+          compression-level: 0
           overwrite: true
           path: |
             ${{ runner.temp }}/language-packs/
@@ -3498,6 +3500,7 @@ jobs:
         uses: *a-upload
         with: &w-retry-13
           name: cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          compression-level: 0
           overwrite: true
           path: |
             ${{ env.NIGHTLY_DMG_RELEASE }}
@@ -3566,6 +3569,7 @@ jobs:
         uses: *a-upload
         with: &w-retry-14
           name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          compression-level: 0
           overwrite: true
           path: |
             ${{ needs.decide.outputs.dmg_prefix }}-arm64.dmg
@@ -4992,6 +4996,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: &w-retry-23
           name: cmux-nightly-${{ steps.source.outputs.build_short_sha }}
+          compression-level: 0
           retention-days: 7  # retention-class: publish
           overwrite: true
           path: |
@@ -5678,6 +5683,7 @@ jobs:
         uses: *a-upload
         with: &w-retry-25
           name: cmux-nightly-prebuilt-deltas-${{ matrix.variant }}
+          compression-level: 0
           path: |
             nightly-delta/prebuilt/*.delta
             nightly-delta/prebuilt/oversized-bases.txt
@@ -5796,6 +5802,7 @@ jobs:
         uses: *a-upload
         with: &w-retry-26
           name: cmux-nightly-deltas-${{ matrix.variant }}
+          compression-level: 0
           path: nightly-delta/output/*
           if-no-files-found: error
           retention-days: 3  # retention-class: report
@@ -6872,12 +6879,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
-      - name: Finish the bundle size budget before the stray-process check
-        if: ${{ !cancelled() && !env.LEFT_SLOT }}
-        continue-on-error: true
-        run: |
-          python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" size-budget --timeout 240 \
-            || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$RUNNER_TEMP/nightly-helper-builds" size-budget
       - name: Refuse stray processes before the Sparkle key
         if: ${{ !env.LEFT_SLOT }}
         run: *refuse-stray
@@ -7862,6 +7863,7 @@ jobs:
         uses: *a-upload
         with: &live-code-upload
           name: live-code-${{ env.BUILD }}
+          compression-level: 0
           path: ${{ runner.temp }}/live-code/*.tar.gz
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
