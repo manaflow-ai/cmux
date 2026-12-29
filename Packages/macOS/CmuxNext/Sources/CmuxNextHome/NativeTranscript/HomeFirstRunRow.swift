@@ -40,6 +40,7 @@ final class HomeFirstRunRow: NSView {
     private var hoverFill = NSColor.clear
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var tracking: NSTrackingArea?
+    private(set) var cachedShortcutTextWidth: (text: String, font: NSFont, width: CGFloat)?
 
     init(title: String, icon: IconName) {
         label = ChromeLabel(labelWithString: title)
@@ -92,6 +93,16 @@ final class HomeFirstRunRow: NSView {
         paint()
     }
 
+    private func shortcutTextWidth() -> CGFloat {
+        let text = shortcutLabel.stringValue
+        guard !text.isEmpty else { return 0 }
+        let font = shortcutLabel.font ?? NSFont.systemFont(ofSize: TypeScale.Base.detail * scale)
+        if let cached = cachedShortcutTextWidth, cached.text == text, cached.font == font { return cached.width }
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        cachedShortcutTextWidth = (text, font, width)
+        return width
+    }
+
     private func paint() {
         surface.layer?.backgroundColor = (isHovered ? hoverFill : fill).cgColor
     }
@@ -102,7 +113,7 @@ final class HomeFirstRunRow: NSView {
         let inset: CGFloat = 12 * scale
         let side = CGFloat.iconRowSize(forLabelPointSize: 13 * scale)
         glyph.frame = CGRect(x: inset, y: (bounds.height - side) / 2, width: side, height: side)
-        let shortcutWidth = shortcutLabel.isHidden ? 0 : ceil(shortcutLabel.attributedStringValue.size().width) + 4
+        let shortcutWidth = shortcutLabel.isHidden ? 0 : shortcutTextWidth() + 4
         let shortcutHeight = ceil(shortcutLabel.intrinsicContentSize.height)
         shortcutLabel.frame = CGRect(x: bounds.width - inset - shortcutWidth, y: (bounds.height - shortcutHeight) / 2,
                                      width: shortcutWidth, height: shortcutHeight)
