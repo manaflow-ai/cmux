@@ -69,7 +69,9 @@ final class SidebarTreeRollUpView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        let noActions: [String: any CAAction] = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         for chip in chips {
+            chip.dot.actions = noActions
             layer?.addSublayer(chip.dot)
             addSubview(chip.count)
         }

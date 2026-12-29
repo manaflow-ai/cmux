@@ -44,8 +44,10 @@ public final class GlassRimView: NSView {
         layer?.addSublayer(gradient)
         gradient.startPoint = CGPoint(x: 0.5, y: 1)
         gradient.endPoint = CGPoint(x: 0.5, y: 0)
+        gradient.actions = ["bounds": NSNull(), "position": NSNull(), "colors": NSNull(), "locations": NSNull()]
         stroke.fillColor = nil
         stroke.strokeColor = NSColor.black.cgColor
+        stroke.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "lineWidth": NSNull()]
         gradient.mask = stroke
         setAccessibilityElement(false)
         applyColors()
@@ -98,6 +100,9 @@ public final class GlassRimView: NSView {
         guard appliedColorsKey != key else { return }
         appliedColorsKey = key
         colorsApplyCount += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         gradient.colors = [look.rimTop.nsColor.cgColor, bottom.nsColor.cgColor]
+        CATransaction.commit()
     }
 }
