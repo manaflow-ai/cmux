@@ -72,23 +72,32 @@ export function settingArms(
 
 function buildSettingArms(on: (name: string) => boolean, off: (name: string) => boolean): Record<string, string> {
   const arms: Record<string, string> = {};
-  for (const [name, entry] of Object.entries(SETTING_ARMS)) {
-    if (!on(name)) continue;
-    for (const arm of armsFor(entry)) arms[arm.experiment] = arm.arm;
+  for (const name in SETTING_ARMS) {
+    if (!Object.hasOwn(SETTING_ARMS, name) || !on(name)) continue;
+    for (const arm of armsFor(SETTING_ARMS[name]!)) arms[arm.experiment] = arm.arm;
   }
-  for (const [name, entry] of Object.entries(SETTING_OFF_ARMS)) {
-    if (!off(name)) continue;
-    for (const arm of armsFor(entry)) arms[arm.experiment] = arm.arm;
+  for (const name in SETTING_OFF_ARMS) {
+    if (!Object.hasOwn(SETTING_OFF_ARMS, name) || !off(name)) continue;
+    for (const arm of armsFor(SETTING_OFF_ARMS[name]!)) arms[arm.experiment] = arm.arm;
   }
   return arms;
 }
 
 /** The switch that picks an arm of `experimentId`, if any. */
 const ALL_SETTING_ARMS: Readonly<Record<string, SettingArmEntry>> = { ...SETTING_ARMS, ...SETTING_OFF_ARMS };
+const EXPERIMENT_TO_SWITCH: ReadonlyMap<string, string> = (() => {
+  const map = new Map<string, string>();
+  for (const name in ALL_SETTING_ARMS) {
+    if (!Object.hasOwn(ALL_SETTING_ARMS, name)) continue;
+    for (const arm of armsFor(ALL_SETTING_ARMS[name]!)) {
+      if (!map.has(arm.experiment)) map.set(arm.experiment, name);
+    }
+  }
+  return map;
+})();
 
 export function switchFor(experimentId: string): string | undefined {
-  const all = ALL_SETTING_ARMS;
-  return Object.keys(all).find((name) => armsFor(all[name]!).some((arm) => arm.experiment === experimentId));
+  return EXPERIMENT_TO_SWITCH.get(experimentId);
 }
 
 // The theme route: what the bootstrap set before this module ran, then each change. A page with no

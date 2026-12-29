@@ -19,11 +19,27 @@ const listeners = new Set<() => void>();
 /// on by default can pick a look when the person turns it off.
 export function setExperimentSwitches(value: unknown): void {
   const next: Record<string, boolean> = {};
+  let nextCount = 0;
+  let same = true;
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    for (const [name, on] of Object.entries(value)) if (typeof on === "boolean") next[name] = on;
+    const raw = value as Record<string, unknown>;
+    for (const name in raw) {
+      if (!Object.hasOwn(raw, name)) continue;
+      const on = raw[name];
+      if (typeof on === "boolean") {
+        next[name] = on;
+        nextCount += 1;
+        if (same && (!Object.hasOwn(current, name) || current[name] !== on)) same = false;
+      }
+    }
   }
-  const names = new Set([...Object.keys(current), ...Object.keys(next)]);
-  if ([...names].every((name) => current[name] === next[name])) return;
+  if (same) {
+    let currentCount = 0;
+    for (const name in current) {
+      if (Object.hasOwn(current, name)) currentCount += 1;
+    }
+    if (currentCount === nextCount) return;
+  }
   current = next;
   for (const listener of listeners) listener();
 }
