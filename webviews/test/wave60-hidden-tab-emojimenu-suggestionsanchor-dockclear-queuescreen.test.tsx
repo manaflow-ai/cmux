@@ -105,8 +105,8 @@ describe("Wave 60 hidden-tab guards", () => {
       } as DOMRect;
     };
     const matches = [
-      { key: "smile", emoji: "😄", code: "smile", matched: 3 },
-      { key: "rocket", emoji: "🚀", code: "rocket", matched: 3 },
+      { key: "smile", emoji: "😄", code: "smile", matched: 3, matchedAt: 0 },
+      { key: "rocket", emoji: "🚀", code: "rocket", matched: 3, matchedAt: 0 },
     ];
     await act(async () => {
       root.render(
