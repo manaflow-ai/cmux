@@ -21,10 +21,21 @@ a.update(pid=w["pid"],window_id=w["window_id"],delivery_mode="foreground")
 print(json.dumps(a))'; cua_win() { j=$(cua list_windows '{"on_screen_only":true}') || return 1; a=$(CUA_WINDOWS="$j" CUA_AT="$1" CUA_ARGS="$3" python3 -c "$CUA_PICK") || return 1; cua "$2" "$a"; }; pointer_to() { out=$(agent-desktop --headed mouse-move --xy "$1,$2" 2>&1); printf '%s' "$out" | grep -q '"ok":true' || { printf 'agent-desktop mouse-move: %s\n' "$out" | tail -c 600 >&2; return 1; }; cua move_cursor "{\"x\":$1,\"y\":$2}"; }; app_windows() { cmux-cua call list_windows '{"on_screen_only":true}' 2>/dev/null | python3 -c 'import json,sys;print(sum(1 for w in json.load(sys.stdin).get("windows",[]) if w.get("pid")))' 2>/dev/null || echo 0; }; chief_chrome() { c=$(python3 -c 'import json;print(json.load(open("/etc/cmux/roles.json"))["roles"]["browser"]["env"]["CMUX_BROWSER_HOST_CHROMIUM"])' 2>/dev/null); [ -x "$c" ] || c=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium); [ -n "$c" ] || { echo 'this machine has no Chrome' >&2; return 1; }; n0=$(app_windows); setsid -f "$c" --user-data-dir=/home/cmux/.cache/cmux-computer/chrome --no-first-run --no-default-browser-check --force-renderer-accessibility --window-position=0,0 --window-size=1280,800 --new-window "$1" >/dev/null 2>&1 </dev/null; end=$(($(date +%s) + 8)); while [ "$(date +%s)" -lt "$end" ]; do [ "$(app_windows)" -gt "$n0" ] && { echo '{"opened":true}'; return 0; }; sleep 0.25; done; echo 'Chrome showed no new window in 8 s' >&2; return 1; }; 
 """##
 
+    /// Punctuation keys by the character they type, as keysym names.
+    package static let punctuation: [Character: String] = [
+        "-": "minus", "=": "equal", ",": "comma", ".": "period", "/": "slash", ";": "semicolon",
+        "'": "apostrophe", "[": "bracketleft", "]": "bracketright", "\\": "backslash", "`": "grave", " ": "space",
+        // What Shift makes of a key (`charactersIgnoringModifiers` keeps Shift): ctrl+shift+question.
+        "!": "exclam", "@": "at", "#": "numbersign", "$": "dollar", "%": "percent", "^": "asciicircum",
+        "&": "ampersand", "*": "asterisk", "(": "parenleft", ")": "parenright", "_": "underscore", "+": "plus",
+        "{": "braceleft", "}": "braceright", "|": "bar", ":": "colon", "\"": "quotedbl", "<": "less",
+        ">": "greater", "?": "question", "~": "asciitilde",
+    ]
+
     private static let punctuationByKeysym: [String: String] = {
         var map: [String: String] = [:]
-        map.reserveCapacity(HomeChiefComputerKeys.punctuation.count)
-        for (character, name) in HomeChiefComputerKeys.punctuation {
+        map.reserveCapacity(punctuation.count)
+        for (character, name) in punctuation {
             map[name] = String(character)
         }
         return map
@@ -73,7 +84,7 @@ print(json.dumps(a))'; cua_win() { j=$(cua list_windows '{"on_screen_only":true}
 
     /// A key name of ``HomeChiefComputerKeys`` (xdotool's) as `cmux-cua` names it: lower case, Page Up and Down as
     /// `pageup` and `pagedown`, and a punctuation keysym it does not know (`apostrophe`, `question`) as its character.
-    static func machineKey(_ name: String) -> String {
+    package static func machineKey(_ name: String) -> String {
         switch name {
         case "Prior": return "pageup"
         case "Next": return "pagedown"

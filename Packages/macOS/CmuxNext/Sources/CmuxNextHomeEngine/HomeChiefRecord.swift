@@ -1,3 +1,4 @@
+import CmuxNextHostedChief
 import Foundation
 
 /// One of the user's Chiefs, as UserDO's `chief.list` reports it (Home's

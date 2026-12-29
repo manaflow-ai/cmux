@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextDesign
 import CmuxNextHome
+public import CmuxNextHostedChief
 
 /// The Chief's profile (Lawrence's reference, 2026-11-04, after Grok's bot panel): the avatar and name
 /// centered, the tabs Details · Settings · Computer, then the tab.
@@ -41,12 +42,7 @@ public final class HomeChiefProfileView: NSView {
     }
 
     /// Why a Set Up Computer ask made no computer, when asking again as it is would not help.
-    public enum SetUpRefusal: Error, Equatable, Sendable {
-        /// The owner's Chiefs on their Mac hold as many computers as they may at once (`computer.local_limit`).
-        case localLimit
-        /// This server makes no computers (the route is not there, or it is not set up for them).
-        case unavailable
-    }
+    public typealias SetUpRefusal = HomeChiefComputerSetUpRefusal
 
     static let columnWidth: CGFloat = 288
     static let popoverHorizontalInset: CGFloat = 14

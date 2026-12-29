@@ -16,7 +16,7 @@ public nonisolated struct BundledChiefMemoryTool: ChiefMemoryTool {
 
     /// The bundled tool, or nil when the build has none (Release, RC).
     public static func bundled(bin: URL? = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)) -> BundledChiefMemoryTool? {
-        let reply: Path = welcomeRule("welcome.memoryToolPath", ["bin": bin?.path], fallback: Path(path: nil))
+        let reply: Path = (try? HomeEngineRules.call("welcome.memoryToolPath", ["bin": bin?.path])) ?? Path(path: nil)
         guard let path = reply.path, FileManager.default.isExecutableFile(atPath: path) else { return nil }
         return BundledChiefMemoryTool(executable: URL(fileURLWithPath: path))
     }
@@ -51,17 +51,17 @@ public nonisolated struct BundledChiefMemoryTool: ChiefMemoryTool {
         guard process.terminationStatus == 0 else {
             // concurrency-allow: @concurrent: runs on the global executor, never the main actor
             let text = (try? String(contentsOf: errors, encoding: .utf8)) ?? ""
-            let failure: Failure = welcomeRule("welcome.memoryToolFailure", FailureInput(arguments: arguments, stderr: text),
-                                               fallback: Failure(message: text))
+            let failure: Failure = (try? HomeEngineRules.call("welcome.memoryToolFailure", FailureInput(arguments: arguments, stderr: text)))
+                ?? Failure(message: text)
             throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: failure.message])
         }
     }
 
     /// The tool's arguments for one direction (the Rust `welcome.memoryToolArgs` op).
     private static func arguments(_ direction: Direction, muxHome: URL, directory: URL) -> [String] {
-        let reply: Arguments = welcomeRule("welcome.memoryToolArgs",
-                                           ArgsInput(direction: direction, muxHome: muxHome.path, directory: directory.path),
-                                           fallback: Arguments(arguments: []))
+        let reply: Arguments = (try? HomeEngineRules.call("welcome.memoryToolArgs",
+                                                          ArgsInput(direction: direction, muxHome: muxHome.path, directory: directory.path)))
+            ?? Arguments(arguments: [])
         return reply.arguments
     }
 

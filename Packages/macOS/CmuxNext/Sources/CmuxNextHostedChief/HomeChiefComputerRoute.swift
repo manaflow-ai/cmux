@@ -12,9 +12,9 @@ import ImageIO
 public nonisolated struct HomeChiefComputerRoute: Sendable {
     /// The Chief's computer key: its agent id (`agent_…`), or `local:<id>` for a Chief of this Mac; nil for none.
     let agent: @MainActor @Sendable () -> String?
-    let send: HomeChiefHostedEngine.Send
+    let send: HostedChiefBrainSend
 
-    public init(agent: @escaping @MainActor @Sendable () -> String?, send: @escaping HomeChiefHostedEngine.Send) {
+    public init(agent: @escaping @MainActor @Sendable () -> String?, send: @escaping HostedChiefBrainSend) {
         self.agent = agent
         self.send = send
     }
@@ -35,7 +35,7 @@ public nonisolated struct HomeChiefComputerRoute: Sendable {
     }
 
     /// What the local route takes as a Chief id (backend LOCAL_CHIEF_ID): 1 to 64 of A-Z a-z 0-9 _ -.
-    static func isLocalID(_ id: String) -> Bool {
+    package static func isLocalID(_ id: String) -> Bool {
         let len = id.utf8.count
         return len >= 1 && len <= 64 && id.utf8.allSatisfy { isASCIIAlphaNum($0) || $0 == 0x5F || $0 == 0x2D }
     }
