@@ -59,12 +59,15 @@ pub(super) struct RollbackParams {
 /// One file name for an app id: every byte outside `[A-Za-z0-9._-]` is
 /// `%XX`, so two ids never share a folder and [`decode`] reverses it.
 pub(super) fn encode(app: &str) -> String {
+    const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(app.len());
     for byte in app.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-') {
             out.push(char::from(byte));
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            out.push('%');
+            out.push(char::from(HEX_UPPER.get(usize::from(byte >> 4)).copied().unwrap_or(b'0')));
+            out.push(char::from(HEX_UPPER.get(usize::from(byte & 0x0f)).copied().unwrap_or(b'0')));
         }
     }
     out

@@ -114,15 +114,20 @@ struct Grants {
 
 /// The image types `asset.get` answers, by file extension.
 fn image_type(path: &str) -> Option<&'static str> {
-    let ext = path.rsplit_once('.')?.1.to_ascii_lowercase();
-    Some(match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "svg" => "image/svg+xml",
-        _ => return None,
-    })
+    let ext = path.rsplit_once('.')?.1;
+    if ext.eq_ignore_ascii_case("png") {
+        Some("image/png")
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        Some("image/jpeg")
+    } else if ext.eq_ignore_ascii_case("gif") {
+        Some("image/gif")
+    } else if ext.eq_ignore_ascii_case("webp") {
+        Some("image/webp")
+    } else if ext.eq_ignore_ascii_case("svg") {
+        Some("image/svg+xml")
+    } else {
+        None
+    }
 }
 
 impl Supervisor {

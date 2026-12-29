@@ -579,7 +579,7 @@ pub fn download_asset(
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::apps::hex_lower(bytes)
 }
 
 /// Extracts the `path` directory of the archive's one top directory into
