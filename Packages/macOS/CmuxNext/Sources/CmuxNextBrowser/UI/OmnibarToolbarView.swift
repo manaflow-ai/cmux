@@ -13,6 +13,12 @@ import CmuxNextDesign
 /// owner says what they do (``onBack``, ``onForward``, ``onReload``) and when they are enabled
 /// (``setNavigation(canGoBack:canGoForward:canReload:)``).
 public final class OmnibarToolbarView: ArrowCursorView {
+    private struct NavigationKey: Equatable {
+        let canGoBack: Bool
+        let canGoForward: Bool
+        let canReload: Bool
+    }
+
     public let addressBar: AddressBarView
     /// The surface the suggestion card is clipped to (the page under the row); the window when nil.
     public weak var cardClip: NSView?
@@ -49,6 +55,10 @@ public final class OmnibarToolbarView: ArrowCursorView {
     /// Whether the row is a pane's toolbar row, under its tab strip, with the pane chrome's gaps (``OmnibarStyle/barTop(scale:withButtons:)``).
     /// A window's own location row (the popup window's) is not: its bar is centered in the row its host sizes.
     private let paneRow: Bool
+    private var appliedNavigationKey: NavigationKey?
+    private var appliedBackingScale: CGFloat?
+    var navigationApplyCount = 0
+    var backingReapplyCount = 0
 
     /// - Parameter paneRow: false for a location row of a window's own (the popup window's), which no tab strip or pane
     ///   outline borders: the bar is centered in the row, with none of the pane chrome's gaps.
@@ -122,9 +132,17 @@ public final class OmnibarToolbarView: ArrowCursorView {
 
     /// Enables Back, Forward and Reload (a row without `navigation` ignores it).
     public func setNavigation(canGoBack: Bool, canGoForward: Bool, canReload: Bool) {
-        back?.isEnabled = canGoBack
-        forward?.isEnabled = canGoForward
-        reload?.isEnabled = canReload
+        guard hasButtons else { return }
+        let key = NavigationKey(canGoBack: canGoBack, canGoForward: canGoForward, canReload: canReload)
+        guard appliedNavigationKey != key
+            || back?.isEnabled != canGoBack
+            || forward?.isEnabled != canGoForward
+            || reload?.isEnabled != canReload else { return }
+        appliedNavigationKey = key
+        navigationApplyCount += 1
+        if back?.isEnabled != canGoBack { back?.isEnabled = canGoBack }
+        if forward?.isEnabled != canGoForward { forward?.isEnabled = canGoForward }
+        if reload?.isEnabled != canReload { reload?.isEnabled = canReload }
     }
 
     @objc private func goBack() { onBack?() }
@@ -156,7 +174,11 @@ public final class OmnibarToolbarView: ArrowCursorView {
     /// The window's pixel grid snaps the height.
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        invalidateIntrinsicContentSize()
+        let nextHeight = preferredHeight
+        if shownHeight != nextHeight {
+            shownHeight = nextHeight
+            invalidateIntrinsicContentSize()
+        }
     }
 
     nonisolated public override var isFlipped: Bool { true }
@@ -164,6 +186,10 @@ public final class OmnibarToolbarView: ArrowCursorView {
     /// A move to a screen with another scale snaps the omnibar's top again.
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        let scale = OmnibarStyle.scale(of: self)
+        guard appliedBackingScale != scale else { return }
+        appliedBackingScale = scale
+        backingReapplyCount += 1
         density.reapply()
     }
 

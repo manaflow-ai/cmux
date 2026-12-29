@@ -1,5 +1,6 @@
 // Ask about this for another chat's ask (Needs you's row, the Needs your input pill): the pane that
 // shows that chat asks it, as its own row would.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 /// The `revealTurn` value the host hands the pane that shows a chat when Needs you in another pane
 /// asked about one of its asks (`chat.asks.open {ask}`, AgentPaneAskOpen.swift `askReveal`):
@@ -25,12 +26,63 @@ export function revealedAsk(value: string): RevealedAsk | undefined {
   const { sessionId, turnId, question } = parsed as Record<string, unknown>;
   if (typeof sessionId !== "string" || !sessionId) return undefined;
   if (typeof question !== "string" || !question.trim()) return undefined;
-  return { sessionId, question, ...(typeof turnId === "string" && turnId ? { turnId } : {}) };
+  return typeof turnId === "string" && turnId ? { sessionId, question, turnId } : { sessionId, question };
 }
 
 /// How long a just-opened pane may take to connect and show the chat before the ask is dropped.
 export const ASK_REVEAL_WAIT_MS = 15_000;
 const ASK_REVEAL_STEP_MS = 100;
+
+function sleepVisible(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const nowAt = Date.now();
+    const dueAt = nowAt + ms;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      stopVisibility();
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      resolve();
+    };
+
+    const arm = (delay: number) => {
+      if (done || timer !== undefined) return;
+      // timeout: poll revealed-ask readiness while page is visible
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done || isPageHidden()) return;
+        const remaining = dueAt - Date.now();
+        if (remaining > 0) {
+          arm(remaining);
+          return;
+        }
+        finish();
+      }, delay);
+    };
+
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      if (hidden) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        return;
+      }
+      const remaining = dueAt - Date.now();
+      if (remaining > 0) arm(remaining);
+      else finish();
+    });
+
+    if (!isPageHidden()) arm(ms);
+  });
+}
 
 /// Starts the side chat once this pane shows the ask's chat with its client connected (`ready`), at
 /// most `waitMs` after the reveal: a tab the host just opened gets the reveal with its handshake,
@@ -53,7 +105,7 @@ export async function runRevealedAsk(
   const deadline = Date.now() + waitMs;
   while (!ready(ask.sessionId)) {
     if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, stepMs));
+    await sleepVisible(stepMs);
   }
   await sideSession(ask.sessionId, ask.question);
   return true;

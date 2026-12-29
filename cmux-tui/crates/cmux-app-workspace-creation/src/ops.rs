@@ -49,7 +49,7 @@ use crate::spawner::{
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// The ops' prefix.
@@ -226,6 +226,20 @@ fn encode<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).unwrap_or(Value::Null)
 }
 
+fn single_field(key: &str, value: Value) -> Value {
+    let mut map = Map::with_capacity(1);
+    map.insert(key.to_owned(), value);
+    Value::Object(map)
+}
+
+fn env_to_value(env: BTreeMap<String, String>) -> Value {
+    let mut map = Map::with_capacity(env.len());
+    for (k, v) in env {
+        map.insert(k, Value::String(v));
+    }
+    Value::Object(map)
+}
+
 /// True for the ops [`call`] answers.
 pub fn serves(op: &str) -> bool {
     op.starts_with(PREFIX)
@@ -233,31 +247,37 @@ pub fn serves(op: &str) -> bool {
 
 /// Runs `op` on `request` (a JSON object; null means `{}`).
 pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
-    let request = if request.is_null() { json!({}) } else { request };
+    let request = if request.is_null() { Value::Object(Map::new()) } else { request };
     let Some(name) = op.strip_prefix(PREFIX) else {
         return Err(OpError::UnknownOp(op.to_owned()));
     };
     match name {
         "expand_tilde" => {
             let TildeRequest { path, home } = parse(request)?;
-            Ok(json!({ "path": expand_tilde(&path, &home) }))
+            Ok(single_field("path", Value::String(expand_tilde(&path, &home))))
         }
         "folder_name" => {
             let FolderNameRequest { directory, base } = parse(request)?;
-            Ok(json!({ "name": folder_name(&directory, base.as_deref()) }))
+            Ok(single_field(
+                "name",
+                folder_name(&directory, base.as_deref()).map_or(Value::Null, Value::String),
+            ))
         }
         "default_name" => {
             let DefaultNameRequest { workspaces, reserved } = parse(request)?;
-            Ok(json!({ "name": next_workspace_name(&workspaces, &reserved) }))
+            Ok(single_field("name", Value::String(next_workspace_name(&workspaces, &reserved))))
         }
         "placement_env" => {
             let PlacementEnvRequest { workspace, terminal } = parse(request)?;
-            Ok(json!({ "env": placement_environment(workspace.as_deref(), &terminal) }))
+            Ok(single_field(
+                "env",
+                env_to_value(placement_environment(workspace.as_deref(), &terminal)),
+            ))
         }
         "terminal_env" => {
             let TerminalEnvRequest { app, room, caller, workspace, terminal } = parse(request)?;
             let env = terminal_environment(&app, room.as_ref(), &caller, &workspace, &terminal);
-            Ok(json!({ "env": env }))
+            Ok(single_field("env", env_to_value(env)))
         }
         "spawn_placement" => {
             let SpawnPlacementRequest { setting, placing } = parse(request)?;
@@ -270,18 +290,21 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
         }
         "spawn_facts" => {
             let SpawnFactsRequest { spawn, local, tabs } = parse(request)?;
-            Ok(json!({
-                "plainNewTabPage": spawn.is_plain_new_tab_page(),
-                "showsBeforeDaemon": spawn.shows_before_daemon(local),
-                "opensPage": spawn.opens_page(&tabs),
-            }))
+            let mut map = Map::with_capacity(3);
+            map.insert("plainNewTabPage".to_owned(), Value::Bool(spawn.is_plain_new_tab_page()));
+            map.insert(
+                "showsBeforeDaemon".to_owned(),
+                Value::Bool(spawn.shows_before_daemon(local)),
+            );
+            map.insert("opensPage".to_owned(), Value::Bool(spawn.opens_page(&tabs)));
+            Ok(Value::Object(map))
         }
         "start_folder" => {
             let StartFolderRequest { spawn, room_folder, local, daemon_default, home } =
                 parse(request)?;
             let cwd =
                 spawn.start_folder(room_folder.as_deref(), local, daemon_default.as_deref(), &home);
-            Ok(json!({ "cwd": cwd }))
+            Ok(single_field("cwd", cwd.map_or(Value::Null, Value::String)))
         }
         "terminal_start" => {
             let WithSpawn::<TerminalStartFacts> { spawn, facts } = parse(request)?;
@@ -300,13 +323,16 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
         }
         "created_objects" => {
             let CreatedObjectsRequest { command, asked_workspace, reply } = parse(request)?;
-            Ok(json!({ "created": created_objects(command, asked_workspace, &reply) }))
+            Ok(single_field("created", encode(&created_objects(command, asked_workspace, &reply))))
         }
         "session_tab_refusal" => {
             let facts: SessionTabFacts = parse(request)?;
             let refusal = session_tab_refusal(&facts);
             let message = refusal.as_ref().map(|refusal| refusal.message());
-            Ok(json!({ "refusal": refusal, "message": message }))
+            let mut map = Map::with_capacity(2);
+            map.insert("refusal".to_owned(), encode(&refusal));
+            map.insert("message".to_owned(), message.map_or(Value::Null, Value::String));
+            Ok(Value::Object(map))
         }
         "session_tab_start" => {
             let SessionTabStartRequest { connected, facts } = parse(request)?;
@@ -315,7 +341,7 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
         }
         "tab_key" => {
             let TabKeyRequest { tab_resource_id, surface } = parse(request)?;
-            Ok(json!({ "key": tab_key(tab_resource_id.as_deref(), &surface) }))
+            Ok(single_field("key", Value::String(tab_key(tab_resource_id.as_deref(), &surface))))
         }
         "failure_plan" => {
             let FailurePlanRequest { step, kind } = parse(request)?;

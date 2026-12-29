@@ -11,6 +11,7 @@
 // agent pages' store is not persistent, so a choice kept only there was lost at every restart, as
 // the composer's look once was. Until the host's value comes, the launch's copy holds.
 import { useSyncExternalStore } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import {
   changeChatDisplay,
   notePickedElsewhere,
@@ -68,18 +69,52 @@ function onStorage(event: StorageEvent) {
   for (const listener of listeners) listener();
 }
 
+let storageAttached = false;
+let stopStorageVisibility: (() => void) | undefined;
+
+function attachStorage() {
+  if (storageAttached) return;
+  storageAttached = true;
+  globalThis.addEventListener?.("storage", onStorage);
+}
+
+function detachStorage() {
+  if (!storageAttached) return;
+  storageAttached = false;
+  globalThis.removeEventListener?.("storage", onStorage);
+}
+
+function startStorageWatch() {
+  if (stopStorageVisibility) return;
+  if (!isPageHidden()) attachStorage();
+  stopStorageVisibility = onPageVisibilityChange((hidden) => {
+    if (hidden) {
+      detachStorage();
+      return;
+    }
+    attachStorage();
+    const next = stored();
+    if (next !== on) {
+      on = next;
+      for (const listener of listeners) listener();
+    }
+  });
+}
+
+function stopStorageWatch() {
+  stopStorageVisibility?.();
+  stopStorageVisibility = undefined;
+  detachStorage();
+}
+
 function subscribe(listener: () => void) {
-  if (listeners.size === 0) {
-    globalThis.addEventListener?.("storage", onStorage);
-  }
+  if (listeners.size === 0) startStorageWatch();
   listeners.add(listener);
   // The host's value came or changed.
   const unfollow = subscribeChatDisplay(listener);
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) {
-      globalThis.removeEventListener?.("storage", onStorage);
-    }
+    if (listeners.size === 0) stopStorageWatch();
     unfollow();
   };
 }

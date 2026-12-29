@@ -331,23 +331,32 @@ final class SidebarNeedsYouTrayLine: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        let inset = SidebarStyle.horizontalInset / 2
-        let side = SidebarStyle.dotSize
+        let inset = SidebarStyle.horizontalInset / 2, side = SidebarStyle.dotSize
         let firstLine = quiet ? bounds.height : SidebarDensityTokens.rowHeight
-        glyph.frame = CGRect(x: inset, y: (firstLine - side) / 2, width: side, height: side)
-        glyph.cornerRadius = failed ? 1 : side / 2
-        let textX = quiet ? inset : glyph.frame.maxX + Metrics.space2
+        let glyphFrame = CGRect(x: inset, y: (firstLine - side) / 2, width: side, height: side)
+        let glyphRadius: CGFloat = failed ? 1 : side / 2
+        if glyph.frame != glyphFrame || glyph.cornerRadius != glyphRadius {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            if glyph.frame != glyphFrame { glyph.frame = glyphFrame }
+            if glyph.cornerRadius != glyphRadius { glyph.cornerRadius = glyphRadius }
+            CATransaction.commit()
+        }
+        let textX = quiet ? inset : glyphFrame.maxX + Metrics.space2
         let r = reason.naturalSize
-        reason.frame = NSRect(x: bounds.width - inset - ceil(r.width), y: (firstLine - r.height) / 2, width: ceil(r.width), height: r.height)
+        place(reason, NSRect(x: bounds.width - inset - ceil(r.width), y: (firstLine - r.height) / 2, width: ceil(r.width), height: r.height))
         // Allow and Deny stand where the reason was, so the line keeps its height.
         let a = NSSize(width: answers.naturalWidth, height: answers.naturalHeight)
-        answers.frame = NSRect(x: bounds.width - inset - a.width, y: (firstLine - a.height) / 2, width: a.width, height: a.height)
+        place(answers, NSRect(x: bounds.width - inset - a.width, y: (firstLine - a.height) / 2, width: a.width, height: a.height))
         let trailing = answers.isHidden ? reason.frame.minX : answers.frame.minX
         let t = title.naturalSize
-        title.frame = NSRect(x: textX, y: (firstLine - t.height) / 2, width: max(0, trailing - Metrics.space2 - textX), height: t.height)
-        let d = detail.naturalSize
-        detail.frame = NSRect(x: textX, y: firstLine - Metrics.space1, width: max(0, bounds.width - inset - textX), height: d.height)
+        place(title, NSRect(x: textX, y: (firstLine - t.height) / 2, width: max(0, trailing - Metrics.space2 - textX), height: t.height))
+        if !detail.isHidden {
+            let d = detail.naturalSize
+            place(detail, NSRect(x: textX, y: firstLine - Metrics.space1, width: max(0, bounds.width - inset - textX), height: d.height))
+        }
     }
 }

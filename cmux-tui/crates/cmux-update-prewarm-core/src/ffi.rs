@@ -8,8 +8,7 @@
 //! A reply buffer belongs to the caller, who frees it with
 //! `cmux_update_prewarm_bytes_free`.
 
-use crate::ops::{OpError, call};
-use serde_json::{Map, Value};
+use crate::ops::{OpError, call_json_bytes};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -58,25 +57,6 @@ unsafe fn input<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
     // SAFETY: the caller's pointer is readable for `len` bytes.
     Some(unsafe { std::slice::from_raw_parts(ptr, len) })
-}
-
-/// The request object (`{}` when empty).
-fn request(bytes: &[u8]) -> Result<Value, i32> {
-    if bytes.is_empty() {
-        return Ok(Value::Object(Map::new()));
-    }
-    match serde_json::from_slice::<Value>(bytes) {
-        Ok(value @ Value::Object(_)) => Ok(value),
-        _ => Err(CMUX_UPDATE_PREWARM_ERR_INVALID),
-    }
-}
-
-/// Writes `value`'s JSON to `out`.
-unsafe fn give(out: *mut CmuxUpdatePrewarmBytes, value: &Value) -> i32 {
-    let Ok(bytes) = serde_json::to_vec(value) else { return CMUX_UPDATE_PREWARM_ERR_INVALID };
-    // SAFETY: `out` is writable (checked non-null by every caller).
-    unsafe { *out = CmuxUpdatePrewarmBytes::from_vec(bytes) };
-    CMUX_UPDATE_PREWARM_OK
 }
 
 fn op_code(error: OpError) -> i32 {
@@ -132,13 +112,12 @@ pub unsafe extern "C" fn cmux_update_prewarm_call(
         let Some(bytes) = (unsafe { input(request_ptr, request_len) }) else {
             return CMUX_UPDATE_PREWARM_ERR_NULL;
         };
-        let request = match request(bytes) {
-            Ok(request) => request,
-            Err(code) => return code,
-        };
-        match call(op, &request) {
-            // SAFETY: `out` checked non-null.
-            Ok(value) => unsafe { give(out, &value) },
+        match call_json_bytes(op, bytes) {
+            Ok(reply) => {
+                // SAFETY: `out` checked non-null.
+                unsafe { *out = CmuxUpdatePrewarmBytes::from_vec(reply) };
+                CMUX_UPDATE_PREWARM_OK
+            }
             Err(error) => op_code(error),
         }
     })

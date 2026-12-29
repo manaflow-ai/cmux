@@ -191,14 +191,20 @@ final class SidebarPullRequestCardView: NSView, HoverCardTextReporting {
         applyColors()
     }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        scroll.frame = bounds.insetBy(dx: 0, dy: Metrics.space1)
+        place(scroll, bounds.insetBy(dx: 0, dy: Metrics.space1))
         let height = SidebarPullRequestCardRow.height
-        let shown = rows.filter { !$0.isHidden }
-        list.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: CGFloat(shown.count) * height)
-        for (index, row) in shown.enumerated() {
-            row.frame = NSRect(x: 0, y: CGFloat(index) * height, width: list.bounds.width, height: height)
+        var visible = 0
+        for row in rows where !row.isHidden { visible += 1 }
+        place(list, NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: CGFloat(visible) * height))
+        let listWidth = list.bounds.width
+        var index = 0
+        for row in rows where !row.isHidden {
+            place(row, NSRect(x: 0, y: CGFloat(index) * height, width: listWidth, height: height))
+            index += 1
         }
     }
 
@@ -240,11 +246,15 @@ final class SidebarPullRequestCardRow: NSView {
 
     func configure(_ item: SidebarPullRequestItem) {
         self.item = item
-        title.stringValue = item.title.isEmpty ? "#\(item.number)" : item.title
-        pillLabel.stringValue = Strings.pullRequestState(item.state)
-        place.stringValue = item.repository.isEmpty ? "#\(item.number)" : "\(item.repository) #\(item.number)"
-        additions.stringValue = "+\(item.additions)"
-        deletions.stringValue = "\u{2212}\(item.deletions)"
+        let nextTitle = item.title.isEmpty ? "#\(item.number)" : item.title
+        let nextPill = Strings.pullRequestState(item.state)
+        let nextPlace = item.repository.isEmpty ? "#\(item.number)" : "\(item.repository) #\(item.number)"
+        let nextAdds = "+\(item.additions)", nextDels = "\u{2212}\(item.deletions)"
+        if title.stringValue != nextTitle { title.stringValue = nextTitle }
+        if pillLabel.stringValue != nextPill { pillLabel.stringValue = nextPill }
+        if place.stringValue != nextPlace { place.stringValue = nextPlace }
+        if additions.stringValue != nextAdds { additions.stringValue = nextAdds }
+        if deletions.stringValue != nextDels { deletions.stringValue = nextDels }
         setAccessibilityLabel(Strings.pullRequestCardRow(item))
         applyColors()
         needsLayout = true
@@ -280,30 +290,32 @@ final class SidebarPullRequestCardRow: NSView {
         }
     }
 
+    private func placeView(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
         let inset = Metrics.space2, gap = Metrics.space2, cy = bounds.midY
-        func size(_ label: ChromeLabel) -> NSSize { label.naturalSize }
         // Right to left: deletions, additions, place, pill; the title takes what is left.
         var trailing = bounds.width - inset
-        for label in [deletions, additions] {
-            let s = size(label)
-            label.frame = NSRect(x: trailing - ceil(s.width), y: cy - s.height / 2, width: ceil(s.width), height: ceil(s.height))
-            trailing = label.frame.minX - Metrics.space1
-        }
-        trailing -= gap - Metrics.space1
-        let placeSize = size(place)
+        let delSize = deletions.naturalSize, delW = ceil(delSize.width)
+        placeView(deletions, NSRect(x: trailing - delW, y: cy - delSize.height / 2, width: delW, height: ceil(delSize.height)))
+        trailing = deletions.frame.minX - Metrics.space1
+        let addSize = additions.naturalSize, addW = ceil(addSize.width)
+        placeView(additions, NSRect(x: trailing - addW, y: cy - addSize.height / 2, width: addW, height: ceil(addSize.height)))
+        trailing = additions.frame.minX - gap
+        let placeSize = place.naturalSize
         let placeWidth = min(ceil(placeSize.width), bounds.width * 0.3)
-        place.frame = NSRect(x: trailing - placeWidth, y: cy - placeSize.height / 2, width: placeWidth, height: ceil(placeSize.height))
+        placeView(place, NSRect(x: trailing - placeWidth, y: cy - placeSize.height / 2, width: placeWidth, height: ceil(placeSize.height)))
         trailing = place.frame.minX - gap
-        let label = size(pillLabel), padX = Metrics.space2, padY = Metrics.space1 / 2
+        let label = pillLabel.naturalSize, padX = Metrics.space2, padY = Metrics.space1 / 2
         let pillSize = NSSize(width: ceil(label.width) + 2 * padX, height: ceil(label.height) + 2 * padY)
-        pill.frame = NSRect(x: trailing - pillSize.width, y: cy - pillSize.height / 2, width: pillSize.width, height: pillSize.height)
-        pill.layer?.cornerRadius = Metrics.chipCornerRadius(height: pillSize.height)
-        pillLabel.frame = NSRect(x: padX, y: padY, width: ceil(label.width), height: ceil(label.height))
+        placeView(pill, NSRect(x: trailing - pillSize.width, y: cy - pillSize.height / 2, width: pillSize.width, height: pillSize.height))
+        let pillRadius = Metrics.chipCornerRadius(height: pillSize.height)
+        if pill.layer?.cornerRadius != pillRadius { pill.layer?.cornerRadius = pillRadius }
+        placeView(pillLabel, NSRect(x: padX, y: padY, width: ceil(label.width), height: ceil(label.height)))
         trailing = pill.frame.minX - gap
-        let titleSize = size(title)
-        title.frame = NSRect(x: inset, y: cy - titleSize.height / 2, width: max(0, trailing - inset), height: ceil(titleSize.height))
+        let titleSize = title.naturalSize
+        placeView(title, NSRect(x: inset, y: cy - titleSize.height / 2, width: max(0, trailing - inset), height: ceil(titleSize.height)))
     }
 
     override func updateTrackingAreas() {

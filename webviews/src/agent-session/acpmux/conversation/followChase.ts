@@ -28,6 +28,7 @@
 // moves nothing and the view steps at once.
 import { MOTION_MS, MOTION_SEND_CURVE, MOTION_SEND_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
+import { isPageHidden } from "../../../ui/visibleInterval";
 import { motionToken } from "../../../ui/motion/motionTokens";
 import { currentChatMetrics } from "../chatDisplay";
 import { bezierAt, parseBezier } from "../../../ui/cubicBezier";
@@ -450,6 +451,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
   };
   const step = (now: number) => {
     frame = undefined;
+    if (!thread || isPageHidden(thread.ownerDocument)) {
+      stop();
+      return;
+    }
     // This frame came FRAMELESS_MS or more after being asked for: the page drew nothing (covered by
     // another workspace), so nobody saw the chase start. Land before paint instead of sliding from where
     // it was held: one block arriving while away drew 79 px off on the first frame back (#41252).
@@ -592,6 +597,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
   const resume = () => {
     cancelRecheck();
     if (x === 0 || frame !== undefined || !thread) return;
+    if (isPageHidden(thread.ownerDocument)) {
+      stop();
+      return;
+    }
     const view = thread.ownerDocument.defaultView;
     const timeline = thread.ownerDocument.timeline?.currentTime;
     last = typeof timeline === "number" ? timeline : performance.now();
@@ -620,6 +629,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
         return;
       }
       if (!following || !thread) return;
+      if (isPageHidden(thread.ownerDocument)) {
+        stop();
+        return;
+      }
       recheck = thread.ownerDocument.defaultView?.requestAnimationFrame(() => {
         recheck = undefined;
         if (following()) resume();
@@ -634,6 +647,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
     },
     carry(node, px) {
       if (!(Math.abs(px) >= 0.01)) return;
+      if (isPageHidden(node.ownerDocument)) {
+        stop();
+        return;
+      }
       if (thread && thread !== node) stop();
       thread = node;
       x += px;
@@ -679,6 +696,10 @@ export function createFollowChase(arm: FollowMotionArm): FollowChase {
     shift(node, moved, below = Number.POSITIVE_INFINITY, held = false, arrived = false, sent = false) {
       // A shell that opts out (`data-follow-glide="off"`, the gallery's and harnesses') steps.
       if (!node || !(Math.abs(moved) > 0.5) || arm === "instant" || node.closest(FOLLOW_GLIDE_OFF)) return false;
+      if (isPageHidden(node.ownerDocument)) {
+        stop();
+        return false;
+      }
       const speed = speedOf(node);
       if (!(speed > 0)) {
         stop();

@@ -86,7 +86,7 @@ fn links_out_of_the_head(dir: &Path, depth: usize) -> bool {
         kind.is_dir()
             && (harness || depth > 0)
             && depth < 8
-            && links_out_of_the_head(&path, depth + 1)
+            && links_out_of_the_head(&path, depth.saturating_add(1))
     })
 }
 

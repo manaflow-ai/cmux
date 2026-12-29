@@ -1,3 +1,5 @@
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 /** The latest transcript scroll state waiting for the next display frame. */
 export type ScrollFrame = { top: number; atLatest: boolean };
 
@@ -35,13 +37,39 @@ export function createScrollPacer(
 ) {
   let pending: ScrollFrame | undefined;
   let handle: number | undefined;
+  let unsubscribe: (() => void) | undefined;
   // A motion callback has already committed this position before paint. Its later native
   // scroll event needs no second commit, unless the offset or follow intent changed.
   let immediate: ScrollFrame | undefined;
-  const cancelPending = () => {
-    pending = undefined;
+  const stopVisibility = () => {
+    unsubscribe?.();
+    unsubscribe = undefined;
+  };
+  const cancelFrameOnly = () => {
     if (handle !== undefined) cancelFrame(handle);
     handle = undefined;
+  };
+  const cancelPending = () => {
+    pending = undefined;
+    cancelFrameOnly();
+    stopVisibility();
+  };
+  const arm = () => {
+    if (pending === undefined || handle !== undefined || isPageHidden()) return;
+    handle = requestFrame(() => {
+      handle = undefined;
+      const next = pending;
+      pending = undefined;
+      stopVisibility();
+      if (next) commit(next);
+    });
+  };
+  const ensureVisibility = () => {
+    if (unsubscribe !== undefined) return;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (hidden) cancelFrameOnly();
+      else arm();
+    });
   };
 
   return {
@@ -49,13 +77,8 @@ export function createScrollPacer(
       if (immediate?.top === frame.top && immediate.atLatest === frame.atLatest) return;
       immediate = undefined;
       pending = frame;
-      if (handle !== undefined) return;
-      handle = requestFrame(() => {
-        handle = undefined;
-        const next = pending;
-        pending = undefined;
-        if (next) commit(next);
-      });
+      ensureVisibility();
+      arm();
     },
     flush(frame: ScrollFrame) {
       cancelPending();

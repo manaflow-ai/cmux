@@ -132,12 +132,12 @@ export function rememberHarnessIcons(entries: readonly { id: string; iconSpec?: 
     // name ("CV") is drawn nowhere. A chat on it draws its agent's mark where one is known, else no mark.
     if (id === CLOUD_BRIDGE) continue;
     if (!iconSpec || same(icons.get(id), iconSpec)) continue;
-    next ??= new Map(icons);
+    if (!next) next = new Map(icons);
     next.set(id, iconSpec);
   }
   if (!next) return;
   icons = next;
-  listeners.forEach((notify) => notify());
+  for (const notify of listeners) notify();
 }
 
 /** The icon acpmux resolved for harness `id`, if the page has read one (outside render). */
@@ -172,7 +172,7 @@ export function setHarnessSymbolHost(host: SymbolHost | undefined): () => void {
   symbolHost = host;
   symbols = new Map();
   asked.clear();
-  listeners.forEach((notify) => notify());
+  for (const notify of listeners) notify();
   return () => {
     // An older page may unmount after another page has registered a new host.
     if (symbolHost === host) setHarnessSymbolHost(undefined);
@@ -198,7 +198,7 @@ export function loadHarnessSymbol(name: string): void {
       const next = new Map(symbols);
       next.set(name, typeof src === "string" && src.startsWith("data:image/png;base64,") ? src : null);
       symbols = next;
-      listeners.forEach((notify) => notify());
+      for (const notify of listeners) notify();
     },
     () => {
       // A rejected request from the old host must not unlock the new host's in-flight request.

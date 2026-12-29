@@ -31,7 +31,13 @@ export const HIGHLIGHTED_LANGUAGES: Record<string, string[]> = {
   dockerfile: [],
 };
 
-const highlighted = new Set(Object.entries(HIGHLIGHTED_LANGUAGES).flatMap(([id, aliases]) => [id, ...aliases]));
+const highlighted = new Set<string>();
+for (const id in HIGHLIGHTED_LANGUAGES) {
+  if (!Object.hasOwn(HIGHLIGHTED_LANGUAGES, id)) continue;
+  highlighted.add(id);
+  const aliases = HIGHLIGHTED_LANGUAGES[id]!;
+  for (let i = 0; i < aliases.length; i += 1) highlighted.add(aliases[i]!);
+}
 
 export const isHighlighted = (lang: string) => highlighted.has(lang);
 
