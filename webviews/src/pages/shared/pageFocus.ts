@@ -86,22 +86,25 @@ export function contentFocus(
     deferredFrame = false;
     frameId = win.requestAnimationFrame?.(onFrame);
   };
-  const stopVisibility = onPageVisibilityChange((hidden) => {
-    if (disposed) return;
-    if (hidden) {
-      if (frameId !== undefined) {
-        win.cancelAnimationFrame?.(frameId);
-        frameId = undefined;
-        deferredFrame = true;
-      }
-      return;
-    }
-    if (deferredFrame && pending && target) {
-      deferredFrame = false;
-      retry();
-      if (pending && !disposed && frameId === undefined) scheduleRetryFrame();
-    }
-  }, doc);
+  const stopVisibility =
+    typeof doc?.addEventListener === "function"
+      ? onPageVisibilityChange((hidden) => {
+          if (disposed) return;
+          if (hidden) {
+            if (frameId !== undefined) {
+              win.cancelAnimationFrame?.(frameId);
+              frameId = undefined;
+              deferredFrame = true;
+            }
+            return;
+          }
+          if (deferredFrame && pending && target) {
+            deferredFrame = false;
+            retry();
+            if (pending && !disposed && frameId === undefined) scheduleRetryFrame();
+          }
+        }, doc)
+      : () => {};
   const onFocus = () => request();
   win.addEventListener("focus", onFocus);
   return {
