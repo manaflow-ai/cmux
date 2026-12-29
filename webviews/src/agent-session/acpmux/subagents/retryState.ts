@@ -35,12 +35,10 @@ export function readRetry(raw: unknown): RetryState | null | undefined {
   const attempt = positive(value.attempt);
   const of = positive(value.of);
   if (attempt === undefined || of === undefined) return undefined;
-  return {
-    attempt,
-    of: Math.max(attempt, of),
-    ...(typeof value.reason === "string" && value.reason && { reason: value.reason }),
-    ...(typeof value.nextAt === "number" && Number.isFinite(value.nextAt) && { nextAt: value.nextAt }),
-  };
+  const state: RetryState = { attempt, of: Math.max(attempt, of) };
+  if (typeof value.reason === "string" && value.reason) state.reason = value.reason;
+  if (typeof value.nextAt === "number" && Number.isFinite(value.nextAt)) state.nextAt = value.nextAt;
+  return state;
 }
 
 /// Folds a subagent record's retry fields into `agent` (subagentFold.ts `apply`). A retry that
@@ -93,6 +91,8 @@ export type RetryPhase =
 
 const NONE: RetryPhase = { kind: "none" };
 const SETTLING: RetryPhase = { kind: "settling" };
+const FAILED_PLAIN: RetryPhase = { kind: "failed" };
+const GONE_WHY = new Set(["closed", "resumed", "replaced", "ended", "forgotten"]);
 
 /// A sub-session's retry fields from its session row (subsessions.ts ``SubsessionInfo``).
 /// `error`: why its turn failed, shown on its end line (SubagentDoneLine.tsx).
@@ -120,7 +120,11 @@ export function subagentRetry(
     : !agent.harness && agent.retryable && served(SUBAGENT_RETRY)
       ? "daemon"
       : undefined;
-  return { kind: "failed", ...(action && { action }), ...(agent.retriedOut && { gaveUp: agent.retriedOut }) };
+  if (!action && !agent.retriedOut) return FAILED_PLAIN;
+  const failed: Extract<RetryPhase, { kind: "failed" }> = { kind: "failed" };
+  if (action) failed.action = action;
+  if (agent.retriedOut) failed.gaveUp = agent.retriedOut;
+  return failed;
 }
 
 /// A sub-session's phase from its session row (card, summary list, tray): only a failed one
@@ -129,7 +133,7 @@ export function sessionRetry(session: SessionRetryFields & { state: string }): R
   if (session.state !== "failed") return NONE;
   if (session.retry) return { kind: "retrying", retry: session.retry };
   if (session.retryDeciding) return SETTLING;
-  return { kind: "failed" };
+  return FAILED_PLAIN;
 }
 
 /// The retry a row shows working on (spinner, "Retrying (2/4) …"), if any. `child`: a
@@ -221,9 +225,14 @@ export function subagentRetryNotice(
   // acpmux names subagent and error in the provenance; an older one only in the words.
   const words = RETRY_WORDS.exec(text.trimStart());
   const agentId = given("agentId") ?? words?.[2];
-  const [name, error] = [given("name") ?? words?.[1]?.trim(), given("error") ?? words?.[3]?.trim()];
+  const name = given("name") ?? words?.[1]?.trim();
+  const error = given("error") ?? words?.[3]?.trim();
   if (!name && !agentId) return undefined;
-  return { ...(name ? { name } : {}), ...(agentId ? { agentId } : {}), ...(error ? { error } : {}) };
+  const notice: SubagentRetryNotice = {};
+  if (name) notice.name = name;
+  if (agentId) notice.agentId = agentId;
+  if (error) notice.error = error;
+  return notice;
 }
 
 /// What a row's Retry does: `daemon` asks acpmux, the only retrier.
@@ -269,8 +278,7 @@ export function refusalNote(error: unknown): RetryNote | "unsupported" {
   if (has("retry.nothing_failed")) {
     const why = value.data?.why;
     if (why === "running") return "retry.running";
-    if (typeof why === "string" && ["closed", "resumed", "replaced", "ended", "forgotten"].includes(why))
-      return "retry.gone";
+    if (typeof why === "string" && GONE_WHY.has(why)) return "retry.gone";
     return "retry.nothingFailed";
   }
   if (has("retry.stopped") || has("retry.unknown_subagent")) return "retry.gone";

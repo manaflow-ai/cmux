@@ -1,6 +1,6 @@
 // Owns loading the viewer's persisted state at start: display prefs and the Viewed marks of the
 // current scope.
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { setDiffChangeColors } from "../appearance";
 import { type ViewedScope, loadViewedFiles, viewedScopeKey } from "../viewed-files";
 import { loadViewerPrefs } from "../viewer-prefs";
@@ -36,8 +36,12 @@ export function useViewerPrefsBootstrap(payload: any, dispatch: React.Dispatch<A
  */
 export function useViewedFilesBootstrap(scope: ViewedScope | null, dispatch: React.Dispatch<AppAction>): void {
   const scopeKey = viewedScopeKey(scope);
+  const scopeRef = useRef(scope);
+  useLayoutEffect(() => {
+    scopeRef.current = scope;
+  });
   useEffect(() => {
-    const currentScope = scope;
+    const currentScope = scopeRef.current;
     // Clear the previous scope's marks before the new diff streams in, so no
     // file of the new source collapses on a mark that belongs to the old one.
     dispatch({ type: "begin-viewed-load", scopeKey });
@@ -59,7 +63,5 @@ export function useViewedFilesBootstrap(scope: ViewedScope | null, dispatch: Rea
     return () => {
       active = false;
     };
-    // `scope` is a fresh object per render; `scopeKey` is its identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch, scopeKey]);
 }

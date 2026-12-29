@@ -1,5 +1,5 @@
 import React, { useRef, useState, type CSSProperties } from "react";
-import { ContextMenu } from "../../../ui/ContextMenu";
+import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { pressToOpen } from "../../../ui/pressToOpen";
 import { useT } from "../i18n";
 import { EvacuateControl } from "../place/EvacuateControl";
@@ -13,6 +13,8 @@ import { useListMotion } from "./listMotion";
 import type { ChatCard } from "./screenModel";
 import { useNt } from "./strings";
 import "./chatCardsLoading.css";
+
+const LOADING_SKELETON_SLOTS = [0, 1, 2] as const;
 
 /// "Chats" with "All Chats >" and the recent chats as cards: age, title and the last reply, or
 /// the state when the chat needs the user or dropped. Routines join as a second tab once the
@@ -124,9 +126,9 @@ export function ChatCards({
           <span className="nt-chats-evac">
             <EvacuateControl
               part="head"
-              {...(evacuate ? { state: evacuate } : {})}
+              state={evacuate}
               onEvacuate={onEvacuate}
-              {...(onBringBack ? { onBringBack } : {})}
+              onBringBack={onBringBack}
               onCancel={() => onCancelEvacuate?.()}
             />
           </span>
@@ -153,14 +155,14 @@ export function ChatCards({
             part="body"
             state={evacuate}
             onEvacuate={onEvacuate}
-            {...(onBringBack ? { onBringBack } : {})}
+            onBringBack={onBringBack}
             onCancel={() => onCancelEvacuate?.()}
           />
         </div>
       )}
       {cards.length === 0 && pending ? (
         <div className="nt-cards nt-cards-loading" data-variant={variant} aria-busy="true" aria-label={nt("chats")}>
-          {Array.from({ length: 3 }, (_, index) => (
+          {LOADING_SKELETON_SLOTS.map((index) => (
             <div key={index} className="nt-card" aria-hidden="true">
               <span className="nt-card-meta">
                 <svg className="nt-card-placeholder nt-card-placeholder-icon" width="16" height="16" />
@@ -177,83 +179,76 @@ export function ChatCards({
         <p className="nt-chats-empty">{nt("noChats")}</p>
       ) : (
         <div ref={list} className="nt-cards" data-variant={variant} data-glow={glowing ? glowArm : undefined}>
-          {cards.map((card) => (
-            // Its right-click menu: Open, Open in Terminal (cx-2lm4), and an acpmux chat's Compress
-            // Chat or Decompress Chat.
-            <ContextMenu
-              key={card.sessionId}
-              className="nt-card-host"
-              items={[
-                { id: "open", label: nt("row.open"), onSelect: () => onOpen(card.sessionId) },
-                ...(onOpenInTerminal && card.chatKey
-                  ? [
-                      {
-                        id: "terminal",
-                        label: t("shell.openInTerminal"),
-                        onSelect: () => onOpenInTerminal(card.sessionId),
-                      },
-                    ]
-                  : []),
-                ...(onPlace && !card.chatKey
-                  ? [
-                      {
-                        id: "place-cloud",
-                        label: t("place.listCloud"),
-                        separatorBefore: true,
-                        onSelect: () => onPlace(card.sessionId, "cloud"),
-                      },
-                      { id: "place-auto", label: t("place.listAuto"), onSelect: () => onPlace(card.sessionId, "auto") },
-                      {
-                        id: "place-local",
-                        label: t("place.listLocal"),
-                        onSelect: () => onPlace(card.sessionId, "local"),
-                      },
-                    ]
-                  : []),
-                ...(onEvacuate && !card.chatKey
-                  ? [
-                      {
-                        id: "evacuate-chat",
-                        label: t("place.evacuateChat"),
-                        onSelect: () => onEvacuate([card.sessionId]),
-                      },
-                      { id: "evacuate-all", label: t("place.evacuateAll"), onSelect: () => onEvacuate() },
-                    ]
-                  : []),
-                ...(onColdArchive && !card.chatKey
-                  ? [
-                      {
-                        id: "cold-archive",
-                        label: nt(card.archived ? "card.decompressChat" : "card.compressChat"),
-                        onSelect: () => onColdArchive(card.sessionId, !card.archived),
-                      },
-                    ]
-                  : []),
-              ]}
-            >
-              {/* The chats this chat's agent started, collapsed under it with their count (Leo
+          {cards.map((card) => {
+            const menuItems: ContextMenuItem[] = [
+              { id: "open", label: nt("row.open"), onSelect: () => onOpen(card.sessionId) },
+            ];
+            if (onOpenInTerminal && card.chatKey) {
+              menuItems.push({
+                id: "terminal",
+                label: t("shell.openInTerminal"),
+                onSelect: () => onOpenInTerminal(card.sessionId),
+              });
+            }
+            if (!card.chatKey) {
+              if (onPlace) {
+                menuItems.push(
+                  {
+                    id: "place-cloud",
+                    label: t("place.listCloud"),
+                    separatorBefore: true,
+                    onSelect: () => onPlace(card.sessionId, "cloud"),
+                  },
+                  { id: "place-auto", label: t("place.listAuto"), onSelect: () => onPlace(card.sessionId, "auto") },
+                  { id: "place-local", label: t("place.listLocal"), onSelect: () => onPlace(card.sessionId, "local") },
+                );
+              }
+              if (onEvacuate) {
+                menuItems.push(
+                  {
+                    id: "evacuate-chat",
+                    label: t("place.evacuateChat"),
+                    onSelect: () => onEvacuate([card.sessionId]),
+                  },
+                  { id: "evacuate-all", label: t("place.evacuateAll"), onSelect: () => onEvacuate() },
+                );
+              }
+              if (onColdArchive) {
+                menuItems.push({
+                  id: "cold-archive",
+                  label: nt(card.archived ? "card.decompressChat" : "card.compressChat"),
+                  onSelect: () => onColdArchive(card.sessionId, !card.archived),
+                });
+              }
+            }
+            return (
+              // Its right-click menu: Open, Open in Terminal (cx-2lm4), and an acpmux chat's Compress
+              // Chat or Decompress Chat.
+              <ContextMenu key={card.sessionId} className="nt-card-host" items={menuItems}>
+                {/* The chats this chat's agent started, collapsed under it with their count (Leo
                   2026-10-14); a click lists them below it. */}
-              {card.children && card.children.length > 0 ? (
-                <div className="nt-card-family">
-                  {row(card, false)}
-                  <button
-                    type="button"
-                    className="nt-card-children-toggle"
-                    aria-expanded={open.has(card.sessionId)}
-                    aria-label={nt("card.children", { n: String(card.children.length) })}
-                    onClick={() => toggle(card.sessionId)}
-                  >
-                    {card.children.length}
-                  </button>
-                  {open.has(card.sessionId) && (
-                    <div className="nt-card-children">{card.children.map((child) => row(child, true))}</div>
-                  )}
-                </div>
-              ) : (
-                row(card, false)
-              )}
-            </ContextMenu>
-          ))}
+                {card.children && card.children.length > 0 ? (
+                  <div className="nt-card-family">
+                    {row(card, false)}
+                    <button
+                      type="button"
+                      className="nt-card-children-toggle"
+                      aria-expanded={open.has(card.sessionId)}
+                      aria-label={nt("card.children", { n: String(card.children.length) })}
+                      onClick={() => toggle(card.sessionId)}
+                    >
+                      {card.children.length}
+                    </button>
+                    {open.has(card.sessionId) && (
+                      <div className="nt-card-children">{card.children.map((child) => row(child, true))}</div>
+                    )}
+                  </div>
+                ) : (
+                  row(card, false)
+                )}
+              </ContextMenu>
+            );
+          })}
         </div>
       )}
     </section>

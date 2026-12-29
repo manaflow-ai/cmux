@@ -232,24 +232,22 @@ export function olderReserve(
       }
     }
   }
-  return {
-    reserve,
-    state: {
-      sessionId: input.sessionId,
-      pinId: rows[pin]!.id,
-      pinIndex: pin,
-      rowCount: rows.length,
-      // Rebase after shrinkage or a lost pin: later growth consumes the room still held.
-      end: reserve + top,
-      room: reserve,
-      height: reserve + input.rowsHeight,
-      ...(unseeded ? { unseeded } : {}),
-      ...(prompts ? { prompts } : {}),
-      ...(owed > 0 ? { owed } : {}),
-      rose,
-      ...(deferred ? { deferred } : {}),
-    },
+  const nextState: OlderReserve = {
+    sessionId: input.sessionId,
+    pinId: rows[pin]!.id,
+    pinIndex: pin,
+    rowCount: rows.length,
+    // Rebase after shrinkage or a lost pin: later growth consumes the room still held.
+    end: reserve + top,
+    room: reserve,
+    height: reserve + input.rowsHeight,
+    rose,
   };
+  if (unseeded) nextState.unseeded = unseeded;
+  if (prompts) nextState.prompts = prompts;
+  if (owed > 0) nextState.owed = owed;
+  if (deferred) nextState.deferred = deferred;
+  return { reserve, state: nextState };
 }
 
 /// Refined estimate after a page landed: loaded average (`overall`) or, if larger, the average of
@@ -281,11 +279,12 @@ export function payOlderRoom(state: OlderReserve | undefined, rose: number): Old
   if (!(pay > 0.5)) return state;
   const owed = state.owed - pay;
   const { owed: _paid, ...rest } = state;
-  return {
+  const next: OlderReserve = {
     ...rest,
     room: state.room + pay,
     end: state.end + pay,
     height: state.height + pay,
-    ...(owed > 0.5 ? { owed } : {}),
   };
+  if (owed > 0.5) next.owed = owed;
+  return next;
 }

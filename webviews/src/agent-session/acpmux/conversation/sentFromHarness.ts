@@ -24,11 +24,12 @@ export type SentFrom = {
 };
 
 const MAX = 128;
+const CONTROL_CHAR_RE = /\p{Cc}/u;
 
 function field(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const text = value.trim();
-  return text && text.length <= MAX && !/\p{Cc}/u.test(text) ? text : undefined;
+  return text && text.length <= MAX && !CONTROL_CHAR_RE.test(text) ? text : undefined;
 }
 
 function label(harness: string, entrypoint: string | undefined, app: string | undefined): string {
@@ -51,11 +52,27 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
   const harness = field(claimed?.harness);
   if (!promptId || !harness) return undefined;
   const raw = typeof record.checked === "object" && record.checked !== null ? record.checked : undefined;
-  const checked = raw && {
-    ...(field(raw.harness) && { harness: field(raw.harness) }),
-    ...(field(raw.app) && { app: field(raw.app) }),
-    ...(field(raw.signedBy) && { signedBy: field(raw.signedBy) }),
-  };
+  let checked: SentFrom["checked"];
+  let checkedCount = 0;
+  if (raw) {
+    const parsedChecked: NonNullable<SentFrom["checked"]> = {};
+    const checkedHarness = field(raw.harness);
+    const checkedApp = field(raw.app);
+    const checkedSignedBy = field(raw.signedBy);
+    if (checkedHarness) {
+      parsedChecked.harness = checkedHarness;
+      checkedCount += 1;
+    }
+    if (checkedApp) {
+      parsedChecked.app = checkedApp;
+      checkedCount += 1;
+    }
+    if (checkedSignedBy) {
+      parsedChecked.signedBy = checkedSignedBy;
+      checkedCount += 1;
+    }
+    checked = parsedChecked;
+  }
   const entrypoint = field(claimed?.entrypoint);
   const app = field(claimed?.app);
   // A Claude desktop claim, by its entrypoint or by the app it names, holds only under Claude.app,
@@ -67,13 +84,16 @@ export function sentFrom(msg: unknown): SentFrom | undefined {
     (checked.harness === harness || (!!app && checked.app === app) || (desktop && checked.app === "Claude.app")) &&
     (!app || checked.app === app) &&
     (!desktop || checked.app === "Claude.app");
-  return {
+  const out: SentFrom = {
     promptId,
     harness,
     label: label(harness, entrypoint, app ?? (confirmed ? checked?.app : undefined)),
-    ...(field(claimed?.sessionId) && { sessionId: field(claimed?.sessionId) }),
-    ...(field(claimed?.hostSessionId) && { hostSessionId: field(claimed?.hostSessionId) }),
-    ...(checked && Object.keys(checked).length > 0 && { checked }),
     confirmed,
   };
+  const sessionId = field(claimed?.sessionId);
+  if (sessionId) out.sessionId = sessionId;
+  const hostSessionId = field(claimed?.hostSessionId);
+  if (hostSessionId) out.hostSessionId = hostSessionId;
+  if (checked && checkedCount > 0) out.checked = checked;
+  return out;
 }

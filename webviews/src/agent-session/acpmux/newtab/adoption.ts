@@ -59,13 +59,12 @@ export function sessionAdoption(detail: unknown): SessionAdoption | undefined {
     subagentTone < AGENT_TONES
       ? subagentTone
       : undefined;
-  return {
-    sessionId,
-    ...(typeof revealTurn === "string" && revealTurn ? { revealTurn } : {}),
-    ...(validTone !== undefined ? { subagentTone: validTone } : {}),
-    ...(typeof tail === "object" && tail !== null && !Array.isArray(tail) ? { tail } : {}),
-    ...(place !== undefined ? { scrollAnchor: place } : {}),
-  };
+  const adoption: SessionAdoption = { sessionId };
+  if (typeof revealTurn === "string" && revealTurn) adoption.revealTurn = revealTurn;
+  if (validTone !== undefined) adoption.subagentTone = validTone;
+  if (typeof tail === "object" && tail !== null && !Array.isArray(tail)) adoption.tail = tail;
+  if (place !== undefined) adoption.scrollAnchor = place;
+  return adoption;
 }
 
 /// Keeps the tail an adopt event carries so the switch draws the chat in the event's own turn, with no
@@ -158,11 +157,10 @@ export function withHandshakeNewTab(
       ? omnibarActions((omnibar as { actions?: unknown }).actions)
       : undefined;
   if (!cwd && !actions?.length) return current;
-  return {
-    ...current,
-    ...(cwd ? { cwd } : {}),
-    ...(actions?.length ? { omnibar: { ...(current.omnibar ?? EMPTY_OMNIBAR), actions } } : {}),
-  };
+  const next: NewTabHost = { ...current };
+  if (cwd) next.cwd = cwd;
+  if (actions?.length) next.omnibar = { ...(current.omnibar ?? EMPTY_OMNIBAR), actions };
+  return next;
 }
 
 /// `current` plus the shared part of `whole` (kinds' chords, project folders, design, bar lists except
@@ -170,13 +168,14 @@ export function withHandshakeNewTab(
 export function withSharedPart(current: NewTabHost | undefined, whole: NewTabHost): NewTabHost | undefined {
   if (!current) return current;
   const { projects, omnibar } = whole;
-  return {
+  const next: NewTabHost = {
     ...current,
     hotkeys: whole.hotkeys,
     layout: whole.layout,
-    ...(projects ? { projects } : {}),
-    ...(omnibar ? { omnibar: { ...omnibar, tabs: current.omnibar?.tabs ?? omnibar.tabs } } : {}),
   };
+  if (projects) next.projects = projects;
+  if (omnibar) next.omnibar = { ...omnibar, tabs: current.omnibar?.tabs ?? omnibar.tabs };
+  return next;
 }
 
 /// For a context that came as the page's own part with no shared part in the document
@@ -301,19 +300,17 @@ export function useNewTabPlaces(
     const handle = (event: Event) => {
       const places = omnibarContext((event as CustomEvent).detail);
       if (!places) return;
-      update(
-        (host) =>
-          host && {
-            ...host,
-            omnibar: {
-              ...(host.omnibar ?? places),
-              tabs: places.tabs,
-              workspaces: places.workspaces,
-              // Palette actions arrive after the page shows (AgentPaneView.refreshNewTabActions).
-              ...(places.actions?.length ? { actions: places.actions } : {}),
-            },
-          },
-      );
+      update((host) => {
+        if (!host) return host;
+        const omnibar = {
+          ...(host.omnibar ?? places),
+          tabs: places.tabs,
+          workspaces: places.workspaces,
+        };
+        // Palette actions arrive after the page shows (AgentPaneView.refreshNewTabActions).
+        if (places.actions?.length) omnibar.actions = places.actions;
+        return { ...host, omnibar };
+      });
     };
     window.addEventListener(NEW_TAB_PLACES_EVENT, handle);
     return () => window.removeEventListener(NEW_TAB_PLACES_EVENT, handle);
