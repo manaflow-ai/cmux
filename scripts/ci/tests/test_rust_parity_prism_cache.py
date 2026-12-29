@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 CI = Path(__file__).resolve().parents[1]
@@ -100,9 +101,34 @@ class _FakePrismd:
         self._thread.join(timeout=2.0)
 
 
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+
+
+def setUpModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        return
+    if _GIT_ENV_PATCH is not None:
+        _GIT_ENV_PATCH.stop()
+        _GIT_ENV_PATCH = None
+    _GIT_ENV_ON = False
+
+
 def _git(repo: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null", *args],
+        env=env,
         capture_output=True,
         text=True,
         check=True,

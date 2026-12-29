@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -48,9 +49,34 @@ def clean_git_env() -> dict[str, str]:
     return env
 
 
+_GIT_ENV_ON = False
+_GIT_ENV_PATCH = None
+
+
+def setUpModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if _GIT_ENV_ON:
+        return
+    _GIT_ENV_PATCH = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    _GIT_ENV_PATCH.start()
+    _GIT_ENV_ON = True
+
+
+def tearDownModule():
+    global _GIT_ENV_ON, _GIT_ENV_PATCH
+    if not _GIT_ENV_ON:
+        return
+    if _GIT_ENV_PATCH is not None:
+        _GIT_ENV_PATCH.stop()
+        _GIT_ENV_PATCH = None
+    _GIT_ENV_ON = False
+
+
 def git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    cmd = ["git", "-C", str(cwd), *args] if ("push" in args) else [
+        "git", "-C", str(cwd), "-c", "core.hooksPath=/dev/null", "-c", "user.name=t", "-c", "user.email=t@t", *args]
     return subprocess.run(
-        ["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        cmd,
         check=check,
         capture_output=True,
         text=True,
@@ -155,7 +181,7 @@ def build_diverged_origin(
     tip_mark = parent
 
     subprocess.run(
-        ["git", "-C", str(origin), "fast-import", "--quiet", f"--export-marks={marks_file}"],
+        ["git", "-C", str(origin), "-c", "core.hooksPath=/dev/null", "fast-import", "--quiet", f"--export-marks={marks_file}"],
         input=b"".join(stream),
         check=True,
         capture_output=True,
@@ -373,9 +399,13 @@ def _maybe_run_parallel():
     if workers <= 1:
         return
     t0 = _time.monotonic()
-    ctx = mp.get_context("fork")
-    with ctx.Pool(processes=workers) as pool:
-        rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    setUpModule()
+    try:
+        ctx = mp.get_context("fork")
+        with ctx.Pool(processes=workers) as pool:
+            rows = list(pool.imap_unordered(_run_pool_case, items, chunksize=1))
+    finally:
+        tearDownModule()
     dt = _time.monotonic() - t0
     total = sum(r[2] for r in rows)
     fails = [f for r in rows for f in r[3]]
