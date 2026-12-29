@@ -10,34 +10,106 @@ const SHELL_LANGUAGES = new Set(["sh", "bash", "zsh", "shell", "fish", "ksh", "c
 /** Languages whose lines mix `$ command` prompts and the command's output. */
 const SESSION_LANGUAGES = new Set(["console", "shellsession", "terminal"]);
 
+const NON_ASCII_WS_RE = /\s/;
 const CRLF_RE = /\r\n?/g;
-const PROMPT_CONT_RE = /^\s*>\s?(.*)$/;
-const PROMPT_CMD_RE = /^\s*[$%]\s+(.*)$/;
 const LINE_CONT_RE = /\\\r?\n\s*/g;
-const MULTI_WS_RE = /\s+/g;
-const SHELL_WS_RE = /\s/;
-const HEREDOC_BREAK_RE = /[\s;&|<>()]/;
+const ONE_LINE_WS_RE = /\s+/g;
+
+function isWsCode(text: string, index: number, code: number): boolean {
+  if (code < 128) return code === 32 || (code >= 9 && code <= 13);
+  return NON_ASCII_WS_RE.test(text[index]!);
+}
 
 /** The fence info string's language (`bash`, `bash title="x"` and `{bash}` all give `bash`). */
 export function fenceLanguage(info: string): string {
-  const trimmed = info.trim();
-  if (!trimmed) return "";
-  let start = 0;
-  if (trimmed.charCodeAt(start) === 123) start += 1;
-  if (trimmed.charCodeAt(start) === 46) start += 1;
-  let end = start;
-  const len = trimmed.length;
-  while (end < len) {
-    const c = trimmed.charCodeAt(end);
-    if (c <= 32 || c === 123 || c === 125 || c === 44) break;
-    end += 1;
+  const len = info.length;
+  let i = 0;
+  while (i < len && isWsCode(info, i, info.charCodeAt(i))) i += 1;
+  if (i >= len) return "";
+  if (info.charCodeAt(i) === 123) {
+    i += 1;
+    if (i < len && info.charCodeAt(i) === 46) i += 1;
   }
-  return end > start ? trimmed.slice(start, end).toLowerCase() : "";
+  const start = i;
+  let needsLower = false;
+  while (i < len) {
+    const code = info.charCodeAt(i);
+    if (code === 123 || code === 125 || code === 44 || isWsCode(info, i, code)) break;
+    if ((code >= 65 && code <= 90) || code >= 128) needsLower = true;
+    i += 1;
+  }
+  if (i === start) return "";
+  const token = start === 0 && i === len ? info : info.slice(start, i);
+  return needsLower ? token.toLowerCase() : token;
 }
 
 /** Whether a code block of this fence language gets a Run button. */
 export function isRunnableLanguage(language: string): boolean {
   return SHELL_LANGUAGES.has(fenceLanguage(language));
+}
+
+function parseContinuationPrompt(line: string): string | null {
+  const len = line.length;
+  let i = 0;
+  while (i < len && isWsCode(line, i, line.charCodeAt(i))) i += 1;
+  if (i >= len || line.charCodeAt(i) !== 62) return null;
+  i += 1;
+  if (i < len && isWsCode(line, i, line.charCodeAt(i))) i += 1;
+  return line.slice(i);
+}
+
+function parseCommandPrompt(line: string): string | null {
+  const len = line.length;
+  let i = 0;
+  while (i < len && isWsCode(line, i, line.charCodeAt(i))) i += 1;
+  if (i >= len) return null;
+  const mark = line.charCodeAt(i);
+  if (mark !== 36 && mark !== 37) return null;
+  i += 1;
+  const wsStart = i;
+  while (i < len && isWsCode(line, i, line.charCodeAt(i))) i += 1;
+  if (i === wsStart) return null;
+  return line.slice(i);
+}
+
+function runnableCommandForLang(lang: string, text: string): string {
+  const normalized = text.includes("\r") ? text.replace(CRLF_RE, "\n") : text;
+  if (!SESSION_LANGUAGES.has(lang)) return normalized.trim();
+  const commands: string[] = [];
+  const state: ShellOpen = {
+    scopes: [],
+    heredocs: [],
+    escaped: false,
+    pipe: false,
+    depth: 0,
+    position: true,
+    cases: 0,
+    caseWord: 0,
+    pattern: false,
+  };
+  let pos = 0;
+  while (true) {
+    const nl = normalized.indexOf("\n", pos);
+    const line = nl < 0 ? normalized.slice(pos) : normalized.slice(pos, nl);
+    const prompted = parseContinuationPrompt(line);
+    const reading =
+      state.scopes.length > 0 || state.heredocs.length > 0 || state.escaped || state.pipe || state.depth > 0;
+    const continued = reading && (prompted !== null || (state.escaped && state.scopes.length === 0));
+    // While the shell still reads (an open heredoc, quote, pipe or compound command), a `$ ` line
+    // with no `> ` is output too, never a new command: the shell would read it into the open one.
+    const prompt = reading ? null : parseCommandPrompt(line);
+    if (prompt === null && !continued) {
+      resetShellState(state);
+    } else {
+      const command = prompt !== null ? prompt : prompted !== null ? prompted : line;
+      commands.push(command);
+      if (prompt !== null) resetShellState(state);
+      advanceShellState(command, state);
+    }
+    if (nl < 0) break;
+    pos = nl + 1;
+  }
+  return commands.join("\n").trim();
 }
 
 /**
@@ -51,28 +123,7 @@ export function isRunnableLanguage(language: string): boolean {
  * nothing runs.
  */
 export function runnableCommand(language: string, text: string): string {
-  const normalized = text.includes("\r") ? text.replace(CRLF_RE, "\n") : text;
-  if (!SESSION_LANGUAGES.has(fenceLanguage(language))) return normalized.trim();
-  const lines = normalized.split("\n");
-  const commands: string[] = [];
-  let open = CLOSED;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
-    const prompted = PROMPT_CONT_RE.exec(line);
-    const reading = open.scopes.length > 0 || open.heredocs.length > 0 || open.escaped || open.pipe || open.depth > 0;
-    const continued = reading && (!!prompted || (open.escaped && open.scopes.length === 0));
-    // While the shell still reads (an open heredoc, quote, pipe or compound command), a `$ ` line
-    // with no `> ` is output too, never a new command: the shell would read it into the open one.
-    const prompt = reading ? null : PROMPT_CMD_RE.exec(line);
-    if (!prompt && !continued) {
-      open = CLOSED;
-      continue;
-    }
-    const command = prompt ? prompt[1]! : prompted ? prompted[1]! : line;
-    commands.push(command);
-    open = shellOpen(command, prompt ? CLOSED : open);
-  }
-  return commands.join("\n").trim();
+  return runnableCommandForLang(fenceLanguage(language), text);
 }
 
 /** A quoting, substitution or arithmetic scope the shell is inside: `'…'`, `$'…'` (where `\\` escapes), `"…"`, `((…))`, `` `…` ``, `$(…)` (and a
@@ -82,9 +133,9 @@ type Scope = "'" | "$'" | '"' | "`" | "$(" | "(" | "${" | "((";
 /** What a shell still waits for after a line: the end of its open scopes or heredocs, a next line
  * after a `\\` or an operator, or the end of `depth` open compound commands. */
 interface ShellOpen {
-  scopes: readonly Scope[];
+  scopes: Scope[];
   /** The delimiters of the heredocs still open, first to close first. */
-  heredocs: readonly string[];
+  heredocs: string[];
   escaped: boolean;
   pipe: boolean;
   depth: number;
@@ -97,17 +148,18 @@ interface ShellOpen {
   pattern: boolean;
 }
 
-const CLOSED: ShellOpen = {
-  scopes: [],
-  heredocs: [],
-  escaped: false,
-  pipe: false,
-  depth: 0,
-  position: true,
-  cases: 0,
-  caseWord: 0,
-  pattern: false,
-};
+function resetShellState(state: ShellOpen): void {
+  state.scopes.length = 0;
+  state.heredocs.length = 0;
+  state.escaped = false;
+  state.pipe = false;
+  state.depth = 0;
+  state.position = true;
+  state.cases = 0;
+  state.caseWord = 0;
+  state.pattern = false;
+}
+
 /** Reserved words in command position that open and close a compound command (a loop opens at its
  * keyword, so `do` may stand on the next line), and those after which the next word is again in
  * command position. */
@@ -115,210 +167,248 @@ const OPENS = new Set(["if", "for", "while", "until", "select", "{"]);
 const CLOSES = new Set(["fi", "esac", "done", "}"]);
 const LEADS = new Set(["then", "else", "elif", "do", "while", "until", "if", "!", "{", "time"]);
 
-function shellOpen(line: string, before: ShellOpen): ShellOpen {
+function advanceShellState(line: string, state: ShellOpen): void {
   // A heredoc's body starts after its header's last line (a header continued with `\\` goes on first).
   // Trimmed, a body line may close it a little early (the shell would wait then), never late.
-  if (before.heredocs.length > 0 && !before.escaped)
-    return { ...before, heredocs: line.trim() === before.heredocs[0] ? before.heredocs.slice(1) : before.heredocs };
-  const scopes = [...before.scopes];
-  const heredocs = [...before.heredocs];
-  let depth = before.depth;
+  if (state.heredocs.length > 0 && !state.escaped) {
+    if (line.trim() === state.heredocs[0]) state.heredocs.shift();
+    return;
+  }
+  const scopes = state.scopes;
+  const heredocs = state.heredocs;
+  let depth = state.depth;
   let escaped = false;
   // The current top-level word, whether a word may be a reserved word here, and the last operator.
-  let word = "";
+  let hasWord = false;
+  let wordStart = -1;
   let plain = true;
   // A `\\` continuation goes on where the line before stopped; any other line starts a command.
-  let commandPosition = before.escaped ? before.position : scopes.length === 0;
+  let commandPosition = state.escaped ? state.position : scopes.length === 0;
   let last = "";
-  let { cases, caseWord, pattern } = before;
+  let cases = state.cases;
+  let caseWord = state.caseWord;
+  let pattern = state.pattern;
   const closeCase = () => {
     depth = Math.max(0, depth - 1);
     cases = Math.max(0, cases - 1);
     pattern = false;
   };
-  const endWord = () => {
-    if (!word) return;
+  const endWord = (endAt: number) => {
+    if (!hasWord) return;
+    const word = plain && wordStart >= 0 ? line.slice(wordStart, endAt) : "";
     if (caseWord === 1) caseWord = 2;
     else if (caseWord === 2) {
       // `case WORD in`: the patterns come next.
-      pattern = word === "in" && plain;
+      pattern = plain && word === "in";
       caseWord = 0;
     } else if (pattern) {
       // A pattern word, or the `esac` that ends the case.
-      if (word === "esac" && plain) closeCase();
+      if (plain && word === "esac") closeCase();
     } else if (plain && commandPosition) {
       if (word === "case") {
-        depth++;
-        cases++;
+        depth += 1;
+        cases += 1;
         caseWord = 1;
       } else if (word === "esac") closeCase();
-      else if (OPENS.has(word)) depth++;
+      else if (OPENS.has(word)) depth += 1;
       else if (CLOSES.has(word)) depth = Math.max(0, depth - 1);
     }
     commandPosition = commandPosition && plain && LEADS.has(word) && !pattern;
-    word = "";
+    hasWord = false;
+    wordStart = -1;
     plain = true;
   };
-  // Inside any scope the characters belong to one word: mark it quoted.
-  const inWord = () => {
-    plain = false;
-    word += "x";
-    last = "";
-  };
-  for (let at = 0; at < line.length; at++) {
-    const char = line[at]!;
-    const scope = scopes[scopes.length - 1];
+  const len = line.length;
+  for (let at = 0; at < len; at += 1) {
+    const code = line.charCodeAt(at);
+    const scope = scopes.length > 0 ? scopes[scopes.length - 1] : undefined;
     if (scope === "'") {
-      if (char === "'") scopes.pop();
+      if (code === 39) scopes.pop();
       continue;
     }
     if (scope === "$'") {
-      if (char === "\\") at++;
-      else if (char === "'") scopes.pop();
+      if (code === 92) at += 1;
+      else if (code === 39) scopes.pop();
       continue;
     }
-    if (char === "\\") {
+    if (code === 92) {
       // A `\\` that ends the line continues it; any other escapes the next character.
-      if (at === line.length - 1) escaped = true;
-      at++;
-      inWord();
+      if (at === len - 1) escaped = true;
+      at += 1;
+      // Inside any scope the characters belong to one word: mark it quoted.
+      plain = false;
+      hasWord = true;
+      last = "";
       continue;
     }
     // Opening a scope: quotes everywhere but in `"…"` (where only `"` closes), substitutions everywhere.
-    if (char === "$" && line[at + 1] === "'" && scope !== '"') {
-      scopes.push("$'");
-      at++;
-      inWord();
-      continue;
-    }
-    if (char === "$" && line[at + 1] === "(") {
-      scopes.push("$(");
-      at++;
-      inWord();
-      continue;
-    }
-    if (char === "$" && line[at + 1] === "{") {
-      scopes.push("${");
-      at++;
-      inWord();
-      continue;
+    if (code === 36) {
+      const next = at + 1 < len ? line.charCodeAt(at + 1) : -1;
+      if (next === 39 && scope !== '"') {
+        scopes.push("$'");
+        at += 1;
+        plain = false;
+        hasWord = true;
+        last = "";
+        continue;
+      }
+      if (next === 40) {
+        scopes.push("$(");
+        at += 1;
+        plain = false;
+        hasWord = true;
+        last = "";
+        continue;
+      }
+      if (next === 123) {
+        scopes.push("${");
+        at += 1;
+        plain = false;
+        hasWord = true;
+        last = "";
+        continue;
+      }
     }
     if (scope === '"') {
-      if (char === '"') scopes.pop();
-      else if (char === "`") scopes.push("`");
+      if (code === 34) scopes.pop();
+      else if (code === 96) scopes.push("`");
       continue;
     }
-    if (char === "'" || char === '"') {
-      scopes.push(char);
-      inWord();
+    if (code === 39 || code === 34) {
+      scopes.push(code === 39 ? "'" : '"');
+      plain = false;
+      hasWord = true;
+      last = "";
       continue;
     }
-    if (char === "`") {
+    if (code === 96) {
       if (scope === "`") scopes.pop();
       else scopes.push("`");
-      inWord();
+      plain = false;
+      hasWord = true;
+      last = "";
       continue;
     }
     if (scope !== undefined) {
       // Inside a substitution or `((…))`: its own parentheses and braces, until the one that closes it.
-      if (char === "(" && (scope === "$(" || scope === "(" || scope === "((")) scopes.push("(");
-      else if (char === ")" && scope === "((" && line[at + 1] === ")") {
+      if (code === 40 && (scope === "$(" || scope === "(" || scope === "((")) scopes.push("(");
+      else if (code === 41 && scope === "((" && at + 1 < len && line.charCodeAt(at + 1) === 41) {
         scopes.pop();
-        at++;
-      } else if (char === ")" && (scope === "$(" || scope === "(")) scopes.pop();
-      else if (char === "}" && scope === "${") scopes.pop();
+        at += 1;
+      } else if (code === 41 && (scope === "$(" || scope === "(")) scopes.pop();
+      else if (code === 125 && scope === "${") scopes.pop();
       continue;
     }
-    if (char === "(" && line[at + 1] === "(" && !word) {
+    if (code === 40 && at + 1 < len && line.charCodeAt(at + 1) === 40 && !hasWord) {
       // `((…))` is arithmetic: its `<<` is a shift, never a heredoc.
-      endWord();
+      endWord(at);
       scopes.push("((");
-      at++;
+      at += 1;
       last = "";
       continue;
     }
-    if (char === "#" && !word) {
+    if (code === 35 && !hasWord) {
       // A comment runs to the line's end: nothing in it continues the line.
       break;
-    } else if (char === "<" && line[at + 1] === "<") {
-      endWord();
+    } else if (code === 60 && at + 1 < len && line.charCodeAt(at + 1) === 60) {
+      endWord(at);
       // `<<<` is a here-string, not a heredoc.
-      if (line[at + 2] === "<") at += 2;
+      const third = at + 2 < len ? line.charCodeAt(at + 2) : -1;
+      if (third === 60) at += 2;
       else {
-        const delimiter = heredocWord(line, at + (line[at + 2] === "-" ? 3 : 2));
+        const delimiter = heredocWord(line, at + (third === 45 ? 3 : 2));
         if (delimiter) {
           heredocs.push(delimiter.word);
           at = delimiter.end - 1;
-        } else at++;
+        } else at += 1;
       }
       last = "";
-    } else if (SHELL_WS_RE.test(char)) endWord();
-    else if (pattern && "|()".includes(char)) {
+    } else if (isWsCode(line, at, code)) {
+      endWord(at);
+    } else if (pattern && (code === 124 || code === 40 || code === 41)) {
       // In a pattern `|` separates alternatives and `)` ends it: a command follows.
-      endWord();
-      if (char === ")" && pattern) {
+      endWord(at);
+      if (code === 41 && pattern) {
         pattern = false;
         commandPosition = true;
       }
       last = "";
-    } else if (cases > 0 && char === ";" && line[at + 1] === ";") {
+    } else if (cases > 0 && code === 59 && at + 1 < len && line.charCodeAt(at + 1) === 59) {
       // `;;` (also `;&`, `;;&`) ends a case item: the next pattern comes.
-      endWord();
-      at += line[at + 2] === "&" ? 2 : 1;
+      endWord(at);
+      at += at + 2 < len && line.charCodeAt(at + 2) === 38 ? 2 : 1;
       pattern = true;
       commandPosition = false;
       last = "";
-    } else if (cases > 0 && char === ";" && line[at + 1] === "&") {
-      endWord();
-      at++;
+    } else if (cases > 0 && code === 59 && at + 1 < len && line.charCodeAt(at + 1) === 38) {
+      endWord(at);
+      at += 1;
       pattern = true;
       commandPosition = false;
       last = "";
-    } else if (";&|()".includes(char)) {
-      endWord();
-      commandPosition = char !== ")";
-      last = char === "&" && line[at + 1] === "&" ? "&&" : char === "|" ? "|" : char;
-      if (last === "&&" || (char === "|" && line[at + 1] === "|")) at++;
+    } else if (code === 59 || code === 38 || code === 124 || code === 40 || code === 41) {
+      endWord(at);
+      commandPosition = code !== 41;
+      const next = at + 1 < len ? line.charCodeAt(at + 1) : -1;
+      if (code === 38 && next === 38) {
+        last = "&&";
+        at += 1;
+      } else if (code === 124) {
+        last = "|";
+        if (next === 124) at += 1;
+      } else {
+        last = line[at]!;
+      }
     } else {
-      word += char;
+      if (!hasWord) {
+        hasWord = true;
+        wordStart = at;
+      }
       last = "";
     }
   }
-  endWord();
+  endWord(len);
   const top = scopes.length === 0;
-  return {
-    scopes,
-    heredocs,
-    escaped: top && escaped,
-    pipe: top && !escaped && (last === "|" || last === "&&"),
-    depth,
-    position: commandPosition,
-    cases,
-    caseWord,
-    pattern,
-  };
+  state.escaped = top && escaped;
+  state.pipe = top && !escaped && (last === "|" || last === "&&");
+  state.depth = depth;
+  state.position = commandPosition;
+  state.cases = cases;
+  state.caseWord = caseWord;
+  state.pattern = pattern;
 }
 
 /** A heredoc's delimiter after its `<<` (from `from`): the whole shell word, its quotes and `\\`
  * escapes removed, up to unquoted whitespace or an operator; `end` is the index after it. Null when no
  * word follows (the shell's syntax error), so nothing is read as a body. */
 function heredocWord(line: string, from: number): { word: string; end: number } | null {
+  const len = line.length;
   let at = from;
-  while (line[at] === " " || line[at] === "\t") at++;
+  while (at < len && (line.charCodeAt(at) === 32 || line.charCodeAt(at) === 9)) at += 1;
   let word = "";
-  let quote: string | null = null;
-  for (; at < line.length; at++) {
-    const char = line[at]!;
-    if (quote) {
-      if (char === quote) quote = null;
-      else if (char === "\\" && quote === '"' && at + 1 < line.length) word += line[++at];
-      else word += char;
-    } else if (char === "'" || char === '"') quote = char;
-    else if (char === "\\" && at + 1 < line.length) word += line[++at];
-    else if (HEREDOC_BREAK_RE.test(char)) break;
-    else word += char;
+  let quote = 0;
+  for (; at < len; at += 1) {
+    const code = line.charCodeAt(at);
+    if (quote !== 0) {
+      if (code === quote) quote = 0;
+      else if (code === 92 && quote === 34 && at + 1 < len) word += line[++at]!;
+      else word += line[at]!;
+    } else if (code === 39 || code === 34) quote = code;
+    else if (code === 92 && at + 1 < len) word += line[++at]!;
+    else if (
+      code === 59 ||
+      code === 38 ||
+      code === 124 ||
+      code === 60 ||
+      code === 62 ||
+      code === 40 ||
+      code === 41 ||
+      isWsCode(line, at, code)
+    ) {
+      break;
+    } else word += line[at]!;
   }
-  return word && !quote ? { word, end: at } : null;
+  return word && quote === 0 ? { word, end: at } : null;
 }
 
 /** Why the agent, or the Run button, asks before a step runs. */
@@ -379,7 +469,7 @@ const QUOTES_RE = /['"]/g;
 const DESTRUCTIVE_HINT =
   /rm|sudo|doas|git|drop|truncate|delete|kubectl|oc|helm|terraform|docker|aws|gsutil|gcloud|dd|mkfs|fdisk|diskutil|shred|shutdown|reboot|halt|kill|chmod|chown|find|curl|wget|publish|release|deploy|wrangler|fly|vercel/i;
 
-function destructive(command: string, simple: readonly string[] = simpleCommands(command)): boolean {
+function destructiveFromSimple(command: string, simple: readonly string[]): boolean {
   // Fetched code piped into a shell: a fetch anywhere before any `|` into an interpreter asks, quoted
   // or not and whatever stands between them (`curl 'a|b' | tee log | sh`). It over-asks on purpose.
   if (command.includes("|")) {
@@ -415,33 +505,23 @@ function destructive(command: string, simple: readonly string[] = simpleCommands
 function simpleCommands(command: string): string[] {
   const commands: string[] = [];
   let start = 0;
-  let quote: string | null = null;
-  for (let at = 0; at < command.length; at++) {
-    const char = command[at]!;
-    if (quote === "'") {
-      if (char === "'") quote = null;
-    } else if (char === "\\") at++;
-    else if (quote === '"') {
-      if (char === '"') quote = null;
-    } else if (char === "'" || char === '"') quote = char;
-    else if (char === "\n" || char === ";" || char === "&" || char === "|") {
+  let quote = 0;
+  const len = command.length;
+  for (let at = 0; at < len; at += 1) {
+    const code = command.charCodeAt(at);
+    if (quote === 39) {
+      if (code === 39) quote = 0;
+    } else if (code === 92) at += 1;
+    else if (quote === 34) {
+      if (code === 34) quote = 0;
+    } else if (code === 39 || code === 34) quote = code;
+    else if (code === 10 || code === 59 || code === 38 || code === 124) {
       commands.push(command.slice(start, at));
       start = at + 1;
     }
   }
-  commands.push(command.slice(start));
+  commands.push(start === 0 ? command : command.slice(start));
   return commands;
-}
-
-function hasCredentialRisk(simple: readonly string[]): boolean {
-  for (let i = 0; i < simple.length; i += 1) {
-    const segment = simple[i]!;
-    if (segment.length > SEGMENT_LIMIT) continue;
-    for (let j = 0; j < CREDENTIALS.length; j += 1) {
-      if (CREDENTIALS[j]!.test(segment)) return true;
-    }
-  }
-  return false;
 }
 
 /** Code fetched from the network (`curl … | sh`), run by a shell. */
@@ -457,26 +537,42 @@ const CREDENTIALS: RegExp[] = [
   /--(password|token|secret)\b/i,
   /<[A-Za-z][\w -]*>|\{\{\s*\w+\s*\}\}|\bYOUR_[A-Z_]+\b/,
 ];
+const CREDENTIALS_HINT = /login|configure|token|secret|password|passwd|key|<|\{\{|your_/i;
 
 /** Prose that leaves a choice to the reader ("if this prints X, run Y"). */
 const DECISION = /\b(if|unless|otherwise|depending|choose|either|whether|in case|only when|make sure)\b/i;
 
+function normalizeContinuation(command: string): string {
+  // A `\\` line continuation joins one command (`git push \\` then `--force`): match it as one line.
+  return command.includes("\\") ? command.replace(LINE_CONT_RE, " ") : command;
+}
+
+function hasCredentialSegment(simple: readonly string[]): boolean {
+  for (let i = 0; i < simple.length; i += 1) {
+    const segment = simple[i]!;
+    if (segment.length > SEGMENT_LIMIT || !CREDENTIALS_HINT.test(segment)) continue;
+    for (let j = 0; j < CREDENTIALS.length; j += 1) {
+      if (CREDENTIALS[j]!.test(segment)) return true;
+    }
+  }
+  return false;
+}
+
 /** The risks of one step: its command, and the prose that leads into it. */
 export function stepRisks(command: string, lead = ""): StepRisk[] {
   const risks: StepRisk[] = [];
-  // A `\\` line continuation joins one command (`git push \\` then `--force`): match it as one line.
-  const normalized = command.includes("\\") ? command.replace(LINE_CONT_RE, " ") : command;
+  const normalized = normalizeContinuation(command);
   const simple = simpleCommands(normalized);
-  if (destructive(normalized, simple)) risks.push("destructive");
-  if (hasCredentialRisk(simple)) risks.push("credentials");
+  if (destructiveFromSimple(normalized, simple)) risks.push("destructive");
+  if (hasCredentialSegment(simple)) risks.push("credentials");
   if (lead && DECISION.test(lead)) risks.push("decision");
   return risks;
 }
 
 /** Whether the Run button asks before it sends this command (destructive commands always ask). */
 export function runAsks(command: string): boolean {
-  const normalized = command.includes("\\") ? command.replace(LINE_CONT_RE, " ") : command;
-  return destructive(normalized);
+  const normalized = normalizeContinuation(command);
+  return destructiveFromSimple(normalized, simpleCommands(normalized));
 }
 
 /** Whether a block's command was read from several lines of a session block (`console`): reading a
@@ -518,7 +614,8 @@ export function runbookSteps(blocks: Iterable<RunbookBlock>): RunbookStep[] {
   const steps: RunbookStep[] = [];
   for (const block of blocks) {
     const language = fenceLanguage(block.language);
-    const command = isRunnableLanguage(language) ? runnableCommand(language, block.text) : "";
+    if (!SHELL_LANGUAGES.has(language)) continue;
+    const command = runnableCommandForLang(language, block.text);
     if (!command) continue;
     const lead = oneLine(block.lead);
     const risks = stepRisks(command, lead);
@@ -538,15 +635,71 @@ export function runbookSteps(blocks: Iterable<RunbookBlock>): RunbookStep[] {
 
 /** Whitespace folded, cut at `LEAD_LIMIT`. */
 function oneLine(text: string): string {
-  if (!text) return "";
-  const plain = text.replace(MULTI_WS_RE, " ").trim();
+  const len = text.length;
+  if (len === 0) return "";
+  let clean = true;
+  if (isWsCode(text, 0, text.charCodeAt(0)) || isWsCode(text, len - 1, text.charCodeAt(len - 1))) {
+    clean = false;
+  } else {
+    let prevSpace = false;
+    for (let i = 0; i < len; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code === 32) {
+        if (prevSpace) {
+          clean = false;
+          break;
+        }
+        prevSpace = true;
+      } else if (code < 32 || (code >= 128 && isWsCode(text, i, code))) {
+        clean = false;
+        break;
+      } else {
+        prevSpace = false;
+      }
+    }
+  }
+  const plain = clean ? text : text.replace(ONE_LINE_WS_RE, " ").trim();
   return plain.length > LEAD_LIMIT ? `${plain.slice(0, LEAD_LIMIT - 1)}…` : plain;
 }
 
 /** The most step text, in UTF-8 bytes (the host's unit), one Run all prompt carries; past it the
  * agent reads the rest from the file. With the contract it stays far under the host's 128 KiB. */
 const PROMPT_STEPS_LIMIT = 48_000;
-const utf8 = new TextEncoder();
+
+function utf8ByteLength(text: string): number {
+  const len = text.length;
+  let bytes = 0;
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+function longestBacktickRun(text: string): number {
+  let longest = 2;
+  let at = text.indexOf("`");
+  while (at >= 0) {
+    let end = at + 1;
+    while (end < text.length && text.charCodeAt(end) === 96) end += 1;
+    const runLen = end - at;
+    if (runLen > longest) longest = runLen;
+    at = text.indexOf("`", end);
+  }
+  return longest;
+}
 
 const RISK_NOTE: Record<StepRisk, string> = {
   destructive: "destructive",
@@ -564,38 +717,24 @@ export function runbookPrompt(path: string, steps: readonly RunbookStep[]): stri
   const total = steps.length;
   const listed: string[] = [];
   let budget = PROMPT_STEPS_LIMIT;
-  for (let i = 0; i < steps.length; i += 1) {
+  for (let i = 0; i < total; i += 1) {
     const step = steps[i]!;
     const where = step.section ? `${step.section}, line ${step.line}` : `line ${step.line}`;
     let asks = "";
     if (step.risks.length > 0) {
       let notes = RISK_NOTE[step.risks[0]!];
-      for (let r = 1; r < step.risks.length; r += 1) {
-        notes += `, ${RISK_NOTE[step.risks[r]!]}`;
-      }
+      for (let r = 1; r < step.risks.length; r += 1) notes += `, ${RISK_NOTE[step.risks[r]!]}`;
       asks = ` ASK FIRST (${notes})`;
     }
     // A backtick fence longer than any backtick run in the command, so no line of it closes the fence.
-    let longest = 2;
-    if (step.command.includes("`")) {
-      let run = 0;
-      for (let c = 0; c < step.command.length; c += 1) {
-        if (step.command.charCodeAt(c) === 96) {
-          run += 1;
-          if (run > longest) longest = run;
-        } else {
-          run = 0;
-        }
-      }
-    }
-    const fence = "`".repeat(longest + 1);
+    const fence = "`".repeat(longestBacktickRun(step.command) + 1);
     const header = `${step.index}. Step ${step.index} of ${total} (${where})${asks}`;
     const entry = step.lead
       ? `${header}\n   The doc says: ${step.lead}\n${fence}${step.language}\n${step.command}\n${fence}`
       : `${header}\n${fence}${step.language}\n${step.command}\n${fence}`;
     // The whole entry counts, so many short steps stay as bounded as a few long ones. A first
     // step too long for the budget is left to the file too.
-    const bytes = utf8.encode(entry).length;
+    const bytes = utf8ByteLength(entry);
     if (bytes > budget) {
       listed.push(`(Steps ${step.index} to ${total} are in the file: read them there.)`);
       break;

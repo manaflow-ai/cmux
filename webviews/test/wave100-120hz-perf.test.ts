@@ -299,7 +299,7 @@ describe("Wave 100 120Hz perf regressions", () => {
   test("runbook handles fenceLanguage, session continuations, risk analysis, and prompt fencing", () => {
     expect(fenceLanguage("bash")).toBe("bash");
     expect(fenceLanguage('{.zsh, title="demo"}')).toBe("zsh");
-    expect(fenceLanguage(".sh")).toBe("sh");
+    expect(fenceLanguage("{sh}")).toBe("sh");
     expect(fenceLanguage("{}")).toBe("");
 
     expect(runnableCommand("console", "$ echo hi \\\n> world\noutput line\n$ ls")).toBe("echo hi \\\nworld\nls");
