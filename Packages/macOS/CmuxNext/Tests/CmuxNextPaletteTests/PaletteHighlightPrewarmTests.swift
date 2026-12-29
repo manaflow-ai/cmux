@@ -142,10 +142,12 @@ struct PaletteHighlightPrewarmTests {
             func open(_ entry: PaletteNavigationEntry) {}
             func changes() -> AsyncStream<Void> { AsyncStream { _ in } }
         }
-        let paneProvider = NavigationPaletteProvider(source: PaneStore(), showsItemsForEmptyQuery: true)
+        let paneStore = PaneStore()
+        let paneProvider = NavigationPaletteProvider(source: paneStore, showsItemsForEmptyQuery: true)
         palette.model.reset(to: PalettePageSpec(id: "nav", title: "Nav", placeholder: "", providers: [paneProvider]))
         await palette.model.settle()
         #expect(targets.last == ActionTargetRef(kind: .workspace, id: "ws-2"))
+        _ = paneStore
 
         // 2. Global Search open-tab and open-chat-tab rows carry .tab hoverTarget and prewarm on highlight/hover.
         let openTerm = GlobalSearchChatSource.OpenTab(
