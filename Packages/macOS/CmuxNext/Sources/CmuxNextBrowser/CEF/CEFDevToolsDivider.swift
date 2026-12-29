@@ -6,9 +6,14 @@ import CmuxNextDesign
 /// mouse reaches it over both); its menu moves DevTools like the dock
 /// side items of the DevTools menu.
 final class CEFDevToolsDivider: NSView {
+    struct GlowKey: Equatable {
+        let boundsSize: NSSize
+        let isSide: Bool
+    }
     weak var devTools: CEFDevToolsController?
-    private(set) var dragging = false { didSet { updateGlow() } }
-    private var hovered = false { didSet { updateGlow() } }
+    private(set) var dragging = false { didSet { if dragging != oldValue { updateGlow() } } }
+    private var hovered = false { didSet { if hovered != oldValue { updateGlow() } } }
+    private(set) var cachedGlowKey: GlowKey?
     private var dragStartLayout: CEFDevToolsLayout?
     private var dragKeyMonitor: Any?
     private var dragFocusObservers: [NSObjectProtocol] = []
@@ -33,23 +38,28 @@ final class CEFDevToolsDivider: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let devTools else { return }
-        performWithTheme { Borders.color(Palette.separator) }.setFill()
+        guard let devTools, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let color = performWithTheme { Borders.color(Palette.separator).cgColor }
+        ctx.setFillColor(color)
         let line = devTools.layout.dock.isSide
-            ? NSRect(x: bounds.midX - CEFDevToolsLayout.lineThickness / 2, y: 0, width: CEFDevToolsLayout.lineThickness, height: bounds.height)
-            : NSRect(x: 0, y: bounds.midY - CEFDevToolsLayout.lineThickness / 2, width: bounds.width, height: CEFDevToolsLayout.lineThickness)
-        line.fill()
+            ? CGRect(x: bounds.midX - CEFDevToolsLayout.lineThickness / 2, y: 0, width: CEFDevToolsLayout.lineThickness, height: bounds.height)
+            : CGRect(x: 0, y: bounds.midY - CEFDevToolsLayout.lineThickness / 2, width: bounds.width, height: CEFDevToolsLayout.lineThickness)
+        ctx.fill(line)
     }
 
     /// A new size places the glow at once (geometry only). No `layout()` override: AppKit marks a view that overrides it
     /// as needing layout on every size change, so a pane resize's motion frame would lay this view out (S5, STATUS 13849).
     override func setFrameSize(_ newSize: NSSize) {
+        let changed = frame.size != newSize
         super.setFrameSize(newSize)
-        placeGlow()
+        if changed { placeGlow() }
     }
 
     private func placeGlow() {
         let side = devTools?.layout.dock.isSide ?? true
+        let key = GlowKey(boundsSize: bounds.size, isSide: side)
+        guard cachedGlowKey != key else { return }
+        cachedGlowKey = key
         let t = CEFDevToolsLayout.lineThickness
         let line = side
             ? NSRect(x: bounds.midX - t / 2, y: 0, width: t, height: bounds.height)
