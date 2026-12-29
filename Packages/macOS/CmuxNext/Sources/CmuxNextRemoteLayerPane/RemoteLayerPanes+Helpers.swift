@@ -356,9 +356,7 @@ extension RemoteLayerPanes {
     }
 
     private nonisolated static let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB)
-
-    /// `image` over a fill of `ground`, the size of `image`: a helper's picture with what cmux draws under its pane. Off
-    /// the main actor, as ``encoded(_:)``: a pane's picture can be megapixels.
+    /// `image` over a fill of `ground`, off the main actor (a pane's picture can be megapixels).
     @concurrent nonisolated static func composite(_ image: CGImage, over ground: CGColor) async -> CGImage? {
         let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
         guard let space = srgbSpace,
