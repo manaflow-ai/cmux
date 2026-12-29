@@ -1245,4 +1245,36 @@ describe("Wave 345A: Cloud vs Remote/Mesh/SSH machine labeling", () => {
       { label: "Move to Cloud (team-home)", targetKind: "cloud", group: "primary" },
     ]);
   });
+
+  test("native machineMenuEntries separates moveError and Cloud gate from the Remote section", () => {
+    const { actions } = recorder();
+    const entries = machineMenuEntries(
+      {
+        onCloud: false,
+        where: { kind: "local", name: "studio-mac" },
+        place: undefined,
+        offloads: [],
+        offloadReasons: {},
+        targets: REMOTE_MACHINE_TARGETS.slice(0, 2),
+        actions,
+        choices: {
+          modes: ["local", "cloud"],
+          pin: "local",
+          blocked: { why: "signed-out" },
+          setPin: () => undefined,
+        },
+        moveError: "Peer rejected the move.",
+      },
+      translate,
+    );
+
+    const remoteFirst = entries.find((entry) => entry.id === "move-remote:peer:workstation-1");
+    const failed = entries.find((entry) => entry.id === "failed");
+    const gate = entries.find((entry) => entry.id === "place-gate:signed-out");
+    expect(remoteFirst?.sectionTitle).toBe("Remote");
+    expect(remoteFirst?.separatorBefore).toBe(true);
+    expect(failed?.label).toBe("Peer rejected the move.");
+    expect(failed?.separatorBefore).toBe(true);
+    expect(gate?.separatorBefore).toBe(true);
+  });
 });

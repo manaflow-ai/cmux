@@ -243,22 +243,35 @@ export function machineMenuEntries(
 
   // The failed move's reason, as the web menu's muted line: a native menu has no note row, so a disabled entry
   // carries it, right above Retry, instead of a Retry with no word of what went wrong.
+  // Insert a divider when breaking out of the Remote section so errors and Cloud gates never nest under "Remote".
+  let emittedFailed = false;
   if (stopped && move) {
+    emittedFailed = true;
     out.push({
       id: "failed",
       label: failedText(move, t, localFallback),
       disabled: true,
+      ...(emittedRemoteSection && out.length > 0 ? { separatorBefore: true } : {}),
       run: () => undefined,
     });
   } else if (moveError?.trim()) {
+    emittedFailed = true;
     out.push({
       id: "failed",
       label: moveError.trim(),
       disabled: true,
+      ...(emittedRemoteSection && out.length > 0 ? { separatorBefore: true } : {}),
       run: () => undefined,
     });
   }
-  if (stopped && canRetry) out.push({ id: "retry", label: t("place.move.retry"), run: actions.retry });
+  if (stopped && canRetry) {
+    out.push({
+      id: "retry",
+      label: t("place.move.retry"),
+      ...(emittedRemoteSection && !emittedFailed && out.length > 0 ? { separatorBefore: true } : {}),
+      run: actions.retry,
+    });
+  }
 
   const gate =
     resolvedWhere.kind === "local" && choices?.blocked && !machinePlaceOpen("cloud", choices.blocked)
@@ -268,6 +281,7 @@ export function machineMenuEntries(
     out.push({
       id: `place-gate:${gate.why}`,
       label: t(gate.action),
+      ...(out.length > 0 ? { separatorBefore: true } : {}),
       run: () => gateAction(gate.why, choices?.say),
     });
   }
