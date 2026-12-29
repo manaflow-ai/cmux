@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +96,11 @@ class IndexedScripts(unittest.TestCase):
     bad = "#!/bin/bash\nwait -n 2>/dev/null || true\n"
     good = "#!/bin/bash\necho ok\n"
 
+    def setUp(self):
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def run_every(self, staged, overlay, *, parse=False):
         with tempfile.TemporaryDirectory() as tmp:
             # cmux/ is also a subdirectory of the infra repository.
@@ -103,8 +109,8 @@ class IndexedScripts(unittest.TestCase):
             script.parent.mkdir(parents=True)
             if staged is not None:
                 script.write_text(staged)
-                subprocess.run(["git", "init", "-q", tmp], check=True)
-                subprocess.run(["git", "-C", str(root), "add", self.path], check=True)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", tmp], check=True)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(root), "add", self.path], check=True)
             script.write_text(overlay)
             (root / "untracked.sh").write_text(self.bad)
             args = ["bash", str(ROOT / "scripts/ci/check-bash32-parse.sh"), "--every"]

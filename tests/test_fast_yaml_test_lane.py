@@ -209,6 +209,11 @@ class _FakePrismdLaneServer:
 
 
 class PrismActionCacheTest(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def test_per_test_scoped_cross_commit_hit_fail_closed_and_opt_out(self) -> None:
         if not hasattr(socket, "AF_UNIX"):
             self.skipTest("AF_UNIX required")
@@ -255,10 +260,10 @@ class PrismActionCacheTest(unittest.TestCase):
                 "print('diff ok')\n",
                 encoding="utf-8",
             )
-            subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=10)
-            subprocess.run(["git", "-C", str(repo), "add", "."], check=True, timeout=10)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "init", "-q", str(repo)], check=True, timeout=10)
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "."], check=True, timeout=10)
             subprocess.run(
-                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
+                ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c1"],
                 check=True,
                 timeout=10,
             )
@@ -308,9 +313,9 @@ class PrismActionCacheTest(unittest.TestCase):
 
                 # 3. Cross-commit scoped hit: editing scripts/beta_data.txt invalidates ONLY test_beta, keeping test_alpha cached!
                 (repo / "scripts" / "beta_data.txt").write_text("beta-v2\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(repo), "add", "scripts/beta_data.txt"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "scripts/beta_data.txt"], check=True, timeout=10)
                 subprocess.run(
-                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-beta"],
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c2-beta"],
                     check=True,
                     timeout=10,
                 )
@@ -339,13 +344,13 @@ class PrismActionCacheTest(unittest.TestCase):
                 self.assertEqual(rc_dirty, 0, out_dirty)
                 self.assertNotIn("cached (prismd)", out_dirty)
                 self.assertEqual(len(alpha_log.read_text().splitlines()), 6)
-                subprocess.run(["git", "-C", str(repo), "checkout", "--", "scripts/alpha_data.txt"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "checkout", "--", "scripts/alpha_data.txt"], check=True, timeout=10)
 
                 # 6. Failing test is NEVER cached while passing sibling IS cached
                 (repo / "scripts" / "beta_data.txt").write_text("beta-v3\n", encoding="utf-8")
-                subprocess.run(["git", "-C", str(repo), "add", "scripts/beta_data.txt"], check=True, timeout=10)
+                subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "scripts/beta_data.txt"], check=True, timeout=10)
                 subprocess.run(
-                    ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c3-fail"],
+                    ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c3-fail"],
                     check=True,
                     timeout=10,
                 )

@@ -85,6 +85,11 @@ class _FakePrismdServer:
 
 
 class BuiltInputsPrismdCacheTest(unittest.TestCase):
+    def setUp(self) -> None:
+        env_p = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        env_p.start()
+        self.addCleanup(env_p.stop)
+
     def _make_repo(self, base: Path) -> Path:
         repo = base / "repo"
         (repo / "scripts" / "ci").mkdir(parents=True)
@@ -100,10 +105,10 @@ class BuiltInputsPrismdCacheTest(unittest.TestCase):
             "    return ['tests/test_demo.py', f'derived/{ver}']\n",
             encoding="utf-8",
         )
-        subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "init", "-q"], check=True)
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "add", "-A"], check=True)
         subprocess.run(
-            ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init"],
+            ["git", "-c", "core.hooksPath=/dev/null", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init"],
             check=True,
         )
         return repo
