@@ -10,6 +10,9 @@ description = "Handshake checks for cmux localhost listeners: Origin, Host and t
 [lints]
 workspace = true
 
+[lib]
+doctest = false
+
 [dependencies]
 hmac.workspace = true
 sha2.workspace = true
