@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52636698171",
+  "recorded_at": "2026-12-29T23:45:52Z",
+  "reason": "cmux-tui 4b02a32f0c56 changes the image's cmux-tui (pinned b2d32fbed7b4)",
+  "dry_run": false,
+  "cmux_tui": "4b02a32f0c5647c659147308e97407fcf270c63b",
+  "fixes": [
+    {
+      "sha": "4b02a32f0c5647c659147308e97407fcf270c63b",
+      "mergedAt": "2026-12-29T20:10:04Z",
+      "subject": "perf(rust): LUT base62 sort keys, zero-alloc CLI/URL/RFC3339 helpers + burn cmux-tasks-core & cmux-conversation panic ratchet (#91393)"
+    },
+    {
+      "sha": "c5abad9febb101844acc561ea5bd9cfaec48ac86",
+      "mergedAt": "2026-12-29T11:59:46-08:00",
+      "subject": "perf(rust): eliminate FFI double-parse & response realloc + zero-alloc lift/mask + burn cmux-palette-ranker panic ratchet (#91384)"
+    },
+    {
+      "sha": "68ecd90055d7e6db76c1d5a5ad70c56e451c3a3e",
+      "mergedAt": "2026-12-29T19:42:53Z",
+      "subject": "perf(rust): zero-DOM FFI/JSON codecs, SWAR scanners, and zero-alloc formatters in cmux-daemon-conn-core, cmux-phone-core, and cmux-screenshots (Wave 59B) (#91379)"
+    },
+    {
+      "sha": "5d2e862202bce6c365d1fc6c5c5607acb7e8ec82",
+      "mergedAt": "2026-12-29T11:42:21-08:00",
+      "subject": "perf(rust): lock-free stream interrupts, zero-alloc macOS procargs reuse + burn cmux-tui-platform & cmux-tui-util panic ratchet (#91374)"
+    },
+    {
+      "sha": "dab8d9480f08a575a1609f1b2cc7e57ef7bb7701",
+      "mergedAt": "2026-12-29T19:21:26Z",
+      "subject": "perf(cmux-host): zero-alloc secret scan, percent encoding, hex encoding, and additions diffing (#91341)"
+    },
+    {
+      "sha": "b15cdcf47a2e0ad920c69b095d310fff75dd5571",
+      "mergedAt": "2026-12-29T19:15:16Z",
+      "subject": "perf(cmux-tui-git): zero-alloc credential scan, partial-select dir sort, streaming diff revision, and hex encoding (#91365)"
+    },
+    {
+      "sha": "94a5b5f9512bb34ec6f61fe873ee6406bc0bd04d",
+      "mergedAt": "2026-12-29T19:07:13Z",
+      "subject": "perf(cmux-sdk): single-syscall reusable codec buffers, zero-alloc byte-attachment frames, O(U+T) conversation rules, and 27->0 panic-ratchet (PR #1u) (#91196)"
+    },
+    {
+      "sha": "eb767991c45e8c6f25650fd816576f97273e6389",
+      "mergedAt": "2026-12-29T19:01:09Z",
+      "subject": "perf(acpmux-tui): ASCII fast-path links/editor/markdown, O_NOFOLLOW skills scan (-70% syscalls), zero-alloc shimmer/draw, and 589->0 panic-ratchet (Wave 95) (#91338)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T23:45:52Z",
+    "snapshot_id": "sh-c915a7f477ab401d8461c30996d3b11f",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52636698171): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3f388ccb415728c204810dbf2673ce845b850045",
+    "image": "cloud-native-auto-4b02a32f-52636698171-1",
+    "revision": "ci-52636698171-1",
+    "at": "2026-12-29T23:45:52Z"
+  },
+  "rolled_back": false
+}
