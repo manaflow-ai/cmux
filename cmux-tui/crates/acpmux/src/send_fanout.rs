@@ -121,8 +121,8 @@ pub fn handle(caller: Option<&str>, params: &Value, now: u64) -> Value {
 /// the CLI.
 pub fn prompt_hash(text: &str) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(text.as_bytes());
-    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+    crate::sha256::hex_lower(digest.get(..16).unwrap_or(&digest))
 }
 
 /// The machine a send's target names: `HOST/NAME`'s host, else this one.
