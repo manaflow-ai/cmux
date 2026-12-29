@@ -235,12 +235,11 @@ export async function cloudV2Offload(kind: OffloadKind, port: CloudV2MovePort): 
     if (end?.move?.state === "failed") {
       if (end.move.code === "conflict" && kind === "bringBack" && chat.sessionId) conflicted.add(chat.sessionId);
       const { code, message, files } = end.move;
-      report({
-        state: "failed",
-        ...(code ? { code } : {}),
-        ...(message ? { message } : {}),
-        ...(files?.length ? { files } : {}),
-      });
+      const failed: NonNullable<Parameters<typeof report>[0]> = { state: "failed" };
+      if (code) failed.code = code;
+      if (message) failed.message = message;
+      if (files?.length) failed.files = files;
+      report(failed);
       // A pane with no machine row to show it (no `report`) still says it, in one readable line.
       if (!port.report) port.notice(cloudV2MoveReason({ message, files }) ?? "");
     } else {

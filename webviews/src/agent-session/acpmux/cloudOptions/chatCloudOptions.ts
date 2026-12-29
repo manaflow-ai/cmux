@@ -28,18 +28,16 @@ export function useChatCloudOptions(
 } {
   const teams = useCloudTeams();
   const key = projectKey(project);
-  const [held, setHeld] = useState<{ chat: string; project?: string; value: CloudOptionsState }>(() => ({
-    chat,
-    ...(key ? { project: key } : {}),
-    value: savedProjectCloudOptions(key),
-  }));
+  const [held, setHeld] = useState<{ chat: string; project?: string; value: CloudOptionsState }>(() =>
+    key ? { chat, project: key, value: savedProjectCloudOptions(key) } : { chat, value: savedProjectCloudOptions(key) },
+  );
   const same = held.chat === chat && held.project === key;
   const value = same ? held.value : switchedTo(held, chat, key);
   // Another chat or project: its own options in this render, before anything reads the old one's pick.
   if (!same) {
     // Picks carried into a project that remembered none become its own (idempotent: safe to repeat on a re-render).
     if (held.chat === chat && value === held.value) saveProjectCloudOptions(key, value);
-    setHeld({ chat, ...(key ? { project: key } : {}), value });
+    setHeld(key ? { chat, project: key, value } : { chat, value });
   }
   // The same pick object while the chat and its pick stay: the composer's run rows take it, and a new object each
   // render drew the composer again on every pane event.
@@ -51,7 +49,7 @@ export function useChatCloudOptions(
           const base = current.chat === chat && current.project === key ? current.value : value;
           const next = mergeCloudOptions(base, patch);
           saveProjectCloudOptions(key, next);
-          return { chat, ...(key ? { project: key } : {}), value: next };
+          return key ? { chat, project: key, value: next } : { chat, value: next };
         }),
     }),
     [chat, key, value],

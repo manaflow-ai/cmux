@@ -81,7 +81,7 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
         <TranscriptActivityRow
           icon={face(0)}
           className="cv-subagent-started"
-          attributes={{ "data-crowd": crowdArm, ...(row.startedEndedLine && { "data-ended": "" }) }}
+          attributes={row.startedEndedLine ? { "data-crowd": crowdArm, "data-ended": "" } : { "data-crowd": crowdArm }}
           ariaLabel={sentence}
           chevron={false}
           before={
@@ -164,10 +164,15 @@ export function SubagentStartedLine({ row }: { row: AcpmuxRow }) {
       <TranscriptActivityRow
         icon={identity(0)}
         className="cv-subagent-started"
-        attributes={{
-          ...(row.startedEndedLine && { "data-ended": "" }),
-          ...(!after && !more && { "data-name-ends": "" }),
-        }}
+        attributes={
+          row.startedEndedLine
+            ? !after && !more
+              ? { "data-ended": "", "data-name-ends": "" }
+              : { "data-ended": "" }
+            : !after && !more
+              ? { "data-name-ends": "" }
+              : {}
+        }
         ariaLabel={t(lineKey, { name: list.format([...names, ...restNames]) })}
         chevron={false}
         before={

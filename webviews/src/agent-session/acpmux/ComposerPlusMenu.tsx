@@ -122,8 +122,8 @@ const MemoPlusMenu = memo(function PlusMenu({
       align={glyph === "paperclip" ? "end" : "start"}
       sections={sections}
       returnHint={experimentArm(composerPlusReturnHint) === "verb"}
-      {...(menuSide ? { side: menuSide } : {})}
-      {...(onOpen ? { onOpen } : {})}
+      side={menuSide}
+      onOpen={onOpen}
     />
   );
   if (buttons.length === 0) return plus;

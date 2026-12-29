@@ -102,9 +102,14 @@ export function machineCard({
 }): MachineCardModel {
   const status = machineCardStatus(machine, connected);
   const specs = machineCardSpecs(machine?.size);
-  const base = { name, ...(specs ? { specs } : {}), ...(status ? { status } : {}) };
-  if (status !== "awake") return { ...base, usage: { kind: "asleep" } };
-  if (!resources) return { ...base, usage: { kind: "unread" } };
+  const build = (usage: MachineCardModel["usage"]): MachineCardModel => {
+    const out: { -readonly [K in keyof MachineCardModel]: MachineCardModel[K] } = { name, usage };
+    if (specs) out.specs = specs;
+    if (status) out.status = status;
+    return out;
+  };
+  if (status !== "awake") return build({ kind: "asleep" });
+  if (!resources) return build({ kind: "unread" });
   // The one-minute load against the cores (acpmux's own reading of the machine). A load past the
   // cores fills the bar; the number says how far past.
   const load = resources.load1 ?? resources.coresBusy;
@@ -118,7 +123,7 @@ export function machineCard({
     totalGB !== undefined
       ? { freeGB: Math.min(freeGB, round1(totalGB)), totalGB: round1(totalGB), fraction: clamp(1 - freeGB / totalGB) }
       : { freeGB };
-  return { ...base, usage: { kind: "readings", ...(loadRow ? { load: loadRow } : {}), memory } };
+  return build(loadRow ? { kind: "readings", load: loadRow, memory } : { kind: "readings", memory });
 }
 
 /// What a machine card puts in the environment picker's popover (EnvironmentPicker `card`): the card
