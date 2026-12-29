@@ -19,6 +19,7 @@ import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { watchPress } from "../../../ui/pressRelease";
 import { KeyHint } from "../../../ui/KeyHint";
 import { contextDescription } from "../../../ui/popupDescriptors";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { experimentArm } from "../../../experiments/experiment";
 import { COMPOSER_LABELS } from "../composerModel";
 import { Icon } from "../icons/Icon";
@@ -51,15 +52,15 @@ export function SendMenu({
 }) {
   const t = useT();
   const look = experimentArm(sendMenuLook);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const timerCleanup = useRef<(() => void) | undefined>(undefined);
   // A long press opened the menu: the click that ends that press is not a send.
   const pressed = useRef(false);
   // The press's watch (pressRelease.ts): its release, the window's blur or a release the page
   // never heard ends the long press.
   const stopPress = useRef<() => void>(undefined);
   const stopTimer = () => {
-    clearTimeout(timer.current);
-    timer.current = undefined;
+    timerCleanup.current?.();
+    timerCleanup.current = undefined;
     stopPress.current?.();
     stopPress.current = undefined;
   };
@@ -125,15 +126,63 @@ export function SendMenu({
     stopTimer();
     if (event.button !== 0 || items.length === 0) return;
     const target = event.target as Element;
+    const doc = target.ownerDocument;
+    if (isPageHidden(doc)) return;
     const at = { clientX: event.clientX, clientY: event.clientY };
-    stopPress.current = watchPress(target.ownerDocument, { pointerId: event.pointerId, end: stopTimer });
-    timer.current = setTimeout(() => {
-      timer.current = undefined;
-      if (!target.isConnected) return;
+    stopPress.current = watchPress(doc, { pointerId: event.pointerId, end: stopTimer });
+    const start = Date.now();
+    const dueAt = start + LONG_PRESS_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let done = false;
+    let unsubscribe = () => {};
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const cleanup = () => {
+      done = true;
+      clear();
+      unsubscribe();
+    };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clear();
+      unsubscribe();
+      if (timerCleanup.current === cleanup) timerCleanup.current = undefined;
+      if (!target.isConnected || isPageHidden(doc)) return;
       pressed.current = true;
       // The same path as a right-click at the pointer, so the menu opens where it is held.
       target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...at }));
-    }, LONG_PRESS_MS);
+    };
+    const arm = (now: number) => {
+      if (done || timer !== undefined) return;
+      const left = dueAt - now;
+      if (left <= 0) {
+        finish();
+        return;
+      }
+      // timeout: long-press threshold to open Send menu; cancels if tab hides.
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done) return;
+        const nowAt = Date.now();
+        if (dueAt - nowAt > 0) {
+          arm(nowAt);
+          return;
+        }
+        finish();
+      }, left);
+    };
+    timerCleanup.current = cleanup;
+    unsubscribe = onPageVisibilityChange((hidden) => {
+      if (done) return;
+      // Hiding the tab mid-press ends the gesture immediately so no parked contextmenu fires.
+      if (hidden) stopTimer();
+    }, doc);
+    arm(start);
   };
   const onClickCapture = (event: ReactMouseEvent<Element>) => {
     const longPress = pressed.current;

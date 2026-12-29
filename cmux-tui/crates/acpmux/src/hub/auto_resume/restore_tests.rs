@@ -54,17 +54,21 @@ async fn a_completed_turn_the_log_holds_is_the_last_turn_after_a_kill() {
         json!({"turnId": "newer-turn", "promptId": "newer-prompt",
             "status": "completed", "stopReason": "end_turn"}),
     );
-    session.meta.lock().unwrap().last_turn = Some(json!({
-        "turnId": "older-turn", "promptId": "older-prompt", "status": "failed",
-        "errorText": "stream disconnected",
-    }));
+    session.meta.lock().unwrap().last_turn = Some(
+        json!({
+            "turnId": "older-turn", "promptId": "older-prompt", "status": "failed",
+            "errorText": "stream disconnected",
+        })
+        .into(),
+    );
     hub.restore_auto_resume(&session);
-    let last = session.meta().last_turn.unwrap_or_else(|| panic!("no last turn"));
+    let last = session.meta().last_turn.unwrap_or_else(|| panic!("no last turn")).to_value();
     assert_eq!(last["promptId"], "newer-prompt", "{last}");
     assert_eq!(last["status"], "completed", "{last}");
     // A saved summary of the same turn is kept as it is.
-    let kept = json!({"turnId": "newer-turn", "promptId": "newer-prompt",
-        "status": "completed", "stopReason": "end_turn", "endedAt": 7});
+    let kept =
+        crate::store::CompactJson::from(json!({"turnId": "newer-turn", "promptId": "newer-prompt",
+        "status": "completed", "stopReason": "end_turn", "endedAt": 7}));
     session.auto_resume_restored.store(false, std::sync::atomic::Ordering::SeqCst);
     session.meta.lock().unwrap().last_turn = Some(kept.clone());
     hub.restore_auto_resume(&session);
@@ -583,7 +587,7 @@ async fn retry_restore_recovers_an_import_replacing_an_already_restored_session(
         // Arc alive, as a concurrent reader may, while importing the same id's journal.
         *old.moving.lock().unwrap() = Some("previous-move".into());
         // Committed, as `transfer_commit` marks it: only a committed move is replaced.
-        old.meta.lock().unwrap().moved_to = Some(json!({}));
+        old.meta.lock().unwrap().moved_to = Some(json!({}).into());
         old.replaced.store(true, std::sync::atomic::Ordering::SeqCst);
         hub.kill(&old, false).await.unwrap();
         // Memory-store equivalent of transfer_finish staging the old store aside.
@@ -640,7 +644,7 @@ async fn retry_restore_old_task_cannot_consume_a_replacements_retry() {
     // behind startup when transfer replacement stops it and imports the returning log.
     *old.moving.lock().unwrap() = Some("previous-move".into());
     // Committed, as `transfer_commit` marks it: only a committed move is replaced.
-    old.meta.lock().unwrap().moved_to = Some(json!({}));
+    old.meta.lock().unwrap().moved_to = Some(json!({}).into());
     old.replaced.store(true, std::sync::atomic::Ordering::SeqCst);
     hub.kill(&old, false).await.unwrap();
     hub.store.delete(&old.id).unwrap();

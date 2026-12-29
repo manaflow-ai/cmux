@@ -263,3 +263,20 @@ fn a_socketpair_is_not_mistaken_for_utun() {
     let (engine_side, _test_side) = socketpair();
     assert!(crate::utun::interface_name(engine_side.as_raw_fd()).is_none());
 }
+
+#[test]
+fn poll_timeout_from_wait_rounds_up_and_clamps_max() {
+    assert_eq!(super::poll_timeout_from_wait(Duration::ZERO), 1);
+    assert_eq!(super::poll_timeout_from_wait(Duration::from_millis(249)), 250);
+    assert_eq!(super::poll_timeout_from_wait(Duration::MAX), libc::c_int::MAX);
+}
+
+#[test]
+fn pick_preferred_addr_prefers_ipv4_else_first_ipv6() {
+    let v6_a: SocketAddr = "[2001:db8::1]:51820".parse().unwrap();
+    let v6_b: SocketAddr = "[2001:db8::2]:51820".parse().unwrap();
+    let v4: SocketAddr = "198.51.100.10:51820".parse().unwrap();
+    assert_eq!(super::pick_preferred_addr([v6_a, v4, v6_b]), Some(v4));
+    assert_eq!(super::pick_preferred_addr([v6_a, v6_b]), Some(v6_a));
+    assert_eq!(super::pick_preferred_addr(std::iter::empty()), None);
+}

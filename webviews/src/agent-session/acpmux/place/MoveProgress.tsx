@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { EnvironmentIcon } from "../environmentPickerIcons";
 import { useT, type Translate } from "../i18n";
 import {
@@ -117,8 +118,48 @@ export function MoveProgress({
   useEffect(() => {
     setGone(false);
     if (move.state !== "live" || !Number.isFinite(linger)) return;
-    const timer = setTimeout(() => setGone(true), linger);
-    return () => clearTimeout(timer);
+    const start = Date.now();
+    const dueAt = start + linger;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    let active = true;
+    const clear = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const stop = () => {
+      active = false;
+      clear();
+      unsubscribe?.();
+      unsubscribe = undefined;
+    };
+    const dismiss = () => {
+      timer = undefined;
+      if (!active) return;
+      stop();
+      setGone(true);
+    };
+    const arm = (at: number) => {
+      if (!active || timer !== undefined) return;
+      const left = dueAt - at;
+      if (left <= 0) {
+        dismiss();
+        return;
+      }
+      // timeout: finished move banner linger timer; hibernates while hidden.
+      timer = setTimeout(dismiss, left);
+    };
+    if (!isPageHidden()) arm(start);
+    if (active) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (!active) return;
+        if (hidden) clear();
+        else arm(Date.now());
+      });
+    }
+    return stop;
   }, [move.state, move.startedMs, linger]);
   if (gone) return null;
   const actions = moveActions(move);

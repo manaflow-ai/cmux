@@ -1042,13 +1042,19 @@ function withSpan(data: UpdateHighlights, span: ReleaseNotes[] | undefined, lang
       }),
     );
   }
-  const seen = new Set([...data.items, ...(data.rest ?? [])].map((item) => titleKey(item.title)));
-  const extra = spanned.filter((item) => {
+  const seen = new Set<string>();
+  for (let i = 0; i < data.items.length; i += 1) seen.add(titleKey(data.items[i]!.title));
+  if (data.rest) {
+    for (let i = 0; i < data.rest.length; i += 1) seen.add(titleKey(data.rest[i]!.title));
+  }
+  const extra: typeof spanned = [];
+  for (let i = 0; i < spanned.length; i += 1) {
+    const item = spanned[i]!;
     const key = titleKey(item.title);
-    if (seen.has(key)) return false;
+    if (seen.has(key)) continue;
     seen.add(key);
-    return true;
-  });
+    extra.push(item);
+  }
   if (extra.length === 0) return data;
   const rest = [...(data.rest ?? []), ...extra];
   return { ...data, rest, moreCount: rest.length };

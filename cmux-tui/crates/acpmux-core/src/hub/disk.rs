@@ -93,8 +93,11 @@ impl HubWriter {
             if let Err(error) = log.append_origin(record) {
                 self.origins.retry.insert(record.id.clone(), record.clone());
                 self.log_errors.fetch_add(1, Ordering::Relaxed);
-                self.storage_retry =
-                    Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+                self.storage_retry = Some(
+                    std::time::Instant::now()
+                        .checked_add(std::time::Duration::from_secs(1))
+                        .unwrap_or_else(std::time::Instant::now),
+                );
                 return Err(HubError::Log(error));
             }
             self.log_dirty = true;
@@ -175,7 +178,11 @@ impl HubWriter {
             RowKey::new(record.origin.as_str(), record.chat_id.as_str()),
             (source, record.clone()),
         );
-        self.storage_retry = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+        self.storage_retry = Some(
+            std::time::Instant::now()
+                .checked_add(std::time::Duration::from_secs(1))
+                .unwrap_or_else(std::time::Instant::now),
+        );
         HubError::Log(error)
     }
 
@@ -207,7 +214,8 @@ impl HubWriter {
         // Retried changes get their seq when written, never when queued. This
         // keeps published cursors in the log even across same-boot restarts.
         let origin_retries = self.origins.retry.len().min(limit);
-        let keys: Vec<_> = self.retry_log.keys().take(limit - origin_retries).cloned().collect();
+        let keys: Vec<_> =
+            self.retry_log.keys().take(limit.saturating_sub(origin_retries)).cloned().collect();
         let mut first_error = self.retry_origins(origin_retries).err();
         if let Some(error) = self.retry_mirror() {
             first_error.get_or_insert(error);
@@ -254,8 +262,8 @@ impl HubWriter {
         // Leave half of a busy turn for independent queued work. With no
         // arrivals a removal still takes the full 256 keys per turn.
         let queued = self.updates.pending.lock().is_ok_and(|pending| !pending.is_empty());
-        let retry_budget = (self.origins.retry.len() + self.retry_log.len()).min(128);
-        let arrival_budget = 256 - retry_budget;
+        let retry_budget = self.origins.retry.len().saturating_add(self.retry_log.len()).min(128);
+        let arrival_budget = 256usize.saturating_sub(retry_budget);
         let used = self.advance_origins(if queued { arrival_budget / 2 } else { arrival_budget });
         let batch = self
             .updates
@@ -268,8 +276,11 @@ impl HubWriter {
         }
         if self.sync_batch_limit(retry_budget).is_err() {
             self.log_errors.fetch_add(1, Ordering::Relaxed);
-            self.storage_retry =
-                Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+            self.storage_retry = Some(
+                std::time::Instant::now()
+                    .checked_add(std::time::Duration::from_secs(1))
+                    .unwrap_or_else(std::time::Instant::now),
+            );
         } else {
             self.storage_retry = (!self.retry_log.is_empty()
                 || !self.origins.retry.is_empty()

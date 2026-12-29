@@ -141,8 +141,13 @@ pub fn pinned(bin_dir: &Path, name: &str) -> Result<Option<Tool>, Code> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(Code::Io),
     };
-    let mut bytes = Vec::new();
-    file.take(PIN_READ_LIMIT + 1).read_to_end(&mut bytes).map_err(|_| Code::Io)?;
+    let mut bytes = Vec::with_capacity(
+        file.metadata()
+            .ok()
+            .and_then(|meta| usize::try_from(meta.len().min(PIN_READ_LIMIT)).ok())
+            .unwrap_or(512),
+    );
+    file.take(PIN_READ_LIMIT.saturating_add(1)).read_to_end(&mut bytes).map_err(|_| Code::Io)?;
     if bytes.len() as u64 > PIN_READ_LIMIT {
         return Err(Code::BadManifest);
     }
@@ -172,25 +177,81 @@ pub fn tool_path(cache: &Path, tool: &Tool, name: &str) -> PathBuf {
     cache.join(&tool.sha256).join(name)
 }
 
+const HASH_BUF_BYTES: usize = 512 * 1024;
+
+std::thread_local! {
+    static HASH_BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn digest_matches_hex(digest: &[u8], expected_hex: &str) -> bool {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let expected = expected_hex.as_bytes();
+    if expected.len() != digest.len().saturating_mul(2) {
+        return false;
+    }
+    for (index, &byte) in digest.iter().enumerate() {
+        let hi = HEX.get(usize::from(byte >> 4)).copied().unwrap_or(b'0');
+        let lo = HEX.get(usize::from(byte & 0x0F)).copied().unwrap_or(b'0');
+        let pos = index.saturating_mul(2);
+        if expected.get(pos) != Some(&hi) || expected.get(pos.saturating_add(1)) != Some(&lo) {
+            return false;
+        }
+    }
+    true
+}
+
+fn open_pin_file(path: &Path, expected_size: u64) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let _ = expected_size;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.len() != expected_size {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "size mismatch"));
+        }
+        std::fs::File::open(path)
+    }
+}
+
 /// Whether the file at `path` is the pinned tool: a regular file of the pinned size whose SHA-256
 /// is the pinned one.
 pub fn matches_pin(path: &Path, tool: &Tool) -> bool {
     use sha2::{Digest as _, Sha256};
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    let Ok(mut file) = open_pin_file(path, tool.file_size) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else { return false };
     if !meta.is_file() || meta.len() != tool.file_size {
         return false;
     }
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
     let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 256 * 1024];
-    loop {
-        match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => hasher.update(buffer.get(..read).unwrap_or_default()),
-            Err(_) => return false,
+    let ok = HASH_BUF.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if guard.len() < HASH_BUF_BYTES {
+            guard.resize(HASH_BUF_BYTES, 0);
         }
-    }
-    language_packs::hex(&hasher.finalize()) == tool.file_sha256
+        let buffer = guard.as_mut_slice();
+        let mut total = 0u64;
+        loop {
+            match file.read(buffer) {
+                Ok(0) => break total == tool.file_size,
+                Ok(read) => {
+                    total = total.saturating_add(read as u64);
+                    if total > tool.file_size {
+                        break false;
+                    }
+                    hasher.update(buffer.get(..read).unwrap_or_default());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break false,
+            }
+        }
+    });
+    ok && digest_matches_hex(&hasher.finalize(), &tool.file_sha256)
 }
 
 /// The tool `name` in `cache`, put there first when it is not: downloaded, checked against the
@@ -199,32 +260,55 @@ pub fn matches_pin(path: &Path, tool: &Tool) -> bool {
 pub fn ensure(cache: &Path, tool: &Tool, name: &str) -> Result<PathBuf, Code> {
     let root = cache.join(&tool.sha256);
     let path = root.join(name);
-    if !(language_packs::is_complete(&root) && is_tool_file(&path)) {
-        if language_packs::is_complete(&root) {
+    let complete = language_packs::is_complete(&root);
+    let existing_meta = if complete {
+        std::fs::symlink_metadata(&path).ok().filter(std::fs::Metadata::is_file)
+    } else {
+        None
+    };
+    if let Some(meta) = existing_meta {
+        set_executable_from_meta(&path, &meta)?;
+    } else {
+        if complete {
             // A whole folder whose tool is gone or changed type: made again.
             let _ = std::fs::remove_dir_all(&root);
         }
         let installed = language_packs::install(cache, &tool.pack())?;
-        let path = installed.join(name);
-        if !matches_pin(&path, tool) {
+        let installed_path = installed.join(name);
+        if !matches_pin(&installed_path, tool) {
             let _ = std::fs::remove_dir_all(&installed);
             return Err(Code::Verify);
         }
         prune(cache, &tool.sha256, SystemTime::now());
+        set_executable(&path)?;
     }
-    set_executable(&path)?;
     // The last use, for prune; a failure only makes the folder look older.
-    let _ = std::fs::File::create(root.join(USED));
+    touch_used(&root.join(USED));
     Ok(path)
 }
 
-fn is_tool_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+fn touch_used(used_path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        if let Ok(c_path) = std::ffi::CString::new(used_path.as_os_str().as_bytes()) {
+            // SAFETY: `c_path` is a valid NUL-terminated path and a NULL timespec sets mtime/atime to now.
+            if unsafe { libc::utimensat(libc::AT_FDCWD, c_path.as_ptr(), std::ptr::null(), 0) } == 0
+            {
+                return;
+            }
+        }
+    }
+    let _ = std::fs::File::create(used_path);
 }
 
 fn set_executable(path: &Path) -> Result<(), Code> {
-    use std::os::unix::fs::PermissionsExt as _;
     let meta = std::fs::metadata(path).map_err(|_| Code::Io)?;
+    set_executable_from_meta(path, &meta)
+}
+
+fn set_executable_from_meta(path: &Path, meta: &std::fs::Metadata) -> Result<(), Code> {
+    use std::os::unix::fs::PermissionsExt as _;
     if meta.permissions().mode() & 0o777 == 0o755 {
         return Ok(());
     }
@@ -363,7 +447,12 @@ pub fn run_as(name: &str, exe: &Path) -> Option<i32> {
     match child.wait() {
         Ok(status) => {
             use std::os::unix::process::ExitStatusExt as _;
-            Some(status.code().or_else(|| status.signal().map(|signal| 128 + signal)).unwrap_or(1))
+            Some(
+                status
+                    .code()
+                    .or_else(|| status.signal().map(|signal| 128_i32.saturating_add(signal)))
+                    .unwrap_or(1),
+            )
         }
         Err(error) => {
             eprintln!("{name}: lost the downloaded tool: {error}");

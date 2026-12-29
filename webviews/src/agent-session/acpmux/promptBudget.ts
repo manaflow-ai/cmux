@@ -33,7 +33,8 @@ const BLOCK_OVERHEAD = 64;
 /// About the bytes `blocks` take in the prompt's JSON: base64 as it is, text as escaped UTF-8.
 export function inlineBytes(blocks: readonly PromptBlock[]): number {
   let total = 0;
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i]!;
     total += BLOCK_OVERHEAD;
     if (block.type === "text") total += jsonBytes(block.text);
     else if (block.type === "resource_link") total += jsonBytes(block.uri) + jsonBytes(block.name);
@@ -46,66 +47,67 @@ export function inlineBytes(blocks: readonly PromptBlock[]): number {
 /// The UTF-8 bytes of `text` as a JSON string's contents: a quote, a backslash or a control
 /// character is escaped (two bytes, or six for `\uXXXX`).
 function jsonBytes(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index++) {
+  const len = text.length;
+  let extra = 0;
+  for (let index = 0; index < len; index += 1) {
     const code = text.charCodeAt(index);
-    if (code === 0x22 || code === 0x5c) bytes += 2;
-    else if (code < 0x20) bytes += code === 0x0a || code === 0x0d || code === 0x09 ? 2 : 6;
-    else if (code < 0x80) bytes += 1;
-    else if (code < 0x800) bytes += 2;
-    // A surrogate pair is one four-byte character: two UTF-16 units of two bytes each.
-    else if (code >= 0xd800 && code <= 0xdfff) bytes += 2;
-    else bytes += 3;
+    if (code >= 0x20 && code < 0x80) {
+      if (code === 0x22 || code === 0x5c) extra += 1;
+    } else if (code < 0x20) {
+      extra += code === 0x0a || code === 0x0d || code === 0x09 ? 1 : 5;
+    } else if (code < 0x800) {
+      extra += 1;
+    } else if (code >= 0xd800 && code <= 0xdfff) {
+      // A surrogate pair is one four-byte character: two UTF-16 units of two bytes each.
+      extra += 1;
+    } else {
+      extra += 2;
+    }
   }
-  return bytes;
+  return len + extra;
 }
 
-/// `attachments` with the largest image previews going as the links to their originals, largest
-/// first, until the prompt's blocks fit `budget`. Only an image whose original is saved on the
-/// chat's machine (`originalPath`) goes so: its preview is a copy, and the link to its original
-/// already goes beside it. The person's draft and chips stay as they are; this is only what the
-/// prompt carries. The same array when it already fits.
-export function fitPromptBudget(
+function fitPromptBudgetInternal(
   input: string,
   attachments: ComposerAttachment[],
-  options: InlineReadOptions = {},
-  budget = PROMPT_INLINE_BUDGET,
-): ComposerAttachment[] {
+  options: InlineReadOptions,
+  budget: number,
+): { fitted: ComposerAttachment[]; total: number; exact: boolean } {
   let total = inlineBytes(promptBlocks(input, attachments, options));
-  if (total <= budget) return attachments;
+  if (total <= budget) return { fitted: attachments, total, exact: true };
   const previews: ComposerAttachment[] = [];
+  const byOriginalPath = new Map<string, ComposerAttachment[]>();
   for (let i = 0; i < attachments.length; i += 1) {
     const chip = attachments[i]!;
-    if (chip.kind === "image" && chip.data && chip.originalPath) previews.push(chip);
+    if (chip.kind === "image" && chip.data && chip.originalPath) {
+      previews.push(chip);
+      const group = byOriginalPath.get(chip.originalPath);
+      if (group) group.push(chip);
+      else byOriginalPath.set(chip.originalPath, [chip]);
+    }
+  }
+  if (previews.length > 1) previews.sort((a, b) => b.data!.length - a.data!.length);
+  const linked = new Map<string, ComposerAttachment>();
+  for (let i = 0; i < previews.length; i += 1) {
+    if (total <= budget) break;
+    const image = previews[i]!;
+    if (linked.has(image.id)) continue;
+    // Its copies in the draft (attachments.ts `inlineCopyId`) share its original, and go with it: the
+    // sent bubble would hide a link whose path a kept preview names as its own original.
+    const copies = byOriginalPath.get(image.originalPath!)!;
+    for (let j = 0; j < copies.length; j += 1) {
+      const copy = copies[j]!;
+      if (linked.has(copy.id)) continue;
+      linked.set(copy.id, originalLink(copy));
+      total -= copy.data!.length + copy.mimeType.length + jsonBytes(copy.name) + BLOCK_OVERHEAD;
+    }
   }
   let fitted = attachments;
-  if (previews.length > 0) {
-    if (previews.length > 1) previews.sort((a, b) => b.data!.length - a.data!.length);
-    const byOriginal = new Map<string, ComposerAttachment[]>();
-    for (let i = 0; i < previews.length; i += 1) {
-      const preview = previews[i]!;
-      const key = preview.originalPath!;
-      let group = byOriginal.get(key);
-      if (!group) byOriginal.set(key, (group = []));
-      group.push(preview);
-    }
-    const linked = new Map<string, ComposerAttachment>();
-    for (let i = 0; i < previews.length; i += 1) {
-      if (total <= budget) break;
-      const image = previews[i]!;
-      if (linked.has(image.id)) continue;
-      // Its copies in the draft (attachments.ts `inlineCopyId`) share its original, and go with it: the
-      // sent bubble would hide a link whose path a kept preview names as its own original.
-      const copies = byOriginal.get(image.originalPath!)!;
-      for (let j = 0; j < copies.length; j += 1) {
-        const copy = copies[j]!;
-        if (linked.has(copy.id)) continue;
-        linked.set(copy.id, originalLink(copy));
-        total -= copy.data!.length + copy.mimeType.length + jsonBytes(copy.name) + BLOCK_OVERHEAD;
-      }
-    }
-    if (linked.size > 0) {
-      fitted = attachments.map((chip) => linked.get(chip.id) ?? chip);
+  if (linked.size > 0) {
+    fitted = [];
+    for (let i = 0; i < attachments.length; i += 1) {
+      const chip = attachments[i]!;
+      fitted.push(linked.get(chip.id) ?? chip);
     }
   }
   // Still too large: the videos keep fewer frames, an equal share of the room left each, spread over
@@ -122,17 +124,36 @@ export function fitPromptBudget(
       // Each frame's own label and note lines, besides its base64, take a little of the share.
       const share = Math.floor((budget - bareTotal) / videos) - FRAME_SLACK;
       if (share > 0) {
-        const fewer = fitted.map((chip) =>
-          chip.video?.frames.length
-            ? { ...chip, video: { ...chip.video, frames: fitFrames(chip.video.frames, share) } }
-            : chip,
-        );
-        if (inlineBytes(promptBlocks(input, fewer, options)) <= budget) return fewer;
+        const fewer: ComposerAttachment[] = [];
+        for (let i = 0; i < fitted.length; i += 1) {
+          const chip = fitted[i]!;
+          fewer.push(
+            chip.video?.frames.length
+              ? { ...chip, video: { ...chip.video, frames: fitFrames(chip.video.frames, share) } }
+              : chip,
+          );
+        }
+        const fewerTotal = inlineBytes(promptBlocks(input, fewer, options));
+        if (fewerTotal <= budget) return { fitted: fewer, total: fewerTotal, exact: true };
       }
-      if (bareTotal < total) return bare;
+      if (bareTotal < total) return { fitted: bare, total: bareTotal, exact: true };
     }
   }
-  return fitted;
+  return { fitted, total, exact: linked.size === 0 };
+}
+
+/// `attachments` with the largest image previews going as the links to their originals, largest
+/// first, until the prompt's blocks fit `budget`. Only an image whose original is saved on the
+/// chat's machine (`originalPath`) goes so: its preview is a copy, and the link to its original
+/// already goes beside it. The person's draft and chips stay as they are; this is only what the
+/// prompt carries. The same array when it already fits.
+export function fitPromptBudget(
+  input: string,
+  attachments: ComposerAttachment[],
+  options: InlineReadOptions = {},
+  budget = PROMPT_INLINE_BUDGET,
+): ComposerAttachment[] {
+  return fitPromptBudgetInternal(input, attachments, options, budget).fitted;
 }
 
 /// What a video's frames add besides their base64 (each frame's label and image block, the note).
@@ -160,8 +181,9 @@ export function awaitsOriginals(
     }
   }
   if (!hasWaiting) return false;
-  const fitted = fitPromptBudget(input, [...attachments], options, budget);
-  return inlineBytes(promptBlocks(input, fitted, options)) > budget;
+  const res = fitPromptBudgetInternal(input, attachments.slice(), options, budget);
+  const finalTotal = res.exact ? res.total : inlineBytes(promptBlocks(input, res.fitted, options));
+  return finalTotal > budget;
 }
 
 /// An image as the link to its original on the chat's machine, in its place: its id stays, so it
@@ -192,30 +214,31 @@ export function uploadsToFit(
   options: InlineReadOptions = {},
   budget = PROMPT_INLINE_BUDGET,
 ): ComposerAttachment[] {
-  const fitted = fitPromptBudget(input, attachments, options, budget);
-  let total = inlineBytes(promptBlocks(input, fitted, options));
+  const res = fitPromptBudgetInternal(input, attachments, options, budget);
+  const fitted = res.fitted;
+  let total = res.exact ? res.total : inlineBytes(promptBlocks(input, fitted, options));
   if (total <= budget) return [];
   // A text file's or a large paste's contents go inline as text, so they can be what is too large too.
   // Precompute each chip's carried bytes once before sorting so multi-MB text/paste chips are not
   // scanned by jsonBytes() O(N log N) times inside the comparator.
-  const inline: { chip: ComposerAttachment; size: number }[] = [];
+  const inline: { chip: ComposerAttachment; bytes: number }[] = [];
   for (let i = 0; i < fitted.length; i += 1) {
     const chip = fitted[i]!;
-    const size =
+    const bytes =
       (chip.kind === "image" || chip.kind === "document" || chip.kind === "audio") && chip.data
         ? chip.data.length + chip.mimeType.length
         : (chip.kind === "text" || chip.kind === "pasted") && chip.text
           ? jsonBytes(chip.text)
           : 0;
-    if (size > 0) inline.push({ chip, size });
+    if (bytes > 0) inline.push({ chip, bytes });
   }
-  if (inline.length > 1) inline.sort((a, b) => b.size - a.size);
+  if (inline.length > 1) inline.sort((a, b) => b.bytes - a.bytes);
   const picked: ComposerAttachment[] = [];
   for (let i = 0; i < inline.length; i += 1) {
     if (total <= budget) break;
-    const { chip, size } = inline[i]!;
-    picked.push(chip);
-    total -= size + jsonBytes(chip.name) + BLOCK_OVERHEAD;
+    const entry = inline[i]!;
+    picked.push(entry.chip);
+    total -= entry.bytes + jsonBytes(entry.chip.name) + BLOCK_OVERHEAD;
   }
   return picked;
 }

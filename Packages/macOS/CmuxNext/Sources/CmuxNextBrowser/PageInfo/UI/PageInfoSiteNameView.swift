@@ -10,6 +10,8 @@ final class PageInfoSiteNameView: NSView {
     /// The width the whole name draws at.
     private let fullWidth: CGFloat
     private var fittedWidth: CGFloat = -1
+    private var measuredWidths: [String: CGFloat] = [:]
+    private var measuredFont: NSFont?
 
     init(name: String, font: NSFont, color: @escaping @autoclosure () -> NSColor) {
         self.name = name
@@ -50,9 +52,17 @@ final class PageInfoSiteNameView: NSView {
 
     private func fitted(to width: CGFloat) -> String {
         guard let font = label.font else { return name }
+        if measuredFont != font {
+            measuredFont = font
+            measuredWidths.removeAll(keepingCapacity: true)
+        }
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
         // A label draws its text 2 pt inside each edge.
         return PageInfoSite.fittedName(name, width: width) { text in
-            ceil((text as NSString).size(withAttributes: [.font: font]).width) + 4
+            if let cached = measuredWidths[text] { return cached }
+            let measured = ceil((text as NSString).size(withAttributes: attributes).width) + 4
+            measuredWidths[text] = measured
+            return measured
         }
     }
 }

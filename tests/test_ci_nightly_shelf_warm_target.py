@@ -71,6 +71,14 @@ class NightlyShelfWarmTarget(unittest.TestCase):
     def test_nightly_shelf_uses_opt_level_zero_to_match_seed(self) -> None:
         self.assertIn('CARGO_PROFILE_DEV_OPT_LEVEL: "0"', self.shelf)
         self.assertIn('CARGO_PROFILE_TEST_OPT_LEVEL: "0"', self.shelf)
+        seed = (ROOT / ".github/workflows/app-store-shelf-cargo-seed.yml").read_text(encoding="utf-8")
+        self.assertIn('CARGO_PROFILE_DEV_OPT_LEVEL: "0"', seed)
+        self.assertIn('CARGO_PROFILE_TEST_OPT_LEVEL: "0"', seed)
+
+    def test_nightly_shelf_pins_non_shipping_build_stamps(self) -> None:
+        self.assertIn("ACPMUX_BUILD_OVERRIDE: clippy-seed", self.shelf)
+        self.assertIn("CMUX_TUI_BUILD_COMMIT: clippy-seed", self.shelf)
+        self.assertIn('CMUX_TUI_BUILD_TIME: "0"', self.shelf)
 
     def test_nightly_shelf_skips_superseded_and_already_published_runs(self) -> None:
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", self.shelf)

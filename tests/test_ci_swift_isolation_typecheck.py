@@ -400,5 +400,74 @@ class SwiftIsolationTypecheck(unittest.TestCase):
         self.assertFalse((pkg / ".build/.cmux-ci-unverified").exists())
         self.assertTrue((pkg / ".build/.cmux-ci-built-ref").is_file())
 
+    def test_warm_slot_collapses_giant_umbrella_and_falls_back_on_failure(self):
+        pkg = self.root / "Packages/macOS/CmuxNext"
+        for tgt in ("A", "B", "C"):
+            p_file = pkg / "Sources" / tgt / "File.swift"
+            p_file.parent.mkdir(parents=True, exist_ok=True)
+            p_file.touch()
+        (pkg / "Package.swift").touch()
+        extra_targets = {f"Unrelated{i}": {"kind": "regular", "targets": []} for i in range(40)}
+        targets = {
+            "A": {"kind": "regular", "targets": []},
+            "B": {"kind": "regular", "targets": []},
+            "C": {"kind": "regular", "targets": []},
+            **extra_targets,
+            "GiantApp": {"kind": "regular", "targets": ["A", "B", "C", *extra_targets.keys()]},
+        }
+        (pkg / "ci-target-graph.json").write_text(json.dumps({"targets": targets}))
+        subprocess.run(["git", "add", "Packages"], cwd=self.root, check=True)
+        self.commit()
+
+        # Case 1: Warm .build with GiantApp.swiftmodule + .cmux-ci-built-ref collapses to 1 GiantApp build.
+        (pkg / ".build/out/Products/Debug/GiantApp.swiftmodule").mkdir(parents=True, exist_ok=True)
+        (pkg / ".build/.cmux-ci-built-ref").write_text("deadbeef\n")
+        result = self.check_targets("HEAD^")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target GiantApp -debug-info-format none --disable-index-store",
+        ])
+
+        # Case 2: Unverified warm .build does NOT collapse to GiantApp.
+        (self.root / "calls").unlink()
+        (pkg / ".build/.cmux-ci-unverified").write_text("in-flight\n")
+        guard = self.root / "scripts/ci/swiftpm-binary-module-guard.sh"
+        guard.parent.mkdir(parents=True, exist_ok=True)
+        guard.write_text(
+            'swiftpm_binary_module_guard() { mkdir -p "$2"; }\n'
+            'swiftpm_unverified_build() { [ -f "$1/.cmux-ci-unverified" ]; }\n'
+            'swiftpm_purge_build_outputs() { :; }\n'
+            'swiftpm_stale_module_failure() { return 1; }\n'
+        )
+        result = self.check_targets("HEAD^")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target A -debug-info-format none --disable-index-store",
+            "build --package-path Packages/macOS/CmuxNext --target B -debug-info-format none --disable-index-store",
+            "build --package-path Packages/macOS/CmuxNext --target C -debug-info-format none --disable-index-store",
+        ])
+
+        # Case 3: Warm umbrella failure (e.g. unrelated downstream error) falls back to individual targets and passes.
+        (self.root / "calls").unlink()
+        (pkg / ".build/.cmux-ci-unverified").unlink(missing_ok=True)
+        swift = self.root / "swift"
+        swift.write_text(
+            "#!/bin/sh\n"
+            "cat >/dev/null\n"
+            'printf "%s\n" "$*" >> calls\n'
+            r'case "$*" in *"--target GiantApp"*) echo "Sources/Unrelated.swift:1:1: error: downstream" >&2; exit 1 ;; esac' + "\n"
+            "exit 0\n"
+        )
+        swift.chmod(0o755)
+        result = self.check_targets("HEAD^")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Warm umbrella fallback", result.stdout)
+        self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "build --package-path Packages/macOS/CmuxNext --target GiantApp -debug-info-format none --disable-index-store",
+            "build --package-path Packages/macOS/CmuxNext --target A -debug-info-format none --disable-index-store",
+            "build --package-path Packages/macOS/CmuxNext --target B -debug-info-format none --disable-index-store",
+            "build --package-path Packages/macOS/CmuxNext --target C -debug-info-format none --disable-index-store",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
