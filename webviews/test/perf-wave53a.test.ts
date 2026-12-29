@@ -198,7 +198,7 @@ describe("Wave 53A: cmuxLinkPlaces.ts", () => {
     const tabId = `tab_${hex(3)}`;
     const longTitle = "x".repeat(300);
     const parsed = parseLinkPlaces([
-      { id: wsId, kind: "workspace", title: "\u00a0 Main \ufeff", host: " cmux26 " },
+      { id: wsId, kind: "workspace", title: "\u00a0 Main \ufeff", host: " example-host " },
       { id: paneId, kind: "pane", title: longTitle, workspace: "Main" },
       { id: tabId, kind: "tab", title: "Editor", host: "   ", workspace: "" },
       // Invalid entries
@@ -212,7 +212,7 @@ describe("Wave 53A: cmuxLinkPlaces.ts", () => {
       42,
     ]);
     expect(parsed.size).toBe(3);
-    expect(parsed.get(wsId)).toEqual({ id: wsId, kind: "workspace", title: "Main", host: "cmux26" });
+    expect(parsed.get(wsId)).toEqual({ id: wsId, kind: "workspace", title: "Main", host: "example-host" });
     expect(parsed.get(paneId)).toEqual({ id: paneId, kind: "pane", title: "x".repeat(256), workspace: "Main" });
     expect(parsed.get(tabId)).toEqual({ id: tabId, kind: "tab", title: "Editor" });
     expect("host" in parsed.get(tabId)!).toBe(false);
@@ -226,7 +226,7 @@ describe("Wave 53A: cmuxLinkPlaces.ts", () => {
     const wsUnheld = `ws_${hex(99)}`;
     setLinkPlaces([
       { id: ws1, kind: "workspace", title: "Alpha" },
-      { id: ws2, kind: "workspace", title: "Beta", host: "cmux26" },
+      { id: ws2, kind: "workspace", title: "Beta", host: "example-host" },
     ]);
     let wakes = 0;
     const unsub = subscribeLinkPlaces(() => {
@@ -258,7 +258,7 @@ describe("Wave 53A: cmuxLinkPlaces.ts", () => {
     // Multi-item real change: wakes once
     updateLinkPlaces([
       { id: wsUnheld, kind: "workspace", title: "Ignored" },
-      { id: ws2, kind: "workspace", title: "Beta 2", host: "cmux26" },
+      { id: ws2, kind: "workspace", title: "Beta 2", host: "example-host" },
     ]);
     expect(wakes).toBe(2);
     expect(linkPlace(ws2)?.title).toBe("Beta 2");
