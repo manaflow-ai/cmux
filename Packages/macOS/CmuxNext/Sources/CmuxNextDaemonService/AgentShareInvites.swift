@@ -135,8 +135,53 @@ extension AgentShareActions {
 enum AgentShareInvites {
     /// `--role`: `talk` when absent, `view`, `talk` or `drive` (any case); nil for anything else.
     static func role(_ text: String?) -> String? {
-        guard let text = text?.trimmingCharacters(in: .whitespaces).lowercased(), !text.isEmpty else { return "talk" }
-        return ["view", "talk", "drive"].contains(text) ? text : nil
+        guard let text else { return "talk" }
+        let fast: String?? = text.utf8.withContiguousStorageIfAvailable { buf -> String?? in
+            var s = 0
+            var e = buf.count
+            while s < e {
+                let b = buf[s]
+                if b >= 0x80 { return nil }
+                if b != 0x20 && b != 0x09 { break }
+                s += 1
+            }
+            while e > s {
+                let b = buf[e - 1]
+                if b >= 0x80 { return nil }
+                if b != 0x20 && b != 0x09 { break }
+                e -= 1
+            }
+            let len = e - s
+            if len == 0 { return .some("talk") }
+            if len == 4 {
+                let b0 = buf[s], b1 = buf[s + 1], b2 = buf[s + 2], b3 = buf[s + 3]
+                if (b0 | b1 | b2 | b3) >= 0x80 { return nil }
+                let f0 = (b0 &- 0x41) < 26 ? (b0 | 0x20) : b0
+                let f1 = (b1 &- 0x41) < 26 ? (b1 | 0x20) : b1
+                let f2 = (b2 &- 0x41) < 26 ? (b2 | 0x20) : b2
+                let f3 = (b3 &- 0x41) < 26 ? (b3 | 0x20) : b3
+                if f0 == 0x76 && f1 == 0x69 && f2 == 0x65 && f3 == 0x77 { return .some("view") }
+                if f0 == 0x74 && f1 == 0x61 && f2 == 0x6C && f3 == 0x6B { return .some("talk") }
+                return .some(nil)
+            }
+            if len == 5 {
+                let b0 = buf[s], b1 = buf[s + 1], b2 = buf[s + 2], b3 = buf[s + 3], b4 = buf[s + 4]
+                if (b0 | b1 | b2 | b3 | b4) >= 0x80 { return nil }
+                let f0 = (b0 &- 0x41) < 26 ? (b0 | 0x20) : b0
+                let f1 = (b1 &- 0x41) < 26 ? (b1 | 0x20) : b1
+                let f2 = (b2 &- 0x41) < 26 ? (b2 | 0x20) : b2
+                let f3 = (b3 &- 0x41) < 26 ? (b3 | 0x20) : b3
+                let f4 = (b4 &- 0x41) < 26 ? (b4 | 0x20) : b4
+                if f0 == 0x64 && f1 == 0x72 && f2 == 0x69 && f3 == 0x76 && f4 == 0x65 { return .some("drive") }
+                return .some(nil)
+            }
+            for i in s..<e where buf[i] >= 0x80 { return nil }
+            return .some(nil)
+        } ?? nil
+        if let fast { return fast }
+        let trimmed = text.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !trimmed.isEmpty else { return "talk" }
+        return trimmed == "view" || trimmed == "talk" || trimmed == "drive" ? trimmed : nil
     }
 
     static func text(_ value: ActionResultValue?) -> String? {
@@ -145,21 +190,67 @@ enum AgentShareInvites {
     }
 
     /// An account as the daemon compares it (trimmed, lowercased).
-    static func normal(_ account: String) -> String { account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    static func normal(_ account: String) -> String {
+        let fast: String? = account.utf8.withContiguousStorageIfAvailable { buf -> String? in
+            var s = 0
+            var e = buf.count
+            while s < e {
+                let b = buf[s]
+                if b >= 0x80 { return nil }
+                if b != 0x20 && !(b >= 0x09 && b <= 0x0D) { break }
+                s += 1
+            }
+            while e > s {
+                let b = buf[e - 1]
+                if b >= 0x80 { return nil }
+                if b != 0x20 && !(b >= 0x09 && b <= 0x0D) { break }
+                e -= 1
+            }
+            if s == e { return "" }
+            var hasUpper = false
+            for i in s..<e {
+                let b = buf[i]
+                if b >= 0x80 { return nil }
+                if (b &- 0x41) < 26 { hasUpper = true }
+            }
+            if !hasUpper {
+                if s == 0 && e == buf.count { return account }
+                return String(decoding: UnsafeBufferPointer(rebasing: buf[s..<e]), as: UTF8.self)
+            }
+            let len = e - s
+            return String(unsafeUninitializedCapacity: len) { out in
+                for i in 0..<len {
+                    let b = buf[s + i]
+                    out[i] = (b &- 0x41) < 26 ? (b | 0x20) : b
+                }
+                return len
+            }
+        } ?? nil
+        return fast ?? account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
 
     /// The link of the share new invites to `session`'s chat go on: the newest live share that already
     /// has invitees (the daemon's `-invite-chat` picks the same). A guest link without any is left to
     /// its link. Nil with none, or while that share has no room.
     static func inviteLink(of session: String, in shares: [AgentSessionShare]) -> String? {
-        shares.filter { $0.session == session && $0.isLive && !$0.invitees.isEmpty }.max { $0.createdAt < $1.createdAt }?.inviteUrl
+        var best: AgentSessionShare?
+        for share in shares where share.session == session && share.isLive && !share.invitees.isEmpty {
+            if let current = best, !(current.createdAt < share.createdAt) { continue }
+            best = share
+        }
+        return best?.inviteUrl
     }
 
     /// Every share of `session`'s chat on which `account` is still invited.
     static func sharesInviting(_ account: String, of session: String, in shares: [AgentSessionShare]) -> [String] {
         let account = normal(account)
-        return shares.filter { share in
-            share.session == session && share.invitees.contains { $0.isInvited && $0.account == account }
-        }.map(\.shareId)
+        var result: [String] = []
+        for share in shares where share.session == session {
+            if share.invitees.contains(where: { $0.isInvited && $0.account == account }) {
+                result.append(share.shareId)
+            }
+        }
+        return result
     }
 }
 
@@ -170,16 +261,28 @@ extension AgentShareInvites {
     /// The sheet's people: every account still invited on a live share of `session`'s chat, once
     /// each (its latest invite), oldest first, and whether a device of it is in the chat now.
     static func rows(of session: String, in shares: [AgentSessionShare]) -> [AgentShareInviteSheetModel.Row] {
-        let live = shares.filter { $0.session == session && $0.isLive }
         var latest: [String: AgentSessionShareInvitee] = [:]
-        for invitee in live.flatMap(\.invitees) where invitee.isInvited {
-            if let seen = latest[invitee.account], seen.invitedAt >= invitee.invitedAt { continue }
-            latest[invitee.account] = invitee
+        var joined: Set<String> = []
+        for share in shares where share.session == session && share.isLive {
+            for invitee in share.invitees where invitee.isInvited {
+                if let seen = latest[invitee.account], seen.invitedAt >= invitee.invitedAt { continue }
+                latest[invitee.account] = invitee
+            }
+            for guest in share.guests where guest.state == "active" {
+                if let account = guest.account { joined.insert(account) }
+            }
         }
-        let joined = Set(live.flatMap(\.guests).filter { $0.state == "active" }.compactMap(\.account))
-        return latest.values.sorted { ($0.invitedAt, $0.account) < ($1.invitedAt, $1.account) }.map {
-            AgentShareInviteSheetModel.Row(account: $0.account, role: $0.role, joined: joined.contains($0.account))
+        guard !latest.isEmpty else { return [] }
+        var sorted = Array(latest.values)
+        sorted.sort { ($0.invitedAt, $0.account) < ($1.invitedAt, $1.account) }
+        var rows: [AgentShareInviteSheetModel.Row] = []
+        rows.reserveCapacity(sorted.count)
+        for invitee in sorted {
+            rows.append(AgentShareInviteSheetModel.Row(
+                account: invitee.account, role: invitee.role, joined: joined.contains(invitee.account)
+            ))
         }
+        return rows
     }
 }
 

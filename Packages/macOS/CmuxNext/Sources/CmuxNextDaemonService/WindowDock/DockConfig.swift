@@ -128,29 +128,32 @@ public nonisolated struct DockConfig: Equatable, Sendable {
         guard let object = root as? [String: Any] else { throw Failure(reason: "the file is not a JSON object") }
         guard let list = object["controls"] as? [Any] else { throw Failure(reason: "\"controls\" must be a list") }
         var controls: [Control] = []
+        controls.reserveCapacity(list.count)
         var seen: Set<String> = []
+        seen.reserveCapacity(list.count)
         for (index, entry) in list.enumerated() {
             guard let fields = entry as? [String: Any] else { throw Failure(reason: "control \(index + 1) is not an object") }
             let id = trimmed(fields["id"]) ?? ""
             guard !id.isEmpty else { throw Failure(reason: "control \(index + 1) has a blank id") }
             guard seen.insert(id).inserted else { throw Failure(reason: "two controls are named \(id)") }
             let kind: Kind
-            switch trimmed(fields["type"])?.lowercased() ?? "terminal" {
-            case "", "terminal":
+            switch parseControlType(fields["type"]) {
+            case .terminal:
                 guard let command = trimmed(fields["command"]), !command.isEmpty else {
                     throw Failure(reason: "control \(id) has no command")
                 }
                 kind = .terminal(command: command)
-            case "browser":
+            case .browser:
                 guard let url = trimmed(fields["url"]), !url.isEmpty else { throw Failure(reason: "control \(id) has no url") }
                 kind = .browser(url: url)
-            case "chief":
+            case .chief:
                 continue
-            case let other:
+            case .unknown(let other):
                 throw Failure(reason: "control \(id) has type \(other): terminal or browser")
             }
             var env: [String: String] = [:]
             if let values = fields["env"] as? [String: Any] {
+                env.reserveCapacity(values.count)
                 for (key, value) in values {
                     guard let text = value as? String else { throw Failure(reason: "control \(id): env \(key) is not a string") }
                     env[key] = text
@@ -167,43 +170,141 @@ public nonisolated struct DockConfig: Equatable, Sendable {
     /// `cwd` as is, `~` from the home folder, a relative one under it, none: the home folder). A control with no
     /// height weighs as much as the mean of those that have one (1 when none has).
     public func panes(home: String) -> [Pane] {
-        let heights = controls.compactMap(\.height)
-        let fallback = heights.isEmpty ? 1 : heights.reduce(0, +) / Double(heights.count)
-        return controls.map { control in
+        var heightSum = 0.0
+        var heightCount = 0
+        for control in controls {
+            if let h = control.height { heightSum += h; heightCount += 1 }
+        }
+        let fallback = heightCount == 0 ? 1.0 : heightSum / Double(heightCount)
+        var result: [Pane] = []
+        result.reserveCapacity(controls.count)
+        for control in controls {
             let weight = control.height ?? fallback
             switch control.kind {
             case .terminal(let command):
-                let defaults = [Self.controlIDKey: control.id, Self.controlTitleKey: control.title]
-                let env = defaults
-                    .merging(control.env) { _, own in own }
-                    .merging([Self.commandKey: command]) { _, command in command }
-                return Pane(kind: control.kind, directory: Self.directory(control.cwd, home: home), env: env, weight: weight)
+                var env = control.env
+                env.reserveCapacity(control.env.count + 3)
+                if env[Self.controlIDKey] == nil { env[Self.controlIDKey] = control.id }
+                if env[Self.controlTitleKey] == nil { env[Self.controlTitleKey] = control.title }
+                env[Self.commandKey] = command
+                result.append(Pane(kind: control.kind, directory: Self.directory(control.cwd, home: home), env: env, weight: weight))
             case .browser:
-                return Pane(kind: control.kind, directory: home, env: [:], weight: weight)
+                result.append(Pane(kind: control.kind, directory: home, env: [:], weight: weight))
             }
         }
+        return result
     }
 
     /// The split ratios of a column whose panes are split off one under another (each split keeps the pane above
     /// as its first half): split k gives its first pane `weights[k]` of what is left from k down. Empty for one pane.
     public static func ratios(_ weights: [Double]) -> [Double] {
-        guard weights.count > 1 else { return [] }
-        return weights.indices.dropLast().map { index in
-            let rest = weights[index...].reduce(0, +)
-            return rest > 0 ? weights[index] / rest : 1 / Double(weights.count - index)
+        let count = weights.count
+        guard count > 1 else { return [] }
+        var out = [Double](repeating: 0, count: count - 1)
+        var suffix = weights[count - 1]
+        var index = count - 2
+        while index >= 0 {
+            suffix += weights[index]
+            out[index] = suffix > 0 ? weights[index] / suffix : 1 / Double(count - index)
+            index -= 1
         }
+        return out
     }
 
     /// A control's folder: `cwd` resolved against `home`.
     public static func directory(_ cwd: String?, home: String) -> String {
         guard let cwd, !cwd.isEmpty, cwd != "." else { return home }
-        if cwd.hasPrefix("/") { return cwd }
-        if cwd == "~" { return home }
-        if cwd.hasPrefix("~/") { return (home as NSString).appendingPathComponent(String(cwd.dropFirst(2))) }
+        let first = cwd.utf8.first
+        if first == 0x2F { return cwd } // '/'
+        if first == 0x7E { // '~'
+            if cwd.utf8.count == 1 { return home }
+            let second = cwd.utf8[cwd.utf8.index(after: cwd.utf8.startIndex)]
+            if second == 0x2F {
+                let tailStart = cwd.utf8.index(cwd.utf8.startIndex, offsetBy: 2)
+                if let fast = fastAppendPath(home: home, component: cwd[tailStart...]) { return fast }
+                return (home as NSString).appendingPathComponent(String(cwd[tailStart...]))
+            }
+        }
+        if let fast = fastAppendPath(home: home, component: cwd[...]) { return fast }
         return (home as NSString).appendingPathComponent(cwd)
     }
 
+    private static func fastAppendPath(home: String, component: Substring) -> String? {
+        guard !home.isEmpty, !component.isEmpty else { return nil }
+        let homeOK: Bool = home.utf8.withContiguousStorageIfAvailable { h in
+            guard h[h.count - 1] != 0x2F else { return false }
+            var prevSlash = false
+            for b in h {
+                if b == 0x2F { if prevSlash { return false }; prevSlash = true } else { prevSlash = false }
+            }
+            return true
+        } ?? false
+        guard homeOK else { return nil }
+        let compOK: Bool = component.utf8.withContiguousStorageIfAvailable { c in
+            guard c[0] != 0x2F && c[c.count - 1] != 0x2F else { return false }
+            var prevSlash = false
+            for b in c {
+                if b == 0x2F { if prevSlash { return false }; prevSlash = true } else { prevSlash = false }
+            }
+            return true
+        } ?? false
+        guard compOK else { return nil }
+        var out = ""
+        out.reserveCapacity(home.utf8.count + 1 + component.utf8.count)
+        out.append(home)
+        out.append("/")
+        out.append(contentsOf: component)
+        return out
+    }
+
+    private enum ControlType { case terminal, browser, chief, unknown(String) }
+
+    private static func parseControlType(_ value: Any?) -> ControlType {
+        guard let raw = value as? String else { return .terminal }
+        let fast: ControlType? = raw.utf8.withContiguousStorageIfAvailable { buf -> ControlType? in
+            var s = 0; var e = buf.count
+            while s < e { let b = buf[s]; if b >= 0x80 { return nil }; if b != 0x20 && !(b >= 0x09 && b <= 0x0D) { break }; s += 1 }
+            while e > s { let b = buf[e - 1]; if b >= 0x80 { return nil }; if b != 0x20 && !(b >= 0x09 && b <= 0x0D) { break }; e -= 1 }
+            let len = e - s
+            if len == 0 { return .terminal }
+            if len == 8 && eqFold(buf, s, "terminal") { return .terminal }
+            if len == 7 && eqFold(buf, s, "browser") { return .browser }
+            if len == 5 && eqFold(buf, s, "chief") { return .chief }
+            return nil
+        } ?? nil
+        if let fast { return fast }
+        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch lowered {
+        case "", "terminal": return .terminal
+        case "browser": return .browser
+        case "chief": return .chief
+        default: return .unknown(lowered)
+        }
+    }
+
+    @inline(__always)
+    private static func eqFold(_ buf: UnsafeBufferPointer<UInt8>, _ start: Int, _ lower: StaticString) -> Bool {
+        lower.withUTF8Buffer { lit in
+            for i in 0..<lit.count {
+                let b = buf[start + i]
+                if b >= 0x80 { return false }
+                let folded = (b &- 0x41) < 26 ? (b | 0x20) : b
+                if folded != lit[i] { return false }
+            }
+            return true
+        }
+    }
+
     private static func trimmed(_ value: Any?) -> String? {
-        (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let text = value as? String else { return nil }
+        let fast: String? = text.utf8.withContiguousStorageIfAvailable { buf -> String? in
+            var s = 0; var e = buf.count
+            while s < e { let b = buf[s]; if b >= 0x80 { return nil }; if b != 0x20 && !(b >= 0x09 && b <= 0x0D) { break }; s += 1 }
+            while e > s { let b = buf[e - 1]; if b >= 0x80 { return nil }; if b != 0x20 && !(b >= 0x09 && b <= 0x0D) { break }; e -= 1 }
+            if s == 0 && e == buf.count { return text }
+            if s == e { return "" }
+            return String(decoding: UnsafeBufferPointer(rebasing: buf[s..<e]), as: UTF8.self)
+        } ?? nil
+        return fast ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

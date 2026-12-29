@@ -54,4 +54,50 @@ import Testing
         #expect(host.minted == 0)
         #expect(AgentShareStrings.failure(AgentShareCloudRoomMissing()).code == "share.room_unconfigured")
     }
+
+    @Test func dictionaryCompactedMatchesMirrorSemantics() {
+        let noneStr: String? = nil
+        let someStr: String? = "hello"
+        let nestedNil: Int?? = .some(nil)
+        let nestedSome: Int?? = .some(.some(7))
+        let input: [String: Any] = [
+            "plain": 42,
+            "none": noneStr as Any,
+            "some": someStr as Any,
+            "nestedNil": nestedNil as Any,
+            "nestedSome": nestedSome as Any,
+            "flag": true,
+        ]
+        let actual = input.compacted
+        let ref: [String: Any] = input.compactMapValues { value in
+            let mirror = Mirror(reflecting: value)
+            guard mirror.displayStyle == .optional else { return value }
+            return mirror.children.first?.value
+        }
+        #expect(Set(actual.keys) == Set(ref.keys))
+        #expect(actual["plain"] as? Int == 42)
+        #expect(actual["some"] as? String == "hello")
+        #expect(actual["flag"] as? Bool == true)
+        #expect(actual["none"] == nil)
+        #expect(actual["nestedNil"] != nil) // Mirror unwraps one level -> Int?.none is non-nil Any
+        #expect((actual["nestedSome"] as? Int?) == 7)
+    }
+
+    @Test func agentShareInvitesRoleAndNormalMatchReferenceParity() {
+        let roles: [String?] = [
+            nil, "", "   \t  ", "view", " View ", "\tTALK", "DrIvE", "admin",
+            "\u{00A0}view\u{00A0}", "tal\u{212A}", "view\n", "views",
+        ]
+        for input in roles {
+            let ref: String? = {
+                guard let text = input?.trimmingCharacters(in: .whitespaces).lowercased(), !text.isEmpty else { return "talk" }
+                return ["view", "talk", "drive"].contains(text) ? text : nil
+            }()
+            #expect(AgentShareInvites.role(input) == ref, "role: \(String(describing: input))")
+        }
+        let accounts = ["", "  ", " @Theo ", "ALICE@CMUX.COM\n", "already@lower.io", "\u{00A0}Üser@Ex.com\u{00A0}", "a\u{212A}"]
+        for acc in accounts {
+            #expect(AgentShareInvites.normal(acc) == acc.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+    }
 }

@@ -142,13 +142,27 @@ public nonisolated struct CloudHandlerRules: Sendable {
     }
 }
 
+private protocol _CloudHandlerOptionalUnwrapper {
+    nonisolated var _unwrappedOnce: Any? { get }
+}
+
+extension Optional: _CloudHandlerOptionalUnwrapper {
+    nonisolated var _unwrappedOnce: Any? {
+        switch self {
+        case .none: nil
+        case .some(let wrapped): wrapped
+        }
+    }
+}
+
 extension Dictionary where Key == String, Value == Any {
     /// The entries whose value is not an empty optional, unwrapped: facts for the rules' JSON.
     public var compacted: [String: Any] {
         compactMapValues { value in
-            let mirror = Mirror(reflecting: value)
-            guard mirror.displayStyle == .optional else { return value }
-            return mirror.children.first?.value
+            if let optional = value as? any _CloudHandlerOptionalUnwrapper {
+                return optional._unwrappedOnce
+            }
+            return value
         }
     }
 }
