@@ -27,7 +27,8 @@ pub(crate) fn is_owned_command(command: &str) -> bool {
     if bytes.len() < MIN_LEN {
         return false;
     }
-    let search = bytes.get(X_OFFSET..bytes.len() - MIN_LEN + 1 + X_OFFSET).unwrap_or_default();
+    let search_end = bytes.len().saturating_sub(MIN_LEN).saturating_add(1).saturating_add(X_OFFSET);
+    let search = bytes.get(X_OFFSET..search_end).unwrap_or_default();
     let mut saw_tui_hook = false;
     let mut base = 0usize;
     let chunks = search.chunks_exact(8);
@@ -59,15 +60,15 @@ pub(crate) fn is_owned_command(command: &str) -> bool {
         let mut hits = xor.wrapping_sub(LO_ONES) & !xor & HI_BITS;
         while hits != 0 {
             let offset = (hits.trailing_zeros() / 8) as usize;
-            if check_at(base + offset) {
+            if check_at(base.saturating_add(offset)) {
                 return true;
             }
-            hits &= hits - 1;
+            hits &= hits.wrapping_sub(1);
         }
-        base += 8;
+        base = base.saturating_add(8);
     }
     for (offset, &b) in rem.iter().enumerate() {
-        if b == b'x' && check_at(base + offset) {
+        if b == b'x' && check_at(base.saturating_add(offset)) {
             return true;
         }
     }
@@ -90,8 +91,8 @@ pub(crate) fn is_owned_plugin(content: &[u8]) -> bool {
     if content.len() < MIN_LEN {
         return false;
     }
-    let last_start = content.len() - MIN_LEN;
-    let search_end = last_start + 1 + X_OFFSET;
+    let last_start = content.len().saturating_sub(MIN_LEN);
+    let search_end = last_start.saturating_add(1).saturating_add(X_OFFSET);
     let search = content.get(X_OFFSET..search_end).unwrap_or_default();
 
     let matches_at = |idx: usize| -> bool {
@@ -116,15 +117,15 @@ pub(crate) fn is_owned_plugin(content: &[u8]) -> bool {
         let mut hits = xor.wrapping_sub(LO_ONES) & !xor & HI_BITS;
         while hits != 0 {
             let offset = (hits.trailing_zeros() / 8) as usize;
-            if matches_at(base + offset) {
+            if matches_at(base.saturating_add(offset)) {
                 return true;
             }
-            hits &= hits - 1;
+            hits &= hits.wrapping_sub(1);
         }
-        base += 8;
+        base = base.saturating_add(8);
     }
     for (offset, &b) in rem.iter().enumerate() {
-        if b == b'x' && matches_at(base + offset) {
+        if b == b'x' && matches_at(base.saturating_add(offset)) {
             return true;
         }
     }
@@ -144,13 +145,13 @@ pub(crate) fn is_owned_plugin(content: &[u8]) -> bool {
 pub(crate) fn contains_legacy_bare_helper(haystack: &str, provider: &str) -> bool {
     let mut rest = haystack;
     while let Some(pos) = rest.find(LEGACY_BARE_PREFIX) {
-        let after = rest.get(pos + LEGACY_BARE_PREFIX.len()..).unwrap_or_default();
+        let after = rest.get(pos.saturating_add(LEGACY_BARE_PREFIX.len())..).unwrap_or_default();
         if let Some(tail) = after.strip_prefix(provider)
             && tail.starts_with(' ')
         {
             return true;
         }
-        rest = rest.get(pos + 1..).unwrap_or_default();
+        rest = rest.get(pos.saturating_add(1)..).unwrap_or_default();
     }
     false
 }
@@ -172,7 +173,9 @@ pub(crate) fn string_holds_legacy_bare_helper(text: &str, provider: &str) -> boo
 #[cfg(feature = "full")]
 pub fn shell_quote(value: &str) -> String {
     let quotes = value.bytes().filter(|&b| b == b'\'').count();
-    let mut out = String::with_capacity(value.len() + 2 + quotes * 3);
+    let mut out = String::with_capacity(
+        value.len().saturating_add(2).saturating_add(quotes.saturating_mul(3)),
+    );
     out.push('\'');
     if quotes == 0 {
         out.push_str(value);
@@ -184,7 +187,7 @@ pub fn shell_quote(value: &str) -> String {
                     out.push_str(chunk);
                 }
                 out.push_str("'\\''");
-                start = idx + 1;
+                start = idx.saturating_add(1);
             }
         }
         if let Some(tail) = value.get(start..) {
@@ -199,15 +202,97 @@ pub fn shell_quote(value: &str) -> String {
 #[cfg(feature = "full")]
 pub(crate) fn hex_lower_8(bytes: &[u8; 8]) -> [u8; 16] {
     let mut out = [b'0'; 16];
-    for (idx, &b) in bytes.iter().enumerate() {
-        if let Some(hi) = out.get_mut(idx * 2) {
+    for (pair, &b) in out.chunks_exact_mut(2).zip(bytes.iter()) {
+        if let [hi, lo] = pair {
             *hi = HEX_LOWER.get(usize::from(b >> 4)).copied().unwrap_or(b'0');
-        }
-        if let Some(lo) = out.get_mut(idx * 2 + 1) {
             *lo = HEX_LOWER.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0');
         }
     }
     out
+}
+
+/// Strips the inclusive `start..=end` marker block (matched by `str::trim`) from
+/// `existing`, returning `Some(rendered)` only when a block was actually removed.
+#[cfg(feature = "full")]
+pub(crate) fn strip_marked_block(existing: &str, start: &str, end: &str) -> Option<String> {
+    let mut lines: Vec<&str> = existing.lines().collect();
+    let index = lines.iter().position(|line| line.trim() == start)?;
+    let end_rel = lines.get(index..)?.iter().position(|line| line.trim() == end)?;
+    lines.drain(index..=index.saturating_add(end_rel));
+    let mut output = String::with_capacity(existing.len());
+    for line in &lines {
+        output.push_str(line);
+        output.push('\n');
+    }
+    Some(output)
+}
+
+#[cfg(feature = "full")]
+pub(crate) fn render_rovo_yaml(existing: &str, provider_id: &str, events: &[&str]) -> String {
+    use std::fmt::Write as _;
+    const START: &str = "# cmux hooks rovodev begin";
+    const END: &str = "# cmux hooks rovodev end";
+    let mut lines: Vec<&str> = existing.lines().collect();
+    if let Some(start) = lines.iter().position(|line| line.trim() == START)
+        && let Some(end_rel) =
+            lines.get(start..).and_then(|tail| tail.iter().position(|line| line.trim() == END))
+    {
+        lines.drain(start..=start.saturating_add(end_rel));
+    }
+    let mut output = String::with_capacity(existing.len().saturating_add(256));
+    for line in &lines {
+        output.push_str(line);
+        output.push('\n');
+    }
+    if !lines.is_empty() {
+        output.push('\n');
+    }
+    let _ = writeln!(&mut output, "{START}\neventHooks:\n  events:");
+    for event in events {
+        let command = super::hook_command(provider_id, event);
+        let _ = writeln!(
+            &mut output,
+            "    - name: {event}\n      commands:\n        - command: {command:?}"
+        );
+    }
+    let _ = writeln!(&mut output, "{END}");
+    output
+}
+
+#[cfg(feature = "full")]
+pub(crate) fn render_kimi_toml(existing: &str, provider_id: &str, events: &[&str]) -> String {
+    use std::fmt::Write as _;
+    const START: &str = "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f begin";
+    const END: &str = "# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f end";
+    let mut lines: Vec<&str> = existing.lines().collect();
+    if let Some(index) = lines.iter().position(|line| line.trim() == START)
+        && let Some(end_rel) =
+            lines.get(index..).and_then(|tail| tail.iter().position(|line| line.trim() == END))
+    {
+        lines.drain(index..=index.saturating_add(end_rel));
+    }
+    let mut output = String::with_capacity(existing.len().saturating_add(256));
+    for line in &lines {
+        output.push_str(line);
+        output.push('\n');
+    }
+    if !lines.is_empty() && lines.last().is_some_and(|line| !line.is_empty()) {
+        output.push('\n');
+    }
+    let _ = writeln!(&mut output, "{START}");
+    for event in events {
+        let cmd = super::hook_command(provider_id, event);
+        let _ = write!(&mut output, "[[hooks]]\nevent = \"{event}\"\ncommand = \"");
+        for ch in cmd.chars() {
+            if ch == '\\' || ch == '"' {
+                output.push('\\');
+            }
+            output.push(ch);
+        }
+        output.push_str("\"\ntimeout = 5\n\n");
+    }
+    let _ = writeln!(&mut output, "{END}");
+    output
 }
 
 #[cfg(test)]
