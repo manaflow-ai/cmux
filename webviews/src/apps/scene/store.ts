@@ -66,6 +66,10 @@ export function sceneStatusReducer(current: SceneStatus, action: SceneStatusActi
 
 const MAX_NODES = 4096;
 const MAX_DEPTH = 64;
+const EMPTY_CHILDREN: readonly string[] = [];
+const RESET_STATUS_ACTION: SceneStatusAction = { type: "reset" };
+const SCENE_HAS_ROOT_ACTION: SceneStatusAction = { type: "scene", hasRoot: true };
+const SCENE_NO_ROOT_ACTION: SceneStatusAction = { type: "scene", hasRoot: false };
 type Listener = () => void;
 
 /** One mount's scene mirror. Snapshots are immutable; a prop update notifies only that node.
@@ -86,9 +90,12 @@ export class SceneStore {
   // renderer draws them from here until they have left (sceneMotion.tsx).
   private readonly departed = new Map<string, SceneNode>();
   private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly listenerSnapshots = new Map<string, Listener[]>();
   private readonly rootListeners = new Set<Listener>();
+  private rootListenersSnapshot: Listener[] | null = null;
   private status: SceneStatus = SCENE_LOADING;
   private readonly statusListeners = new Set<Listener>();
+  private statusListenersSnapshot: Listener[] | null = null;
 
   getNode(id: string): SceneNode | undefined {
     return this.nodes.get(id);
@@ -111,7 +118,8 @@ export class SceneStore {
       const next = this.departed.get(stack.pop()!);
       if (!next) continue;
       this.departed.delete(next.id);
-      stack.push(...next.children);
+      const children = next.children;
+      for (let i = 0; i < children.length; i += 1) stack.push(children[i]!);
     }
   }
 
@@ -119,22 +127,67 @@ export class SceneStore {
     let listeners = this.listeners.get(id);
     if (!listeners) this.listeners.set(id, (listeners = new Set()));
     listeners.add(listener);
+    this.listenerSnapshots.delete(id);
     return () => {
-      listeners.delete(listener);
-      if (!listeners.size) this.listeners.delete(id);
+      if (listeners.delete(listener)) {
+        this.listenerSnapshots.delete(id);
+        if (!listeners.size && this.listeners.get(id) === listeners) this.listeners.delete(id);
+      }
     };
   }
 
   subscribeRoot = (listener: Listener): (() => void) => {
     this.rootListeners.add(listener);
-    return () => this.rootListeners.delete(listener);
+    this.rootListenersSnapshot = null;
+    return () => {
+      if (this.rootListeners.delete(listener)) this.rootListenersSnapshot = null;
+    };
   };
 
   getStatus = (): SceneStatus => this.status;
   subscribeStatus = (listener: Listener): (() => void) => {
     this.statusListeners.add(listener);
-    return () => this.statusListeners.delete(listener);
+    this.statusListenersSnapshot = null;
+    return () => {
+      if (this.statusListeners.delete(listener)) this.statusListenersSnapshot = null;
+    };
   };
+
+  private notifyNode(id: string): void {
+    const listeners = this.listeners.get(id);
+    if (!listeners || listeners.size === 0) return;
+    if (listeners.size === 1) {
+      listeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.listenerSnapshots.get(id);
+    if (!snapshot) {
+      snapshot = [...listeners];
+      this.listenerSnapshots.set(id, snapshot);
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (listeners.has(listener)) listener();
+    }
+  }
+
+  private notifyRoot(): void {
+    const size = this.rootListeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.rootListeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.rootListenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.rootListeners];
+      this.rootListenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.rootListeners.has(listener)) listener();
+    }
+  }
 
   /** Applies a host status event (`{status, reason?}` on the scene stream). */
   setStatus(status: unknown, reason?: unknown): void {
@@ -148,7 +201,21 @@ export class SceneStore {
   private publishStatus(next: SceneStatus): void {
     if (next === this.status) return;
     this.status = next;
-    for (const listener of this.statusListeners) listener();
+    const size = this.statusListeners.size;
+    if (size === 0) return;
+    if (size === 1) {
+      this.statusListeners.values().next().value!();
+      return;
+    }
+    let snapshot = this.statusListenersSnapshot;
+    if (snapshot === null) {
+      snapshot = [...this.statusListeners];
+      this.statusListenersSnapshot = snapshot;
+    }
+    for (let i = 0; i < snapshot.length; i += 1) {
+      const listener = snapshot[i]!;
+      if (this.statusListeners.has(listener)) listener();
+    }
   }
 
   apply(ops: readonly SceneOp[], reset = false): void {
@@ -164,15 +231,15 @@ export class SceneStore {
       this.departed.clear();
       this.generation += 1;
     }
-    for (const op of ops) this.applyOne(op, changed);
-    for (const id of changed) {
-      for (const listener of this.listeners.get(id) ?? []) listener();
-    }
-    if (reset || previousRoot !== this.root) for (const listener of this.rootListeners) listener();
+    for (let i = 0; i < ops.length; i += 1) this.applyOne(ops[i]!, changed);
+    for (const id of changed) this.notifyNode(id);
+    if (reset || previousRoot !== this.root) this.notifyRoot();
     // After the scene's own listeners, as the host model sets its status after applying the batch.
     // A reset and its first root publish once: a failed mount whose new scene draws goes straight to ready.
-    const status = reset ? sceneStatusReducer(this.status, { type: "reset" }) : this.status;
-    this.publishStatus(sceneStatusReducer(status, { type: "scene", hasRoot: this.root !== undefined }));
+    const status = reset ? sceneStatusReducer(this.status, RESET_STATUS_ACTION) : this.status;
+    this.publishStatus(
+      sceneStatusReducer(status, this.root !== undefined ? SCENE_HAS_ROOT_ACTION : SCENE_NO_ROOT_ACTION),
+    );
   }
 
   /** The person typed in a TextField: the mirror's `text` is what the field shows, as the host's copy
@@ -183,9 +250,8 @@ export class SceneStore {
   reflectText(id: string, text: string): void {
     const node = this.nodes.get(id);
     if (!node || node.props.text === text) return;
-    const changed = new Set<string>();
-    this.write({ ...node, props: { ...node.props, text } }, changed);
-    for (const listener of this.listeners.get(id) ?? []) listener();
+    this.nodes.set(id, { ...node, props: { ...node.props, text } });
+    this.notifyNode(id);
   }
 
   private write(node: SceneNode, changed: Set<string>): void {
@@ -208,7 +274,7 @@ export class SceneStore {
             }
           }
         }
-        this.write({ id: op.id, type: op.type, props, children: [] }, changed);
+        this.write({ id: op.id, type: op.type, props, children: EMPTY_CHILDREN }, changed);
         this.heights.set(op.id, 1);
         return;
       }
@@ -247,8 +313,16 @@ export class SceneStore {
           seen.add(id);
           children.push(id);
         }
-        if (children.length === node.children.length && children.every((id, index) => id === node.children[index]))
-          return;
+        if (children.length === node.children.length) {
+          let same = true;
+          for (let i = 0; i < children.length; i += 1) {
+            if (children[i] !== node.children[i]) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return;
+        }
         for (const id of node.children) if (this.parents.get(id) === node.id) this.parents.delete(id);
         for (const id of children) {
           const previous = this.parents.get(id);
@@ -274,7 +348,7 @@ export class SceneStore {
           const id = stack.pop()!;
           const node = this.nodes.get(id);
           if (!node) continue;
-          stack.push(...node.children);
+          for (let i = 0; i < node.children.length; i += 1) stack.push(node.children[i]!);
           if (leaves) this.keepDeparted(node);
           this.nodes.delete(id);
           this.parents.delete(id);
@@ -303,7 +377,14 @@ export class SceneStore {
 
   private detach(id: string, parentId: string, changed: Set<string>): void {
     const parent = this.nodes.get(parentId);
-    if (parent) this.write({ ...parent, children: parent.children.filter((child) => child !== id) }, changed);
+    if (parent) {
+      const nextChildren: string[] = [];
+      for (let i = 0; i < parent.children.length; i += 1) {
+        const child = parent.children[i]!;
+        if (child !== id) nextChildren.push(child);
+      }
+      this.write({ ...parent, children: nextChildren.length > 0 ? nextChildren : EMPTY_CHILDREN }, changed);
+    }
     this.parents.delete(id);
     this.adjustHeightCount(parentId, this.heights.get(id) ?? 1, -1);
     this.refreshHeight(parentId);
@@ -341,7 +422,12 @@ export class SceneStore {
     let current: string | undefined = id;
     while (current) {
       let next = 1;
-      for (const height of this.childHeights.get(current)?.keys() ?? []) next = Math.max(next, height + 1);
+      const counts = this.childHeights.get(current);
+      if (counts) {
+        for (const height of counts.keys()) {
+          if (height + 1 > next) next = height + 1;
+        }
+      }
       const before = this.heights.get(current) ?? 1;
       if (next === before) return;
       this.heights.set(current, next);

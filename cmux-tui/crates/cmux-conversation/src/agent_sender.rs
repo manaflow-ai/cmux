@@ -75,14 +75,14 @@ fn write_display_part(text: &str, out: &mut String) -> bool {
                     }
                     if pending_space {
                         out.push(' ');
-                        count += 1;
+                        count = count.saturating_add(1);
                         pending_space = false;
                         if count == MAX_DISPLAY_PART {
                             return true;
                         }
                     }
                     out.push(c);
-                    count += 1;
+                    count = count.saturating_add(1);
                     if count == MAX_DISPLAY_PART {
                         return true;
                     }
@@ -94,26 +94,26 @@ fn write_display_part(text: &str, out: &mut String) -> bool {
             if count > 0 {
                 pending_space = true;
             }
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
         if pending_space {
             out.push(' ');
-            count += 1;
+            count = count.saturating_add(1);
             pending_space = false;
             if count == MAX_DISPLAY_PART {
                 return true;
             }
         }
         let start = i;
-        let max_take = MAX_DISPLAY_PART - count;
-        let limit = bytes.len().min(start + max_take);
+        let max_take = MAX_DISPLAY_PART.saturating_sub(count);
+        let limit = bytes.len().min(start.saturating_add(max_take));
         while i < limit && bytes.get(i).is_some_and(|&ch| ch < 0x80 && !is_ascii_display_sep(ch)) {
-            i += 1;
+            i = i.saturating_add(1);
         }
         if let Some(run) = text.get(start..i) {
             out.push_str(run);
-            count += run.len();
+            count = count.saturating_add(run.len());
             if count == MAX_DISPLAY_PART {
                 return true;
             }
@@ -143,7 +143,7 @@ fn is_valid_display_part(part: &str) -> bool {
         if b >= 0x80 {
             let Some(tail) = part.get(i..) else { return false };
             for c in tail.chars() {
-                chars += 1;
+                chars = chars.saturating_add(1);
                 if chars > MAX_DISPLAY_PART {
                     return false;
                 }
@@ -161,7 +161,7 @@ fn is_valid_display_part(part: &str) -> bool {
             }
             return !prev_space || chars == MAX_DISPLAY_PART;
         }
-        chars += 1;
+        chars = chars.saturating_add(1);
         if chars > MAX_DISPLAY_PART {
             return false;
         }
@@ -175,7 +175,7 @@ fn is_valid_display_part(part: &str) -> bool {
         } else {
             prev_space = false;
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
     !prev_space || chars == MAX_DISPLAY_PART
 }
@@ -187,12 +187,15 @@ fn split_display_sep(text: &str) -> (&str, Option<&str>) {
     let mut i = 0usize;
     while let Some(&b) = bytes.get(i) {
         if b == b'>' {
-            return (text.get(..i).unwrap_or_default(), text.get(i + 1..));
+            return (text.get(..i).unwrap_or_default(), text.get(i.saturating_add(1)..));
         }
-        if b == 0xe2 && bytes.get(i + 1) == Some(&0x80) && bytes.get(i + 2) == Some(&0xba) {
-            return (text.get(..i).unwrap_or_default(), text.get(i + 3..));
+        if b == 0xe2
+            && bytes.get(i.saturating_add(1)) == Some(&0x80)
+            && bytes.get(i.saturating_add(2)) == Some(&0xba)
+        {
+            return (text.get(..i).unwrap_or_default(), text.get(i.saturating_add(3)..));
         }
-        i += 1;
+        i = i.saturating_add(1);
     }
     (text, None)
 }
@@ -207,9 +210,10 @@ pub fn display_of(text: &str) -> Option<(String, Option<String>)> {
 
 /// The label words for `app` and its optional `persona`.
 pub fn display_label(app: &str, persona: Option<&str>) -> Option<String> {
-    let persona_cap =
-        persona.map_or(0, |p| PERSONA_SEPARATOR.len() + p.len().min(MAX_DISPLAY_PART));
-    let mut out = String::with_capacity(app.len().min(MAX_DISPLAY_PART) + persona_cap);
+    let persona_cap = persona
+        .map_or(0, |p| PERSONA_SEPARATOR.len().saturating_add(p.len().min(MAX_DISPLAY_PART)));
+    let mut out =
+        String::with_capacity(app.len().min(MAX_DISPLAY_PART).saturating_add(persona_cap));
     if !write_display_part(app, &mut out) {
         return None;
     }

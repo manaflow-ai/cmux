@@ -215,7 +215,7 @@ fn typo_correction(query: &Query, title: &FoldedText, title_levels: &mut [u8; 8]
                     title.ascii_words(bytes).find(|w| within_one_edit_of_word(token, w))
                 }?;
                 corrected.push(close);
-                typos += 1;
+                typos = typos.saturating_add(1);
             }
             (typos > 0).then(|| Query::from_folded_ascii(&corrected))
         }
@@ -245,7 +245,7 @@ fn typo_correction(query: &Query, title: &FoldedText, title_levels: &mut [u8; 8]
                     }
                 }
                 corrected.push(found?);
-                typos += 1;
+                typos = typos.saturating_add(1);
             }
             if typos == 0 {
                 return None;
@@ -272,7 +272,7 @@ fn typo_correction(query: &Query, title: &FoldedText, title_levels: &mut [u8; 8]
                     title.unicode_words(chars).find(|w| within_one_edit_of_word(token, w))
                 }?;
                 corrected.push(close);
-                typos += 1;
+                typos = typos.saturating_add(1);
             }
             (typos > 0).then(|| Query::from_folded_tokens(&corrected))
         }
@@ -574,7 +574,7 @@ pub(crate) fn entry_tier<'q>(
     if entry.demoted == Some(true)
         && let Some(current) = found.as_mut()
     {
-        current.tier -= DEMOTION;
+        current.tier = current.tier.saturating_sub(DEMOTION);
     }
     found
 }
@@ -587,11 +587,13 @@ pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
                 substring_start_bytes(&aq.phrase, bytes, &title.bonus, false)
             {
                 return bytes
-                    .get(phrase_start..phrase_start + aq.phrase.len())
+                    .get(phrase_start..phrase_start.saturating_add(aq.phrase.len()))
                     .into_iter()
                     .flatten()
                     .enumerate()
-                    .filter_map(|(offset, &b)| (b != b' ').then_some(phrase_start + offset))
+                    .filter_map(|(offset, &b)| {
+                        (b != b' ').then_some(phrase_start.saturating_add(offset))
+                    })
                     .collect();
             }
             for (idx, token) in query.tokens.iter().enumerate() {
@@ -624,11 +626,13 @@ pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
                 substring_start_chars(&query.phrase, chars, &title.bonus, false)
             {
                 return chars
-                    .get(phrase_start..phrase_start + query.phrase.len())
+                    .get(phrase_start..phrase_start.saturating_add(query.phrase.len()))
                     .into_iter()
                     .flatten()
                     .enumerate()
-                    .filter_map(|(offset, &ch)| (ch != ' ').then_some(phrase_start + offset))
+                    .filter_map(|(offset, &ch)| {
+                        (ch != ' ').then_some(phrase_start.saturating_add(offset))
+                    })
                     .collect();
             }
             for (idx, token) in query.tokens.iter().enumerate() {
@@ -650,7 +654,7 @@ pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
 
 /// The match quality inside a tier.
 pub(crate) fn match_quality(query: &Query, fields: &[Field]) -> i64 {
-    let mut total = 0;
+    let mut total = 0i64;
     for (idx, token) in query.tokens.iter().enumerate() {
         let masks = query.token_masks.get(idx).copied().unwrap_or_default();
         let token_bytes = query.ascii.as_deref().and_then(|aq| aq.token(idx));
@@ -660,15 +664,15 @@ pub(crate) fn match_quality(query: &Query, fields: &[Field]) -> i64 {
                 continue;
             }
             if let Some(found) = token_score(token, token_bytes, masks.first, &field.text) {
-                best = best.max(found.score * field.weight / 100);
+                best = best.max(found.score.saturating_mul(field.weight) / 100);
             }
         }
-        total += best;
+        total = total.saturating_add(best);
     }
-    let mut bonus = 0;
+    let mut bonus = 0i64;
     for field in fields {
         if field.text.mask & query.mask == query.mask {
-            bonus = bonus.max(phrase_bonus(query, &field.text) * field.weight / 100);
+            bonus = bonus.max(phrase_bonus(query, &field.text).saturating_mul(field.weight) / 100);
         }
     }
     let Some(title) = fields.first().map(|field| &field.text) else {
@@ -682,6 +686,9 @@ pub(crate) fn match_quality(query: &Query, fields: &[Field]) -> i64 {
     } else {
         0
     };
-    let quality = total + bonus + initials_bonus - (title.len() / 6) as i64;
+    let quality = total
+        .saturating_add(bonus)
+        .saturating_add(initials_bonus)
+        .saturating_sub((title.len() / 6) as i64);
     quality.clamp(0, MAXIMUM_QUALITY)
 }

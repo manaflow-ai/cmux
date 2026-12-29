@@ -5,7 +5,7 @@
 // still match the host's), and the unchanged lines between them can expand. The option off parses
 // the patch alone again.
 import { processFile } from "@pierre/diffs";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { DiffTransport } from "../diff/transport";
 import type { DiffItem } from "../diff-stream";
 import { fileContentsAvailable, loadFileContents, type ActiveDiffSession, type FileContents } from "./session";
@@ -244,7 +244,9 @@ export function useFullFiles({
   // earlier effect started.
   const pump = useRef<() => void>(() => {});
   const latest = useRef({ enabled, sessionKey, read });
-  latest.current = { enabled, sessionKey, read };
+  useLayoutEffect(() => {
+    latest.current = { enabled, sessionKey, read };
+  });
   useEffect(() => {
     if (asked.current.session !== sessionKey) {
       asked.current = { session: sessionKey, ids: new Set() };

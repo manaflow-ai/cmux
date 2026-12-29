@@ -265,3 +265,41 @@ fn dedupe_handles_out_of_order_timestamps_forget_and_raw_duplicates()
     let _ = fs::remove_dir_all(&root);
     Ok(())
 }
+
+#[test]
+fn numeric_filters_headers_and_delivery_id_parity() -> Result<(), Box<dyn std::error::Error>> {
+    let h = Headers::new(vec![
+        ("X-GitHub-Event".into(), "push".into()),
+        ("X-Custom-Header".into(), "val".into()),
+    ]);
+    assert_eq!(h.get("x-github-event"), Some("push"));
+    assert_eq!(h.get("x-custom-header"), Some("val"));
+    assert!(WebhookFilter::parse_header("X-GitHub-Event=push")?.holds(&h, None));
+
+    let body = serde_json::json!({
+        "pos": 42,
+        "neg": -7,
+        "big": 18_446_744_073_709_551_615u64,
+        "flt": 3.5,
+    });
+    assert!(WebhookFilter::parse_json("pos=42")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("pos= 42 ")?.holds(&h, Some(&body)));
+    assert!(!WebhookFilter::parse_json("pos=43")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("neg=-7")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("big=18446744073709551615")?.holds(&h, Some(&body)));
+    assert!(WebhookFilter::parse_json("flt=3.5")?.holds(&h, Some(&body)));
+    assert!(!WebhookFilter::parse_json("flt=3.6")?.holds(&h, Some(&body)));
+
+    let long_ascii = "a".repeat(250);
+    let h_long = Headers::new(vec![("X-Cmux-Delivery".into(), long_ascii)]);
+    assert_eq!(delivery_id(&h_long, b"{}").len(), MAX_DELIVERY_ID);
+
+    let long_uni = "é".repeat(250);
+    let h_uni = Headers::new(vec![("X-Cmux-Delivery".into(), long_uni)]);
+    assert_eq!(delivery_id(&h_uni, b"{}").chars().count(), MAX_DELIVERY_ID);
+
+    let fallback = delivery_id(&Headers::default(), b"hello");
+    assert_eq!(fallback.len(), 7 + 64);
+    assert!(fallback.starts_with("sha256:"));
+    Ok(())
+}
