@@ -159,3 +159,28 @@ fn sort_sessions_by_name_falls_back_past_null_and_breaks_ties_by_updated_desc() 
         rows.iter().map(|v| v.get("sessionId").and_then(Value::as_str).unwrap_or("")).collect();
     assert_eq!(ids, vec!["a-fallback", "sid-handle", "sid-new", "sid-old"]);
 }
+
+#[test]
+fn parses_ls_count_and_archived_quiet_flags() -> Result<()> {
+    use crate::cli::command::{Cli, Command};
+    use clap::Parser;
+
+    let parsed = Cli::try_parse_from(["acpmux", "ls", "--status", "stuck", "--count"])?;
+    let Some(Command::Ls(args)) = parsed.command else {
+        anyhow::bail!("expected Ls");
+    };
+    assert!(args.count);
+
+    let parsed = Cli::try_parse_from(["acpmux", "ls", "--archived", "-q"])?;
+    let Some(Command::Ls(args)) = parsed.command else {
+        anyhow::bail!("expected Ls");
+    };
+    assert!(args.archived);
+    assert!(args.quiet);
+
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "-q"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "-w"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "--leads"]).is_err());
+    assert!(Cli::try_parse_from(["acpmux", "ls", "--count", "--fields", "name"]).is_err());
+    Ok(())
+}

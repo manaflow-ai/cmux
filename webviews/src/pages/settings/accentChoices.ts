@@ -8,16 +8,24 @@ import { text } from "./strings";
 /** Art Color's value (Swift `AccentSetting.artID`): the hue of the art a window shows. */
 export const ART_ACCENT = "art";
 
-const isAppAccent = (value: string): value is AppAccent => (APP_ACCENTS as readonly string[]).includes(value);
+const APP_ACCENT_SET: ReadonlySet<string> = new Set(APP_ACCENTS);
+const isAppAccent = (value: string): value is AppAccent => APP_ACCENT_SET.has(value);
 
 /** Each schema choice of `row` (appearance.accent) with its swatch on `source`, the app theme's colors. */
 export function accentChoices(row: SchemaRow, source: TerminalColors | undefined): AccentChoice[] {
-  return (row.choices ?? []).map((choice) => ({
-    value: choice.value,
-    label: text(choice.title),
-    art: choice.value === ART_ACCENT,
-    swatch: source && isAppAccent(choice.value) ? deriveAppTheme(source, choice.value).tokens.accent : null,
-  }));
+  const choices = row.choices;
+  if (!choices || choices.length === 0) return [];
+  const out: AccentChoice[] = [];
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    out.push({
+      value: choice.value,
+      label: text(choice.title),
+      art: choice.value === ART_ACCENT,
+      swatch: source && isAppAccent(choice.value) ? deriveAppTheme(source, choice.value).tokens.accent : null,
+    });
+  }
+  return out;
 }
 
 /** OKLab distance under which two swatches read as one color (Theme is the palette's magenta, blue
@@ -40,12 +48,26 @@ export function distinctSwatches(choices: readonly AccentChoice[], current: stri
   const theme = choices.find((choice) => choice.value === "theme");
   if (!theme || theme.value === current || !theme.swatch) return [...choices];
   const themeLab = oklab(theme.swatch);
-  const repeatsNamedAccent =
-    themeLab !== null &&
-    choices.some((choice) => {
-      if (choice.value === "theme" || !choice.swatch) return false;
+  let repeatsNamedAccent = false;
+  if (themeLab !== null) {
+    for (let i = 0; i < choices.length; i += 1) {
+      const choice = choices[i]!;
+      if (choice.value === "theme" || !choice.swatch) continue;
       const lab = oklab(choice.swatch);
-      return lab !== null && Math.hypot(...lab.map((v, i) => v - themeLab[i]!)) < SAME_SWATCH_DISTANCE;
-    });
-  return repeatsNamedAccent ? choices.filter((choice) => choice.value !== "theme") : [...choices];
+      if (
+        lab !== null &&
+        Math.hypot(lab[0] - themeLab[0], lab[1] - themeLab[1], lab[2] - themeLab[2]) < SAME_SWATCH_DISTANCE
+      ) {
+        repeatsNamedAccent = true;
+        break;
+      }
+    }
+  }
+  if (!repeatsNamedAccent) return choices.slice();
+  const out: AccentChoice[] = [];
+  for (let i = 0; i < choices.length; i += 1) {
+    const choice = choices[i]!;
+    if (choice.value !== "theme") out.push(choice);
+  }
+  return out;
 }

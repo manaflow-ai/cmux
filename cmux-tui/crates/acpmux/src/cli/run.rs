@@ -36,6 +36,8 @@ pub use batch_tail::TailArgs;
 pub use ls::LsArgs;
 mod move_end;
 mod parent;
+mod pending;
+pub use pending::PendingArgs;
 mod rebalance;
 mod route_death;
 mod send_async;

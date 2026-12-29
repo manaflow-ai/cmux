@@ -12,6 +12,7 @@ public final class UIPointerHighlightView: NSView {
     public private(set) var look: Look = .outline
     public private(set) var chip = ""
     private var box = NSRect.zero
+    private(set) var cachedChipText: (chip: String, font: NSFont, text: NSAttributedString, width: CGFloat)?
 
     public static let chipHeight: CGFloat = 18
 
@@ -71,9 +72,18 @@ public final class UIPointerHighlightView: NSView {
             blue.setStroke()
             path.stroke()
         }
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis), .foregroundColor: NSColor.white]
-        let text = NSAttributedString(string: chip, attributes: attributes)
-        let width = min(ceil(text.size().width) + 12, bounds.width)
+        let font = NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
+        let text: NSAttributedString
+        let textWidth: CGFloat
+        if let cached = cachedChipText, cached.chip == chip, cached.font == font {
+            (text, textWidth) = (cached.text, cached.width)
+        } else {
+            let built = NSAttributedString(string: chip, attributes: [.font: font, .foregroundColor: NSColor.white])
+            let measured = ceil(built.size().width)
+            cachedChipText = (chip, font, built, measured)
+            (text, textWidth) = (built, measured)
+        }
+        let width = min(textWidth + 12, bounds.width)
         let inside = NSRect(x: max(box.minX, 0) + 4, y: min(box.maxY, bounds.height) - Self.chipHeight - 4, width: width, height: Self.chipHeight)
         let pill = Self.chipY(box: box, height: bounds.height)
             .map { NSRect(x: max(box.minX, 0), y: $0, width: width, height: Self.chipHeight) } ?? inside

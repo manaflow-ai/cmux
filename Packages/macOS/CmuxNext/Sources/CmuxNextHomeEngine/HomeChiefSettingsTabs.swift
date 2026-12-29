@@ -34,6 +34,7 @@ class HomeChiefCardButton: NSButton {
 
     override var isEnabled: Bool {
         didSet {
+            guard isEnabled != oldValue else { return }
             hover?.refresh()
             if !isEnabled { isPressed = false }
             applyTheme()
@@ -47,6 +48,7 @@ class HomeChiefCardButton: NSButton {
 
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
+        guard isPressed != flag else { return }
         isPressed = flag
         applyTheme()
     }
@@ -163,6 +165,7 @@ final class HomeChiefSettingsTabs: NSStackView {
     }
 
     func select(_ tab: Tab) {
+        guard selected != tab || pills.contains(where: { $0.pill.isChosen != ($0.tab == tab) }) else { return }
         selected = tab
         for (candidate, pill) in pills { pill.isChosen = candidate == tab }
     }
@@ -181,8 +184,12 @@ final class HomeChiefSettingsTabs: NSStackView {
         static let padding: CGFloat = 10
         private let segmented: Bool
         private let text: String
+        private struct TitleKey: Equatable {
+            let font: NSFont, red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat
+        }
         private var shadowPathSize: CGSize?
-        var isChosen = false { didSet { applyTheme() } }
+        private var renderedTitleKey: TitleKey?
+        var isChosen = false { didSet { if isChosen != oldValue { applyTheme() } } }
 
         private var labelFont: NSFont {
             segmented
@@ -231,12 +238,22 @@ final class HomeChiefSettingsTabs: NSStackView {
                     layer?.backgroundColor = isChosen || isPressed ? Palette.hoverFill.cgColor : nil
                 }
                 let ink = isChosen || isHovering || isPressed ? Palette.textPrimary : Palette.textSecondary
-                attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
+                var resolved: NSColor?
+                effectiveAppearance.performAsCurrentDrawingAppearance { resolved = ink.usingColorSpace(.extendedSRGB) }
+                let key = resolved.map { TitleKey(font: font, red: $0.redComponent, green: $0.greenComponent, blue: $0.blueComponent, alpha: $0.alphaComponent) }
+                if key == nil || renderedTitleKey != key || attributedTitle.length != text.utf16.count {
+                    attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink, .paragraphStyle: Self.centeredStyle])
+                    renderedTitleKey = key
+                }
             }
             updateShadowPath()
         }
 
-        private static let centeredStyle: NSParagraphStyle = { let s = NSMutableParagraphStyle(); s.alignment = .center; return s }()
+        private static let centeredStyle: NSParagraphStyle = {
+            let s = NSMutableParagraphStyle()
+            s.alignment = .center
+            return (s.copy() as? NSParagraphStyle) ?? s
+        }()
 
         override func layout() {
             super.layout()

@@ -90,6 +90,7 @@ public final class VerticalTabListView: NSView {
     }
 
     private var shadowPathCache = TabShadowPathCache()
+    var glassGradientCache = VerticalTabGlassGradientCache()
     var lastSelectedID: TabID?
     var accessibilityRows: [TabID: TabAccessibilityElement] = [:]
     var accessibilityFramesDirty = false
