@@ -11,6 +11,7 @@
 //
 // Two timers: the idle one, armed on a keystroke and cleared on off, on a chat switch and on close;
 // and a refused off's retry, cleared when it lands, gives up, or typing starts again.
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { chatPresence, type ChatPresence } from "./participants";
 
 /// acpmux drops an `on` after 8 s; a pane still typing says so again before that.
@@ -63,6 +64,9 @@ export class PresenceClient {
   private idleDueAt = 0;
   private idleArmedFor = Number.POSITIVE_INFINITY;
   private stopRetry: ReturnType<typeof setTimeout> | undefined;
+  private stopRetryDueAt = 0;
+  private stopRetryFn: (() => void) | undefined;
+  private unsubscribeVisibility: (() => void) | undefined;
   /// Bumped when the pane leaves a chat: a stop still out for it is not sent again after.
   private attachment = 0;
 
@@ -100,6 +104,7 @@ export class PresenceClient {
   /// A chat opened (its attach reply): presence when acpmux sends it, else none.
   attached(sessionId: string, reply: unknown): void {
     this.stopTyping();
+    this.cancelStopRetry();
     this.sessionId = sessionId;
     const { presence, you } = (reply ?? {}) as { presence?: unknown; you?: { id?: unknown } };
     this.self = typeof you?.id === "string" && you.id ? you.id : this.me();
@@ -120,10 +125,45 @@ export class PresenceClient {
   /// The composer's text changed: typing while it holds text, stopped when it is empty. `shown` is
   /// the chat whose composer it is: a keystroke in the chat still on screen while the next one's
   /// attach lands says nothing to the next one.
+  private ensureVisibilitySub(): void {
+    if (this.unsubscribeVisibility) return;
+    this.unsubscribeVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (this.idle !== undefined) {
+          clearTimeout(this.idle);
+          this.idle = undefined;
+          this.idleArmedFor = Number.POSITIVE_INFINITY;
+        }
+        if (this.stopRetry !== undefined) {
+          clearTimeout(this.stopRetry);
+          this.stopRetry = undefined;
+        }
+        return;
+      }
+      const wallNow = Date.now();
+      if (this.typingOn && this.idleDueAt > 0 && this.idle === undefined) {
+        const left = this.idleDueAt - wallNow;
+        if (left <= 0) this.stopTyping();
+        else this.armIdle(left, wallNow);
+      }
+      if (this.stopRetryFn && this.stopRetry === undefined) {
+        const left = this.stopRetryDueAt - wallNow;
+        if (left <= 0) this.fireStopRetry();
+        else this.armStopRetry(left);
+      }
+    });
+  }
+
+  private maybeUnsubVisibility(): void {
+    if (this.idleDueAt > 0 || this.stopRetryFn !== undefined) return;
+    this.unsubscribeVisibility?.();
+    this.unsubscribeVisibility = undefined;
+  }
+
   private readonly onIdle = (): void => {
     this.idle = undefined;
     this.idleArmedFor = Number.POSITIVE_INFINITY;
-    if (!this.typingOn) return;
+    if (!this.typingOn || isPageHidden()) return;
     const wallNow = Date.now();
     const left = this.idleDueAt - wallNow;
     if (left > 0) {
@@ -134,9 +174,10 @@ export class PresenceClient {
   };
 
   private armIdle(delayMs: number, wallNow: number): void {
+    if (isPageHidden()) return;
     const wait = Math.max(0, delayMs);
     this.idleArmedFor = wallNow + wait;
-    // timeout: multiplayer typing idle cutoff; coalesced with trailing deadline per keystroke.
+    // timeout: multiplayer typing idle cutoff; coalesced with trailing deadline per keystroke (hibernates while hidden).
     this.idle = setTimeout(this.onIdle, wait);
   }
 
@@ -158,6 +199,8 @@ export class PresenceClient {
     // Trailing deadline: avoid clearTimeout+setTimeout+closure churn on every keystroke.
     const wallNow = Date.now();
     this.idleDueAt = wallNow + TYPING_IDLE_MS;
+    this.ensureVisibilitySub();
+    if (isPageHidden()) return;
     if (this.idle !== undefined && this.idleArmedFor <= this.idleDueAt) return;
     if (this.idle !== undefined) clearTimeout(this.idle);
     this.armIdle(TYPING_IDLE_MS, wallNow);
@@ -169,9 +212,31 @@ export class PresenceClient {
     this.idle = undefined;
     this.idleDueAt = 0;
     this.idleArmedFor = Number.POSITIVE_INFINITY;
+    this.maybeUnsubVisibility();
     if (!this.typingOn) return;
     this.typingOn = false;
     if (this.sessionId) this.sendStop(this.sessionId, 0);
+  }
+
+  private fireStopRetry(): void {
+    const fn = this.stopRetryFn;
+    this.stopRetry = undefined;
+    this.stopRetryDueAt = 0;
+    this.stopRetryFn = undefined;
+    this.maybeUnsubVisibility();
+    fn?.();
+  }
+
+  private armStopRetry(delayMs: number): void {
+    if (!this.stopRetryFn || this.stopRetry !== undefined || isPageHidden()) return;
+    // timeout: retry rate-limited typing stop once backoff elapses while visible (hibernates while hidden).
+    this.stopRetry = setTimeout(
+      () => {
+        this.stopRetry = undefined;
+        if (this.stopRetryFn && !isPageHidden()) this.fireStopRetry();
+      },
+      Math.max(0, delayMs),
+    );
   }
 
   /// Off for `sessionId`; refused for the rate, again later, until typing starts there again.
@@ -183,17 +248,24 @@ export class PresenceClient {
     // off for a chat no longer shown is not sent again.
     const still = () => this.attachment === attachment && this.sessionId === sessionId && !this.typingOn;
     void Promise.resolve(this.send("_acpmux/typing", { sessionId, on: false })).catch((error) => {
-      if (!rateLimited(error) || tries >= STOP_RETRIES || this.stopRetry !== undefined || !still()) return;
-      this.stopRetry = setTimeout(() => {
-        this.stopRetry = undefined;
+      if (!rateLimited(error) || tries >= STOP_RETRIES || this.stopRetryFn !== undefined || !still()) return;
+      const start = Date.now();
+      // timeout: backoff window before retrying rate-limited typing stop.
+      this.stopRetryDueAt = start + STOP_RETRY_MS;
+      this.stopRetryFn = () => {
         if (still()) this.sendStop(sessionId, tries + 1);
-      }, STOP_RETRY_MS);
+      };
+      this.ensureVisibilitySub();
+      this.armStopRetry(STOP_RETRY_MS);
     });
   }
 
   private cancelStopRetry(): void {
-    if (this.stopRetry) clearTimeout(this.stopRetry);
+    if (this.stopRetry !== undefined) clearTimeout(this.stopRetry);
     this.stopRetry = undefined;
+    this.stopRetryDueAt = 0;
+    this.stopRetryFn = undefined;
+    this.maybeUnsubVisibility();
   }
 
   /// The pane leaves the chat (a switch or close).

@@ -90,6 +90,8 @@ final class PalettePreviewPaneView: NSView {
     private let heading = PaletteText.label(Typography.caption, tone: .secondary)
     /// Reused lines, grown to the most facts shown; lines past the shown facts hide.
     private var lines: [(fill: NSView, label: PaletteLabel, value: PaletteLabel)] = []
+    private var cachedLabelWidths: [CGFloat] = []
+    private var cachedLabelFont: NSFont?
     private var shownCount = 0
     private var shownID: String?
     private var shownVersion = -1
@@ -129,14 +131,18 @@ final class PalettePreviewPaneView: NSView {
             [line.fill, line.label, line.value].forEach(addSubview)
             lines.append(line)
         }
+        cachedLabelWidths.removeAll(keepingCapacity: true)
         for (index, line) in lines.enumerated() {
             let shown = index < facts.count
-            line.label.stringValue = shown ? facts[index].label : ""
-            line.value.stringValue = shown ? facts[index].value : ""
-            line.value.toolTip = shown ? facts[index].value : nil
+            let nextLabel = shown ? facts[index].label : ""
+            let nextValue = shown ? facts[index].value : ""
+            if line.label.stringValue != nextLabel { line.label.stringValue = nextLabel }
+            if line.value.stringValue != nextValue { line.value.stringValue = nextValue }
+            let nextTip = shown ? nextValue : nil
+            if line.value.toolTip != nextTip { line.value.toolTip = nextTip }
         }
         shownCount = facts.count
-        heading.isHidden = facts.isEmpty
+        if heading.isHidden != facts.isEmpty { heading.isHidden = facts.isEmpty }
         needsLayout = true
     }
 
@@ -154,39 +160,54 @@ final class PalettePreviewPaneView: NSView {
                 line.fill.layer?.backgroundColor = index.isMultiple(of: 2) ? Palette.hoverFill.cgColor : NSColor.clear.cgColor
             }
         }
-        hairline.frame = NSRect(x: 0, y: 0, width: Metrics.dividerThickness, height: bounds.height)
+        let hairlineFrame = NSRect(x: 0, y: 0, width: Metrics.dividerThickness, height: bounds.height)
+        if hairline.frame != hairlineFrame { hairline.frame = hairlineFrame }
         let inset = PaletteLayout.listInset + Metrics.space2
         let left = Metrics.dividerThickness + inset, width = max(0, bounds.width - left - inset)
         let rowHeight = PaletteLayout.rowHeight
         // The selection's icon and title on top, as its row draws them.
         var y = PaletteLayout.listInset
         let iconBox = PaletteLayout.iconBox
-        icon.frame = NSRect(x: left + Metrics.space2, y: y + (rowHeight - iconBox) / 2, width: iconBox, height: iconBox)
-        let titleX = icon.frame.maxX + Metrics.space3
+        let iconFrame = NSRect(x: left + Metrics.space2, y: y + (rowHeight - iconBox) / 2, width: iconBox, height: iconBox)
+        if icon.frame != iconFrame { icon.frame = iconFrame }
+        let titleX = iconFrame.maxX + Metrics.space3
         let titleHeight = PaletteText.height(titleLabel)
-        titleLabel.frame = pixelAligned(NSRect(x: titleX, y: y + (rowHeight - titleHeight) / 2,
-                                               width: max(0, left + width - Metrics.space2 - titleX), height: titleHeight))
+        let titleFrame = pixelAligned(NSRect(x: titleX, y: y + (rowHeight - titleHeight) / 2,
+                                             width: max(0, left + width - Metrics.space2 - titleX), height: titleHeight))
+        if titleLabel.frame != titleFrame { titleLabel.frame = titleFrame }
         y += rowHeight + Metrics.space3
         let headingHeight = PaletteText.height(heading)
-        heading.frame = pixelAligned(NSRect(x: left + Metrics.space2, y: y, width: max(0, width - Metrics.space2 * 2), height: headingHeight))
+        let headingFrame = pixelAligned(NSRect(x: left + Metrics.space2, y: y, width: max(0, width - Metrics.space2 * 2), height: headingHeight))
+        if heading.frame != headingFrame { heading.frame = headingFrame }
         y += headingHeight + Metrics.space2
         let lineHeight = PaletteLayout.actionsMenuRowHeight
+        let bodyFont = lines.first?.label.font
+        if bodyFont != cachedLabelFont {
+            cachedLabelFont = bodyFont
+            cachedLabelWidths.removeAll(keepingCapacity: true)
+        }
+        let textHeight = lines.first.map { PaletteText.height($0.label) } ?? 0
+        let cornerRadius = PaletteLayout.nestedCornerRadius(inset: inset, fitting: NSSize(width: width, height: lineHeight))
         for (index, line) in lines.enumerated() {
-            let shown = index < shownCount
-            line.fill.isHidden = !shown
-            line.label.isHidden = !shown
-            line.value.isHidden = !shown
-            guard shown else { continue }
+            let hidden = index >= shownCount
+            if line.fill.isHidden != hidden { line.fill.isHidden = hidden }
+            if line.label.isHidden != hidden { line.label.isHidden = hidden }
+            if line.value.isHidden != hidden { line.value.isHidden = hidden }
+            guard !hidden else { continue }
             let frame = NSRect(x: left, y: y, width: width, height: lineHeight)
-            line.fill.frame = frame
-            line.fill.layer?.cornerCurve = .continuous
-            line.fill.layer?.cornerRadius = PaletteLayout.nestedCornerRadius(inset: inset, fitting: frame.size)
-            let textHeight = PaletteText.height(line.label)
+            if line.fill.frame != frame { line.fill.frame = frame }
+            if line.fill.layer?.cornerCurve != .continuous { line.fill.layer?.cornerCurve = .continuous }
+            if line.fill.layer?.cornerRadius != cornerRadius { line.fill.layer?.cornerRadius = cornerRadius }
+            if cachedLabelWidths.count <= index {
+                cachedLabelWidths.append(PaletteText.fittingWidth(line.label))
+            }
             let textY = y + (lineHeight - textHeight) / 2
-            let labelWidth = min(PaletteText.fittingWidth(line.label), width * 0.45)
-            line.label.frame = pixelAligned(NSRect(x: left + Metrics.space2, y: textY, width: labelWidth, height: textHeight))
-            let valueX = line.label.frame.maxX + Metrics.space3
-            line.value.frame = pixelAligned(NSRect(x: valueX, y: textY, width: max(0, left + width - Metrics.space2 - valueX), height: textHeight))
+            let labelWidth = min(cachedLabelWidths[index], width * 0.45)
+            let labelFrame = pixelAligned(NSRect(x: left + Metrics.space2, y: textY, width: labelWidth, height: textHeight))
+            if line.label.frame != labelFrame { line.label.frame = labelFrame }
+            let valueX = labelFrame.maxX + Metrics.space3
+            let valueFrame = pixelAligned(NSRect(x: valueX, y: textY, width: max(0, left + width - Metrics.space2 - valueX), height: textHeight))
+            if line.value.frame != valueFrame { line.value.frame = valueFrame }
             y += lineHeight
         }
     }

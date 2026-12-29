@@ -82,7 +82,7 @@ impl Scroller {
                 self.offset = self.clamp(offset);
                 if let Some(pending) = self.pending.take() {
                     self.offset = self.clamp(pending);
-                    self.seq += 1;
+                    self.seq = self.seq.saturating_add(1);
                     effects.push(ScrollEffect::ApplyToPage { offset: self.offset });
                     effects.push(ScrollEffect::SendOffset { offset: self.offset, seq: self.seq });
                 } else {
@@ -92,7 +92,7 @@ impl Scroller {
             ScrollInput::Programmatic { offset } => match self.writer {
                 Writer::Server => {
                     self.offset = self.clamp(offset);
-                    self.seq += 1;
+                    self.seq = self.seq.saturating_add(1);
                     effects.push(ScrollEffect::SendOffset { offset: self.offset, seq: self.seq });
                 }
                 Writer::Client { .. } => self.pending = Some(offset),
@@ -105,7 +105,7 @@ impl Scroller {
                 self.pending = self.pending.map(|p| self.clamp(p));
                 match self.writer {
                     Writer::Server if changed => {
-                        self.seq += 1;
+                        self.seq = self.seq.saturating_add(1);
                         effects
                             .push(ScrollEffect::SendOffset { offset: self.offset, seq: self.seq });
                     }

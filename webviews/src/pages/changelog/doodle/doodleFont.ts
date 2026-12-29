@@ -12,14 +12,16 @@ let loading: Promise<void> | null = null;
 /** Adds the face to the document once; resolves when it is ready (or could not load: the
  *  fallback script face draws the words). */
 export function loadDoodleFont(): Promise<void> {
-  loading ??= (async () => {
-    if (typeof FontFace === "undefined" || !globalThis.document?.fonts) return;
-    try {
-      const face = new FontFace(DOODLE_FONT_FAMILY, `url(${caveat}) format("woff2")`, { weight: "400 700" });
-      document.fonts.add(await face.load());
-    } catch {
-      // The fallback face draws the words.
-    }
-  })();
+  if (!loading) {
+    loading = (async () => {
+      if (typeof FontFace === "undefined" || !globalThis.document?.fonts) return;
+      try {
+        const face = new FontFace(DOODLE_FONT_FAMILY, `url(${caveat}) format("woff2")`, { weight: "400 700" });
+        document.fonts.add(await face.load());
+      } catch {
+        // The fallback face draws the words.
+      }
+    })();
+  }
   return loading;
 }

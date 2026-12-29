@@ -145,3 +145,23 @@ public nonisolated enum BrowserMediaAction: String, CaseIterable, Hashable, Send
     case previoustrack
     case nexttrack
 }
+
+/// What the media hub asks a page to do.
+public nonisolated enum BrowserMediaCommand: Hashable, Sendable {
+    case playPause
+    /// Plays or pauses whatever the page shows, as the media keys' Play and
+    /// Pause do (no toggle from a report that may be stale).
+    case play
+    case pause
+    case previousTrack
+    case nextTrack
+    case toggleMute
+    /// Moves the playing element to this many seconds in.
+    case seek(TimeInterval)
+    /// Mutes (true) or unmutes every media element of the page and its
+    /// frames, now and as they play (the tab's mute).
+    case muteTab(Bool)
+    /// Floats the page's video in Picture in Picture, or brings it back
+    /// into the tab when one floats.
+    case pictureInPicture
+}

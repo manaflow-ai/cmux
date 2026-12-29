@@ -66,7 +66,7 @@ name="chatmove"
 cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${mnt:-}" ]] && measure_detach_dmg "$mnt"
   [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
   rm -rf "$work"
 }
@@ -82,7 +82,7 @@ fi
 mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
-hdiutil detach "$mnt" >/dev/null; mnt=""
+measure_detach_dmg "$mnt"; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux chat move" --neutral-shell \
   --bundle-env "CMUX_NEXT_STATE_ROOT=$CMUX_NEXT_STATE_ROOT" >&2 || exit 3
 app="$("$side" path "$name")"

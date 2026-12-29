@@ -596,7 +596,7 @@ export class SubagentFold {
       // "Subagent" (subsessions.ts `subagentDisplayName`).
       name: promptTitle(run.prompt) ?? description ?? label ?? run.session ?? "",
       ...(description && { task: description }),
-      ...((label || model) && { kind: [label, model].filter(Boolean).join(" · ") }),
+      ...((label || model) && { kind: label && model ? `${label} · ${model}` : (label || model)! }),
       state: "running",
       startedAt: event.at,
       command,
@@ -973,7 +973,9 @@ export class SubagentFold {
 
   /// Every subagent seen, nested ones included.
   all(): Subagent[] {
-    return [...this.agents.values()];
+    const out: Subagent[] = [];
+    for (const agent of this.agents.values()) out.push(agent);
+    return out;
   }
 
   /// Subagent ids `event` names, for a rebuild's cut (direct.ts `rebuild`): `_meta.acpmux` tag and
@@ -1025,15 +1027,23 @@ export class SubagentFold {
     // Same record while every view is the same array, so an unchanged snapshot compares equal by
     // identity (HOT PATH AUDIT area F, row W1).
     const kept = this.publishedViews;
-    if (kept) {
-      const ids = Object.keys(views);
-      if (ids.length === Object.keys(kept).length && ids.every((id) => kept[id] === views[id])) return kept;
+    if (kept && this.publishedViewsCount === this.own.size) {
+      let same = true;
+      for (const id in views) {
+        if (Object.hasOwn(views, id) && kept[id] !== views[id]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return kept;
     }
     this.publishedViews = views;
+    this.publishedViewsCount = this.own.size;
     return views;
   }
 
   private publishedViews: Record<string, AcpmuxRow[]> | undefined;
+  private publishedViewsCount = 0;
 
   private record(id: string, entry: ChildEntry): void {
     const entries = this.own.get(id) ?? [];

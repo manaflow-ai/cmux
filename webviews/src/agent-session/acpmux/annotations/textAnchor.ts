@@ -31,9 +31,11 @@ export function annotatableRow(node: Node | null): HTMLElement | null {
   return elementOf(node)?.closest<HTMLElement>(ANNOTATABLE_ROW) ?? null;
 }
 
+const FOLD_SUFFIX_RE = /:fold$/;
+
 /** A row's id as an annotation keeps it: a "Worked for" fold's copy of the row is the same row. */
 export function rowIdOf(row: HTMLElement): string {
-  return (row.dataset.rowId ?? "").replace(/:fold$/, "");
+  return (row.dataset.rowId ?? "").replace(FOLD_SUFFIX_RE, "");
 }
 
 /** The range of a reply row's text from `start` to `end`, or undefined when its text is shorter. */
@@ -70,38 +72,43 @@ function textSliceInRange(node: Text, range: Range): { start: number; end: numbe
  *  single reply row that owns all non-whitespace selected text, clamping the range to it. */
 function singleReplySelection(doc: Document, range: Range): { row: HTMLElement; range: Range } | undefined {
   const ancestor = range.commonAncestorContainer;
-  const textNodes: Text[] = [];
+  let targetRow: HTMLElement | null = null;
+  let firstNode: Text | undefined;
+  let firstOffset = 0;
+  let lastNode: Text | undefined;
+  let lastOffset = 0;
+  const visit = (node: Text): boolean => {
+    const slice = textSliceInRange(node, range);
+    if (!slice) return true;
+    if (!node.data.slice(slice.start, slice.end).trim()) return true;
+    const parent = node.parentElement;
+    if (parent?.closest(EXCLUDED)) return false;
+    const row = annotatableRow(node);
+    if (!row) return Boolean(parent?.closest(SKIPPED));
+    const skipped = parent && parent !== row ? parent.closest(SKIPPED) : null;
+    if (skipped && row.contains(skipped)) return true;
+    if (targetRow && targetRow !== row) return false;
+    targetRow = row;
+    if (firstNode === undefined) {
+      firstNode = node;
+      firstOffset = slice.start;
+    }
+    lastNode = node;
+    lastOffset = slice.end;
+    return true;
+  };
   if (ancestor.nodeType === 3) {
-    textNodes.push(ancestor as Text);
+    if (!visit(ancestor as Text)) return undefined;
   } else {
     const walker = doc.createTreeWalker(ancestor, 4 /* NodeFilter.SHOW_TEXT */);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) textNodes.push(node as Text);
-  }
-  let targetRow: HTMLElement | null = null;
-  let first: { node: Text; offset: number } | undefined;
-  let last: { node: Text; offset: number } | undefined;
-  for (const node of textNodes) {
-    const slice = textSliceInRange(node, range);
-    if (!slice) continue;
-    if (!node.data.slice(slice.start, slice.end).trim()) continue;
-    const parent = node.parentElement;
-    if (parent?.closest(EXCLUDED)) return undefined;
-    const row = annotatableRow(node);
-    if (!row) {
-      if (parent?.closest(SKIPPED)) continue;
-      return undefined;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!visit(node as Text)) return undefined;
     }
-    const skipped = parent && parent !== row ? parent.closest(SKIPPED) : null;
-    if (skipped && row.contains(skipped)) continue;
-    if (targetRow && targetRow !== row) return undefined;
-    targetRow = row;
-    first ??= { node, offset: slice.start };
-    last = { node, offset: slice.end };
   }
-  if (!targetRow || !first || !last) return undefined;
+  if (!targetRow || !firstNode || !lastNode) return undefined;
   const clamped = doc.createRange();
-  clamped.setStart(first.node, first.offset);
-  clamped.setEnd(last.node, last.offset);
+  clamped.setStart(firstNode, firstOffset);
+  clamped.setEnd(lastNode, lastOffset);
   return { row: targetRow, range: clamped };
 }
 
@@ -109,8 +116,8 @@ function singleReplySelection(doc: Document, range: Range): { row: HTMLElement; 
 export function selectionCandidate(doc: Document): SelectionCandidate | undefined {
   const selection = doc.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
-  for (const node of [selection.anchorNode, selection.focusNode])
-    if (elementOf(node)?.closest(EXCLUDED)) return undefined;
+  if (elementOf(selection.anchorNode)?.closest(EXCLUDED) || elementOf(selection.focusNode)?.closest(EXCLUDED))
+    return undefined;
   const rawRange = selection.getRangeAt(0);
   const anchorRow = annotatableRow(selection.anchorNode);
   const focusRow = annotatableRow(selection.focusNode);

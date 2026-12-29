@@ -38,6 +38,7 @@ export type ImportCardList = {
 };
 
 const STATES = new Set(["ready", "running", "paused", "done", "failed", "info"]);
+const ACTION_RE = /^[a-z]{1,16}$/;
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.slice(0, 600) : "";
@@ -45,15 +46,16 @@ function text(value: unknown): string {
 
 function button(value: unknown): ImportCardButton | null {
   const raw = value as Partial<ImportCardButton> | null;
-  if (!raw || typeof raw !== "object" || typeof raw.action !== "string" || !/^[a-z]{1,16}$/.test(raw.action))
-    return null;
+  if (!raw || typeof raw !== "object" || typeof raw.action !== "string" || !ACTION_RE.test(raw.action)) return null;
   const title = text(raw.title);
   return title ? { action: raw.action, title } : null;
 }
 
 function card(value: unknown): ImportCardData | null {
   const raw = value as Record<string, unknown> | null;
-  if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !raw.id || !text(raw.title)) return null;
+  if (!raw || typeof raw !== "object" || typeof raw.id !== "string" || !raw.id) return null;
+  const title = text(raw.title);
+  if (!title) return null;
   const state =
     typeof raw.state === "string" && STATES.has(raw.state) ? (raw.state as ImportCardData["state"]) : "ready";
   const primary = button(raw.primary);
@@ -61,19 +63,29 @@ function card(value: unknown): ImportCardData | null {
     typeof raw.progress === "number" && Number.isFinite(raw.progress)
       ? Math.min(1, Math.max(0, raw.progress))
       : undefined;
+  const secondary: ImportCardButton[] = [];
+  if (Array.isArray(raw.secondary)) {
+    for (let i = 0; i < raw.secondary.length; i += 1) {
+      const parsed = button(raw.secondary[i]);
+      if (parsed !== null) secondary.push(parsed);
+    }
+  }
+  const reason = text(raw.reason);
+  const requestedBy = text(raw.requestedBy);
+  const status = text(raw.status);
   return {
     id: raw.id,
     kind: text(raw.kind),
-    title: text(raw.title),
+    title,
     facts: text(raw.facts),
     benefit: text(raw.benefit),
     state,
-    secondary: Array.isArray(raw.secondary) ? raw.secondary.map(button).filter((b) => b !== null) : [],
+    secondary,
     dismissed: raw.dismissed === true,
     ...(typeof raw.icon === "string" && raw.icon.startsWith("data:image/png;base64,") ? { icon: raw.icon } : {}),
-    ...(text(raw.reason) ? { reason: text(raw.reason) } : {}),
-    ...(text(raw.requestedBy) ? { requestedBy: text(raw.requestedBy) } : {}),
-    ...(text(raw.status) ? { status: text(raw.status) } : {}),
+    ...(reason ? { reason } : {}),
+    ...(requestedBy ? { requestedBy } : {}),
+    ...(status ? { status } : {}),
     ...(primary ? { primary } : {}),
     ...(progress !== undefined ? { progress } : {}),
   };
@@ -84,7 +96,11 @@ function card(value: unknown): ImportCardData | null {
 export function parseImportCards(value: unknown): ImportCardList | null {
   const raw = value as Record<string, unknown> | null;
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.cards)) return null;
-  const cards = raw.cards.map(card).filter((c) => c !== null);
+  const cards: ImportCardData[] = [];
+  for (let i = 0; i < raw.cards.length; i += 1) {
+    const parsed = card(raw.cards[i]);
+    if (parsed !== null) cards.push(parsed);
+  }
   const empty = text(raw.empty);
   if (cards.length === 0 && !empty) return null;
   return {

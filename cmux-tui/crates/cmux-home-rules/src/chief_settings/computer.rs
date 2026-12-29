@@ -197,7 +197,7 @@ pub fn poll(since_ms: Option<u64>, live: bool, watches_screen: bool) -> Poll {
     let since = since_ms.unwrap_or(STATUS_INTERVAL_MS);
     let reads_status = since >= STATUS_INTERVAL_MS;
     let wait_ms = if live && watches_screen { FRAME_INTERVAL_MS } else { STATUS_INTERVAL_MS };
-    let next_since_ms = if reads_status { 0 } else { since } + wait_ms;
+    let next_since_ms = if reads_status { 0 } else { since }.saturating_add(wait_ms);
     Poll { reads_status, wait_ms, next_since_ms }
 }
 

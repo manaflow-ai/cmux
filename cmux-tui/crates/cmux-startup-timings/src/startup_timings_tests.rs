@@ -100,3 +100,69 @@ fn the_file_keeps_only_the_latest_starts() {
     assert_eq!(pids.first(), Some(&3));
     assert_eq!(pids.last(), Some(&(KEPT_STARTS as u64 + 2)));
 }
+
+#[test]
+fn slowest_and_summary_preserve_stable_tie_order_for_small_and_large_k() {
+    let mut timings = StartupTimings::start();
+    let cases = [
+        ("s0", 10),
+        ("s1", 50),
+        ("s2", 50),
+        ("s3", 20),
+        ("s4", 50),
+        ("s5", 30),
+        ("s6", 20),
+        ("s7", 40),
+        ("s8", 40),
+        ("s9", 5),
+        ("s10", 50),
+        ("s11", 10),
+    ];
+    for (name, ms) in cases {
+        timings.record(name, Duration::from_millis(ms));
+    }
+    assert_eq!(timings.slowest(0), "");
+    assert_eq!(timings.slowest(3), "s1 50 ms, s2 50 ms, s4 50 ms");
+    assert_eq!(
+        timings.slowest(10),
+        "s1 50 ms, s2 50 ms, s4 50 ms, s10 50 ms, s7 40 ms, s8 40 ms, s5 30 ms, s3 20 ms, s6 20 ms, s0 10 ms"
+    );
+    let summary = timings.summary();
+    assert!(summary.ends_with("slowest: s1 50 ms, s2 50 ms, s4 50 ms"), "{summary}");
+}
+
+#[test]
+fn add_after_ready_handles_escaped_keys_duplicates_and_malformed_lines() {
+    let dir = std::env::temp_dir().join(format!(
+        "cmux-startup-edge-{}-{}",
+        std::process::id(),
+        unix_now_ms()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let content = concat!(
+        "not valid json\n",
+        r#"{"pid": 7.0, "at_ms": 100, "steps": []}"#,
+        "\n",
+        r#"{"pid": 7, "at_ms": 99, "pid": 8, "at_ms": 100, "steps": [{"step": "pid", "ms": 1.0}]}"#,
+        "\n",
+        r#"{"p\u0069d": 9, "at_ms": 200, "steps": []}"#,
+        "\n",
+    );
+    fs::write(dir.join(STARTUP_TIMINGS_FILE), content).unwrap();
+    let laps = serde_json::json!([{"step": "tail", "ms": 2.0}]);
+    // Float pid 7.0 is not u64, must not match.
+    assert!(!add_after_ready(&dir, 7, 100, &laps).unwrap());
+    // Duplicate pid/at_ms where last key wins (pid=8, at_ms=100) must match.
+    assert!(add_after_ready(&dir, 8, 100, &laps).unwrap());
+    // Escaped key "p\u0069d": 9 must fall back to serde_json and match.
+    assert!(add_after_ready(&dir, 9, 200, &laps).unwrap());
+    let out = fs::read_to_string(dir.join(STARTUP_TIMINGS_FILE)).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert_eq!(lines[0], "not valid json");
+    let v2: serde_json::Value = serde_json::from_str(lines[2]).unwrap();
+    assert_eq!(v2["after_ready"], laps);
+    let v3: serde_json::Value = serde_json::from_str(lines[3]).unwrap();
+    assert_eq!(v3["after_ready"], laps);
+}

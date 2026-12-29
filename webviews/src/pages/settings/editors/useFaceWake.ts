@@ -1,5 +1,6 @@
-import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { focusRoute } from "../../../ui/focusRoute";
+import { onPageVisibilityChange } from "../../../ui/visibleInterval";
 
 // Its own .ts file, not EditorFace.tsx's export: a component file that also exports a hook loses Fast
 // Refresh (scripts/check-refresh-exports.mjs).
@@ -23,6 +24,8 @@ export function useFaceWake(lazy: boolean, frame: RefObject<HTMLElement | null>)
   const [live, setLive] = useState(!lazy);
   const [handOff, setHandOff] = useState<"focus" | "open" | null>(null);
   const pressed = useRef(false);
+  const releasePressRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => releasePressRef.current?.(), []);
   useLayoutEffect(() => {
     if (!handOff || !live) return;
     setHandOff(null);
@@ -35,17 +38,31 @@ export function useFaceWake(lazy: boolean, frame: RefObject<HTMLElement | null>)
   const on: WakeHandlers = {
     onPointerEnter: wake,
     onPointerDown: () => {
+      releasePressRef.current?.();
       pressed.current = true;
+      let stopped = false;
+      let unsubscribe: () => void = () => {};
       // The press ends wherever the pointer is let go (or the press is taken away), in the row or not.
       const release = () => {
+        if (stopped) return;
+        stopped = true;
         pressed.current = false;
+        unsubscribe();
         window.removeEventListener("pointerup", release, true);
         window.removeEventListener("pointercancel", release, true);
+        if (releasePressRef.current === release) releasePressRef.current = null;
       };
+      releasePressRef.current = release;
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) release();
+      });
       window.addEventListener("pointerup", release, true);
       window.addEventListener("pointercancel", release, true);
     },
-    onPointerUp: () => void (pressed.current = false),
+    onPointerUp: () => {
+      releasePressRef.current?.();
+      pressed.current = false;
+    },
     onFocus: (event) => {
       if (pressed.current) return;
       if (event.target instanceof Element && event.target.closest("[data-face]")) setHandOff("focus");

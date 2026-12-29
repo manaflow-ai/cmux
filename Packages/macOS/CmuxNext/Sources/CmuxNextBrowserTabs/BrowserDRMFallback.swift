@@ -83,8 +83,19 @@ public nonisolated struct BrowserDRMFailureMove: Sendable, Equatable {
             return
         }
         swaps = !alreadyReopened && (mode == .off || !agentDriven || movesInPlace)
-        let web = ["http", "https"].contains(url?.scheme?.lowercased() ?? "")
+        let web = url?.scheme.map(Self.isWebScheme) ?? false
         learnedHost = mode.learns && media.isLicenceFailure && !offTheRecord && web ? url?.host()?.lowercased() : nil
+    }
+
+    private static func isWebScheme(_ scheme: String) -> Bool {
+        var copy = scheme
+        return copy.withUTF8 { buf in
+            let n = buf.count
+            guard n == 4 || n == 5 else { return false }
+            guard (buf[0] | 0x20) == 0x68, (buf[1] | 0x20) == 0x74,
+                  (buf[2] | 0x20) == 0x74, (buf[3] | 0x20) == 0x70 else { return false }
+            return n == 4 || (buf[4] | 0x20) == 0x73
+        }
     }
 }
 
@@ -95,11 +106,52 @@ public nonisolated struct BrowserEngineSwapCookies {
     public nonisolated init() {}
     /// The cookies of `cookies` that `host` is sent.
     public static func sent(to host: String, from cookies: [BrowserCookie]) -> [BrowserCookie] {
-        let host = host.lowercased()
-        return cookies.filter { cookie in
-            var domain = cookie.domain.lowercased()
-            if domain.hasPrefix(".") { domain.removeFirst() }
-            return !domain.isEmpty && (host == domain || host.hasSuffix("." + domain))
+        var hostCopy = host
+        let hostASCII = hostCopy.withUTF8 { buf in !buf.contains(where: { $0 >= 0x80 }) }
+        guard hostASCII else {
+            let lowered = host.lowercased()
+            return cookies.filter { cookie in
+                var domain = cookie.domain.lowercased()
+                if domain.hasPrefix(".") { domain.removeFirst() }
+                return !domain.isEmpty && (lowered == domain || lowered.hasSuffix("." + domain))
+            }
+        }
+        return hostCopy.withUTF8 { hbuf in
+            let hLen = hbuf.count
+            var result: [BrowserCookie] = []
+            for cookie in cookies {
+                var domCopy = cookie.domain
+                let matched: Bool? = domCopy.withUTF8 { dbuf -> Bool? in
+                    var dStart = 0
+                    let dEnd = dbuf.count
+                    if dEnd > 0 && dbuf[0] == 0x2E { dStart = 1 }
+                    let dLen = dEnd - dStart
+                    guard dLen > 0 else { return false }
+                    for i in dStart..<dEnd where dbuf[i] >= 0x80 { return nil }
+                    guard dLen <= hLen else { return false }
+                    let offset = hLen - dLen
+                    if offset > 0 && hbuf[offset - 1] != 0x2E { return false }
+                    for i in 0..<dLen {
+                        let hb = hbuf[offset + i]
+                        let db = dbuf[dStart + i]
+                        let hl = (hb >= 0x41 && hb <= 0x5A) ? (hb | 0x20) : hb
+                        let dl = (db >= 0x41 && db <= 0x5A) ? (db | 0x20) : db
+                        if hl != dl { return false }
+                    }
+                    return true
+                }
+                if let matched {
+                    if matched { result.append(cookie) }
+                } else {
+                    let lowered = host.lowercased()
+                    var domain = cookie.domain.lowercased()
+                    if domain.hasPrefix(".") { domain.removeFirst() }
+                    if !domain.isEmpty && (lowered == domain || lowered.hasSuffix("." + domain)) {
+                        result.append(cookie)
+                    }
+                }
+            }
+            return result
         }
     }
 }

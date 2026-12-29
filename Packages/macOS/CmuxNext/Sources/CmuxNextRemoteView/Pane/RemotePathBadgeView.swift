@@ -3,9 +3,35 @@ import CmuxNextDesign
 
 /// "● direct · 4 ms": the path and its live RTT, in a capsule.
 final class RemotePathBadgeView: NSView {
+    private struct ColorKey: Equatable {
+        let r: CGFloat
+        let g: CGFloat
+        let b: CGFloat
+        let a: CGFloat
+
+        init(_ color: NSColor) {
+            let srgb = color.usingColorSpace(.sRGB) ?? color
+            r = srgb.redComponent
+            g = srgb.greenComponent
+            b = srgb.blueComponent
+            a = srgb.alphaComponent
+        }
+    }
+
+    private struct UpdateKey: Equatable {
+        let text: String
+        let textColor: ColorKey
+        let backgroundColor: ColorKey
+        let dotColor: ColorKey
+    }
+
     private let dot = CALayer()
     private let label = RemoteChrome.label("", size: 11.5, weight: .medium, mono: true)
     static let height: CGFloat = 22
+    private var appliedUpdateKey: UpdateKey?
+    private var appliedDotFrame: CGRect?
+    var updateApplyCount = 0
+    var dotLayoutCount = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -44,19 +70,37 @@ final class RemotePathBadgeView: NSView {
         } else {
             text = RemoteViewStrings.statusConnecting
         }
-        label.stringValue = text
+        let dotColor = ended ? colors.textTertiary : colors.dot(for: status?.path)
+        let key = UpdateKey(
+            text: text,
+            textColor: ColorKey(colors.textSecondary),
+            backgroundColor: ColorKey(colors.hoverFill),
+            dotColor: ColorKey(dotColor)
+        )
+        guard appliedUpdateKey != key else { return }
+        let textChanged = appliedUpdateKey?.text != text
+        appliedUpdateKey = key
+        updateApplyCount += 1
+
+        if label.stringValue != text { label.stringValue = text }
         label.textColor = colors.textSecondary
         layer?.backgroundColor = colors.hoverFill.cgColor
-        dot.backgroundColor = (ended ? colors.textTertiary : colors.dot(for: status?.path)).cgColor
-        setAccessibilityLabel(text)
-        needsLayout = true
+        dot.backgroundColor = dotColor.cgColor
+        if textChanged {
+            setAccessibilityLabel(text)
+            needsLayout = true
+        }
     }
 
     override func layout() {
         super.layout()
+        let nextFrame = CGRect(x: 8, y: (bounds.height - 7) / 2, width: 7, height: 7)
+        guard appliedDotFrame != nextFrame else { return }
+        appliedDotFrame = nextFrame
+        dotLayoutCount += 1
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        dot.frame = CGRect(x: 8, y: (bounds.height - 7) / 2, width: 7, height: 7)
+        dot.frame = nextFrame
         CATransaction.commit()
     }
 }

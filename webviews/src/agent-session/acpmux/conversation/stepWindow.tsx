@@ -1,6 +1,7 @@
 // Steps of an opened run that are mounted (ToolGroupRow.tsx StepList, ToolRunSteps.tsx, McpCallRows.tsx McpGroupRow): those in view plus a view's height over and under. The rest are one box of their heights each side (measured once drawn, else the usual height), so the list keeps its full height and scrolls land correctly. The view is the run's scroll box (RunScroll.tsx, 224px) once it scrolls, else the transcript's. Cost per scroll is constant at any length: heights sit in a Fenwick tree (O(log N)), only mounted steps are measured via one size observer, and a scroll that keeps the same range draws nothing.
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { AcpmuxActivity } from "../model";
 import { FindReveal, revealsItem } from "./chatFind";
 import { markHeightFold } from "./fold";
@@ -135,15 +136,16 @@ function scheduleStepScroll(win: Window | null | undefined, entry: ScrollBatchEn
   });
 }
 
-function cancelStepScroll(win: Window | null | undefined, entry: ScrollBatchEntry): void {
-  if (!win) return;
+function cancelStepScroll(win: Window | null | undefined, entry: ScrollBatchEntry): boolean {
+  if (!win) return false;
   const batch = scrollBatches.get(win);
-  if (!batch) return;
-  batch.pending.delete(entry);
+  if (!batch) return false;
+  const removed = batch.pending.delete(entry);
   if (batch.pending.size === 0 && batch.frame !== undefined) {
     win.cancelAnimationFrame?.(batch.frame);
     batch.frame = undefined;
   }
+  return removed;
 }
 
 /// What clips the list, plus the view's top (in list px) and height: the run's box while it scrolls, else the transcript's scroller, never more than the window shows. No layout (test DOM): the box's offset over its cap.
@@ -478,17 +480,39 @@ export function useStepWindow({
         setView(next);
       },
     };
-    const scrolled = () => scheduleStepScroll(view, batchEntry);
+    const doc = node.ownerDocument;
+    let pendingHidden = isPageHidden(doc);
+    const scrolled = () => {
+      if (isPageHidden(doc)) {
+        pendingHidden = true;
+        return;
+      }
+      scheduleStepScroll(view, batchEntry);
+    };
     box?.addEventListener("scroll", scrolled, { passive: true });
     scroller?.addEventListener("scroll", scrolled, { passive: true });
     view?.addEventListener("scroll", scrolled, { passive: true });
     const Observer = view?.ResizeObserver;
     const sizes = Observer
       ? new Observer(() => {
+          if (isPageHidden(doc)) {
+            pendingHidden = true;
+            return;
+          }
           measure.current(false, true);
           follow.current(true);
         })
       : undefined;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) {
+        if (cancelStepScroll(view, batchEntry)) pendingHidden = true;
+        return;
+      }
+      if (!pendingHidden) return;
+      pendingHidden = false;
+      measure.current(false, true);
+      follow.current(true);
+    }, doc);
     sizes?.observe(node);
     if (box) sizes?.observe(box);
     /// The list's child holding `target`, if any.
@@ -501,7 +525,6 @@ export function useStepWindow({
     const focusout = (event: FocusEvent) => {
       if (!node.contains(event.relatedTarget as Node | null)) setFocused(undefined);
     };
-    const doc = node.ownerDocument;
     // One listener: the steps a selection spans, each end as its step, a box's first or last step, or the list's edge when outside it.
     const selection = () => {
       const now = doc.getSelection();
@@ -529,6 +552,7 @@ export function useStepWindow({
     node.addEventListener("focusout", focusout);
     doc.addEventListener("selectionchange", selection);
     return () => {
+      stopVisibility();
       cancelStepScroll(view, batchEntry);
       ancestorsRef.current = undefined;
       box?.removeEventListener("scroll", scrolled);

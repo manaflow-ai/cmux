@@ -6,12 +6,19 @@ import CmuxNextDesign
 /// click selects it (a deeper tint) and Backspace then removes it, as in
 /// Messages; VoiceOver reads it as a "Remove <name>" button.
 final class HomeRecipientChip: NSView {
+    struct MetricsKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+
     static let height: CGFloat = 22
     var onRemove: () -> Void = {}
     var onSelect: () -> Void = {}
     var isSelected = false { didSet { if isSelected != oldValue { applyColors() } } }
     let token: HomeRecipientToken
     let label = ThemedLabel(labelWithString: "")
+    private(set) var cachedIntrinsicSize: (key: MetricsKey, size: NSSize)?
 
     init(token: HomeRecipientToken) {
         self.token = token
@@ -35,16 +42,31 @@ final class HomeRecipientChip: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    private func currentIntrinsicSize() -> NSSize {
+        let key = MetricsKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        if let cached = cachedIntrinsicSize, cached.key == key { return cached.size }
+        let size = label.intrinsicContentSize
+        cachedIntrinsicSize = (key, size)
+        return size
+    }
+
     /// The pill's width for its text.
-    var preferredWidth: CGFloat { ceil(label.intrinsicContentSize.width) + 20 }
+    var preferredWidth: CGFloat { ceil(currentIntrinsicSize().width) + 20 }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cachedIntrinsicSize = nil
+        needsLayout = true
+    }
 
     override func layout() {
         super.layout()
-        let size = label.intrinsicContentSize
+        let size = currentIntrinsicSize()
         // The text box sits 10 pt in from each side; the frame adds the label's padding around it
         // (a frame the size of the text alone truncated every name).
-        label.frame = label.frame(forAlignmentRect: NSRect(x: 10, y: (bounds.height - size.height) / 2,
-                                                           width: max(0, bounds.width - 20), height: size.height))
+        let nextFrame = label.frame(forAlignmentRect: NSRect(x: 10, y: (bounds.height - size.height) / 2,
+                                                             width: max(0, bounds.width - 20), height: size.height))
+        if label.frame != nextFrame { label.frame = nextFrame }
     }
 
     override func mouseDown(with event: NSEvent) { onSelect() }
@@ -56,7 +78,8 @@ final class HomeRecipientChip: NSView {
 
     func applyColors() {
         let valid = token.isValid, alpha: CGFloat = isSelected ? 0.36 : 0.16
-        layer?.backgroundColor = performWithTheme { (valid ? Palette.accent : Palette.danger).withAlphaComponent(alpha).cgColor }
+        let nextBg = performWithTheme { (valid ? Palette.accent : Palette.danger).withAlphaComponent(alpha).cgColor }
+        if layer?.backgroundColor != nextBg { layer?.backgroundColor = nextBg }
     }
 
     override func viewDidChangeEffectiveAppearance() {

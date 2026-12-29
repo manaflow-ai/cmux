@@ -206,7 +206,7 @@ impl HistoryLog {
             self.lines = None;
             return;
         }
-        let count = count + 1;
+        let count = count.saturating_add(1);
         self.lines = Some(count);
         if count >= HISTORY_CAPACITY * 2 {
             self.rewrite();

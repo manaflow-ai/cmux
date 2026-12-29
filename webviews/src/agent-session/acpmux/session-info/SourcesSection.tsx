@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { useT } from "../i18n";
 import { useSessionScopedState } from "../useSessionScopedState";
 
@@ -85,6 +86,59 @@ export function SourcesSection({
   );
 }
 
+const FAILURE_CLEAR_MS = 4_000;
+
+function useAutoClearFailure(failure: string | undefined, setFailure: (value: string | undefined) => void) {
+  useEffect(() => {
+    if (!failure) return;
+    const start = Date.now();
+    // timeout: clear transient source action failure after 4s (hibernates while hidden)
+    const dueAt = start + FAILURE_CLEAR_MS;
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe = () => {};
+    const finish = () => {
+      if (done) return;
+      done = true;
+      timer = undefined;
+      unsubscribe();
+      setFailure(undefined);
+    };
+    const arm = (now = Date.now()) => {
+      if (done || timer !== undefined || isPageHidden()) return;
+      const remaining = Math.max(0, dueAt - now);
+      if (remaining === 0) {
+        finish();
+        return;
+      }
+      // timeout: clear transient source action failure (hibernates while hidden)
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (done || isPageHidden()) return;
+        finish();
+      }, remaining);
+    };
+    arm(start);
+    if (!done) {
+      unsubscribe = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          if (timer !== undefined) {
+            clearTimeout(timer);
+            timer = undefined;
+          }
+          return;
+        }
+        arm();
+      });
+    }
+    return () => {
+      done = true;
+      unsubscribe();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [failure, setFailure]);
+}
+
 function runAsyncAction<T>(action: () => Promise<T> | T): Promise<T> {
   try {
     return Promise.resolve(action());
@@ -118,11 +172,7 @@ function FolderRow({
     pending.current = false;
     setFailure(undefined);
   }, [folder]);
-  useEffect(() => {
-    if (!failure) return;
-    const timer = setTimeout(() => setFailure(undefined), 4_000);
-    return () => clearTimeout(timer);
-  }, [failure, setFailure]);
+  useAutoClearFailure(failure, setFailure);
   const name = extraFolderName(folder);
   return (
     // tooltip-allow: the row shows the folder's name; the tooltip is its full path
@@ -194,11 +244,7 @@ function SourceRow({
     generation.current += 1;
     pending.current = false;
   }, [sourceScopeKey]);
-  useEffect(() => {
-    if (!failure) return;
-    const timer = setTimeout(() => setFailure(undefined), 4_000);
-    return () => clearTimeout(timer);
-  }, [failure, setFailure]);
+  useAutoClearFailure(failure, setFailure);
   const icon = {
     file: "file.text",
     mcp: "extension",

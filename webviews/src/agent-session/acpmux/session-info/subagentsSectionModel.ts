@@ -1,9 +1,9 @@
 import { type Translate } from "../i18n";
 import type { StartedSession } from "../started/startedSessions";
 import type { Subagent } from "../subagents/subagentFold";
-import { subagentStatus, type SubagentStatus } from "../summary/subagentStatusListModel";
+import { subagentStatus } from "../summary/subagentStatusListModel";
 import { sessionStatus } from "./childSessionRowsModel";
-import { countParts, countText, live, type CountPart } from "../summary/countParts";
+import { countText, live, type CountPart } from "../summary/countParts";
 
 /// Running lines shown before "Show more", as Claude Code desktop's panel caps its list.
 export const SUBAGENTS_SHOWN = 5;
@@ -35,22 +35,75 @@ export function subagentCountParts(
 ): CountPart[] {
   // A chat acpmux holds for a free slot (`waitsForSlot`) is queued, as the running limit's line
   // says, never done or idle by its state.
-  const queued = sessions.filter((child) => child.waitsForSlot).length;
-  const count = (status: SubagentStatus) =>
-    agents.filter((agent) => subagentStatus(agent, waiting, now) === status).length +
-    sessions.filter((child) => !child.waitsForSlot && sessionStatus(child) === status).length;
+  let waitingCount = 0;
+  let failedCount = 0;
+  let runningCount = 0;
+  let queuedCount = 0;
+  let idleCount = 0;
+  let stoppedCount = 0;
+  let doneCount = 0;
+  for (let i = 0; i < agents.length; i += 1) {
+    switch (subagentStatus(agents[i]!, waiting, now)) {
+      case "waiting":
+        waitingCount += 1;
+        break;
+      case "failed":
+        failedCount += 1;
+        break;
+      case "running":
+        runningCount += 1;
+        break;
+      case "idle":
+        idleCount += 1;
+        break;
+      case "stopped":
+        stoppedCount += 1;
+        break;
+      case "done":
+        doneCount += 1;
+        break;
+    }
+  }
+  for (let i = 0; i < sessions.length; i += 1) {
+    const child = sessions[i]!;
+    if (child.waitsForSlot) {
+      queuedCount += 1;
+      continue;
+    }
+    switch (sessionStatus(child)) {
+      case "waiting":
+        waitingCount += 1;
+        break;
+      case "failed":
+        failedCount += 1;
+        break;
+      case "running":
+        runningCount += 1;
+        break;
+      case "idle":
+        idleCount += 1;
+        break;
+      case "stopped":
+        stoppedCount += 1;
+        break;
+      case "done":
+        doneCount += 1;
+        break;
+    }
+  }
+  const counts: SubagentCountTally = {
+    waiting: waitingCount,
+    failed: failedCount,
+    running: runningCount,
+    queued: queuedCount,
+    idle: idleCount,
+    stopped: stoppedCount,
+    done: doneCount,
+  };
   return orderedCountParts(
-    {
-      waiting: count("waiting"),
-      failed: count("failed"),
-      running: count("running"),
-      queued,
-      idle: count("idle"),
-      stopped: count("stopped"),
-      done: count("done"),
-    },
+    counts,
     t,
-    { words: { queued: (n) => t("sessionInfo.subagents.limit.queued", { n }) } },
+    queuedCount > 0 ? { words: { queued: (n) => t("sessionInfo.subagents.limit.queued", { n }) } } : undefined,
   );
 }
 
@@ -81,26 +134,61 @@ type CountOptions = {
 
 /// Each count that is not zero, in SUBAGENT_COUNT_ORDER. The running ones are their mark and number
 /// with no word (LiveCount.tsx), unless the surface words them: "1 waiting", "1 failed", (mark) 4.
-export function orderedCountParts(
-  counts: SubagentCountTally,
-  t: Translate,
-  { words = {}, after = {} }: CountOptions = {},
-): CountPart[] {
-  const parts: (CountPart | false | undefined)[] = [];
-  for (const kind of SUBAGENT_COUNT_ORDER) {
+export function orderedCountParts(counts: SubagentCountTally, t: Translate, options?: CountOptions): CountPart[] {
+  const words = options?.words;
+  const after = options?.after;
+  const out: CountPart[] = [];
+  for (let i = 0; i < SUBAGENT_COUNT_ORDER.length; i += 1) {
+    const kind = SUBAGENT_COUNT_ORDER[i]!;
     const n = counts[kind] ?? 0;
     if (n > 0) {
-      const word = words[kind];
-      if (word) parts.push(word(n));
-      else if (kind === "running") parts.push(live(n, COUNT_WORD.running(t, n)));
-      else parts.push(COUNT_WORD[kind](t, n));
+      const word = words?.[kind];
+      if (word) {
+        const rendered = word(n);
+        if (rendered !== false && rendered !== undefined) out.push(rendered);
+      } else if (kind === "running") {
+        const livePart = live(n, COUNT_WORD.running(t, n));
+        if (livePart !== false) out.push(livePart);
+      } else {
+        out.push(COUNT_WORD[kind](t, n));
+      }
     }
-    parts.push(...(after[kind] ?? []));
+    const extra = after?.[kind];
+    if (extra) {
+      for (let j = 0; j < extra.length; j += 1) {
+        const item = extra[j];
+        if (item !== false && item !== undefined) out.push(item);
+      }
+    }
   }
-  return countParts(...parts);
+  return out;
 }
 
 /// The same parts as words, for a surface that draws only text (the native Session Info, a row's
 /// status line): the running ones keep their word there ("4 running").
-export const orderedCountWords = (counts: SubagentCountTally, t: Translate, options?: CountOptions): string[] =>
-  orderedCountParts(counts, t, options).map((part) => (typeof part === "string" ? part : part.label));
+export function orderedCountWords(counts: SubagentCountTally, t: Translate, options?: CountOptions): string[] {
+  const words = options?.words;
+  const after = options?.after;
+  const out: string[] = [];
+  for (let i = 0; i < SUBAGENT_COUNT_ORDER.length; i += 1) {
+    const kind = SUBAGENT_COUNT_ORDER[i]!;
+    const n = counts[kind] ?? 0;
+    if (n > 0) {
+      const word = words?.[kind];
+      if (word) {
+        const rendered = word(n);
+        if (rendered !== false && rendered !== undefined) out.push(rendered);
+      } else {
+        out.push(COUNT_WORD[kind](t, n));
+      }
+    }
+    const extra = after?.[kind];
+    if (extra) {
+      for (let j = 0; j < extra.length; j += 1) {
+        const item = extra[j];
+        if (item !== false && item !== undefined) out.push(item);
+      }
+    }
+  }
+  return out;
+}

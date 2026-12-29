@@ -3,6 +3,7 @@ import "./chief-web.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAutoRetry } from "../agent-session/acpmux/autoRetry";
 import { useQuietConnect, useLasting } from "../ui/lasting";
+import { isPageHidden, onPageVisibilityChange } from "../ui/visibleInterval";
 import { Spinner } from "../agent-session/acpmux/conversation/icons";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { useT } from "../agent-session/acpmux/i18n";
@@ -122,9 +123,16 @@ export function ChiefWeb({
   // this page to the visual viewport; no scrolling, focus stealing, or animation loop.
   useLayoutEffect(() => {
     const viewport = window.visualViewport;
+    const doc = frame.current?.ownerDocument ?? document;
     let lastHeight = "";
     let lastTop = "";
+    let pending = false;
     const resize = () => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return;
+      }
+      pending = false;
       const node = frame.current;
       if (!node) return;
       const height = `${viewport?.height ?? window.innerHeight}px`;
@@ -139,10 +147,14 @@ export function ChiefWeb({
       }
     };
     resize();
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) resize();
+    }, doc);
     viewport?.addEventListener("resize", resize, { passive: true });
     viewport?.addEventListener("scroll", resize, { passive: true });
     window.addEventListener("resize", resize, { passive: true });
     return () => {
+      stopVisibility();
       viewport?.removeEventListener("resize", resize);
       viewport?.removeEventListener("scroll", resize);
       window.removeEventListener("resize", resize);

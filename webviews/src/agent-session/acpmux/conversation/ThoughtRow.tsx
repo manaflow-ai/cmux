@@ -1,5 +1,6 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import type { AcpmuxActivity } from "../model";
 import { useT } from "../i18n";
 import { useFindReveal } from "./chatFind";
@@ -170,6 +171,10 @@ type SharedThoughtObserver = {
   ctor: typeof ResizeObserver;
   observer: ResizeObserver;
   byTarget: Map<Element, ThoughtWatchEntry>;
+  pendingHidden: Set<ThoughtWatchEntry>;
+  pendingResetCap: Set<ThoughtWatchEntry>;
+  ensureVisibility: () => void;
+  releaseVisibilityIfEmpty: () => void;
 };
 
 const sharedThoughtObservers = new WeakMap<Window, SharedThoughtObserver>();
@@ -178,34 +183,15 @@ function getSharedThoughtObserver(view: Window, Observer: typeof ResizeObserver)
   let shared = sharedThoughtObservers.get(view);
   if (shared && shared.ctor === Observer) return shared;
   const byTarget = new Map<Element, ThoughtWatchEntry>();
-  const observer = new Observer((entries) => {
-    const affected = new Set<ThoughtWatchEntry>();
-    const rowWidths = new Map<ThoughtWatchEntry, number>();
-    if (!entries || entries.length === 0) {
-      for (const watch of byTarget.values()) {
-        if (watch.node.isConnected) affected.add(watch);
-      }
-    } else {
-      for (let i = 0; i < entries.length; i += 1) {
-        const roEntry = entries[i]!;
-        const watch = byTarget.get(roEntry.target);
-        if (!watch || !watch.node.isConnected) continue;
-        if (roEntry.target === watch.row) {
-          const w = roEntry.contentBoxSize?.[0]?.inlineSize ?? roEntry.contentRect?.width;
-          if (w === undefined) {
-            affected.add(watch);
-            continue;
-          }
-          if (watch.lastRowWidth !== undefined && Math.abs(w - watch.lastRowWidth) <= 0.5) continue;
-          rowWidths.set(watch, w);
-          affected.add(watch);
-        } else {
-          // Ignore self-triggered resizes caused solely by tightening `maxWidth` on the span itself.
-          if (watch.appliedMaxWidth !== "" && watch.wasCut !== undefined) continue;
-          affected.add(watch);
-        }
-      }
-    }
+  const pendingHidden = new Set<ThoughtWatchEntry>();
+  const pendingResetCap = new Set<ThoughtWatchEntry>();
+  let stopVisibility: (() => void) | null = null;
+
+  const measureBatch = (
+    affected: Set<ThoughtWatchEntry>,
+    rowWidths: Map<ThoughtWatchEntry, number>,
+    resetCaps?: Set<ThoughtWatchEntry>,
+  ) => {
     if (affected.size === 0) return;
 
     // Sub-phase 1: clear stale maxWidth only for rows whose container width changed, all before reads.
@@ -213,6 +199,12 @@ function getSharedThoughtObserver(view: Window, Observer: typeof ResizeObserver)
       const nextRowWidth = rowWidths.get(watch);
       if (nextRowWidth !== undefined) {
         watch.lastRowWidth = nextRowWidth;
+        if (watch.appliedMaxWidth !== "") {
+          watch.node.style.maxWidth = "";
+          watch.appliedMaxWidth = "";
+        }
+      } else if (resetCaps?.has(watch)) {
+        watch.lastRowWidth = undefined;
         if (watch.appliedMaxWidth !== "") {
           watch.node.style.maxWidth = "";
           watch.appliedMaxWidth = "";
@@ -253,8 +245,79 @@ function getSharedThoughtObserver(view: Window, Observer: typeof ResizeObserver)
         for (let i = 0; i < flips.length; i += 1) flips[i]!();
       });
     }
+  };
+
+  const ensureVisibility = () => {
+    if (stopVisibility) return;
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden || pendingHidden.size === 0) return;
+      const affected = new Set<ThoughtWatchEntry>();
+      for (const watch of pendingHidden) {
+        if (watch.node.isConnected) affected.add(watch);
+      }
+      const resets = new Set(pendingResetCap);
+      pendingHidden.clear();
+      pendingResetCap.clear();
+      measureBatch(affected, new Map(), resets);
+    }, view.document);
+  };
+
+  const releaseVisibilityIfEmpty = () => {
+    if (byTarget.size === 0 && stopVisibility) {
+      stopVisibility();
+      stopVisibility = null;
+      pendingHidden.clear();
+      pendingResetCap.clear();
+    }
+  };
+
+  const observer = new Observer((entries) => {
+    const affected = new Set<ThoughtWatchEntry>();
+    const rowWidths = new Map<ThoughtWatchEntry, number>();
+    if (!entries || entries.length === 0) {
+      for (const watch of byTarget.values()) {
+        if (watch.node.isConnected) affected.add(watch);
+      }
+    } else {
+      for (let i = 0; i < entries.length; i += 1) {
+        const roEntry = entries[i]!;
+        const watch = byTarget.get(roEntry.target);
+        if (!watch || !watch.node.isConnected) continue;
+        if (roEntry.target === watch.row) {
+          const w = roEntry.contentBoxSize?.[0]?.inlineSize ?? roEntry.contentRect?.width;
+          if (w === undefined) {
+            affected.add(watch);
+            continue;
+          }
+          if (watch.lastRowWidth !== undefined && Math.abs(w - watch.lastRowWidth) <= 0.5) continue;
+          rowWidths.set(watch, w);
+          affected.add(watch);
+        } else {
+          // Ignore self-triggered resizes caused solely by tightening `maxWidth` on the span itself.
+          if (watch.appliedMaxWidth !== "" && watch.wasCut !== undefined) continue;
+          affected.add(watch);
+        }
+      }
+    }
+    if (affected.size === 0) return;
+    if (isPageHidden(view.document)) {
+      for (const watch of affected) {
+        pendingHidden.add(watch);
+        if (rowWidths.has(watch)) pendingResetCap.add(watch);
+      }
+      return;
+    }
+    measureBatch(affected, rowWidths);
   });
-  shared = { ctor: Observer, observer, byTarget };
+  shared = {
+    ctor: Observer,
+    observer,
+    byTarget,
+    pendingHidden,
+    pendingResetCap,
+    ensureVisibility,
+    releaseVisibilityIfEmpty,
+  };
   sharedThoughtObservers.set(view, shared);
   return shared;
 }
@@ -266,6 +329,7 @@ function watchFoldedThoughtLine(
   setCut: ((value: boolean) => void) | undefined,
 ): () => void {
   const shared = getSharedThoughtObserver(view, Observer);
+  shared.ensureVisibility();
   const row = node.parentElement;
   // Reset any stale inline cap when text changes before the next layout pass observes it.
   if (node.style.maxWidth !== "") node.style.maxWidth = "";
@@ -284,12 +348,15 @@ function watchFoldedThoughtLine(
     shared.observer.observe(row);
   }
   return () => {
+    shared.pendingHidden.delete(entry);
+    shared.pendingResetCap.delete(entry);
     shared.observer.unobserve(node);
     shared.byTarget.delete(node);
     if (row) {
       shared.observer.unobserve(row);
       if (shared.byTarget.get(row) === entry) shared.byTarget.delete(row);
     }
+    shared.releaseVisibilityIfEmpty();
   };
 }
 

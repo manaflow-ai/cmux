@@ -45,9 +45,14 @@ const loaders: Record<string, () => Promise<{ default: unknown }>> = {
 };
 
 /// Languages by Shiki id and alias (shikiLanguages.ts). Pierre renders any other as plain text.
-export const bundledLanguages = Object.fromEntries(
-  Object.entries(HIGHLIGHTED_LANGUAGES).flatMap(([id, aliases]) => [id, ...aliases].map((name) => [name, loaders[id]])),
-);
+export const bundledLanguages: Record<string, (() => Promise<{ default: unknown }>) | undefined> = {};
+for (const id in HIGHLIGHTED_LANGUAGES) {
+  if (!Object.prototype.hasOwnProperty.call(HIGHLIGHTED_LANGUAGES, id)) continue;
+  const loader = loaders[id];
+  bundledLanguages[id] = loader;
+  const aliases = HIGHLIGHTED_LANGUAGES[id as keyof typeof HIGHLIGHTED_LANGUAGES];
+  for (let i = 0; i < aliases.length; i += 1) bundledLanguages[aliases[i]!] = loader;
+}
 
 /// No bundled themes: the pane registers its own (diffTheme.ts).
 export const bundledThemes: Record<string, () => Promise<{ default: unknown }>> = {};
