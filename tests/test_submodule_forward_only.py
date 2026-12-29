@@ -462,6 +462,19 @@ class SlowTransportTests(unittest.TestCase):
         self.assertEqual(code, 0, err.getvalue())
         self.assertIn("timed out after 2 s", err.getvalue())
 
+    def test_gitlinks_batches_ls_tree_and_matches_gitlink(self) -> None:
+        git("-c", "protocol.file.allow=always", "submodule", "add", str(self.subrepo), "deps/second", cwd=self.superrepo)
+        git("commit", "-qm", "add second submodule", cwd=self.superrepo)
+        here = os.getcwd()
+        try:
+            os.chdir(self.superrepo)
+            batched_base = submodule_forward_only.gitlinks(self.base, ["deps/sample", "deps/second"])
+            batched_head = submodule_forward_only.gitlinks("HEAD", ["deps/sample", "deps/second"])
+            self.assertEqual(batched_base, {"deps/sample": self.a, "deps/second": None})
+            self.assertEqual(batched_head, {"deps/sample": self.a, "deps/second": self.a})
+        finally:
+            os.chdir(here)
+
 
 
 def _available_cpus():

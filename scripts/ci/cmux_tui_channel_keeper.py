@@ -29,6 +29,7 @@ Run from a cmux checkout. It reads files.cmux.com and `git` only (no GitHub REST
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import json
 import os
 import shlex
@@ -50,7 +51,7 @@ def _http_pool():
             if ci_dir not in sys.path:
                 sys.path.insert(0, ci_dir)
             import deadline_http  # noqa: PLC0415
-            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=4)
+            _HTTP_POOL = deadline_http.ConnectionPool(max_per_host=8)
         except ImportError:
             return None
     return _HTTP_POOL
@@ -150,8 +151,11 @@ def tree_state(tree: Tree) -> None:
         except ValueError:
             tree.published = False
     if tree.published:
-        tree.tested = fetch(f"{BASE}/tree/{tree.key}/daemon-tests.json")[0] == 200
-        status, body = fetch(f"{BASE}/tree/{tree.key}/source.json")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_tested = pool.submit(fetch, f"{BASE}/tree/{tree.key}/daemon-tests.json")
+            f_source = pool.submit(fetch, f"{BASE}/tree/{tree.key}/source.json")
+            tree.tested = f_tested.result()[0] == 200
+            status, body = f_source.result()
         if status == 200:
             try:
                 tree.published_by_run = str(json.loads(body).get("run") or json.loads(body).get("runId") or "")
@@ -161,47 +165,112 @@ def tree_state(tree: Tree) -> None:
 
 def measure(limit: int, fetch_branch: bool = True) -> Report:
     if fetch_branch:
-        git("fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_fetch = pool.submit(
+                git, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}"
+            )
+            f_chan = pool.submit(read_channel)
+            f_fetch.result()
+            channel = f_chan.result()
+    else:
+        channel = read_channel()
     head = git("rev-parse", f"origin/{BRANCH}")
     report = Report(now=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), head=head)
-    channel = read_channel()
     if channel is None:
         report.state, report.holding = "unreadable", f"{BASE}/channels/{CHANNEL}.json could not be read"
         return report
     report.channel_commit = str(channel.get("commit") or "")
     report.channel_key = str(channel.get("key") or "")
-    try:
-        report.commits_behind_head = int(git("rev-list", "--count", f"{report.channel_commit}..{head}"))
-        report.channel_age_minutes = round((time.time() - commit_time(report.channel_commit)) / 60, 1)
-    except subprocess.CalledProcessError:
-        pass  # a channel commit this checkout does not have
+
+    def _safe_behind() -> int | None:
+        try:
+            return int(git("rev-list", "--count", f"{report.channel_commit}..{head}"))
+        except subprocess.CalledProcessError:
+            return None
+
+    def _safe_age() -> float | None:
+        try:
+            return round((time.time() - commit_time(report.channel_commit)) / 60, 1)
+        except subprocess.CalledProcessError:
+            return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        f_behind = pool.submit(_safe_behind)
+        f_age = pool.submit(_safe_age)
+        f_revlist = pool.submit(git, "rev-list", "--first-parent", f"-n{limit}", head)
+        behind = f_behind.result()
+        age = f_age.result()
+        raw_commits = f_revlist.result().splitlines()
+    if behind is not None:
+        report.commits_behind_head = behind
+    if age is not None:
+        report.channel_age_minutes = age
 
     # Newest first along the first parent: one Tree per distinct key, until the channel's own key.
-    seen: dict[str, Tree] = {}
-    for commit in git("rev-list", "--first-parent", f"-n{limit}", head).splitlines():
+    commits: list[str] = []
+    for commit in raw_commits:
         if commit == report.channel_commit:
             break
+        commits.append(commit)
+
+    def _safe_tree_key(commit: str) -> tuple[str | None, str | None]:
         try:
-            key = tree_key(commit)
+            return tree_key(commit), None
         except RuntimeError as error:
             # One commit whose key cannot be computed (a slow or refused git read on a loaded runner, run
             # 46175773522 on 2026-11-28) must not stop the walk: the trees below it can still be tested and
             # pointed at. It is named in the report, never treated as the channel's tree or as published.
-            report.unkeyed.append(str(error))
-            continue
-        if key == report.channel_key:
+            return None, str(error)
+
+    seen: dict[str, Tree] = {}
+    done = False
+    chunk_size = 16
+    for start in range(0, len(commits), chunk_size):
+        if done:
             break
-        if key in seen:
-            continue
-        tree = Tree(key=key, commit=commit)
-        tree_state(tree)
-        seen[key] = tree
-        report.walked.append(tree)
-        if tree.published and tree.tested:
-            report.newest_tested = tree
-            break
-        if tree.published and report.newest_published is None:
-            report.newest_published = tree
+        chunk = commits[start:start + chunk_size]
+        if len(chunk) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, len(chunk))) as pool:
+                key_rows = list(pool.map(_safe_tree_key, chunk))
+        else:
+            key_rows = [_safe_tree_key(chunk[0])]
+
+        batch_trees: list[Tree] = []
+        batch_events: list[tuple[str, object]] = []
+        for commit, (key, err) in zip(chunk, key_rows):
+            if err is not None:
+                batch_events.append(("err", err))
+                continue
+            assert key is not None
+            if key == report.channel_key:
+                done = True
+                break
+            if key in seen:
+                continue
+            tree = Tree(key=key, commit=commit)
+            seen[key] = tree
+            batch_trees.append(tree)
+            batch_events.append(("tree", tree))
+
+        if len(batch_trees) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(batch_trees))) as pool:
+                list(pool.map(tree_state, batch_trees))
+        elif batch_trees:
+            tree_state(batch_trees[0])
+
+        for kind, payload in batch_events:
+            if kind == "err":
+                report.unkeyed.append(str(payload))
+                continue
+            tree = payload  # type: ignore[assignment]
+            assert isinstance(tree, Tree)
+            report.walked.append(tree)
+            if tree.published and tree.tested:
+                report.newest_tested = tree
+                done = True
+                break
+            if tree.published and report.newest_published is None:
+                report.newest_published = tree
     report.trees_walked = len(report.walked)
 
     if not report.walked:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import configparser
 import os
 import re
@@ -93,6 +94,32 @@ def gitlink(ref: str, path: str) -> str | None:
     return result.stdout.strip()
 
 
+_ORIG_GITLINK = gitlink
+
+
+def gitlinks(ref: str, paths: list[str]) -> dict[str, str | None]:
+    """Resolve all submodule gitlink SHAs at REF in a single `git ls-tree` call."""
+    if not paths:
+        return {}
+    if gitlink is not _ORIG_GITLINK:
+        return {p: gitlink(ref, p) for p in paths}
+    result = run("git", "ls-tree", "-z", ref, "--", *paths)
+    if result.returncode:
+        ref_exists = run("git", "rev-parse", f"{ref}^{{commit}}")
+        if ref_exists.returncode:
+            raise RuntimeError(result.stderr.strip() or f"gitlink {ref} is unavailable")
+        return {p: None for p in paths}
+    found: dict[str, str | None] = {p: None for p in paths}
+    for entry in result.stdout.split("\0"):
+        if not entry or "\t" not in entry:
+            continue
+        meta, path = entry.split("\t", 1)
+        parts = meta.split()
+        if len(parts) == 3 and path in found:
+            found[path] = parts[2]
+    return found
+
+
 def submodule_paths() -> list[tuple[str, str]]:
     parser = configparser.ConfigParser()
     parser.read(".gitmodules")
@@ -159,8 +186,10 @@ def local_relation(path: str, base: str, new: str, *, fetch_remote: bool = True)
         fetch = run("git", "-C", path, "fetch", "origin", base, new)
         # Fetch failure is expected in partial or shallow clones. Try the checks
         # anyway because the objects may already be present locally.
-    forward = run("git", "-C", path, "merge-base", "--is-ancestor", base, new)
-    backward = run("git", "-C", path, "merge-base", "--is-ancestor", new, base)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_fwd = pool.submit(run, "git", "-C", path, "merge-base", "--is-ancestor", base, new)
+        f_bwd = pool.submit(run, "git", "-C", path, "merge-base", "--is-ancestor", new, base)
+        forward, backward = f_fwd.result(), f_bwd.result()
     if forward.returncode == 0:
         return "forward"
     if backward.returncode == 0:
@@ -170,8 +199,10 @@ def local_relation(path: str, base: str, new: str, *, fetch_remote: bool = True)
     shallow = run("git", "-C", path, "rev-parse", "--is-shallow-repository")
     if shallow.stdout.strip() == "true":
         return None
-    base_exists = run("git", "-C", path, "cat-file", "-e", f"{base}^{{commit}}")
-    new_exists = run("git", "-C", path, "cat-file", "-e", f"{new}^{{commit}}")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_base = pool.submit(run, "git", "-C", path, "cat-file", "-e", f"{base}^{{commit}}")
+        f_new = pool.submit(run, "git", "-C", path, "cat-file", "-e", f"{new}^{{commit}}")
+        base_exists, new_exists = f_base.result(), f_new.result()
     if base_exists.returncode == 0 and new_exists.returncode == 0:
         # A shallow clone cuts the history between the two commits, so a
         # failed ancestry check there proves nothing; let GitHub decide.
@@ -292,16 +323,22 @@ def main() -> int:
     except RuntimeError as exc:
         print(f"submodule-forward-only: {exc}", file=sys.stderr)
         return 1
-    declared = rollback_declared(comparison, args.head)
+    paths = [path for path, _ in modules]
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            f_decl = pool.submit(rollback_declared, comparison, args.head)
+            f_base_links = pool.submit(gitlinks, comparison, paths)
+            f_head_links = pool.submit(gitlinks, args.head, paths)
+            declared = f_decl.result()
+            base_links = f_base_links.result()
+            head_links = f_head_links.result()
+    except RuntimeError as exc:
+        print(f"submodule-forward-only: cannot read gitlink: {exc}", file=sys.stderr)
+        return 1
     failures = 0
     for path, url in modules:
-        try:
-            base_sha = gitlink(comparison, path)
-            new_sha = gitlink(args.head, path)
-        except RuntimeError as exc:
-            print(f"submodule-forward-only: {path}: cannot read gitlink: {exc}", file=sys.stderr)
-            failures += 1
-            continue
+        base_sha = base_links.get(path)
+        new_sha = head_links.get(path)
         if base_sha is None and new_sha is not None:
             print(f"PASS {path}: submodule added at {new_sha}")
             continue

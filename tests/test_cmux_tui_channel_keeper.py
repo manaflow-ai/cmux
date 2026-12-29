@@ -193,6 +193,30 @@ class KeeperTests(unittest.TestCase):
                 mock.patch.object(keeper.subprocess, "run", return_value=mock.Mock(returncode=0)):
             self.assertEqual(keeper.drive(drive_args()), keeper.EXIT_NO_CREDENTIALS)
 
+    def test_measure_computes_tree_keys_and_fetches_states_concurrently(self) -> None:
+        import threading  # noqa: PLC0415
+
+        history = ["a" * 40, "b" * 40, "d" * 40, CHANNEL_COMMIT]
+        fake = Fake(history, published={key_of("b" * 40)}, tested={key_of("b" * 40)})
+        key_barrier = threading.Barrier(3, timeout=5)
+        state_barrier = threading.Barrier(3, timeout=5)
+
+        def _barrier_key(commit: str) -> str:
+            key_barrier.wait()
+            return key_of(commit)
+
+        def _barrier_fetch(url: str) -> tuple[int, bytes]:
+            if url.endswith("/completion.json"):
+                state_barrier.wait()
+            return fake.fetch(url)
+
+        with fake.patch(), mock.patch.object(keeper, "tree_key", side_effect=_barrier_key), \
+                mock.patch.object(keeper, "fetch", side_effect=_barrier_fetch):
+            report = keeper.measure(300, fetch_branch=False)
+        self.assertEqual(report.state, "point-due")
+        self.assertEqual(report.newest_tested.commit, "b" * 40)
+        self.assertEqual([t.commit for t in report.walked], ["a" * 40, "b" * 40])
+
 
 if __name__ == "__main__":
     unittest.main()

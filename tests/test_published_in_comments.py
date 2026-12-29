@@ -531,6 +531,29 @@ class PublishedInTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("cannot read", result.stderr)
 
+    def test_existing_comments_fetches_graphql_batches_concurrently(self):
+        barrier = threading.Barrier(3, timeout=5)
+
+        def fake_gh(*args, payload=None):
+            barrier.wait()
+            query = args[-1]
+            repo_nodes = {}
+            for pr_str in module.re.findall(r"p(\d+):", query):
+                n = int(pr_str)
+                repo_nodes[f"p{n}"] = {
+                    "comments": {
+                        "pageInfo": {"hasPreviousPage": False},
+                        "nodes": [{"databaseId": n * 10, "body": f"c{n}", "author": {"login": "github-actions"}}],
+                    }
+                }
+            return {"data": {"repository": repo_nodes}}
+
+        with patch.object(module, "gh", side_effect=fake_gh):
+            found, unreadable = module.existing_comments("o/r", [1, 2, 3, 4, 5, 6], batch=2)
+        self.assertEqual(unreadable, set())
+        self.assertEqual(sorted(found), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(found[6][0]["id"], 60)
+
 
 
 def _available_cpus():
