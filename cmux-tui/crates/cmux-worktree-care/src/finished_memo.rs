@@ -82,13 +82,31 @@ impl FinishedMemo {
         if self._writer.is_none() {
             return;
         }
-        let memo = self.answers.lock().unwrap_or_else(|e| e.into_inner());
-        let entries: Vec<_> = memo
-            .clone()
-            .into_iter()
-            .map(|((root, head, base), answer)| StoredAnswer { root, head, base, answer })
-            .collect();
-        let Ok(bytes) = serde_json::to_vec(&entries) else { return };
+        #[derive(Serialize)]
+        struct StoredAnswerRef<'a> {
+            root: &'a Path,
+            head: &'a str,
+            base: &'a str,
+            answer: Option<Finish>,
+        }
+        struct StoredAnswers<'a>(&'a Answers);
+        impl Serialize for StoredAnswers<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.collect_seq(self.0.iter().map(|((root, head, base), &answer)| {
+                    StoredAnswerRef {
+                        root: root.as_path(),
+                        head: head.as_str(),
+                        base: base.as_str(),
+                        answer,
+                    }
+                }))
+            }
+        }
+        let bytes = {
+            let memo = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+            let Ok(bytes) = serde_json::to_vec(&StoredAnswers(&memo)) else { return };
+            bytes
+        };
         if bytes.len() as u64 > MAX_MEMO_BYTES {
             return;
         }

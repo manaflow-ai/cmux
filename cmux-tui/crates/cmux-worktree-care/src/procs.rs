@@ -127,8 +127,11 @@ pub fn owner_runs(pid: u32) -> bool {
 /// Whether `host` names this machine, by its short name (before the
 /// first dot), as `wt` compares hosts.
 pub fn is_this_host(host: &str) -> bool {
-    let short = |name: &str| name.split('.').next().unwrap_or_default().to_ascii_lowercase();
-    hostname().is_none_or(|here| short(&here) == short(host))
+    static SHORT_HOSTNAME: std::sync::OnceLock<Option<Box<str>>> = std::sync::OnceLock::new();
+    let here = SHORT_HOSTNAME
+        .get_or_init(|| hostname().map(|name| name.split('.').next().unwrap_or_default().into()));
+    let target = host.split('.').next().unwrap_or_default();
+    here.as_deref().is_none_or(|h| h.eq_ignore_ascii_case(target))
 }
 
 #[cfg(unix)]
@@ -312,6 +315,7 @@ pub(crate) fn parse_lsof(text: &str, own: u32) -> HashSet<PathBuf> {
             mine = pid.trim().parse::<u32>().ok() == Some(own);
         } else if let Some(name) = line.strip_prefix('n')
             && !mine
+            && !set.contains(Path::new(name))
         {
             set.insert(PathBuf::from(name));
         }
@@ -329,8 +333,9 @@ pub(crate) fn parse_lsof_pids(text: &str, own: u32) -> HashMap<PathBuf, u32> {
             pid = value.trim().parse::<u32>().ok().filter(|pid| *pid != own);
         } else if let Some(name) = line.strip_prefix('n')
             && let Some(pid) = pid
+            && !map.contains_key(Path::new(name))
         {
-            map.entry(PathBuf::from(name)).or_insert(pid);
+            map.insert(PathBuf::from(name), pid);
         }
     }
     map
