@@ -90,8 +90,11 @@ impl BulkSender {
         }
         let i = self.queue.iter().position(Outgoing::sendable)?;
         let mut o = self.queue.remove(i)?;
-        let end = (o.sent + MAX_BULK_CHUNK as u64).min(o.credit).min(o.data.len() as u64);
-        let bytes = o.data[o.sent as usize..end as usize].to_vec();
+        let data_len = o.data.len() as u64;
+        let end = o.sent.saturating_add(MAX_BULK_CHUNK as u64).min(o.credit).min(data_len);
+        let start = usize::try_from(o.sent).unwrap_or(o.data.len());
+        let end_idx = usize::try_from(end).unwrap_or(o.data.len());
+        let bytes = o.data.get(start..end_idx).map(<[u8]>::to_vec).unwrap_or_default();
         let frame = BulkFrame { transfer: o.transfer, offset: o.sent, bytes };
         o.sent = end;
         if o.sent < o.data.len() as u64 {
