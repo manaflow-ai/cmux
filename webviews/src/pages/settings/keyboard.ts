@@ -39,21 +39,48 @@ export function focusSearch(doc: Document): void {
   focusSearchField(doc, "[data-settings-search]");
 }
 
-export function focusControl(row: Element): boolean {
+export function focusControl(row: Element, options?: FocusOptions): boolean {
   const control = row.querySelector<HTMLElement>(`.row-control :is(${controlSelector})`);
   if (!control) return false;
   // Enter a radio group on the current choice, as Tab does.
   const group = control.matches('input[type="radio"]') ? control.closest('[role="radiogroup"]') : null;
   const checked = group?.querySelector<HTMLInputElement>(`input[type="radio"]:checked:is(${controlSelector})`);
-  (checked ?? control).focus();
+  (checked ?? control).focus(options);
   return true;
 }
+
+const pendingRevealRow = new WeakMap<Document, () => void>();
 
 /** Callback-ref target for the row named by `?focus=`: scroll to it and focus its control. */
 export function revealRow(row: HTMLElement | null): void {
   if (!row) return;
-  row.scrollIntoView?.({ block: "center" });
-  if (!focusControl(row)) row.focus();
+  const doc = row.ownerDocument;
+  pendingRevealRow.get(doc)?.();
+  pendingRevealRow.delete(doc);
+  if (!isPageHidden(doc)) {
+    row.scrollIntoView?.({ block: "center" });
+    if (!focusControl(row)) row.focus();
+    return;
+  }
+  if (!focusControl(row, { preventScroll: true })) row.focus({ preventScroll: true });
+  let done = false;
+  let stop = () => {};
+  const clear = () => {
+    if (done) return;
+    done = true;
+    stop();
+    if (pendingRevealRow.get(doc) === clear) pendingRevealRow.delete(doc);
+  };
+  const replay = () => {
+    if (done || isPageHidden(doc)) return;
+    clear();
+    if (row.isConnected) row.scrollIntoView?.({ block: "center" });
+  };
+  pendingRevealRow.set(doc, clear);
+  stop = onPageVisibilityChange((hidden) => {
+    if (!hidden) replay();
+  }, doc);
+  if (!isPageHidden(doc)) replay();
 }
 
 function isTextField(element: Element): boolean {
