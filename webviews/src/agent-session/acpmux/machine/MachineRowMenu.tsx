@@ -16,10 +16,11 @@ import {
   type MachineChipWhere,
   type PendingMachineMove,
 } from "./machineChipModel";
-import { offloadsOf, sessionMachineMoves } from "./sessionMachineMoves";
+import { offloadsOf, sessionMachineMoves, useSessionMoveAttempt } from "./sessionMachineMoves";
 
 export function MachineRowMenu({
   session,
+  visible,
   machine,
   localName,
   control,
@@ -28,6 +29,7 @@ export function MachineRowMenu({
   chooser,
 }: {
   session: string;
+  visible: boolean;
   machine: MachineChipWhere;
   localName?: string | undefined;
   /// The chat's place controls and plan gate (useSessionInfoCloud).
@@ -51,6 +53,7 @@ export function MachineRowMenu({
   const place = useCloudV2Place(header.place, session, useAutoCloudLab(), ownChat);
   const sessionPlace = place && (!place.move?.session || place.move.session === session) ? place : undefined;
   const activePending = reconcilePendingMachineMove(pending, session, machine, sessionPlace);
+  const beginAttempt = useSessionMoveAttempt(Boolean(activePending));
   useEffect(() => {
     if (pending !== activePending) setPending(activePending);
   }, [pending, activePending]);
@@ -77,12 +80,13 @@ export function MachineRowMenu({
           priorMove: sessionPlace?.move,
           priorFailed: sessionPlace?.status?.phase === "move_failed",
         });
+        return beginAttempt();
       },
       onSettled: () => setPending((current) => (current?.session === session ? undefined : current)),
       onError: (message) => setInlineError({ session, message }),
     });
     return machineChipActions(session, moveActions.move, moveActions.moveTo, effectiveSay);
-  }, [session, effectiveSay, machineKind, machineNameValue, sessionPlace]);
+  }, [session, effectiveSay, machineKind, machineNameValue, sessionPlace, beginAttempt]);
   const onRefresh = useCallback(() => {
     void callNative("pane.tabState", { refresh: true })
       .then(setHeaderState)
@@ -100,6 +104,7 @@ export function MachineRowMenu({
         say: effectiveSay,
       }
     : undefined;
+  if (!visible) return null;
   return (
     <MachineChipView
       trigger="row"

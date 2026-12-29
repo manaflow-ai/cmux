@@ -85,7 +85,12 @@ import {
   syntheticMovingPlace,
   type PendingMachineMove,
 } from "../../machine/machineChipModel";
-import { machineMenuEntries, offloadsOf, sessionMachineMoves } from "../../machine/sessionMachineMoves";
+import {
+  machineMenuEntries,
+  offloadsOf,
+  sessionMachineMoves,
+  useSessionMoveAttempt,
+} from "../../machine/sessionMachineMoves";
 import { releaseFlagOn } from "../../../../experiments/releaseFlags";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
@@ -403,6 +408,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     v2Place && (!v2Place.move?.session || v2Place.move.session === sessionForMenu) ? v2Place : undefined;
   const currentMachineWhere = { kind: machineNow.kind, ...(machineNow.name ? { name: machineNow.name } : {}) };
   const activePending = reconcilePendingMachineMove(pendingMove, sessionForMenu, currentMachineWhere, sessionPlace);
+  const beginAttempt = useSessionMoveAttempt(Boolean(activePending));
   useEffect(() => {
     if (pendingMove !== activePending) setPendingMove(activePending);
   }, [pendingMove, activePending]);
@@ -439,6 +445,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           priorMove: sessionPlace?.move,
           priorFailed: sessionPlace?.status?.phase === "move_failed",
         });
+        return beginAttempt();
       },
       onSettled: () => setPendingMove((current) => (current?.session === sessionForMenu ? undefined : current)),
       onError: (message) => setMoveError({ session: sessionForMenu, message }),
@@ -479,6 +486,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     );
   }, [
     sessionForMenu,
+    beginAttempt,
     sessionPlace,
     effectivePlace,
     header.moves,

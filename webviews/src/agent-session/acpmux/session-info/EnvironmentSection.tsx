@@ -236,8 +236,11 @@ export function EnvironmentSection({
     offloads: offloadsOf(header.moves),
     targets: header.moveTargets,
   });
-  const rowMenuSession = machineMoves && machinePlaceLook === "menu" && hasRowMoves ? summary?.sessionId : undefined;
-  const placeInline = machinePlace && machinePlaceLook !== "stacked" && !rowMenuSession;
+  // A target can disappear during a move. Keep its request state mounted for this chat
+  // while the plain machine row replaces the empty menu.
+  const rowMenuSession = machineMoves && machinePlaceLook === "menu" ? summary?.sessionId : undefined;
+  const showRowMenu = Boolean(rowMenuSession && hasRowMoves);
+  const placeInline = machinePlace && machinePlaceLook !== "stacked" && !showRowMenu;
   // A Cloud chat's machine card under its row: the composer's machine chip's own card and data (useMachineCard: size,
   // Awake or Asleep, its last readings, Wake machine). Leo, 2026-12-01: "i feel like the session info could still use
   // something like that".
@@ -357,9 +360,11 @@ export function EnvironmentSection({
         data-machine={machine.kind}
         data-machine-place={machinePlace ? machinePlaceLook : undefined}
       >
-        {rowMenuSession ? (
+        {rowMenuSession && (
           <MachineRowMenu
+            key={rowMenuSession}
             session={rowMenuSession}
+            visible={showRowMenu}
             // A Cloud v2 machine is named by its size ("Medium"): its summary's name is only the word Cloud.
             machine={{
               kind: machine.kind,
@@ -371,7 +376,8 @@ export function EnvironmentSection({
             say={cloud?.say}
             chooser={machineChooserLook}
           />
-        ) : (
+        )}
+        {!showRowMenu && (
           <>
             <Icon
               name={machine.icon}
@@ -418,7 +424,7 @@ export function EnvironmentSection({
       )}
       {/* Leo, 2026-12-04: "why do we show all this in progress stuff? we dont need them we just need it to work fast... let's have only the context menu selection thing and put it in session info only". The menu row's end word is
           the move's status (Copying, Failed) and its menu has Cancel and Retry: no step line under it. */}
-      {cloud && <MachinePlaceStatus control={cloud} moveLine={!rowMenuSession} gateLine={machineMoves} />}
+      {cloud && <MachinePlaceStatus control={cloud} moveLine={!showRowMenu} gateLine={machineMoves} />}
       {machineCardView && (
         <li className="acpmux-session-info-machine-card" data-testid="session-info-machine-card">
           {machineCardView.header}
