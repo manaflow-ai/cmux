@@ -20,14 +20,17 @@ const failed = (tool: Tool) =>
 /// A call's snapshot never changes (an update makes a new one, as toolNames.ts `canonicalCall` reads it),
 /// and the transcript's layout and its tool rows both group a live turn's calls on every record that
 /// adds one (toolGroups.ts): each call's shell line is parsed once, not again per record.
+const NO_READ_PATH = Symbol("no-read-path");
+const READ_PATH = new WeakMap<Tool, string | typeof NO_READ_PATH>();
+const CD_COMMAND = /(?:^|[;&|(]\s*)cd(?:\s|$)/;
+
 export function readPath(tool: Tool): string | undefined {
-  if (READ_PATH.has(tool)) return READ_PATH.get(tool);
+  const cached = READ_PATH.get(tool);
+  if (cached !== undefined) return cached === NO_READ_PATH ? undefined : cached;
   const path = readPathOf(tool);
-  READ_PATH.set(tool, path);
+  READ_PATH.set(tool, path === undefined ? NO_READ_PATH : path);
   return path;
 }
-
-const READ_PATH = new WeakMap<Tool, string | undefined>();
 
 function readPathOf(tool: Tool): string | undefined {
   if (failed(tool)) return undefined;
@@ -37,7 +40,8 @@ function readPathOf(tool: Tool): string | undefined {
   // a b; do cat $f; done`) reads as its command does, as its label does (toolPaths.ts `toolLabel`):
   // a row never shows a `$f` (Leo, 2026-11-21: "this is not a good enough tool call heading that we
   // have derived").
-  if (path !== undefined && UNEXPANDED.test(path)) return tool.command ? singleFileRead(tool.command) : undefined;
+  if (path !== undefined && path.indexOf("$") >= 0 && UNEXPANDED.test(path))
+    return tool.command ? singleFileRead(tool.command) : undefined;
   return path;
 }
 
@@ -60,8 +64,13 @@ function harnessRead(tool: Tool): string | undefined {
 /// folder. After any `cd` the line ran elsewhere (`cd ..`, `cd $D`, `cd /tmp;`), so the path shows as
 /// the line wrote it.
 export function readFullPath(path: string, tool: Tool, cwd?: string): string {
-  if (path.startsWith("/") || path.startsWith("~") || !cwd) return path;
-  if (tool.command && (commandFolder(tool.command).folder || /(?:^|[;&|(]\s*)cd(?:\s|$)/.test(tool.command)))
-    return path;
-  return `${cwd.replace(/\/+$/, "")}/${path.replace(/^\.\//, "")}`;
+  const c0 = path.charCodeAt(0);
+  if (c0 === 47 || c0 === 126 || !cwd) return path;
+  const cmd = tool.command;
+  if (cmd && (commandFolder(cmd).folder || (cmd.indexOf("cd") >= 0 && CD_COMMAND.test(cmd)))) return path;
+  let cwdEnd = cwd.length;
+  while (cwdEnd > 0 && cwd.charCodeAt(cwdEnd - 1) === 47) cwdEnd -= 1;
+  const base = cwdEnd === cwd.length ? cwd : cwd.slice(0, cwdEnd);
+  const rel = c0 === 46 && path.charCodeAt(1) === 47 ? path.slice(2) : path;
+  return `${base}/${rel}`;
 }
