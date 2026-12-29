@@ -7,8 +7,8 @@ import Testing
 @MainActor @Suite struct WorkspaceTabHoverCardFastPathTests {
     @Test func hoverCardListAndRowsKeepStableFramesOnRepeatedLayout() {
         let tabs = [
-            SidebarTab(id: TabID("t1"), title: "Terminal", kind: .terminal, subtitle: "~/Projects/cmux"),
-            SidebarTab(id: TabID("t2"), title: "GitHub PR", kind: .browser, subtitle: "github.com/manaflow-ai/cmux"),
+            SidebarTab(id: TabID("t1"), title: "Terminal", kind: .terminal, folder: "~/Projects/cmux"),
+            SidebarTab(id: TabID("t2"), title: "GitHub PR", kind: .browser, host: "github.com"),
         ]
         let list = WorkspaceTabHoverCardView(style: .standard)
         list.frame = NSRect(x: 0, y: 0, width: 320, height: 140)
