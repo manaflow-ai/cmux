@@ -11,6 +11,32 @@ import QuartzCore
 /// pane moves, the four layers move too, so the hole goes with the pane (``moveHole(from:_:)``). It is in the plane
 /// only around a zoom: a layout at rest carries no layer for it.
 final class PaneZoomDimView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let surface: ColorKey
+        let amount: CGFloat
+        let scale: CGFloat
+    }
+
+    private struct PlacedGeometryKey: Equatable {
+        let size: CGSize
+        let localHole: CGRect
+    }
+
     static let dimIdentifier = NSUserInterfaceItemIdentifier("pane.zoom.dim")
 
     /// Carries the dim's opacity; the four parts are its sublayers.
@@ -25,6 +51,10 @@ final class PaneZoomDimView: NSView {
     private var fadeTo: Float = 0
     private var fadeElapsed: TimeInterval = 0
     private var fadeDuration: TimeInterval = 0
+    private var appliedColorKey: AppliedColorKey?
+    private var placedGeometryKey: PlacedGeometryKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onLayoutParts: (@MainActor () -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -54,32 +84,47 @@ final class PaneZoomDimView: NSView {
             applyColors()
         }
         if frame != extent { frame = extent }
+        let localHole = hole.offsetBy(dx: -extent.minX, dy: -extent.minY)
+        let geometryKey = PlacedGeometryKey(size: extent.size, localHole: localHole)
+        guard placedGeometryKey != geometryKey else { return }
+        placedGeometryKey = geometryKey
+        let rects = Self.rects(around: localHole, in: extent.size)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         dim.frame = CGRect(origin: .zero, size: extent.size)
-        for (part, rect) in zip(parts, Self.rects(around: hole.offsetBy(dx: -extent.minX, dy: -extent.minY), in: extent.size)) { part.frame = rect }
+        parts[0].frame = rects.0
+        parts[1].frame = rects.1
+        parts[2].frame = rects.2
+        parts[3].frame = rects.3
         CATransaction.commit()
+        onLayoutParts?()
     }
 
     /// The four parts around `hole` in a view of `size` (above, below, left, right), in the view's coordinates. Only
     /// what is inside the view is left clear: a pane with nothing of it in the screen leaves no hole.
-    private static func rects(around hole: CGRect, in size: CGSize) -> [CGRect] {
+    private static func rects(around hole: CGRect, in size: CGSize) -> (CGRect, CGRect, CGRect, CGRect) {
         let shown = hole.intersection(CGRect(origin: .zero, size: size))
         let clear = shown.isNull ? .zero : shown
-        return [CGRect(x: 0, y: 0, width: size.width, height: clear.minY),
+        return (CGRect(x: 0, y: 0, width: size.width, height: clear.minY),
                 CGRect(x: 0, y: clear.maxY, width: size.width, height: size.height - clear.maxY),
                 CGRect(x: 0, y: clear.minY, width: clear.minX, height: clear.height),
-                CGRect(x: clear.maxX, y: clear.minY, width: size.width - clear.maxX, height: clear.height)]
+                CGRect(x: clear.maxX, y: clear.minY, width: size.width - clear.maxX, height: clear.height))
     }
 
     /// The hole goes with a pane that moves to the place the dim was put around: it starts at `old` (the plane's
     /// coordinates). `move` gets each part with how far its origin is from its place at the start, and how much
     /// larger it is then; it puts that move on the part's layer.
     func moveHole(from old: CGRect, _ move: (CALayer, CGPoint, CGSize) -> Void) {
-        for (part, from) in zip(parts, Self.rects(around: old.offsetBy(dx: -frame.minX, dy: -frame.minY), in: frame.size)) {
+        let rects = Self.rects(around: old.offsetBy(dx: -frame.minX, dy: -frame.minY), in: frame.size)
+        func step(_ part: CALayer, _ from: CGRect) {
             let now = part.frame
-            move(part, CGPoint(x: from.minX - now.minX, y: from.minY - now.minY), CGSize(width: from.width - now.width, height: from.height - now.height))
+            move(part, CGPoint(x: from.minX - now.minX, y: from.minY - now.minY),
+                 CGSize(width: from.width - now.width, height: from.height - now.height))
         }
+        step(parts[0], rects.0)
+        step(parts[1], rects.1)
+        step(parts[2], rects.2)
+        step(parts[3], rects.3)
     }
 
     /// Advances the pre-commit/headless opacity estimate by one display-frame tick.
@@ -148,15 +193,27 @@ final class PaneZoomDimView: NSView {
         applyColors()
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
     /// The window's ground, opaque: the pane fill is clear in a glass window and would dim nothing there.
-    private func applyColors() {
+    func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
         performWithTheme {
-            amount = Palette.zoomDim
-            let color = Palette.surfaceBackground.withAlphaComponent(1).cgColor
+            let nextAmount = Palette.zoomDim
+            let surface = Palette.surfaceBackground.withAlphaComponent(1)
+            let key = ColorKey(surface).map { AppliedColorKey(surface: $0, amount: nextAmount, scale: scale) }
+            if let key, appliedColorKey == key { return }
+            amount = nextAmount
+            let color = surface.cgColor
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for part in parts { part.backgroundColor = color }
             CATransaction.commit()
+            appliedColorKey = key
+            onApplyColors?()
         }
     }
 }
