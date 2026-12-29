@@ -36,7 +36,17 @@
 // only acpmux's common snapshot and the App's header state, never one harness's own fields.
 // While the pane shows a subagent's own view, it lists that subagent's things alone, under
 // "Subagent · <name>" with a back button (subagentScope.ts, SubagentScopeHeader.tsx).
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { useSeeThroughBlur } from "../../../ui/glass/seeThroughBlur";
 import { watchPress } from "../../../ui/pressRelease";
 import { useConnectionQuiet } from "../../../ui/lasting";
@@ -601,7 +611,7 @@ export function SessionInfo({
     },
     [unlight],
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!revealed) return;
     // Behind Show more: open it first, and the reveal lights the section once drawn.
     if (compactLook === "more" && !showMore && tuckedSections([revealed.section], sectionOrder()).length > 0) {

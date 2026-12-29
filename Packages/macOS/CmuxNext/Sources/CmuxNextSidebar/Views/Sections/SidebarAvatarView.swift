@@ -44,6 +44,16 @@ final class SidebarAvatarView: NSView {
         return measured
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let avatar else { return }
         performWithTheme {
@@ -59,7 +69,7 @@ final class SidebarAvatarView: NSView {
         draw(avatar, picture: picture(avatar), in: circle, strong: strong)
     }
 
-    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool,
+    private static func draw(_ avatar: SidebarAvatar, picture: NSImage?, in circle: NSRect, strong: Bool, // theme-scoped
                              measureInkMidX: @MainActor (String, NSFont) -> CGFloat = defaultMeasureInitialInkMidX) {
         guard circle.width > 0, circle.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         if let picture {
@@ -106,7 +116,7 @@ final class SidebarAvatarView: NSView {
     }
 
     /// The glass rim: a hairline just inside the edge, so the disc reads crisp on any backdrop.
-    private static func drawRim(in circle: NSRect, ctx: CGContext) {
+    private static func drawRim(in circle: NSRect, ctx: CGContext) { // theme-scoped
         let width = Metrics.lineWidth(1) / max(ctx.userSpaceToDeviceSpaceTransform.a, 1)
         guard width > 0 else { return }
         ctx.setStrokeColor(Palette.textPrimary.withAlphaComponent(0.18).cgColor)

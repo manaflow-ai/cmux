@@ -21,6 +21,39 @@ nonisolated enum BrowserFitCommand: Sendable, Equatable {
 /// records seen tips), keeps it until the bar is used, and the status label's
 /// tooltip keeps the same sentence afterwards.
 public final class BrowserFitFrameView: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct ThemeKey: Equatable {
+        let secondary: ColorKey
+        let tertiary: ColorKey
+        let chooseTitle: String
+        let offTitle: String
+        let userScale: CGFloat
+        let scale: CGFloat
+    }
+
+    private struct BarLayoutKey: Equatable {
+        let bounds: CGRect
+        let presented: CGRect
+        let labelText: String
+        let chooseTitle: String
+        let explains: Bool
+        let userScale: CGFloat
+    }
+
     /// Sets a daemon tab's fit (set by the App): a value ("16:10", "1440", "off"), or nil to ask for one.
     @MainActor public static var perform: (@MainActor (_ tab: String, _ fit: String?) -> Void)?
     /// The explanation line still shows (until the first use of a bar in this app run).
@@ -41,6 +74,11 @@ public final class BrowserFitFrameView: NSView {
     private let note = ChromeLabel(labelWithString: Strings.explain)
     private let choose = NSButton(title: "", target: nil, action: nil)
     private let off = NSButton(title: Strings.turnOff, target: nil, action: nil)
+    private var appliedThemeKey: ThemeKey?
+    private var appliedBarLayoutKey: BarLayoutKey?
+    var onApplyColors: (@MainActor () -> Void)?
+    var onLayoutBar: (@MainActor () -> Void)?
+    var onBuildEdgePath: (@MainActor () -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -79,7 +117,8 @@ public final class BrowserFitFrameView: NSView {
         tabID = emulation?.tabID
         value = emulation?.fit?.value ?? ""
         if label.stringValue != text { label.stringValue = text }
-        if note.isHidden != !Self.explains { note.isHidden = !Self.explains }
+        let noteHidden = !Self.explains
+        if note.isHidden != noteHidden { note.isHidden = noteHidden }
         if Self.explains, !recordedExplained {
             recordedExplained = true
             if !UserDefaults.standard.bool(forKey: Self.explainedKey) {
@@ -100,29 +139,57 @@ public final class BrowserFitFrameView: NSView {
         layoutBar()
     }
 
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyColors()
+    }
+
     override public func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
         needsDisplay = true
     }
 
+    override public func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyColors()
+        needsLayout = true
+        needsDisplay = true
+    }
+
     private func applyColors() {
+        let scale = window?.backingScaleFactor ?? 2
+        let userScale = Typography.userScale
         performWithTheme {
-            let ink = Palette.textSecondary
-            label.textColor = ink
-            note.textColor = Palette.textTertiary
-            let font = NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
+            let secondary = Palette.textSecondary
+            let tertiary = Palette.textTertiary
             let chooseTitle = choose.title
             let offTitle = off.title
-            if cachedButtonStyle?.chooseTitle != chooseTitle || cachedButtonStyle?.offTitle != offTitle
-                || cachedButtonStyle?.font != font || cachedButtonStyle?.ink != ink {
-                cachedButtonStyle = (chooseTitle, offTitle, font, ink)
-                let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: ink, .font: font]
-                for button in [choose, off] {
-                    button.contentTintColor = ink
-                    button.attributedTitle = NSAttributedString(string: button.title, attributes: attributes)
-                }
+            let key: ThemeKey?
+            if let secondaryKey = ColorKey(secondary), let tertiaryKey = ColorKey(tertiary) {
+                key = ThemeKey(
+                    secondary: secondaryKey,
+                    tertiary: tertiaryKey,
+                    chooseTitle: chooseTitle,
+                    offTitle: offTitle,
+                    userScale: userScale,
+                    scale: scale
+                )
+            } else {
+                key = nil
             }
+            if let key, appliedThemeKey == key { return }
+            label.textColor = secondary
+            note.textColor = tertiary
+            let buttonFont = NSFont.systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
+            cachedButtonStyle = (chooseTitle, offTitle, buttonFont, secondary)
+            let attributes: [NSAttributedString.Key: Any] = [.foregroundColor: secondary, .font: buttonFont]
+            for button in [choose, off] {
+                button.contentTintColor = secondary
+                button.attributedTitle = NSAttributedString(string: button.title, attributes: attributes)
+            }
+            appliedThemeKey = key
+            onApplyColors?()
         }
     }
 
@@ -150,6 +217,7 @@ public final class BrowserFitFrameView: NSView {
         let edge = NSBezierPath(rect: rect.insetBy(dx: -0.5, dy: -0.5))
         edge.lineWidth = 1
         cachedEdgePath = (rect, edge)
+        onBuildEdgePath?()
         return edge
     }
 
@@ -161,11 +229,6 @@ public final class BrowserFitFrameView: NSView {
             Palette.separator.setStroke()
             edgePath(for: presented).stroke()
         }
-    }
-
-    override public func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        needsLayout = true
     }
 
     override public func layout() {
@@ -193,6 +256,15 @@ public final class BrowserFitFrameView: NSView {
     /// The bar in the strip under the page, centered on the page: status, explanation, fit menu, Turn Off.
     /// In a narrow pane the explanation shrinks first (hidden under 60 pt), then the status; the controls keep their size.
     private func layoutBar() {
+        let key = BarLayoutKey(
+            bounds: bounds,
+            presented: presented,
+            labelText: label.stringValue,
+            chooseTitle: choose.title,
+            explains: Self.explains,
+            userScale: Typography.userScale
+        )
+        if appliedBarLayoutKey == key { return }
         let strip = CGRect(x: bounds.minX + 8, y: bounds.minY, width: max(0, bounds.width - 16), height: max(0, presented.minY - bounds.minY))
         let spacing: CGFloat = 10
         let sizes = resolvedBarSizes()
@@ -200,25 +272,26 @@ public final class BrowserFitFrameView: NSView {
         let labelWidth = max(0, min(sizes.label.width, strip.width - controls - spacing))
         var noteWidth = !Self.explains ? 0 : min(sizes.note.width, strip.width - controls - labelWidth - 2 * spacing)
         if noteWidth < 60 { noteWidth = 0 }
+        let pieces: [(NSView, CGFloat, CGFloat)] = [
+            (label, labelWidth, sizes.label.height),
+            (note, noteWidth, sizes.note.height),
+            (choose, sizes.choose.width, sizes.choose.height),
+            (off, sizes.off.width, sizes.off.height),
+        ]
         var total = -spacing
-        if labelWidth > 0 { total += labelWidth + spacing }
-        if noteWidth > 0 { total += noteWidth + spacing }
-        if sizes.choose.width > 0 { total += sizes.choose.width + spacing }
-        if sizes.off.width > 0 { total += sizes.off.width + spacing }
+        for (_, width, _) in pieces where width > 0 { total += width + spacing }
         let center = presented.width > 0 ? presented.midX : strip.midX
         var x = min(max(strip.minX, center - total / 2), max(strip.minX, strip.maxX - total))
-        func placePiece(_ view: NSView, width: CGFloat, height: CGFloat, forceHide: Bool = false) {
-            let hide = width <= 0 || forceHide
-            if view.isHidden != hide { view.isHidden = hide }
-            guard width > 0 else { return }
-            let rect = CGRect(x: x.rounded(), y: (strip.midY - height / 2).rounded(), width: width, height: height)
-            if view.frame != rect { view.frame = rect }
+        for (view, width, height) in pieces {
+            let hidden = width <= 0 || (view === note && !Self.explains)
+            if view.isHidden != hidden { view.isHidden = hidden }
+            guard width > 0 else { continue }
+            let frame = CGRect(x: x.rounded(), y: (strip.midY - height / 2).rounded(), width: width, height: height)
+            if view.frame != frame { view.frame = frame }
             x += width + spacing
         }
-        placePiece(label, width: labelWidth, height: sizes.label.height)
-        placePiece(note, width: noteWidth, height: sizes.note.height, forceHide: !Self.explains)
-        placePiece(choose, width: sizes.choose.width, height: sizes.choose.height)
-        placePiece(off, width: sizes.off.width, height: sizes.off.height)
+        appliedBarLayoutKey = key
+        onLayoutBar?()
     }
 
     // MARK: Commands
