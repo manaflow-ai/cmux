@@ -33,14 +33,24 @@ failed) for a local run that wants it. The scan runs with --no-score, --no-suppl
 data leaves the machine.
 """
 import argparse
+import base64
 import collections
 import concurrent.futures
+import hashlib
+import http.client
 import json
 import os
+import platform
+import socket
 import subprocess
 import sys
 import re
 import tempfile
+import zlib
+try:
+    import pwd
+except ImportError:  # Windows
+    pwd = None
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 from ci_process_tree import run_bounded  # noqa: E402
 
@@ -443,6 +453,355 @@ def summary(text):
             handle.write(text + "\n")
 
 
+
+_PRISM_SUBPROCESS_RUN = subprocess.run
+_PRISM_RD_AC_SCOPE = "ci-react-doctor"
+_PRISM_RD_AC_SCHEMA = "cmux-react-doctor-gate/v1"
+_PRISM_RD_AC_TTL_S = 604800
+_PRISM_CONNECT_TIMEOUT_S = 0.5
+_PRISM_IO_TIMEOUT_S = 2.0
+_PRISM_MAX_BODY_BYTES = 60000
+_PRISM_MAX_DECOMPRESSED_BYTES = 4 * 1024 * 1024
+_PRISM_HAS_BATCH_SIZE = 256
+_PRISM_ROOT_CONFIG_FILES = ("package.json", "bun.lock", "bunfig.toml", "tsconfig.json")
+
+
+class _PrismUnixConn(http.client.HTTPConnection):
+    def __init__(self, sock_path, timeout=_PRISM_IO_TIMEOUT_S):
+        super().__init__("localhost", timeout=timeout)
+        self._sock_path = sock_path
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._sock_path)
+        self.sock = s
+
+
+def _prism_is_disabled(env=None):
+    e = os.environ if env is None else env
+    if e.get("CMUX_PRISMD_DISABLE", "").strip() == "1":
+        return True
+    if e.get("CMUX_PRISM_DAEMON", "").strip().lower() in ("0", "off", "false", "no"):
+        return True
+    if e.get("CMUX_REACT_DOCTOR_NO_PRISM_CACHE", "").strip().lower() in ("1", "true", "yes"):
+        return True
+    if e.get("CMUX_NEW_RED_ONLY_RECHECK_PATHS", "").strip():
+        return True
+    return False
+
+
+def _prism_probe_socket(path, timeout_s=_PRISM_CONNECT_TIMEOUT_S):
+    if not path or not hasattr(socket, "AF_UNIX"):
+        return False
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout_s)
+    try:
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def _prism_resolve_socket(env=None):
+    if not hasattr(socket, "AF_UNIX"):
+        return ""
+    e = os.environ if env is None else env
+    if _prism_is_disabled(e):
+        return ""
+    # Rule #0 (Yield-If-Set): preserve explicit PRISM_DAEMON_SOCKET, including "".
+    if "PRISM_DAEMON_SOCKET" in e:
+        explicit = e.get("PRISM_DAEMON_SOCKET", "").strip()
+        return explicit if (explicit and _prism_probe_socket(explicit)) else ""
+    candidates = []
+    if e.get("CMUX_PRISMD_SOCKET"):
+        candidates.append(e["CMUX_PRISMD_SOCKET"])
+    real_home = ""
+    if pwd is not None:
+        try:
+            real_home = pwd.getpwuid(os.getuid()).pw_dir
+        except KeyError:
+            real_home = ""
+    if real_home:
+        candidates.append(os.path.join(real_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    env_home = e.get("HOME", "")
+    if env_home and env_home != real_home:
+        candidates.append(os.path.join(env_home, "Library", "Caches", "cmux-prismd", "prismd.sock"))
+    candidates.append("/run/cmux-prismd/prismd.sock")
+    if e.get("XDG_RUNTIME_DIR"):
+        candidates.append(os.path.join(e["XDG_RUNTIME_DIR"], "cmux-prismd", "prismd.sock"))
+    seen = set()
+    for candidate in candidates:
+        if not candidate or candidate in seen:
+            continue
+        seen.add(candidate)
+        if _prism_probe_socket(candidate):
+            return candidate
+    return ""
+
+
+def _prism_ac_has(sock_path, digests):
+    if not sock_path or not digests:
+        return set()
+    present = set()
+    scope_prefix = f"{_PRISM_RD_AC_SCOPE}/"
+    unique = list(dict.fromkeys(digests))
+    for i in range(0, len(unique), _PRISM_HAS_BATCH_SIZE):
+        chunk = unique[i : i + _PRISM_HAS_BATCH_SIZE]
+        body = json.dumps({"keys": [f"{scope_prefix}{d}" for d in chunk]}).encode("utf-8")
+        conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+        try:
+            conn.request(
+                "POST",
+                "/v1/ac/has",
+                body=body,
+                headers={"Content-Type": "application/json", "Content-Length": str(len(body)), "Connection": "close"},
+            )
+            resp = conn.getresponse()
+            raw = resp.read(262144)
+            if resp.status != 200:
+                continue
+            data = json.loads(raw.decode("utf-8"))
+            raw_present = data.get("present") if isinstance(data, dict) else None
+            if isinstance(raw_present, list):
+                for item in raw_present:
+                    if not isinstance(item, str):
+                        continue
+                    present.add(item[len(scope_prefix):] if item.startswith(scope_prefix) else item)
+        except Exception:  # noqa: BLE001 - fail-open local cache
+            continue
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    return present
+
+
+def _prism_ac_get_report_bytes(sock_path, digest_hex, expected_project):
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request("GET", f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}", headers={"Connection": "close"})
+        resp = conn.getresponse()
+        raw = resp.read(_PRISM_MAX_BODY_BYTES + 16384)
+        if resp.status != 200:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            return None
+        if data.get("schema") != _PRISM_RD_AC_SCHEMA or data.get("ok") is not True:
+            return None
+        if data.get("project") != expected_project:
+            return None
+        b64 = data.get("report_zlib_b64")
+        if not isinstance(b64, str) or not b64:
+            return None
+        compressed = base64.b64decode(b64.encode("ascii"), validate=True)
+        dobj = zlib.decompressobj()
+        decompressed = dobj.decompress(compressed, _PRISM_MAX_DECOMPRESSED_BYTES + 1)
+        if len(decompressed) > _PRISM_MAX_DECOMPRESSED_BYTES or not dobj.eof:
+            return None
+        return decompressed
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_ac_put_report_bytes(sock_path, digest_hex, project, mode, raw_report_bytes):
+    try:
+        compressed = zlib.compress(raw_report_bytes, level=6)
+        payload = {
+            "schema": _PRISM_RD_AC_SCHEMA,
+            "ok": True,
+            "project": project,
+            "mode": mode,
+            "report_zlib_b64": base64.b64encode(compressed).decode("ascii"),
+        }
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except Exception:  # noqa: BLE001
+        return False
+    if len(body) > _PRISM_MAX_BODY_BYTES:
+        return False
+    conn = _PrismUnixConn(sock_path, timeout=_PRISM_IO_TIMEOUT_S)
+    try:
+        conn.request(
+            "PUT",
+            f"/v1/ac/{_PRISM_RD_AC_SCOPE}/{digest_hex}",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Prism-TTL-Seconds": str(_PRISM_RD_AC_TTL_S),
+                "Connection": "close",
+            },
+        )
+        resp = conn.getresponse()
+        resp.read(4096)
+        return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001 - fail-open local cache
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _prism_git(repo, *args):
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def _prism_repo_is_clean(repo):
+    if not os.path.exists(os.path.join(str(repo), ".git")):
+        return False
+    status = _prism_git(repo, "status", "--porcelain", "--untracked-files=normal")
+    return status == ""
+
+
+def _prism_stage_map(repo, pathspecs):
+    if not pathspecs:
+        return {}
+    try:
+        proc = _PRISM_SUBPROCESS_RUN(
+            ["git", "-C", str(repo), "ls-files", "--stage", "-z", "--", *pathspecs],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    staged = {}
+    for rec in proc.stdout.split(b"\0"):
+        if not rec:
+            continue
+        tab = rec.find(b"\t")
+        if tab <= 0:
+            return None
+        meta = rec[:tab].decode("utf-8", errors="replace").split()
+        if len(meta) < 3:
+            return None
+        rel = os.fsdecode(rec[tab + 1:])
+        staged[rel] = (meta[0], meta[1])
+    return staged
+
+
+def _prism_build_project_keys(repo, projects, project_scopes):
+    """Compute per-project content-addressed prismd AC keys for clean-tree React Doctor scans.
+
+    Caches only the raw React Doctor JSON report (not the baseline verdict), so baseline edits,
+    --update-baseline, and --strict toggles always re-evaluate freshly against cached reports.
+    - Full scan (scope is None): keyed on scripts/react-doctor/ + root configs + full <project>/ tree,
+      so unrelated project edits stay cached cross-commit.
+    - Scoped scan (scope['lint_files']): keyed on scripts/react-doctor/ + root configs + <project>/
+      config/manifest files + the exact lint_files blobs (fail-closed if any lint file is untracked).
+    """
+    active = [
+        p for p in projects
+        if project_scopes.get(p) is None or project_scopes[p]["lint_files"]
+    ]
+    if not active:
+        return {}
+    try:
+        with open(os.path.abspath(__file__), "rb") as handle:
+            gate_sha = hashlib.sha256(handle.read()).hexdigest()
+    except OSError:
+        return {}
+    pathspecs = ["scripts/react-doctor", *_PRISM_ROOT_CONFIG_FILES, *active]
+    stage_map = _prism_stage_map(repo, pathspecs)
+    if stage_map is None:
+        return {}
+
+    tool_entries = [
+        [rel, stage_map[rel][0], stage_map[rel][1]]
+        for rel in sorted(stage_map)
+        if rel.startswith("scripts/react-doctor/")
+    ]
+    if not tool_entries:
+        return {}
+    root_configs = [
+        [rel, stage_map[rel][0], stage_map[rel][1]]
+        for rel in _PRISM_ROOT_CONFIG_FILES
+        if rel in stage_map
+    ]
+    include_warnings = os.environ.get("CMUX_REACT_DOCTOR_INCLUDE_WARNINGS") == "1"
+    base_doc = {
+        "schema": _PRISM_RD_AC_SCHEMA,
+        "gate_sha256": gate_sha,
+        "include_warnings": include_warnings,
+        "tool_tree": tool_entries,
+        "root_configs": root_configs,
+        "platform": sys.platform,
+        "arch": platform.machine(),
+    }
+
+    keys = {}
+    for project in active:
+        prefix = project + "/"
+        proj_tracked = [rel for rel in sorted(stage_map) if rel.startswith(prefix)]
+        if not proj_tracked:
+            continue
+        scope = project_scopes.get(project)
+        if scope is None:
+            key_doc = {
+                **base_doc,
+                "project": project,
+                "mode": "full",
+                "project_tree": [[rel, stage_map[rel][0], stage_map[rel][1]] for rel in proj_tracked],
+            }
+            mode = "full"
+        else:
+            lint_entries = []
+            missing = False
+            for rel_in_proj in sorted(scope["lint_files"]):
+                full_rel = prefix + rel_in_proj
+                entry = stage_map.get(full_rel)
+                if entry is None:
+                    missing = True
+                    break
+                lint_entries.append([full_rel, entry[0], entry[1]])
+            if missing or not lint_entries:
+                continue
+            config_entries = [
+                [rel, stage_map[rel][0], stage_map[rel][1]]
+                for rel in proj_tracked
+                if _is_project_config_file(rel[len(prefix):])
+            ]
+            key_doc = {
+                **base_doc,
+                "project": project,
+                "mode": "scoped",
+                "project_configs": config_entries,
+                "lint_files": lint_entries,
+            }
+            mode = "scoped"
+        digest = hashlib.sha256(
+            json.dumps(key_doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        keys[project] = (digest, mode)
+    return keys
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--project", action="append", help="scan only this project (repeatable)")
@@ -452,6 +811,8 @@ def main(argv=None):
     parser.add_argument("--update-baseline", action="store_true", help="write the scanned projects' counts")
     parser.add_argument("--strict", action="store_true",
                         help="exit 1 on an added error or a failed scan (by default they are warnings: lint never stops a merge)")
+    parser.add_argument("--no-prism-cache", action="store_true",
+                        help="disable local prismd action cache lookups and writes")
     args = parser.parse_args(argv)
     level = "error" if args.strict else "warning"
 
@@ -478,10 +839,42 @@ def main(argv=None):
 
     out_dir = args.out_dir or tempfile.mkdtemp(prefix="react-doctor-")
     os.makedirs(out_dir, exist_ok=True)
-    if args.from_json_dir:
+
+    prism_sock = "" if (args.from_json_dir or args.no_prism_cache) else _prism_resolve_socket()
+    prism_head = ""
+    prism_keys = {}
+    prism_hit_paths = {}
+    if prism_sock and _prism_repo_is_clean(REPO):
+        prism_head = _prism_git(REPO, "rev-parse", "--verify", "HEAD") or ""
+        if prism_head:
+            prism_keys = _prism_build_project_keys(REPO, projects, project_scopes)
+            if prism_keys:
+                present = _prism_ac_has(prism_sock, [d for d, _ in prism_keys.values()])
+                for project, (digest, _mode) in prism_keys.items():
+                    if digest not in present:
+                        continue
+                    raw_bytes = _prism_ac_get_report_bytes(prism_sock, digest, project)
+                    if raw_bytes is None:
+                        continue
+                    cached_path = os.path.join(out_dir, report_name(project) + ".json")
+                    try:
+                        with open(cached_path, "wb") as handle:
+                            handle.write(raw_bytes)
+                        # Validate cached report before accepting hit so corrupt entries fail open.
+                        scope = project_scopes.get(project)
+                        load_report(cached_path, scoped=scope is not None)
+                        prism_hit_paths[project] = cached_path
+                    except (OSError, RuntimeError, ValueError):
+                        try:
+                            os.unlink(cached_path)
+                        except OSError:
+                            pass
+
+    uncached_projects = [p for p in projects if p not in prism_hit_paths]
+    if args.from_json_dir or not uncached_projects:
         binary, project_install_futures = None, {}
     else:
-        binary, project_install_futures = _prepare_tool_and_projects(projects, project_scopes)
+        binary, project_install_futures = _prepare_tool_and_projects(uncached_projects, project_scopes)
     baseline = load_baseline()
     failed = False
     table = ["| Project | Errors | Baseline | Warnings | New errors |", "|---|---:|---:|---:|---:|"]
@@ -503,9 +896,9 @@ def main(argv=None):
         return scan(binary, project, out_dir)
 
     scan_futures = {}
-    if not args.from_json_dir and len(projects) > 1 and _scan_workers(len(projects)) > 1:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=_scan_workers(len(projects))) as pool:
-            for project in projects:
+    if not args.from_json_dir and len(uncached_projects) > 1 and _scan_workers(len(uncached_projects)) > 1:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=_scan_workers(len(uncached_projects))) as pool:
+            for project in uncached_projects:
                 scope = project_scopes.get(project)
                 if scope is not None and not scope["lint_files"]:
                     continue
@@ -516,12 +909,15 @@ def main(argv=None):
                 scan_futures[project] = _submit_scan(pool, project)
             concurrent.futures.wait(scan_futures.values())
 
+    pending_prism_writes = []
     for project in projects:
         scope = project_scopes.get(project)
         scoped_files = scope["scoped_files"] if scope is not None else None
         try:
             if args.from_json_dir:
                 path = os.path.join(args.from_json_dir, report_name(project) + ".json")
+            elif project in prism_hit_paths:
+                path = prism_hit_paths[project]
             elif project in scan_futures:
                 path = scan_futures[project].result()
             else:
@@ -531,6 +927,12 @@ def main(argv=None):
                         inst_fut.result()
                 path = _submit_scan(None, project)
             report = load_report(path, scoped=scoped_files is not None)
+            if project in prism_keys and project not in prism_hit_paths:
+                try:
+                    with open(path, "rb") as handle:
+                        pending_prism_writes.append((project, handle.read()))
+                except OSError:
+                    pass
         except (RuntimeError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as error:
             print(f"::{level} title=React Doctor::{project}: {error}" if GITHUB else f"{level}: {project}: {error}")
             table.append(f"| {project} | scan failed | | | |")
@@ -562,6 +964,19 @@ def main(argv=None):
             note = (f"{project}: {gain} baseline error(s) fixed; lower the baseline in this commit: "
                     f"python3 scripts/ci/react_doctor_gate.py --project {project} --update-baseline")
             print(f"::notice title=React Doctor::{note}" if GITHUB else f"note: {note}")
+    if (
+        pending_prism_writes
+        and prism_sock
+        and prism_head
+        and _prism_git(REPO, "rev-parse", "--verify", "HEAD") == prism_head
+        and _prism_repo_is_clean(REPO)
+    ):
+        for project, raw_bytes in pending_prism_writes:
+            digest, mode = prism_keys[project]
+            _prism_ac_put_report_bytes(prism_sock, digest, project, mode, raw_bytes)
+    if prism_hit_paths:
+        print(f"react-doctor: {len(prism_hit_paths)}/{len(projects)} project(s) cached (prismd)")
+
     if args.update_baseline:
         write_baseline(baseline)
         print(f"react-doctor: wrote {os.path.relpath(BASELINE, REPO)}")
