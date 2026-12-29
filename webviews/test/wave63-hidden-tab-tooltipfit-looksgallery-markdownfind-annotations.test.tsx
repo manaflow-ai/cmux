@@ -5,7 +5,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LooksGalleryView } from "../src/pages/settings/components/LooksGalleryCard";
 import type { LookPreview, LooksGallery } from "../src/pages/settings/ops";
-import { markdownSurface, type MarkdownAnnotationHost } from "../src/pages/markdown/MarkdownAnnotations";
+import { markdownSurface, type MarkdownAnnotationHost } from "../src/pages/markdown/markdownAnnotationSurface";
 import { markdownFindTarget } from "../src/pages/markdown/markdownFind";
 import { fitTooltipWidth } from "../src/ui/tooltipFit";
 
