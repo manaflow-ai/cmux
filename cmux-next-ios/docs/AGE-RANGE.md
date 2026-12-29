@@ -19,6 +19,9 @@ one line and no other, so it asks with one age gate (18) and learns nothing narr
 | Declined, no range, or a range that spans 18 | **Unknown**, never taken as 18 or older. The app works, as it does for anyone whose age it does not know. |
 | An error (offline, no Apple Account) | Unknown, nothing stored; asked again the next time the app comes to the front. |
 
+- The closed screen says why and links the Terms. It never says how or where to change the range: 1798.501(d)(1)(B)
+  forbids prompting the person to change their age information. Check Again only asks iOS for the current signal,
+  which 1798.504(i) allows.
 - An adults-only feature, if one is ever added, must need `AgeSignal.adult`, not "not a minor".
 - A closed app opens only on a shared range of 18 or older. Declining, an error or leaving the state does not open it.
 - `isEligibleForAgeFeatures` is always asked first. The Act forbids asking for a signal where no law requires it.
@@ -26,7 +29,8 @@ one line and no other, so it asks with one age gate (18) and learns nothing narr
 ## When it asks
 
 When the app is in front, drawn and unlocked: on the first launch of a new install, and on the first launch of the
-update for people who already had the app (the Act gives those installs until 2027-07-01). An answer stands for 90
+update for people who already had the app (1798.502(b) gives installs from before 2027-01-01 until 2027-07-01; a
+download from 2027-01-01 on has no grace period, 1798.501(d)(1)(A)). An answer stands for 90
 days, or until iOS is updated, since an iOS update can bring a region's support. California needs iOS 27.3. Apple
 shares the range without a question for Apple Accounts created from 2027-01-01; other accounts can be asked and can
 decline.

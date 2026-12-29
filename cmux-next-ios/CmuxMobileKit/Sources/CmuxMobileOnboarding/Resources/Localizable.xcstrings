@@ -108,55 +108,55 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The age range shared with cmux is under 18, the minimum age in our [Terms of Service](https://cmux.com/terms-of-service). If it’s wrong, open Settings, tap your name, then Personal Information > Age Range for Apps."
+            "value": "The age range shared with cmux is under 18, the minimum age in our [Terms of Service](https://cmux.com/terms-of-service)."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der mit cmux geteilte Altersbereich liegt unter 18, dem Mindestalter in unseren [Nutzungsbedingungen](https://cmux.com/terms-of-service). Wenn er nicht stimmt, öffne die Einstellungen, tippe auf deinen Namen und dann auf „Persönliche Informationen“ > „Altersbereich für Apps“."
+            "value": "Der mit cmux geteilte Altersbereich liegt unter 18, dem Mindestalter in unseren [Nutzungsbedingungen](https://cmux.com/terms-of-service)."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "La tranche d’âge partagée avec cmux est inférieure à 18 ans, l’âge minimum de nos [conditions d’utilisation](https://cmux.com/terms-of-service). Si elle est incorrecte, ouvrez Réglages, touchez votre nom, puis Informations personnelles > Tranche d’âge pour les apps."
+            "value": "La tranche d’âge partagée avec cmux est inférieure à 18 ans, l’âge minimum de nos [conditions d’utilisation](https://cmux.com/terms-of-service)."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الفئة العمرية التي تمت مشاركتها مع cmux أقل من 18 عامًا، وهو الحد الأدنى للعمر في [شروط الخدمة](https://cmux.com/terms-of-service). إذا كانت غير صحيحة، فافتح الإعدادات واضغط على اسمك، ثم المعلومات الشخصية > الفئة العمرية للتطبيقات."
+            "value": "الفئة العمرية التي تمت مشاركتها مع cmux أقل من 18 عامًا، وهو الحد الأدنى للعمر في [شروط الخدمة](https://cmux.com/terms-of-service)."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El rango de edad compartido con cmux es inferior a 18 años, la edad mínima de nuestros [términos del servicio](https://cmux.com/terms-of-service). Si no es correcto, abre Ajustes, toca tu nombre y luego Información personal > Rango de edad para apps."
+            "value": "El rango de edad compartido con cmux es inferior a 18 años, la edad mínima de nuestros [términos del servicio](https://cmux.com/terms-of-service)."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "與 cmux 分享的年齡範圍未滿 18 歲，而 18 歲是我們[服務條款](https://cmux.com/terms-of-service)的最低年齡。如果有誤，請打開「設定」，點一下你的姓名，然後前往「個人資訊」>「App 的年齡範圍」。"
+            "value": "與 cmux 分享的年齡範圍未滿 18 歲，而 18 歲是我們[服務條款](https://cmux.com/terms-of-service)的最低年齡。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "与 cmux 共享的年龄范围未满 18 岁，而 18 岁是我们[服务条款](https://cmux.com/terms-of-service)规定的最低年龄。如果有误，请打开“设置”，轻点你的姓名，然后前往“个人信息”>“App 年龄范围”。"
+            "value": "与 cmux 共享的年龄范围未满 18 岁，而 18 岁是我们[服务条款](https://cmux.com/terms-of-service)规定的最低年龄。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux에 공유된 연령대가 [서비스 약관](https://cmux.com/terms-of-service)의 최소 연령인 만 18세 미만입니다. 잘못된 경우 설정을 열고 이름을 탭한 다음 개인정보 > 앱용 연령대로 이동하세요."
+            "value": "cmux에 공유된 연령대가 [서비스 약관](https://cmux.com/terms-of-service)의 최소 연령인 만 18세 미만입니다."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux に共有された年齢層は、[利用規約](https://cmux.com/terms-of-service)で定める最低年齢の 18 歳に達していません。間違っている場合は、「設定」を開いて自分の名前をタップし、「個人情報」>「アプリの年齢層」に進んでください。"
+            "value": "cmux に共有された年齢層は、[利用規約](https://cmux.com/terms-of-service)で定める最低年齢の 18 歳に達していません。"
           }
         }
       }

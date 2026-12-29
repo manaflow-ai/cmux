@@ -8,6 +8,7 @@ sends data off the phone, and no other Swift source names the framework.
 """
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "cmux-next-ios/CmuxMobileKit/Sources"
 SYSTEM = SOURCES / "CmuxMobileShell/AgeRangeSystem.swift"
 GATE = SOURCES / "CmuxMobileShell/AgeGate.swift"
+STRINGS = SOURCES / "CmuxMobileOnboarding/Resources/Localizable.xcstrings"
 VIEW = SOURCES / "CmuxMobileOnboarding/UnderageView.swift"
 ENTITLEMENTS = ROOT / "cmux-next-ios/App"
 ALLOWED_IMPORTS = {"CmuxMobileDesign", "CmuxMobileModel", "DeclaredAgeRange", "Foundation", "Observation", "SwiftUI", "UIKit"}
@@ -44,6 +46,21 @@ class AgeRangeStaysOnThePhone(unittest.TestCase):
     def test_eligibility_is_asked_before_the_range(self) -> None:
         ask = code(GATE).split("private func ask()", 1)[1]
         self.assertLess(ask.index("system.isEligible()"), ask.index("system.request("))
+
+    def test_the_closed_screen_never_says_how_to_change_the_age(self) -> None:
+        """Civil Code 1798.501(d)(1)(B): no prompt to change the person's age information, in any language.
+
+        The message is one sentence that ends after its Terms link; a path through Settings was a second one.
+        """
+        strings = {key: value["localizations"] for key, value in json.loads(STRINGS.read_text())["strings"].items()
+                   if key.startswith("onboarding.age.")}
+        self.assertIn("onboarding.age.message", strings)
+        for key, languages in strings.items():
+            for language, entry in languages.items():
+                text = re.sub(r"\]\([^)]*\)", "]", entry["stringUnit"]["value"])
+                self.assertNotIn(">", text, f"{key} {language}: a path through Settings")
+                self.assertLessEqual(len(re.findall(r"[.。]", text)), 1, f"{key} {language}: more than one sentence")
+        self.assertNotIn("Settings", code(VIEW))
 
     def test_every_distribution_build_asks_for_the_capability(self) -> None:
         for name in ("TestFlight", "TestFlight-Group", "TestFlight-Links", "TestFlight-Links-Group"):

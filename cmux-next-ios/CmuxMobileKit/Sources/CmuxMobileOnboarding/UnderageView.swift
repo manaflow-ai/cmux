@@ -4,8 +4,10 @@ import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
 
-/// The whole app for a person whose shared age range is under 18 (docs/AGE-RANGE.md): why, where to correct it,
-/// and Check Again.
+/// The whole app for a person whose shared age range is under 18 (docs/AGE-RANGE.md): why, and Check Again.
+///
+/// It never says how or where to change the range: Civil Code 1798.501(d)(1)(B), "shall not prompt the user to change
+/// the user's age information" (`tests/test_ios_age_range_private.py`).
 public struct UnderageView: View {
     let isChecking: Bool
     /// Check Again ran and the answer still closes the app.
@@ -44,7 +46,7 @@ public struct UnderageView: View {
 
     private var message: AttributedString {
         let markdown = String(localized: "onboarding.age.message",
-                              defaultValue: "The age range shared with cmux is under 18, the minimum age in our [Terms of Service](https://cmux.com/terms-of-service). If it’s wrong, open Settings, tap your name, then Personal Information > Age Range for Apps.",
+                              defaultValue: "The age range shared with cmux is under 18, the minimum age in our [Terms of Service](https://cmux.com/terms-of-service).",
                               bundle: .module)
         return (try? AttributedString(markdown: markdown)) ?? AttributedString(markdown)
     }

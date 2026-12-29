@@ -25,6 +25,9 @@ final class AgeRangeUITests: XCTestCase {
         XCTAssertTrue(again.waitForExistence(timeout: 30), "\(signal) closes the app\n\(app.debugDescription)")
         XCTAssertTrue(app.staticTexts["You need to be 18 to use cmux"].exists)
         XCTAssertTrue(app.links["Terms of Service"].firstMatch.exists)
+        // Civil Code 1798.501(d)(1)(B): the app may not prompt the person to change their age information.
+        let prompts = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'Settings' OR label CONTAINS[c] 'Personal Information'"))
+        XCTAssertEqual(prompts.count, 0, "nothing says where to change the range")
         XCTAssertFalse(app.shellMarker.exists, "nothing of the app is behind it")
         capture(app, "age-\(signal)-\(look)")
         again.tap()
