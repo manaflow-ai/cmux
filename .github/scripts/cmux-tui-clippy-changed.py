@@ -1189,6 +1189,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lints-on-changed-lines", action="store_true",
                         help="fail on a lint whose primary span is on a line the change adds or edits (git diff "
                              "--base..HEAD); lints on lines it does not touch stay warnings (cmux-next fast gates)")
+    parser.add_argument("--report-changed-lines-verdict", action="store_true",
+                        help="also print a single changed-lines-verdict line (pass/fail) without changing exit status, "
+                             "so fast-gates compile-rust can reuse this clippy-changed run (also via "
+                             "CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1)")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
                         help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
                              "touching them would, to put that selection's dependency units in the seed (never fails)")
@@ -1334,14 +1338,25 @@ def main(argv: list[str] | None = None) -> int:
         clear_ratchet_handoff(handoff_dir)
         if autofixed(repo, command, paths, workspace, args.autofixed_ok, touched_members):
             return 0
+    report_verdict = (
+        (args.report_changed_lines_verdict or os.environ.get("CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT") == "1")
+        and not args.lints_on_changed_lines
+        and not args.panic_ratchet
+        and paths is not None
+        and bool(base)
+    )
     if result.rc and result.lock:
         print(stale_lock_error("cmux-tui clippy", result.lock))
+        if report_verdict:
+            print("cmux-tui-clippy-changed: changed-lines-verdict: fail (stale lock)")
         return 1
     if result.rc and not result.compile_errors and result.lint_errors:
         # Cargo stopped only on lints (a level --cap-lints did not reach): a lint is never a stop.
         if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
                                                               scope):
             return 1
+        if report_verdict:
+            report_changed_lines_verdict(repo, base, result.lints)
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
         return 0
@@ -1372,7 +1387,11 @@ def main(argv: list[str] | None = None) -> int:
               f"cmux-tui and fix each error"
               f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
         name_base_reds(repo, base if paths is not None else "", red_files)
+        if report_verdict:
+            print("cmux-tui-clippy-changed: changed-lines-verdict: fail (compile errors)")
         return 1
+    if report_verdict:
+        report_changed_lines_verdict(repo, base, result.lints)
     return 1 if own_lints else 0
 
 
@@ -1454,23 +1473,14 @@ def orphaned(lint: dict, orphans: dict[str, set[str]]) -> bool:
     return lint["code"] in ORPHAN_LINTS and bool(lint_names(lint["message"]) & names)
 
 
-def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
-    """Fail-level report of LINTS on lines the change adds or edits; return how many.
-
-    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
-    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
-    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
-    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
-    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
+def _find_own_lints(repo: Path, base: str, lints: list[dict]) -> tuple[list[dict], list[str]] | None:
+    """Return (own_lints, reasons) on lines BASE..HEAD adds/edits or orphans, or None if diff is unavailable."""
     if not base:
-        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
-        return 0
+        return None
     try:
         touched = changed_lines(repo, base)
     except subprocess.CalledProcessError:
-        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
-        return 0
+        return None
     try:
         orphans = orphan_names(repo, base) if any(lint["code"] in ORPHAN_LINTS for lint in lints) else {}
     except subprocess.CalledProcessError:
@@ -1485,6 +1495,38 @@ def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> 
         elif orphaned(lint, orphans):
             own.append(lint)
             why.append("this change deletes its last use")
+    return own, why
+
+
+def report_changed_lines_verdict(repo: Path, base: str, lints: list[dict]) -> None:
+    """Emit a single machine-readable changed-lines verdict line without annotations or failing the run."""
+    found = _find_own_lints(repo, base, lints)
+    if found is None:
+        return
+    own, _ = found
+    if own:
+        print(f"cmux-tui-clippy-changed: changed-lines-verdict: fail ({len(own)} own lint(s))")
+    else:
+        print(f"cmux-tui-clippy-changed: changed-lines-verdict: pass (0 own lint(s), {len(lints)} elsewhere)")
+
+
+def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
+    """Fail-level report of LINTS on lines the change adds or edits; return how many.
+
+    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
+    is lint level stuff you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
+    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
+    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
+    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
+    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
+    if not base:
+        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
+        return 0
+    found = _find_own_lints(repo, base, lints)
+    if found is None:
+        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
+        return 0
+    own, why = found
     for lint, reason in list(zip(own, why))[:MAX_ANNOTATIONS]:
         print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
               f"title={escape_property('clippy ' + lint['code'] + ' (' + reason + ')')}::"
