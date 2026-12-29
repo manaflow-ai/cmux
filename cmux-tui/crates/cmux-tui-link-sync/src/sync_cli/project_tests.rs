@@ -984,3 +984,85 @@ fn projection_cache_env_and_pass1_early_bailout_preserve_fit_and_base() {
     );
     assert!(fitted.base_stage.is_some(), "pruned pass 1 must still produce Bring Back base stage");
 }
+
+#[test]
+fn staged_record_read_into_and_depth_buckets_overflow_round_trip() {
+    let mut rec_a = sort::StagedRecord {
+        nul_key: sort::StagedRecord::key_bytes("alpha/beta/gamma.rs"),
+        priority: sort::PRIO_REAL,
+        rec_kind: sort::REC_FILE,
+        origin_kind: sort::ORIGIN_ROOT,
+        has_id: true,
+        mode: 0o644,
+        size: 12_345,
+        mtime_ns: 1_700_000_000_123_456_789,
+        dev: 42,
+        ino: 99_001,
+        aux_a: 7,
+        aux_b: 88,
+        text_a: b"alt/subpath".to_vec(),
+        text_b: b"mac/target".to_vec(),
+    };
+    let rec_b = sort::StagedRecord {
+        nul_key: sort::StagedRecord::key_bytes("z.txt"),
+        priority: sort::PRIO_KEPT,
+        rec_kind: sort::REC_KEPT_FILE,
+        origin_kind: sort::ORIGIN_NONE,
+        has_id: false,
+        mode: 0o600,
+        size: 0,
+        mtime_ns: -5,
+        dev: 0,
+        ino: 0,
+        aux_a: 0,
+        aux_b: 0,
+        text_a: Vec::new(),
+        text_b: Vec::new(),
+    };
+
+    let mut wire = Vec::new();
+    rec_a.write_to(&mut wire).unwrap();
+    rec_b.write_to(&mut wire).unwrap();
+
+    let mut cursor = std::io::Cursor::new(&wire);
+    let mut reused = sort::StagedRecord::empty();
+    assert!(reused.read_into(&mut cursor).unwrap());
+    assert_eq!(reused.nul_key, rec_a.nul_key);
+    assert_eq!(reused.priority, rec_a.priority);
+    assert_eq!(reused.rec_kind, rec_a.rec_kind);
+    assert_eq!(reused.origin_kind, rec_a.origin_kind);
+    assert_eq!(reused.has_id, rec_a.has_id);
+    assert_eq!(reused.mode, rec_a.mode);
+    assert_eq!(reused.size, rec_a.size);
+    assert_eq!(reused.mtime_ns, rec_a.mtime_ns);
+    assert_eq!(reused.dev, rec_a.dev);
+    assert_eq!(reused.ino, rec_a.ino);
+    assert_eq!(reused.aux_a, rec_a.aux_a);
+    assert_eq!(reused.aux_b, rec_a.aux_b);
+    assert_eq!(reused.text_a, rec_a.text_a);
+    assert_eq!(reused.text_b, rec_a.text_b);
+
+    // Reusing the same record for a shorter record with empty text_a/text_b clears prior tails.
+    assert!(reused.read_into(&mut cursor).unwrap());
+    assert_eq!(reused.nul_key, rec_b.nul_key);
+    assert!(reused.text_a.is_empty());
+    assert!(reused.text_b.is_empty());
+    assert_eq!(reused.mtime_ns, -5);
+    assert!(!reused.read_into(&mut cursor).unwrap());
+
+    // Overflow depth buckets (>96) skip non-matching depths and copy matching depths intact.
+    let mut bw = sort::DepthBucketsWriter::new().unwrap();
+    bw.push(98, &rec_a).unwrap();
+    bw.push(100, &rec_b).unwrap();
+    rec_a.size = 777;
+    bw.push(100, &rec_a).unwrap();
+    let mut buckets = bw.finish().unwrap();
+    assert_eq!(buckets.count_at(98), 1);
+    assert_eq!(buckets.count_at(100), 2);
+    let mut f100 = buckets.take_depth_file(100).unwrap().unwrap();
+    assert!(reused.read_into(&mut f100).unwrap());
+    assert_eq!(reused.nul_key, rec_b.nul_key);
+    assert!(reused.read_into(&mut f100).unwrap());
+    assert_eq!(reused.size, 777);
+    assert!(!reused.read_into(&mut f100).unwrap());
+}
