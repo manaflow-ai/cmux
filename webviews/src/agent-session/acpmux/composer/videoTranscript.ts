@@ -27,14 +27,15 @@ const finite = (value: unknown): value is number => typeof value === "number" &&
 export function parseVideoTranscript(value: unknown): VideoTranscript | undefined {
   const raw = value as Partial<Record<keyof VideoTranscript, unknown>> | null | undefined;
   if (!raw || !Array.isArray(raw.segments) || !finite(raw.heardMs) || !finite(raw.durationMs)) return undefined;
-  const segments = raw.segments.flatMap((segment: unknown) => {
-    const { startMs, endMs, text } = (segment ?? {}) as Partial<Record<keyof VideoTranscriptSegment, unknown>>;
-    return finite(startMs) && finite(endMs) && endMs >= startMs && typeof text === "string" && text.trim()
-      ? [{ startMs, endMs, text: text.trim() }]
-      : [];
-  });
+  const segments: VideoTranscriptSegment[] = [];
+  for (let i = 0; i < raw.segments.length && segments.length < MAX_SEGMENTS; i += 1) {
+    const { startMs, endMs, text } = (raw.segments[i] ?? {}) as Partial<Record<keyof VideoTranscriptSegment, unknown>>;
+    if (!finite(startMs) || !finite(endMs) || endMs < startMs || typeof text !== "string") continue;
+    const trimmed = text.trim();
+    if (trimmed) segments.push({ startMs, endMs, text: trimmed });
+  }
   if (!segments.length) return undefined;
-  return { segments: segments.slice(0, MAX_SEGMENTS), heardMs: raw.heardMs, durationMs: raw.durationMs };
+  return { segments, heardMs: raw.heardMs, durationMs: raw.durationMs };
 }
 
 /// `ms` as m:ss (h:mm:ss past an hour).
@@ -80,11 +81,17 @@ export function promptContext(
   attachments: readonly ComposerAttachment[],
 ): string | undefined {
   let context = base ?? "";
-  for (const chip of attachments) {
+  let contextBytes = context ? bytes(context) : 0;
+  const separator = "\n\n";
+  const sepBytes = 2;
+  for (let i = 0; i < attachments.length; i += 1) {
+    const chip = attachments[i]!;
     if (!chip.transcript) continue;
-    const separator = "\n\n";
-    const piece = videoContext(chip.name, chip.transcript, MAX_CONTEXT_BYTES - bytes(context) - bytes(separator));
-    if (piece) context += separator + piece;
+    const piece = videoContext(chip.name, chip.transcript, MAX_CONTEXT_BYTES - contextBytes - sepBytes);
+    if (piece) {
+      context += separator + piece;
+      contextBytes += sepBytes + bytes(piece);
+    }
   }
   return context || undefined;
 }
