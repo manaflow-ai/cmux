@@ -5,7 +5,7 @@
 // column, where a running row has no mark, so its arrival moves nothing; the panel and the run open
 // below the row as a disclosure does.
 import type { KeyboardEvent, MouseEvent } from "react";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -456,7 +456,7 @@ function RunElsewhereStream({
     };
   }, [live, runs, taskId, toolCallId]);
   // Follow the end while the reader is at it, as a terminal does.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = outputRef.current;
     if (!node) return;
     if (node.scrollHeight - node.scrollTop - node.clientHeight < 48) node.scrollTop = node.scrollHeight;

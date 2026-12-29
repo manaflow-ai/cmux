@@ -1,8 +1,10 @@
 // Diff toolbar controls: the source menu pill, the jump-to-file palette, the
 // floating toolbar pill and its "..." options menu. State lives in App; the
 // models (what each control shows and does) are in toolbar-model.ts.
-import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties } from "react";
-import { createPortal } from "react-dom";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { observeElementsResize } from "./ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "./ui/visibleInterval";
+import { createPortal, flushSync } from "react-dom";
 import { useInPlaceGlassBlur } from "./ui/glass/pageGlassBlur";
 import { useScrollEdges } from "./ui/scrollEdges";
 import { VirtualList } from "./ui/VirtualList";
@@ -42,31 +44,73 @@ const VIEWPORT_MARGIN = 8;
  */
 function useAnchoredPopover(open: boolean, anchorRef: React.RefObject<HTMLElement | null>, width: number) {
   const [style, setStyle] = useState<AnchorStyle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setStyle(null);
       return;
     }
-    const reposition = () => {
-      const anchor = anchorRef.current;
-      if (!anchor) return;
-      const rect = anchor.getBoundingClientRect();
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const doc = anchor.ownerDocument;
+    let active = true;
+    let pending = false;
+    const readStyle = (fromObserver: boolean): AnchorStyle | undefined => {
+      if (isPageHidden(doc)) {
+        pending = true;
+        return undefined;
+      }
+      pending = false;
+      const currentAnchor = anchorRef.current;
+      if (!currentAnchor) return undefined;
+      const rect = currentAnchor.getBoundingClientRect();
+      if (fromObserver && rect.width <= 0 && rect.height <= 0) return undefined;
       const fitted = Math.min(width, window.innerWidth - VIEWPORT_MARGIN * 2);
       const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.left, window.innerWidth - fitted - VIEWPORT_MARGIN));
       const top = rect.bottom + POPOVER_GAP;
       const maxHeight = Math.max(120, window.innerHeight - top - VIEWPORT_MARGIN);
+      return { top, left, width: fitted, maxHeight };
+    };
+    const applyStyle = (next: AnchorStyle | undefined) => {
+      if (!active || !next) return;
       // Scrolling inside the popover reaches this capture listener too: the same place keeps the
       // same style object, so the popover and its rows do not render again for it.
       setStyle((previous) =>
-        previous?.top === top && previous.left === left && previous.width === fitted && previous.maxHeight === maxHeight
+        previous !== null &&
+        previous.top === next.top &&
+        previous.left === next.left &&
+        previous.width === next.width &&
+        previous.maxHeight === next.maxHeight
           ? previous
-          : { top, left, width: fitted, maxHeight },
+          : next,
       );
     };
+    const reposition = () => applyStyle(readStyle(false));
     reposition();
+    const resizeTargets: Element[] = [];
+    for (let el: Element | null = anchor; el && el !== doc.body && el !== doc.documentElement; el = el.parentElement) {
+      resizeTargets.push(el);
+    }
+    if (resizeTargets.length === 0) resizeTargets.push(anchor);
+    let observing = false;
+    const stopResize = observeElementsResize(resizeTargets, () => {
+      const next = readStyle(true);
+      if (!next) return;
+      const apply = () => applyStyle(next);
+      return observing ? () => flushSync(apply) : apply;
+    });
+    observing = true;
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden && pending) {
+        pending = false;
+        reposition();
+      }
+    }, doc);
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
     return () => {
+      active = false;
+      stopResize();
+      stopVisibility();
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
