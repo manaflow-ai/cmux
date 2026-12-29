@@ -240,8 +240,8 @@ export function useSessionHover(
         inside.current.focus();
       }
     },
-    ...(intent.shown ? { "aria-describedby": cardId } : {}),
   };
+  if (intent.shown) trigger["aria-describedby"] = cardId;
   const card = placed ? (
     <AnchoredCard
       id={cardId}

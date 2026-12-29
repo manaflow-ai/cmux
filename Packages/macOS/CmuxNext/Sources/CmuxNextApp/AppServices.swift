@@ -626,7 +626,7 @@ final class AppServices {
          agentPaneStateFiles: AgentPaneStateFiles = AgentPaneStateFiles(), newTabPlaceSource: @escaping @MainActor (WorkspaceModel) -> NewTabPlaces.Source = { NewTabPlaces.Source($0) }, preloadedSidebarSnapshot: SidebarSnapshotDocument?? = nil, preloadedChatFaces: KeptChatFaces?? = nil) {
         self.work = work; memoryPressure = MemoryPressureEvents(source: memoryPressureSource)
         bundledCLI = BundledExecutable.cli(resources: Bundle.main.resourceURL, work: work)
-        (iphone, browserStores) = (IPhoneHostService(loginKeychain: loginKeychain, appearance: ThemeScope.app), .application(loginKeychain: loginKeychain, captureHelper: { await MacScreenHelper.pageCaptureHelper().map { BrowserCaptureHelper(name: $0.name, readsLocation: $0.readsLocation, start: $0.start) } }))
+        (iphone, browserStores) = (IPhoneHostService(loginKeychain: loginKeychain, appearance: .themeScope(.app), dialogHost: .design), .application(loginKeychain: loginKeychain, captureHelper: { await MacScreenHelper.pageCaptureHelper().map { BrowserCaptureHelper(name: $0.name, readsLocation: $0.readsLocation, start: $0.start) } }))
         (self.launchImages, self.relaunchWake, self.keyWindowSource, self.appActiveSource, self.peerApprover, self.heldKeyReplay) = (launchImages, relaunchWake, keyWindowSource, appActiveSource, peerApprover, heldKeyReplay)
         (self.agentPaneStateFiles, self.newTabPlaces) = (agentPaneStateFiles, NewTabPlacesKept(home: NSHomeDirectory(), source: newTabPlaceSource))
         agentPaneStateLoss = AgentPaneStateLoss(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent())

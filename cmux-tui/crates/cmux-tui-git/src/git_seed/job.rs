@@ -750,7 +750,8 @@ fn new_id() -> String {
             *slot = byte;
         }
     }
-    let mut out = String::with_capacity("seed_".len() + random.len() * 2);
+    let mut out =
+        String::with_capacity("seed_".len().saturating_add(random.len().saturating_mul(2)));
     out.push_str("seed_");
     crate::push_hex_lower(&mut out, &random);
     out

@@ -77,7 +77,12 @@ const gallery = new PrefixFold<AcpmuxRow, Step, GalleryItem[]>(rowSteps, (steps)
   let turn: GalleryItem[] | undefined;
   let started = false;
   const settle = (ended: boolean) => {
-    if (turn) items.push(...(ended ? turn : turn.filter((item) => item.kind !== "render")));
+    if (turn) {
+      for (let i = 0; i < turn.length; i += 1) {
+        const item = turn[i]!;
+        if (ended || item.kind !== "render") items.push(item);
+      }
+    }
     turn = undefined;
   };
   for (const step of steps) {
@@ -136,10 +141,19 @@ export function viewerImages(
   }
   const index = images.findIndex((image) => image.open);
   if (index < 0) return { images: [{ src, alt, path }], index: 0 };
-  return {
-    images: images.map(({ open: _open, ...image }, i) =>
-      i === index ? { ...image, src, alt: alt || image.alt, ...(path ? { path } : {}) } : image,
-    ),
-    index,
-  };
+  const out: ChatImage[] = [];
+  for (let i = 0; i < images.length; i += 1) {
+    const entry = images[i]!;
+    if (i === index) {
+      const next: ChatImage = { src, alt: alt || entry.alt };
+      if (path) next.path = path;
+      else if (entry.path !== undefined) next.path = entry.path;
+      out.push(next);
+    } else {
+      const next: ChatImage = { src: entry.src, alt: entry.alt };
+      if (entry.path !== undefined) next.path = entry.path;
+      out.push(next);
+    }
+  }
+  return { images: out, index };
 }

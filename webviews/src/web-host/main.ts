@@ -30,13 +30,14 @@ if (typeof window !== "undefined" && document.getElementById("root")) {
     showNothing(start.open === "nothing" ? start.reason : NO_MACHINE_REASON);
   } else {
     const machine = start.route.machine;
-    installDevHost({
+    const params: Parameters<typeof installDevHost>[0] = {
       ...connection,
       sessionId: start.route.session,
       newSession: false,
       sessionMustExist: true,
-      ...(machine && "name" in machine ? { machineName: machine.name } : {}),
-    });
+    };
+    if (machine && "name" in machine) params.machineName = machine.name;
+    installDevHost(params);
     installBrowserHost();
     mountAcpmux();
   }

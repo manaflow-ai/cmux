@@ -123,3 +123,28 @@ fn a_swept_fence_is_free_while_a_forked_child_keeps_the_sweeps_descriptor() {
     assert!(taken, "the sweep's lock stayed held through a forked child's copy");
     let _ = fs::remove_dir_all(dir);
 }
+
+/// A dropped PTY ownership lock is free at once, even while a concurrently
+/// forked child still holds an inherited copy of its open file description
+/// before exec (for example, another thread spawning a subprocess on Linux).
+#[test]
+fn a_dropped_pty_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
+    let dir = std::env::temp_dir().join(format!(
+        "cmux-pty-lock-drop-fork-{}-{}",
+        std::process::id(),
+        RECORD_TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let record = dir.join("t.json");
+    let held = PtyOwnershipLock::acquire(&record, "t", "i").unwrap();
+    let keeper = crate::fork_tests::Keeper::fork();
+    drop(held);
+    let reacquired = PtyOwnershipLock::acquire(&record, "t", "i");
+    drop(keeper);
+    assert!(
+        reacquired.is_ok(),
+        "a dropped PtyOwnershipLock stayed held through a forked child's copy: {reacquired:?}"
+    );
+    drop(reacquired);
+    let _ = fs::remove_dir_all(dir);
+}

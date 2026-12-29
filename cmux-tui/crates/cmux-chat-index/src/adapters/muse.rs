@@ -46,7 +46,7 @@ fn pick<'a>(cols: &HashSet<String>, name: &'a str) -> &'a str {
 fn micros_to_ms(cell: ValueRef<'_>) -> Option<i64> {
     match cell {
         ValueRef::Integer(value) if value > 0 => Some(value / 1000),
-        ValueRef::Real(value) if value > 0.0 => Some((value / 1000.0) as i64),
+        ValueRef::Real(value) if value > 0.0 => crate::time::f64_trunc_to_i64(value / 1000.0),
         _ => None,
     }
 }

@@ -40,20 +40,28 @@ export function ClampedText({
       const limit = lines * parseFloat(doc.defaultView!.getComputedStyle(node).lineHeight);
       return node.scrollHeight > limit + 1 ? wholeLineCut(node, limit) : undefined;
     };
-    let lastCut = readCut();
-    setCutAt(lastCut);
+    let pending = isPageHidden(doc);
+    let measured = !pending;
+    let lastCut: number | undefined;
+    if (!pending) {
+      lastCut = readCut();
+      setCutAt(lastCut);
+    }
+    const flushVisibleCut = () => {
+      if (!pending || isPageHidden(doc)) return;
+      pending = false;
+      if (node.clientWidth <= 0 && node.clientHeight <= 0) return;
+      const next = readCut();
+      if (measured && next === lastCut) return;
+      measured = true;
+      lastCut = next;
+      setCutAt(next);
+    };
     // The pane's width decides the wrap and therefore the safe cut.
-    let pending = false;
     const stopVisibility = onPageVisibilityChange((hidden) => {
-      if (!hidden && pending) {
-        pending = false;
-        if (node.clientWidth <= 0 && node.clientHeight <= 0) return;
-        const next = readCut();
-        if (next === lastCut) return;
-        lastCut = next;
-        setCutAt(next);
-      }
+      if (!hidden) flushVisibleCut();
     }, doc);
+    if (pending && !isPageHidden(doc)) flushVisibleCut();
     const stopResize = observeElementsResize([node, node.firstElementChild], () => {
       if (isPageHidden(doc)) {
         pending = true;
@@ -61,7 +69,8 @@ export function ClampedText({
       }
       if (node.clientWidth <= 0 && node.clientHeight <= 0) return;
       const next = readCut();
-      if (next === lastCut) return;
+      if (measured && next === lastCut) return;
+      measured = true;
       lastCut = next;
       return () => {
         // row-motion-ok: pre-paint ResizeObserver clamp commit in Phase 2 (not row self-motion)

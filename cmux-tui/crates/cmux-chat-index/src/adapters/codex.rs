@@ -54,7 +54,7 @@ fn collect_rollouts(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     for child in children.flatten() {
         let Ok(kind) = child.file_type() else { continue };
         if kind.is_dir() && depth > 1 {
-            collect_rollouts(&child.path(), depth - 1, out);
+            collect_rollouts(&child.path(), depth.saturating_sub(1), out);
         } else if kind.is_file() && child.file_name().to_str().is_some_and(is_rollout) {
             out.push(child.path());
         }
@@ -81,7 +81,9 @@ fn request_text(content: &Value) -> Option<String> {
                         buf.push('\n');
                         buf.push_str(text);
                     } else if let Some(first) = single {
-                        let mut buf = String::with_capacity(first.len() + 1 + text.len());
+                        let mut buf = String::with_capacity(
+                            first.len().saturating_add(text.len()).saturating_add(1),
+                        );
                         buf.push_str(first);
                         buf.push('\n');
                         buf.push_str(text);
@@ -170,7 +172,7 @@ pub(super) fn read(
     let offset = session.fold_from(from, |line| {
         if wrapped {
             if USER_MESSAGE_FINDER.find(line).is_some() {
-                tally.messages += 1;
+                tally.messages = tally.messages.saturating_add(1);
                 if tally.first_prompt.is_none()
                     && let Ok(record) = serde_json::from_slice::<UserMessageLine>(line)
                 {
@@ -179,7 +181,7 @@ pub(super) fn read(
             } else if USER_TEXT_FINDER.find(line).is_some()
                 && let Some(prompt) = parse_typed_prompt(line, tally.first_prompt.is_none())
             {
-                tally.messages += 1;
+                tally.messages = tally.messages.saturating_add(1);
                 if let Some(title) = prompt {
                     tally.first_prompt.get_or_insert(title);
                 }
@@ -194,7 +196,7 @@ pub(super) fn read(
                 tally.cwd = environment_cwd(content);
             }
             if let Some(prompt) = request_text(content) {
-                tally.messages += 1;
+                tally.messages = tally.messages.saturating_add(1);
                 tally.first_prompt.get_or_insert(prompt);
             }
         }
@@ -213,9 +215,9 @@ pub(super) fn read(
 fn environment_cwd(content: &Value) -> Option<String> {
     let extract = |text: &str| -> Option<String> {
         let body = text.trim_start().strip_prefix("<environment_context>")?;
-        let start = body.find("<cwd>")? + "<cwd>".len();
+        let start = body.find("<cwd>")?.saturating_add("<cwd>".len());
         let len = body.get(start..)?.find("</cwd>")?;
-        let cwd = body.get(start..start + len)?.trim();
+        let cwd = body.get(start..start.saturating_add(len))?.trim();
         (!cwd.is_empty()).then(|| cwd.to_owned())
     };
     match content {
@@ -250,7 +252,7 @@ fn read_typescript_rollout(path: &Path, mut entry: ChatEntry) -> io::Result<Opti
     let mut first_title = None;
     for item in users {
         if let Some(prompt) = item.get("content").and_then(request_text) {
-            count += 1;
+            count = count.saturating_add(1);
             if first_title.is_none() {
                 first_title = Some(prompt);
             }

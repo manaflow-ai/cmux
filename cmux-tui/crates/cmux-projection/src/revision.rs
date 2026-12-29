@@ -12,7 +12,6 @@
 //! format (`cmux-sync-tree 1`, then one hash per line), with the root piece first.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::Read as _;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -143,7 +142,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
+    bytes.iter().fold(String::with_capacity(bytes.len().saturating_mul(2)), |mut out, byte| {
         let _ = write!(out, "{byte:02x}");
         out
     })
@@ -156,7 +155,9 @@ pub fn is_sha(text: &str) -> bool {
 }
 
 fn cost(entry: &Entry) -> usize {
-    40 + entry.name.len() + entry.link.as_ref().map_or(0, String::len)
+    40usize
+        .saturating_add(entry.name.len())
+        .saturating_add(entry.link.as_ref().map_or(0, String::len))
 }
 
 /// Splits `manifest` into pieces. The same listing always splits into the same pieces.
@@ -172,14 +173,16 @@ pub fn split(manifest: &Manifest) -> anyhow::Result<Split> {
             continue;
         };
         let first = folder.first_child as usize;
-        let children = entries.get(first..first + folder.children as usize).unwrap_or(&[]);
+        let children =
+            entries.get(first..first.saturating_add(folder.children as usize)).unwrap_or(&[]);
         let mut total = 0usize;
         let mut open: Vec<usize> = Vec::new();
         for (at, child) in children.iter().enumerate() {
-            total += cost(child);
+            total = total.saturating_add(cost(child));
             if child.kind == Kind::Dir {
-                total += folded.get(first + at).copied().unwrap_or(0);
-                open.push(first + at);
+                let child_idx = first.saturating_add(at);
+                total = total.saturating_add(folded.get(child_idx).copied().unwrap_or(0));
+                open.push(child_idx);
             }
         }
         if total > PIECE_TARGET {
@@ -199,7 +202,7 @@ pub fn split(manifest: &Manifest) -> anyhow::Result<Split> {
                     *flag = true;
                 }
                 // The child's listing leaves this piece; a stub (a hash) stays.
-                total = total.saturating_sub(own) + 32;
+                total = total.saturating_sub(own).saturating_add(32);
             }
         }
         if let Some(slot) = folded.get_mut(index) {
@@ -210,29 +213,138 @@ pub fn split(manifest: &Manifest) -> anyhow::Result<Split> {
         *root = true;
     }
 
-    // Deepest piece first, so a stub's hash is known when its folder's piece is written.
-    let mut hashes: HashMap<usize, [u8; 32]> = HashMap::new();
-    let mut pieces: Vec<Piece> = Vec::new();
-    let mut seen: HashMap<String, ()> = HashMap::new();
-    let mut root = String::new();
+    // Identify leaf pieces (no child pieces below them): they are completely independent and
+    // can be serialized, compressed, and SHA-256 hashed in parallel across threads.
+    let mut has_child_piece = vec![false; count];
+    for index in (1..count).rev() {
+        let is_apart_or_parent = apart.get(index).copied().unwrap_or(false)
+            || has_child_piece.get(index).copied().unwrap_or(false);
+        if is_apart_or_parent
+            && let Some(parent) = entries.get(index).map(|e| e.parent as usize)
+            && let Some(slot) = has_child_piece.get_mut(parent)
+        {
+            *slot = true;
+        }
+    }
+    let mut leaf_indices: Vec<usize> = Vec::new();
+    let mut internal_indices: Vec<usize> = Vec::new();
     for index in (0..count).rev() {
         if !apart.get(index).copied().unwrap_or(false) {
             continue;
         }
-        let wire = piece_of(entries, &apart, &hashes, index)?;
-        let raw = bincode::serialize(&wire)?;
-        let bytes = zstd::encode_all(raw.as_slice(), 3)?;
-        anyhow::ensure!(
-            bytes.len() <= MAX_BLOB_BYTES,
-            "a folder's listing is too big for one blob"
-        );
-        let sha256 = sha256_hex(&bytes);
-        hashes.insert(index, Sha256::digest(&bytes).into());
-        if index == ROOT as usize {
-            root.clone_from(&sha256);
+        if !has_child_piece.get(index).copied().unwrap_or(false) {
+            leaf_indices.push(index);
+        } else {
+            internal_indices.push(index);
         }
-        if seen.insert(sha256.clone(), ()).is_none() {
-            pieces.push(Piece { sha256, bytes });
+    }
+
+    let mut hashes: HashMap<usize, [u8; 32]> =
+        HashMap::with_capacity(leaf_indices.len().saturating_add(internal_indices.len()));
+    let mut pieces: Vec<Piece> =
+        Vec::with_capacity(leaf_indices.len().saturating_add(internal_indices.len()));
+    let mut seen: HashSet<[u8; 32]> = HashSet::new();
+    let mut root = String::new();
+
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(PARALLEL)
+        .min(leaf_indices.len());
+    if workers > 1 && leaf_indices.len() >= 4 {
+        let empty_hashes: HashMap<usize, [u8; 32]> = HashMap::new();
+        let next = AtomicUsize::new(0);
+        type LeafOut = anyhow::Result<(usize, [u8; 32], Piece)>;
+        let init_err: Mutex<Option<anyhow::Error>> = Mutex::new(None);
+        let results: Mutex<Vec<Option<LeafOut>>> =
+            Mutex::new((0..leaf_indices.len()).map(|_| None).collect());
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    let mut raw = Vec::new();
+                    let mut encoder = match zstd::stream::raw::Encoder::new(3) {
+                        Ok(e) => e,
+                        Err(e) => {
+                            let mut slot =
+                                init_err.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if slot.is_none() {
+                                *slot = Some(e.into());
+                            }
+                            next.store(leaf_indices.len(), Ordering::Relaxed);
+                            return;
+                        }
+                    };
+                    loop {
+                        let pos = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(&index) = leaf_indices.get(pos) else { break };
+                        let res = (|| -> anyhow::Result<(usize, [u8; 32], Piece)> {
+                            let wire = piece_of(entries, &apart, &empty_hashes, index)?;
+                            raw.clear();
+                            bincode::serialize_into(&mut raw, &wire)?;
+                            let bytes = compress_piece(&mut encoder, &raw)?;
+                            anyhow::ensure!(
+                                bytes.len() <= MAX_BLOB_BYTES,
+                                "a folder's listing is too big for one blob"
+                            );
+                            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+                            let sha256 = hex(&digest);
+                            Ok((index, digest, Piece { sha256, bytes }))
+                        })();
+                        let failed = res.is_err();
+                        if let Ok(mut out) = results.lock()
+                            && let Some(slot) = out.get_mut(pos)
+                        {
+                            *slot = Some(res);
+                        }
+                        if failed {
+                            next.store(leaf_indices.len(), Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        if let Some(err) = init_err.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
+            return Err(err);
+        }
+        for slot in results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            let (index, digest, piece) =
+                slot.ok_or_else(|| anyhow::anyhow!("leaf split worker stopped early"))??;
+            hashes.insert(index, digest);
+            if index == ROOT as usize {
+                root.clone_from(&piece.sha256);
+            }
+            if seen.insert(digest) {
+                pieces.push(piece);
+            }
+        }
+    } else {
+        internal_indices.extend(leaf_indices);
+        internal_indices.sort_unstable_by(|a, b| b.cmp(a));
+    }
+
+    // Internal pieces (and sequential fallback) deepest first, so stub hashes are ready.
+    if !internal_indices.is_empty() {
+        let mut raw = Vec::new();
+        let mut encoder = zstd::stream::raw::Encoder::new(3)?;
+        for index in internal_indices {
+            let wire = piece_of(entries, &apart, &hashes, index)?;
+            raw.clear();
+            bincode::serialize_into(&mut raw, &wire)?;
+            let bytes = compress_piece(&mut encoder, &raw)?;
+            anyhow::ensure!(
+                bytes.len() <= MAX_BLOB_BYTES,
+                "a folder's listing is too big for one blob"
+            );
+            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+            let sha256 = hex(&digest);
+            hashes.insert(index, digest);
+            if index == ROOT as usize {
+                root.clone_from(&sha256);
+            }
+            if seen.insert(digest) {
+                pieces.push(Piece { sha256, bytes });
+            }
         }
     }
     // The root was written last: move it to the front.
@@ -267,14 +379,15 @@ fn piece_of(
     while let Some((global, at)) = queue.pop_front() {
         let Some(folder) = entries.get(global) else { continue };
         let first = folder.first_child as usize;
-        let children = entries.get(first..first + folder.children as usize).unwrap_or(&[]);
+        let children =
+            entries.get(first..first.saturating_add(folder.children as usize)).unwrap_or(&[]);
         let start = u32::try_from(local.len())?;
         if let Some(entry) = local.get_mut(at) {
             entry.first_child = start;
             entry.children = u32::try_from(children.len())?;
         }
         for (offset, child) in children.iter().enumerate() {
-            let child_global = first + offset;
+            let child_global = first.saturating_add(offset);
             let here = u32::try_from(local.len())?;
             let mut copy = child.clone();
             copy.parent = u32::try_from(at)?;
@@ -363,13 +476,16 @@ pub fn split_streaming(
     let mut seen: HashSet<[u8; 32]> = HashSet::new();
     let mut piece_hashes: Vec<String> = Vec::new();
     let mut root = String::new();
+    let mut raw = Vec::new();
+    let mut encoder = zstd::stream::raw::Encoder::new(3)?;
     for index in (0..count).rev() {
         if !bit_get(&apart, index) {
             continue;
         }
         let wire = piece_of_source(source, &apart, &hashes, index)?;
-        let raw = bincode::serialize(&wire)?;
-        let bytes = zstd::encode_all(raw.as_slice(), 3)?;
+        raw.clear();
+        bincode::serialize_into(&mut raw, &wire)?;
+        let bytes = compress_piece(&mut encoder, &raw)?;
         anyhow::ensure!(
             bytes.len() <= MAX_BLOB_BYTES,
             "a folder's listing is too big for one blob"
@@ -482,14 +598,83 @@ struct Parsed {
     stubs: HashMap<u32, String>,
 }
 
-fn parse(sha256: &str, bytes: &[u8]) -> anyhow::Result<Parsed> {
-    anyhow::ensure!(sha256_hex(bytes) == sha256, "piece {sha256}: its bytes do not hash to it");
-    let mut raw = Vec::new();
-    zstd::Decoder::new(bytes)?.take(MAX_PIECE_BYTES + 1).read_to_end(&mut raw)?;
-    anyhow::ensure!(raw.len() as u64 <= MAX_PIECE_BYTES, "piece {sha256} is too large");
-    let wire: Wire = bincode::deserialize(&raw)?;
+/// Compresses `raw` using a reusable streaming zstd encoder, producing byte-for-byte identical
+/// frames to `zstd::encode_all(raw, 3)` without reallocating a `ZSTD_CCtx` per piece.
+fn compress_piece(
+    encoder: &mut zstd::stream::raw::Encoder<'static>,
+    raw: &[u8],
+) -> anyhow::Result<Vec<u8>> {
+    use zstd::stream::raw::{InBuffer, Operation as _, OutBuffer};
+    encoder.reinit()?;
+    let mut out =
+        Vec::with_capacity(zstd::zstd_safe::compress_bound(raw.len()).min(MAX_BLOB_BYTES));
+    let mut inp = InBuffer::around(raw);
+    let mut scratch = [0u8; 64 * 1024];
+    while inp.pos() < inp.src.len() {
+        let mut ob = OutBuffer::around(&mut scratch[..]);
+        encoder.run(&mut inp, &mut ob)?;
+        out.extend_from_slice(ob.as_slice());
+    }
+    loop {
+        let mut ob = OutBuffer::around(&mut scratch[..]);
+        let rem = encoder.finish(&mut ob, true)?;
+        out.extend_from_slice(ob.as_slice());
+        if rem == 0 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Decompresses a piece using a reusable streaming zstd decoder, enforcing `MAX_PIECE_BYTES`.
+fn decompress_piece(
+    decoder: &mut zstd::stream::raw::Decoder<'static>,
+    bytes: &[u8],
+    raw: &mut Vec<u8>,
+) -> anyhow::Result<()> {
+    use zstd::stream::raw::{InBuffer, Operation as _, OutBuffer};
+    decoder.reinit()?;
+    raw.clear();
+    let max_len = usize::try_from(MAX_PIECE_BYTES).unwrap_or(usize::MAX);
+    let mut inp = InBuffer::around(bytes);
+    let mut scratch = [0u8; 64 * 1024];
+    while inp.pos() < inp.src.len() {
+        let mut ob = OutBuffer::around(&mut scratch[..]);
+        decoder.run(&mut inp, &mut ob)?;
+        let produced = ob.as_slice();
+        anyhow::ensure!(raw.len().saturating_add(produced.len()) <= max_len, "piece is too large");
+        raw.extend_from_slice(produced);
+    }
+    loop {
+        let mut ob = OutBuffer::around(&mut scratch[..]);
+        let rem = decoder.finish(&mut ob, true)?;
+        let produced = ob.as_slice();
+        anyhow::ensure!(raw.len().saturating_add(produced.len()) <= max_len, "piece is too large");
+        raw.extend_from_slice(produced);
+        if rem == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn parse(
+    sha256: &str,
+    bytes: &[u8],
+    decoder: &mut zstd::stream::raw::Decoder<'static>,
+    raw: &mut Vec<u8>,
+) -> anyhow::Result<Parsed> {
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    let hex_buf = crate::hex_32_buf(&digest);
+    anyhow::ensure!(
+        hex_buf.as_slice() == sha256.as_bytes(),
+        "piece {sha256}: its bytes do not hash to it"
+    );
+    decompress_piece(decoder, bytes, raw)
+        .map_err(|_| anyhow::anyhow!("piece {sha256} is too large or invalid zstd"))?;
+    let wire: Wire = bincode::deserialize(raw)?;
     let manifest = Manifest::from_entries(wire.entries)?;
-    let mut stubs = HashMap::new();
+    let mut stubs = HashMap::with_capacity(wire.stubs.len());
     for (at, hash) in wire.stubs {
         let folder =
             manifest.entry(at).filter(|entry| entry.kind == Kind::Dir && entry.children == 0);
@@ -513,12 +698,23 @@ fn fetch_all(
     std::thread::scope(|scope| {
         for _ in 0..PARALLEL.min(wanted.len()) {
             scope.spawn(|| {
+                let mut decoder = match zstd::stream::raw::Decoder::new() {
+                    Ok(d) => d,
+                    Err(e) => {
+                        done.lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(Err(e.into()));
+                        next.store(wanted.len(), Ordering::Relaxed);
+                        return;
+                    }
+                };
+                let mut raw = Vec::new();
                 loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(sha) = wanted.get(at) else { return };
                     let got = blobs
                         .get(sha)
-                        .and_then(|bytes| parse(sha, &bytes))
+                        .and_then(|bytes| parse(sha, &bytes, &mut decoder, &mut raw))
                         .map(|parsed| (sha.clone(), parsed));
                     let failed = got.is_err();
                     done.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(got);
@@ -547,10 +743,11 @@ pub fn assemble(root: &str, blobs: &dyn Blobs) -> anyhow::Result<Manifest> {
     while !level.is_empty() {
         fetch_all(blobs, &level, &mut have)?;
         let mut next: Vec<String> = Vec::new();
+        let mut next_seen: HashSet<&str> = HashSet::new();
         for sha in &level {
             let Some(parsed) = have.get(sha) else { continue };
             for stub in parsed.stubs.values() {
-                if !have.contains_key(stub) && !next.contains(stub) {
+                if !have.contains_key(stub) && next_seen.insert(stub.as_str()) {
                     next.push(stub.clone());
                 }
             }
@@ -561,7 +758,9 @@ pub fn assemble(root: &str, blobs: &dyn Blobs) -> anyhow::Result<Manifest> {
     let top = have.get(root).ok_or_else(|| anyhow::anyhow!("the root piece is missing"))?;
     let first =
         top.manifest.entry(ROOT).ok_or_else(|| anyhow::anyhow!("the root piece is empty"))?;
-    let mut out: Vec<Entry> = vec![Entry { first_child: 0, children: 0, ..first.clone() }];
+    let est_entries: usize = have.values().map(|p| p.manifest.len()).sum();
+    let mut out: Vec<Entry> = Vec::with_capacity(est_entries.min(MAX_ENTRIES));
+    out.push(Entry { first_child: 0, children: 0, ..first.clone() });
     // (the folder's index in `out`, its piece, its entry in that piece)
     let mut queue: VecDeque<(u32, &Parsed, u32)> = VecDeque::from([(ROOT, top, ROOT)]);
     while let Some((global, piece, at)) = queue.pop_front() {
@@ -582,7 +781,7 @@ pub fn assemble(root: &str, blobs: &dyn Blobs) -> anyhow::Result<Manifest> {
             let here = u32::try_from(out.len())?;
             out.push(Entry { parent: global, first_child: 0, children: 0, ..child.clone() });
             if child.kind == Kind::Dir {
-                queue.push_back((here, piece, first_local + u32::try_from(offset)?));
+                queue.push_back((here, piece, first_local.saturating_add(u32::try_from(offset)?)));
             }
         }
         anyhow::ensure!(out.len() <= MAX_ENTRIES, "more than {MAX_ENTRIES} paths");

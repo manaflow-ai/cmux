@@ -349,10 +349,10 @@ pub fn pass(
 /// Takes one of the pass's frees, or counts the folder as deferred.
 fn take(left: &mut usize, report: &mut Report) -> bool {
     if *left == 0 {
-        report.deferred += 1;
+        report.deferred = report.deferred.saturating_add(1);
         return false;
     }
-    *left -= 1;
+    *left = left.saturating_sub(1);
     true
 }
 
@@ -403,7 +403,7 @@ fn projections(
         match freed {
             Some(freed) => note(report, &state, why, freed),
             // Mounted since the verdict: it is in use again.
-            None => *left += 1,
+            None => *left = left.saturating_add(1),
         }
     }
 }
@@ -468,7 +468,7 @@ fn remove_below(dir: &Path, meta: &fs::Metadata, bytes: &mut u64) -> io::Result<
             fs::remove_dir(&path)?;
         } else {
             fs::remove_file(&path)?;
-            *bytes += child.len();
+            *bytes = bytes.saturating_add(child.len());
         }
     }
     Ok(())

@@ -44,7 +44,7 @@ function buildStepActivity(step: HomeRunStep): { item: AcpmuxActivity; sent: Age
     Object.defineProperty(probe, "inputSummary", {
       enumerable: true,
       get() {
-        serialized ??= JSON.stringify(input);
+        if (serialized === undefined) serialized = JSON.stringify(input);
         return serialized;
       },
     });

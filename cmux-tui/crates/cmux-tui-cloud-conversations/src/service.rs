@@ -230,8 +230,7 @@ impl Default for ServiceOptions {
             now_ms: Arc::new(|| {
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
-                    .map(|elapsed| elapsed.as_millis() as u64)
-                    .unwrap_or(0)
+                    .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
             }),
         }
     }
@@ -429,7 +428,7 @@ impl CloudConversations {
                     &self.inner.options.api_origins,
                 )?;
             }
-            let session = CloudSession::new(params, lease.generation + 1)?;
+            let session = CloudSession::new(params, lease.generation.saturating_add(1))?;
             // A new app lease (sign-in, account switch), not a renewal of the same one:
             // the person's other clients (a page) list the inbox again.
             let fresh = by_app
@@ -465,7 +464,7 @@ impl CloudConversations {
             check_lease_holder(&lease, by_app)?;
             lease.session = None;
             lease.app_held = false;
-            lease.generation += 1;
+            lease.generation = lease.generation.saturating_add(1);
         }
         self.inner.notify();
         Ok(json!({"state": "signed_out"}))
@@ -498,7 +497,7 @@ impl CloudConversations {
         self.inner
             .requests_in_flight
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |running| {
-                (running < limit).then_some(running + 1)
+                (running < limit).then_some(running.saturating_add(1))
             })
             .map_err(|_| {
                 CloudError::Unavailable(format!("{limit} cloud requests are already running"))
@@ -748,9 +747,11 @@ impl CloudConversations {
             return Err(not_selfhost());
         };
         let mut info = json!({"kind": "selfhost", "user_id": user});
-        for field in ["login", "display_name", "server_name"] {
-            if let Some(value) = text(field) {
-                info[field] = json!(value);
+        if let Some(map) = info.as_object_mut() {
+            for field in ["login", "display_name", "server_name"] {
+                if let Some(v) = text(field) {
+                    map.insert(field.into(), Value::String(v));
+                }
             }
         }
         let changed = {
@@ -763,8 +764,8 @@ impl CloudConversations {
                         && current.account.as_deref() != Some(user.as_str()) =>
                 {
                     current.account = Some(user);
-                    current.generation = generation + 1;
-                    lease.generation = generation + 1;
+                    current.generation = generation.saturating_add(1);
+                    lease.generation = current.generation;
                     true
                 }
                 _ => false,
@@ -1262,7 +1263,8 @@ impl Inner {
     }
 
     fn notify(&self) {
-        *self.signal.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        let mut s = self.signal.lock().unwrap_or_else(PoisonError::into_inner);
+        *s = s.saturating_add(1);
         self.wake.notify_all();
     }
 
@@ -1540,9 +1542,7 @@ enum Ended {
 /// Queues the owner's `typing` frame; the outbox holds at most one, the
 /// newest state.
 fn queue_typing(subscription: &mut Subscription, conversation: &str, on: bool) {
-    subscription.outbox.retain(|frame| {
-        !serde_json::from_str::<Value>(frame).is_ok_and(|frame| frame["t"] == "typing")
-    });
+    subscription.outbox.retain(|frame| !owner_wire::frame_type_is(frame, "typing"));
     subscription
         .outbox
         .push(json!({"t": "typing", "on": on, "conversation": conversation}).to_string());
@@ -1551,9 +1551,7 @@ fn queue_typing(subscription: &mut Subscription, conversation: &str, on: bool) {
 /// Queues the owner's `presence.set` frame; the outbox holds at most one,
 /// the newest state.
 fn queue_presence(subscription: &mut Subscription, conversation: &str, viewing: bool) {
-    subscription.outbox.retain(|frame| {
-        !serde_json::from_str::<Value>(frame).is_ok_and(|frame| frame["t"] == "presence.set")
-    });
+    subscription.outbox.retain(|frame| !owner_wire::frame_type_is(frame, "presence.set"));
     subscription.outbox.push(
         json!({"t": "presence.set", "conversation": conversation, "viewing": viewing}).to_string(),
     );
@@ -1633,7 +1631,7 @@ fn run_driver(inner: &Arc<Inner>, target: Target, driver: u64) {
             // to ask for; try again after the backoff (the owner may admit it).
             Ended::Unauthenticated if session.is_tailscale() => {
                 reporter.report("disconnected", Some("unauthenticated"), account);
-                let until = Instant::now() + backoff;
+                let until = Instant::now().checked_add(backoff).unwrap_or_else(Instant::now);
                 while Instant::now() < until
                     && inner.generation() == session.generation
                     && !inner.retire(&target)
@@ -1644,7 +1642,7 @@ fn run_driver(inner: &Arc<Inner>, target: Target, driver: u64) {
                         inner.idle_wait(&target, until.saturating_duration_since(Instant::now())),
                     );
                 }
-                backoff = (backoff * 2).min(inner.options.backoff_max);
+                backoff = backoff.saturating_mul(2).min(inner.options.backoff_max);
             }
             Ended::Unauthenticated => {
                 inner.emit(CloudEvent::SessionNeeded {
@@ -1660,7 +1658,7 @@ fn run_driver(inner: &Arc<Inner>, target: Target, driver: u64) {
             }
             Ended::Dropped => {
                 reporter.report("disconnected", Some("unavailable"), account);
-                let until = Instant::now() + backoff;
+                let until = Instant::now().checked_add(backoff).unwrap_or_else(Instant::now);
                 while Instant::now() < until
                     && inner.generation() == session.generation
                     && !inner.retire(&target)
@@ -1671,7 +1669,7 @@ fn run_driver(inner: &Arc<Inner>, target: Target, driver: u64) {
                         inner.idle_wait(&target, until.saturating_duration_since(Instant::now())),
                     );
                 }
-                backoff = (backoff * 2).min(inner.options.backoff_max);
+                backoff = backoff.saturating_mul(2).min(inner.options.backoff_max);
             }
         }
     }

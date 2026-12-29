@@ -59,7 +59,8 @@ let dirty = false;
 let lastNews = 0;
 let looping = false;
 let lastFrame = 0;
-let counts = new Map<number, number>();
+const counts = new Int32Array(BUCKETS + 1);
+let hasCounts = false;
 let socket: WebSocket | undefined;
 let nextId = 1;
 
@@ -104,12 +105,19 @@ function paint(): void {
   context.textBaseline = "bottom";
   context.font = start.font;
   let from = 0;
+  let lastFill = start.colors.background;
+  const textColor = start.colors.text;
+  const mutedColor = start.colors.muted;
   for (let at = 0; at < count; at++) {
     const end = text.indexOf("\n", from);
     const line = end === -1 ? text.slice(from) : text.slice(from, end);
     from = end + 1;
     const style = lines[at * 2 + 1];
-    context.fillStyle = style === USER || style === REPLY ? start.colors.text : start.colors.muted;
+    const fill = style === USER || style === REPLY ? textColor : mutedColor;
+    if (fill !== lastFill) {
+      context.fillStyle = fill;
+      lastFill = fill;
+    }
     context.fillText(line, 8, lines[at * 2]!);
   }
 }
@@ -117,13 +125,22 @@ function paint(): void {
 function note(gap: number): void {
   if (!start?.tally || !(gap > 0) || gap >= FLUSH_MS) return;
   const index = Math.min(BUCKETS, Math.floor(gap / BUCKET_MS + 1e-9));
-  counts.set(index, (counts.get(index) ?? 0) + 1);
+  counts[index] = counts[index]! + 1;
+  hasCounts = true;
 }
 
 function flush(): void {
-  if (counts.size === 0 || socket?.readyState !== WebSocket.OPEN) return;
-  const gaps = [...counts.entries()].sort((a, b) => a[0] - b[0]);
-  counts = new Map();
+  if (!hasCounts || socket?.readyState !== WebSocket.OPEN) return;
+  const gaps: [number, number][] = [];
+  for (let i = 0; i <= BUCKETS; i += 1) {
+    const n = counts[i]!;
+    if (n > 0) {
+      gaps.push([i, n]);
+      counts[i] = 0;
+    }
+  }
+  hasCounts = false;
+  if (gaps.length === 0) return;
   socket.send(
     JSON.stringify({
       jsonrpc: "2.0",
@@ -134,21 +151,22 @@ function flush(): void {
   );
 }
 
+function frame(at: number): void {
+  if (lastFrame) note(at - lastFrame);
+  lastFrame = at;
+  if (dirty) {
+    dirty = false;
+    paint();
+  }
+  if (at - lastNews < BUSY_MS) scope.requestAnimationFrame(frame);
+  else looping = false;
+}
+
 /** Draws on this Worker's frames while news comes, then rests (an idle chat asks for no frame). */
 function loop(): void {
   if (looping) return;
   looping = true;
   lastFrame = 0;
-  const frame = (at: number) => {
-    if (lastFrame) note(at - lastFrame);
-    lastFrame = at;
-    if (dirty) {
-      dirty = false;
-      paint();
-    }
-    if (at - lastNews < BUSY_MS) scope.requestAnimationFrame(frame);
-    else looping = false;
-  };
   scope.requestAnimationFrame(frame);
 }
 
