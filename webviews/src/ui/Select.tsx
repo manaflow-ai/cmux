@@ -6,12 +6,26 @@ import type { NativePopupEvent, NativePopupRow } from "./popupProtocol";
 import { popupAction } from "./popupDescriptors";
 
 function selectionRows(rows: readonly NativePopupRow[], keepOpen: boolean): NativePopupRow[] {
-  return rows.map((row) => ({
-    ...row,
-    ...(row.kind === "action" ? { keepOpen } : {}),
-    ...(row.children ? { children: selectionRows(row.children, keepOpen) } : {}),
-    ...(row.actions ? { actions: row.actions.map((action) => ({ ...action, keepOpen })) } : {}),
-  }));
+  const out: NativePopupRow[] = [];
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]!;
+    const next: NativePopupRow = { ...row };
+    if (row.kind === "action") next.keepOpen = keepOpen;
+    if (row.children) next.children = selectionRows(row.children, keepOpen);
+    if (row.actions) next.actions = row.actions.map((action) => ({ ...action, keepOpen }));
+    out.push(next);
+  }
+  return out;
+}
+
+function buildNativeModel(model: NativePopupDescription, keepOpen: boolean): NativePopupDescription {
+  const next: NativePopupDescription = {
+    ...model,
+    rows: selectionRows(model.rows, keepOpen),
+  };
+  if (model.rail) next.rail = selectionRows(model.rail, keepOpen);
+  if (model.footer) next.footer = selectionRows(model.footer, keepOpen);
+  return next;
 }
 
 /** One option in a shared macOS-style select. */
@@ -80,12 +94,7 @@ export function Select({
         native={
           native
             ? {
-                model: {
-                  ...native.model,
-                  rows: selectionRows(native.model.rows, closeOnPick !== true),
-                  ...(native.model.rail ? { rail: selectionRows(native.model.rail, closeOnPick !== true) } : {}),
-                  ...(native.model.footer ? { footer: selectionRows(native.model.footer, closeOnPick !== true) } : {}),
-                },
+                model: buildNativeModel(native.model, closeOnPick !== true),
                 onEvent: (event: NativePopupEvent) => {
                   const action = event.type === "pick" ? popupAction(native.model, event.id) : undefined;
                   // Only option rows carry a domain value. Auxiliary identities and
@@ -116,7 +125,7 @@ export function Select({
           className={cx("ui-select-popup", popupClassName)}
           matchTrigger
           itemAligned={itemAligned}
-          {...(align ? { align } : {})}
+          align={align}
         >
           <MenuRadioGroup value={value} onValueChange={onChange}>
             {options.map((option) => (

@@ -47,30 +47,48 @@ impl ReposAsk {
     }
 
     fn path(&self, team: &str) -> String {
-        let mut path = team_path(REPOS_PATH, team);
+        let extra = self.query.as_ref().map_or(0, |v| 7 + v.len())
+            + self.cursor.as_ref().map_or(0, |v| 8 + v.len());
+        let mut path = String::with_capacity(REPOS_PATH.len() + 6 + team.len() + extra);
+        path.push_str(REPOS_PATH);
+        path.push_str("?team=");
+        push_percent_encoded(&mut path, team);
         for (key, value) in [("query", &self.query), ("cursor", &self.cursor)] {
             if let Some(value) = value {
-                path.push_str(&format!("&{key}={}", encode(value)));
+                path.push('&');
+                path.push_str(key);
+                path.push('=');
+                push_percent_encoded(&mut path, value);
             }
         }
         path
     }
 }
 
-fn encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
+#[inline]
+fn hex_digit_upper(nibble: u8) -> u8 {
+    if nibble < 10 { b'0' + nibble } else { b'A' + (nibble - 10) }
 }
 
-fn team_path(path: &str, team: &str) -> String {
-    format!("{path}?team={}", encode(team))
+fn push_percent_encoded(out: &mut String, text: &str) {
+    out.reserve(text.len());
+    let mut run_start = 0usize;
+    let bytes = text.as_bytes();
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')) {
+            if let Some(plain) = text.get(run_start..idx) {
+                out.push_str(plain);
+            }
+            let enc = [b'%', hex_digit_upper(byte >> 4), hex_digit_upper(byte & 0x0f)];
+            if let Ok(s) = std::str::from_utf8(&enc) {
+                out.push_str(s);
+            }
+            run_start = idx + 1;
+        }
+    }
+    if let Some(tail) = text.get(run_start..) {
+        out.push_str(tail);
+    }
 }
 
 /// The machine is not linked to GitHub (or the link needs renewing): a

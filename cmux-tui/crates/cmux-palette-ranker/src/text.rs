@@ -147,25 +147,279 @@ pub(crate) fn char_class(c: char) -> CharClass {
     CharClass::Other
 }
 
+const BYTE_MASK_BITS: [u64; 256] = [
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000000000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0000000004000000,
+    0x0000000008000000,
+    0x0000000010000000,
+    0x0000000020000000,
+    0x0000000040000000,
+    0x0000000080000000,
+    0x0000000100000000,
+    0x0000000200000000,
+    0x0000000400000000,
+    0x0000000800000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0000000000000001,
+    0x0000000000000002,
+    0x0000000000000004,
+    0x0000000000000008,
+    0x0000000000000010,
+    0x0000000000000020,
+    0x0000000000000040,
+    0x0000000000000080,
+    0x0000000000000100,
+    0x0000000000000200,
+    0x0000000000000400,
+    0x0000000000000800,
+    0x0000000000001000,
+    0x0000000000002000,
+    0x0000000000004000,
+    0x0000000000008000,
+    0x0000000000010000,
+    0x0000000000020000,
+    0x0000000000040000,
+    0x0000000000080000,
+    0x0000000000100000,
+    0x0000000000200000,
+    0x0000000000400000,
+    0x0000000000800000,
+    0x0000000001000000,
+    0x0000000002000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+    0x0000010000000000,
+    0x0000020000000000,
+    0x0000040000000000,
+    0x0000080000000000,
+    0x0000100000000000,
+    0x0000200000000000,
+    0x0000400000000000,
+    0x0000800000000000,
+    0x0001000000000000,
+    0x0002000000000000,
+    0x0004000000000000,
+    0x0008000000000000,
+    0x0010000000000000,
+    0x0020000000000000,
+    0x0040000000000000,
+    0x0080000000000000,
+    0x0100000000000000,
+    0x0200000000000000,
+    0x0400000000000000,
+    0x0800000000000000,
+    0x1000000000000000,
+    0x2000000000000000,
+    0x4000000000000000,
+    0x8000000000000000,
+    0x0000001000000000,
+    0x0000002000000000,
+    0x0000004000000000,
+    0x0000008000000000,
+];
+
 #[inline]
 pub(crate) fn mask_bit(folded: char) -> u64 {
     let value = folded as u32;
     match value {
-        0x61..=0x7a => 1 << (value - 0x61),
-        0x30..=0x39 => 1 << (26 + value - 0x30),
+        0x61..=0x7a => 1u64 << value.saturating_sub(0x61),
+        0x30..=0x39 => 1u64 << 26u32.saturating_add(value.saturating_sub(0x30)),
         0x20 => 0,
-        _ => 1 << (36 + value % 28),
+        _ => 1u64 << 36u32.saturating_add(value % 28),
     }
 }
 
 #[inline]
 pub(crate) fn mask_bit_byte(byte: u8) -> u64 {
-    match byte {
-        b'a'..=b'z' => 1 << (byte - b'a'),
-        b'0'..=b'9' => 1 << (26 + (byte - b'0')),
-        b' ' => 0,
-        _ => 1 << (36 + u32::from(byte) % 28),
-    }
+    BYTE_MASK_BITS.get(usize::from(byte)).copied().unwrap_or(0)
 }
 
 pub(crate) fn mask_of(scalars: &[char]) -> u64 {
@@ -423,8 +677,8 @@ pub(crate) fn has_substring_bytes(needle: &[u8], haystack: &[u8]) -> bool {
     if tail.is_empty() {
         return memchr(first, haystack).is_some();
     }
-    let limit = haystack.len() - needle.len() + 1;
-    let mut pos = 0;
+    let limit = haystack.len().saturating_sub(needle.len()).saturating_add(1);
+    let mut pos = 0usize;
     while pos < limit {
         let Some(search) = haystack.get(pos..limit) else {
             break;
@@ -432,11 +686,12 @@ pub(crate) fn has_substring_bytes(needle: &[u8], haystack: &[u8]) -> bool {
         let Some(rel) = memchr(first, search) else {
             return false;
         };
-        let start = pos + rel;
-        if haystack.get(start + 1..start + needle.len()) == Some(tail) {
+        let start = pos.saturating_add(rel);
+        let next = start.saturating_add(1);
+        if haystack.get(next..start.saturating_add(needle.len())) == Some(tail) {
             return true;
         }
-        pos = start + 1;
+        pos = next;
     }
     false
 }
@@ -452,18 +707,20 @@ pub(crate) fn substring_start_bytes(
     if needle.len() > haystack.len() {
         return None;
     }
-    let limit = haystack.len() - needle.len() + 1;
-    let mut pos = 0;
+    let limit = haystack.len().saturating_sub(needle.len()).saturating_add(1);
+    let mut pos = 0usize;
     while pos < limit {
         let search = haystack.get(pos..limit)?;
         let rel = memchr(first, search)?;
-        let start = pos + rel;
+        let start = pos.saturating_add(rel);
+        let next = start.saturating_add(1);
         if (!require_boundary || bonuses.get(start).is_some_and(|&b| bonus_val(b) >= 7))
-            && (tail.is_empty() || haystack.get(start + 1..start + needle.len()) == Some(tail))
+            && (tail.is_empty()
+                || haystack.get(next..start.saturating_add(needle.len())) == Some(tail))
         {
             return Some(start);
         }
-        pos = start + 1;
+        pos = next;
     }
     None
 }
@@ -477,14 +734,14 @@ pub(crate) fn forward_window_end_bytes(
     let mut pos = start;
     for &want in token {
         let rel = memchr(want, haystack.get(pos..)?)?;
-        pos += rel + 1;
+        pos = pos.saturating_add(rel).saturating_add(1);
     }
     pos.checked_sub(1)
 }
 
 #[inline]
 pub(crate) fn reverse_window_start_bytes(token: &[u8], haystack: &[u8], end: usize) -> usize {
-    let mut bound = end + 1;
+    let mut bound = end.saturating_add(1);
     let mut start = end;
     for &want in token.iter().rev() {
         let Some(prefix) = haystack.get(..bound) else {
@@ -593,7 +850,7 @@ impl Query {
             .iter()
             .all(|s| !s.is_empty() && s.iter().all(|&b| b.is_ascii() && !is_ascii_js_space(b)));
         if !all_valid {
-            let mut raw = String::with_capacity(total_bytes + space_count);
+            let mut raw = String::with_capacity(total_bytes.saturating_add(space_count));
             for (index, slice) in slices.iter().enumerate() {
                 if index > 0 {
                     raw.push(' ');
@@ -604,12 +861,13 @@ impl Query {
             }
             return Self::new(&raw);
         }
-        let mut raw = String::with_capacity(total_bytes + space_count);
+        let phrase_cap = total_bytes.saturating_add(space_count);
+        let mut raw = String::with_capacity(phrase_cap);
         let mut tokens = Vec::with_capacity(slices.len());
         let mut joined = Vec::with_capacity(total_bytes);
-        let mut phrase = Vec::with_capacity(total_bytes + space_count);
+        let mut phrase = Vec::with_capacity(phrase_cap);
         let mut ascii_joined = Vec::with_capacity(total_bytes);
-        let mut ascii_phrase = Vec::with_capacity(total_bytes + space_count);
+        let mut ascii_phrase = Vec::with_capacity(phrase_cap);
         let mut token_spans: SmallVec<[(u32, u32); 4]> = SmallVec::new();
         for (index, slice) in slices.iter().enumerate() {
             if index > 0 {
@@ -643,7 +901,7 @@ impl Query {
     pub(crate) fn from_folded_tokens(slices: &[&[char]]) -> Self {
         let total_chars: usize = slices.iter().map(|s| s.len()).sum();
         let space_count = slices.len().saturating_sub(1);
-        let mut raw = String::with_capacity(total_chars + space_count);
+        let mut raw = String::with_capacity(total_chars.saturating_add(space_count));
         for (index, slice) in slices.iter().enumerate() {
             if index > 0 {
                 raw.push(' ');
@@ -691,7 +949,7 @@ fn build_ascii_from_tokens(tokens: &[Vec<char>]) -> Option<Box<AsciiQuery>> {
     }
     let total: usize = tokens.iter().map(Vec::len).sum();
     let spaces = tokens.len().saturating_sub(1);
-    let mut phrase = Vec::with_capacity(total + spaces);
+    let mut phrase = Vec::with_capacity(total.saturating_add(spaces));
     let mut joined = Vec::with_capacity(total);
     let mut token_spans: SmallVec<[(u32, u32); 4]> = SmallVec::new();
     for (idx, token) in tokens.iter().enumerate() {

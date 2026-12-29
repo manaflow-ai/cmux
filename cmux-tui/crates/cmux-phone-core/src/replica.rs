@@ -101,7 +101,14 @@ pub const HOST_NAME_LIMIT: usize = 64;
 /// empty, cut to 64 Unicode scalars (`cloud-host-replica-set` takes 1-64).
 pub fn host_name(computer_name: &str) -> String {
     let name = computer_name.trim();
-    if name.is_empty() { "Mac".into() } else { name.chars().take(HOST_NAME_LIMIT).collect() }
+    if name.is_empty() {
+        "Mac".into()
+    } else if name.is_ascii() {
+        name.get(..name.len().min(HOST_NAME_LIMIT)).unwrap_or(name).to_owned()
+    } else {
+        let end = name.char_indices().nth(HOST_NAME_LIMIT).map_or(name.len(), |(idx, _)| idx);
+        name.get(..end).unwrap_or(name).to_owned()
+    }
 }
 
 /// `cloud-host-replica-set`'s fields.

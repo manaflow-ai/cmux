@@ -10,10 +10,13 @@ extension AppSceneNodeNSView {
         let radius = CGFloat(max(0, node.number("cornerRadius") ?? 0))
         guard hostsChildrenInSelf else {
             // A panel's children sit in its own content view: that view clips.
-            childHost.wantsLayer = true
-            childHost.layer?.masksToBounds = wanted
-            childHost.layer?.cornerCurve = .continuous
-            childHost.layer?.cornerRadius = wanted ? radius : 0
+            if !childHost.wantsLayer { childHost.wantsLayer = true }
+            if let hostLayer = childHost.layer {
+                if hostLayer.masksToBounds != wanted { hostLayer.masksToBounds = wanted }
+                if hostLayer.cornerCurve != .continuous { hostLayer.cornerCurve = .continuous }
+                let nextRadius = wanted ? radius : 0
+                if hostLayer.cornerRadius != nextRadius { hostLayer.cornerRadius = nextRadius }
+            }
             return
         }
         if wanted, clipView == nil {
@@ -28,7 +31,9 @@ extension AppSceneNodeNSView {
             clip.removeFromSuperview()
             needsLayout = true
         }
-        clipView?.layer?.cornerRadius = radius
+        if let clipLayer = clipView?.layer, clipLayer.cornerRadius != radius {
+            clipLayer.cornerRadius = radius
+        }
     }
 
     /// Moves the scene children (in order) from `old` to `new`; one on its way out leaves now.
