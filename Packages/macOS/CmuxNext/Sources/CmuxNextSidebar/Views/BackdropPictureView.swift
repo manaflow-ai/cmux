@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 
 /// One backdrop picture, aspect-filled and clipped to the view's rounded bounds: a theme's sidebar
 /// header (`appearance.sidebarHeader.*`, `ThemeFlourishes.sidebarHeader`). The picture comes from
@@ -36,7 +37,7 @@ public final class BackdropPictureView: NSView {
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") } // crash-allow: never decoded from a nib
 
     override public func hitTest(_ point: NSPoint) -> NSView? { nil }
     override public func isAccessibilityElement() -> Bool { false }

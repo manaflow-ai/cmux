@@ -2325,6 +2325,7 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextDesign",
+        "CmuxNextDesignTokens",
         "CmuxNextIcons",
         "CmuxNextSettings",
         "CmuxNextWakeups"

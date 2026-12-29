@@ -1,5 +1,6 @@
 import CryptoKit
 public import Foundation
+import CmuxNextBrowserCore
 
 /// A distinguished name's fields the certificate viewer shows.
 public nonisolated struct CertificateName: Hashable, Sendable {

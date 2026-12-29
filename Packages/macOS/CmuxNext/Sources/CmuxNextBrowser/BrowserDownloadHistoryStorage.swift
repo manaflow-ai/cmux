@@ -1,5 +1,6 @@
 import Darwin
 package import Foundation
+package import CmuxNextBrowserCore
 
 /// Descriptor-relative private storage for `downloads.json`.
 ///

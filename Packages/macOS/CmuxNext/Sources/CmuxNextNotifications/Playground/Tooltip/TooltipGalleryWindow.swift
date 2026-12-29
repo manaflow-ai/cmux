@@ -1,4 +1,6 @@
 public import AppKit
+public import CmuxNextDesign
+import CmuxNextDesignTokens
 
 /// Debug: Tooltip Gallery (`debug.tooltipGallery`, DEV and NIGHTLY; Lawrence 2026-11-20: "tooltips everywhere needs
 /// to be redesigned to be better and consistent"). It draws every tooltip state (``TooltipGallerySample``: text only,

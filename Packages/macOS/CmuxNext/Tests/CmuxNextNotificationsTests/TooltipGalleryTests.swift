@@ -2,6 +2,7 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextTestSupport
 import Testing
+@testable import CmuxNextNotifications
 
 /// The Tooltip Gallery (`debug.tooltipGallery`) draws every tooltip state with the real surface and content, in a
 /// light, a dark and an accent theme, and a live toolbar whose buttons carry real themed tooltips.
