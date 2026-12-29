@@ -56,9 +56,18 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
     }
 
     private func updateButtonVisibility() {
-        chats.isHidden = !showsTopLeftButtons
-        compose.isHidden = !showsTopLeftButtons || !showsCompose
-        needsLayout = true
+        let hideChats = !showsTopLeftButtons
+        let hideCompose = !showsTopLeftButtons || !showsCompose
+        var changed = false
+        if chats.isHidden != hideChats {
+            chats.isHidden = hideChats
+            changed = true
+        }
+        if compose.isHidden != hideCompose {
+            compose.isHidden = hideCompose
+            changed = true
+        }
+        if changed { needsLayout = true }
     }
 
     /// The button sits on the traffic lights' line (the list header's top row, `homeLightsRow`),
@@ -105,13 +114,42 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         placeButtons(currentWindowControls)
     }
 
+    struct ButtonLayoutCache: Equatable {
+        let height: CGFloat
+        let row: CGRect?
+        let over: CGRect?
+        let scale: CGFloat
+        let chatsFrame: NSRect
+        let composeFrame: NSRect
+    }
+
+    private(set) var cachedButtonLayout: ButtonLayoutCache?
+
     /// Chats and compose for `controls` (``currentWindowControls``), kept as the column's last.
     private func placeButtons(_ controls: (row: CGRect?, over: CGRect?)) {
         windowControls = controls
-        let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over,
-                                       scale: window?.backingScaleFactor ?? 2)
-        chats.frame = frames.chats
-        compose.frame = frames.compose
+        let height = bounds.height
+        let scale = window?.backingScaleFactor ?? 2
+        if let cached = cachedButtonLayout,
+           cached.height == height,
+           cached.row == controls.row,
+           cached.over == controls.over,
+           cached.scale == scale,
+           chats.frame == cached.chatsFrame,
+           compose.frame == cached.composeFrame {
+            return
+        }
+        let frames = Self.buttonFrames(height: height, row: controls.row, over: controls.over, scale: scale)
+        if chats.frame != frames.chats { chats.frame = frames.chats }
+        if compose.frame != frames.compose { compose.frame = frames.compose }
+        cachedButtonLayout = ButtonLayoutCache(
+            height: height,
+            row: controls.row,
+            over: controls.over,
+            scale: scale,
+            chatsFrame: frames.chats,
+            composeFrame: frames.compose
+        )
     }
 
     /// Chats and compose in a column `height` tall (unflipped): one size, ``buttonGap`` apart, centred
