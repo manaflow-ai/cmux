@@ -13,6 +13,7 @@
 // hold the light still and drop the motion energy: the frame is the settled one.
 
 import { prefersReducedMotion } from "../../mediaQuery";
+import { isPageHidden, onPageVisibilityChange } from "../../visibleInterval";
 import type { GlassShaderDialect } from "../glslDialect";
 import { shaderSource } from "../glslDialect";
 import { PREFILTER_FRAGMENT, PREFILTER_VERTEX } from "./engineShader";
@@ -191,6 +192,7 @@ export class PointerLight {
   readonly value: [number, number, number] = [0, 0, 0];
   private target: [number, number, number] = [0, 0, 0];
   private doc: Document | null = null;
+  private stopVisibility: (() => void) | undefined;
 
   constructor(private readonly onMove: () => void) {}
 
@@ -199,9 +201,19 @@ export class PointerLight {
     this.doc = doc;
     doc.addEventListener("pointermove", this.onPointer, { passive: true });
     doc.documentElement.addEventListener("pointerleave", this.onLeave, { passive: true });
+    if (typeof doc.addEventListener === "function") {
+      this.stopVisibility = onPageVisibilityChange((hidden) => {
+        if (hidden) {
+          this.value[2] = 0;
+          this.target[2] = 0;
+        }
+      }, doc);
+    }
   }
 
   detach(): void {
+    this.stopVisibility?.();
+    this.stopVisibility = undefined;
     this.doc?.removeEventListener("pointermove", this.onPointer);
     this.doc?.documentElement.removeEventListener("pointerleave", this.onLeave);
     this.doc = null;
@@ -229,6 +241,7 @@ export class PointerLight {
   }
 
   private readonly onPointer = (event: PointerEvent) => {
+    if (isPageHidden(this.doc ?? undefined)) return;
     // The first move jumps there: the light comes up where the pointer is, not from the corner.
     if (this.target[2] === 0) {
       this.value[0] = event.clientX;
@@ -242,6 +255,10 @@ export class PointerLight {
 
   private readonly onLeave = () => {
     this.target[2] = 0;
+    if (isPageHidden(this.doc ?? undefined)) {
+      this.value[2] = 0;
+      return;
+    }
     this.onMove();
   };
 }
