@@ -37,6 +37,16 @@ if [[ -n "$only_test" ]]; then
   (( ${#args[@]} > 0 )) || args=(--workspace)  # the gate's own fallback when it cannot name its packages
   args+=(--test "$only_test")
 fi
+# Fail-open cross-commit prismd L1 AC check BEFORE the multi-GiB R2 test-target restore and cargo compile.
+member_prism_state="$(mktemp -t member-tests-prism-state.XXXXXX)"
+if [[ -f "$repo/scripts/ci/cargo_test_verdict.py" ]] \
+    && python3 -I "$repo/scripts/ci/cargo_test_verdict.py" prism-check \
+      --repo "$repo" --mode member-tests --extra "${member}|${only_test}|${filter}" \
+      --state "$member_prism_state"; then
+  echo "cmux_next_ tests of $member: reused verified pass from prismd L1 AC"
+  rm -f "$member_prism_state"
+  exit 0
+fi
 # Select the gate's packages, not the member's alone: cargo resolves features over the packages one command names, and
 # one member alone gives 27 (cmux-tui), 67 (cmux-tui-core) or 82 (acpmux) crates, proc-macro2 (span-locations), syn
 # and num-traits among them, other features than the gate's 10-package command, other hashes, so a "hit" on the gate's
@@ -196,4 +206,8 @@ esac
 acpmux="$(command -v acpmux || true)"
 [ -z "$acpmux" ] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
 rm -rf "$home" "$log"
+if [[ "$status" -eq 0 && -s "$member_prism_state" && -f "$repo/scripts/ci/cargo_test_verdict.py" ]]; then
+  python3 -I "$repo/scripts/ci/cargo_test_verdict.py" prism-record --repo "$repo" --state "$member_prism_state" >/dev/null 2>&1 || true
+fi
+rm -f "$member_prism_state"
 exit "$status"

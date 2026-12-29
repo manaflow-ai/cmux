@@ -229,6 +229,67 @@ class RustParityPrismCacheTests(unittest.TestCase):
                 })
             )
 
+    def test_head_check_tracks_all_cargo_manifests_and_member_tests_isolates_scope(self) -> None:
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ctv-hc-mem-") as td:
+            root = Path(td)
+            repo, base1, _head1 = self._init_repo(root / "repo")
+            (repo / "other-ws").mkdir(parents=True)
+            (repo / "other-ws" / "Cargo.lock").write_text("# lock v1\n", encoding="utf-8")
+            _commit(repo, "add other lock")
+            sock = root / "p.sock"
+            srv = _FakePrismd(sock)
+            self.addCleanup(srv.close)
+
+            env = {"PRISM_DAEMON_SOCKET": str(sock)}
+            state = root / "state.json"
+
+            # head-check: cold miss -> record -> cross-commit hit on unrelated docs/ commit.
+            self.assertFalse(ctv.prism_parity_check(repo, "head-check", base1, state, env=env))
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            (repo / "docs" / "note.md").write_text("v3\n", encoding="utf-8")
+            _commit(repo, "unrelated docs 2")
+            self.assertTrue(ctv.prism_parity_check(repo, "head-check", base1, state, env=env))
+
+            # Modifying ANY tracked Cargo.lock outside cmux-tui/ MUST invalidate head-check!
+            (repo / "other-ws" / "Cargo.lock").write_text("# lock v2\n", encoding="utf-8")
+            _commit(repo, "bump other lock")
+            self.assertFalse(ctv.prism_parity_check(repo, "head-check", base1, state, env=env))
+
+            # member-tests: no base SHA required; isolates extra target scope & shard/debug env.
+            self.assertFalse(
+                ctv.prism_parity_check(repo, "member-tests", "", state, extra="crates/acpmux||cmux_next_", env=env)
+            )
+            self.assertTrue(ctv.prism_parity_record(repo, state, env=env))
+            self.assertTrue(
+                ctv.prism_parity_check(repo, "member-tests", "", state, extra="crates/acpmux||cmux_next_", env=env)
+            )
+            # Different member/filter misses!
+            self.assertFalse(
+                ctv.prism_parity_check(repo, "member-tests", "", state, extra="crates/cmux-tui|it|idle_wakeups::cmux_next_", env=env)
+            )
+            # Different shard env misses!
+            self.assertFalse(
+                ctv.prism_parity_check(
+                    repo,
+                    "member-tests",
+                    "",
+                    state,
+                    extra="crates/acpmux||cmux_next_",
+                    env={**env, "ACPMUX_TEST_SHARD": "shard-2"},
+                )
+            )
+            # Unrelated docs/ commit still hits member-tests, while touching cmux-tui/ invalidates it!
+            (repo / "docs" / "note.md").write_text("v4\n", encoding="utf-8")
+            _commit(repo, "unrelated docs 3")
+            self.assertTrue(
+                ctv.prism_parity_check(repo, "member-tests", "", state, extra="crates/acpmux||cmux_next_", env=env)
+            )
+            (repo / "cmux-tui" / "src" / "lib.rs").write_text("pub fn a() -> i32 { 4 }\n", encoding="utf-8")
+            _commit(repo, "touch cmux-tui")
+            self.assertFalse(
+                ctv.prism_parity_check(repo, "member-tests", "", state, extra="crates/acpmux||cmux_next_", env=env)
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

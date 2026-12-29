@@ -1127,8 +1127,39 @@ channel_daemon_tests() {
   # user cannot own it, so the step's own TMPDIR failed persisted_format_tests and scorecard_replay_tests with
   # "state path ancestor owned by another user": 12 of 24 channel rolls red on 2026-12-08 and the marker stood
   # still. A mktemp under /tmp (root, sticky) has only trusted ancestors.
+  # Also isolate against stray /tmp/.git on long-lived hosts (e.g. a Linux worker on 2026-12-29 where
+  # cmux_next_git_head_reads_branches_worktrees_and_detached_heads discovered /tmp/.git): switch to
+  # /var/tmp (also root-owned sticky) when /tmp/.git exists and always set GIT_CEILING_DIRECTORIES.
+  local tests_tmp_base="${CMUX_CHANNEL_TESTS_TMP_BASE:-/tmp}"
+  local tests_tmp_fallback="${CMUX_CHANNEL_TESTS_TMP_FALLBACK:-/var/tmp}"
+  if [[ -e "$tests_tmp_base/.git" ]]; then
+    echo "::warning::channel daemon tests: stray $tests_tmp_base/.git found on host; using clean temp parent when available" >&2
+    if [[ -d "$tests_tmp_fallback" && -w "$tests_tmp_fallback" && ! -e "$tests_tmp_fallback/.git" ]]; then
+      tests_tmp_base="$tests_tmp_fallback"
+    fi
+  fi
   local tests_tmp
-  tests_tmp="$(mktemp -d /tmp/channel-tests.XXXXXX)" || { rm -f "$crates_state"; return 3; }
+  tests_tmp="$(mktemp -d "${tests_tmp_base%/}/channel-tests.XXXXXX")" || { rm -f "$crates_state"; return 3; }
+  local channel_git_ceiling="/tmp:/var/tmp"
+  if [[ "$tests_tmp_base" != "/tmp" && "$tests_tmp_base" != "/var/tmp" ]]; then
+    channel_git_ceiling="${tests_tmp_base%/}:$channel_git_ceiling"
+  fi
+  # channel_daemon_tests runs concurrently with channel_build_acpmux (16-CGU musl release build).
+  # The shared MAKEFLAGS jobserver bounds rustc jobs, but Rust's libtest ignores MAKEFLAGS and
+  # defaults to nproc (32-64) test threads, starving daemon startup (<8s) and idle-wakeup tests
+  # on heavily loaded workers. Cap RUST_TEST_THREADS to [2, 8] (default min(CARGO_BUILD_JOBS, 8))
+  # unless the caller explicitly set RUST_TEST_THREADS.
+  local channel_test_threads="${RUST_TEST_THREADS:-}"
+  if [[ -z "$channel_test_threads" ]]; then
+    channel_test_threads="${CMUX_CHANNEL_TEST_THREADS:-${CARGO_BUILD_JOBS:-8}}"
+    if ! [[ "$channel_test_threads" =~ ^[0-9]+$ ]]; then
+      channel_test_threads=8
+    elif (( channel_test_threads < 2 )); then
+      channel_test_threads=2
+    elif (( channel_test_threads > 8 )); then
+      channel_test_threads=8
+    fi
+  fi
   channel_daemon_tests_ran=1
   channel_daemon_members_ran=("${channel_members[@]}")
   (
@@ -1137,6 +1168,8 @@ channel_daemon_tests() {
     export ACPMUX_BUILD_OVERRIDE="${ACPMUX_BUILD_OVERRIDE:-clippy-seed}"
     export CMUX_TUI_BUILD_COMMIT="${CMUX_TUI_BUILD_COMMIT:-clippy-seed}"
     export CMUX_TUI_BUILD_TIME="${CMUX_TUI_BUILD_TIME:-0}"
+    export GIT_CEILING_DIRECTORIES="${GIT_CEILING_DIRECTORIES:+${GIT_CEILING_DIRECTORIES}:}$channel_git_ceiling"
+    export RUST_TEST_THREADS="$channel_test_threads"
     if [[ -n "$channel_test_shard" ]]; then export ACPMUX_TEST_SHARD="$channel_test_shard"; else unset ACPMUX_TEST_SHARD; fi
     if [[ -n "$channel_test_rustflags" ]]; then export RUSTFLAGS="$channel_test_rustflags"; fi
     if [[ -n "${channel_jobserver_flag:-}" ]]; then

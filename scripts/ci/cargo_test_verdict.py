@@ -994,6 +994,29 @@ _PRISM_PARITY_INPUTS: dict[str, tuple[str, ...]] = {
         ".github/scripts/test_cmux_tui_clippy_changed.py",
         "scripts/ci/feat-parity-check.sh",
     ),
+    "head-check": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        ".go-version",
+        "go.mod",
+        "scripts/cmux-next/cargo-locks.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/ci/feat-parity-check.sh",
+    ),
+    "member-tests": (
+        "cmux-tui",
+        "ghostty-next",
+        ".cargo/config.toml",
+        "scripts/ci/cmux-next-member-tests.sh",
+        "scripts/ci/cmux-next-daemon-test-packages.sh",
+        "scripts/ci/cmux-tui-test-target.sh",
+        "scripts/ci/acpmux-test-shards.py",
+        "scripts/ci/cargo_test_verdict.py",
+        "scripts/cmux-next/run-v2-gates.sh",
+        "scripts/cmux-next/tests/run-v2-gates.test.sh",
+        "scripts/cmux-next/v2-gates.d",
+    ),
 }
 
 
@@ -1232,37 +1255,103 @@ def _prism_resolve_git_specs(repo: Path, specs: list[str]) -> list[str] | None:
     return out
 
 
+def _prism_cargo_manifests_digest(repo: Path, ref: str) -> str | None:
+    """Digest every tracked Cargo.toml / Cargo.lock in REF (for head-check's whole-repo cargo-locks.py)."""
+    try:
+        proc = run_bounded(
+            ["git", "-C", str(repo), "ls-tree", "-r", "-z", ref],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    entries: list[tuple[str, str]] = []
+    for item in proc.stdout.split(b"\0"):
+        if not item:
+            continue
+        sep = item.find(b"\t")
+        if sep < 0:
+            continue
+        meta = item[:sep].decode("ascii", "replace").split()
+        rel = os.fsdecode(item[sep + 1 :])
+        if len(meta) < 3:
+            continue
+        base = posixpath.basename(rel)
+        if base in ("Cargo.toml", "Cargo.lock"):
+            entries.append((rel, f"{meta[0]}:{meta[1]}:{meta[2]}"))
+    entries.sort()
+    h = hashlib.sha256()
+    for rel, sig in entries:
+        h.update(rel.encode("utf-8") + b"\0" + sig.encode("ascii") + b"\n")
+    return h.hexdigest()
+
+
 def _prism_parity_key(
     repo: Path,
     mode: str,
     base_sha: str,
     overlay_digest: str,
     env: Mapping[str, str] | None = None,
+    *,
+    extra: str = "",
 ) -> str | None:
     inputs = _PRISM_PARITY_INPUTS.get(mode)
-    if not inputs or not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+    if not inputs:
         return None
-    specs = ["HEAD^{commit}", f"{base_sha}^{{commit}}"]
+    needs_base = mode != "member-tests"
+    if needs_base and not re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        return None
+    specs = ["HEAD^{commit}"]
+    if needs_base:
+        specs.append(f"{base_sha}^{{commit}}")
     specs.extend(f"HEAD:{p}" for p in inputs)
-    specs.extend(f"{base_sha}:{p}" for p in inputs)
+    if needs_base:
+        specs.extend(f"{base_sha}:{p}" for p in inputs)
     resolved = _prism_resolve_git_specs(repo, specs)
     if resolved is None:
         return None
-    if not resolved[0].startswith("commit:") or not resolved[1].startswith("commit:"):
+    if not resolved[0].startswith("commit:"):
         return None
     n = len(inputs)
-    head_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 : 2 + n])]
-    base_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 + n : 2 + 2 * n])]
     e = os.environ if env is None else env
-    doc = {
-        "schema": _PRISM_RUST_PARITY_SCHEMA,
-        "mode": mode,
-        "head_inputs": head_oids,
-        "base_inputs": base_oids,
-        "overlay_digest": overlay_digest,
-        "platform": [platform.system(), platform.machine()],
-        "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
-    }
+    if needs_base:
+        if not resolved[1].startswith("commit:"):
+            return None
+        head_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 : 2 + n])]
+        base_oids = [[p, oid] for p, oid in zip(inputs, resolved[2 + n : 2 + 2 * n])]
+        doc: dict[str, object] = {
+            "schema": _PRISM_RUST_PARITY_SCHEMA,
+            "mode": mode,
+            "head_inputs": head_oids,
+            "base_inputs": base_oids,
+            "overlay_digest": overlay_digest,
+            "platform": [platform.system(), platform.machine()],
+            "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
+        }
+        if mode == "head-check":
+            head_manifests = _prism_cargo_manifests_digest(repo, "HEAD")
+            base_manifests = _prism_cargo_manifests_digest(repo, base_sha)
+            if head_manifests is None or base_manifests is None:
+                return None
+            doc["head_cargo_manifests"] = head_manifests
+            doc["base_cargo_manifests"] = base_manifests
+    else:
+        head_oids = [[p, oid] for p, oid in zip(inputs, resolved[1 : 1 + n])]
+        doc = {
+            "schema": _PRISM_RUST_PARITY_SCHEMA,
+            "mode": mode,
+            "extra": extra,
+            "head_inputs": head_oids,
+            "overlay_digest": overlay_digest,
+            "platform": [platform.system(), platform.machine()],
+            "zig_cpu": (e.get("CMUX_GHOSTTY_VT_ZIG_CPU") or "baseline").strip(),
+            "test_shard": (e.get("ACPMUX_TEST_SHARD") or "").strip(),
+            "dev_debug": (e.get("CARGO_PROFILE_DEV_DEBUG") or "").strip(),
+            "fast_test_debug": (e.get("CARGO_PROFILE_FAST_TEST_DEBUG") or "").strip(),
+        }
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
@@ -1363,16 +1452,17 @@ def prism_parity_check(
     state_file: Path,
     *,
     verdict_out: Path | None = None,
+    extra: str = "",
     env: Mapping[str, str] | None = None,
 ) -> bool:
-    """Probe local prismd L1 AC for `feat-parity-check.sh` clippy-changed / compile-rust pass."""
+    """Probe local prismd L1 AC for `feat-parity-check.sh` / `cmux-next-member-tests.sh` pass."""
     sock_path = _prism_resolve_socket(env)
     if not sock_path:
         return False
     overlay_digest = _prism_repo_overlay_digest(repo)
     if overlay_digest is None:
         return False
-    key = _prism_parity_key(repo, mode, base_sha, overlay_digest, env=env)
+    key = _prism_parity_key(repo, mode, base_sha, overlay_digest, env=env, extra=extra)
     if not key:
         return False
     try:
@@ -1460,19 +1550,31 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--job", default="cargo test")
     one.add_argument("--recent-base", type=Path, help="the base branch's own last whole log of the job")
     one.add_argument("--recent-base-label", default="the base branch's last run")
-    pchk = sub.add_parser("prism-check", help="probe local prismd L1 AC for clippy-changed / compile-rust pass")
+    pchk = sub.add_parser("prism-check", help="probe local prismd L1 AC for Rust parity / member-tests pass")
     pchk.add_argument("--repo", type=Path, default=Path("."))
     pchk.add_argument("--mode", required=True, choices=tuple(_PRISM_PARITY_INPUTS))
-    pchk.add_argument("--base", required=True)
+    pchk.add_argument("--base", default="")
+    pchk.add_argument("--extra", default="")
     pchk.add_argument("--state", required=True, type=Path)
     pchk.add_argument("--verdict-out", type=Path)
-    prec = sub.add_parser("prism-record", help="record a verified green clippy-changed / compile-rust pass")
+    prec = sub.add_parser("prism-record", help="record a verified green Rust parity / member-tests pass")
     prec.add_argument("--repo", type=Path, default=Path("."))
     prec.add_argument("--state", required=True, type=Path)
     prec.add_argument("--verdict-file", type=Path)
     args = parser.parse_args(argv)
     if args.command == "prism-check":
-        return 0 if prism_parity_check(args.repo, args.mode, args.base, args.state, verdict_out=args.verdict_out) else 1
+        return (
+            0
+            if prism_parity_check(
+                args.repo,
+                args.mode,
+                args.base,
+                args.state,
+                verdict_out=args.verdict_out,
+                extra=args.extra,
+            )
+            else 1
+        )
     if args.command == "prism-record":
         prism_parity_record(args.repo, args.state, verdict_file=args.verdict_file)
         return 0

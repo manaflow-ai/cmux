@@ -402,6 +402,92 @@ if not (b / other).exists():
         self.assertIn('elif [[ -f "$root/scripts/ci/init-submodule.sh" && -f "$root/.gitmodules" ]]; then', src)
         self.assertIn('INIT_SUBMODULE_CACHE_URL="${INIT_SUBMODULE_CACHE_URL:-https://ci-cache-next.cmux.com}"', src)
 
+    def test_channel_daemon_tests_avoids_polluted_tmp_git_and_caps_test_threads(self) -> None:
+        src = SCRIPT.read_text(encoding="utf-8")
+        start = src.index("channel_daemon_test_setup() {")
+        end = src.index("\nchannel_build_acpmux() {", start)
+        fn_src = src[start:end]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "cmux-tui").mkdir(parents=True)
+            (root / "bin").mkdir(parents=True)
+            out_dir = root / "out"
+            out_dir.mkdir()
+            polluted = root / "polluted-tmp"
+            (polluted / ".git").mkdir(parents=True)
+            clean_fallback = root / "clean-var-tmp"
+            clean_fallback.mkdir()
+            (root / "cmux-tui/Cargo.toml").write_text("[profile.fast-test]\nopt-level = 0\n", encoding="utf-8")
+            cap = root / "cargo-env.json"
+            fake_cargo = root / "bin/cargo"
+            fake_cargo.write_text(
+                f"""#!/usr/bin/env python3
+import json, os
+with open({str(cap)!r}, "w", encoding="utf-8") as fh:
+    json.dump({{
+        "TMPDIR": os.environ.get("TMPDIR", ""),
+        "GIT_CEILING_DIRECTORIES": os.environ.get("GIT_CEILING_DIRECTORIES", ""),
+        "RUST_TEST_THREADS": os.environ.get("RUST_TEST_THREADS", ""),
+    }}, fh)
+print("test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s")
+""",
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+            runner = (
+                "set -euo pipefail\n"
+                f"cd {str(root / 'cmux-tui')!r}\n"
+                f"CARGO_TARGET_DIR={str(root / 'target')!r}\n"
+                f"channel_out={str(out_dir)!r}\n"
+                "channel_daemon_members() { channel_members=(-p acpmux --lib); }\n"
+                + fn_src
+                + "\nchannel_daemon_tests\n"
+            )
+            base_env = {k: v for k, v in os.environ.items() if k not in (
+                "RUST_TEST_THREADS", "CMUX_CHANNEL_TEST_THREADS", "CARGO_BUILD_JOBS",
+                "GIT_CEILING_DIRECTORIES", "CMUX_CHANNEL_TESTS_TMP_BASE", "CMUX_CHANNEL_TESTS_TMP_FALLBACK",
+            )}
+            base_env["PATH"] = f"{root / 'bin'}{os.pathsep}{base_env.get('PATH', '')}"
+
+            # 1. Polluted /tmp with stray .git switches TMPDIR to fallback, sets GIT_CEILING_DIRECTORIES,
+            #    and clamps CARGO_BUILD_JOBS=32 down to RUST_TEST_THREADS=8.
+            env1 = {
+                **base_env,
+                "CMUX_CHANNEL_TESTS_TMP_BASE": str(polluted),
+                "CMUX_CHANNEL_TESTS_TMP_FALLBACK": str(clean_fallback),
+                "CARGO_BUILD_JOBS": "32",
+            }
+            res1 = subprocess.run(["bash", "-c", runner], env=env1, capture_output=True, text=True, check=False)
+            self.assertEqual(res1.returncode, 0, res1.stdout + res1.stderr)
+            self.assertIn("stray", res1.stderr)
+            got1 = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertTrue(got1["TMPDIR"].startswith(str(clean_fallback) + "/channel-tests."), got1)
+            self.assertIn("/tmp:/var/tmp", got1["GIT_CEILING_DIRECTORIES"])
+            self.assertEqual(got1["RUST_TEST_THREADS"], "8")
+
+            # 2. Explicit RUST_TEST_THREADS is preserved untouched; small CARGO_BUILD_JOBS=1 clamps to 2.
+            env2 = {
+                **base_env,
+                "CMUX_CHANNEL_TESTS_TMP_BASE": str(clean_fallback),
+                "RUST_TEST_THREADS": "12",
+            }
+            res2 = subprocess.run(["bash", "-c", runner], env=env2, capture_output=True, text=True, check=False)
+            self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+            got2 = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(got2["RUST_TEST_THREADS"], "12")
+
+            env3 = {
+                **base_env,
+                "CMUX_CHANNEL_TESTS_TMP_BASE": str(clean_fallback),
+                "CARGO_BUILD_JOBS": "1",
+            }
+            res3 = subprocess.run(["bash", "-c", runner], env=env3, capture_output=True, text=True, check=False)
+            self.assertEqual(res3.returncode, 0, res3.stdout + res3.stderr)
+            got3 = json.loads(cap.read_text(encoding="utf-8"))
+            self.assertEqual(got3["RUST_TEST_THREADS"], "2")
+
 
 
 def _run_pool_case(item):

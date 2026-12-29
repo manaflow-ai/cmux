@@ -990,6 +990,16 @@ if [[ "$mode" == head-check ]]; then
   # cmux-app-ffi Cargo.lock, each green on its own base). Setup failures are no verdict (3), never a red head.
   base="$(required_base "$workspace")" || exit 3
   echo "base: $base"
+  hc_prism_state="$(mktemp -t head-check-prism-state.XXXXXX)"
+  if [[ -f scripts/ci/cargo_test_verdict.py ]] \
+      && python3 -I scripts/ci/cargo_test_verdict.py prism-check \
+        --repo "$root" --mode head-check --base "$base" \
+        --state "$hc_prism_state"; then
+    step_rows+=("every Cargo.lock matches its manifests"$'\t'"pass (prismd)"$'\t'"0")
+    step_rows+=("cargo check --workspace --all-targets --locked (cmux-tui)"$'\t'"pass (prismd)"$'\t'"0")
+    rm -f "$hc_prism_state"
+    finish
+  fi
   # Not incremental, as clippy-changed (whose warm target this shares): sccache serves the unchanged crates.
   export GHOSTTY_ZIG_SOURCE=ghostty-next CMUX_GHOSTTY_SRC="" CMUX_GHOSTTY_VT_ZIG_CPU=baseline CARGO_INCREMENTAL=0
   export ACPMUX_BUILD_OVERRIDE=clippy-seed CMUX_TUI_BUILD_COMMIT=clippy-seed CMUX_TUI_BUILD_TIME=0
@@ -1071,7 +1081,10 @@ if [[ "$mode" == head-check ]]; then
   fi
   if [[ "$first_rc" -ne 0 ]]; then
     first_rc=1  # a compile or lock red, whatever code cargo gave
+  elif [[ -s "$hc_prism_state" && -f scripts/ci/cargo_test_verdict.py ]]; then
+    python3 -I scripts/ci/cargo_test_verdict.py prism-record --repo "$root" --state "$hc_prism_state" >/dev/null 2>&1 || true
   fi
+  rm -f "$hc_prism_state"
   finish
 fi
 if [[ "$mode" == static-checks ]]; then
