@@ -100,14 +100,20 @@ final class FeedbackFoundersButton: ClickableButton {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
+    private var cachedTitleKey: (text: String, font: NSFont, color: NSColor)?
+
     func applyColors() {
+        var sizeChanged = false
         performWithTheme {
             let text = showsCopied ? FeedbackStrings.copied : email
             let color = showsCopied || isHovering ? Palette.textSecondary : Palette.textTertiary
             let font = Typography.system(.default, size: 11.5 * Typography.userScale, weight: .regular)
+            if cachedTitleKey?.text == text, cachedTitleKey?.font == font, cachedTitleKey?.color == color { return }
+            sizeChanged = cachedTitleKey?.text != text || cachedTitleKey?.font != font
+            cachedTitleKey = (text, font, color)
             attributedTitle = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         }
-        invalidateIntrinsicContentSize()
+        if sizeChanged { invalidateIntrinsicContentSize() }
     }
 }
 
@@ -214,7 +220,10 @@ final class FeedbackAttachButton: ClickableButton {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
+    private var cachedTitleKey: (text: String, font: NSFont, color: NSColor)?
+
     func applyColors() {
+        var sizeChanged = false
         performWithTheme {
             layer?.cornerRadius = Metrics.buttonCornerRadius
             layer?.cornerCurve = .continuous
@@ -232,12 +241,18 @@ final class FeedbackAttachButton: ClickableButton {
             layer?.borderWidth = hasFocus ? (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1.5) : 0
             let ink = isEnabled ? (isHovering ? Palette.textPrimary : Palette.textSecondary) : Palette.textTertiary
             contentTintColor = ink
-            attributedTitle = NSAttributedString(string: " " + labelText, attributes: [
-                .font: Typography.cardMessage,
-                .foregroundColor: isEnabled ? Palette.textPrimary : Palette.textTertiary,
-            ])
+            let titleFont = Typography.cardMessage
+            let titleColor = isEnabled ? Palette.textPrimary : Palette.textTertiary
+            if cachedTitleKey?.text != labelText || cachedTitleKey?.font != titleFont || cachedTitleKey?.color != titleColor {
+                sizeChanged = cachedTitleKey?.text != labelText || cachedTitleKey?.font != titleFont
+                cachedTitleKey = (labelText, titleFont, titleColor)
+                attributedTitle = NSAttributedString(string: " " + labelText, attributes: [
+                    .font: titleFont,
+                    .foregroundColor: titleColor,
+                ])
+            }
         }
-        invalidateIntrinsicContentSize()
+        if sizeChanged { invalidateIntrinsicContentSize() }
     }
 }
 

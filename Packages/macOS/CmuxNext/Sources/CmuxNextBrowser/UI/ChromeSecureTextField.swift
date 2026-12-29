@@ -7,6 +7,7 @@ import CmuxNextDesign
 final class ChromeSecureTextField: NSSecureTextField {
     private let density = DensityBinding()
     private var placeholderText = ""
+    private(set) var cachedPlaceholder: (text: String, font: NSFont, ink: NSColor)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -27,6 +28,7 @@ final class ChromeSecureTextField: NSSecureTextField {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func setPlaceholder(_ text: String) {
+        guard text != placeholderText else { return }
         placeholderText = text
         applyColors()
     }
@@ -39,8 +41,14 @@ final class ChromeSecureTextField: NSSecureTextField {
     private func applyColors() {
         performWithTheme {
             textColor = Palette.textPrimary
+            let ink = Palette.textSecondary
+            let placeholderFont = font ?? BrowserMetrics.bodyFont
+            if cachedPlaceholder?.text == placeholderText, cachedPlaceholder?.font == placeholderFont, cachedPlaceholder?.ink == ink {
+                return
+            }
+            cachedPlaceholder = (placeholderText, placeholderFont, ink)
             setPlaceholderKeepingEdit(NSAttributedString(string: placeholderText, attributes: [
-                .foregroundColor: Palette.textSecondary, .font: font ?? BrowserMetrics.bodyFont,
+                .foregroundColor: ink, .font: placeholderFont,
             ]))
         }
     }

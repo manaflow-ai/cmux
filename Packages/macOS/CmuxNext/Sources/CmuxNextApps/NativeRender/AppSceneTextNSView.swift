@@ -112,17 +112,29 @@ final class AppSceneTextNSView: AppSceneNodeNSView {
 
     /// The label's color from the theme in scope, on configure and on each draw.
     /// `strikethrough` draws a line through the text in the same color (a done reminder).
+    private(set) var cachedStrikethrough: (text: String, font: NSFont, color: NSColor, mode: NSLineBreakMode)?
+
     private func paintContent() {
         let color = node.props["color"]?.sceneColor ?? Palette.textPrimary
         label.textColor = color
-        guard node.flag("strikethrough") else { return }
+        guard node.flag("strikethrough") else {
+            cachedStrikethrough = nil
+            return
+        }
         // A one-line label truncates in its paragraph; a wrapping one wraps there and the cell
         // truncates its last line. (Turning it off needs nothing: configure sets the plain string.)
+        let text = label.stringValue
+        let font = label.font ?? Typography.body
         let mode: NSLineBreakMode = label.maximumNumberOfLines == 1 ? label.lineBreakMode : .byWordWrapping
+        if cachedStrikethrough?.text == text, cachedStrikethrough?.font == font,
+           cachedStrikethrough?.color == color, cachedStrikethrough?.mode == mode {
+            return
+        }
+        cachedStrikethrough = (text, font, color, mode)
         label.attributedStringValue = NSAttributedString(
-            string: label.stringValue,
+            string: text,
             attributes: [
-                .font: label.font ?? Typography.body,
+                .font: font,
                 .foregroundColor: color,
                 .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                 .paragraphStyle: Self.paragraphStyle(for: mode),
