@@ -15,6 +15,7 @@ import {
   use,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -243,7 +244,7 @@ const Filmstrip = memo(function Filmstrip({
   onPick(index: number): void;
 }) {
   const current = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     current.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [index]);
   // A press dragged along the strip shows each frame it passes over.

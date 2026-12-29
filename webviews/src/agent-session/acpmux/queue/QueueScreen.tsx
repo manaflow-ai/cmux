@@ -133,7 +133,7 @@ export function QueueScreen({
   useEffect(() => {
     list.current?.focus({ preventScroll: true });
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (current) document.getElementById(rowId(current.id))?.scrollIntoView({ block: "nearest" });
   }, [current]);
 
