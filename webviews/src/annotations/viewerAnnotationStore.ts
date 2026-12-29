@@ -117,6 +117,8 @@ export function sameViewerAnnotation<A extends ViewerAnnotation<{ kind: string; 
   return sameNormalizedCanonical(a, b, false, true);
 }
 
+const EMPTY_ANNOTATIONS: readonly never[] = Object.freeze([]);
+
 export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: string; path: string }>, S>(
   accept: (value: unknown, scope: S | undefined) => A | undefined,
 ): ViewerAnnotationStore<A, S> {
@@ -124,24 +126,42 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
   let shownScope: S | undefined;
   const pending = new Map<string, A | null>();
   const listeners = new Set<() => void>();
-  let snapshot: readonly A[] = [];
+  let listenersSnapshot: (() => void)[] | null = null;
+  let snapshot: readonly A[] = EMPTY_ANNOTATIONS;
 
   const publish = (baseById?: Map<string, A>) => {
-    const byId = baseById ?? new Map<string, A>();
-    if (!baseById) {
-      for (let i = 0; i < fromChat.length; i += 1) {
-        const item = fromChat[i]!;
-        byId.set(item.id, item);
+    if (!baseById && fromChat.length === 0 && pending.size === 0) {
+      snapshot = EMPTY_ANNOTATIONS;
+    } else if (baseById && baseById.size === 0 && pending.size === 0) {
+      snapshot = EMPTY_ANNOTATIONS;
+    } else {
+      const byId = baseById ?? new Map<string, A>();
+      if (!baseById) {
+        for (let i = 0; i < fromChat.length; i += 1) {
+          const item = fromChat[i]!;
+          byId.set(item.id, item);
+        }
+      }
+      for (const [id, item] of pending) {
+        if (item) byId.set(id, item);
+        else byId.delete(id);
+      }
+      if (byId.size === 0) {
+        snapshot = EMPTY_ANNOTATIONS;
+      } else {
+        const nextSnapshot: A[] = [];
+        for (const item of byId.values()) nextSnapshot.push(item);
+        snapshot = nextSnapshot;
       }
     }
-    for (const [id, item] of pending) {
-      if (item) byId.set(id, item);
-      else byId.delete(id);
+    if (listeners.size === 0) return;
+    if (listenersSnapshot === null) {
+      const snap: (() => void)[] = [];
+      for (const listener of listeners) snap.push(listener);
+      listenersSnapshot = snap;
     }
-    const nextSnapshot: A[] = [];
-    for (const item of byId.values()) nextSnapshot.push(item);
-    snapshot = nextSnapshot;
-    for (const listener of listeners) listener();
+    const snap = listenersSnapshot;
+    for (let i = 0; i < snap.length; i += 1) snap[i]!();
   };
 
   return {
@@ -193,7 +213,10 @@ export function createViewerAnnotationStore<A extends ViewerAnnotation<{ kind: s
     now: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);
-      return () => void listeners.delete(listener);
+      listenersSnapshot = null;
+      return () => {
+        if (listeners.delete(listener)) listenersSnapshot = null;
+      };
     },
   };
 }
