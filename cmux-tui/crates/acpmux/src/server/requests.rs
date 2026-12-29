@@ -3734,8 +3734,8 @@ async fn dispatch_method(
         }
         method::MUX_QUEUE_EDIT => {
             let s = hub.resolve(session_key(&params)?)?;
-            // The queue a restart rebuilds from the logs.
-            hub.session_log(&s).await;
+            // The queue a restart rebuilds from the logs (cold-archived chats have none).
+            hub.session_log_if_warm(&s).await;
             let control = super::remote_guard::control_of(conn.origin, conn.auth, &params);
             // A peer read the prompt masked (`peer_text.rs`): it may move or send one
             // with a secret, not rewrite it.
@@ -4067,8 +4067,8 @@ async fn rows(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcE
 /// wait adds nothing to that future's size.
 async fn queue_text(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
-    // The queue a restart rebuilds from the log.
-    hub.session_log(&s).await;
+    // The queue a restart rebuilds from the log (cold-archived chats have none).
+    hub.session_log_if_warm(&s).await;
     let prompt_id = str_param(params, "promptId")
         .ok_or_else(|| RpcError::invalid_params("promptId is required"))?;
     hub.queued_text(&s, prompt_id)
