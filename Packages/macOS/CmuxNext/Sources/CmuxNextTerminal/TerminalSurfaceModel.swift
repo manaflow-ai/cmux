@@ -72,6 +72,8 @@ public protocol TerminalSessionDelegate: AnyObject {
     func terminalSession(_ session: TerminalSession, revealed report: TerminalRevealReport)
     /// The terminal's pane still showed nothing 500 ms after it was shown again.
     func terminalSession(_ session: TerminalSession, blankAfterReveal report: TerminalRevealReport)
+    /// Ghostty reported a new cell size in backing pixels (initial layout, font config change, or display scale change).
+    func terminalSession(_ session: TerminalSession, didUpdateCellPixelSize size: CGSize)
 }
 
 public extension TerminalSessionDelegate {
@@ -79,6 +81,7 @@ public extension TerminalSessionDelegate {
     func terminalSession(_ session: TerminalSession, contextMenuFor event: NSEvent) -> NSMenu? { nil }
     func terminalSession(_ session: TerminalSession, revealed report: TerminalRevealReport) {}
     func terminalSession(_ session: TerminalSession, blankAfterReveal report: TerminalRevealReport) {}
+    func terminalSession(_ session: TerminalSession, didUpdateCellPixelSize size: CGSize) {}
     func terminalSession(_ session: TerminalSession, open url: URL) -> Bool {
         guard let safeURL = TerminalSurfaceView.url(from: url.absoluteString) else { return false }
         if safeURL.isFileURL {
@@ -98,4 +101,19 @@ public extension TerminalSessionDelegate {
         GhosttyRuntime.shared.bellSettings.ring(on: GhosttyRuntime.shared.bellSounds)
     }
     func terminalSessionDidRequestClose(_ session: TerminalSession) {}
+}
+
+extension TerminalSurfaceModel {
+    /// The delegate can be installed after first layout. Forward the same
+    /// configured measurement then, but never export a tab's private zoom.
+    func publishCellPixelSize(for session: TerminalSession) {
+        guard let delegate = session.delegate, let cell = session.configuredCellPixelSize else { return }
+        delegate.terminalSession(session, didUpdateCellPixelSize: cell)
+    }
+
+    func updateCellPixelSize(_ cell: CGSize, for session: TerminalSession) {
+        guard cellPixelSize != cell else { return }
+        cellPixelSize = cell
+        publishCellPixelSize(for: session)
+    }
 }

@@ -36,7 +36,7 @@ public final class TerminalSession {
     /// The daemon's whole-history search for this terminal (set by its owner); nil searches only the screen.
     public var historyFind: (any TerminalFindHistory)?
     public weak var delegate: (any TerminalSessionDelegate)? {
-        didSet { linkCheck = delegate?.terminalSessionLinkCheck(self) }
+        didSet { linkCheck = delegate?.terminalSessionLinkCheck(self); model.publishCellPixelSize(for: self) }
     }
 
     /// The live surface. Replaced when a later VT replay arrives; a GHOSTSNP

@@ -1566,6 +1566,27 @@
           },
           "response": "EmptyResponse"
         },
+        "set-cell-pixels": {
+          "name": "SetCellPixelsRequest",
+          "doc": [
+            "`set-cell-pixels`: updates the daemon's cell size in backing pixels so PTY `TIOCSWINSZ` (`ws_xpixel`/`ws_ypixel`) and VT `CSI 16t` / Kitty graphics queries match the display."
+          ],
+          "order": [
+            "width_px",
+            "height_px"
+          ],
+          "fields": {
+            "width_px": {
+              "name": "widthPx",
+              "type": "Int"
+            },
+            "height_px": {
+              "name": "heightPx",
+              "type": "Int"
+            }
+          },
+          "response": "EmptyResponse"
+        },
         "identify": {
           "name": "IdentifyRequest",
           "response": "DaemonIdentity"
