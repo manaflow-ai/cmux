@@ -363,7 +363,7 @@ fn ended_by(client: u64, name: &str, error: Option<&str>, kind: &str, at_ms: u64
     let now = Instant::now();
     let line = r#"{"id":1,"cmd":"request","surface":3}"#;
     Entry::Request(Box::new(Data {
-        connection: Arc::new(AtomicBool::new(true)),
+        connection: Some(Arc::new(AtomicBool::new(true))),
         client,
         client_name: None,
         client_kind: Label::token(kind),
@@ -652,4 +652,32 @@ fn a_plugin_restart_is_one_line_of_numbers() {
     keys.sort_unstable();
     let expected = ["at", "at_ms", "delay_ms", "failures", "kind", "restarts", "side"];
     assert_eq!(keys, expected, "the line holds no text of the plugin: {text}");
+}
+
+#[test]
+fn recycled_data_is_reused_across_reader_and_writer_threads() {
+    let (_dir, log) = open_log();
+    let connection = Arc::new(AtomicBool::new(true));
+    let labels = (Label::client("cmux-next"), Label::client("frontend"));
+    let line = r#"{"cmd":"ping"}"#;
+
+    let guard = log.begin(7, labels, &connection, line);
+    decoded_command();
+    reply_follows(true, None);
+    let mark = reply_mark(&connection, 64).expect("the request's reply is marked");
+    drop(guard);
+
+    // Simulate reply completion on a separate writer thread (like mux-line-out / mux-ws-out).
+    std::thread::spawn(move || {
+        mark.written();
+    })
+    .join()
+    .expect("writer thread");
+
+    // Reader thread pops the recycled Box<Data> cleanly on the next request.
+    let guard2 = log.begin(8, labels, &connection, line);
+    decoded_command();
+    reply_follows(true, None);
+    reply_mark(&connection, 64).expect("second reply marked").written();
+    drop(guard2);
 }

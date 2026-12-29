@@ -2240,6 +2240,72 @@ class SeedSelectionTest(unittest.TestCase):
 
 
 
+class Part0FeatureUnificationTests(unittest.TestCase):
+    def test_part0_unifies_dev_dep_features_without_example_target_and_matches_handoff(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td).resolve()
+            tui_dir = repo / "cmux-tui" / "crates" / "tui"
+            core_dir = repo / "cmux-tui" / "crates" / "core"
+            egress_dir = repo / "cmux-tui" / "crates" / "egress"
+            mock_dir = repo / "cmux-tui" / "crates" / "mock"
+            hack_dir = repo / "cmux-tui" / "crates" / MODULE.HACK
+            for d in (tui_dir, core_dir, egress_dir, mock_dir, hack_dir):
+                d.mkdir(parents=True)
+            by_name = {
+                "tui": {
+                    "name": "tui",
+                    "targets": [{"kind": ["bin"]}],
+                    "features": {"default": ["egress"]},
+                    "dependencies": [
+                        {"name": "core", "path": str(core_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "core", "path": str(core_dir), "kind": "dev", "features": ["bundled-identify"], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "egress", "path": str(egress_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "egress", "path": str(egress_dir), "kind": "dev", "features": ["capture"], "uses_default_features": True, "optional": False, "target": None},
+                        {"name": "mock", "path": str(mock_dir), "kind": None, "features": [], "uses_default_features": True, "optional": False, "target": "cfg(unix)"},
+                        {"name": "mock", "path": str(mock_dir), "kind": "dev", "features": ["mock-net"], "uses_default_features": True, "optional": False, "target": "cfg(unix)"},
+                    ],
+                },
+                "core": {"name": "core", "targets": [{"kind": ["lib"]}], "features": {"bundled-identify": []}, "dependencies": []},
+                "egress": {"name": "egress", "targets": [{"kind": ["lib"]}], "features": {"capture": []}, "dependencies": []},
+                "mock": {"name": "mock", "targets": [{"kind": ["lib"]}], "features": {"mock-net": []}, "dependencies": []},
+                MODULE.HACK: {"name": MODULE.HACK, "targets": [{"kind": ["lib"]}], "features": {}, "dependencies": []},
+            }
+            by_dir = {
+                tui_dir.resolve(): "tui",
+                core_dir.resolve(): "core",
+                egress_dir.resolve(): "egress",
+                mock_dir.resolve(): "mock",
+                hack_dir.resolve(): MODULE.HACK,
+            }
+            MODULE._WORKSPACE_FEATURE_META[repo] = (by_name, by_dir)
+            try:
+                cmd = [
+                    "cargo", "clippy", "--locked", "--keep-going",
+                    "-p", "tui", "-p", MODULE.HACK,
+                    "--all-targets", "--message-format=json", "--", "-W", "clippy::unwrap_used", *MODULE.CAP_LINTS,
+                ]
+                parts = MODULE.split_targets(cmd, {"tui"}, repo=repo, fuse_ratchet=True)
+                self.assertEqual(len(parts), 2)
+                prod, own_tests = parts
+                self.assertIn("--features", prod)
+                feats = prod[prod.index("--features") + 1].split(",")
+                self.assertIn("core/bundled-identify", feats)
+                # Duplicate normal+dev dep must not leak dev feature into Part 0 baseline
+                self.assertIn("egress/capture", feats)
+                if os.name == "posix":
+                    self.assertIn("mock/mock-net", feats)
+                # prod_handoff_spec strips --features so panic_ratchet handoff still matches -p packages
+                spec = MODULE.prod_handoff_spec(prod, ["-W", "clippy::unwrap_used"])
+                self.assertEqual(spec, (["-p", "tui", "-p", MODULE.HACK], ["--lib", "--bins", "--examples"]))
+                self.assertNotIn("--features", own_tests)
+            finally:
+                MODULE._WORKSPACE_FEATURE_META.pop(repo, None)
+
+    def test_target_matches_host(self) -> None:
+        self.assertTrue(MODULE._target_matches_host(None))
+        self.assertEqual(MODULE._target_matches_host("cfg(unix)"), os.name == "posix")
+        self.assertEqual(MODULE._target_matches_host("cfg(windows)"), os.name == "nt")
+        self.assertFalse(MODULE._target_matches_host("cfg(all(unix, target_arch = \"wasm32\"))"))
 class ChangedLinesVerdictReportTest(unittest.TestCase):
     """--report-changed-lines-verdict / CMUX_CLIPPY_REPORT_CHANGED_LINES_VERDICT=1 emits a single
     machine-readable verdict line without altering clippy-changed exit status or annotations."""
