@@ -13,21 +13,33 @@ export const TOP_RIGHT_LAYOUTS: readonly TopRightLayout[] = ["row", "morph", "ta
 
 /// The App's value, or undefined for anything else (an older App sends none: the page keeps its own).
 export function readTopRightLayout(value: unknown): TopRightLayout | undefined {
-  return TOP_RIGHT_LAYOUTS.find((layout) => layout === value);
+  return value === "row" || value === "morph" || value === "tabStrip" || value === "dock" ? value : undefined;
 }
 
 /// How many panes the dock remembers.
 const RECENT_LIMIT = 6;
+const EMPTY_RECENT: readonly QuickActionId[] = [];
 
-let recent: readonly QuickActionId[] = [];
+let recent: readonly QuickActionId[] = EMPTY_RECENT;
 const listeners = new Set<() => void>();
+let listenersSnapshot: (() => void)[] | null = null;
+
+function notifyListeners(): void {
+  if (listeners.size === 0) return;
+  listenersSnapshot ??= Array.from(listeners);
+  const snapshot = listenersSnapshot;
+  for (let i = 0; i < snapshot.length; i += 1) snapshot[i]!();
+}
 
 /// The panes this chat's header opened, most recent first (one page is one chat).
 export const recentPanes = (): readonly QuickActionId[] => recent;
 
 export function subscribeRecentPanes(listener: () => void): () => void {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  listenersSnapshot = null;
+  return () => {
+    if (listeners.delete(listener)) listenersSnapshot = null;
+  };
 }
 
 /// A header pick ran `id`: it moves to the front.
@@ -39,13 +51,13 @@ export function notePaneOpened(id: QuickActionId): void {
     if (other !== id) next.push(other);
   }
   recent = next;
-  for (const listener of listeners) listener();
+  notifyListeners();
 }
 
 /// Tests and the gallery start from no history.
-export function resetRecentPanes(ids: readonly QuickActionId[] = []): void {
-  recent = ids.slice(0, RECENT_LIMIT);
-  for (const listener of listeners) listener();
+export function resetRecentPanes(ids: readonly QuickActionId[] = EMPTY_RECENT): void {
+  recent = ids.length > 0 ? ids.slice(0, RECENT_LIMIT) : EMPTY_RECENT;
+  notifyListeners();
 }
 
 /// The open panes (pressed tools), the most recently picked first; a pane opened some other way
