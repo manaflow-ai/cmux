@@ -12,11 +12,13 @@
 //! file is written at most once per quiet period, and at least once per `max_wait` while the
 //! changes keep coming.
 
+use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The file's format version. A file with another version reads as nothing.
 pub const VERSION: u32 = 1;
@@ -61,11 +63,197 @@ pub struct LastPlace {
     pub selection: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct File {
+/// Borrowed serialization view for [`write`] that applies [`normalized`] without cloning.
+#[derive(Serialize)]
+struct BorrowedFile<'a> {
     v: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<BorrowedLastPlace<'a>>,
+}
+
+#[derive(Serialize)]
+struct BorrowedLastPlace<'a> {
+    workspace: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen: Option<Screen>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scroll: Option<&'a ScrollAnchor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selection: Option<&'a str>,
+}
+
+impl<'a> BorrowedLastPlace<'a> {
+    fn from_normalized(place: &'a LastPlace) -> Self {
+        Self {
+            workspace: &place.workspace,
+            screen: place.screen,
+            item: place.item.as_deref().filter(|id| !id.is_empty()),
+            scroll: place
+                .scroll
+                .as_ref()
+                .filter(|scroll| !scroll.row.is_empty() && scroll.offset.is_finite()),
+            selection: place.selection.as_deref().filter(|id| !id.is_empty()),
+        }
+    }
+}
+
+/// Top-level `"v"` field decoded without allocating a `serde_json::Value` DOM.
+#[derive(Clone, Copy)]
+enum VersionField {
+    U64(u64),
+    Other,
+}
+
+impl<'de> Deserialize<'de> for VersionField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct VersionVisitor;
+
+        impl<'de> Visitor<'de> for VersionVisitor {
+            type Value = VersionField;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("any JSON value")
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(VersionField::U64(v))
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                Ok(u64::try_from(v).map_or(VersionField::Other, VersionField::U64))
+            }
+
+            fn visit_f64<E: de::Error>(self, _v: f64) -> Result<Self::Value, E> {
+                Ok(VersionField::Other)
+            }
+
+            fn visit_bool<E: de::Error>(self, _v: bool) -> Result<Self::Value, E> {
+                Ok(VersionField::Other)
+            }
+
+            fn visit_str<E: de::Error>(self, _v: &str) -> Result<Self::Value, E> {
+                Ok(VersionField::Other)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(VersionField::Other)
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(VersionField::Other)
+            }
+
+            fn visit_some<D: Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> Result<Self::Value, D::Error> {
+                VersionField::deserialize(deserializer)
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(VersionField::Other)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(VersionField::Other)
+            }
+        }
+
+        deserializer.deserialize_any(VersionVisitor)
+    }
+}
+
+/// Zero-DOM top-level envelope decoded in a single streaming pass.
+struct DecodedEnvelope {
+    version: Option<VersionField>,
     place: Option<LastPlace>,
+    saw_duplicate_place_on_other_version: bool,
+}
+
+impl<'de> Deserialize<'de> for DecodedEnvelope {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct EnvelopeVisitor;
+
+        impl<'de> Visitor<'de> for EnvelopeVisitor {
+            type Value = DecodedEnvelope;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a last-place JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut version: Option<VersionField> = None;
+                let mut place: Option<LastPlace> = None;
+                let mut skipped_place = false;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "v" => {
+                            version = Some(map.next_value::<VersionField>()?);
+                        }
+                        "place" => {
+                            if matches!(version, Some(VersionField::U64(v)) if v != u64::from(VERSION))
+                            {
+                                let _ = map.next_value::<IgnoredAny>()?;
+                                skipped_place = true;
+                            } else {
+                                place = map.next_value::<Option<LastPlace>>()?;
+                                skipped_place = false;
+                            }
+                        }
+                        _ => {
+                            let _ = map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(DecodedEnvelope {
+                    version,
+                    place,
+                    saw_duplicate_place_on_other_version: skipped_place,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(EnvelopeVisitor)
+    }
+}
+
+/// Cold zero-DOM validator used only when `"place"` failed to deserialize (e.g., a newer
+/// version whose `"place"` appeared before `"v"` with a future schema): validates the full JSON
+/// syntax and inspects only top-level `"v"`.
+struct VersionProbe {
+    version: Option<VersionField>,
+}
+
+impl<'de> Deserialize<'de> for VersionProbe {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ProbeVisitor;
+
+        impl<'de> Visitor<'de> for ProbeVisitor {
+            type Value = VersionProbe;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut version = None;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    if key.as_ref() == "v" {
+                        version = Some(map.next_value::<VersionField>()?);
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(VersionProbe { version })
+            }
+        }
+
+        deserializer.deserialize_map(ProbeVisitor)
+    }
 }
 
 /// What reading the file found.
@@ -103,20 +291,75 @@ pub fn read(path: &Path) -> (Option<LastPlace>, ReadOutcome) {
 }
 
 fn decode(bytes: &[u8]) -> (Option<LastPlace>, ReadOutcome) {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return (None, ReadOutcome::Corrupt);
-    };
-    match value.get("v").and_then(serde_json::Value::as_u64) {
-        Some(v) if v == u64::from(VERSION) => {}
-        Some(_) => return (None, ReadOutcome::OtherVersion),
-        None => return (None, ReadOutcome::Corrupt),
+    match serde_json::from_slice::<DecodedEnvelope>(bytes) {
+        Ok(env) => match env.version {
+            Some(VersionField::U64(v)) if v == u64::from(VERSION) => {
+                if env.saw_duplicate_place_on_other_version {
+                    // Rare edge case: `{"v":2,"place":...,"v":1}` skipped `place` while `v` was 2.
+                    return decode_fallback(bytes);
+                }
+                match env.place {
+                    Some(place) if place.workspace.is_empty() => (None, ReadOutcome::Corrupt),
+                    place => (place.map(normalized), ReadOutcome::Read),
+                }
+            }
+            Some(VersionField::U64(_)) => (None, ReadOutcome::OtherVersion),
+            Some(VersionField::Other) | None => (None, ReadOutcome::Corrupt),
+        },
+        Err(_) => match serde_json::from_slice::<VersionProbe>(bytes) {
+            Ok(probe) => match probe.version {
+                Some(VersionField::U64(v)) if v != u64::from(VERSION) => {
+                    (None, ReadOutcome::OtherVersion)
+                }
+                _ => (None, ReadOutcome::Corrupt),
+            },
+            Err(_) => (None, ReadOutcome::Corrupt),
+        },
     }
-    let Ok(file) = serde_json::from_value::<File>(value) else {
+}
+
+/// Fallback for duplicate `"v"` keys that switched back to [`VERSION`] after `"place"`.
+fn decode_fallback(bytes: &[u8]) -> (Option<LastPlace>, ReadOutcome) {
+    struct DuplicateEnvelope {
+        version: Option<VersionField>,
+        place: Option<LastPlace>,
+    }
+    impl<'de> Deserialize<'de> for DuplicateEnvelope {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            struct DuplicateVisitor;
+            impl<'de> Visitor<'de> for DuplicateVisitor {
+                type Value = DuplicateEnvelope;
+                fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                    formatter.write_str("a last-place JSON object")
+                }
+                fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                    let mut version = None;
+                    let mut place = None;
+                    while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                        match key.as_ref() {
+                            "v" => version = Some(map.next_value::<VersionField>()?),
+                            "place" => place = map.next_value::<Option<LastPlace>>()?,
+                            _ => {
+                                let _ = map.next_value::<IgnoredAny>()?;
+                            }
+                        }
+                    }
+                    Ok(DuplicateEnvelope { version, place })
+                }
+            }
+            deserializer.deserialize_map(DuplicateVisitor)
+        }
+    }
+    let Ok(env) = serde_json::from_slice::<DuplicateEnvelope>(bytes) else {
         return (None, ReadOutcome::Corrupt);
     };
-    match file.place {
-        Some(place) if place.workspace.is_empty() => (None, ReadOutcome::Corrupt),
-        place => (place.map(normalized), ReadOutcome::Read),
+    match env.version {
+        Some(VersionField::U64(v)) if v == u64::from(VERSION) => match env.place {
+            Some(place) if place.workspace.is_empty() => (None, ReadOutcome::Corrupt),
+            place => (place.map(normalized), ReadOutcome::Read),
+        },
+        Some(VersionField::U64(_)) => (None, ReadOutcome::OtherVersion),
+        Some(VersionField::Other) | None => (None, ReadOutcome::Corrupt),
     }
 }
 
@@ -137,11 +380,19 @@ fn normalized(mut place: LastPlace) -> LastPlace {
     place
 }
 
+fn normalized_scroll(scroll: Option<ScrollAnchor>) -> Option<ScrollAnchor> {
+    scroll.filter(|anchor| !anchor.row.is_empty() && anchor.offset.is_finite())
+}
+
 /// Writes `place` to `path` whole: a temp file beside it, then a rename, so a crash mid-write
 /// leaves the old file or the new one, never half of one.
 pub fn write(path: &Path, place: Option<&LastPlace>) -> io::Result<()> {
-    let body = serde_json::to_vec(&File { v: VERSION, place: place.cloned().map(normalized) })
-        .map_err(io::Error::other)?;
+    let mut body = Vec::with_capacity(256);
+    serde_json::to_writer(
+        &mut body,
+        &BorrowedFile { v: VERSION, place: place.map(BorrowedLastPlace::from_normalized) },
+    )
+    .map_err(io::Error::other)?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -185,15 +436,18 @@ pub fn resolve(
     if !workspaces.contains(&place.workspace) {
         return Restore::List;
     }
-    let mut place = place.clone();
     if let (Some(item), Some(items)) = (place.item.as_deref(), items)
         && !items.iter().any(|id| id == item)
     {
-        place.item = None;
-        place.scroll = None;
-        place.selection = None;
+        return Restore::Place(LastPlace {
+            workspace: place.workspace.clone(),
+            screen: place.screen,
+            item: None,
+            scroll: None,
+            selection: None,
+        });
     }
-    Restore::Place(place)
+    Restore::Place(place.clone())
 }
 
 /// What [`Store::note`] and [`Store::tick`] did.
@@ -271,7 +525,7 @@ impl Store {
         }
     }
 
-    /// Where a launch opens: the saved place checked against the cache (see [`resolve`]).
+    /// Where the launch opens: the saved place (if any), checked against the cache (see [`resolve`]).
     pub fn restore(&self, workspaces: &[String], items: Option<&[String]>) -> Restore {
         resolve(self.saved.as_ref(), workspaces, items)
     }
@@ -290,6 +544,15 @@ impl Store {
             return self.note(None, now_ms);
         };
         let item = item.filter(|id| !id.is_empty());
+        // Zero-clone fast path when the latest place already has this exact workspace/screen/item/selection.
+        if let Some(latest) = self.latest()
+            && latest.workspace == workspace
+            && latest.screen == screen
+            && latest.item == item
+            && latest.selection == item
+        {
+            return if self.pending.is_some() { self.tick(now_ms) } else { Note::Unchanged };
+        }
         let scroll = self.anchor_of(&workspace, item.as_deref()).cloned();
         self.note(
             Some(LastPlace { workspace, screen, selection: item.clone(), item, scroll }),
@@ -307,14 +570,34 @@ impl Store {
         anchor: Option<ScrollAnchor>,
         now_ms: u64,
     ) -> Note {
-        let Some(mut place) = self.latest().cloned() else {
+        let Some(latest) = self.latest() else {
             return Note::Unchanged;
         };
-        if place.workspace != workspace || place.item.as_deref() != Some(item) {
+        if latest.workspace != workspace || latest.item.as_deref() != Some(item) {
             return Note::Unchanged;
         }
-        place.scroll = anchor;
-        self.note(Some(place), now_ms)
+        let scroll = normalized_scroll(anchor);
+        if latest.scroll == scroll {
+            return if self.pending.is_some() { self.tick(now_ms) } else { Note::Unchanged };
+        }
+        if let Some(pending) = &mut self.pending {
+            if let Some(place) = &mut pending.place {
+                place.scroll = scroll;
+            }
+            if pending.place == self.saved {
+                // Back to what is on disk before the write: nothing left to save.
+                self.pending = None;
+                return Note::Unchanged;
+            }
+            pending.last_ms = now_ms;
+            return self.tick(now_ms);
+        }
+        let Some(mut place) = self.saved.clone() else {
+            return Note::Unchanged;
+        };
+        place.scroll = scroll;
+        self.pending = Some(Pending { place: Some(place), since_ms: now_ms, last_ms: now_ms });
+        self.tick(now_ms)
     }
 
     /// Where `item` of `workspace` was scrolled, from the latest place, else the launch's: read
