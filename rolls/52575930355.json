@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52575930355",
+  "recorded_at": "2026-12-29T18:35:38Z",
+  "reason": "cmux-tui c210a416b169 changes the image's cmux-tui (pinned 4c0091e7cb39)",
+  "dry_run": false,
+  "cmux_tui": "c210a416b1697667872fb40f7548fda8eb0a7fb7",
+  "fixes": [
+    {
+      "sha": "c210a416b1697667872fb40f7548fda8eb0a7fb7",
+      "mergedAt": "2026-12-29T16:03:23Z",
+      "subject": "perf(cmux-tui-link-sync): O(F log F) indexed selection with single-pick fast path in project_fit::select_left_from_tape (#91235)"
+    },
+    {
+      "sha": "2ac80a15b3d25885668a44306f49cab89f2fd469",
+      "mergedAt": "2026-12-29T16:02:33Z",
+      "subject": "perf(cmux-tui-link-sync): zero-alloc path/secret/credential/dotgit matching and ASCII fast paths in sync_cli/{names,skips} (#91241)"
+    },
+    {
+      "sha": "4a1f78c002bfa733779631a3da0b7bc2fb740f12",
+      "mergedAt": "2026-12-29T15:52:37Z",
+      "subject": "perf(cmux-tui-link-sync): prefiltered secret_in, typed transcript cwd extraction, ASCII claude_slug, and single-alloc sha256_hex in sync_cli/memory (#91251)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-29T18:35:38Z",
+    "snapshot_id": "sh-af5d39781c6a4a7397e6b380f51363aa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 52575930355): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "8909901f1aa86309232ae05279ace921c92b9ca0",
+    "image": "cloud-native-auto-c210a416-52575930355-1",
+    "revision": "ci-52575930355-1",
+    "at": "2026-12-29T18:35:38Z"
+  },
+  "rolled_back": false
+}
