@@ -1,5 +1,6 @@
 import CmuxNextAgentPane
 public import CmuxNextDaemon
+public import CmuxNextHostedChief
 public import Foundation
 public import Observation
 import os
@@ -255,4 +256,9 @@ public final class ChiefConversationOwner {
             break
         }
     }
+}
+
+extension ChiefConversationOwner: HostedChiefConversationOwning {
+    public var homeSession: String { home.session }
+    public var homeMuxHome: URL { home.muxHome }
 }

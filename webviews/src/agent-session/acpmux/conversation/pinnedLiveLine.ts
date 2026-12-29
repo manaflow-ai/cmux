@@ -25,6 +25,7 @@
 // offset stay exact. O(1) a frame: the live row and the row over it, kept from the pass. Reduce Motion
 // and motion off never move the chase (x stays 0), so this draws nothing.
 import { motionMode } from "../../../ui/motion/motionMode";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { LIVE_THINKING } from "./turns";
 import { keyframeKinds } from "./keyframeKinds";
 
@@ -381,26 +382,57 @@ export function finishCarry(
   carry: PinCarry | undefined,
   step: (px: number) => { ms: number; easing: string },
 ): void {
-  if (!thread || !carry || carry.used) return;
+  const doc = thread?.ownerDocument;
+  if (!thread || !carry || carry.used || isPageHidden(doc)) return;
   const row = thread.querySelector<HTMLElement>(`:scope > .acpmux-row[data-row-id="${carry.id}"]`);
   if (!row || typeof row.animate !== "function") return;
-  if (motionMode(thread.ownerDocument, row) !== "full") return;
+  if (motionMode(doc, row) !== "full") return;
   const { ms, easing } = step(carry.y);
   if (!(ms > 0)) return;
   const timed = { duration: ms, easing };
-  row.animate([{ translate: `0 ${-carry.y}px` }, { translate: "0 0" }], timed);
+  const started: Animation[] = [row.animate([{ translate: `0 ${-carry.y}px` }, { translate: "0 0" }], timed)];
   // Played home from up over the rows above it, each of them is clipped where the line's drawn top
   // passes, on the same clock: the overlap is `bottom - top + offset`, linear in the line's offset, so
   // the clip's two keyframes match it on every frame (a negative inset clips nothing).
-  if (carry.y <= 0) return;
-  const top = row.offsetTop;
-  for (const { row: above, bottom } of rowsAbove(row, carry.y)) {
-    const from = bottom - top + carry.y;
-    if (from <= 0.25) continue;
-    above.animate(
-      [{ clipPath: clipBottom(Math.ceil(from)) }, { clipPath: clipBottom(Math.floor(bottom - top)) }],
-      timed,
-    );
+  if (carry.y > 0) {
+    const top = row.offsetTop;
+    for (const { row: above, bottom } of rowsAbove(row, carry.y)) {
+      const from = bottom - top + carry.y;
+      if (from <= 0.25 || typeof above.animate !== "function") continue;
+      started.push(
+        above.animate(
+          [{ clipPath: clipBottom(Math.ceil(from)) }, { clipPath: clipBottom(Math.floor(bottom - top)) }],
+          timed,
+        ),
+      );
+    }
+  }
+  if (typeof doc?.addEventListener === "function") {
+    const pending = new Set<Animation>(started);
+    let stopVisibility: (() => void) | undefined;
+    const clearVisibility = () => {
+      stopVisibility?.();
+      stopVisibility = undefined;
+    };
+    const doneFor = (animation: Animation) => () => {
+      pending.delete(animation);
+      if (pending.size === 0) clearVisibility();
+    };
+    for (const animation of started) {
+      const done = doneFor(animation);
+      animation.addEventListener?.("finish", done);
+      animation.addEventListener?.("cancel", done);
+      if (animation.finished && typeof animation.finished.then === "function") {
+        void animation.finished.then(done, done);
+      }
+    }
+    stopVisibility = onPageVisibilityChange((hidden) => {
+      if (!hidden) return;
+      clearVisibility();
+      const active = Array.from(pending);
+      pending.clear();
+      for (const animation of active) animation.cancel();
+    }, doc);
   }
 }
 

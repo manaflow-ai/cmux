@@ -272,16 +272,19 @@ final class NotificationRowView: NSView {
     /// The row's height at `width` for what it shows now: a text measure, no layout pass.
     func height(width: CGFloat) -> CGFloat { lines(width: width).height }
 
+    private func place(_ view: NSView, _ rect: NSRect) { if view.frame != rect { view.frame = rect } }
+
     override func layout() {
         super.layout()
-        layer?.cornerRadius = Metrics.cornerRadius(nestedIn: Metrics.buttonContainer(padding: Metrics.panelInset).outerRadius, inset: Metrics.panelInset, size: bounds.size) // radius-allow: a list row nested in the panel, concentric with it
+        let cornerRadius = Metrics.cornerRadius(nestedIn: Metrics.buttonContainer(padding: Metrics.panelInset).outerRadius, inset: Metrics.panelInset, size: bounds.size) // radius-allow: a list row nested in the panel, concentric with it
+        if layer?.cornerRadius != cornerRadius { layer?.cornerRadius = cornerRadius }
         let lines = lines(width: bounds.width)
-        title.frame = lines.title
-        time.frame = lines.time
-        context.frame = lines.context
-        body.frame = lines.body
+        place(title, lines.title)
+        place(time, lines.time)
+        place(context, lines.context)
+        place(body, lines.body)
         let side = Metrics.space2
-        dot.frame = NSRect(x: Self.inset, y: lines.title.midY - side / 2, width: side, height: side)
+        place(dot, NSRect(x: Self.inset, y: lines.title.midY - side / 2, width: side, height: side))
         let closeHeight: CGFloat
         if let cached = cachedCloseHeight, cached.space6 == Metrics.space6 {
             closeHeight = cached.height
@@ -290,8 +293,8 @@ final class NotificationRowView: NSView {
             cachedCloseHeight = (Metrics.space6, measured)
             closeHeight = measured
         }
-        close.frame = NSRect(x: bounds.width - Self.inset - Metrics.space6, y: lines.title.midY - closeHeight / 2,
-                             width: Metrics.space6, height: closeHeight)
+        place(close, NSRect(x: bounds.width - Self.inset - Metrics.space6, y: lines.title.midY - closeHeight / 2,
+                            width: Metrics.space6, height: closeHeight))
     }
 
     @objc private func dismissPressed() { callbacks.dismiss() }

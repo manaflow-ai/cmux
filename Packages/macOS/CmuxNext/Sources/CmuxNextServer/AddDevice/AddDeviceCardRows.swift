@@ -112,9 +112,15 @@ final class AddDeviceActionCard: NSView {
 /// Clean single-line interactive row with a trailing disclosure chevron for "Other ways".
 @MainActor
 final class AddDeviceActionRow: ClickableButton {
+    struct LayerState: Equatable {
+        let backgroundColor: CGColor
+        let borderWidth: CGFloat
+        let borderColor: CGColor?
+    }
     private var hovering = false { didSet { if hovering != oldValue { applyTheme() } } }
     private var hasFocus = false { didSet { if hasFocus != oldValue { applyTheme() } } }
     private var tracking: NSTrackingArea?
+    private(set) var appliedLayerState: LayerState?
 
     init(title: String, accessibilityID: String, target: AnyObject?, action: Selector) {
         super.init(frame: .zero)
@@ -164,7 +170,7 @@ final class AddDeviceActionRow: ClickableButton {
 
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
-    override var isHighlighted: Bool { didSet { applyTheme() } }
+    override var isHighlighted: Bool { didSet { if isHighlighted != oldValue { applyTheme() } } }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -206,9 +212,15 @@ final class AddDeviceActionRow: ClickableButton {
 
     private func applyTheme() {
         performWithTheme {
-            layer?.backgroundColor = (isHighlighted ? Palette.pressedFill : hovering ? Palette.hoverFill : .clear).cgColor
-            layer?.borderWidth = hasFocus ? 1.5 : 0
-            layer?.borderColor = hasFocus ? Palette.focusRing.cgColor : nil
+            let bg = (isHighlighted ? Palette.pressedFill : hovering ? Palette.hoverFill : .clear).cgColor
+            let bw: CGFloat = hasFocus ? 1.5 : 0
+            let bc = hasFocus ? Palette.focusRing.cgColor : nil
+            let state = LayerState(backgroundColor: bg, borderWidth: bw, borderColor: bc)
+            guard appliedLayerState != state else { return }
+            appliedLayerState = state
+            if layer?.backgroundColor != bg { layer?.backgroundColor = bg }
+            if layer?.borderWidth != bw { layer?.borderWidth = bw }
+            if layer?.borderColor != bc { layer?.borderColor = bc }
         }
     }
 }

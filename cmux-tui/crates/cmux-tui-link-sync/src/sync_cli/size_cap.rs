@@ -203,8 +203,9 @@ fn grant_path(folder: &Path) -> Option<PathBuf> {
     #[cfg(not(test))]
     let state = None;
     let state = state.or_else(cmux_tui_platform::platform::workspace_state_dir)?;
-    let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
-    let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let digest: [u8; 32] = Sha256::digest(folder.as_os_str().as_encoded_bytes()).into();
+    let hex = crate::seed::hex_lower_32(&digest);
+    let name = std::str::from_utf8(&hex).ok()?;
     Some(state.join("link-sync").join("allow-large").join(name))
 }
 

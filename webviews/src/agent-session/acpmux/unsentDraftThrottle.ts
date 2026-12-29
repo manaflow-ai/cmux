@@ -8,6 +8,8 @@
  * Seed guard: "" never goes before a non-empty text went. A relaunched chat starts with "" and its kept
  * draft comes later in the handshake; "" sent first would remove that draft from the host's file.
  */
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
+
 export interface UnsentDraftThrottle {
   /** The composer's text changed. */
   push(text: string): void;
@@ -31,8 +33,65 @@ export interface UnsentDraftThrottleOptions {
 export function createUnsentDraftThrottle(options: UnsentDraftThrottleOptions): UnsentDraftThrottle {
   const interval = options.intervalMs ?? 300;
   const now = options.now ?? (() => Date.now());
-  const setTimer = options.setTimer ?? ((run, ms) => setTimeout(run, ms));
-  const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>));
+  const useVisibleDefault = options.setTimer === undefined && options.clearTimer === undefined;
+  const setTimer =
+    options.setTimer ??
+    ((run: () => void, ms: number) => {
+      if (!useVisibleDefault) {
+        // timeout: caller provided clearTimer override, use raw timeout handle.
+        return setTimeout(run, ms);
+      }
+      const start = Date.now();
+      let done = false;
+      let handle: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe = () => {};
+      const cancel = () => {
+        done = true;
+        unsubscribe();
+        if (handle !== undefined) {
+          clearTimeout(handle);
+          handle = undefined;
+        }
+      };
+      const finish = () => {
+        if (done) return;
+        cancel();
+        run();
+      };
+      const arm = (wallNow = Date.now(), initial = false) => {
+        if (done || handle !== undefined || isPageHidden()) return;
+        const remaining = Math.max(0, ms - Math.max(0, wallNow - start));
+        if (remaining === 0 && !initial) {
+          finish();
+          return;
+        }
+        // timeout: trailing unsent draft flush while visible (hibernates while hidden).
+        handle = setTimeout(() => {
+          handle = undefined;
+          if (!done && !isPageHidden()) finish();
+        }, remaining);
+      };
+      arm(start, true);
+      if (!done) {
+        unsubscribe = onPageVisibilityChange((hidden) => {
+          if (hidden) {
+            if (handle !== undefined) {
+              clearTimeout(handle);
+              handle = undefined;
+            }
+            return;
+          }
+          arm();
+        });
+      }
+      return cancel;
+    });
+  const clearTimer =
+    options.clearTimer ??
+    ((handle: unknown) => {
+      if (useVisibleDefault) (handle as () => void)();
+      else clearTimeout(handle as ReturnType<typeof setTimeout>);
+    });
   let lastSent: string | undefined;
   let lastSentAt = -Infinity;
   let pending: string | undefined;

@@ -8,6 +8,8 @@
 # touches the runner's ~/.local. The app reaches it through a `Host cmux-walk-remote` block this run adds to the
 # top of the account's own ~/.ssh/config (not a step's relocated $HOME) and removes at exit. The steps are machines-lifecycle-walk.py's.
 set -uo pipefail
+# shellcheck source=scripts/measure/nightly-dmg-cache.sh
+source "$(cd "$(dirname "$0")" && pwd)/nightly-dmg-cache.sh"
 cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/machines-walk"
@@ -47,7 +49,7 @@ cleanup() {
   "$side" remove "$name" >/dev/null 2>&1 || true
   "$work/remote-ctl" drop >/dev/null 2>&1 || true
   [[ -f "$ssh_config" ]] && grep -qF "$begin" "$ssh_config" && drop_block "$begin" "$end"
-  [[ -n "$mnt" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "$mnt" ]] && measure_detach_dmg "$mnt"
   tar -czf "$out/report.tgz" -C "$out" --exclude report.tgz . 2>/dev/null || true
   rm -rf "$work"
 }
@@ -63,12 +65,12 @@ if [[ -n "$build_job" ]]; then
   ditto -x -k "$work/app.zip" "$work/app" || exit 3
   app="$(find "$work/app" -maxdepth 3 -name '*.app' -prune -print | head -1)"
 else
-  curl -fsSL --proto '=https' --retry 3 --retry-all-errors -o "$work/nightly.dmg" "$dmg" || { echo "MLW download failed"; exit 3; }
+  measure_download_nightly_dmg "$dmg" "$work/nightly.dmg" "cmux-measure/1" "MLW" || { echo "MLW download failed"; exit 3; }
   mnt="$work/mnt"; mkdir -p "$mnt"
   hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
   app="$work/app/cmux NIGHTLY.app"
   ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$app" || exit 3
-  hdiutil detach "$mnt" >/dev/null || exit 3; mnt=""
+  measure_detach_dmg "$mnt" || exit 3; mnt=""
 fi
 [[ -n "$app" && -f "$app/Contents/Info.plist" ]] || { echo "MLW no app in the supplied artifact" >&2; exit 3; }
 pb() { [[ -f "$1/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }

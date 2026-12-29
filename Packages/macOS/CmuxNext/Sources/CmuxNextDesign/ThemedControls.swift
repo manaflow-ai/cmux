@@ -12,13 +12,17 @@ public final class ThemedTableRowView: NSTableRowView {
     }
 
     public override func drawSelection(in dirtyRect: NSRect) {
-        guard selectionHighlightStyle != .none else { return }
+        guard selectionHighlightStyle != .none, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let rect = bounds.insetBy(dx: Metrics.space1, dy: 1)
-        guard rect.width > 0, rect.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard rect.width > 0, rect.height > 0 else { return }
         let radius = max(0, min(Metrics.itemCornerRadius, min(rect.width, rect.height) / 2)) // radius-allow: a table row's selection, not a button
         ctx.setFillColor(performWithTheme { Palette.selectionFill.cgColor })
-        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        ctx.fillPath()
+        if radius > 0 {
+            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.fillPath()
+        } else {
+            ctx.fill(rect)
+        }
     }
 }
 
@@ -75,6 +79,7 @@ public class ThemedBezelButton: ClickableButton {
     }
 
     private var renderedKey: RenderKey?
+    private(set) var appliedBezelColor: CGColor?
     var makeAttributedTitle: @MainActor (String, CmuxDialogKeyHint?, NSFont, NSColor, NSColor) -> NSAttributedString = { title, keyHint, font, ink, hint in
         keyHint?.attributedTitle(title, font: font, color: ink, hintColor: hint)
             ?? NSAttributedString(string: title, attributes: [.foregroundColor: ink, .font: font])
@@ -117,7 +122,14 @@ public class ThemedBezelButton: ClickableButton {
     private func applyTitle(updateBezel: Bool = false) {
         let font = self.font ?? Typography.body
         let resolved = performWithTheme { () -> (ink: ThemeRGB, hint: ThemeRGB, restFill: ThemeRGB?, pressedFill: ThemeRGB?) in
-            if updateBezel { bezelColor = themeBezel }
+            if updateBezel {
+                let bezel = themeBezel
+                let bezelCG = bezel.cgColor
+                if appliedBezelColor != bezelCG {
+                    appliedBezelColor = bezelCG
+                    bezelColor = bezel
+                }
+            }
             let tokens = ThemeContext.active ?? ThemeScope.app.tokens
             let ground = buttonGround(tokens)
             guard drawsOwnBezel else {
