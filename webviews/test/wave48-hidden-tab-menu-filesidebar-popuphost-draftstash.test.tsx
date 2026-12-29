@@ -257,7 +257,7 @@ describe("Wave 48: hidden-tab guards in FileSidebar, popupHost, useDraftStash, a
             } as DOMRect;
           },
         }),
-        { side: "bottom", align: "start", gap: 4, kind: "menu", shell },
+        { side: "bottom", align: "start", gap: 4, kind: "menu", shell: "parent" },
       );
       return null;
     }
@@ -378,20 +378,14 @@ describe("Wave 48: hidden-tab guards in FileSidebar, popupHost, useDraftStash, a
 
     await act(async () => {
       root.render(
-        createElement(
-          Menu,
-          { open: true },
-          createElement(
-            MenuPopup,
-            { itemAligned: true, scroll: true },
-            createElement(
-              MenuRadioGroup,
-              { value: "a" },
-              createElement(MenuRadioItem, { value: "a" }, "Alpha"),
-              createElement(MenuRadioItem, { value: "b" }, "Beta"),
-            ),
-          ),
-        ),
+        <Menu open>
+          <MenuPopup itemAligned scroll>
+            <MenuRadioGroup value="a">
+              <MenuRadioItem value="a">Alpha</MenuRadioItem>
+              <MenuRadioItem value="b">Beta</MenuRadioItem>
+            </MenuRadioGroup>
+          </MenuPopup>
+        </Menu>,
       );
     });
 
