@@ -1,9 +1,9 @@
 //! Fixed byte storage for list resume. No retained row, per-record allocation,
 //! or search by sequence; the entry slot is the offset from the first seq.
 use super::{ListItem, SummaryEvent};
+use crate::encode::{FastChecksum, is_plain_json_str, push_json_str, push_u64, u64_decimal_bytes};
 use acpmux_book::index::Summary;
 use serde::{Deserialize, Serialize};
-use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
 use std::sync::Arc;
 #[cfg(test)]
@@ -18,6 +18,13 @@ const CREDIT_WINDOW_BYTES: usize = 1024 * 1024;
 const REPLAY_FRAME_TARGET_BYTES: usize = 64 * 1024;
 // Every encoded op is longer than 32 bytes, including an empty gone at seq 0.
 const MIN_OP_BYTES: usize = 32;
+// Stack staging buffer for serde_json streaming into the byte ring.
+const APPEND_BUF_BYTES: usize = 4096;
+
+#[inline]
+fn ring_wrap(index: usize, cap: usize) -> usize {
+    if index >= cap { index.saturating_sub(cap) } else { index }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Entry {
@@ -92,12 +99,13 @@ impl RawSpan {
     /// is part of the replay-append timing gate.
     pub(super) fn is_valid(&self) -> bool {
         self.entries.iter().all(|entry| {
-            let Some(bytes) = self.bytes.get(entry.start..entry.start + entry.len) else {
+            let Some(end) = entry.start.checked_add(entry.len) else {
                 return false;
             };
-            let mut checksum = DefaultHasher::new();
-            checksum.write(bytes);
-            checksum.finish() == entry.checksum
+            let Some(bytes) = self.bytes.get(entry.start..end) else {
+                return false;
+            };
+            FastChecksum::hash_slice(bytes) == entry.checksum
         })
     }
 }
@@ -108,7 +116,6 @@ impl RawSpan {
 pub(super) struct HistorySnapshot {
     bytes: Box<[u8]>,
     entries: Box<[Entry]>,
-    head: usize,
     len: usize,
     first: u64,
     used: usize,
@@ -127,7 +134,6 @@ impl HistorySnapshot {
         Self {
             bytes: Box::new([]),
             entries: Box::new([]),
-            head: 0,
             len: 0,
             first,
             used: 0,
@@ -147,7 +153,8 @@ impl HistorySnapshot {
     }
 
     pub(super) fn last_seq(&self) -> Option<u64> {
-        self.first_seq().and_then(|first| first.checked_add(self.len as u64 - 1))
+        let last_offset = (self.len as u64).checked_sub(1)?;
+        self.first_seq().and_then(|first| first.checked_add(last_offset))
     }
 
     pub(super) fn after_frame(
@@ -166,15 +173,15 @@ impl HistorySnapshot {
         if count == 0 {
             return None;
         }
-        let first_entry = self.entries.get((self.head + offset) % self.entries.len())?;
+        let slice = self.entries.get(offset..offset.checked_add(count)?)?;
+        let first_entry = slice.first()?;
         let max_bytes =
             first_entry.len.max(REPLAY_FRAME_TARGET_BYTES).min(max_bytes.min(256 * 1024));
         #[cfg(test)]
-        let _copy_permit = RawCopyPermit::new(&self.raw_copy_permit, &self.raw_copy_waiting);
+        let _copy_permit = TestPermit::new(&self.raw_copy_permit, &self.raw_copy_waiting);
         let mut out = Vec::with_capacity(max_bytes.min(self.used.saturating_add(count)));
         let mut last_seq = cursor;
-        for index in 0..count {
-            let entry = *self.entries.get((self.head + offset + index) % self.entries.len())?;
+        for (index, entry) in slice.iter().enumerate() {
             let separator = usize::from(!out.is_empty());
             if out.len().saturating_add(separator).saturating_add(entry.len) > max_bytes {
                 break;
@@ -182,9 +189,8 @@ impl HistorySnapshot {
             if separator != 0 {
                 out.push(b',');
             }
-            if !copy_entry_into(&self.bytes, entry, &mut out) {
-                return None;
-            }
+            let end = entry.start.checked_add(entry.len)?;
+            out.extend_from_slice(self.bytes.get(entry.start..end)?);
             #[cfg(test)]
             if index == 0 {
                 // A positive observation proves bytes have already copied.
@@ -198,23 +204,18 @@ impl HistorySnapshot {
 
 #[derive(Serialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
-enum Op<T, S> {
+enum Op<'a> {
     Summary {
         seq: u64,
-        summary: T,
-    },
-    Gone {
-        seq: u64,
-        origin: S,
-        chat_id: S,
+        summary: &'a Summary,
     },
     Origin {
         seq: u64,
-        id: String,
+        id: &'a str,
         state: crate::wire::OriginState,
         since: u64,
         #[serde(skip_serializing_if = "Option::is_none")]
-        extra: Option<serde_json::Value>,
+        extra: Option<&'a serde_json::Value>,
     },
 }
 
@@ -284,7 +285,7 @@ impl History {
     pub(super) fn snapshot_after(&self, cursor: u64) -> HistorySnapshot {
         #[cfg(test)]
         let _snapshot_permit =
-            SnapshotOpenPermit::new(&self.snapshot_open_permit, &self.snapshot_open_waiting);
+            TestPermit::new(&self.snapshot_open_permit, &self.snapshot_open_waiting);
         let Some(last) = self.last_seq() else {
             return HistorySnapshot::empty(cursor.saturating_add(1), self);
         };
@@ -294,28 +295,54 @@ impl History {
         }
         let offset = usize::try_from(first.saturating_sub(self.first)).unwrap_or(self.len);
         let count = self.len.saturating_sub(offset);
-        let Some(begin) = self.entries.get((self.head + offset) % self.entries.len()) else {
+        let entries_len = self.entries.len();
+        let start_slot = ring_wrap(self.head.saturating_add(offset), entries_len);
+        let Some(begin) = self.entries.get(start_slot) else {
             return HistorySnapshot::empty(first, self);
         };
         // Retained operations are contiguous in the byte ring. A nonempty
         // suffix with equal endpoints occupies the full capacity.
+        let cap = self.bytes.len();
         let suffix_bytes = if self.tail > begin.start {
-            self.tail - begin.start
+            self.tail.saturating_sub(begin.start)
         } else {
-            self.bytes.len() - begin.start + self.tail
+            cap.saturating_sub(begin.start).saturating_add(self.tail)
         };
         let mut bytes = Vec::with_capacity(suffix_bytes);
-        let mut entries = Vec::with_capacity(count);
-        for index in 0..count {
-            let Some(entry) = self.entries.get((self.head + offset + index) % self.entries.len())
-            else {
+        let first_len = suffix_bytes.min(cap.saturating_sub(begin.start));
+        let Some(first_slice) = self.bytes.get(begin.start..begin.start.saturating_add(first_len))
+        else {
+            return HistorySnapshot::empty(first, self);
+        };
+        bytes.extend_from_slice(first_slice);
+        let second_len = suffix_bytes.saturating_sub(first_len);
+        if second_len != 0 {
+            let Some(second_slice) = self.bytes.get(..second_len) else {
                 return HistorySnapshot::empty(first, self);
             };
-            let start = bytes.len();
-            if !copy_entry_into(&self.bytes, *entry, &mut bytes) {
-                return HistorySnapshot::empty(first, self);
-            }
+            bytes.extend_from_slice(second_slice);
+        }
+        let mut entries = Vec::with_capacity(count);
+        let mut start = 0usize;
+        let first_entries = count.min(entries_len.saturating_sub(start_slot));
+        let Some(head_entries) =
+            self.entries.get(start_slot..start_slot.saturating_add(first_entries))
+        else {
+            return HistorySnapshot::empty(first, self);
+        };
+        for entry in head_entries {
             entries.push(Entry { start, ..*entry });
+            start = start.saturating_add(entry.len);
+        }
+        let second_entries = count.saturating_sub(first_entries);
+        if second_entries != 0 {
+            let Some(tail_entries) = self.entries.get(..second_entries) else {
+                return HistorySnapshot::empty(first, self);
+            };
+            for entry in tail_entries {
+                entries.push(Entry { start, ..*entry });
+                start = start.saturating_add(entry.len);
+            }
         }
         let used = bytes.len();
         #[cfg(test)]
@@ -323,7 +350,6 @@ impl History {
         HistorySnapshot {
             bytes: bytes.into_boxed_slice(),
             entries: entries.into_boxed_slice(),
-            head: 0,
             len: count,
             first,
             used,
@@ -353,7 +379,8 @@ impl History {
     }
 
     pub(super) fn last_seq(&self) -> Option<u64> {
-        self.first_seq().and_then(|first| first.checked_add(self.len as u64 - 1))
+        let last_offset = (self.len as u64).checked_sub(1)?;
+        self.first_seq().and_then(|first| first.checked_add(last_offset))
     }
 
     /// The newest op a reader may take as recorded, with the index published at `published`:
@@ -383,9 +410,9 @@ impl History {
             return Err(io::Error::other("list op exceeds history byte capacity"));
         }
         let entry = self.entries.get(self.head).ok_or_else(invalid_entry)?;
-        self.used -= entry.len;
-        self.head = (self.head + 1) % self.entries.len();
-        self.len -= 1;
+        self.used = self.used.saturating_sub(entry.len);
+        self.head = ring_wrap(self.head.saturating_add(1), self.entries.len());
+        self.len = self.len.saturating_sub(1);
         self.first = self.first.saturating_add(1);
         Ok(())
     }
@@ -393,24 +420,10 @@ impl History {
     pub(super) fn append(&mut self, item: &ListItem) -> serde_json::Result<()> {
         // Appended, or failed and cleared: either way readers stop waiting for the hold.
         self.held = None;
-        let op = match item {
-            ListItem::Summary(event) => {
-                Op::Summary { seq: event.seq, summary: event.summary.as_ref() }
-            }
-            ListItem::Gone { seq, origin, chat_id } => {
-                Op::Gone { seq: *seq, origin: origin.as_str(), chat_id: chat_id.as_str() }
-            }
-            ListItem::Origin { seq, origin } => Op::Origin {
-                seq: *seq,
-                id: origin.id.clone(),
-                state: origin.state,
-                since: origin.since,
-                extra: origin.extra.clone(),
-            },
+        let seq = match item {
+            ListItem::Summary(event) => event.seq,
+            ListItem::Gone { seq, .. } | ListItem::Origin { seq, .. } => *seq,
             ListItem::Folders { .. } | ListItem::Lagged { .. } => return Ok(()),
-        };
-        let seq = match &op {
-            Op::Summary { seq, .. } | Op::Gone { seq, .. } | Op::Origin { seq, .. } => *seq,
         };
         if self.len != 0 && self.first.checked_add(self.len as u64) != Some(seq) {
             self.clear();
@@ -421,14 +434,41 @@ impl History {
         let start = self.tail;
         #[cfg(test)]
         self.encoded_ops.fetch_add(1, Ordering::Relaxed);
-        let mut writer = Append { history: self, written: 0, checksum: DefaultHasher::new() };
-        if let Err(error) = serde_json::to_writer(&mut writer, &op) {
+        let mut writer = Append {
+            history: self,
+            written: 0,
+            checksum: FastChecksum::new(),
+            buf: [0u8; APPEND_BUF_BYTES],
+            buf_len: 0,
+        };
+        let encode_result = match item {
+            ListItem::Summary(event) => serde_json::to_writer(
+                &mut writer,
+                &Op::Summary { seq: event.seq, summary: event.summary.as_ref() },
+            ),
+            ListItem::Gone { seq, origin, chat_id } => {
+                write_gone_op(&mut writer, *seq, origin, chat_id)
+            }
+            ListItem::Origin { seq, origin } => serde_json::to_writer(
+                &mut writer,
+                &Op::Origin {
+                    seq: *seq,
+                    id: origin.id.as_str(),
+                    state: origin.state,
+                    since: origin.since,
+                    extra: origin.extra.as_ref(),
+                },
+            ),
+            ListItem::Folders { .. } | ListItem::Lagged { .. } => Ok(()),
+        }
+        .and_then(|()| writer.flush_buf().map_err(serde_json::Error::io));
+        if let Err(error) = encode_result {
             writer.history.clear();
             return Err(error);
         }
         let len = writer.written;
         let checksum = writer.checksum.finish();
-        let slot = (self.head + self.len) % self.entries.len();
+        let slot = ring_wrap(self.head.saturating_add(self.len), self.entries.len());
         let Some(entry) = self.entries.get_mut(slot) else {
             self.clear();
             return Err(serde_json::Error::io(invalid_entry()));
@@ -437,7 +477,7 @@ impl History {
         if self.len == 0 {
             self.first = seq;
         }
-        self.len += 1;
+        self.len = self.len.saturating_add(1);
         Ok(())
     }
 
@@ -453,15 +493,24 @@ impl History {
         if offset.checked_add(count)? > self.len {
             return None;
         }
-        let begin = self.entries.get((self.head + offset) % self.entries.len())?;
-        let end = self.entries.get((self.head + offset + count - 1) % self.entries.len())?;
+        let entries_len = self.entries.len();
+        let begin = self.entries.get(ring_wrap(self.head.saturating_add(offset), entries_len))?;
+        let end_off = offset.saturating_add(count).checked_sub(1)?;
+        let end = self.entries.get(ring_wrap(self.head.saturating_add(end_off), entries_len))?;
         let capacity = self.bytes.len();
-        let length = (end.start + end.len + capacity - begin.start) % capacity;
-        let length = if length == 0 { capacity } else { length };
+        let end_byte = ring_wrap(end.start.saturating_add(end.len), capacity);
+        let length = if end_byte > begin.start {
+            end_byte.saturating_sub(begin.start)
+        } else {
+            capacity.saturating_sub(begin.start).saturating_add(end_byte)
+        };
         let mut out = Vec::with_capacity(length);
-        let first_len = length.min(capacity - begin.start);
-        out.extend_from_slice(self.bytes.get(begin.start..begin.start + first_len)?);
-        out.extend_from_slice(self.bytes.get(..length - first_len)?);
+        let first_len = length.min(capacity.saturating_sub(begin.start));
+        out.extend_from_slice(self.bytes.get(begin.start..begin.start.saturating_add(first_len))?);
+        let second_len = length.saturating_sub(first_len);
+        if second_len != 0 {
+            out.extend_from_slice(self.bytes.get(..second_len)?);
+        }
         Some(out)
     }
 
@@ -475,7 +524,7 @@ impl History {
         max_bytes: usize,
     ) -> Option<RawSpan> {
         #[cfg(test)]
-        let _copy_permit = RawCopyPermit::new(&self.raw_copy_permit, &self.raw_copy_waiting);
+        let _copy_permit = TestPermit::new(&self.raw_copy_permit, &self.raw_copy_waiting);
         #[cfg(test)]
         self.raw_copies.fetch_add(1, Ordering::Release);
         if cursor >= through {
@@ -495,8 +544,10 @@ impl History {
         let mut out = Vec::with_capacity(max_bytes.min(self.used.saturating_add(count)));
         let mut entries = Vec::with_capacity(count.min(max_bytes / MIN_OP_BYTES));
         let mut last_seq = cursor;
+        let entries_len = self.entries.len();
+        let mut slot = ring_wrap(self.head.saturating_add(offset), entries_len);
         for index in 0..count {
-            let entry = *self.entries.get((self.head + offset + index) % self.entries.len())?;
+            let entry = *self.entries.get(slot)?;
             let separator = usize::from(!out.is_empty());
             if out.len().saturating_add(separator).saturating_add(entry.len) > max_bytes {
                 break;
@@ -509,37 +560,65 @@ impl History {
                 return None;
             }
             last_seq = first.saturating_add(index as u64);
+            slot = ring_wrap(slot.saturating_add(1), entries_len);
         }
         (!out.is_empty()).then_some(RawSpan { bytes: out, last_seq, entries })
     }
 }
 
+fn write_gone_op(
+    writer: &mut Append<'_>,
+    seq: u64,
+    origin: &str,
+    chat_id: &str,
+) -> serde_json::Result<()> {
+    let mut seq_buf = [0u8; 20];
+    let write_str = |w: &mut Append<'_>, s: &str| -> serde_json::Result<()> {
+        if is_plain_json_str(s) {
+            w.write_all(b"\"").map_err(serde_json::Error::io)?;
+            w.write_all(s.as_bytes()).map_err(serde_json::Error::io)?;
+            w.write_all(b"\"").map_err(serde_json::Error::io)
+        } else {
+            serde_json::to_writer(w, s)
+        }
+    };
+    writer.write_all(br#"{"op":"gone","seq":"#).map_err(serde_json::Error::io)?;
+    writer.write_all(u64_decimal_bytes(&mut seq_buf, seq)).map_err(serde_json::Error::io)?;
+    writer.write_all(br#","origin":"#).map_err(serde_json::Error::io)?;
+    write_str(writer, origin)?;
+    writer.write_all(br#","chatId":"#).map_err(serde_json::Error::io)?;
+    write_str(writer, chat_id)?;
+    writer.write_all(b"}").map_err(serde_json::Error::io)
+}
+
+#[inline]
 fn copy_entry_into(bytes: &[u8], entry: Entry, out: &mut Vec<u8>) -> bool {
     let capacity = bytes.len();
     let first_len = entry.len.min(capacity.saturating_sub(entry.start));
-    let Some(first) = bytes.get(entry.start..entry.start + first_len) else {
+    let Some(first_end) = entry.start.checked_add(first_len) else {
+        return false;
+    };
+    let Some(first) = bytes.get(entry.start..first_end) else {
         return false;
     };
     out.extend_from_slice(first);
-    let Some(second) = bytes.get(..entry.len.saturating_sub(first_len)) else {
-        return false;
-    };
-    out.extend_from_slice(second);
+    let second_len = entry.len.saturating_sub(first_len);
+    if second_len != 0 {
+        let Some(second) = bytes.get(..second_len) else {
+            return false;
+        };
+        out.extend_from_slice(second);
+    }
     true
 }
 
 #[cfg(test)]
-struct RawCopyPermit<'a> {
+struct TestPermit<'a> {
     waiting: &'a AtomicBool,
 }
 
 #[cfg(test)]
-struct SnapshotOpenPermit<'a> {
-    waiting: &'a AtomicBool,
-}
-
-#[cfg(test)]
-impl<'a> SnapshotOpenPermit<'a> {
+impl<'a> TestPermit<'a> {
     fn new(permit: &'a AtomicBool, waiting: &'a AtomicBool) -> Self {
         waiting.store(true, Ordering::Release);
         while !permit.load(Ordering::Acquire) {
@@ -550,25 +629,7 @@ impl<'a> SnapshotOpenPermit<'a> {
 }
 
 #[cfg(test)]
-impl Drop for SnapshotOpenPermit<'_> {
-    fn drop(&mut self) {
-        self.waiting.store(false, Ordering::Release);
-    }
-}
-
-#[cfg(test)]
-impl<'a> RawCopyPermit<'a> {
-    fn new(permit: &'a AtomicBool, waiting: &'a AtomicBool) -> Self {
-        waiting.store(true, Ordering::Release);
-        while !permit.load(Ordering::Acquire) {
-            std::thread::yield_now();
-        }
-        Self { waiting }
-    }
-}
-
-#[cfg(test)]
-impl Drop for RawCopyPermit<'_> {
+impl Drop for TestPermit<'_> {
     fn drop(&mut self) {
         self.waiting.store(false, Ordering::Release);
     }
@@ -606,22 +667,53 @@ impl PeerHistory {
         cursor >= self.floor
     }
 
+    fn append_parts(&mut self, seq: u64, parts: &[&[u8]]) -> serde_json::Result<()> {
+        let total = parts.iter().fold(0usize, |acc, p| acc.saturating_add(p.len()));
+        if total <= APPEND_BUF_BYTES {
+            let mut stack = [0u8; APPEND_BUF_BYTES];
+            let mut pos = 0usize;
+            for part in parts {
+                if let Some(dst) = stack.get_mut(pos..pos.saturating_add(part.len())) {
+                    dst.copy_from_slice(part);
+                }
+                pos = pos.saturating_add(part.len());
+            }
+            if let Some(slice) = stack.get(..pos) {
+                return self.append_bytes(seq, slice).map_err(serde_json::Error::io);
+            }
+        }
+        let mut op = Vec::with_capacity(total);
+        for part in parts {
+            op.extend_from_slice(part);
+        }
+        self.append_bytes(seq, &op).map_err(serde_json::Error::io)
+    }
+
     pub(super) fn append(&mut self, seq: u64, summary: Option<&Summary>) -> serde_json::Result<()> {
         self.last = self.last.max(seq);
         let Some(summary) = summary else { return Ok(()) };
         if summary.origin != "local" {
             return Ok(());
         }
-        let mut op =
-            Vec::with_capacity(summary.peer_form.as_ref().map_or(256, |raw| raw.get().len()));
-        op.extend_from_slice(br#"{"op":"summary","seq":"#);
-        serde_json::to_writer(&mut op, &seq)?;
-        op.extend_from_slice(br#","summary":"#);
         if let Some(peer) = summary.peer_form.as_ref() {
-            op.extend_from_slice(peer.get().as_bytes());
-        } else {
-            serde_json::to_writer(&mut op, summary)?;
+            let mut seq_buf = [0u8; 20];
+            let seq_bytes = u64_decimal_bytes(&mut seq_buf, seq);
+            return self.append_parts(
+                seq,
+                &[
+                    br#"{"op":"summary","seq":"#,
+                    seq_bytes,
+                    br#","summary":"#,
+                    peer.get().as_bytes(),
+                    b"}",
+                ],
+            );
         }
+        let mut op = Vec::with_capacity(256);
+        op.extend_from_slice(br#"{"op":"summary","seq":"#);
+        push_u64(&mut op, seq);
+        op.extend_from_slice(br#","summary":"#);
+        serde_json::to_writer(&mut op, summary)?;
         op.push(b'}');
         self.append_bytes(seq, &op).map_err(serde_json::Error::io)
     }
@@ -636,55 +728,71 @@ impl PeerHistory {
         if origin != "local" {
             return Ok(());
         }
-        let mut op = Vec::with_capacity(64 + origin.len() + chat_id.len());
+        if is_plain_json_str(chat_id) {
+            let mut seq_buf = [0u8; 20];
+            let seq_bytes = u64_decimal_bytes(&mut seq_buf, seq);
+            return self.append_parts(
+                seq,
+                &[
+                    br#"{"op":"gone","seq":"#,
+                    seq_bytes,
+                    br#","origin":"local","chatId":""#,
+                    chat_id.as_bytes(),
+                    br#""}"#,
+                ],
+            );
+        }
+        let mut op = Vec::with_capacity(64usize.saturating_add(chat_id.len()));
         op.extend_from_slice(br#"{"op":"gone","seq":"#);
-        serde_json::to_writer(&mut op, &seq)?;
-        op.extend_from_slice(br#","origin":"#);
-        serde_json::to_writer(&mut op, origin)?;
-        op.extend_from_slice(br#","chatId":"#);
-        serde_json::to_writer(&mut op, chat_id)?;
+        push_u64(&mut op, seq);
+        op.extend_from_slice(br#","origin":"local","chatId":"#);
+        push_json_str(&mut op, chat_id)?;
         op.push(b'}');
         self.append_bytes(seq, &op).map_err(serde_json::Error::io)
     }
 
     fn append_bytes(&mut self, seq: u64, bytes: &[u8]) -> io::Result<()> {
-        self.encodes += 1;
-        if bytes.len() > self.bytes.len() {
+        self.encodes = self.encodes.saturating_add(1);
+        let cap = self.bytes.len();
+        if bytes.len() > cap {
             self.clear(self.last);
             return Err(io::Error::other("peer list op exceeds history byte capacity"));
         }
-        while self.used + bytes.len() > self.bytes.len() || self.len == self.entries.len() {
+        let entries_len = self.entries.len();
+        while self.used.saturating_add(bytes.len()) > cap || self.len == entries_len {
             if self.len == 0 {
                 break;
             }
             let entry = *self.entries.get(self.head).ok_or_else(invalid_entry)?;
             self.used = self.used.saturating_sub(entry.len);
-            self.head = (self.head + 1) % self.entries.len();
-            self.len -= 1;
+            self.head = ring_wrap(self.head.saturating_add(1), entries_len);
+            self.len = self.len.saturating_sub(1);
             self.floor = entry.seq;
             self.first = self.entries.get(self.head).map_or(seq, |next| next.seq);
         }
         let start = self.tail;
-        let first_len = bytes.len().min(self.bytes.len() - self.tail);
+        let first_len = bytes.len().min(cap.saturating_sub(self.tail));
         self.bytes
-            .get_mut(self.tail..self.tail + first_len)
+            .get_mut(self.tail..self.tail.saturating_add(first_len))
             .ok_or_else(invalid_entry)?
             .copy_from_slice(bytes.get(..first_len).ok_or_else(invalid_entry)?);
-        self.bytes
-            .get_mut(..bytes.len() - first_len)
-            .ok_or_else(invalid_entry)?
-            .copy_from_slice(bytes.get(first_len..).ok_or_else(invalid_entry)?);
-        let mut checksum = DefaultHasher::new();
-        checksum.write(bytes);
-        let slot = (self.head + self.len) % self.entries.len();
+        let second_len = bytes.len().saturating_sub(first_len);
+        if second_len != 0 {
+            self.bytes
+                .get_mut(..second_len)
+                .ok_or_else(invalid_entry)?
+                .copy_from_slice(bytes.get(first_len..).ok_or_else(invalid_entry)?);
+        }
+        let checksum = FastChecksum::hash_slice(bytes);
+        let slot = ring_wrap(self.head.saturating_add(self.len), entries_len);
         *self.entries.get_mut(slot).ok_or_else(invalid_entry)? =
-            Entry { seq, start, len: bytes.len(), checksum: checksum.finish() };
-        self.tail = (self.tail + bytes.len()) % self.bytes.len();
-        self.used += bytes.len();
+            Entry { seq, start, len: bytes.len(), checksum };
+        self.tail = ring_wrap(self.tail.saturating_add(bytes.len()), cap);
+        self.used = self.used.saturating_add(bytes.len());
         if self.len == 0 {
             self.first = seq;
         }
-        self.len += 1;
+        self.len = self.len.saturating_add(1);
         Ok(())
     }
 
@@ -700,44 +808,49 @@ impl PeerHistory {
         if cursor < self.floor {
             return None;
         }
+        let entries_len = self.entries.len();
+        // Binary search the strictly increasing entry seqs for the first entry with seq > cursor.
+        let mut lo = 0usize;
+        let mut hi = self.len;
+        while lo < hi {
+            let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
+            let slot = ring_wrap(self.head.saturating_add(mid), entries_len);
+            if self.entries.get(slot)?.seq <= cursor {
+                lo = mid.saturating_add(1);
+            } else {
+                hi = mid;
+            }
+        }
+        let remaining = self.len.saturating_sub(lo);
         let mut out = Vec::new();
         let mut entries = Vec::new();
         let mut last_seq = through;
-        for index in 0..self.len {
-            let entry = *self.entries.get((self.head + index) % self.entries.len())?;
-            if entry.seq <= cursor || entry.seq > through {
-                continue;
+        let mut slot = ring_wrap(self.head.saturating_add(lo), entries_len);
+        for _ in 0..remaining {
+            let entry = *self.entries.get(slot)?;
+            if entry.seq > through {
+                break;
             }
             let separator = usize::from(!out.is_empty());
             if out.len().saturating_add(separator).saturating_add(entry.len) > max_bytes {
                 last_seq = entry.seq.saturating_sub(1);
                 break;
             }
-            if separator != 0 {
+            if out.is_empty() {
+                out.reserve(max_bytes.min(self.used.saturating_add(remaining)));
+                entries.reserve(remaining.min(max_bytes / MIN_OP_BYTES).max(1));
+            } else {
                 out.push(b',');
             }
             let start = out.len();
-            if !self.copy_entry_into(entry, &mut out) {
+            if !copy_entry_into(&self.bytes, entry, &mut out) {
                 return None;
             }
             entries.push(Entry { start, ..entry });
             last_seq = entry.seq;
+            slot = ring_wrap(slot.saturating_add(1), entries_len);
         }
         Some(RawSpan { bytes: out, last_seq, entries })
-    }
-
-    fn copy_entry_into(&self, entry: Entry, out: &mut Vec<u8>) -> bool {
-        let capacity = self.bytes.len();
-        let first_len = entry.len.min(capacity.saturating_sub(entry.start));
-        let Some(first) = self.bytes.get(entry.start..entry.start + first_len) else {
-            return false;
-        };
-        out.extend_from_slice(first);
-        let Some(second) = self.bytes.get(..entry.len.saturating_sub(first_len)) else {
-            return false;
-        };
-        out.extend_from_slice(second);
-        true
     }
 
     fn clear(&mut self, floor: u64) {
@@ -754,42 +867,86 @@ impl PeerHistory {
 struct Append<'a> {
     history: &'a mut History,
     written: usize,
-    checksum: DefaultHasher,
+    checksum: FastChecksum,
+    buf: [u8; APPEND_BUF_BYTES],
+    buf_len: usize,
 }
 
 fn invalid_entry() -> io::Error {
     io::Error::other("invalid list history entry")
 }
 
-impl Write for Append<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let history = &mut self.history;
-        self.checksum.write(bytes);
-        if bytes.len() > history.bytes.len().saturating_sub(self.written) {
-            return Err(io::Error::other("list op exceeds history byte capacity"));
-        }
-        while history.used + bytes.len() > history.bytes.len() {
-            history.pop()?;
-        }
-        let first_len = bytes.len().min(history.bytes.len() - history.tail);
+fn write_ring_bytes(
+    history: &mut History,
+    written: &mut usize,
+    checksum: &mut FastChecksum,
+    bytes: &[u8],
+) -> io::Result<()> {
+    checksum.write(bytes);
+    let cap = history.bytes.len();
+    if bytes.len() > cap.saturating_sub(*written) {
+        return Err(io::Error::other("list op exceeds history byte capacity"));
+    }
+    while history.used.saturating_add(bytes.len()) > cap {
+        history.pop()?;
+    }
+    let first_len = bytes.len().min(cap.saturating_sub(history.tail));
+    history
+        .bytes
+        .get_mut(history.tail..history.tail.saturating_add(first_len))
+        .ok_or_else(invalid_entry)?
+        .copy_from_slice(bytes.get(..first_len).ok_or_else(invalid_entry)?);
+    let second_len = bytes.len().saturating_sub(first_len);
+    if second_len != 0 {
         history
             .bytes
-            .get_mut(history.tail..history.tail + first_len)
-            .ok_or_else(invalid_entry)?
-            .copy_from_slice(bytes.get(..first_len).ok_or_else(invalid_entry)?);
-        history
-            .bytes
-            .get_mut(..bytes.len() - first_len)
+            .get_mut(..second_len)
             .ok_or_else(invalid_entry)?
             .copy_from_slice(bytes.get(first_len..).ok_or_else(invalid_entry)?);
-        history.tail = (history.tail + bytes.len()) % history.bytes.len();
-        history.used += bytes.len();
-        self.written += bytes.len();
+    }
+    history.tail = ring_wrap(history.tail.saturating_add(bytes.len()), cap);
+    history.used = history.used.saturating_add(bytes.len());
+    *written = written.saturating_add(bytes.len());
+    Ok(())
+}
+
+impl Append<'_> {
+    fn flush_buf(&mut self) -> io::Result<()> {
+        let len = self.buf_len;
+        if len == 0 {
+            return Ok(());
+        }
+        self.buf_len = 0;
+        let slice = self.buf.get(..len).ok_or_else(invalid_entry)?;
+        write_ring_bytes(self.history, &mut self.written, &mut self.checksum, slice)
+    }
+}
+
+impl Write for Append<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let avail = self.buf.len().saturating_sub(self.buf_len);
+        if bytes.len() <= avail
+            && let Some(dst) =
+                self.buf.get_mut(self.buf_len..self.buf_len.saturating_add(bytes.len()))
+        {
+            dst.copy_from_slice(bytes);
+            self.buf_len = self.buf_len.saturating_add(bytes.len());
+            return Ok(bytes.len());
+        }
+        self.flush_buf()?;
+        if bytes.len() < self.buf.len()
+            && let Some(dst) = self.buf.get_mut(..bytes.len())
+        {
+            dst.copy_from_slice(bytes);
+            self.buf_len = bytes.len();
+            return Ok(bytes.len());
+        }
+        write_ring_bytes(self.history, &mut self.written, &mut self.checksum, bytes)?;
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.flush_buf()
     }
 }
 

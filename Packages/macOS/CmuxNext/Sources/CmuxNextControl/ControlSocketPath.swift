@@ -38,9 +38,15 @@ public struct ControlSocketPath: Sendable {
     public static let shared = Self()
     public let debugBundleID = "com.cmuxterm.app.debug"
     let channelBundleIDs = [
-        ("com.cmuxterm.app.nightly", "nightly"),
-        ("com.cmuxterm.app.rc", "rc"),
-        ("com.cmuxterm.app.staging", "staging"),
+        ("com.cmuxterm.app.nightly", "com.cmuxterm.app.nightly.", "nightly"),
+        ("com.cmuxterm.app.rc", "com.cmuxterm.app.rc.", "rc"),
+        ("com.cmuxterm.app.staging", "com.cmuxterm.app.staging.", "staging"),
+    ]
+    private static let tagPrefixes = [
+        "com.cmuxterm.app.debug.",
+        "com.cmuxterm.app.nightly.",
+        "com.cmuxterm.app.rc.",
+        "com.cmuxterm.app.staging.",
     ]
 
     /// Longest path `sockaddr_un.sun_path` holds, without its terminating NUL.
@@ -93,9 +99,9 @@ public struct ControlSocketPath: Sendable {
     /// The pre-move path: `/tmp/cmux-…` for every build but release.
     private func tmpPath(bundleID: String?, tag: String?, isDebugBuild: Bool, home: URL) -> String {
         let bundle = bundleID?.trimmingCharacters(in: .whitespaces) ?? ""
-        for (channelID, channel) in channelBundleIDs {
+        for (channelID, channelPrefix, channel) in channelBundleIDs {
             if bundle == channelID { return "/tmp/cmux-\(channel).sock" }
-            if bundle.hasPrefix(channelID + "."), let slug = sanitize(String(bundle.dropFirst(channelID.count + 1))) {
+            if bundle.hasPrefix(channelPrefix), let slug = sanitize(String(bundle.dropFirst(channelPrefix.count))) {
                 return "/tmp/cmux-\(channel)-\(slug).sock"
             }
         }
@@ -118,19 +124,52 @@ public struct ControlSocketPath: Sendable {
     /// or `com.cmuxterm.app.<channel>.<tag>`), sanitized.
     public func bundleTag(_ bundleID: String?) -> String? {
         let bundle = bundleID?.trimmingCharacters(in: .whitespaces) ?? ""
-        for prefix in [debugBundleID] + channelBundleIDs.map(\.0) where bundle.hasPrefix(prefix + ".") {
-            return sanitize(String(bundle.dropFirst(prefix.count + 1)))
+        for prefix in Self.tagPrefixes where bundle.hasPrefix(prefix) {
+            return sanitize(String(bundle.dropFirst(prefix.count)))
         }
         return nil
     }
 
-    private static let nonSlugRegex = try? NSRegularExpression(pattern: "[^a-z0-9]+")
-
     public func sanitize(_ raw: String) -> String? {
-        let lowered = raw.lowercased()
-        let replaced = Self.nonSlugRegex?.stringByReplacingMatches(in: lowered, range: NSRange(lowered.startIndex..., in: lowered), withTemplate: "-") ?? lowered
-        let slug = replaced.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-        return slug.isEmpty ? nil : slug
+        let utf8 = raw.utf8
+        guard !utf8.isEmpty else { return nil }
+        var out: [UInt8] = []
+        out.reserveCapacity(utf8.count)
+        var pendingDash = false
+        for byte in utf8 {
+            if byte >= 0x80 {
+                return Self.sanitizeLowercasedUTF8(raw.lowercased())
+            }
+            if (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) {
+                if pendingDash && !out.isEmpty { out.append(0x2D) }
+                pendingDash = false
+                out.append(byte)
+            } else if byte >= 0x41 && byte <= 0x5A {
+                if pendingDash && !out.isEmpty { out.append(0x2D) }
+                pendingDash = false
+                out.append(byte | 0x20)
+            } else if !out.isEmpty {
+                pendingDash = true
+            }
+        }
+        return out.isEmpty ? nil : String(decoding: out, as: UTF8.self)
+    }
+
+    private static func sanitizeLowercasedUTF8(_ lowered: String) -> String? {
+        let utf8 = lowered.utf8
+        var out: [UInt8] = []
+        out.reserveCapacity(utf8.count)
+        var pendingDash = false
+        for byte in utf8 {
+            if (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) {
+                if pendingDash && !out.isEmpty { out.append(0x2D) }
+                pendingDash = false
+                out.append(byte)
+            } else if !out.isEmpty {
+                pendingDash = true
+            }
+        }
+        return out.isEmpty ? nil : String(decoding: out, as: UTF8.self)
     }
 
     /// Returns the local control-socket paths on which another cmux build may be listening.

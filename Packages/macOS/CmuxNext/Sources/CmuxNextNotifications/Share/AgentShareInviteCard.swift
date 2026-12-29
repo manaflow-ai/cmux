@@ -253,7 +253,7 @@ package final class AgentShareInviteCard: NSView, NSTextFieldDelegate {
         stack.addArrangedSubview(status)
         status.widthAnchor.constraint(equalToConstant: inner).isActive = true
         // Two lines of room always, so a refusal never pushes the list down.
-        status.heightAnchor.constraint(equalToConstant: ceil(NSLayoutManager().defaultLineHeight(for: Typography.caption)) * 2).isActive = true
+        status.heightAnchor.constraint(equalToConstant: ceil(Typography.defaultLineHeight(for: Typography.caption)) * 2).isActive = true
 
         stack.addArrangedSubview(linkView(width: inner))
 

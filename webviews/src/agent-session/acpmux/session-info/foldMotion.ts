@@ -32,10 +32,13 @@ export const FOLD_MS = MOTION_SETTLE_MS;
 /// be the key"). Read from the box's --cmux-ease-settle when it has one, so the token is the one place
 /// to change it (and a gallery comparison can swap it), else the generated copy.
 /// Reads both `--cmux-motion-settle` and `--cmux-ease-settle` in one `getComputedStyle(box)` call.
+const FOLD_TOKENS = ["--cmux-ease-settle", "--cmux-motion-settle"] as const;
+const DURATION_RE = /^(\d+(?:\.\d+)?)(ms|s)$/;
+
 function foldTiming(box: HTMLElement): { duration: number; easing: string } {
-  const [rawEase, rawDuration] = motionTokens(box, ["--cmux-ease-settle", "--cmux-motion-settle"]);
+  const [rawEase, rawDuration] = motionTokens(box, FOLD_TOKENS);
   const easing = rawEase || MOTION_SETTLE;
-  const match = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(rawDuration);
+  const match = DURATION_RE.exec(rawDuration);
   const duration = match ? Number(match[1]) * (match[2] === "s" ? 1000 : 1) : FOLD_MS;
   return { duration, easing };
 }
@@ -44,7 +47,11 @@ function foldTiming(box: HTMLElement): { duration: number; easing: string } {
 /// edge box), scrolled down now. O(the box's children).
 function scrolledList(box: HTMLElement): HTMLElement | undefined {
   if (box.scrollTop > 0) return box;
-  for (const child of box.children) if (child instanceof HTMLElement && child.scrollTop > 0) return child;
+  const children = box.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (child instanceof HTMLElement && child.scrollTop > 0) return child;
+  }
   return undefined;
 }
 
@@ -193,7 +200,9 @@ export function useFoldMotion<E extends HTMLElement>(
       const fold = run.current;
       run.current = undefined;
       fold?.cancel();
-      back.current?.animation.cancel();
+      const pendingBack = back.current;
+      back.current = undefined;
+      pendingBack?.animation.cancel();
     },
     [],
   );

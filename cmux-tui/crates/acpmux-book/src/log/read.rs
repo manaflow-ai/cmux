@@ -16,8 +16,10 @@
 use super::index::Entry;
 use super::record::{Check, HEADER_LEN, HEADER_LEN_U32, HEADER_LEN_U64, Header};
 use super::{Error, Log, RawRange, SEQ_STRIDE};
+#[path = "fold_ranges.rs"]
+mod fold_ranges;
+
 use crate::folds::{Entry as FoldEntry, Folds};
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -420,24 +422,10 @@ impl Log {
         let Some(entry) = self.entry(group) else { return Ok(Vec::new()) };
         let row = RowRef::of(group, 0, &entry);
         let Some(bytes) = self.read_row_bytes(&row)? else { return Ok(Vec::new()) };
-        let parsed = serde_json::from_slice::<Value>(&bytes);
+        let ranges = fold_ranges::parse_fold_out_ranges(&bytes);
         // The reply carries this text; it is not read again.
         validated.insert(group, (row, bytes));
-        let Ok(value) = parsed else { return Ok(Vec::new()) };
-        let Some(out) =
-            value.get("body").and_then(|body| body.get("out")).and_then(Value::as_array)
-        else {
-            return Ok(Vec::new());
-        };
-        Ok(out
-            .iter()
-            .filter_map(|range| {
-                let pair = range.as_array()?;
-                let first = pair.first()?.as_u64()?;
-                let last = pair.get(1)?.as_u64()?;
-                (first <= last).then_some((first, last))
-            })
-            .collect())
+        Ok(ranges)
     }
 
     /// Moves an anchor in a closed fold's hidden rows to its group. Its search positions the
@@ -482,9 +470,14 @@ impl Log {
         {
             return Ok(None);
         }
-        let text =
-            bytes.get(HEADER_LEN..HEADER_LEN.saturating_add(row.len as usize)).unwrap_or_default();
-        Ok(Some(text.to_vec()))
+        let len = row.len as usize;
+        let end = HEADER_LEN.saturating_add(len);
+        if end > bytes.len() {
+            return Ok(None);
+        }
+        bytes.copy_within(HEADER_LEN..end, 0);
+        bytes.truncate(len);
+        Ok(Some(bytes))
     }
 
     fn record_ok(&mut self, row: &RowRef) -> Result<bool, Error> {
@@ -496,40 +489,25 @@ impl Log {
     /// again: their text is kept from that read. Refused rows leave `rows`.
     fn refuse_rows(&mut self, window: &mut Window, folds: &FoldRead<'_>) -> Result<(), Error> {
         let mut ranges = Vec::new();
-        let unchecked;
-        let rows = if folds.validated.is_empty() {
-            window.rows.as_slice()
-        } else {
-            unchecked = window
-                .rows
-                .iter()
-                .copied()
-                .filter(|row| {
-                    folds.validated.get(&row.row_id).map(|(checked, _)| checked) != Some(row)
-                })
-                .collect::<Vec<_>>();
-            unchecked.as_slice()
-        };
-        self.fill_records(rows, &mut window.bytes, &mut ranges, &mut window.refused)?;
-        let refused: std::collections::BTreeSet<_> = window.refused.iter().copied().collect();
-        window.rows.retain(|row| !refused.contains(&row.row_id));
-        // `ranges` holds the texts of the rows read, in order, without the refused ones.
-        let mut filled = ranges.into_iter();
-        window.at.clear();
-        window.at.reserve(window.rows.len());
-        for row in &window.rows {
-            let kept = folds.validated.get(&row.row_id).filter(|(checked, _)| checked == row);
-            let range = match kept {
-                Some((_, text)) => {
-                    let start = window.bytes.len();
-                    window.bytes.extend_from_slice(text);
-                    start..window.bytes.len()
-                }
-                None => filled.next().ok_or(Error::Corrupt("a checked row has no text"))?,
-            };
-            window.at.push(range);
+        if folds.validated.is_empty() {
+            self.fill_records(
+                &window.rows,
+                &mut window.bytes,
+                &mut window.at,
+                &mut window.refused,
+            )?;
+            fold_ranges::drop_refused(&mut window.rows, &window.refused);
+            return Ok(());
         }
-        Ok(())
+        let unchecked: Vec<_> = window
+            .rows
+            .iter()
+            .copied()
+            .filter(|r| folds.validated.get(&r.row_id).map(|(c, _)| c) != Some(r))
+            .collect();
+        self.fill_records(&unchecked, &mut window.bytes, &mut ranges, &mut window.refused)?;
+        fold_ranges::drop_refused(&mut window.rows, &window.refused);
+        fold_ranges::merge_validated_at(window, &folds.validated, ranges)
     }
 
     fn window_of(&self, rows: Vec<RowRef>, lo: u64, hi: u64) -> Window {
@@ -1163,10 +1141,17 @@ impl Log {
                 && row.len as usize <= crate::row::MAX_ROW_TEXT
                 && row.off >= HEADER_LEN_U32
         };
+        at.reserve(rows.len());
         let mut texts: Vec<Option<Range<usize>>> = vec![None; rows.len()];
         let mut order: Vec<(usize, &RowRef)> =
             rows.iter().enumerate().filter(|(_, row)| readable(row)).collect();
-        order.sort_by_key(|(_, row)| (row.seg, row.off));
+        let est = order.iter().fold(0usize, |acc, (_, r)| {
+            acc.saturating_add(HEADER_LEN).saturating_add(r.len as usize).saturating_add(4)
+        });
+        buf.reserve(est.min(MAX_PAGE_BYTES.saturating_add(128 * 1024)));
+        if !order.is_sorted_by_key(|(_, row)| (row.seg, row.off)) {
+            order.sort_by_key(|(_, row)| (row.seg, row.off));
+        }
         let mut reads = 0u32;
         let mut rest = order.as_slice();
         while let Some((_, first)) = rest.first() {

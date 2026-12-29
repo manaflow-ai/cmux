@@ -12,6 +12,7 @@ public final class CmuxToastCountdownRing: NSView {
     static let side: CGFloat = 24
     private let ring = CAShapeLayer()
     private let track = CAShapeLayer()
+    private(set) var cachedPathBounds: CGRect?
     /// How long the ring takes to empty: the toast's shown time.
     public let duration: Duration
     /// Whether the ring is emptying now (tests, the playground).
@@ -45,16 +46,22 @@ public final class CmuxToastCountdownRing: NSView {
 
     public override func layout() {
         super.layout()
-        let inset = ring.lineWidth / 2
-        // From twelve o'clock, emptying counterclockwise toward it.
-        let path = CGMutablePath()
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let radius = min(bounds.width, bounds.height) / 2 - inset
-        path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
-        ring.frame = bounds
-        track.frame = bounds
-        ring.path = path
-        track.path = path
+        if cachedPathBounds != bounds || ring.path == nil {
+            cachedPathBounds = bounds
+            let inset = ring.lineWidth / 2
+            // From twelve o'clock, emptying counterclockwise toward it.
+            let path = CGMutablePath()
+            let center = CGPoint(x: bounds.midX, y: bounds.midY)
+            let radius = min(bounds.width, bounds.height) / 2 - inset
+            path.addArc(center: center, radius: radius, startAngle: .pi / 2, endAngle: .pi / 2 - 2 * .pi, clockwise: true)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            ring.frame = bounds
+            track.frame = bounds
+            ring.path = path
+            track.path = path
+            CATransaction.commit()
+        }
         applyColors()
     }
 

@@ -2,7 +2,7 @@
 // filter field, the category menu, Mark All Read of what it shows, Refresh while GitHub is on, Add
 // connection; the grouped list (Needs you, Today, Earlier) beside the selected item's detail. The
 // Reports tab shows the reports basket in place of the list and its detail.
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "../../ui/Button";
 import { Tabs, TabsList, TabsTrigger } from "../../ui/Tabs";
 import { isPending, plain, rowActions, type FeedProps } from "./context";
@@ -329,6 +329,8 @@ function GitHubSummary({ detail }: { detail: GitHubDetail }) {
   );
 }
 
+const EMPTY_GITHUB_ACTIONS: ReadonlySet<string> = new Set();
+
 const GITHUB_BUTTONS: ReadonlyArray<[GitHubAction, string, string]> = [
   ["open", "feed.openOnGitHub", "link.external"],
   ["checkout", "feed.checkout", "git.branch"],
@@ -349,7 +351,10 @@ export function GitHubActions({ store, snap, strings, item }: FeedProps & { item
       mounted.current = false;
     };
   }, []);
-  const supported = new Set(item.github_actions ?? []);
+  const supported = useMemo(
+    () => (item.github_actions && item.github_actions.length > 0 ? new Set(item.github_actions) : EMPTY_GITHUB_ACTIONS),
+    [item.github_actions],
+  );
   const { pending, error } = snap.github;
   const post = () => {
     const text = comment.trim();
@@ -371,18 +376,20 @@ export function GitHubActions({ store, snap, strings, item }: FeedProps & { item
     <div className="feed-github-actions">
       <span className="feed-github-actions-title">{t("feed.githubActions")}</span>
       <div className="feed-answer-row">
-        {GITHUB_BUTTONS.filter(([action]) => supported.has(action)).map(([action, label, icon]) => (
-          <Button
-            key={action}
-            size="sm"
-            variant={action === "approve" ? "solid" : "subtle"}
-            disabled={pending}
-            onClick={() => void store.githubAction(item.id, action)}
-          >
-            <FeedIcon name={icon} size={12} />
-            {t(label)}
-          </Button>
-        ))}
+        {GITHUB_BUTTONS.map(([action, label, icon]) =>
+          supported.has(action) ? (
+            <Button
+              key={action}
+              size="sm"
+              variant={action === "approve" ? "solid" : "subtle"}
+              disabled={pending}
+              onClick={() => void store.githubAction(item.id, action)}
+            >
+              <FeedIcon name={icon} size={12} />
+              {t(label)}
+            </Button>
+          ) : null,
+        )}
       </div>
       {error ? (
         <span className="feed-github-error" role="alert">

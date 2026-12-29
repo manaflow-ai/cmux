@@ -240,7 +240,7 @@ impl Hub {
         if session.status() != SessionStatus::Closed {
             return false;
         }
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.read_meta(|m| m.moved_to.is_some()) {
             return true;
         }
         // A move only begun is not: a stopped chat is closed for its whole move.

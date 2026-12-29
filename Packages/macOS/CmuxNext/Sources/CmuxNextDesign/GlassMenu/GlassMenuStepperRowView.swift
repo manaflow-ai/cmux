@@ -23,6 +23,12 @@ final class GlassMenuStepperRowView: PopupRowView {
     var onNewValue: (String) -> Void = { _ in }
     /// Runs an item (such as Full Screen) after closing the menu chain.
     var onCloseAndRun: (NSMenuItem) -> Void = { _ in }
+    private var configuredAccessibilityValue: String?
+    private var hasConfiguredAccessibility = false
+    var onRefreshWrite: (@MainActor () -> Void)?
+    var onDividerUpdateLayer: (@MainActor () -> Void)? {
+        didSet { (divider as? GlassMenuStepperDivider)?.onUpdateLayer = onDividerUpdateLayer }
+    }
 
     init(_ item: GlassMenuStepperItem, leading: NSView?, layout: Layout) {
         self.item = item
@@ -108,15 +114,41 @@ final class GlassMenuStepperRowView: PopupRowView {
         item.validate()
         let value = item.value()
         let shown = valueLabel.stringValue
-        valueLabel.stringValue = value
-        setAccessibilityValue(value)
-        minus.isEnabled = item.isEnabled(item.decrement)
-        plus.isEnabled = item.isEnabled(item.increment)
-        resetButton.isEnabled = item.isEnabled(item.reset)
-        if let trailingAction = item.trailingAction {
-            resetButton.setAccessibilityValue(value)
-            trailingActionButton?.isEnabled = item.isEnabled(trailingAction)
+        var mutated = false
+        if shown != value {
+            valueLabel.stringValue = value
+            mutated = true
         }
+        if !hasConfiguredAccessibility || configuredAccessibilityValue != value {
+            hasConfiguredAccessibility = true
+            configuredAccessibilityValue = value
+            setAccessibilityValue(value)
+            if item.trailingAction != nil { resetButton.setAccessibilityValue(value) }
+            mutated = true
+        }
+        let minusEnabled = item.isEnabled(item.decrement)
+        if minus.isEnabled != minusEnabled {
+            minus.isEnabled = minusEnabled
+            mutated = true
+        }
+        let plusEnabled = item.isEnabled(item.increment)
+        if plus.isEnabled != plusEnabled {
+            plus.isEnabled = plusEnabled
+            mutated = true
+        }
+        let resetEnabled = item.isEnabled(item.reset)
+        if resetButton.isEnabled != resetEnabled {
+            resetButton.isEnabled = resetEnabled
+            mutated = true
+        }
+        if let trailingAction = item.trailingAction, let trailingActionButton {
+            let trailingEnabled = item.isEnabled(trailingAction)
+            if trailingActionButton.isEnabled != trailingEnabled {
+                trailingActionButton.isEnabled = trailingEnabled
+                mutated = true
+            }
+        }
+        if mutated { onRefreshWrite?() }
         if !shown.isEmpty, shown != value { onNewValue(value) }
     }
 
@@ -156,6 +188,29 @@ final class GlassMenuStepperRowView: PopupRowView {
 /// The vertical hairline separating `[ + ]` from the trailing action button on a stepper row.
 @MainActor
 private final class GlassMenuStepperDivider: NSView {
+    private struct ColorKey: Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init?(_ color: NSColor) {
+            guard let resolved = color.usingColorSpace(.extendedSRGB) else { return nil }
+            red = resolved.redComponent
+            green = resolved.greenComponent
+            blue = resolved.blueComponent
+            alpha = resolved.alphaComponent
+        }
+    }
+
+    private struct AppliedColorKey: Equatable {
+        let color: ColorKey
+        let scale: CGFloat
+    }
+
+    private var appliedColorKey: AppliedColorKey?
+    var onUpdateLayer: (@MainActor () -> Void)?
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         translatesAutoresizingMaskIntoConstraints = false
@@ -173,7 +228,20 @@ private final class GlassMenuStepperDivider: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        performWithTheme { layer?.backgroundColor = Palette.separator.cgColor }
+        let scale = window?.backingScaleFactor ?? 2
+        performWithTheme {
+            let color = Palette.separator
+            let key = ColorKey(color).map { AppliedColorKey(color: $0, scale: scale) }
+            if let key, appliedColorKey == key { return }
+            layer?.backgroundColor = color.cgColor
+            appliedColorKey = key
+            onUpdateLayer?()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {

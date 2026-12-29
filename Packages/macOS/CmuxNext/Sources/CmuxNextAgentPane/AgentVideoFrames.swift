@@ -92,9 +92,11 @@ public nonisolated struct AgentVideoFrames {
 
     /// `image` drawn into `side` by `side` 8-bit grey pixels (its aspect is not kept: the samples
     /// are only compared with each other).
+    private nonisolated static let deviceGraySpace = CGColorSpaceCreateDeviceGray()
+
     static func luma(_ image: CGImage, side: Int) -> Data? {
         guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+                                      space: deviceGraySpace, bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         guard let pixels = context.data else { return nil }

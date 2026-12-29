@@ -76,7 +76,7 @@ async fn until(mut done: impl FnMut() -> bool) {
 }
 
 fn last_status(s: &Session) -> Option<String> {
-    s.meta().last_turn.and_then(|t| t.get("status").and_then(Value::as_str).map(str::to_owned))
+    s.meta().last_turn.and_then(|t| t.get_str("status"))
 }
 
 fn user_messages(hub: &Hub, s: &Session) -> Vec<Value> {

@@ -25,7 +25,7 @@ struct TurnStateFeedListFollowTests {
 
     @Test func aReconnectWithACursorSendsOneFollowAndNoListRead() throws {
         var follow = AgentListFollow()
-        guard case .initialized(let follows, _) = try message(["jsonrpc": "2.0", "id": 1, "result": [
+        guard case .initialized(let follows, _, _) = try message(["jsonrpc": "2.0", "id": 1, "result": [
             "_meta": ["acpmux": ["capabilities": ["memory-inbox-v1", AgentListFollow.capability]]],
         ]]) else { Issue.record("initialize is not read"); return }
         #expect(follows)
@@ -177,7 +177,7 @@ struct TurnStateFeedListFollowTests {
 
     @Test func anOlderDaemonIsReadAsBefore() throws {
         var follow = AgentListFollow()
-        guard case .initialized(let follows, _) = try message(["jsonrpc": "2.0", "id": 1, "result": ["_meta": ["acpmux": [:]]]]) else {
+        guard case .initialized(let follows, _, _) = try message(["jsonrpc": "2.0", "id": 1, "result": ["_meta": ["acpmux": [:]]]]) else {
             Issue.record("initialize is not read"); return
         }
         follow.follows = follows
@@ -190,8 +190,8 @@ struct TurnStateFeedListFollowTests {
         let admitted6 = follow.admits(AgentListRow(session: "a", peer: nil), listSeq: nil)
         #expect(admitted6, "a push without a position is always applied")
         let sent = try requests(AgentTurnStateFeed.watchRequest(follow.watchParams))
-        #expect(sent.compactMap { $0["method"] as? String } == ["initialize", "_acpmux/watch", "_acpmux/sessions"])
-        #expect((sent[1]["params"] as? [String: Any])?.keys.sorted() == ["enabled"])
+        #expect(sent.compactMap { $0["method"] as? String } == ["initialize", "_acpmux/watch"])
+        #expect((sent[1]["params"] as? [String: Any])?.keys.sorted() == ["enabled", "fields", "limit"])
         // Even with a position held, a daemon that never named the capability is asked the whole list.
         follow.listed(seq: 5, epoch: "run-a")
         #expect(follow.watchParams.keys.sorted() == ["enabled"])

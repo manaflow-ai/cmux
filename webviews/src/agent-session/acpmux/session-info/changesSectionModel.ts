@@ -37,7 +37,10 @@ export type SessionInfoPullRequestStatus = {
 /// The header's pull request (the chat folder's, read live by the App) as a status.
 export function headerStatus(pr: HeaderPullRequest | undefined): Record<string, SessionInfoPullRequestStatus> {
   if (!pr) return {};
-  const failing = pr.checkList.filter((check) => check.state === "failed").length;
+  let failing = 0;
+  for (let i = 0; i < pr.checkList.length; i += 1) {
+    if (pr.checkList[i]!.state === "failed") failing += 1;
+  }
   return {
     [pr.url]: {
       title: pr.title || undefined,
@@ -54,17 +57,25 @@ export const ABBREVIATE_FROM = 10_000;
 
 /** A row count (lines, comments, failing checks) short enough for a narrow row: 1,284, then 12.3K,
  *  4.6M ... 9Q. Below 10,000 the number is exact; above it, screen readers get the exact one. */
+const COUNT_UNITS = ["K", "M", "B", "T", "Q"] as const;
+const EMPTY_STATUS: SessionInfoPullRequestStatus = {};
+
 export function formatCount(count: number): string {
   if (count < ABBREVIATE_FROM) return intl.NumberFormat().format(count);
-  const units = ["K", "M", "B", "T", "Q"];
   let value = count;
   let unit = "";
-  for (const candidate of units) {
+  for (let i = 0; i < COUNT_UNITS.length; i += 1) {
     if (value < 1000) break;
     value /= 1000;
-    unit = candidate;
+    unit = COUNT_UNITS[i]!;
   }
-  const rounded = value >= 100 ? Math.round(value) : value.toFixed(1).replace(/\.0$/, "");
+  let rounded: string;
+  if (value >= 100) {
+    rounded = String(Math.round(value));
+  } else {
+    const fixed = value.toFixed(1);
+    rounded = fixed.endsWith(".0") ? fixed.slice(0, -2) : fixed;
+  }
   return `${rounded}${unit}`;
 }
 
@@ -104,10 +115,19 @@ export function changesOrder(
   pullRequests: readonly SummaryPullRequest[],
   statuses: Readonly<Record<string, SessionInfoPullRequestStatus>>,
 ): SummaryPullRequest[] {
-  const newest = pullRequests
-    .map((pr, index) => ({ pr, index, at: pr.touched ?? index }))
-    .sort((a, b) => b.at - a.at || b.index - a.index)
-    .map(({ pr }) => pr);
-  const done = (pr: SummaryPullRequest) => ended(glyphState(pr, statuses[pr.url] ?? {}));
-  return [...newest.filter((pr) => !done(pr)), ...newest.filter(done)];
+  if (pullRequests.length <= 1) return pullRequests.slice();
+  const entries: Array<{ pr: SummaryPullRequest; index: number; at: number; isEnded: number }> = [];
+  for (let i = 0; i < pullRequests.length; i += 1) {
+    const pr = pullRequests[i]!;
+    entries.push({
+      pr,
+      index: i,
+      at: pr.touched ?? i,
+      isEnded: ended(glyphState(pr, statuses[pr.url] ?? EMPTY_STATUS)) ? 1 : 0,
+    });
+  }
+  entries.sort((a, b) => a.isEnded - b.isEnded || b.at - a.at || b.index - a.index);
+  const out: SummaryPullRequest[] = [];
+  for (let i = 0; i < entries.length; i += 1) out.push(entries[i]!.pr);
+  return out;
 }

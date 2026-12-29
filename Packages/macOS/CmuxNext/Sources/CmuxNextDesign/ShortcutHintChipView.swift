@@ -53,6 +53,12 @@ public final class ShortcutHintChipView: NSView {
     private let reduceTransparency: ReduceTransparency
     private var shadowPathCache = ShadowPathCache()
     private var cachedFittingSize: (text: String, size: Size, font: NSFont, result: NSSize)?
+    struct LabelHeightKey: Equatable {
+        let text: String
+        let font: NSFont?
+        let scale: CGFloat
+    }
+    private(set) var cachedLabelHeight: (key: LabelHeightKey, height: CGFloat)?
     var measureTextSize: @MainActor (String, NSFont) -> NSSize = { text, font in
         (text as NSString).size(withAttributes: [.font: font])
     }
@@ -146,7 +152,14 @@ public final class ShortcutHintChipView: NSView {
         super.layout()
         let radius = bounds.height / 2
         let opaque = material == .opaque
-        let height = label.intrinsicContentSize.height
+        let heightKey = LabelHeightKey(text: label.stringValue, font: label.font, scale: window?.backingScaleFactor ?? 2)
+        let height: CGFloat
+        if let cached = cachedLabelHeight, cached.key == heightKey {
+            height = cached.height
+        } else {
+            height = label.intrinsicContentSize.height
+            cachedLabelHeight = (heightKey, height)
+        }
         label.frame = CGRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
         // Colors of the theme scope the chip sits in (room, workspace or terminal theme).
         performWithTheme {

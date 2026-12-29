@@ -12,6 +12,7 @@
 // resizes; a step grows back only with room to spare (hysteresis), so a boundary never flaps. The
 // line fills the header's free room, so the time and the controls after it never move or clip.
 import { observeElementResize } from "../../../ui/sharedResizeObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../../ui/visibleInterval";
 import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Translate } from "../i18n";
@@ -32,6 +33,7 @@ import {
 const PART_NAMES = 8;
 /// The "+N" probe at its widest, so a fold that grows to two digits never needs a wider box.
 const MORE_PROBE = "+99";
+const SUMMARY_FORMS = ["named", "long", "short", "count"] as const;
 
 type Kind = { part: TrayHeadPart; forms: TrayHeadForms; named?: string };
 
@@ -75,26 +77,72 @@ export function HeadSummary({
     const box = line.current;
     const probes = probe.current;
     if (!box || !probes) return undefined;
-    const measured = readWidths(probes, kinds.length);
-    const fitWidth = (width: number) => {
-      const fitted = nextSummaryLevel(measured, width, levelRef.current);
+    const doc = box.ownerDocument;
+    let measured: SummaryWidths | undefined;
+    let pendingMeasure = false;
+    let pendingResize = false;
+    const fitWidth = (target: SummaryWidths, width: number) => {
+      const fitted = nextSummaryLevel(target, width, levelRef.current);
       return countOnly && fitted > 0 ? Math.max(fitted, SUMMARY_COUNT_LEVEL) : fitted;
     };
-    setWidths(measured);
-    const initial = fitWidth(box.clientWidth);
-    levelRef.current = initial;
-    setLevel(initial);
-    return observeElementResize(box, (entry) => {
+    const measureAll = () => {
+      measured = readWidths(probes, kinds.length);
+      setWidths(measured);
+      const initial = fitWidth(measured, box.clientWidth);
+      levelRef.current = initial;
+      setLevel(initial);
+    };
+    if (isPageHidden(doc)) pendingMeasure = true;
+    else measureAll();
+    const stopResize = observeElementResize(box, (entry) => {
+      if (isPageHidden(doc)) {
+        pendingResize = true;
+        return;
+      }
       const raw = entry?.contentRect?.width;
       const width = raw && raw > 0 ? raw : box.clientWidth;
+      if (!measured) {
+        pendingMeasure = false;
+        pendingResize = false;
+        const nextMeasured = readWidths(probes, kinds.length);
+        measured = nextMeasured;
+        const next = fitWidth(nextMeasured, width);
+        levelRef.current = next;
+        return () => {
+          flushSync(() => {
+            setWidths(nextMeasured);
+            setLevel(next);
+          });
+        };
+      }
       if (width <= 0) return;
-      const next = fitWidth(width);
+      const next = fitWidth(measured, width);
       if (next === levelRef.current) return;
       levelRef.current = next;
       return () => {
         flushSync(() => setLevel(next));
       };
     });
+    const stopVisibility = onPageVisibilityChange((hidden) => {
+      if (hidden) return;
+      if (pendingMeasure) {
+        pendingMeasure = false;
+        pendingResize = false;
+        measureAll();
+      } else if (pendingResize && measured) {
+        pendingResize = false;
+        const width = box.clientWidth;
+        if (width <= 0) return;
+        const next = fitWidth(measured, width);
+        if (next === levelRef.current) return;
+        levelRef.current = next;
+        setLevel(next);
+      }
+    }, doc);
+    return () => {
+      stopVisibility();
+      stopResize();
+    };
   }, [kinds, countOnly]);
   const step =
     widths && level !== undefined && widths.kinds.length === kinds.length
@@ -103,16 +151,30 @@ export function HeadSummary({
           form: (kinds[0]?.named !== undefined ? "named" : countOnly ? "count" : "long") as SummaryForm,
           shown: kinds.length,
         };
-  const drawn = kinds.slice(0, step.shown);
-  const folded = kinds.slice(step.shown);
-  const foldedCount = folded.reduce((total, kind) => total + kind.part.items.length, 0);
+  const drawn = step.shown >= kinds.length ? kinds : kinds.slice(0, step.shown);
+  const foldedLength = Math.max(0, kinds.length - step.shown);
+  let foldedCount = 0;
+  let foldedTitle = "";
+  let foldedAria = "";
+  if (foldedLength > 0) {
+    for (let i = step.shown; i < kinds.length; i += 1) {
+      const kind = kinds[i]!;
+      foldedCount += kind.part.items.length;
+      if (i > step.shown) {
+        foldedTitle += "\n";
+        foldedAria += ", ";
+      }
+      foldedTitle += kind.forms.long;
+      foldedAria += kind.forms.long;
+    }
+  }
   const words = step.form !== "count";
   return (
     <span
       className="acpmux-summary-text acpmux-running-tray__title acpmux-running-tray__kinds acpmux-running-tray__summary"
       data-summary={step.form}
       data-shown={step.shown}
-      data-folded={folded.length || undefined}
+      data-folded={foldedLength || undefined}
     >
       <span ref={line} className="acpmux-running-tray__summary-line">
         {drawn.map((kind, index) => (
@@ -125,12 +187,12 @@ export function HeadSummary({
             <SummaryKind t={t} kind={kind} form={step.form} mark={mark} nameOf={nameOf} />
           </span>
         ))}
-        {folded.length > 0 && (
+        {foldedLength > 0 && (
           <span
             className="acpmux-running-tray__summary-more"
             // tooltip-allow: the folded kinds draw nothing else; the hover names them.
-            title={folded.map((kind) => kind.forms.long).join("\n")}
-            aria-label={folded.map((kind) => kind.forms.long).join(", ")}
+            title={foldedTitle}
+            aria-label={foldedAria}
           >
             {`+${foldedCount}`}
           </span>
@@ -139,7 +201,7 @@ export function HeadSummary({
         <span ref={probe} className="acpmux-running-tray__summary-probe" aria-hidden="true">
           {kinds.map((kind) => (
             <span key={kind.part.key} data-probe-kind="">
-              {(["named", "long", "short", "count"] as const).map((form) =>
+              {SUMMARY_FORMS.map((form) =>
                 form === "named" && kind.named === undefined ? null : (
                   <span key={form} className="acpmux-running-tray__summary-kind" data-form={form}>
                     <span style={{ width: markSize, flex: "none" }} />
@@ -204,16 +266,19 @@ function SummaryKind({
 /// Each kind's width in each form, and the separator, gap and "+N" widths, from the probe.
 function readWidths(probe: HTMLElement, count: number): SummaryWidths {
   const width = (node: Element | null | undefined) => (node ? node.getBoundingClientRect().width : 0);
-  const rows = [...probe.querySelectorAll(":scope > [data-probe-kind]")];
-  const kinds: SummaryKindWidths[] = rows.slice(0, count).map((row) => {
+  const rows = probe.querySelectorAll(":scope > [data-probe-kind]");
+  const limit = Math.min(rows.length, count);
+  const kinds: SummaryKindWidths[] = [];
+  for (let i = 0; i < limit; i += 1) {
+    const row = rows[i]!;
     const named = row.querySelector(':scope > [data-form="named"]');
-    return {
+    kinds.push({
       ...(named ? { named: width(named) } : {}),
       long: width(row.querySelector(':scope > [data-form="long"]')),
       short: width(row.querySelector(':scope > [data-form="short"]')),
       count: width(row.querySelector(':scope > [data-form="count"]')),
-    };
-  });
+    });
+  }
   return {
     kinds,
     separator: width(probe.querySelector(':scope > [data-probe="sep"]')),

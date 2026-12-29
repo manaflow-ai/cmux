@@ -11,28 +11,43 @@ export type ImportedSession = {
 const MAX_TRANSCRIPT_BYTES = 64 * 1024;
 const MAX_MESSAGE_CHARS = 12_000;
 const MAX_MESSAGES = 120;
+const USER_QUERY_RE = /^<user_query>\s*([\s\S]*?)\s*<\/user_query>$/;
 
 /** Parse the user-visible conversation from Claude JSONL or Codex rollout JSONL. */
 export function parseImportedSession(text: string, sourceName = "transcript.jsonl"): ImportedSession {
   let source: ImportedSession["source"] = "unknown";
   let cwd: string | undefined;
   const messages: ImportedMessage[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    if (messages.length >= MAX_MESSAGES) break;
-    const record = parseJSON(line);
-    if (!record || typeof record !== "object") continue;
-    cwd ||= stringValue(record.cwd);
-    const payload = objectValue(record.payload);
-    cwd ||= stringValue(payload?.cwd);
-    const claude = claudeMessage(record);
-    const codex = codexMessage(record);
-    const message = claude ?? codex;
-    if (!message || !message.text.trim()) continue;
-    if (claude) source = "claude";
-    else if (codex) source = "codex";
-    messages.push({ role: message.role, text: message.text.slice(0, MAX_MESSAGE_CHARS) });
+  let normalized = "";
+  let pos = 0;
+  const len = text.length;
+  while (pos <= len && messages.length < MAX_MESSAGES) {
+    const nl = text.indexOf("\n", pos);
+    const rawEnd = nl < 0 ? len : nl;
+    const end = rawEnd > pos && text.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    if (end > pos) {
+      const line = pos === 0 && end === len ? text : text.slice(pos, end);
+      const record = parseJSON(line);
+      if (record) {
+        cwd ||= stringValue(record.cwd);
+        const payload = objectValue(record.payload);
+        cwd ||= stringValue(payload?.cwd);
+        const claude = claudeMessage(record);
+        const codex = claude ? undefined : codexMessage(record);
+        const message = claude ?? codex;
+        if (message && message.text.trim()) {
+          if (claude) source = "claude";
+          else if (codex) source = "codex";
+          const clipped =
+            message.text.length > MAX_MESSAGE_CHARS ? message.text.slice(0, MAX_MESSAGE_CHARS) : message.text;
+          messages.push({ role: message.role, text: clipped });
+          normalized = normalized ? `${normalized}\n${message.role}:${clipped}` : `${message.role}:${clipped}`;
+        }
+      }
+    }
+    if (nl < 0) break;
+    pos = nl + 1;
   }
-  const normalized = messages.map((message) => `${message.role}:${message.text}`).join("\n");
   return {
     source,
     cwd,
@@ -45,9 +60,13 @@ export function parseImportedSession(text: string, sourceName = "transcript.json
 export function importedPrompt(session: ImportedSession): string {
   const source =
     session.source === "unknown" ? "an outside harness" : session.source === "claude" ? "Claude Code" : "Codex";
-  const lines = session.messages
-    .map((message) => `${message.role === "user" ? "USER" : "ASSISTANT"}: ${message.text}`)
-    .join("\n\n");
+  let lines = "";
+  const msgs = session.messages;
+  for (let i = 0; i < msgs.length; i += 1) {
+    const message = msgs[i]!;
+    const entry = `${message.role === "user" ? "USER" : "ASSISTANT"}: ${message.text}`;
+    lines = i === 0 ? entry : `${lines}\n\n${entry}`;
+  }
   const cwd = session.cwd ? `\nWorking directory: ${session.cwd}` : "";
   return [
     `cmux imported this chat from ${source} (${session.sourceName}).`,
@@ -86,18 +105,24 @@ function codexMessage(record: Record<string, unknown>): ImportedMessage | undefi
 function contentText(value: unknown): string | undefined {
   if (typeof value === "string") return value.trim() || undefined;
   if (!Array.isArray(value)) return undefined;
-  const parts = value.flatMap((block) => {
-    if (typeof block === "string") return [block];
-    if (!block || typeof block !== "object") return [];
-    const entry = block as Record<string, unknown>;
-    return typeof entry.text === "string" ? [entry.text] : [];
-  });
-  const text = parts.join("").trim();
+  let combined = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const block = value[i];
+    if (typeof block === "string") {
+      combined += block;
+    } else if (block && typeof block === "object") {
+      const entry = block as Record<string, unknown>;
+      if (typeof entry.text === "string") combined += entry.text;
+    }
+  }
+  const text = combined.trim();
   return text || undefined;
 }
 
 function unwrapUserQuery(text: string): string {
-  const match = /^<user_query>\s*([\s\S]*?)\s*<\/user_query>$/.exec(text.trim());
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("<user_query>")) return text;
+  const match = USER_QUERY_RE.exec(trimmed);
   return match?.[1] || text;
 }
 
@@ -120,9 +145,11 @@ function stringValue(value: unknown): string | undefined {
 
 function fingerprint(value: string): string {
   let hash = 2166136261;
-  for (const char of value) {
-    hash ^= char.codePointAt(0) ?? 0;
+  for (let i = 0; i < value.length;) {
+    const cp = value.codePointAt(i) ?? 0;
+    hash ^= cp;
     hash = Math.imul(hash, 16777619);
+    i += cp > 0xffff ? 2 : 1;
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
 }

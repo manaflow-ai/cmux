@@ -683,6 +683,36 @@ test("No folder, then a remote machine with a folder: location and send name tha
 });
 
 // cmux#46019: Cmd-N's new workspace opens a new page; the machine picked on the last one is where it starts.
+test("a peer default from folder history preserves the matched folder on send", async () => {
+  const asks: unknown[][] = [];
+  await act(async () =>
+    root!.render(
+      <NewTabScreen
+        snapshot={noChat([], { peers: ["build-box"], peerKinds: { "build-box": "ssh" } })}
+        cwd="/Users/you/src/cmux"
+        startCwd="/Users/you/src/cmux"
+        projects={[{ cwd: "/Users/you/src/cmux", label: "cmux" }]}
+        machineName="This Mac"
+        environments
+        startMachine="build-box"
+        startMachineFolder="/Users/you/src/cmux"
+        onAsk={(...args) => asks.push(args)}
+        onOpen={() => {}}
+        onSearch={() => {}}
+        onShell={() => {}}
+        onJump={() => {}}
+        onOpenSession={() => {}}
+        onShowAll={() => {}}
+      />,
+    ),
+  );
+  await typePrompt("continue work");
+  await act(async () => container.querySelector<HTMLButtonElement>(".nt-send")!.click());
+  expect(asks.length).toBe(1);
+  expect(asks[0]?.[2]).toBe("/Users/you/src/cmux");
+  expect(asks[0]?.[6]).toEqual({ peer: "build-box" });
+});
+
 test("a page started on the last picked machine sends there, and a machine pick is kept for the next page", async () => {
   const asks: unknown[][] = [];
   const page = (startMachine?: string) => (

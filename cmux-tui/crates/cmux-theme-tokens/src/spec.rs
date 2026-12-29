@@ -51,6 +51,58 @@ enum Formula {
     Mix(Source, Source, Amount),
 }
 
+/// A resolved (non-recursive) formula evaluated directly without map lookups.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ResolvedFormula {
+    Alpha(Source, Amount),
+    Mix(Source, Source, Amount),
+}
+
+/// Known spec tokens read by `ThemeTokens::derive`, indexed directly in O(1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub(crate) enum SpecToken {
+    HoverFill = 0,
+    SelectionFill = 1,
+    SecondarySelectionFill = 2,
+    PressedFill = 3,
+    WindowBackground = 4,
+    SidebarBackground = 5,
+    ContentBackground = 6,
+    ChromeBackground = 7,
+    ElevatedBackground = 8,
+    StripBackground = 9,
+    SidebarStep = 10,
+    StripStep = 11,
+    BadgeFill = 12,
+    Separator = 13,
+    PaneBorder = 14,
+    FocusRing = 15,
+    GlassTint = 16,
+    Shadow = 17,
+}
+
+const SPEC_TOKEN_NAMES: [&str; 18] = [
+    "hoverFill",
+    "selectionFill",
+    "secondarySelectionFill",
+    "pressedFill",
+    "windowBackground",
+    "sidebarBackground",
+    "contentBackground",
+    "chromeBackground",
+    "elevatedBackground",
+    "stripBackground",
+    "sidebarStep",
+    "stripStep",
+    "badgeFill",
+    "separator",
+    "paneBorder",
+    "focusRing",
+    "glassTint",
+    "shadow",
+];
+
 /// What a formula is evaluated against.
 pub(crate) struct Inputs {
     pub bg: Rgb,
@@ -61,8 +113,9 @@ pub(crate) struct Inputs {
 
 /// The parsed theme section.
 pub(crate) struct Spec {
-    formulas: Vec<(String, Formula)>,
+    resolved: Vec<Option<ResolvedFormula>>,
     index: HashMap<String, usize>,
+    known: [Option<ResolvedFormula>; 18],
     pub minimum_text_contrast: f64,
     pub minimum_mark_contrast: f64,
 }
@@ -75,12 +128,56 @@ pub(crate) fn spec() -> &'static Spec {
     static SPEC: OnceLock<Spec> = OnceLock::new();
     SPEC.get_or_init(|| {
         Spec::parse(&DESIGN_TOKENS.inflate()).unwrap_or(Spec {
-            formulas: Vec::new(),
+            resolved: Vec::new(),
             index: HashMap::new(),
+            known: [None; 18],
             minimum_text_contrast: crate::MINIMUM_TEXT_CONTRAST,
             minimum_mark_contrast: crate::MINIMUM_MARK_CONTRAST,
         })
     })
+}
+
+fn resolve_formula(
+    formulas: &[(String, Formula)],
+    index: &HashMap<String, usize>,
+    token: &str,
+    depth: usize,
+) -> Option<ResolvedFormula> {
+    let formula = index.get(token).and_then(|&i| formulas.get(i)).map(|(_, f)| f)?;
+    match formula {
+        Formula::Same(_) if depth >= 8 => None,
+        Formula::Same(other) => resolve_formula(formulas, index, other, depth.saturating_add(1)),
+        Formula::Alpha(s, a) => Some(ResolvedFormula::Alpha(*s, *a)),
+        Formula::Mix(from, to, a) => Some(ResolvedFormula::Mix(*from, *to, *a)),
+    }
+}
+
+#[inline]
+fn eval_resolved(formula: Option<ResolvedFormula>, inputs: &Inputs) -> Rgb {
+    let Some(formula) = formula else {
+        return Rgb::default();
+    };
+    let source = |s: Source| match s {
+        Source::Bg => inputs.bg,
+        Source::Fg => inputs.fg,
+        Source::Black => Rgb::BLACK,
+        Source::White => Rgb::WHITE,
+    };
+    let amount = |a: Amount| match a {
+        Amount::Fixed(v) => v,
+        Amount::Pick { dark, light } => {
+            if inputs.is_dark {
+                dark
+            } else {
+                light
+            }
+        }
+        Amount::Opacity => inputs.opacity,
+    };
+    match formula {
+        ResolvedFormula::Alpha(s, a) => source(s).with_alpha(amount(a)),
+        ResolvedFormula::Mix(from, to, a) => source(from).mixed(source(to), amount(a)),
+    }
 }
 
 impl Spec {
@@ -98,7 +195,7 @@ impl Spec {
         let Some(json::Value::Object(entries)) = theme.get("formulas") else {
             return Err("no theme.formulas object".into());
         };
-        let mut formulas = Vec::new();
+        let mut formulas = Vec::with_capacity(entries.len());
         for (token, entry) in entries {
             let value = entry
                 .get("value")
@@ -113,50 +210,34 @@ impl Spec {
         for (i, (name, _)) in formulas.iter().enumerate() {
             index.entry(name.clone()).or_insert(i);
         }
+        let resolved: Vec<Option<ResolvedFormula>> =
+            formulas.iter().map(|(name, _)| resolve_formula(&formulas, &index, name, 0)).collect();
+        let mut known = [None; 18];
+        for (slot, name) in known.iter_mut().zip(SPEC_TOKEN_NAMES) {
+            *slot = index.get(name).and_then(|&i| resolved.get(i).copied().flatten());
+        }
         Ok(Spec {
-            formulas,
+            resolved,
             index,
+            known,
             minimum_text_contrast: constant("minimumTextContrast")?,
             minimum_mark_contrast: constant("minimumMarkContrast")?,
         })
     }
 
-    /// `theme.formulas.<token>` for `inputs`; clear when the spec has no
-    /// such formula in a form this crate reads (the oracle test catches it).
-    pub(crate) fn color(&self, token: &str, inputs: &Inputs) -> Rgb {
-        self.eval(token, inputs, 0)
+    /// O(1) direct lookup for known chrome tokens without hashing.
+    #[inline]
+    pub(crate) fn token(&self, token: SpecToken, inputs: &Inputs) -> Rgb {
+        let formula = self.known.get(token as usize).copied().flatten();
+        eval_resolved(formula, inputs)
     }
 
-    fn eval(&self, token: &str, inputs: &Inputs, depth: usize) -> Rgb {
-        let Some(formula) =
-            self.index.get(token).and_then(|&i| self.formulas.get(i)).map(|(_, f)| f)
-        else {
-            return Rgb::default();
-        };
-        let source = |s: Source| match s {
-            Source::Bg => inputs.bg,
-            Source::Fg => inputs.fg,
-            Source::Black => Rgb::BLACK,
-            Source::White => Rgb::WHITE,
-        };
-        let amount = |a: Amount| match a {
-            Amount::Fixed(v) => v,
-            Amount::Pick { dark, light } => {
-                if inputs.is_dark {
-                    dark
-                } else {
-                    light
-                }
-            }
-            Amount::Opacity => inputs.opacity,
-        };
-        match formula {
-            // A reference loop gives clear (the oracle test catches it).
-            Formula::Same(_) if depth >= 8 => Rgb::default(),
-            Formula::Same(other) => self.eval(other, inputs, depth + 1),
-            Formula::Alpha(s, a) => source(*s).with_alpha(amount(*a)),
-            Formula::Mix(from, to, a) => source(*from).mixed(source(*to), amount(*a)),
-        }
+    /// `theme.formulas.<token>` for `inputs`; clear when the spec has no
+    /// such formula in a form this crate reads (the oracle test catches it).
+    #[allow(dead_code)]
+    pub(crate) fn color(&self, token: &str, inputs: &Inputs) -> Rgb {
+        let formula = self.index.get(token).and_then(|&i| self.resolved.get(i).copied().flatten());
+        eval_resolved(formula, inputs)
     }
 }
 
@@ -169,12 +250,18 @@ fn parse_formula(value: &str) -> Option<Formula> {
         return (!name.is_empty()).then_some(Formula::Same(name));
     }
     let (op, rest) = value.split_once('(')?;
-    let args = &rest[..rest.find(')')?];
-    let args: Vec<&str> = args.split(',').map(str::trim).collect();
-    match (op, args.as_slice()) {
-        ("alpha", [src, amount]) => Some(Formula::Alpha(parse_source(src)?, parse_amount(amount)?)),
-        ("mix", [from, to, amount]) => {
-            Some(Formula::Mix(parse_source(from)?, parse_source(to)?, parse_amount(amount)?))
+    let (args_str, _) = rest.split_once(')')?;
+    let mut parts = args_str.split(',').map(str::trim);
+    let a0 = parts.next()?;
+    let a1 = parts.next()?;
+    let a2 = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    match (op, a2) {
+        ("alpha", None) => Some(Formula::Alpha(parse_source(a0)?, parse_amount(a1)?)),
+        ("mix", Some(amount)) => {
+            Some(Formula::Mix(parse_source(a0)?, parse_source(a1)?, parse_amount(amount)?))
         }
         _ => None,
     }
@@ -207,6 +294,8 @@ fn parse_amount(s: &str) -> Option<Amount> {
 /// A small JSON reader (the crate has no dependencies). Strict enough for
 /// the spec file; numbers are `f64`.
 pub(crate) mod json {
+    use crate::rgb::hex_nibble;
+
     // Bool and Array payloads are read only by the token oracle test.
     #[allow(dead_code)]
     #[derive(Clone, Debug, PartialEq)]
@@ -267,15 +356,28 @@ pub(crate) mod json {
             format!("{what} at byte {}", self.i)
         }
 
+        #[inline]
         fn ws(&mut self) {
-            while self.s.get(self.i).is_some_and(u8::is_ascii_whitespace) {
-                self.i += 1;
+            if let Some(rest) = self.s.get(self.i..) {
+                let adv = rest.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(rest.len());
+                self.i = self.i.saturating_add(adv);
             }
         }
 
-        fn eat(&mut self, lit: &str) -> bool {
-            if self.s[self.i..].starts_with(lit.as_bytes()) {
-                self.i += lit.len();
+        #[inline]
+        fn eat_byte(&mut self, b: u8) -> bool {
+            if self.s.get(self.i) == Some(&b) {
+                self.i = self.i.saturating_add(1);
+                true
+            } else {
+                false
+            }
+        }
+
+        #[inline]
+        fn eat(&mut self, lit: &[u8]) -> bool {
+            if self.s.get(self.i..).is_some_and(|rest| rest.starts_with(lit)) {
+                self.i = self.i.saturating_add(lit.len());
                 true
             } else {
                 false
@@ -289,19 +391,19 @@ pub(crate) mod json {
                 Some(b'{') => self.object(),
                 Some(b'[') => self.array(),
                 Some(b'"') => self.string().map(Value::String),
-                Some(b't') if self.eat("true") => Ok(Value::Bool(true)),
-                Some(b'f') if self.eat("false") => Ok(Value::Bool(false)),
-                Some(b'n') if self.eat("null") => Ok(Value::Null),
+                Some(b't') if self.eat(b"true") => Ok(Value::Bool(true)),
+                Some(b'f') if self.eat(b"false") => Ok(Value::Bool(false)),
+                Some(b'n') if self.eat(b"null") => Ok(Value::Null),
                 Some(b'-' | b'0'..=b'9') => self.number(),
                 _ => Err(self.err("unexpected character")),
             }
         }
 
         fn object(&mut self) -> Result<Value, String> {
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
             let mut entries = Vec::new();
             self.ws();
-            if self.eat("}") {
+            if self.eat_byte(b'}') {
                 return Ok(Value::Object(entries));
             }
             loop {
@@ -311,15 +413,15 @@ pub(crate) mod json {
                 }
                 let key = self.string()?;
                 self.ws();
-                if !self.eat(":") {
+                if !self.eat_byte(b':') {
                     return Err(self.err("expected ':'"));
                 }
                 entries.push((key, self.value()?));
                 self.ws();
-                if self.eat(",") {
+                if self.eat_byte(b',') {
                     continue;
                 }
-                if self.eat("}") {
+                if self.eat_byte(b'}') {
                     return Ok(Value::Object(entries));
                 }
                 return Err(self.err("expected ',' or '}'"));
@@ -327,19 +429,19 @@ pub(crate) mod json {
         }
 
         fn array(&mut self) -> Result<Value, String> {
-            self.i += 1;
+            self.i = self.i.saturating_add(1);
             let mut items = Vec::new();
             self.ws();
-            if self.eat("]") {
+            if self.eat_byte(b']') {
                 return Ok(Value::Array(items));
             }
             loop {
                 items.push(self.value()?);
                 self.ws();
-                if self.eat(",") {
+                if self.eat_byte(b',') {
                     continue;
                 }
-                if self.eat("]") {
+                if self.eat_byte(b']') {
                     return Ok(Value::Array(items));
                 }
                 return Err(self.err("expected ',' or ']'"));
@@ -347,29 +449,38 @@ pub(crate) mod json {
         }
 
         fn string(&mut self) -> Result<String, String> {
-            self.i += 1;
-            let mut out = String::new();
-            loop {
-                let start = self.i;
-                while let Some(&b) = self.s.get(self.i) {
-                    if b == b'"' || b == b'\\' {
-                        break;
-                    }
-                    self.i += 1;
+            self.i = self.i.saturating_add(1);
+            // Fast path: most JSON strings have no escape sequences.
+            let first_start = self.i;
+            let rest = self.s.get(first_start..).unwrap_or_default();
+            let rel = rest.iter().position(|&b| b == b'"' || b == b'\\');
+            let cursor = match rel {
+                Some(offset) if rest.get(offset) == Some(&b'"') => {
+                    let end = first_start.saturating_add(offset);
+                    let slice =
+                        self.s.get(first_start..end).ok_or_else(|| self.err("bad UTF-8"))?;
+                    let text = std::str::from_utf8(slice).map_err(|_| self.err("bad UTF-8"))?;
+                    self.i = end.saturating_add(1);
+                    return Ok(text.to_owned());
                 }
-                out.push_str(
-                    std::str::from_utf8(&self.s[start..self.i])
-                        .map_err(|_| self.err("bad UTF-8"))?,
-                );
+                Some(offset) => first_start.saturating_add(offset),
+                None => first_start.saturating_add(rest.len()),
+            };
+            let prefix = self.s.get(first_start..cursor).ok_or_else(|| self.err("bad UTF-8"))?;
+            let prefix_str = std::str::from_utf8(prefix).map_err(|_| self.err("bad UTF-8"))?;
+            let mut out = String::with_capacity(prefix_str.len().saturating_add(16));
+            out.push_str(prefix_str);
+            self.i = cursor;
+            loop {
                 match self.s.get(self.i) {
                     Some(b'"') => {
-                        self.i += 1;
+                        self.i = self.i.saturating_add(1);
                         return Ok(out);
                     }
                     Some(b'\\') => {
-                        self.i += 1;
+                        self.i = self.i.saturating_add(1);
                         let c = *self.s.get(self.i).ok_or_else(|| self.err("bad escape"))?;
-                        self.i += 1;
+                        self.i = self.i.saturating_add(1);
                         match c {
                             b'"' => out.push('"'),
                             b'\\' => out.push('\\'),
@@ -381,8 +492,11 @@ pub(crate) mod json {
                             b't' => out.push('\t'),
                             b'u' => {
                                 let unit = self.hex4()?;
-                                let code = if (0xD800..0xDC00).contains(&unit) && self.eat("\\u") {
-                                    0x10000 + ((unit - 0xD800) << 10) + (self.hex4()? - 0xDC00)
+                                let code = if (0xD800..0xDC00).contains(&unit) && self.eat(b"\\u") {
+                                    let low = self.hex4()?;
+                                    0x10000u32
+                                        .saturating_add(unit.saturating_sub(0xD800) << 10)
+                                        .saturating_add(low.saturating_sub(0xDC00))
                                 } else {
                                     unit
                                 };
@@ -393,17 +507,30 @@ pub(crate) mod json {
                     }
                     _ => return Err(self.err("unterminated string")),
                 }
+                let start = self.i;
+                while let Some(&b) = self.s.get(self.i) {
+                    if b == b'"' || b == b'\\' {
+                        break;
+                    }
+                    self.i = self.i.saturating_add(1);
+                }
+                let chunk = self.s.get(start..self.i).ok_or_else(|| self.err("bad UTF-8"))?;
+                out.push_str(std::str::from_utf8(chunk).map_err(|_| self.err("bad UTF-8"))?);
             }
         }
 
         fn hex4(&mut self) -> Result<u32, String> {
-            let digits = self.s.get(self.i..self.i + 4).ok_or_else(|| self.err("bad \\u"))?;
-            let v = std::str::from_utf8(digits)
-                .ok()
-                .and_then(|d| u32::from_str_radix(d, 16).ok())
-                .ok_or_else(|| self.err("bad \\u"))?;
-            self.i += 4;
-            Ok(v)
+            let end = self.i.saturating_add(4);
+            let digits = self.s.get(self.i..end).ok_or_else(|| self.err("bad \\u"))?;
+            let [b0, b1, b2, b3] = *digits else {
+                return Err(self.err("bad \\u"));
+            };
+            let n0 = hex_nibble(b0).ok_or_else(|| self.err("bad \\u"))?;
+            let n1 = hex_nibble(b1).ok_or_else(|| self.err("bad \\u"))?;
+            let n2 = hex_nibble(b2).ok_or_else(|| self.err("bad \\u"))?;
+            let n3 = hex_nibble(b3).ok_or_else(|| self.err("bad \\u"))?;
+            self.i = end;
+            Ok((u32::from(n0) << 12) | (u32::from(n1) << 8) | (u32::from(n2) << 4) | u32::from(n3))
         }
 
         fn number(&mut self) -> Result<Value, String> {
@@ -413,9 +540,10 @@ pub(crate) mod json {
                 .get(self.i)
                 .is_some_and(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'))
             {
-                self.i += 1;
+                self.i = self.i.saturating_add(1);
             }
-            std::str::from_utf8(&self.s[start..self.i])
+            let slice = self.s.get(start..self.i).ok_or_else(|| self.err("bad number"))?;
+            std::str::from_utf8(slice)
                 .ok()
                 .and_then(|n| n.parse().ok())
                 .map(Value::Number)

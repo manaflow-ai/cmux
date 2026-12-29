@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-deltas",
+  "step": "Skip when a newer build is already on the feed",
+  "plumbing": true,
+  "note": "1-second live appcast check (scripts/nightly/deltas-feed-superseded.py, scripts/cmux-next/tests/nightly-deltas-feed-superseded.test.py) that skips the ~7.5-min variant download, BinaryDelta prebuild, and artifact upload when the feed already serves a newer build; fails open"
+}

@@ -110,6 +110,8 @@ public final class ReadGrantAskView: CmuxDialogHostView {
             if id == "allow" { (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
         }
         card.buttonView("allow")?.setAccessibilityIdentifier("cmux.readGrantAsk.allow")
+        // An Accessibility press never activates Allow (CmuxDialogButtonView refuses it, #77010): the card still says why.
+        card.buttonView("allow")?.onRefusedPress = { [weak self] in (self?.window as? ReadGrantAskPanel)?.allowActionPressed() }
         card.buttonView("deny")?.setAccessibilityIdentifier("cmux.readGrantAsk.deny")
         card.setButtonsEnabled(model.writing != true)
     }

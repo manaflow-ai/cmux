@@ -1,6 +1,7 @@
 // Full run details above the reply. Virtualized rows can mount outside the viewport: only read
 // their bounded, paginated steps when actually visible. Run events update just this entry.
 import { hasIntersectionObserver, observeElementIntersection } from "../../ui/sharedIntersectionObserver";
+import { isPageHidden, onPageVisibilityChange } from "../../ui/visibleInterval";
 import { memo, useEffect, useRef, useState } from "react";
 import type { ChatDetail } from "../../agent-session/acpmux/chatDetail";
 import type { Strings } from "../shared/i18n";
@@ -27,12 +28,24 @@ export const RunTranscript = memo(function RunTranscript({
   useEffect(() => {
     const target = element.current;
     if (!target) return;
+    const doc = target.ownerDocument;
+    let inView = false;
+    const sync = () => setVisible(inView && !isPageHidden(doc));
+    const stopVisibility = onPageVisibilityChange(sync, doc);
     // Older web engines still show the run; the timeline bounds mounted rows.
     if (!hasIntersectionObserver(target)) {
-      setVisible(true);
-      return;
+      inView = true;
+      sync();
+      return stopVisibility;
     }
-    return observeElementIntersection(target, (entry) => setVisible(entry.isIntersecting));
+    const stopIntersection = observeElementIntersection(target, (record) => {
+      inView = record.isIntersecting;
+      sync();
+    });
+    return () => {
+      stopVisibility();
+      stopIntersection();
+    };
   }, []);
   useEffect(() => {
     if (visible && !entry.complete) onLoad(entry.run);

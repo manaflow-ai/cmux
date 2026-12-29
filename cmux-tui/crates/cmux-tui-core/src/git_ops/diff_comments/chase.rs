@@ -45,8 +45,7 @@ pub(super) const MAX_CHASES: u64 = 3;
 const MIN_BOUND_MS: u64 = 250;
 
 /// The daemon's chase fields of a comment, kept through a page save.
-pub(super) const FIELDS: [&str; 7] =
-    ["sentTo", "sentAtMs", "agentRepliesAtSend", "chases", "chasedAtMs", "stalled", "sentBy"];
+pub(super) use cmux_tui_runtime::diff_comments_model::chase::FIELDS;
 
 /// The first chase's wait.
 pub(super) fn bound_ms() -> u64 {

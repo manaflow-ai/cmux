@@ -49,11 +49,14 @@ impl DefaultSlot {
     /// (`from_current`) or not: one that does not drops the current anchor, except under
     /// `afterCurrent`, which always places after it. Only `current` goes: its machine and gaps stay.
     pub fn anchored(&self, from_current: bool) -> DefaultSlot {
-        let mut rule = self.clone();
-        if !from_current && rule.placement != NewWorkspacePlacement::AfterCurrent {
-            rule.current = None;
+        let keep_current = from_current || self.placement == NewWorkspacePlacement::AfterCurrent;
+        DefaultSlot {
+            placement: self.placement,
+            current: if keep_current { self.current.clone() } else { None },
+            current_machine: self.current_machine.clone(),
+            named: self.named,
+            current_gaps: self.current_gaps.clone(),
         }
-        rule
     }
 }
 
@@ -91,8 +94,14 @@ pub struct SpawnPlacement {
 /// placed by the setting gets a rule. A create with a slot of its own shows its row there (no
 /// default row) and keeps the rule only as the fallback for a slot whose anchor closed.
 pub fn spawn_placement(setting: &DefaultSlot, placing: SpawnPlacing) -> SpawnPlacement {
+    if placing.has_slot && !placing.places_by_setting {
+        return SpawnPlacement { row: None, rule: None };
+    }
     let anchored = setting.anchored(placing.places_from_current && placing.places_by_setting);
-    let row = if placing.has_slot { None } else { Some(anchored.clone()) };
-    let rule = if placing.places_by_setting { Some(anchored) } else { None };
-    SpawnPlacement { row, rule }
+    match (!placing.has_slot, placing.places_by_setting) {
+        (true, true) => SpawnPlacement { row: Some(anchored.clone()), rule: Some(anchored) },
+        (true, false) => SpawnPlacement { row: Some(anchored), rule: None },
+        (false, true) => SpawnPlacement { row: None, rule: Some(anchored) },
+        (false, false) => SpawnPlacement { row: None, rule: None },
+    }
 }

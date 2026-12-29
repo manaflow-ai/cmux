@@ -61,6 +61,7 @@ load affects them alike. Prints the load average and, per tag and mode, one
 row per mark: median and max ms since process start, and the median gap from
 the previous row. Kills only processes started from the tag's DerivedData.
 """
+from __future__ import annotations
 import argparse
 import glob
 import json

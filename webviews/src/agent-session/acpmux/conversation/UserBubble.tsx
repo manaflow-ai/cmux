@@ -180,7 +180,7 @@ export function UserBubble({
         const part = orderedParts[i]!;
         if (part.kind === "image") {
           inlineCount += 1;
-          inlineImageIds ??= new Set();
+          if (!inlineImageIds) inlineImageIds = new Set();
           inlineImageIds.add(part.id);
         }
       }

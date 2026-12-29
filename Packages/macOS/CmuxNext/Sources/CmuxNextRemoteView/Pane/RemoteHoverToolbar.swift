@@ -34,9 +34,17 @@ final class RemoteHoverToolbar: NSView {
     private let badge = RemotePathBadgeView()
     private let toggle = RemoteModeToggle()
     /// Take over (watching) / Hand back (in control): `RemoteModeControl.takeOver` only.
-    private let takeOverButton = RemoteChromeButton(title: RemoteViewStrings.takeOver, symbol: RemoteHoverToolbar.takeOverSymbol)
+    let takeOverButton = RemoteChromeButton(title: RemoteViewStrings.takeOver, symbol: RemoteHoverToolbar.takeOverSymbol)
     /// The mode the take-over button asks for when pressed.
     private var takeOverTarget = RemoteControlMode.control
+    private struct TakeOverState: Equatable {
+        let holding: Bool
+        let title: String
+        let help: String
+    }
+    private var lastTakeOverState: TakeOverState?
+    private static let takeOverIcon = NSImage.icon(symbol: takeOverSymbol, size: .iconRowSize(forLabelPointSize: 11))
+    private static let handBackIcon = NSImage.icon(symbol: handBackSymbol, size: .iconRowSize(forLabelPointSize: 11))
     private let displayButton = RemoteChromeButton(title: RemoteViewStrings.display(1), symbol: "chevron.down")
     private let qualityButton = RemoteChromeButton(title: RemoteViewStrings.quality(.auto), symbol: "dial.medium")
     private let stopButton = RemoteChromeButton(title: RemoteViewStrings.stop, symbol: "stop.fill")
@@ -170,16 +178,21 @@ final class RemoteHoverToolbar: NSView {
     /// Hand back through the restart into control too.
     private func updateTakeOver(state: RemotePaneState, colors: RemotePaneColors) {
         let holding = state.requestedMode == .control
-        takeOverTarget = holding ? .view : .control
-        takeOverButton.title = holding ? RemoteViewStrings.handBack : RemoteViewStrings.takeOver
-        takeOverButton.image = NSImage.icon(symbol: holding ? Self.handBackSymbol : Self.takeOverSymbol,
-                                            size: .iconRowSize(forLabelPointSize: 11))
+        let title = holding ? RemoteViewStrings.handBack : RemoteViewStrings.takeOver
+        let help = holding ? RemoteViewStrings.handBackHelp : RemoteViewStrings.takeOverHelp
+        let nextState = TakeOverState(holding: holding, title: title, help: help)
+        if lastTakeOverState != nextState {
+            lastTakeOverState = nextState
+            takeOverTarget = holding ? .view : .control
+            takeOverButton.title = title
+            let nextIcon = holding ? Self.handBackIcon : Self.takeOverIcon
+            if takeOverButton.image !== nextIcon { takeOverButton.image = nextIcon }
+            takeOverButton.setAccessibilityLabel(title)
+            takeOverButton.setAccessibilityHelp(help)
+            takeOverButton.themedToolTip = help
+        }
         takeOverButton.apply(text: holding ? colors.textPrimary : colors.textSecondary, hover: colors.hoverFill,
                              fill: holding ? colors.selectionFill : .clear)
-        let help = holding ? RemoteViewStrings.handBackHelp : RemoteViewStrings.takeOverHelp
-        takeOverButton.setAccessibilityLabel(takeOverButton.title)
-        takeOverButton.setAccessibilityHelp(help)
-        takeOverButton.themedToolTip = help
     }
 
     /// Whether the pane shows the toolbar. A faded toolbar stays in the view tree, so Accessibility

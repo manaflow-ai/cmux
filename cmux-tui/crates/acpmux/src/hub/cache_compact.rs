@@ -484,13 +484,8 @@ impl Hub {
         // the cache's expiry, and every check runs again; a turn that starts meanwhile shows in
         // them or moves the last turn (this deadline then ends: that turn's usage arms its own
         // timer), and `after_turn` refuses this one if it starts later still.
-        let last_turn = || {
-            let last = session
-                .read_meta(|m| m.last_turn.clone())
-                .as_ref()
-                .and_then(|t| t.get("turnId").cloned());
-            last.and_then(|t| t.as_str().map(str::to_owned))
-        };
+        let last_turn =
+            || session.read_meta(|m| m.last_turn.as_ref().and_then(|t| t.get_str("turnId")));
         let Some(at_deadline) = last_turn() else { return };
         let (last, threshold) = loop {
             let Some(last) = last_turn().filter(|last| *last == at_deadline) else { return };
