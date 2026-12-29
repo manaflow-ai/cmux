@@ -37,7 +37,7 @@ rust-vec-remove-zero	cmux-tui/crates/cmux-tasks/src/engine.rs	Ok(outcomes.remove
 rust-vec-remove-zero	cmux-tui/crates/cmux-tui-util/src/debug_spans.rs	owed.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/app/window_docks.rs	self.recent_stage.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/bin/cmux-tui-host.rs	args.remove(0);
-rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/link/sync_cli/history.rs	let old = all.remove(0);
+rust-vec-remove-zero	cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/history.rs	let old = all.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/main.rs	raw_args.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-tui/src/main.rs	raw_args.remove(0);
 rust-vec-remove-zero	cmux-tui/crates/cmux-wg/src/ultra.rs	self.trusted.remove(0);

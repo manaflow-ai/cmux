@@ -1,7 +1,7 @@
 //! Pure layout math shared by frontends: a screen's split tree plus a
 //! rectangle produce pane rects that tile the area exactly.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 
 use crate::{Node, PaneId, SplitDir, SplitId, ViewportColumn};
 
@@ -19,7 +19,10 @@ pub struct Rect {
 
 impl Rect {
     pub fn contains(&self, x: u16, y: u16) -> bool {
-        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+        x >= self.x
+            && x < self.x.saturating_add(self.width)
+            && y >= self.y
+            && y < self.y.saturating_add(self.height)
     }
 }
 
@@ -294,14 +297,20 @@ impl Direction {
                 if cand_max > cur_min {
                     return None;
                 }
-                (overlap_len(cur.y, cur.height, cand.y, cand.height), cur_min - cand_max)
+                (
+                    overlap_len(cur.y, cur.height, cand.y, cand.height),
+                    cur_min.saturating_sub(cand_max),
+                )
             }
             Direction::Right => {
                 let cur_max = cur.x.saturating_add(cur.width);
                 if cand.x < cur_max {
                     return None;
                 }
-                (overlap_len(cur.y, cur.height, cand.y, cand.height), cand.x - cur_max)
+                (
+                    overlap_len(cur.y, cur.height, cand.y, cand.height),
+                    cand.x.saturating_sub(cur_max),
+                )
             }
             Direction::Up => {
                 let cur_min = cur.y;
@@ -309,14 +318,17 @@ impl Direction {
                 if cand_max > cur_min {
                     return None;
                 }
-                (overlap_len(cur.x, cur.width, cand.x, cand.width), cur_min - cand_max)
+                (
+                    overlap_len(cur.x, cur.width, cand.x, cand.width),
+                    cur_min.saturating_sub(cand_max),
+                )
             }
             Direction::Down => {
                 let cur_max = cur.y.saturating_add(cur.height);
                 if cand.y < cur_max {
                     return None;
                 }
-                (overlap_len(cur.x, cur.width, cand.x, cand.width), cand.y - cur_max)
+                (overlap_len(cur.x, cur.width, cand.x, cand.width), cand.y.saturating_sub(cur_max))
             }
         };
         (overlap > 0).then_some(NeighborScore { overlap, distance })
@@ -340,7 +352,7 @@ impl Direction {
                         u64::from(candidate.y),
                         u64::from(candidate.height),
                     ),
-                    current.x - candidate_max,
+                    current.x.saturating_sub(candidate_max),
                 )
             }
             Direction::Right => {
@@ -355,7 +367,7 @@ impl Direction {
                         u64::from(candidate.y),
                         u64::from(candidate.height),
                     ),
-                    candidate.x - current_max,
+                    candidate.x.saturating_sub(current_max),
                 )
             }
             Direction::Up => {
@@ -367,7 +379,7 @@ impl Direction {
                 }
                 (
                     overlap_len_u64(current.x, current.width, candidate.x, candidate.width),
-                    current_min - candidate_max,
+                    current_min.saturating_sub(candidate_max),
                 )
             }
             Direction::Down => {
@@ -378,7 +390,7 @@ impl Direction {
                 }
                 (
                     overlap_len_u64(current.x, current.width, candidate.x, candidate.width),
-                    candidate_min - current_max,
+                    candidate_min.saturating_sub(current_max),
                 )
             }
         };
@@ -487,7 +499,7 @@ pub fn layout_screen_with_viewport(
 
 fn viewport_column_cells(viewport_width: u16, width: f32) -> u16 {
     let width = width.clamp(MIN_VIEWPORT_PANE_WIDTH, MAX_VIEWPORT_PANE_WIDTH);
-    ((f32::from(viewport_width) * width).round() as u16).clamp(1, viewport_width.max(1))
+    split_edge::round_f32_to_u16(f32::from(viewport_width) * width).clamp(1, viewport_width.max(1))
 }
 
 /// Reproduce Zellij's default auto-layout sequence for panes in creation
@@ -495,10 +507,10 @@ fn viewport_column_cells(viewport_width: u16, width: f32) -> u16 {
 /// Above twelve panes, Zellij advances to `stacked`: the first pane stays
 /// full-height on the left while the remaining panes stack on the right.
 pub fn zellij_default_pane_layout(panes: &[PaneId]) -> Option<Node> {
-    let mut next_split_id = 1;
+    let mut next_split_id: SplitId = 1;
     zellij_default_pane_layout_with_ids(panes, &mut || {
         let id = next_split_id;
-        next_split_id += 1;
+        next_split_id = next_split_id.saturating_add(1);
         id
     })
 }
@@ -510,65 +522,96 @@ pub fn zellij_default_pane_layout_with_ids(
     match panes {
         [] => None,
         [pane] => Some(Node::Leaf(*pane)),
-        panes if panes.len() > 12 => Some(zellij_stacked_layout(panes, next_split_id)),
+        [first, rest @ ..] if panes.len() > 12 => {
+            Some(zellij_stacked_layout(*first, rest, next_split_id))
+        }
         _ => {
             let first_column_len = if panes.len() <= 5 {
                 1
             } else {
-                let remainder = panes.len() % 4;
+                let remainder = panes.len() & 3;
                 if remainder == 0 { 4 } else { remainder }
             };
-            let mut columns = Vec::new();
-            columns.push(equal_split(&panes[..first_column_len], SplitDir::Down, next_split_id));
-            for column in panes[first_column_len..].chunks(4) {
-                columns.push(equal_split(column, SplitDir::Down, next_split_id));
+            let (first_slice, rest) = panes.split_at_checked(first_column_len)?;
+            // At most 3 columns (12 panes / 4 = 3): build directly on stack without Vec/VecDeque.
+            let mut cols: [Option<Node>; 3] = [None, None, None];
+            let mut count = 0usize;
+            if let Some(node) = equal_split_slice(first_slice, SplitDir::Down, next_split_id)
+                && let Some(slot) = cols.get_mut(count)
+            {
+                *slot = Some(node);
+                count = count.saturating_add(1);
             }
-            Some(equal_nodes(columns.into(), SplitDir::Right, next_split_id))
+            for column in rest.chunks(4) {
+                if let Some(node) = equal_split_slice(column, SplitDir::Down, next_split_id)
+                    && let Some(slot) = cols.get_mut(count)
+                {
+                    *slot = Some(node);
+                    count = count.saturating_add(1);
+                }
+            }
+            equal_nodes_slice(cols.get_mut(..count)?, SplitDir::Right, next_split_id)
         }
     }
 }
 
-fn zellij_stacked_layout(panes: &[PaneId], next_split_id: &mut impl FnMut() -> SplitId) -> Node {
-    debug_assert!(panes.len() > 1);
+fn zellij_stacked_layout(
+    first: PaneId,
+    rest: &[PaneId],
+    next_split_id: &mut impl FnMut() -> SplitId,
+) -> Node {
+    let b = Node::stack(rest.to_vec()).unwrap_or(Node::Leaf(first));
     Node::Split {
         id: next_split_id(),
         dir: SplitDir::Right,
         ratio: 0.5,
-        a: Box::new(Node::Leaf(panes[0])),
-        b: Box::new(
-            Node::stack(panes[1..].to_vec()).expect("stacked layout requires at least one pane"),
-        ),
+        a: Box::new(Node::Leaf(first)),
+        b: Box::new(b),
         divider_hidden: false,
     }
 }
 
-fn equal_split(
+fn equal_split_slice(
     panes: &[PaneId],
     dir: SplitDir,
     next_split_id: &mut impl FnMut() -> SplitId,
-) -> Node {
-    equal_nodes(panes.iter().copied().map(Node::Leaf).collect(), dir, next_split_id)
+) -> Option<Node> {
+    let (&first, rest) = panes.split_first()?;
+    if rest.is_empty() {
+        return Some(Node::Leaf(first));
+    }
+    let ratio = 1.0 / (panes.len() as f32);
+    let b = equal_split_slice(rest, dir, next_split_id)?;
+    Some(Node::Split {
+        id: next_split_id(),
+        dir,
+        ratio,
+        a: Box::new(Node::Leaf(first)),
+        b: Box::new(b),
+        divider_hidden: false,
+    })
 }
 
-fn equal_nodes(
-    mut nodes: VecDeque<Node>,
+fn equal_nodes_slice(
+    nodes: &mut [Option<Node>],
     dir: SplitDir,
     next_split_id: &mut impl FnMut() -> SplitId,
-) -> Node {
-    debug_assert!(!nodes.is_empty());
-    if nodes.len() == 1 {
-        return nodes.pop_front().expect("equal_nodes has one node");
+) -> Option<Node> {
+    let (first_slot, rest) = nodes.split_first_mut()?;
+    let first = first_slot.take()?;
+    if rest.is_empty() {
+        return Some(first);
     }
-    let first = nodes.pop_front().expect("equal_nodes has at least two nodes");
-    let ratio = 1.0 / (nodes.len() + 1) as f32;
-    Node::Split {
+    let ratio = 1.0 / (rest.len().saturating_add(1) as f32);
+    let b = equal_nodes_slice(rest, dir, next_split_id)?;
+    Some(Node::Split {
         id: next_split_id(),
         dir,
         ratio,
         a: Box::new(first),
-        b: Box::new(equal_nodes(nodes, dir, next_split_id)),
+        b: Box::new(b),
         divider_hidden: false,
-    }
+    })
 }
 
 fn walk(node: &Node, area: Rect, active_pane: Option<PaneId>, out: &mut LayoutResult) {
@@ -738,29 +781,37 @@ fn walk_stack_rows(
     mut visit: impl FnMut(usize, PaneId, u16, bool),
 ) {
     debug_assert!(!panes.is_empty());
-    let expanded_index = panes.iter().position(|pane| *pane == expanded).unwrap_or(panes.len() - 1);
-    let visible_headers = usize::from(area_height.saturating_sub(1)).min(panes.len() - 1);
+    let expanded_index = panes
+        .iter()
+        .position(|pane| *pane == expanded)
+        .unwrap_or_else(|| panes.len().saturating_sub(1));
+    let visible_headers =
+        usize::from(area_height.saturating_sub(1)).min(panes.len().saturating_sub(1));
     let available_before = expanded_index;
-    let available_after = panes.len() - expanded_index - 1;
-    let mut headers_before = 0;
-    let mut headers_after = 0;
-    while headers_before + headers_after < visible_headers {
+    let available_after = panes.len().saturating_sub(expanded_index).saturating_sub(1);
+    let mut headers_before: usize = 0;
+    let mut headers_after: usize = 0;
+    while headers_before.saturating_add(headers_after) < visible_headers {
         let can_take_before = headers_before < available_before;
         let can_take_after = headers_after < available_after;
         if can_take_before && (!can_take_after || headers_before <= headers_after) {
-            headers_before += 1;
+            headers_before = headers_before.saturating_add(1);
         } else if can_take_after {
-            headers_after += 1;
+            headers_after = headers_after.saturating_add(1);
         } else {
             break;
         }
     }
-    let expanded_height = area_height.saturating_sub((headers_before + headers_after) as u16);
+    let used_headers =
+        u16::try_from(headers_before.saturating_add(headers_after)).unwrap_or(u16::MAX);
+    let expanded_height = area_height.saturating_sub(used_headers);
+    let first_visible = expanded_index.saturating_sub(headers_before);
+    let last_visible = expanded_index.saturating_add(headers_after);
     for (index, pane) in panes.iter().copied().enumerate() {
         let height = if index == expanded_index {
             expanded_height
-        } else if index >= expanded_index - headers_before && index < expanded_index
-            || index > expanded_index && index <= expanded_index + headers_after
+        } else if index >= first_visible && index < expanded_index
+            || index > expanded_index && index <= last_visible
         {
             1
         } else {

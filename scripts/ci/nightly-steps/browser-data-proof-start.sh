@@ -21,7 +21,7 @@ state="$RUNNER_TEMP/browser-data-proof"
 rm -rf "$state"
 mkdir -p "$state/snapshot"
 app="build-universal/Build/Products/Release/cmux.app"
-cp -a "$app" "$state/snapshot/cmux.app"
+cp -c -a "$app" "$state/snapshot/cmux.app" 2>/dev/null || { rm -rf "$state/snapshot/cmux.app"; cp -a "$app" "$state/snapshot/cmux.app"; }
 mkfifo "$state/status.fifo"
 (
   status=0

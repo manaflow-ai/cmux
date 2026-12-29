@@ -661,8 +661,10 @@ class _Renderer:
             if name in seen:
                 raise BindingError(f"two bindings generate the Swift type {name}")
             seen.add(name)
+            body = "\n".join(lines)
+            imports = ["public import CmuxNextCompat", "import Foundation"] if ("FieldUpdate" in body or "FrontendBrowserHistory" in body) else ["import Foundation"]
             files[f"{family}/{name}.generated.swift"] = "\n".join(
-                [HEADER_MARK, HEADER_EDIT, "", "import Foundation", "", *lines]
+                [HEADER_MARK, HEADER_EDIT, "", *imports, "", *lines]
             ) + "\n"
 
         for name, (family, spec) in sorted(self.enums.items()):

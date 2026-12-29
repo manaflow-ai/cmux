@@ -1,3 +1,4 @@
+public import CmuxNextCompat
 import Foundation
 
 /// Tab groups (`tab-groups-v1`) and saved groups

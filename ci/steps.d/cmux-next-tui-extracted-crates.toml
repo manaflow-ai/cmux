@@ -8,8 +8,8 @@ tier = "push"
 land_gate = true
 alone = true
 timeout = 540
-title = "Extracted leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio, acpmux-store)"
-about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core or acpmux"
+title = "Extracted leaf crate unit tests (cmux-tui-git, cmux-tui-hosts, cmux-tui-link-sync, cmux-tui-runtime, cmux-tui-stores, acpmux-rpc, acpmux-claude-stdio, acpmux-store)"
+about = "run the extracted leaf crate unit tests before landing, without building cmux-tui-core, cmux-tui, or acpmux"
 # cmux-tui-hosts embeds ghostty-next/src/shell-integration/* via packed_str!, which requires the
 # ghostty-next submodule initialized by the zig tool setup (same as wire-lockstep-peers).
 needs = ["rust", "zig"]
@@ -47,6 +47,12 @@ inputs = [
   "cmux-tui/crates/cmux-tui-hosts/src/shell_integration/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/*",
   "cmux-tui/crates/cmux-tui-hosts/src/state_models/project_sources/*",
+  "cmux-tui/crates/cmux-tui-link-sync/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/seed/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/seed_cli/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/*",
+  "cmux-tui/crates/cmux-tui-link-sync/src/sync_cli/remote/*",
   "cmux-tui/spec/page-router.json",
   "cmux-tui/spec/resource-operations-v2.json",
   "cmux-tui/crates/cmux-tui-runtime/*",
@@ -124,10 +130,12 @@ run_crate_lib_tests() {
   log="$(mktemp)"
   cargo test --locked -p "$pkg" --lib 2>&1 | tee "$log"
   # The library must actually execute tests; an empty suite is a coverage regression.
+  # Self-re-execing unit tests (e.g. cmux-tui-link-sync) also emit inner `test result: ok.` lines,
+  # so require at least one nonempty suite (set -o pipefail already fails on any cargo test failure).
   local passed
-  passed="$(grep -cE 'test result: ok\. [1-9][0-9]* passed' "$log" || true)"
+  passed="$(grep -cE '^test result: ok\. [1-9][0-9]* passed' "$log" || true)"
   rm -f "$log"
-  if [ "$passed" -ne 1 ]; then
+  if [ "$passed" -lt 1 ]; then
     echo "::error::expected nonempty $pkg unit test suite, got $passed"
     exit 1
   fi
@@ -136,6 +144,9 @@ run_crate_lib_tests() {
 run_crate_lib_tests cmux-tui-git
 if [ -f crates/cmux-tui-hosts/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-hosts
+fi
+if [ -f crates/cmux-tui-link-sync/Cargo.toml ]; then
+  run_crate_lib_tests cmux-tui-link-sync
 fi
 if [ -f crates/cmux-tui-stores/Cargo.toml ]; then
   run_crate_lib_tests cmux-tui-stores
