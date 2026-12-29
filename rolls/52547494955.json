@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/52547494955",
+  "recorded_at": "2026-12-29T15:09:39Z",
+  "reason": "cmux-tui ee816fac7cce changes the image's cmux-tui (pinned 84b23d26bbce)",
+  "dry_run": false,
+  "cmux_tui": "ee816fac7cce6e43170edd8e5f67ec711a2de2aa",
+  "fixes": [
+    {
+      "sha": "ee816fac7cce6e43170edd8e5f67ec711a2de2aa",
+      "mergedAt": "2026-12-29T13:58:29Z",
+      "subject": "perf(cmux-presence): avoid discarded clones in Presence::shared and exact-capacity bitmask diff in Delta::between (#91170)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-29T15:09:39Z",
+    "smoke_failure": "Smoke step failed before it wrote a report. Inspect smoke.out in the run artifact.\nReport artifact: https://github.com/manaflow-ai/cmux/actions/runs/52547494955#artifacts"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
